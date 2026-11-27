@@ -97,6 +97,15 @@ What the run showed about Lumo:
   reply, is the verdict.
 - The audit log names the caller `stdio`, as for any stdio client.
 
+### A stdio server lives as long as the app (2026-11-26)
+
+Lumo Desktop starts the stdio server once and keeps that process for as
+long as the app runs. On 2026-11-26 it still listed server 0.2.1's three
+tools a week after the server reached 0.4.0, and its "Refresh tools"
+asked the same old process again. Quitting and restarting the app
+started a new server process, which listed all seven tools. After a
+server update, restart Lumo Desktop, not only the connector.
+
 ### From its source
 
 From the source of Lumo Desktop at `bd5e2c6` (2026-11-17,
