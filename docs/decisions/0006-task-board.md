@@ -8,8 +8,8 @@ Status: Accepted
 Havne's coding sessions run on a paid hosted model, and checking another
 reviewer's findings in the code is where one of them spends the most
 tokens: a read-only cold read of a diff costs it roughly 50-100K tokens.
-Lumo is a hosted model on a flat-cost plan with a window of about 271K
-tokens, weaker than the paid model at refinement, and already an MCP client
+Lumo is a hosted model with a large window (about 271K tokens), weaker
+than the paid model at refinement, and already an MCP client
 of this server (docs/mcp-clients.md). It reads the projects folder through
 its own file access, and no Lumo API is available (Proton's roadmap of
 2026-10-15 announces one with no date). So the server cannot call Lumo; Lumo
