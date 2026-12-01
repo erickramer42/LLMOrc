@@ -308,6 +308,20 @@ changed.
   bridge fixture's pack to a committed record. Tests 333 to 334.
 - `docs/layers.md`: the layers around the models, which are built, what
   each was measured to do, and what is next.
+- Four refactors, none changing a record or a verdict:
+  - the scorers' names and output in American spelling ("labeled");
+  - library warnings go through module loggers, and `build_index` raises
+    instead of exiting;
+  - the debate's four entry points share one helper for setup, the
+    input check and the record;
+  - the judge's three diff walkers share one, `_quote_verified` is
+    `quote_location`, and `eval_harness/replay.py` imports the judge's
+    helpers instead of copying them.
+
+  Checked against HEAD: every entry point's record and requests on fake
+  replies, the walkers and quote checks on every fixture diff against
+  1,077 archived blockers, and the replay and corpus scorer output on
+  the committed records. Tests 334 to 336.
 
 ## Features and measurements, in detail
 

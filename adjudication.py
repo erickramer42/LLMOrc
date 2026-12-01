@@ -222,15 +222,11 @@ def _squash(text: str) -> str:
     return " ".join(text.split())
 
 
-def evidence_sources(code_diff: str, code_context: str = "") -> Dict[str, List[str]]:
-    """What blocker quotes are checked against: each file's code as it
-    reads after the change (context and added lines in order; removed
-    lines are not evidence), as non-blank lines with whitespace collapsed,
-    keyed by path. A deleted file has no lines. A renamed file's lines are
-    under both its paths. Lines before any file header, as in a diff
-    without file headers, are under UNFILED_SOURCE. A '+++' header that
-    does not follow a '---' starts a new file."""
-    files: Dict[str, List[str]] = {}
+def _walk(code_diff: str):
+    """Each diff line as (tag, text, paths): the paths of the file it
+    belongs to. A '---' starts a new file, and so does a '+++' that does not
+    follow one; /dev/null names no path. Every walker of a diff's files
+    goes through here, so hunk numbers agree between them (j8's linkage)."""
     paths: List[str] = []
     after_minus = False
     for tag, text in read_diff(code_diff):
@@ -240,15 +236,37 @@ def evidence_sources(code_diff: str, code_context: str = "") -> Dict[str, List[s
             after_minus = tag == "---"
             if text != DEV_NULL and text not in paths:
                 paths.append(text)
-                files.setdefault(text, [])
+        else:
+            after_minus = False
+        yield tag, text, paths
+
+
+def _side_lines(code_diff: str, skip: str) -> Dict[str, List[str]]:
+    """Each file's lines on one side of the change (skip '-' for after,
+    '+' for before), hunk breaks kept, non-blank, whitespace collapsed."""
+    files: Dict[str, List[str]] = {}
+    for tag, text, paths in _walk(code_diff):
+        if tag in ("---", "+++"):
+            for p in paths:
+                files.setdefault(p, [])
             continue
-        after_minus = False
-        if tag == "-":
+        if tag == skip:
             continue
         line = _HUNK_BREAK if tag == "@@" else text
         for p in paths or [UNFILED_SOURCE]:
             files.setdefault(p, []).append(line)
-    sources = {p: [s for s in map(_squash, lines) if s] for p, lines in files.items()}
+    return {p: [s for s in map(_squash, lines) if s] for p, lines in files.items()}
+
+
+def evidence_sources(code_diff: str, code_context: str = "") -> Dict[str, List[str]]:
+    """What blocker quotes are checked against: each file's code as it
+    reads after the change (context and added lines in order; removed
+    lines are not evidence), as non-blank lines with whitespace collapsed,
+    keyed by path. A deleted file has no lines. A renamed file's lines are
+    under both its paths. Lines before any file header, as in a diff
+    without file headers, are under UNFILED_SOURCE. A '+++' header that
+    does not follow a '---' starts a new file."""
+    sources = _side_lines(code_diff, "-")
     if code_context:
         sources[CONTEXT_SOURCE] = [s for s in map(_squash, code_context.split("\n")) if s]
     return sources
@@ -295,21 +313,12 @@ def _quote_fragments(quote: str) -> List[List[str]]:
     return fragments
 
 
-def _fragment_found(fragment: List[str], source: List[str]) -> bool:
-    """Each quote line is a substring of consecutive source lines (so a
-    quote may omit a trailing comment), or the joined quote is a substring
-    of the joined source (a quote reflowed onto fewer lines). Neither
-    crosses a hunk boundary."""
-    k = len(fragment)
-    if any(all(q in source[j + i] for i, q in enumerate(fragment))
-           for j in range(len(source) - k + 1)):
-        return True
-    return " ".join(fragment) in " ".join(source)
-
-
 def _fragment_positions(fragment: List[str], source: List[str]) -> Optional[List[int]]:
-    """Where _fragment_found finds the fragment: the positions of the
-    source lines it matched, or None."""
+    """The positions of the source lines a quote fragment matched, or None.
+    Each quote line is a substring of consecutive source lines (so a quote
+    may omit a trailing comment), or the joined quote is a substring of
+    the joined source (a quote reflowed onto fewer lines). Neither crosses
+    a hunk boundary."""
     k = len(fragment)
     for j in range(len(source) - k + 1):
         if all(q in source[j + i] for i, q in enumerate(fragment)):
@@ -327,9 +336,9 @@ def _fragment_positions(fragment: List[str], source: List[str]) -> Optional[List
 
 def quote_location(evidence: Optional[dict], sources: Dict[str, List[str]]
                    ) -> Optional[Tuple[str, List[int]]]:
-    """(source key, matched line positions) where _quote_verified finds
-    the quote, trying the same sources in the same order; None when it
-    does not find it."""
+    """(source key, matched line positions) where the quote is found: in
+    the file the evidence names, then in the sources any file name
+    reaches; None when it is not found or is too short to check."""
     if not evidence:
         return None
     fragments = _quote_fragments(evidence.get("quote", ""))
@@ -358,18 +367,11 @@ def hunk_identifiers(code_diff: str) -> Dict[str, List[Set[str]]]:
     what precedes the first), and paths are tracked as evidence_sources
     tracks them."""
     hunks: Dict[str, List[Set[str]]] = {}
-    paths: List[str] = []
-    after_minus = False
-    for tag, text in read_diff(code_diff):
+    for tag, text, paths in _walk(code_diff):
         if tag in ("---", "+++"):
-            if tag == "---" or not after_minus:
-                paths = []
-            after_minus = tag == "---"
-            if text != DEV_NULL and text not in paths:
-                paths.append(text)
-                hunks.setdefault(text, [set()])
+            for p in paths:
+                hunks.setdefault(p, [set()])
             continue
-        after_minus = False
         for p in paths:
             if tag == "@@":
                 hunks[p].append(set())
@@ -417,42 +419,13 @@ def before_sources(code_diff: str) -> Dict[str, List[str]]:
     """Each file's code as it read BEFORE the change: context and removed
     lines in order, with the hunk breaks evidence_sources puts in. Never
     evidence; eval_harness.repair uses it to tell the reviewer that a
-    quote came from code the change removed (v12). Mirrors evidence_sources
-    with '+' skipped instead of '-'."""
-    files: Dict[str, List[str]] = {}
-    paths: List[str] = []
-    after_minus = False
-    for tag, text in read_diff(code_diff):
-        if tag in ("---", "+++"):
-            if tag == "---" or not after_minus:
-                paths = []
-            after_minus = tag == "---"
-            if text != DEV_NULL and text not in paths:
-                paths.append(text)
-                files.setdefault(text, [])
-            continue
-        after_minus = False
-        if tag == "+":
-            continue
-        line = _HUNK_BREAK if tag == "@@" else text
-        for p in paths or [UNFILED_SOURCE]:
-            files.setdefault(p, []).append(line)
-    return {p: [s for s in map(_squash, lines) if s] for p, lines in files.items()}
+    quote came from code the change removed (v12). evidence_sources with
+    '+' skipped instead of '-', so hunk i is the same hunk on both sides."""
+    return _side_lines(code_diff, "+")
 
 
 def _quote_verified(evidence: Optional[dict], sources: Dict[str, List[str]]) -> bool:
-    if not evidence:
-        return False
-    fragments = _quote_fragments(evidence.get("quote", ""))
-    if not fragments or max(len(line.replace(" ", "")) for f in fragments
-                            for line in f) < MIN_QUOTE_CHARS:
-        return False
-    texts = []
-    path = _match_file(evidence.get("file", ""), sources)
-    if path:
-        texts.append(sources[path])
-    texts += [sources[s] for s in _ANY_FILE_SOURCES if s in sources]
-    return any(all(_fragment_found(f, text) for f in fragments) for text in texts)
+    return quote_location(evidence, sources) is not None
 
 
 def demote_unverified_blockers(agent_out: dict, sources: Dict[str, List[str]],

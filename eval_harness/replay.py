@@ -58,12 +58,11 @@ from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 from adjudication import (_ANY_FILE_SOURCES, _HUNK_BREAK, HEDGE_PATTERNS,
-                          MIN_QUOTE_CHARS, UNFILED_SOURCE, _match_file,
-                          _quote_fragments, _squash, evidence_sources,
-                          hunk_identifiers)
+                          MIN_QUOTE_CHARS, _fragment_positions, _match_file,
+                          _quote_fragments, before_sources, evidence_sources,
+                          hunk_identifiers, index_symbols)
 from adjudication import claim_identifiers as _judge_claim_identifiers
 from debate import text_sha256
-from diff_reader import DEV_NULL, read_diff
 from eval_harness.common import (demoted_tail, load_records, parse_blocker,
                                  read_input, reviewer_status)
 
@@ -101,39 +100,6 @@ class Diff(NamedTuple):
     symbols: frozenset = frozenset()  # type and constant names the index defines
 
 
-def index_symbols(index: dict) -> frozenset:
-    """The type and constant names an index defines: flinked's test for
-    whether an all-caps word is code."""
-    return frozenset([t["name"] for t in index.get("types", [])]
-                     + [c["name"] for c in index.get("constants", [])])
-
-
-def before_sources(code_diff: str) -> Dict[str, List[str]]:
-    """Each file's code as it read BEFORE the change: context and removed
-    lines in order, with the hunk breaks evidence_sources puts in, so
-    hunk i is the same hunk on both sides. Mirrors evidence_sources line
-    for line, with '+' skipped instead of '-'."""
-    files: Dict[str, List[str]] = {}
-    paths: List[str] = []
-    after_minus = False
-    for tag, text in read_diff(code_diff):
-        if tag in ("---", "+++"):
-            if tag == "---" or not after_minus:
-                paths = []
-            after_minus = tag == "---"
-            if text != DEV_NULL and text not in paths:
-                paths.append(text)
-                files.setdefault(text, [])
-            continue
-        after_minus = False
-        if tag == "+":
-            continue
-        line = _HUNK_BREAK if tag == "@@" else text
-        for p in paths or [UNFILED_SOURCE]:
-            files.setdefault(p, []).append(line)
-    return {p: [s for s in map(_squash, lines) if s] for p, lines in files.items()}
-
-
 def _source(diff: "Diff", key: str) -> List[str]:
     """The lines a match key points into: pre-change for BEFORE keys."""
     if key.startswith(BEFORE):
@@ -145,14 +111,8 @@ def _path(key: str) -> str:
     return key[len(BEFORE):] if key.startswith(BEFORE) else key
 
 
-def read_hunks(code_diff: str) -> Dict[str, List[Set[str]]]:
-    """Each file's hunks as identifier sets: the judge's own
-    (adjudication.hunk_identifiers, j8)."""
-    return hunk_identifiers(code_diff)
-
-
 def load_diff(code_diff: str, symbols: frozenset = frozenset()) -> Diff:
-    return Diff(evidence_sources(code_diff), read_hunks(code_diff),
+    return Diff(evidence_sources(code_diff), hunk_identifiers(code_diff),
                 before_sources(code_diff), symbols)
 
 
@@ -160,24 +120,13 @@ def load_diff(code_diff: str, symbols: frozenset = frozenset()) -> Diff:
 
 def locate(fragment: List[str], source: List[str], gapped: bool = False
            ) -> Optional[List[int]]:
-    """Positions in source of the lines a quote fragment matched, or None.
-    As adjudication._fragment_found: each quote line in consecutive
-    source lines, or the joined quote in the joined source. With gapped,
-    also each quote line in a later source line of the same hunk."""
+    """Positions in source of the lines a quote fragment matched, or None:
+    the judge's own matching (adjudication._fragment_positions). With
+    gapped, also each quote line in a later source line of the same hunk."""
+    found = _fragment_positions(fragment, source)
+    if found is not None or not gapped:
+        return found
     k = len(fragment)
-    for j in range(len(source) - k + 1):
-        if all(q in source[j + i] for i, q in enumerate(fragment)):
-            return list(range(j, j + k))
-    joined, starts, pos = " ".join(fragment), [], 0
-    for line in source:
-        starts.append(pos)
-        pos += len(line) + 1
-    at = " ".join(source).find(joined)
-    if at >= 0:
-        return [i for i, s in enumerate(starts)
-                if s < at + len(joined) and s + len(source[i]) > at]
-    if not gapped:
-        return None
     start = 0
     for end in [i for i, s in enumerate(source) if s == _HUNK_BREAK] + [len(source)]:
         hits, q = [], 0
