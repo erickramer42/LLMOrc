@@ -55,10 +55,11 @@ Work one session posts for another agent, with each answer's quotes checked befo
 |---|---|
 | `tasks/board.py` | The store (one JSON record per task, a lock file per change), claims, the quote check on an answer, the one retry, the denylist check, the submitter's view and its cost counts. |
 | `tasks/projects.py` | `projects.json`: a project's root, rules, always-listed files, denylist and never-listed paths; the checkout at a commit, the rules whose globs match, working-tree reads with their hashes. Runs git with `--no-optional-locks`. |
-| `tasks/kinds.py` | The task kinds: `second_read`'s payload, item shape and the worker's instructions (model-facing, versioned). |
+| `tasks/kinds.py` | The task kinds, `second_read` and `large_diff_read`: each one's payload, item shape, what the board checks, the submitter's result and the worker's instructions (model-facing, versioned). |
 | `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `claim`, `submit-result`. |
 | `projects.example.json` | The shape of the git-ignored `projects.json`. |
 | `tests/test_tasks.py` | The board's tests on a temporary repository with a worktree. |
+| `tests/test_tasks_large_diff.py` | `large_diff_read`'s tests on the same repository. |
 
 ## Agent tools
 
@@ -135,6 +136,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_corpus.py` | The repo context pack's indexing, the corpus runner and scorer (it pins the label counts of every scored sample), and the CLI. |
 | `tests/test_retrieval.py` | Retrieval and indexer unit tests. |
 | `tests/test_tasks.py` | The task board: the store, claims, the quote check, projects and the CLI. |
+| `tests/test_tasks_large_diff.py` | The `large_diff_read` kind: the diff written at submit, its cap, the changed files listed, the checks on findings, the note. |
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-mcp.txt`. |
 | `requirements.txt` | The core's one dependency, `requests`. |
 | `.gitignore` | Keeps out caches, virtual environments, model weights, golden-suite run files (`gold_tests/run_*.json`), the summary cache (`repo_context_cache.json`), the MCP server's records, indexes and token file (`mcp_records/`, `mcp_indexes/`, `mcp_tokens.json`), the task board's `projects.json` and local notes. |

@@ -1,6 +1,13 @@
 """The task kinds: what a submitter sends, what a worker is told (the
 instructions are model-facing: any edit bumps the kind's version), and the
 shape a worker's answer must have. Pure: no I/O.
+
+Each kind in KINDS gives: its version and instructions; payload, which
+normalizes a submission; cited, the paths a submission names; item, which
+normalizes one answer item; checked, what of an item the board checks
+against the code (None: nothing); result, the submitter's view of the
+passed and unverified items; row, its columns in a listing; and whether it
+takes a diff, and an answer of no items with a note.
 """
 
 from typing import List, Optional, Tuple
@@ -8,8 +15,12 @@ from typing import List, Optional, Tuple
 MAX_FINDINGS = 100
 MAX_FILES = 50  # files a submitter adds beyond the findings' own
 MAX_TEXT = 20_000
+MAX_NOTE = 2_000
 VERDICTS = ("supported", "refuted", "unclear")
 CHECKED = ("supported", "refuted")  # verdicts that must quote the code
+SEVERITIES = ("blocker", "concern")
+MAX_DIFF_LINES = 6_000  # added plus removed; a 5K-line merge and its files fit Lumo's window
+MAX_DIFF_FILES = 80
 
 SECOND_READ = "second_read"
 SECOND_READ_VERSION = "sr2"
@@ -36,6 +47,36 @@ once with the reason; after that it is reported as unverified. An unclear
 item needs no quote, but needs its reason.
 """
 
+LARGE_DIFF_READ = "large_diff_read"
+LARGE_DIFF_READ_VERSION = "ld1"
+LARGE_DIFF_READ_INSTRUCTIONS = """\
+Large diff read. Review the change from this task's base commit to its
+commit. Read the diff first, at the read_from path under diff. Then read the
+files listed under files, each at its read_from path: the changed files as
+they are at this task's commit, and the rules that cover them. If the task
+has a question, look there first. Report the defects the change brings in:
+wrong behavior, a case it misses, a broken contract, a rule it breaks.
+
+Answer with submit_result, one item per finding:
+  finding   your own number for the finding: 0 for the first, then 1, 2, ...
+  severity  blocker (the quoted code is wrong) or concern (a risk to check)
+  file      the path, as listed under files, of the file your quote is from
+  quote     code copied exactly from that file: whole lines, the longest at
+            least 8 characters that are not spaces
+  claim     one plain sentence on what is wrong and what the quoted code shows
+
+Quote the code as it reads at this task's commit, from the file, never a
+removed line and never a line of the diff with its + or - mark. A blocker's
+claim must not hedge: no may, might, could, likely, possibly, seems to,
+appears to; a finding you are not sure of is a concern. An item whose quote
+is not in that file, or a blocker whose claim hedges, comes back once with
+the reason; resend it with the same number, fixed, or drop it. After that it
+is reported as unverified.
+
+If you read the whole diff and found nothing, send no items and a note: one
+line on what you read.
+"""
+
 
 class PayloadError(ValueError):
     """A submission or an answer this kind cannot take; the message says why."""
@@ -50,6 +91,24 @@ def _text(value, name: str, required: bool = True) -> str:
         raise PayloadError(f"{name} is over {MAX_TEXT} characters")
     return value
 
+
+def _files(payload: dict) -> List[str]:
+    files = payload.get("files") or []
+    if not isinstance(files, list) or len(files) > MAX_FILES:
+        raise PayloadError(f"files must be a list of at most {MAX_FILES} paths")
+    return [_text(f, f"files[{i}]") for i, f in enumerate(files)]
+
+
+def note(value) -> str:
+    """An answer's note, checked: text of at most MAX_NOTE characters."""
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value) > MAX_NOTE:
+        raise PayloadError(f"the note must be text of at most {MAX_NOTE} characters")
+    return value
+
+
+# second_read
 
 def second_read_payload(payload) -> dict:
     """{findings: [{claim, file, quote?, line?}], files?, question?}, normalized."""
@@ -68,21 +127,18 @@ def second_read_payload(payload) -> dict:
                     "file": _text(f.get("file"), f"finding {i}'s file"),
                     "quote": _text(f.get("quote"), f"finding {i}'s quote", required=False),
                     "line": "" if f.get("line") is None else str(f["line"])[:200]})
-    files = payload.get("files") or []
-    if not isinstance(files, list) or len(files) > MAX_FILES:
-        raise PayloadError(f"files must be a list of at most {MAX_FILES} paths")
-    return {"findings": out,
-            "files": [_text(f, f"files[{i}]") for i, f in enumerate(files)],
+    return {"findings": out, "files": _files(payload),
             "question": _text(payload.get("question"), "question", required=False)}
 
 
 def cited_paths(payload: dict) -> List[str]:
-    return list(dict.fromkeys([f["file"] for f in payload["findings"]]
+    return list(dict.fromkeys([f["file"] for f in payload.get("findings", [])]
                               + payload.get("files", [])))
 
 
-def second_read_item(item, findings: int) -> Tuple[Optional[dict], Optional[str]]:
+def second_read_item(item, payload: dict) -> Tuple[Optional[dict], Optional[str]]:
     """(the item normalized, None), or (None, why it has the wrong shape)."""
+    findings = len(payload["findings"])
     if not isinstance(item, dict):
         return None, "an item must be an object"
     n = item.get("finding")
@@ -105,7 +161,76 @@ def second_read_item(item, findings: int) -> Tuple[Optional[dict], Optional[str]
     return {"finding": n, "verdict": verdict, **fields}, None
 
 
+def second_read_checked(item: dict) -> Optional[dict]:
+    if item["verdict"] not in CHECKED:
+        return None
+    return {"file": item["file"], "quote": item["quote"], "claim": item["reason"],
+            "field": "reason", "hedge_ok": False}
+
+
+def second_read_result(passed: dict, unverified: list, payload: dict, note: str) -> dict:
+    answered = set(passed) | {u["finding"] for u in unverified}
+    result = {"supported": [], "refuted": [], "unclear": [], "unverified": unverified,
+              "unanswered": [i for i in range(len(payload["findings"])) if i not in answered]}
+    for f in sorted(passed):
+        result[passed[f]["verdict"]].append(passed[f])
+    return result
+
+
+# large_diff_read
+
+def large_diff_payload(payload) -> dict:
+    """{base, files?, question?}, normalized; the board resolves base and
+    reads the diff."""
+    if not isinstance(payload, dict):
+        raise PayloadError("the payload must be an object")
+    return {"base": _text(payload.get("base"), "base").strip(), "files": _files(payload),
+            "question": _text(payload.get("question"), "question", required=False)}
+
+
+def large_diff_item(item, payload: dict) -> Tuple[Optional[dict], Optional[str]]:
+    """(the item normalized, None), or (None, why it has the wrong shape)."""
+    if not isinstance(item, dict):
+        return None, "an item must be an object"
+    n = item.get("finding")
+    if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n < MAX_FINDINGS:
+        return None, f"finding must be your number for it, from 0 to {MAX_FINDINGS - 1}"
+    severity = item.get("severity")
+    if severity not in SEVERITIES:
+        return None, f"severity must be one of {', '.join(SEVERITIES)}"
+    fields = {}
+    for name in ("file", "quote", "claim"):
+        value = item.get(name, "")
+        if not isinstance(value, str) or len(value) > MAX_TEXT or not value.strip():
+            return None, "a finding needs a file, a quote and a claim, each text"
+        fields[name] = value
+    return {"finding": n, "severity": severity, **fields}, None
+
+
+def large_diff_checked(item: dict) -> dict:
+    """A blocker's claim must not hedge; a concern's may."""
+    return {"file": item["file"], "quote": item["quote"], "claim": item["claim"],
+            "field": "claim", "hedge_ok": item["severity"] == "concern"}
+
+
+def large_diff_result(passed: dict, unverified: list, payload: dict, note: str) -> dict:
+    result = {"blockers": [], "concerns": [], "unverified": unverified, "note": note}
+    for f in sorted(passed):
+        result[passed[f]["severity"] + "s"].append(passed[f])
+    return result
+
+
 KINDS = {SECOND_READ: {"version": SECOND_READ_VERSION,
                        "instructions": SECOND_READ_INSTRUCTIONS,
                        "payload": second_read_payload, "cited": cited_paths,
-                       "item": second_read_item}}
+                       "item": second_read_item, "checked": second_read_checked,
+                       "result": second_read_result,
+                       "row": lambda task: {"findings": len(task["payload"]["findings"])},
+                       "diff": False, "note": False},
+         LARGE_DIFF_READ: {"version": LARGE_DIFF_READ_VERSION,
+                           "instructions": LARGE_DIFF_READ_INSTRUCTIONS,
+                           "payload": large_diff_payload, "cited": cited_paths,
+                           "item": large_diff_item, "checked": large_diff_checked,
+                           "result": large_diff_result,
+                           "row": lambda task: {"changed_lines": task["diff"]["changed_lines"]},
+                           "diff": True, "note": True}}

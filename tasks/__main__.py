@@ -3,15 +3,20 @@ done, 1 refused or failed, 2 usage error.
 
     python -m tasks submit --project havne --kind second_read --commit <sha> \\
         --findings findings.json [--files path ...] [--question "..."]
+    python -m tasks submit --project havne --kind large_diff_read --commit <sha> \\
+        --base <sha> [--files path ...] [--question "..."]
     python -m tasks list [--state open] [--limit 20]
     python -m tasks get <task_id> [--wait 600] [--caller-tokens N]
     python -m tasks claim <task_id> [--worker name]
-    python -m tasks submit-result <task_id> items.json [--worker name]
+    python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
-files the worker should read (a test, a caller). items.json is the
-worker's list of {finding, verdict, file, quote, reason}. LLMORCH_RECORDS_DIR
-and LLMORCH_PROJECTS_FILE override where tasks and projects.json are read.
+files the worker should read (a test, a caller). A large_diff_read task
+reads the diff from --base to --commit and lists the changed files.
+items.json is the worker's list: {finding, verdict, file, quote, reason}
+for a second read, {finding, severity, file, quote, claim} for a large
+diff read, where an empty list needs --note. LLMORCH_RECORDS_DIR and
+LLMORCH_PROJECTS_FILE override where tasks and projects.json are read.
 """
 
 import argparse
@@ -36,7 +41,8 @@ def main(argv=None) -> int:
     s.add_argument("--project", required=True)
     s.add_argument("--kind", default=SECOND_READ)
     s.add_argument("--commit", required=True, help="the work branch's commit")
-    s.add_argument("--findings", required=True, help="a JSON file: the findings")
+    s.add_argument("--findings", help="a JSON file: the findings (second_read)")
+    s.add_argument("--base", help="the commit the diff starts from (large_diff_read)")
     s.add_argument("--files", nargs="+", default=[],
                    help="more files to list beyond the findings' own")
     s.add_argument("--question", default="")
@@ -55,14 +61,18 @@ def main(argv=None) -> int:
     r.add_argument("task_id")
     r.add_argument("items", help="a JSON file: the answer's items")
     r.add_argument("--worker", default="cli")
+    r.add_argument("--note", default="", help="why an answer has no items (large_diff_read)")
     args = parser.parse_args(argv)
 
     board = Board()
     try:
         if args.command == "submit":
-            out = board.submit(args.kind, args.project, args.commit,
-                               {"findings": _load(args.findings), "files": args.files,
-                                "question": args.question},
+            payload = {"files": args.files, "question": args.question}
+            if args.findings:
+                payload["findings"] = _load(args.findings)
+            if args.base:
+                payload["base"] = args.base
+            out = board.submit(args.kind, args.project, args.commit, payload,
                                caller=args.caller)
         elif args.command == "list":
             out = {"tasks": board.list(args.state, max(1, args.limit))}
@@ -73,7 +83,7 @@ def main(argv=None) -> int:
         elif args.command == "claim":
             out = board.claim(args.task_id, args.worker)
         else:
-            out = board.submit_result(args.task_id, args.worker, _load(args.items))
+            out = board.submit_result(args.task_id, args.worker, _load(args.items), args.note)
     except (TaskError, OSError, json.JSONDecodeError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1

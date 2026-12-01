@@ -23,7 +23,7 @@ import adjudication
 from tasks import kinds
 from tasks.projects import Project, ProjectError, load_project
 
-BOARD_VERSION = "b2"
+BOARD_VERSION = "b3"
 OPEN, CLAIMED, DONE, FAILED = "open", "claimed", "done", "failed"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
@@ -109,6 +109,7 @@ class Board:
     def submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli") -> dict:
         if kind not in kinds.KINDS:
             raise TaskError(f"no task kind {kind!r}; kinds: {', '.join(kinds.KINDS)}")
+        diff, text = None, ""
         try:
             spec = kinds.KINDS[kind]
             payload = spec["payload"](payload)
@@ -116,6 +117,9 @@ class Board:
             full = proj.resolve(commit)
             proj.checkout(full)
             cited = [proj.check_path(p) for p in spec["cited"](payload)]
+            if spec["diff"]:
+                diff, text, changed = _read_diff(proj, payload["base"], full)
+                cited = list(dict.fromkeys(changed + cited))
             files = list(dict.fromkeys(cited + list(proj.always) + proj.matching_rules(cited)))
             _deny(proj, payload, "the task")
         except (kinds.PayloadError, ProjectError) as exc:
@@ -129,8 +133,17 @@ class Board:
                 "cost": {"submit_chars": _chars(payload), "result_chars": 0,
                          "caller_tokens": None, "claim_chars": 0, "worker_chars": 0}}
         self.dir.mkdir(parents=True, exist_ok=True)
+        if diff is not None:
+            diff["path"] = f"{task_id}/diff.patch"
+            task["diff"], task["cost"]["diff_chars"] = diff, len(text)
+            (self.dir / task_id).mkdir()
+            with open(self.dir / diff["path"], "w", encoding="utf-8", newline="") as f:
+                f.write(text)
         self._write(task)
-        return {"task_id": task_id, "state": OPEN, "files": files}
+        out = {"task_id": task_id, "state": OPEN, "files": files}
+        if diff is not None:
+            out["diff"] = _diff_stats(diff)
+        return out
 
     def get(self, task_id: str, caller_tokens: Optional[int] = None) -> dict:
         with self._locked(task_id) as task:
@@ -157,7 +170,7 @@ class Board:
             rows.append({"task_id": task["task_id"], "kind": task["kind"],
                          "project": task["project"], "commit": task["commit"][:12],
                          "state": task["state"], "created_utc": task["created_utc"],
-                         "findings": len(task["payload"]["findings"])})
+                         **kinds.KINDS[task["kind"]]["row"](task)})
             if len(rows) >= limit:
                 break
         return rows
@@ -173,7 +186,7 @@ class Board:
             if task["state"] == OPEN:
                 task["claim"] = self._claim(task, worker)
                 task["state"] = CLAIMED
-            bundle = _bundle(task)
+            bundle = _bundle(task, self.dir)
             task["cost"]["claim_chars"] += _chars(bundle)
             self._write(task)
         return bundle
@@ -201,14 +214,22 @@ class Board:
         return {"worker": worker, "claimed_utc": _now(), "checkout": str(checkout),
                 "files": files, "working_hashes": hashes, "missing": missing}
 
-    def submit_result(self, task_id: str, worker: str, items) -> dict:
+    def submit_result(self, task_id: str, worker: str, items, note: str = "") -> dict:
+        """note: for a kind that takes one, why an answer has no items."""
         with self._locked(task_id) as task:
             if task["state"] != CLAIMED or task["claim"]["worker"] != worker:
                 raise TaskError(f"task {task_id} is not claimed by this worker")
-            task["cost"]["worker_chars"] += _chars(items)
-            outcomes = self._check(task, items)
+            try:
+                note = kinds.note(note)
+            except kinds.PayloadError as exc:
+                raise TaskError(str(exc)) from None
+            task["cost"]["worker_chars"] += _chars(items) + len(note)
+            if kinds.KINDS[task["kind"]]["note"] and items == [] and note.strip():
+                outcomes = []
+            else:
+                outcomes = self._check(task, items)
             task["attempts"].append({"submitted_utc": _now(), "items": items,
-                                     "outcomes": outcomes})
+                                     "outcomes": outcomes, "note": note})
             rejected = [o for o in outcomes if o["outcome"] == "rejected"]
             if rejected and len(task["attempts"]) < MAX_ATTEMPTS:
                 self._write(task)
@@ -221,22 +242,24 @@ class Board:
             return _view(task)
 
     def _check(self, task: dict, items) -> List[dict]:
+        spec = kinds.KINDS[task["kind"]]
         if not isinstance(items, list) or not items:
             return [{"finding": None, "outcome": "rejected",
-                     "why": "the answer must be a non-empty list of items"}]
-        n = len(task["payload"]["findings"])
+                     "why": "the answer must be a non-empty list of items"
+                            + (", or no items and a note on what you read" if spec["note"]
+                               else "")}]
         settled = {o["finding"] for a in task["attempts"] for o in a["outcomes"]
                    if o["outcome"] == "passed"}
         sources = _Sources(self, task)
         out, seen = [], set()
         for raw in items:
-            item, why = kinds.KINDS[task["kind"]]["item"](raw, n)
+            item, why = spec["item"](raw, task["payload"])
             finding = item["finding"] if item else (raw.get("finding") if isinstance(raw, dict)
                                                      else None)
             if why is None and (finding in seen or finding in settled):
                 why = f"finding {finding} already has an item"
-            if why is None and item["verdict"] in kinds.CHECKED:
-                why = sources.check(item)
+            if why is None:
+                why = sources.check(spec["checked"](item))
             if item:
                 seen.add(finding)
             out.append({"finding": finding, "outcome": "rejected" if why else "passed",
@@ -244,6 +267,7 @@ class Board:
         return out
 
     def _finish(self, task: dict) -> None:
+        spec = kinds.KINDS[task["kind"]]
         passed, last = {}, {}
         for attempt in task["attempts"]:
             for o in attempt["outcomes"]:
@@ -251,20 +275,15 @@ class Board:
                     passed.setdefault(o["finding"], o["item"])
                 elif isinstance(o["finding"], int):
                     last[o["finding"]] = o["why"]
-        answered = set(passed) | set(last)
-        result = {"supported": [], "refuted": [], "unclear": [],
-                  "unverified": [{"finding": f, "why": why} for f, why in sorted(last.items())
-                                 if f not in passed],
-                  "unanswered": [i for i in range(len(task["payload"]["findings"]))
-                                 if i not in answered]}
-        for f in sorted(passed):
-            result[passed[f]["verdict"]].append(passed[f])
-        task["result"] = result
+        note = task["attempts"][-1].get("note", "").strip() if spec["note"] else ""
+        unverified = [{"finding": f, "why": why} for f, why in sorted(last.items())
+                      if f not in passed]
+        task["result"] = spec["result"](passed, unverified, task["payload"], note)
         task["state"] = DONE
-        if not passed and not last:
+        if not passed and not last and not note:
             task["state"], task["failure"] = FAILED, "no item had the answer's shape"
         try:
-            _deny(self._project(task["project"]), result, "the result")
+            _deny(self._project(task["project"]), task["result"], "the result")
         except (ProjectError, TaskError) as exc:
             task["state"], task["result"], task["failure"] = FAILED, None, str(exc)
 
@@ -287,25 +306,30 @@ class _Sources:
                 self.cache[path] = proj.show(self.task["commit"], path)
         return self.cache[path]
 
-    def check(self, item: dict) -> Optional[str]:
+    def check(self, target: Optional[dict]) -> Optional[str]:
+        """Why a checked item fails, or None; target is the kind's `checked`."""
+        if target is None:
+            return None
         listed = [f["path"] for f in self.task["claim"]["files"]]
-        name = item["file"].strip().replace("\\", "/")
+        name = target["file"].strip().replace("\\", "/")
         path = next((p for p in listed if p == name or name.endswith("/" + p)
                      or p.endswith("/" + name)), None)
         if path is None:
-            return f"{item['file']!r} is not one of the task's files"
+            return f"{target['file']!r} is not one of the task's files"
         try:
             text = self._text(path)
         except ProjectError as exc:
             return f"{path} could not be read: {exc}"
         if text is None:
             return f"{path} changed since the claim; its quotes cannot be checked"
-        finding = {"claim": item["reason"], "file": path, "quote": item["quote"]}
+        finding = {"claim": target["claim"], "file": path, "quote": target["quote"]}
         outcome = adjudication.judge_finding(finding, adjudication.file_sources({path: text}),
                                              {}, frozenset())
+        if outcome == adjudication.HEDGE and target["hedge_ok"]:
+            return None
         return {adjudication.KEPT: None,
                 adjudication.QUOTE: f"the quote is not in {path} at {self.task['commit'][:12]}",
-                adjudication.HEDGE: "the reason hedges",
+                adjudication.HEDGE: f"the {target['field']} hedges",
                 }.get(outcome, "the item has no checkable content")
 
 
@@ -316,16 +340,42 @@ def _deny(proj: Project, value, what: str) -> None:
             raise TaskError(f"{what} matches {proj.name}'s denylist; nothing was sent")
 
 
-def _bundle(task: dict) -> dict:
+def _read_diff(proj: Project, base: str, head: str):
+    """(the diff's record fields, its text, the changed paths at head), or
+    ProjectError when the change is empty or over the kind's cap."""
+    full = proj.resolve(base)
+    text, changed, lines, files = proj.diff(full, head)
+    if not text.strip():
+        raise ProjectError(f"no change from {full[:12]} to {head[:12]}")
+    if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
+        raise ProjectError(f"the diff has {lines} changed lines in {files} files, over the "
+                           f"cap of {kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} "
+                           "files: post it in parts")
+    changed = [proj.check_path(p) for p in changed]
+    return {"base": full, "changed_lines": lines, "changed_files": files}, text, changed
+
+
+def _diff_stats(diff: dict) -> dict:
+    return {k: diff[k] for k in ("base", "changed_lines", "changed_files")}
+
+
+def _bundle(task: dict, directory: Path) -> dict:
     kind = kinds.KINDS[task["kind"]]
     last = task["attempts"][-1]["outcomes"] if task["attempts"] else []
-    return {"task_id": task["task_id"], "kind": task["kind"], "kind_version": kind["version"],
-            "instructions": kind["instructions"], "commit": task["commit"],
-            "checkout": task["claim"]["checkout"], "files": task["claim"]["files"],
-            "findings": [{"index": i, **f} for i, f in enumerate(task["payload"]["findings"])],
-            "question": task["payload"]["question"], "attempt": len(task["attempts"]) + 1,
-            "rejected": [{"finding": o["finding"], "why": o["why"]} for o in last
-                         if o["outcome"] == "rejected"]}
+    bundle = {"task_id": task["task_id"], "kind": task["kind"], "kind_version": kind["version"],
+              "instructions": kind["instructions"], "commit": task["commit"],
+              "checkout": task["claim"]["checkout"]}
+    if task.get("diff"):
+        bundle["diff"] = {"read_from": str(directory / task["diff"]["path"]),
+                          **_diff_stats(task["diff"])}
+    bundle["files"] = task["claim"]["files"]
+    if "findings" in task["payload"]:
+        bundle["findings"] = [{"index": i, **f}
+                              for i, f in enumerate(task["payload"]["findings"])]
+    bundle.update({"question": task["payload"]["question"], "attempt": len(task["attempts"]) + 1,
+                   "rejected": [{"finding": o["finding"], "why": o["why"]} for o in last
+                                if o["outcome"] == "rejected"]})
+    return bundle
 
 
 def _view(task: dict) -> dict:
@@ -334,6 +384,8 @@ def _view(task: dict) -> dict:
     view = {"task_id": task["task_id"], "kind": task["kind"], "state": task["state"],
             "commit": task["commit"], "kind_version": task["kind_version"],
             "judge_version": task["judge_version"]}
+    if task.get("diff"):
+        view["diff"] = _diff_stats(task["diff"])
     if task["state"] == DONE:
         view["result"] = task["result"]
     if task["failure"]:

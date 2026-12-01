@@ -26,7 +26,7 @@ from pydantic import BaseModel
 from mcp_server import __version__
 from mcp_server.tokens import READ, REVIEW, SCOPES
 
-REDACTED_ARGS = ("proposal", "diff", "context", "findings", "items")
+REDACTED_ARGS = ("proposal", "diff", "context", "findings", "items", "note")
 # Tools that need the review scope, and of those the ones that run the GPU
 REVIEW_TOOLS = ("review_diff", "verify_findings", "claim_task", "submit_result")
 GPU_TOOLS = ("review_diff",)

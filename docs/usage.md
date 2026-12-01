@@ -198,13 +198,20 @@ never-listed paths.
 ```sh
 # Submitter: findings.json is a list of {claim, file, quote?, line?}; --files lists more files to read
 python -m tasks submit --project <name> --kind second_read --commit <sha> --findings findings.json [--files <path> ...]
+# Or a whole diff read: the board writes the diff from --base to --commit and lists the changed files
+python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--question "..."]
 python -m tasks get <task_id> --wait 600 --caller-tokens <n>
 python -m tasks list --state open
 
-# Worker without MCP: items.json is a list of {finding, verdict, file, quote, reason}
+# Worker without MCP: items.json is a list of {finding, verdict, file, quote, reason} for a
+# second_read, {finding, severity, file, quote, claim} for a large_diff_read
 python -m tasks claim <task_id> --worker <name>
-python -m tasks submit-result <task_id> items.json --worker <name>
+python -m tasks submit-result <task_id> items.json --worker <name> [--note "..."]
 ```
+
+A `large_diff_read` refuses a diff over 6,000 changed lines or 80 files.
+Its answer with nothing found is an empty list and a `--note` on what was
+read.
 
 A worker with MCP uses `list_tasks`, `claim_task` and `submit_result`
 (review scope for the last two). The commit must be checked out in a

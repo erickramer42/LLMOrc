@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from mcp_server.guard import current_caller
 from tasks.board import Board, TaskError
-from tasks.kinds import MAX_FINDINGS, MAX_TEXT, VERDICTS
+from tasks.kinds import MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES, VERDICTS
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False,
                         idempotent_hint=True, open_world_hint=False)
@@ -22,15 +22,24 @@ WRITES = ToolAnnotations(read_only_hint=False, destructive_hint=False,
 
 
 class AnswerItem(BaseModel):
-    """One item of a second_read answer."""
-    finding: int = Field(ge=0, description="the finding's index")
-    verdict: Literal[VERDICTS] = Field(description="supported, refuted or unclear")
+    """One item of an answer: a second_read item gives a verdict and a
+    reason, a large_diff_read item a severity and a claim."""
+    finding: int = Field(ge=0, description="second_read: the finding's index; "
+                                           "large_diff_read: your own number for the finding")
+    verdict: Literal[VERDICTS + ("",)] = Field(
+        "", description="second_read: supported, refuted or unclear")
+    severity: Literal[SEVERITIES + ("",)] = Field(
+        "", description="large_diff_read: blocker or concern")
     file: str = Field("", max_length=1000, description="the listed path the quote is from")
     quote: str = Field("", max_length=MAX_TEXT,
                        description="code copied exactly from that file, whole lines")
     reason: str = Field("", max_length=MAX_TEXT,
-                        description="one plain sentence on what the quote shows, no hedge words; "
-                                    "for an unclear item, what the listed files leave open")
+                        description="second_read: one plain sentence on what the quote shows, "
+                                    "no hedge words; for an unclear item, what the listed "
+                                    "files leave open")
+    claim: str = Field("", max_length=MAX_TEXT,
+                       description="large_diff_read: one plain sentence on what is wrong and "
+                                   "what the quote shows; a blocker's has no hedge words")
 
 
 async def _run(fn, *args):
@@ -52,18 +61,28 @@ def register(server: MCPServer, board: Board) -> None:
     @server.tool(annotations=WRITES)
     async def claim_task(task_id: str) -> dict[str, Any]:
         """Claim a task and get everything it needs in one result: its
-        instructions, the findings, and the files with the path to read each
-        from. Calling it again for a task you hold returns the same task, with
-        any items sent back for a retry. Then answer with submit_result."""
+        instructions, the findings or the diff, and the files with the path to
+        read each from. Calling it again for a task you hold returns the same
+        task, with any items sent back for a retry. Then answer with
+        submit_result."""
         return await _run(board.claim, task_id, current_caller.get())
 
     @server.tool(annotations=WRITES)
-    async def submit_result(task_id: str, items: list[AnswerItem]) -> dict[str, Any]:
-        """Send the answer to a task you claimed: one item per finding. Each
-        supported or refuted item's quote is checked against the file it
+    async def submit_result(task_id: str, items: list[AnswerItem],
+                            note: str = "") -> dict[str, Any]:
+        """Send the answer to a task you claimed, as its instructions say:
+        one item per finding. Each quote is checked against the file it
         names; a failing item comes back once with the reason (status retry:
-        resend those items only), then is reported as unverified."""
+        resend those items only), then is reported as unverified. A
+        large_diff_read answer with nothing found is no items and a note."""
         if len(items) > MAX_FINDINGS:
             raise ToolError(f"{len(items)} items, over the {MAX_FINDINGS} limit")
+        if len(note) > MAX_NOTE:
+            raise ToolError(f"the note is over {MAX_NOTE} characters")
         return await _run(board.submit_result, task_id, current_caller.get(),
-                          [i.model_dump() for i in items])
+                          [_fields(i) for i in items], note)
+
+
+def _fields(item: AnswerItem) -> dict:
+    """The item without its empty fields, so the record keeps each kind's own shape."""
+    return {k: v for k, v in item.model_dump().items() if v != ""}

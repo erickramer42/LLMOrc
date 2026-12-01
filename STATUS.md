@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-30.
+Last updated: 2026-12-01.
 
 What works today, what is being measured, what is known to be weak, and
 what comes next. For the system itself see [design.md](docs/design.md);
@@ -16,8 +16,8 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
 | Judge | `j8-claim-quote-linkage` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama; `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 313 regression tests and 50 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
-| MCP server | `mcp_server` 0.4.2 over stdio or HTTP with scoped tokens and an audit log, SDK `mcp==2.3.0` ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md), [ADR-0005](docs/decisions/0005-verify-findings.md), [ADR-0006](docs/decisions/0006-task-board.md), [clients](docs/mcp-clients.md)) |
+| Tests | 326 regression tests and 51 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| MCP server | `mcp_server` 0.4.3 over stdio or HTTP with scoped tokens and an audit log, SDK `mcp==2.3.0` ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md), [ADR-0005](docs/decisions/0005-verify-findings.md), [ADR-0006](docs/decisions/0006-task-board.md), [clients](docs/mcp-clients.md)) |
 | Golden suite | 10/10 at the last live run (3 model fixtures, 7 hedge units); 13 deterministic judge cases since 2026-10-27 |
 
 **Headline numbers (judge j8, round-1 samples, hand-labeled):**
@@ -61,9 +61,12 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   branch's commit (`python -m tasks`); a worker answers each finding
   through `claim_task` and `submit_result`, and every quote is checked
   against the file at that commit before the submitter sees it. The
-  twenty-seventh measurement met its rule, so `large_diff_read` (a
-  2-5K line merge read whole by Lumo) is next. How often Lumo's passed
-  items are right is not yet measured.
+  twenty-seventh measurement met its rule. `large_diff_read` (a merge of
+  up to 6,000 changed lines read whole by Lumo, its findings' quotes
+  checked) is built, and the twenty-eighth measurement is registered in
+  ADR-0002, not run: three large Havne merges, each also read cold by a
+  hosted model. How often Lumo's passed items are right is not yet
+  measured.
 - **Agent tools (ADR-0007), built:** `python <repo>/agent_tools` digests
   ctest and build logs, checks whether a failed test's binary is stale
   in a Ninja tree, checks a reviewer's quotes and named identifiers at a

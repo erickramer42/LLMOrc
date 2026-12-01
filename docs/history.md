@@ -286,6 +286,18 @@ changed.
   is written before its response starts; CI had read the log after a
   401 and found the line missing. Server tests 49 to 50.
 
+### 2026-12-01
+
+- `large_diff_read` `ld1` (board `b3`, server 0.4.3, ADR-0006
+  amendment): the board writes a merge's diff into the task folder and
+  lists its changed files; Lumo's findings are checked like a second
+  read's items, a concern may hedge, and an answer with nothing found
+  needs a note. Tests 313 to 326, server tests 50 to 51.
+- The twenty-eighth measurement is registered (ADR-0002): Lumo's read of
+  three large Havne merges against a hosted-model cold read of each, on
+  the session's tokens, the share of Lumo's findings that are valid, and
+  recall. Not run.
+
 ## Features and measurements, in detail
 
 Each entry is dated. Newer entries supersede older ones where they

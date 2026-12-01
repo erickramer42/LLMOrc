@@ -72,6 +72,17 @@ class Project:
     def show(self, commit: str, path: str) -> str:
         return self.git("show", f"{commit}:{path}")
 
+    def diff(self, base: str, head: str) -> Tuple[str, List[str], int, int]:
+        """The change from base to head, paths tasks never list left out:
+        (the diff, the changed paths present at head, changed lines, files)."""
+        spec = ["--", "."] + [f":(exclude){n.rstrip('/')}" for n in self.never]
+        stat = self.git("diff", "-M", "--shortstat", base, head, *spec)
+        files, lines = (sum(int(n) for n in re.findall(rf"(\d+) {word}", stat))
+                        for word in ("files? changed", "(?:insertion|deletion)"))
+        names = self.git("diff", "-M", "-z", "--name-only", "--diff-filter=d", base, head, *spec)
+        text = self.git("diff", "-M", "--no-color", "--no-ext-diff", base, head, *spec)
+        return text, [n for n in names.split("\0") if n], lines, files
+
     def dirty(self, checkout: Path, paths: List[str]) -> List[str]:
         if not paths:
             return []

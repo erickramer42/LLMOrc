@@ -151,3 +151,40 @@ commit. `submit` refuses the same way, before the task exists, so the
 submitter adds the worktree first. The claim keeps its check, since a
 worktree can move between submit and claim. `BOARD_VERSION` becomes `b2`;
 kinds, items and the checks of quoted items are unchanged.
+
+## Amendment (2026-12-01): large_diff_read ld1
+
+The twenty-seventh measurement met its rule (ADR-0002), so the second
+kind is built, for the twenty-eighth measurement: `large_diff_read`,
+version `ld1`, board `b3`, server 0.4.3.
+- A submitter posts a base and a commit (`submit --kind large_diff_read
+  --base <sha> --commit <sha>`), with an optional question and more
+  files. At submit the board writes the diff (`git diff -M`, paths the
+  project never lists left out) to `<records>/tasks/<task_id>/diff.patch`.
+  The task lists every changed file that exists at the commit, then the
+  submitter's files, the always-listed files and the rules matching them.
+  The claim gives the diff's path apart from the files; Lumo reads both
+  itself, as it reads a second read's files.
+- A diff over 6,000 changed lines (added plus removed) or 80 files is
+  refused at submit, as is an empty one. A 5,000-line merge and its
+  files fit Lumo's window of about 271K tokens with room.
+- The answer is a list of findings, `{finding, severity, file, quote,
+  claim}`: the worker numbers its findings, and severity is `blocker` or
+  `concern`. Each quote is checked as a second read's is, against the
+  named file at the commit, so a quote of a removed line fails. A
+  blocker's claim must not hedge; a concern's may. A failing item comes
+  back once, then is reported as unverified.
+- An answer with nothing found is no items and a note
+  (`submit_result`'s `note`, `submit-result --note`): one line on what
+  was read, so a skipped read cannot pass as a clean one. An empty answer
+  without a note comes back once, then fails the task. A second read
+  takes no note in place of items.
+- The submitter gets back the blockers, the concerns, the unverified
+  items and the note.
+
+`submit_result`'s item carries both kinds' fields (a second read's
+`verdict` and `reason`, a large diff read's `severity` and `claim`),
+each optional, and the kind checks the shape. A note reaches the audit
+log by hash and size only. `BOARD_VERSION` becomes `b3` for the diff
+folder and the note. `second_read` stays `sr2`: its instructions, items
+and checks are unchanged.

@@ -533,7 +533,7 @@ class TaskToolTests(ServerTestCase):
 
     def setUp(self):
         super().setUp()
-        self.projects, _, self.head, work = make_project(self.tmp)
+        self.projects, self.base, self.head, work = make_project(self.tmp)
         self.addCleanup(lambda: subprocess.run(
             ["git", "-C", str(self.tmp / "proj"), "worktree", "remove", "--force", str(work)],
             capture_output=True))
@@ -571,6 +571,31 @@ class TaskToolTests(ServerTestCase):
         self.assertIn("not claimed", early.content[0].text)
         self.assertTrue(bad.is_error)
         self.assertEqual(self.board.list()[0]["state"], "open")
+
+    def test_a_large_diff_read_takes_findings_or_a_note_and_the_note_is_hashed(self):
+        # ADR-0006, amendment of 2026-12-01: the large_diff_read kind (ld1).
+        posted = [self.board.submit("large_diff_read", "demo", self.head,
+                                    {"base": self.base})["task_id"] for _ in range(2)]
+        blocker = {"finding": 0, "severity": "blocker", "file": "core/a.cpp",
+                   "quote": "void tick() { if (count < 10) count++; }",
+                   "claim": "tick() stops at 10 and nothing reports the dropped ticks."}
+        claimed, found, _, empty = self.calls(
+            ("claim_task", {"task_id": posted[0]}),
+            ("submit_result", {"task_id": posted[0], "items": [blocker]}),
+            ("claim_task", {"task_id": posted[1]}),
+            ("submit_result", {"task_id": posted[1], "items": [],
+                               "note": "Read the whole diff; nothing found."}))
+        self.assertTrue(Path(claimed.structured_content["diff"]["read_from"]).is_file())
+        self.assertEqual(found.structured_content["result"]["blockers"][0]["claim"],
+                         blocker["claim"])
+        self.assertEqual(json.loads((self.records / "tasks" / f"{posted[0]}.json")
+                                    .read_text(encoding="utf-8"))["attempts"][0]["items"],
+                         [blocker])
+        self.assertEqual(empty.structured_content["state"], "done")
+        logged = [json.loads(line) for line in
+                  (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
+        note = [e for e in logged if e.get("tool") == "submit_result"][-1]["arguments"]["note"]
+        self.assertEqual(set(note), {"sha256", "chars"})
 
 
 class StdioLaunchTests(unittest.TestCase):
