@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-26.
+Last updated: 2026-11-30.
 
 What works today, what is being measured, what is known to be weak, and
 what comes next. For the system itself see [design.md](docs/design.md);
@@ -16,7 +16,7 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
 | Judge | `j8-claim-quote-linkage` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama; `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 272 regression tests and 49 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 313 regression tests and 49 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.4.1 over stdio or HTTP with scoped tokens and an audit log, SDK `mcp==2.3.0` ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md), [ADR-0005](docs/decisions/0005-verify-findings.md), [ADR-0006](docs/decisions/0006-task-board.md), [clients](docs/mcp-clients.md)) |
 | Golden suite | 10/10 at the last live run (3 model fixtures, 7 hedge units); 13 deterministic judge cases since 2026-10-27 |
 
@@ -64,6 +64,12 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   the twenty-seventh measurement (ADR-0002, registered): the saving on
   Lumo's next real cold read of a Havne diff, against a cold read by a
   hosted-model session; at or under half, `large_diff_read` is next.
+- **Agent tools (ADR-0007), built:** `python <repo>/agent_tools` digests
+  ctest and build logs, checks whether a failed test's binary is stale
+  in a Ninja tree, checks a reviewer's quotes and named identifiers at a
+  commit, and runs a mutant plan with a checked restore. No model. Run
+  on real Havne logs and one real cold-read finding; the mutant runner
+  only on stand-in commands. No session's saving has been counted.
 - **Twenty-sixth measurement, registered (ADR-0002), not run:**
   `verify_findings` on findings by a hosted model and a held-out local
   one (`gpt-oss:20b`), native and quoted, plus a hand-written control

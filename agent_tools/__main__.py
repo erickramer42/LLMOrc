@@ -1,0 +1,260 @@
+"""Short answers for agents about builds, tests and findings. Text on
+stdout (JSON with --json). Exit status: 0 nothing failed (or nothing stale,
+no mutant survived), 1 failures, stale binaries or survivors found, 2 usage
+error or unreadable input, 3 a mutated file could not be restored.
+
+    python -m agent_tools ctest <log> [--build-dir B] [--config Release] [--no-stale]
+    python -m agent_tools build <log> [--build-dir B]
+    python -m agent_tools stale --build-dir B [--config Release] [target ...]
+    python -m agent_tools findings <file or -> --repo R [--commit HEAD]
+    python -m agent_tools mutants <plan.json> --worktree W [--no-baseline]
+    python -m agent_tools mutants --recover --worktree W
+
+ctest reads the build directory from the log's "Test project" line unless
+--build-dir is given, and checks each failed test's binary for staleness.
+stale takes test names or binary paths; with none, every test binary of the
+config. findings checks each finding's quote and backticked names against
+the repository at the commit (text whose cites read path:line followed by
+a backticked quote, or a JSON list of {claim, file, line, quote}). mutants
+runs a plan (agent_tools/mutants.py says its format and rules) and is the
+one command that writes in the project: the mutated file, always restored.
+From any directory, `python <repo>/agent_tools` works the same.
+"""
+
+import argparse
+import dataclasses
+import json
+import os
+import sys
+from pathlib import Path
+
+_PACKAGE = Path(__file__).resolve().parent
+sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
+sys.path.insert(0, str(_PACKAGE.parent))
+
+from agent_tools import VERSION, build_log, ctest_log, findings, mutants, ninja_state  # noqa: E402
+from agent_tools.logtext import read_log  # noqa: E402
+
+_MAX_FAILURES = 15
+_MAX_NOT_RUN = 10
+
+
+def _kb(path: Path) -> str:
+    return f"{path.stat().st_size / 1024:.0f} KB"
+
+
+def _tree(build_dir):
+    if not build_dir or not Path(build_dir).is_dir():
+        return None
+    return ninja_state.load(build_dir)
+
+
+def _ctest_header(run, log: Path) -> str:
+    failed = run.failures()
+    parts = [f"{run.total if run.total is not None else '?'} tests",
+             f"{len(failed)} failed"]
+    if run.not_run:
+        parts.append(f"{len(run.not_run)} not run")
+    if run.real_secs is not None:
+        parts.append(f"{run.real_secs:g} s")
+    if run.total is None and not run.results:
+        parts = ["no ctest results recognized"]
+    return f"ctest {log.name} ({_kb(log)}): " + ", ".join(parts)
+
+
+def ctest_command(args) -> int:
+    log = Path(args.log)
+    run = ctest_log.parse(read_log(log))
+    failed = run.failures()
+    tree = None if args.no_stale else _tree(args.build_dir or run.project)
+    out = [_ctest_header(run, log)]
+    stale_found = False
+    for result in failed[:_MAX_FAILURES]:
+        out += ctest_log.describe(result)
+        if tree is not None:
+            lines, stale = _binary_lines(tree, result.name, args.config, log)
+            stale_found |= stale
+            out += lines
+    if len(failed) > _MAX_FAILURES:
+        rest = failed[_MAX_FAILURES:]
+        out.append(f"... {len(rest)} more failed: " + ", ".join(r.name for r in rest[:30]))
+    if run.not_run:
+        names = ", ".join(f"{n} ({why})" for _, n, why in run.not_run[:_MAX_NOT_RUN])
+        more = len(run.not_run) - _MAX_NOT_RUN
+        out.append(f"not run: {names}" + (f", +{more} more" if more > 0 else ""))
+    if failed and tree is None and not args.no_stale:
+        out.append("stale check skipped: no build directory (pass --build-dir)")
+    if stale_found:
+        out.append("a failed test's binary is stale now: rebuild before reading these failures")
+    if tree is not None and failed and ninja_state.build_running(tree):
+        out.append("a build is running in this tree: the stale check may change when it ends")
+    if args.json:
+        return _json({"failed": [dataclasses.asdict(r) | {"first_error": ctest_log.first_error(
+            r.output) if r.output else []} for r in failed], "digest": out}, 1 if failed else 0)
+    print("\n".join(out))
+    return 1 if failed else 0
+
+
+def _binary_lines(tree, test_name: str, config: str, log: Path) -> tuple[list[str], bool]:
+    exe = ninja_state.test_binary(tree, test_name, config)
+    if exe is None:
+        return ["  binary: not in this build tree's test lists (renamed or removed?)"], False
+    report = ninja_state.check(tree, exe)
+    if report.not_built_here:
+        return [], False
+    lines = ninja_state.describe(tree, report, log.stat().st_mtime)
+    if test_name not in tree.tests:
+        lines[0] += " (by its suite: the test is no longer listed)"
+    return ["  " + x for x in lines], bool(report.stale or report.missing)
+
+
+def build_command(args) -> int:
+    log = Path(args.log)
+    run = build_log.parse(read_log(log))
+    failed = bool(run.steps or run.loose)
+    head = (f"build {log.name} ({_kb(log)}): {len(run.steps)} failed steps, "
+            f"{run.warnings} warning lines")
+    out = [head] + build_log.describe(run)
+    if run.stopped:
+        out.append(run.stopped)
+    tree = _tree(args.build_dir)
+    if tree is not None:
+        for step in run.steps[:5]:
+            target = tree.path(step.target)
+            if target in tree.edges and "LINKER" in tree.edges[target].rule:
+                out += ninja_state.describe(tree, ninja_state.check(tree, target))
+    if args.json:
+        return _json({"steps": [dataclasses.asdict(s) for s in run.steps],
+                      "other_errors": [dataclasses.asdict(e) for e in run.loose[:50]],
+                      "warnings": run.warnings, "digest": out}, 1 if failed else 0)
+    print("\n".join(out))
+    return 1 if failed else 0
+
+
+def _stale_targets(tree, names, config) -> list[str]:
+    if not names:
+        exes = {ninja_state.test_binary(tree, n, config) for n in tree.tests}
+        return sorted(e for e in exes if e in tree.edges)
+    targets = []
+    for name in names:
+        exe = ninja_state.test_binary(tree, name, config)
+        targets.append(exe or tree.path(name))
+    return targets
+
+
+def stale_command(args) -> int:
+    if not Path(args.build_dir).is_dir():
+        print(f"no such build directory: {args.build_dir}", file=sys.stderr)
+        return 2
+    tree = ninja_state.load(args.build_dir)
+    reports = [ninja_state.check(tree, t) for t in _stale_targets(tree, args.targets, args.config)]
+    bad = [r for r in reports if r.stale or r.missing]
+    out = [f"stale {args.build_dir}: {len(reports)} binaries checked, {len(bad)} stale"]
+    if args.targets:
+        for report in reports[:_MAX_FAILURES]:
+            out += ninja_state.describe(tree, report)
+    else:
+        out += [ninja_state.summary(tree, r) for r in bad[:_MAX_FAILURES * 2]]
+    if ninja_state.build_running(tree):
+        out.append("a build is running in this tree: check again when it ends")
+    if args.json:
+        return _json({"stale": [dataclasses.asdict(r) for r in bad], "digest": out}, 1 if bad else 0)
+    print("\n".join(out))
+    return 1 if bad else 0
+
+
+def findings_command(args) -> int:
+    text = sys.stdin.read() if args.source == "-" else Path(args.source).read_text(
+        encoding="utf-8")
+    try:
+        repo = findings.Repo(args.repo, args.commit)
+        items = findings.parse(text)
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(f"cannot check findings: {exc}", file=sys.stderr)
+        return 2
+    checked = [findings.check(f, repo) for f in items]
+    failed = sum(not ok for _, ok in checked)
+    out = [f"findings at {repo.commit[:12]}: {len(items)} checked, {failed} with a failed check"]
+    out += [line for line, _ in checked]
+    if args.json:
+        return _json({"commit": repo.commit, "findings": [
+            dataclasses.asdict(f) | {"facts": line, "ok": ok}
+            for f, (line, ok) in zip(items, checked)], "digest": out}, 1 if failed else 0)
+    print("\n".join(out))
+    return 1 if failed else 0
+
+
+def mutants_command(args) -> int:
+    try:
+        if args.recover:
+            print(mutants.recover(args.worktree))
+            return 0
+        if not args.plan:
+            print("mutants needs a plan file (or --recover)", file=sys.stderr)
+            return 2
+        plan = mutants.load_plan(args.plan, args.worktree)
+        if args.step:
+            return mutants.step_command(plan, args.step, Path(args.logs))
+        out, status = mutants.run_plan(plan, Path(args.plan).resolve(), not args.no_baseline)
+    except mutants.RestoreError as exc:
+        print(f"RESTORE FAILED: {exc}", file=sys.stderr)
+        return 3
+    except (mutants.PlanError, OSError, json.JSONDecodeError) as exc:
+        print(f"cannot run mutants: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json({"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
+def _json(payload: dict, status: int) -> int:
+    payload["version"] = VERSION
+    print(json.dumps(payload, indent=1, default=str))
+    return status
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m agent_tools",
+                                     description="Short digests of build and test output.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("ctest", help="What failed in a ctest log, and where")
+    c.add_argument("log")
+    c.add_argument("--build-dir")
+    c.add_argument("--config", default="Release")
+    c.add_argument("--no-stale", action="store_true")
+    b = sub.add_parser("build", help="What broke in a build log")
+    b.add_argument("log")
+    b.add_argument("--build-dir")
+    s = sub.add_parser("stale", help="Test binaries older than their sources")
+    s.add_argument("--build-dir", required=True)
+    s.add_argument("--config", default="Release")
+    s.add_argument("targets", nargs="*")
+    f = sub.add_parser("findings", help="Check findings' quotes and names at a commit")
+    f.add_argument("source", help="a file of findings, or - for stdin")
+    f.add_argument("--repo", required=True, help="a clone or worktree")
+    f.add_argument("--commit", default="HEAD")
+    m = sub.add_parser("mutants", help="Run a mutant plan: apply, build, test, restore")
+    m.add_argument("plan", nargs="?")
+    m.add_argument("--worktree", required=True)
+    m.add_argument("--no-baseline", action="store_true")
+    m.add_argument("--recover", action="store_true", help="put back a dead run's backup")
+    m.add_argument("--step", help=argparse.SUPPRESS)
+    m.add_argument("--logs", help=argparse.SUPPRESS)
+    for p in (c, b, s, f, m):
+        p.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    if args.command == "mutants":
+        return mutants_command(args)
+    if args.command == "findings" and args.source != "-" and not os.path.isfile(args.source):
+        print(f"no such file: {args.source}", file=sys.stderr)
+        return 2
+    if args.command in ("ctest", "build") and not os.path.isfile(args.log):
+        print(f"no such log: {args.log}", file=sys.stderr)
+        return 2
+    return {"ctest": ctest_command, "build": build_command, "stale": stale_command,
+            "findings": findings_command}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

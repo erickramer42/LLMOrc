@@ -214,6 +214,54 @@ Output is JSON; exit status 0 done, 1 refused or failed, 2 usage error.
 `LLMORCH_RECORDS_DIR` and `LLMORCH_PROJECTS_FILE` move the board and the
 project file. `submit` refuses a commit that no worktree has checked out.
 
+## Agent tools
+
+Short answers about builds, tests, findings and mutants, with no model
+([ADR-0007](decisions/0007-agent-tools.md)). Each runs from any directory
+as `python <repo>/agent_tools`, and each takes `--json`.
+
+```sh
+# A ctest log: what failed, where, and whether each failed test's binary is stale
+python -m agent_tools ctest <log> [--build-dir <dir>] [--config Release] [--no-stale]
+
+# A build or CI log: each failed step's first error, repeats collapsed
+python -m agent_tools build <log> [--build-dir <dir>]
+
+# Test binaries older than their sources, in a Ninja tree
+python -m agent_tools stale --build-dir <dir> [--config Release] [<test name or binary> ...]
+
+# A reviewer's findings checked at a commit: quotes, backticked names, hedges
+python -m agent_tools findings <file or -> --repo <clone or worktree> [--commit <sha>]
+
+# A mutant plan, and recovery after a run that died
+python -m agent_tools mutants <plan.json> --worktree <worktree> [--no-baseline]
+python -m agent_tools mutants --recover --worktree <worktree>
+```
+
+`ctest` reads the build directory from the log's `Test project` line. A
+finding in text cites `path:line` followed by a backticked quote; JSON is a
+list of `{claim, file, line, quote}`. A mutant plan:
+
+```json
+{
+  "lock": ["bash", "<the project's lock script>", "--run"],
+  "build": "cmake --build build --config Release --target {target}",
+  "test": "ctest --test-dir build -C Release -R {kill} --timeout 120",
+  "mutants": [{"file": "core/src/x.cpp", "line": 120, "old": "n < limit",
+               "new": "n <= limit", "kill": "^Suite\\.Case$", "target": "test_core"}]
+}
+```
+
+A string command runs through `bash -c` with `{target}`, `{kill}` and
+`{file}` shell-quoted; a list command is an argument list. With `lock`,
+each mutant's step (apply, build, test, restore, rebuild) runs inside one
+call of the lock command. Logs and the backup live under the worktree's
+git directory, in `agent_tools/mutants/`.
+
+Exit status: 0 nothing failed (no stale binary, no survivor), 1 failures,
+stale binaries, failed checks or survivors, 2 usage error or a refused
+plan, 3 a mutated file not restored.
+
 ## Golden suite
 
 3 live-model fixtures and 7 deterministic guardrail units. Each fixture

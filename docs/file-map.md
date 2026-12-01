@@ -27,7 +27,7 @@ together, see [design.md](design.md); for the current versions, see
 `eval_harness.common` sits on `retrieval`; `round1` and `round2` on
 `common` and `debate`; `replay` on `common`, `adjudication` and
 `diff_reader`. The probe and bake-off import only `reviewer_prompt`,
-`eval_harness.raw_call` and `review_fixtures`. `tasks` sits on `adjudication`. `tests/` sits on top.
+`eval_harness.raw_call` and `review_fixtures`. `tasks` and `agent_tools` sit on `adjudication`. `tests/` sits on top.
 
 ## MCP server
 
@@ -59,6 +59,22 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `claim`, `submit-result`. |
 | `projects.example.json` | The shape of the git-ignored `projects.json`. |
 | `tests/test_tasks.py` | The board's tests on a temporary repository with a worktree. |
+
+## Agent tools
+
+Short answers for a hosted agent about builds, tests, findings and mutants, with no model ([ADR-0007](decisions/0007-agent-tools.md)). Core-side: imports `adjudication` for the hedge patterns, never `mcp`; reads only, except the mutant runner.
+
+| Path | Purpose |
+|---|---|
+| `agent_tools/__main__.py` | The command line: `ctest`, `build`, `stale`, `findings`, `mutants`; runs as `python <repo>/agent_tools` from any directory. |
+| `agent_tools/logtext.py` | A log as clean lines: UTF-8, no carriage returns or color codes, GitHub Actions prefixes removed; source locations as `path:line`. |
+| `agent_tools/ctest_log.py` | A ctest log parsed into results and totals; each failure's first error and the last case a hung or crashed binary started. |
+| `agent_tools/build_log.py` | A build log parsed into failed Ninja steps and their errors (MSVC, GCC, Clang, linkers, CMake, Ninja), repeats collapsed. |
+| `agent_tools/ninja_state.py` | A Ninja tree read without Ninja: the link graph, `.ninja_deps`, the test-to-binary map from the test lists, and the stale check by file times. |
+| `agent_tools/findings.py` | Reviewer findings parsed from text or JSON and checked at a commit: quotes, backticked names, hedges. |
+| `agent_tools/mutants.py` | The mutant runner: the plan, its refusals, backup and recovery, the step under a lock, the restore with its touch and checksum. |
+| `tests/test_agent_tools.py` | The log digests, the stale check on a synthetic Ninja tree, the findings check on a temporary repository, and the CLI. |
+| `tests/test_agent_mutants.py` | The mutant runner on a temporary worktree with Python stand-ins for the build and the test. |
 
 ## Repo context
 
@@ -132,4 +148,4 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `docs/file-map.md` | This file. |
 | `docs/portability_guide.md` | Adapting the tribunal to another codebase. |
 | `docs/history.md` | The dated engineering log. |
-| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings) and ADR-0006 (the task board). |
+| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board) and ADR-0007 (the agent tools). |
