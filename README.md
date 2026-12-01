@@ -82,6 +82,7 @@ false-positive class has resisted every lever tried. Details:
 | Work handed between models, every quote checked | [tasks/](tasks/) |
 | Short answers for coding agents, no model | [agent_tools/](agent_tools/) |
 | Reviews and checks served to MCP clients | [mcp_server/](mcp_server/) |
+| The layers around the models: built, measured, next | [docs/layers.md](docs/layers.md) |
 | What was measured, what shipped, what did not | [docs/results.md](docs/results.md) |
 | How decisions were made, predictions included | [docs/decisions/](docs/decisions/) |
 | Current state, every file, the backlog | [STATUS.md](STATUS.md), [docs/file-map.md](docs/file-map.md) |

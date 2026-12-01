@@ -147,6 +147,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `STATUS.md` | Current state, work in progress, limitations, backlog and conventions. |
 | `docs/design.md` | The pipeline and the design decisions behind it. |
 | `docs/results.md` | What was measured, what shipped, and what did not. |
+| `docs/layers.md` | The layers around the models (prompt, grounding, tools, access, guardrails, cache, router, observability): which are built, what each was measured to do, what is next, and the work they make possible. |
 | `docs/usage.md` | Every command. |
 | `docs/mcp-clients.md` | The MCP clients run against the server, dated, with what each run checked and showed; what was read in a client's source and not yet run, apart. |
 | `docs/file-map.md` | This file. |
