@@ -192,9 +192,8 @@ than being measured alone.
   LiveView page; the diff removes it. A matching proposal would start a
   new baseline.
 - **#22 Size limits.** Source files stay under 1,000 lines and functions
-  under 80. Over them: `tests/test_deterministic.py`,
-  `retrieval.build_context_pack`, `mcp_server.server.build_server` and
-  `indexer.build_index`. Each split is a moves-only commit first; the
+  under 80. Over them: `retrieval.build_context_pack` and
+  `mcp_server.server.build_server`. Each split is a moves-only commit first; the
   pack is model-facing, so its split leaves every pack byte-identical,
   pinned by tests.
 

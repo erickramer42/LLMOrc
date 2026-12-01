@@ -528,32 +528,15 @@ def build_index(target_root: str, use_llm: bool = True) -> dict:
         rel = rel_path.as_posix()
         if path.suffix not in src_exts:
             if path.suffix in (".md", ".yml", ".yaml") or "CMakeLists" in path.name:
-                index["files"].append({
-                    "path": rel, "purpose": _PURPOSE_HINTS.get(
-                        next((k for k in _PURPOSE_HINTS if k in rel), ""),
-                        "Configuration or docs"),
-                    "layer": "meta",
-                })
+                index["files"].append(_meta_entry(rel))
             continue
 
         text = path.read_text(encoding="utf-8", errors="replace")
-        digest = _file_digest(path)
-
-        purpose = None
         if not use_llm:
             purpose = _header_purpose(text)
         else:
-            entry = cache.get(rel) or {}
-            if (entry.get("digest") == digest
-                    and entry.get("model") == summary_model
-                    and entry.get("prompt_version") == SUMMARY_PROMPT_VERSION):
-                purpose = entry.get("purpose")
-            if not purpose:
-                purpose = llm_purpose(summary_model, rel, text)
-                cache[rel] = {"digest": digest, "model": summary_model,
-                              "prompt_version": SUMMARY_PROMPT_VERSION,
-                              "purpose": purpose or ""}
-                _save_cache(cache)
+            purpose = _cached_purpose(cache, summary_model, rel, text,
+                                      _file_digest(path))
 
         index["files"].append({
             "path": rel,
@@ -584,6 +567,36 @@ def build_index(target_root: str, use_llm: bool = True) -> dict:
         f["blob"] = blobs.get(f["path"])
 
     return index
+
+
+def _meta_entry(rel: str) -> dict:
+    """A build, docs or CI file's entry: a path-derived purpose hint and
+    layer 'meta'."""
+    return {
+        "path": rel, "purpose": _PURPOSE_HINTS.get(
+            next((k for k in _PURPOSE_HINTS if k in rel), ""),
+            "Configuration or docs"),
+        "layer": "meta",
+    }
+
+
+def _cached_purpose(cache: dict, summary_model: str, rel: str, text: str,
+                    digest: str) -> Optional[str]:
+    """The summary model's purpose for a file: from the cache when its
+    digest, model and prompt version match, else a new call, saved."""
+    entry = cache.get(rel) or {}
+    purpose = None
+    if (entry.get("digest") == digest
+            and entry.get("model") == summary_model
+            and entry.get("prompt_version") == SUMMARY_PROMPT_VERSION):
+        purpose = entry.get("purpose")
+    if not purpose:
+        purpose = llm_purpose(summary_model, rel, text)
+        cache[rel] = {"digest": digest, "model": summary_model,
+                      "prompt_version": SUMMARY_PROMPT_VERSION,
+                      "purpose": purpose or ""}
+        _save_cache(cache)
+    return purpose
 
 
 def _cache_path() -> Path:
