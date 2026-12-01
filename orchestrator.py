@@ -52,7 +52,10 @@ def run_index(target: str, use_llm: bool, out_path: str = None) -> None:
     or its summary prompt."""
     from indexer import build_index, save_index
 
-    index = build_index(target, use_llm=use_llm)
+    try:
+        index = build_index(target, use_llm=use_llm)
+    except FileNotFoundError as exc:
+        raise SystemExit(f"ERROR: {exc}") from None
     out_path = save_index(index, out_path)
     print(f"Wrote {out_path}: {len(index['files'])} files, "
           f"{len(index['types'])} types, "

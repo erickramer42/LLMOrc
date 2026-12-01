@@ -6,9 +6,9 @@ debate's own."""
 
 import hashlib
 import json
+import logging
 import math
 import re
-import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +30,8 @@ from diff_reader import diff_paths
 from file_metadata import get_layer_constraints, identify_layer
 from retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
 from reviewer_prompt import PROMPT_VERSION, AUTO_ENGINEER_PROMPT
+
+log = logging.getLogger(__name__)
 
 # Transcript templates
 # Model-facing text. Editing any of these is a prompt edit: bump
@@ -266,16 +268,14 @@ def _prepare(code_diff: str, code_context: str, header_artifact: bool,
     # Context pack retrieval
     pack_text, pack_report, symbols = _retrieve_pack(code_diff, index_path)
     if pack_report.get("error"):
-        print(f"WARNING: repo context retrieval unavailable "
-              f"({pack_report['error']}); continuing without it.",
-              file=sys.stderr)
+        log.warning(f"WARNING: repo context retrieval unavailable "
+                    f"({pack_report['error']}); continuing without it.")
     mismatched = _base_mismatch(pack_report)
     if mismatched:
-        print(f"WARNING: the repo context index (commit "
-              f"{pack_report.get('index_commit')}) holds another version of "
-              f"{', '.join(mismatched)} than this diff starts from, so its "
-              f"pack may describe other code. Index the diff's base.",
-              file=sys.stderr)
+        log.warning(f"WARNING: the repo context index (commit "
+                    f"{pack_report.get('index_commit')}) holds another version of "
+                    f"{', '.join(mismatched)} than this diff starts from, so its "
+                    f"pack may describe other code. Index the diff's base.")
     # The record keeps the exact pack the agents saw: repo_context.json is
     # overwritten on every re-index, so this is the only surviving copy.
     pack_report["sha256"] = text_sha256(pack_text) if pack_text else None
@@ -432,8 +432,7 @@ def _notify(on_progress: Optional[Callable[[dict], None]], **event) -> None:
     try:
         on_progress(dict(event))
     except Exception as exc:  # the debate and its record matter more
-        print(f"WARNING: progress callback failed: {type(exc).__name__}: {exc}",
-              file=sys.stderr)
+        log.warning(f"WARNING: progress callback failed: {type(exc).__name__}: {exc}")
 
 
 def run_debate(proposal: str, code_diff: str = "", code_context: str = "",

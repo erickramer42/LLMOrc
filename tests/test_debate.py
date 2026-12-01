@@ -160,6 +160,13 @@ class DebateTests(NoSleep):
         self.assertTrue(Path(result["decision_record_path"]).exists())
         self.assertIn("progress callback failed", err.getvalue())
 
+    def test_library_warnings_go_through_the_module_logger(self):
+        # One way to warn: the debate's logger, as agent_client's, never print.
+        with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN), \
+                self.assertLogs("debate", "WARNING") as notes:
+            debate.run_debate("p", QUOTED_DIFF, "", on_progress=lambda _e: 1 / 0)
+        self.assertIn("progress callback failed: ZeroDivisionError", notes.output[0])
+
     def test_check_input_refuses_as_a_debate_would_without_a_model_call(self):
         with fake_ollama() as post:
             empty = debate.check_input("p", "", "")

@@ -24,6 +24,7 @@ import adjudication  # noqa: E402
 import debate  # noqa: E402
 import golden_tests  # noqa: E402
 import indexer  # noqa: E402
+import orchestrator  # noqa: E402
 import retrieval  # noqa: E402
 from agent_client import failure_result  # noqa: E402
 from eval_harness import common, corpus, runaway  # noqa: E402
@@ -101,6 +102,14 @@ class RepoContextTests(unittest.TestCase):
                         contextlib.redirect_stderr(stderr):
                     self.assertEqual(indexer._load_cache(), {}, bad)
                 self.assertIn("summary cache", stderr.getvalue())
+
+    def test_a_missing_target_raises_and_only_the_cli_exits(self):
+        # Library code raises; orchestrator turns it into the exit.
+        missing = str(Path(tempfile.gettempdir()) / "no-such-repo-for-the-indexer")
+        with self.assertRaisesRegex(FileNotFoundError, "target repo not found"):
+            indexer.build_index(missing, use_llm=False)
+        with self.assertRaisesRegex(SystemExit, "ERROR: target repo not found"):
+            orchestrator.run_index(missing, use_llm=False)
 
     def test_llm_failure_yields_no_purpose(self):
         with mock.patch.object(indexer, "call_agent",

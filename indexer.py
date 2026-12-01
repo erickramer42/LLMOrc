@@ -24,9 +24,9 @@ retrieval.PACK_FORMAT_VERSION.
 
 import hashlib
 import json
+import logging
 import re
 import subprocess
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -36,6 +36,8 @@ from config import MODELS, TEMPERATURE_RETRY
 from file_metadata import identify_layer
 from retrieval import (CONTEXT_PATH, PURPOSE_LIMIT, QUEUED_CONN_RE,
                        SNIPPET_LIMIT, blank_comments, clip)
+
+log = logging.getLogger(__name__)
 
 CACHE_PATH = Path(__file__).resolve().parent / "repo_context_cache.json"
 
@@ -500,7 +502,7 @@ def build_index(target_root: str, use_llm: bool = True) -> dict:
     save_index."""
     root = Path(target_root).resolve()
     if not root.is_dir():
-        raise SystemExit(f"ERROR: target repo not found: {root}")
+        raise FileNotFoundError(f"target repo not found: {root}")
 
     summary_model = MODELS["auto_engineer"]
     source_commit, source_dirty = _git_source(root)
@@ -617,8 +619,8 @@ def _load_cache() -> dict:
         reason = f"a JSON {type(cache).__name__}, expected an object"
     except (OSError, ValueError) as exc:
         reason = f"{type(exc).__name__}: {exc}"
-    print(f"WARNING: summary cache {p} is unreadable ({reason}); "
-          "starting empty, it will be rewritten.", file=sys.stderr)
+    log.warning(f"WARNING: summary cache {p} is unreadable ({reason}); "
+                "starting empty, it will be rewritten.")
     return {}
 
 
