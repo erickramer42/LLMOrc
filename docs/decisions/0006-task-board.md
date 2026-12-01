@@ -139,3 +139,15 @@ version `sr2`, server 0.4.1:
 
 `BOARD_VERSION` stays `b1`: the store, claims and checks of quoted items
 are unchanged.
+
+## Amendment (2026-11-30): a submission needs a checkout at its commit
+
+A claim reads files from the worktree whose HEAD is the task's commit, and
+refuses when none is. A work branch moves on after its cold read, so a
+task posted at the reviewed commit could be refused at every claim, and
+the worker learned it only after a tool call: Lumo's first two claims of a
+real task (2026-11-30) failed this way until a worktree was added at that
+commit. `submit` refuses the same way, before the task exists, so the
+submitter adds the worktree first. The claim keeps its check, since a
+worktree can move between submit and claim. `BOARD_VERSION` becomes `b2`;
+kinds, items and the checks of quoted items are unchanged.

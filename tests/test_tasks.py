@@ -166,11 +166,18 @@ class ClaimTests(BoardTestCase):
     def test_no_checkout_at_the_commit_refuses_the_claim_and_leaves_the_task_open(self):
         at_base = self.post(commit=self.base)
         self.board.claim(at_base, "lumo")  # the main clone is at the base
-        _git(self.work, "checkout", "-q", "--detach", self.base)
         task_id = self.post()
+        _git(self.work, "checkout", "-q", "--detach", self.base)
         with self.assertRaisesRegex(TaskError, "no checkout"):
             self.board.claim(task_id, "lumo")
         self.assertEqual(self.record(task_id)["state"], "open")
+
+    def test_no_checkout_at_the_commit_refuses_the_submission(self):
+        # A branch moves on after its cold read; the worker would fail every claim.
+        _git(self.work, "checkout", "-q", "--detach", self.base)
+        with self.assertRaisesRegex(TaskError, "no checkout of .* is at"):
+            self.post()
+        self.assertEqual(self.board.list(), [])
 
     def test_uncommitted_changes_to_a_listed_file_refuse_the_claim(self):
         (self.work / "core" / "a.cpp").write_text(BASE, encoding="utf-8")

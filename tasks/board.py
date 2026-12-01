@@ -23,7 +23,7 @@ import adjudication
 from tasks import kinds
 from tasks.projects import Project, ProjectError, load_project
 
-BOARD_VERSION = "b1"
+BOARD_VERSION = "b2"
 OPEN, CLAIMED, DONE, FAILED = "open", "claimed", "done", "failed"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
@@ -114,6 +114,7 @@ class Board:
             payload = spec["payload"](payload)
             proj = self._project(project)
             full = proj.resolve(commit)
+            proj.checkout(full)
             cited = [proj.check_path(p) for p in spec["cited"](payload)]
             files = list(dict.fromkeys(cited + list(proj.always) + proj.matching_rules(cited)))
             _deny(proj, payload, "the task")

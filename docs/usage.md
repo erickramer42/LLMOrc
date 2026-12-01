@@ -212,7 +212,7 @@ worktree or the main clone, with no uncommitted changes to the files the
 task lists; the worker reads each file from the path the claim gives.
 Output is JSON; exit status 0 done, 1 refused or failed, 2 usage error.
 `LLMORCH_RECORDS_DIR` and `LLMORCH_PROJECTS_FILE` move the board and the
-project file.
+project file. `submit` refuses a commit that no worktree has checked out.
 
 ## Golden suite
 
