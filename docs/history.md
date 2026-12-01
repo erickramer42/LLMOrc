@@ -257,6 +257,32 @@ changed.
   local configuration (`projects.json`). Not yet run with Lumo. Tests 249
   to 272, server tests 46 to 49.
 
+### 2026-11-27
+
+- The twenty-seventh measurement's first sample does not count (ADR-0002
+  amendment): Lumo answered two test-gap findings `unclear` with no
+  reason, and the task listed no test file. `second_read` `sr2`, server
+  0.4.1 (ADR-0006 amendment): a submission lists more files, and an
+  unclear item needs its reason. Tests 272 to 274.
+- Backlog #22: the regression suite split into `tests/support.py` and
+  six files by purpose (the 272 test ids unchanged), and
+  `indexer.build_index` into its steps (the index unchanged).
+
+### 2026-11-30
+
+- A submission needs a checkout at its commit (board `b2`, ADR-0006
+  amendment): Lumo's first claims of a real task failed because the
+  work branch had moved on. Tests 274 to 275.
+- `agent_tools` (ADR-0007): ctest and build log digests, a stale-binary
+  check on a Ninja tree, a pre-check of a reviewer's quotes and named
+  identifiers at a commit, and a mutant runner with a checked restore;
+  no model. Tests 275 to 313.
+- The twenty-seventh measurement met its rule (ADR-0002): a
+  `second_read` through the board cost the submitting session about
+  11,000 tokens against 79,093 for the cold read of the same Havne diff,
+  with all three of Lumo's items passing the checks and agreed by the
+  session. `large_diff_read` is next.
+
 ## Features and measurements, in detail
 
 Each entry is dated. Newer entries supersede older ones where they

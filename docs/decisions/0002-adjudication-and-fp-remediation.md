@@ -51,7 +51,7 @@ results; changes made after seeing data are dated amendments.
 | [Twenty-Fifth Measurement: The Engineer at Verdict Level (Offline)](#twenty-fifth-measurement-the-engineer-at-verdict-level-offline) | 2026-10-27 | Round-1 verdicts of laguna paired with each engineer, blockers rejecting or as concerns | `gpt-oss:20b` with its blockers rejecting earns a confirmation sample (misses 5 to 3 of 22); as concerns it fails |
 | [Corpus v2: Forward Diffs of the Commits That Introduced the Bugs](#corpus-v2-forward-diffs-of-the-commits-that-introduced-the-bugs) | 2026-10-27 | Bug fixtures rebuilt as the commits that introduced each bug, without the fix comments v1's diffs leak | Built; baseline not yet run |
 | [Twenty-Sixth Measurement: Other Reviewers' Findings Under the Guardrails](#twenty-sixth-measurement-other-reviewers-findings-under-the-guardrails) | 2026-11-19 | `verify_findings` on findings by `claude-opus-5-5`, `gpt-oss:20b` and a hand-written control, native and quoted | Registered, not run |
-| [Twenty-Seventh Measurement: The Task Board's Saving](#twenty-seventh-measurement-the-task-boards-saving) | 2026-11-26 | A submitter's tokens for a `second_read` through the task board against a hosted-model cold read of the same diff | Registered, not run |
+| [Twenty-Seventh Measurement: The Task Board's Saving](#twenty-seventh-measurement-the-task-boards-saving) | 2026-11-26 | A submitter's tokens for a `second_read` through the task board against a hosted-model cold read of the same diff | Rule met: about 11,000 tokens against 79,093 (14%); `large_diff_read` next |
 
 ## Context
 
@@ -6328,7 +6328,9 @@ What the section left open, fixed here before the first sample:
 
 ## Twenty-Seventh Measurement: The Task Board's Saving
 
-**Status (2026-11-26): registered before any sample. Not run.**
+**Status (2026-11-30): rule met. Route B, the board, cost about 11,000
+tokens against route A's 79,093 on the same diff (about 14%);
+`large_diff_read` is next.**
 
 **Why.** The task board (ADR-0006) exists to save a Havne session the
 tokens of checking another reviewer's findings. Whether it does is
@@ -6375,3 +6377,41 @@ that passed the board's checks and that the session checked. The ship
 rule and the prediction are unchanged. The board changed before the next
 sample: `second_read` `sr2` (ADR-0006, amendment of 2026-11-27) lets the
 submitter list the test files, and an unclear item must give its reason.
+
+### Result (2026-11-30): route B at about 14% of route A, so the rule is met
+
+The second task on the same commit (`task_20261127_183311_7f29c5`,
+2026-11-27) is not counted: both items came back supported and passed
+the board's checks, but whether the submitting session checked them
+itself was not recorded, and no later session could tell.
+
+The counted sample is `task_20261201_004011_c40c41`: a `second_read`
+(`sr2`, board `b1`) of three findings that a cold read by a
+`claude-opus-5-5` session raised on Havne's commit `06d48e97` (branch
+`feat/v091-sim-gateway-unlock`), with two core headers, a core source
+file and two test files listed. Lumo answered all three on its first
+attempt: two supported, one refuted, each with a quote that passed the
+board's checks. The submitting session checked the three items in the
+code and agreed with each, the refuted one included.
+
+| Route | Tokens | Source |
+|---|---|---|
+| A, the cold read | 79,093 | its usage report |
+| B, the board | about 11,000 | the submitting session's count: the findings file, a quote pre-check, submit, list, get and its own check of the items |
+
+Route B is about 14% of route A, under half, so by the ship rule
+`second_read` is the baseline and `large_diff_read` is next. Both
+numbers fall inside the prediction's ranges (10-25K against 50-100K).
+
+What qualifies it:
+- Route A here is the cold read that raised the findings, not a
+  separate cold read that checks them; it is what checking the findings
+  costs a session today, and the first sample's route A (83,807 tokens)
+  was of the same size.
+- Route B's figure is the session's own estimate; the record's
+  `caller_tokens` holds it, replacing a report of 9,000 made before the
+  session's check. The record's `result_chars` (6,760) counts every
+  fetch, one of them by another session.
+- One diff and three findings. Lumo's three verdicts agreeing with the
+  session's check is an observation, not a measured accuracy; that is a
+  later measurement, as registered.

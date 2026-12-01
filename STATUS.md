@@ -56,14 +56,14 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   any other reviewer's findings: a finding that cites a line number
   instead of quoting code, or hedges, is demoted whether or not it is
   right.
-- **Task board (ADR-0006), built, not yet run with Lumo:** a session
-  posts a `second_read` of another reviewer's findings at a work
+- **Task board (ADR-0006), run with Lumo on real Havne tasks:** a
+  session posts a `second_read` of another reviewer's findings at a work
   branch's commit (`python -m tasks`); a worker answers each finding
   through `claim_task` and `submit_result`, and every quote is checked
-  against the file at that commit before the submitter sees it. Next:
-  the twenty-seventh measurement (ADR-0002, registered): the saving on
-  Lumo's next real cold read of a Havne diff, against a cold read by a
-  hosted-model session; at or under half, `large_diff_read` is next.
+  against the file at that commit before the submitter sees it. The
+  twenty-seventh measurement met its rule, so `large_diff_read` (a
+  2-5K line merge read whole by Lumo) is next. How often Lumo's passed
+  items are right is not yet measured.
 - **Agent tools (ADR-0007), built:** `python <repo>/agent_tools` digests
   ctest and build logs, checks whether a failed test's binary is stale
   in a Ninja tree, checks a reviewer's quotes and named identifiers at a
@@ -98,6 +98,7 @@ and each is in ADR-0002 in full.
 | 23rd | `gpt-oss:20b` as the engineer instead of `gemma4:12b` (the engineer's first measurement) | Not shipped: it found more known bugs (recall in any item 0.74 against 0.51) but raised 0.24 false blockers per review against a bar of 0.10 |
 | 24th | `gpt-oss:20b` as the reviewer | Not shipped: recall 0.31 against laguna's 0.44, false positives 0.73 times laguna's; the union of both models raises recall to 0.56 but false positives to 0.74 per review |
 | Runaway diagnostic | Abort a reply whose thinking repeats (#19) | Closed: of 3 runaways with whole thinking, 1 looped and 2 kept reopening their conclusion; no repetition threshold separates them from long accepted replies, and an early retry at a token budget cuts more valid findings than false ones |
+| 27th | A `second_read` through the task board instead of a hosted-model cold read | Rule met: about 11,000 submitter tokens against 79,093 (14%) on one Havne diff; `large_diff_read` is next |
 
 ## Known limitations
 
