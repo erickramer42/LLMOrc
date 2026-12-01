@@ -364,14 +364,13 @@ def _validate_engineer(raw):
     return normalize_agent_output(raw, "engineer")
 
 
-def _record_inputs(setup: _Setup, proposal: str, original_proposal: str,
-                   code_diff: str, code_context: str,
-                   header_artifact: bool) -> dict:
+def _record_inputs(setup: _Setup, proposal: str, code_diff: str,
+                   code_context: str, header_artifact: bool) -> dict:
     return {
-        # the final proposal: grown by feedback before v11.1, since then
-        # the original, kept so records read alike
+        # Records before v11.1 grew the proposal with feedback; both keys
+        # stay so every record reads alike.
         "proposal": proposal,
-        "original_proposal": original_proposal,
+        "original_proposal": proposal,
         "header_artifact": header_artifact,
         "file_path": setup.file_path or None,
         "layer": setup.layer,
@@ -411,6 +410,39 @@ def _run_settings(setup: _Setup, mode: str, max_rounds: int,
             # the pack's template and format, not its input-derived text
             REPO_CONTEXT_TEMPLATE + PACK_FORMAT_VERSION if setup.pack_text else ""),
     }
+
+
+class _Run(NamedTuple):
+    setup: _Setup
+    check: dict
+    rounds: List[dict]
+    arms: dict
+    agent_failures: List[str]
+    verdict: str
+    record: Path
+
+
+def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
+              proposal: str, code_diff: str, code_context: str,
+              header_artifact: bool, index_path: Optional[str],
+              records_dir: Optional[Path] = None,
+              interface: Optional[dict] = None) -> _Run:
+    """What every entry point shares: setup, the input check, the record.
+    rounds_fn(setup) runs only on accepted input and returns (rounds, arms,
+    agent_failures, verdict); refused input gets its verdict and no round."""
+    setup = _prepare(code_diff, code_context, header_artifact, index_path)
+    check = _input_check(setup, proposal, code_diff, code_context)
+    rounds, arms, failures, verdict = [], {}, [], check["verdict"]
+    if verdict is None:
+        rounds, arms, failures, verdict = rounds_fn(setup)
+    settings = _run_settings(setup, mode, max_rounds, check)
+    if interface is not None:
+        settings["interface"] = interface
+    record = _save_decision_record(
+        record_id, _record_inputs(setup, proposal, code_diff, code_context, header_artifact),
+        verdict, rounds, settings, failures,
+        round2_arms=arms if mode == PAIR_MODE else None, output_dir=records_dir)
+    return _Run(setup, check, rounds, arms, failures, verdict, record)
 
 
 def check_input(proposal: str, code_diff: str = "", code_context: str = "",
@@ -465,50 +497,42 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
         debate_id = new_debate_id()
     elif not DEBATE_ID_PATTERN.fullmatch(debate_id):
         raise ValueError(f"not a debate id: {debate_id!r}")
-    setup = _prepare(code_diff, code_context, header_artifact, index_path)
-    check = _input_check(setup, proposal, code_diff, code_context)
 
-    round_history: List[dict] = []
-    agent_failures: List[str] = []
-    final_verdict = check["verdict"]  # set only when the input is refused
-    rounds = range(1, MAX_DEBATE_ROUNDS + 1) if final_verdict is None else ()
-    critiques = ""
-    for round_num in rounds:
-        entry = _run_round(setup, proposal, round_num, critiques=critiques,
-                           on_progress=on_progress)
-        round_history.append(entry)
+    def rounds_fn(setup: _Setup):
+        round_history: List[dict] = []
+        agent_failures: List[str] = []
+        final_verdict, critiques = None, ""
+        for round_num in range(1, MAX_DEBATE_ROUNDS + 1):
+            entry = _run_round(setup, proposal, round_num, critiques=critiques,
+                               on_progress=on_progress)
+            round_history.append(entry)
 
-        # Fail closed on unusable agent output
-        agent_failures = _agent_failures(entry)
-        if agent_failures:
-            final_verdict = AGENT_FAILURE_VERDICT
-            break
+            # Fail closed on unusable agent output
+            agent_failures = _agent_failures(entry)
+            if agent_failures:
+                final_verdict = AGENT_FAILURE_VERDICT
+                break
 
-        final_verdict = _judge(entry)
-        if final_verdict:
-            break
+            final_verdict = _judge(entry)
+            if final_verdict:
+                break
 
-        # Feed the critiques back: the next round's transcript shows this
-        # round's replies, and only this round's, after the code
-        critiques = _critiques_section(entry)
+            # Feed the critiques back: the next round's transcript shows this
+            # round's replies, and only this round's, after the code
+            critiques = _critiques_section(entry)
+        return round_history, {}, agent_failures, final_verdict
 
-    settings = _run_settings(setup, DEBATE_MODE, MAX_DEBATE_ROUNDS, check)
-    settings["interface"] = dict(interface or {"name": "cli"})
-    decision_record = _save_decision_record(
-        debate_id,
-        _record_inputs(setup, proposal, proposal, code_diff, code_context,
-                       header_artifact),
-        final_verdict, round_history, settings, agent_failures,
-        output_dir=records_dir)
-
+    run = _run_mode(DEBATE_MODE, debate_id, MAX_DEBATE_ROUNDS, rounds_fn, proposal,
+                    code_diff, code_context, header_artifact, index_path,
+                    records_dir=records_dir, interface=dict(interface or {"name": "cli"}))
     result = {
         "debate_id": debate_id,
-        "final_verdict": final_verdict,
-        "rounds_completed": len(round_history),
-        "decision_record_path": str(decision_record),
-        "critique_summary": _critique_summary(round_history),
+        "final_verdict": run.verdict,
+        "rounds_completed": len(run.rounds),
+        "decision_record_path": str(run.record),
+        "critique_summary": _critique_summary(run.rounds),
     }
-    return _with_diagnostics(result, agent_failures, setup, check)
+    return _with_diagnostics(result, run.agent_failures, run.setup, run.check)
 
 
 def _run_round(setup: _Setup, proposal: str, round_num: int,
@@ -674,31 +698,23 @@ def run_round1_review(proposal: str, code_diff: str = "", code_context: str = ""
     failed), and no engineer entry in its one round. Refused input, as in
     a debate, gets its verdict and no round."""
     measurement_id = _new_id("round1")
-    setup = _prepare(code_diff, code_context, header_artifact, index_path)
-    check = _input_check(setup, proposal, code_diff, code_context)
 
-    rounds: List[dict] = []
-    agent_failures: List[str] = []
-    verdict = check["verdict"]
-    if verdict is None:
-        rounds = [_run_round(setup, proposal, 1, with_engineer=False)]
-        agent_failures = _agent_failures(rounds[0])
-        verdict = AGENT_FAILURE_VERDICT if agent_failures else MEASUREMENT_VERDICT
-    record = _save_decision_record(
-        measurement_id,
-        _record_inputs(setup, proposal, proposal, code_diff, code_context,
-                       header_artifact),
-        verdict, rounds, _run_settings(setup, MEASUREMENT_MODE, 1, check),
-        agent_failures)
+    def rounds_fn(setup: _Setup):
+        entry = _run_round(setup, proposal, 1, with_engineer=False)
+        failures = _agent_failures(entry)
+        return [entry], {}, failures, (AGENT_FAILURE_VERDICT if failures
+                                       else MEASUREMENT_VERDICT)
 
+    run = _run_mode(MEASUREMENT_MODE, measurement_id, 1, rounds_fn, proposal,
+                    code_diff, code_context, header_artifact, index_path)
     result = {
         "measurement_id": measurement_id,
-        "final_verdict": verdict,
-        "record_path": str(record),
-        "blockers": sum(len(e["reviewer"].get("blockers", []) or []) for e in rounds),
-        "attempts": sum(len(e["telemetry"]["reviewer"]) for e in rounds),
+        "final_verdict": run.verdict,
+        "record_path": str(run.record),
+        "blockers": sum(len(e["reviewer"].get("blockers", []) or []) for e in run.rounds),
+        "attempts": sum(len(e["telemetry"]["reviewer"]) for e in run.rounds),
     }
-    return _with_diagnostics(result, agent_failures, setup, check)
+    return _with_diagnostics(result, run.agent_failures, run.setup, run.check)
 
 
 def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = "",
@@ -716,38 +732,31 @@ def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = 
     if every attempt failed), and only an auto_engineer entry in its one
     round."""
     measurement_id = _new_id("engineer")
-    setup = _prepare(code_diff, code_context, header_artifact, index_path)
-    check = _input_check(setup, proposal, code_diff, code_context)
 
-    rounds: List[dict] = []
-    agent_failures: List[str] = []
-    verdict = check["verdict"]
-    if verdict is None:
+    def rounds_fn(setup: _Setup):
         transcript = _render_transcript(proposal, setup.static_section, 1)
         telemetry = {"auto_engineer": []}
         engineer, demoted = _engineer_call(transcript, TEMPERATURE_EXPLORATION,
                                            telemetry["auto_engineer"])
-        rounds = [{"round": 1, "auto_engineer": engineer,
-                   "hedge_demotions": {"engineer_demoted": demoted},
-                   "telemetry": telemetry,
-                   "timestamp": datetime.now(timezone.utc).isoformat()}]
-        agent_failures = _agent_failures(rounds[0])
-        verdict = AGENT_FAILURE_VERDICT if agent_failures else MEASUREMENT_VERDICT
-    record = _save_decision_record(
-        measurement_id,
-        _record_inputs(setup, proposal, proposal, code_diff, code_context,
-                       header_artifact),
-        verdict, rounds, _run_settings(setup, ENGINEER_MODE, 1, check),
-        agent_failures)
+        entry = {"round": 1, "auto_engineer": engineer,
+                 "hedge_demotions": {"engineer_demoted": demoted},
+                 "telemetry": telemetry,
+                 "timestamp": datetime.now(timezone.utc).isoformat()}
+        failures = _agent_failures(entry)
+        return [entry], {}, failures, (AGENT_FAILURE_VERDICT if failures
+                                       else MEASUREMENT_VERDICT)
 
+    run = _run_mode(ENGINEER_MODE, measurement_id, 1, rounds_fn, proposal,
+                    code_diff, code_context, header_artifact, index_path)
     result = {
         "measurement_id": measurement_id,
-        "final_verdict": verdict,
-        "record_path": str(record),
-        "blockers": sum(len(e["auto_engineer"].get("blockers", []) or []) for e in rounds),
-        "attempts": sum(len(e["telemetry"]["auto_engineer"]) for e in rounds),
+        "final_verdict": run.verdict,
+        "record_path": str(run.record),
+        "blockers": sum(len(e["auto_engineer"].get("blockers", []) or [])
+                        for e in run.rounds),
+        "attempts": sum(len(e["telemetry"]["auto_engineer"]) for e in run.rounds),
     }
-    return _with_diagnostics(result, agent_failures, setup, check)
+    return _with_diagnostics(result, run.agent_failures, run.setup, run.check)
 
 
 def review_round1(proposal: str, code_diff: str = "", code_context: str = "",
@@ -779,16 +788,11 @@ def run_round2_pair(proposal: str, code_diff: str = "", code_context: str = "",
     round 1 as round_history and the arms under outputs.round2_arms.
     Refused input, as in a debate, gets its verdict and no round."""
     pair_id = _new_id("round2")
-    setup = _prepare(code_diff, code_context, header_artifact, index_path)
-    check = _input_check(setup, proposal, code_diff, code_context)
 
-    rounds: List[dict] = []
-    agent_failures: List[str] = []
-    arms = {}
-    if check["verdict"] is None:
+    def rounds_fn(setup: _Setup):
         first = _run_round(setup, proposal, 1)
-        rounds = [first]
         agent_failures = _agent_failures(first)
+        arms = {}
         if not agent_failures and _judge(first) is None:
             arms[CRITIQUES_ARM] = _run_round(setup, proposal, 2, with_engineer=False,
                                              critiques=_critiques_section(first))
@@ -796,27 +800,23 @@ def run_round2_pair(proposal: str, code_diff: str = "", code_context: str = "",
                                       with_engineer=False)
             for name, entry in arms.items():
                 agent_failures += [f"{f} ({name})" for f in _agent_failures(entry)]
-    verdict = check["verdict"] or (AGENT_FAILURE_VERDICT if agent_failures
-                                   else PAIR_VERDICT)
-    record = _save_decision_record(
-        pair_id,
-        _record_inputs(setup, proposal, proposal, code_diff, code_context,
-                       header_artifact),
-        verdict, rounds, _run_settings(setup, PAIR_MODE, 2, check),
-        agent_failures, round2_arms=arms)
+        return [first], arms, agent_failures, (AGENT_FAILURE_VERDICT if agent_failures
+                                               else PAIR_VERDICT)
 
+    run = _run_mode(PAIR_MODE, pair_id, 2, rounds_fn, proposal, code_diff,
+                    code_context, header_artifact, index_path)
     result = {
         "measurement_id": pair_id,
-        "final_verdict": verdict,
-        "record_path": str(record),
+        "final_verdict": run.verdict,
+        "record_path": str(run.record),
         "round1_blockers": sum(len(e["reviewer"].get("blockers", []) or [])
-                               for e in rounds),
+                               for e in run.rounds),
         "round2_blockers": {name: len(e["reviewer"].get("blockers", []) or [])
-                            for name, e in arms.items()},
-        "attempts": sum(len(calls) for e in [*rounds, *arms.values()]
+                            for name, e in run.arms.items()},
+        "attempts": sum(len(calls) for e in [*run.rounds, *run.arms.values()]
                         for calls in e["telemetry"].values()),
     }
-    return _with_diagnostics(result, agent_failures, setup, check)
+    return _with_diagnostics(result, run.agent_failures, run.setup, run.check)
 
 
 # mode -> (file name prefix, artifact type, intended consumer)
