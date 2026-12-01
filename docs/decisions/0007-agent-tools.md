@@ -87,3 +87,20 @@ log, and nothing names Havne's paths.
 - A tool's output format is read by agents, not models in this repo, so a
   change to it needs no `PROMPT_VERSION` bump; `agent_tools.VERSION` marks
   it.
+
+## Amendment (2026-12-01): Python unittest output, version 0.2.0
+
+A CI log of this repo's own failing run (`gh run view --log-failed`)
+gave `ctest` and `build` nothing: the tests were Python unittest, not
+ctest, and the GitHub Actions prefixes were left on every line, because
+a step's first line carries a byte order mark before its timestamp and
+`gh` prints the escape character as a literal `^[`. Both are fixed in
+the log reader. `ctest` and `build` also read Python unittest runs in
+any log (`agent_tools/unittest_log.py`): each run's totals and verdict,
+and each FAIL or ERROR block with the traceback's last frame and its
+exception line. A runner's checkout prefix is removed from the path.
+Either command exits 1 when a run failed. `ctest` leaves out a run it
+has already digested as a failed test's output, so each failure is
+named once. On that log the digest is
+four lines, naming `tests_mcp/test_http.py:137` and its
+`AssertionError`. `agent_tools.VERSION` becomes 0.2.0.

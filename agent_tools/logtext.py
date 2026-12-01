@@ -8,8 +8,10 @@ reading the one file.
 import re
 from pathlib import Path
 
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-_STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?"
+# gh run view --log prints the escape character as a literal ^[
+_ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;?]*[A-Za-z]")
+# A step's first line carries a byte order mark before its timestamp
+_STAMP = r"\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?\ufeff?"
 _GH_LINE = re.compile(r"^[^\t\n]*\t[^\t\n]*\t" + _STAMP)
 _RAW_LINE = re.compile(r"^" + _STAMP)
 _MARKER = re.compile(r"^##\[(?:error|warning|group|endgroup|debug|notice)\]")

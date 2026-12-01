@@ -297,6 +297,10 @@ changed.
   three large Havne merges against a hosted-model cold read of each, on
   the session's tokens, the share of Lumo's findings that are valid, and
   recall. Not run.
+- `agent_tools` 0.2.0 (ADR-0007 amendment): `ctest` and `build` digest
+  Python unittest runs, and the log reader strips the GitHub Actions
+  prefixes of `gh run view --log` output whose step lines start with a
+  byte order mark. Tests 326 to 333.
 
 ## Features and measurements, in detail
 

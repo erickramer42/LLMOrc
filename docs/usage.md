@@ -233,6 +233,7 @@ python -m agent_tools ctest <log> [--build-dir <dir>] [--config Release] [--no-s
 
 # A build or CI log: each failed step's first error, repeats collapsed
 python -m agent_tools build <log> [--build-dir <dir>]
+# Both also digest any Python unittest runs in the log (totals, each FAIL or ERROR at file:line)
 
 # Test binaries older than their sources, in a Ninja tree
 python -m agent_tools stale --build-dir <dir> [--config Release] [<test name or binary> ...]

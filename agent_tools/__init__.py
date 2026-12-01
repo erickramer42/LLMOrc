@@ -8,4 +8,4 @@ Every output is short plain text (or JSON with --json) meant to stay under
 about 2,000 tokens; what a digest leaves out it says it left out.
 """
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"

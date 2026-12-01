@@ -70,11 +70,13 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `agent_tools/__main__.py` | The command line: `ctest`, `build`, `stale`, `findings`, `mutants`; runs as `python <repo>/agent_tools` from any directory. |
 | `agent_tools/logtext.py` | A log as clean lines: UTF-8, no carriage returns or color codes, GitHub Actions prefixes removed; source locations as `path:line`. |
 | `agent_tools/ctest_log.py` | A ctest log parsed into results and totals; each failure's first error and the last case a hung or crashed binary started. |
+| `agent_tools/unittest_log.py` | Python unittest output parsed into runs: totals, the verdict, and each FAIL or ERROR block's last frame and exception line. |
 | `agent_tools/build_log.py` | A build log parsed into failed Ninja steps and their errors (MSVC, GCC, Clang, linkers, CMake, Ninja), repeats collapsed. |
 | `agent_tools/ninja_state.py` | A Ninja tree read without Ninja: the link graph, `.ninja_deps`, the test-to-binary map from the test lists, and the stale check by file times. |
 | `agent_tools/findings.py` | Reviewer findings parsed from text or JSON and checked at a commit: quotes, backticked names, hedges. |
 | `agent_tools/mutants.py` | The mutant runner: the plan, its refusals, backup and recovery, the step under a lock, the restore with its touch and checksum. |
 | `tests/test_agent_tools.py` | The log digests, the stale check on a synthetic Ninja tree, the findings check on a temporary repository, and the CLI. |
+| `tests/test_agent_unittest_log.py` | The unittest digest and the GitHub Actions prefixes it reads through, on a log shaped like `gh run view --log-failed` output, and the CLI. |
 | `tests/test_agent_mutants.py` | The mutant runner on a temporary worktree with Python stand-ins for the build and the test. |
 
 ## Repo context

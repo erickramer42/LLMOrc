@@ -12,6 +12,7 @@ error or unreadable input, 3 a mutated file could not be restored.
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
+ctest and build also digest any Python unittest runs in the log.
 stale takes test names or binary paths; with none, every test binary of the
 config. findings checks each finding's quote and backticked names against
 the repository at the commit (text whose cites read path:line followed by
@@ -32,7 +33,8 @@ _PACKAGE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
-from agent_tools import VERSION, build_log, ctest_log, findings, mutants, ninja_state  # noqa: E402
+from agent_tools import (VERSION, build_log, ctest_log, findings, mutants,  # noqa: E402
+                         ninja_state, unittest_log)
 from agent_tools.logtext import read_log  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -62,10 +64,21 @@ def _ctest_header(run, log: Path) -> str:
     return f"ctest {log.name} ({_kb(log)}): " + ", ".join(parts)
 
 
+def _with_unittest(out: list[str], runs, failed: bool) -> bool:
+    """Appends the log's Python unittest runs, if any; whether anything failed."""
+    if runs:
+        out += unittest_log.describe(runs, _MAX_FAILURES)
+    return failed or unittest_log.failed(runs)
+
+
 def ctest_command(args) -> int:
     log = Path(args.log)
-    run = ctest_log.parse(read_log(log))
+    lines = read_log(log)
+    run = ctest_log.parse(lines)
     failed = run.failures()
+    # A Python test run under ctest is already digested as its ctest failure
+    covered = [r for result in failed for r in unittest_log.parse(result.output)]
+    py_runs = [r for r in unittest_log.parse(lines) if r not in covered]
     tree = None if args.no_stale else _tree(args.build_dir or run.project)
     out = [_ctest_header(run, log)]
     stale_found = False
@@ -88,11 +101,16 @@ def ctest_command(args) -> int:
         out.append("a failed test's binary is stale now: rebuild before reading these failures")
     if tree is not None and failed and ninja_state.build_running(tree):
         out.append("a build is running in this tree: the stale check may change when it ends")
+    if py_runs and not run.results and run.total is None:
+        out = [f"log {log.name} ({_kb(log)}): no ctest results, {len(py_runs)} Python unittest runs"]
+    any_failed = _with_unittest(out, py_runs, bool(failed))
     if args.json:
         return _json({"failed": [dataclasses.asdict(r) | {"first_error": ctest_log.first_error(
-            r.output) if r.output else []} for r in failed], "digest": out}, 1 if failed else 0)
+            r.output) if r.output else []} for r in failed],
+            "unittest": [dataclasses.asdict(r) for r in py_runs], "digest": out},
+            1 if any_failed else 0)
     print("\n".join(out))
-    return 1 if failed else 0
+    return 1 if any_failed else 0
 
 
 def _binary_lines(tree, test_name: str, config: str, log: Path) -> tuple[list[str], bool]:
@@ -110,7 +128,9 @@ def _binary_lines(tree, test_name: str, config: str, log: Path) -> tuple[list[st
 
 def build_command(args) -> int:
     log = Path(args.log)
-    run = build_log.parse(read_log(log))
+    lines = read_log(log)
+    run = build_log.parse(lines)
+    py_runs = unittest_log.parse(lines)
     failed = bool(run.steps or run.loose)
     head = (f"build {log.name} ({_kb(log)}): {len(run.steps)} failed steps, "
             f"{run.warnings} warning lines")
@@ -123,10 +143,13 @@ def build_command(args) -> int:
             target = tree.path(step.target)
             if target in tree.edges and "LINKER" in tree.edges[target].rule:
                 out += ninja_state.describe(tree, ninja_state.check(tree, target))
+    failed = _with_unittest(out, py_runs, failed)
     if args.json:
         return _json({"steps": [dataclasses.asdict(s) for s in run.steps],
                       "other_errors": [dataclasses.asdict(e) for e in run.loose[:50]],
-                      "warnings": run.warnings, "digest": out}, 1 if failed else 0)
+                      "warnings": run.warnings,
+                      "unittest": [dataclasses.asdict(r) for r in py_runs], "digest": out},
+                     1 if failed else 0)
     print("\n".join(out))
     return 1 if failed else 0
 
