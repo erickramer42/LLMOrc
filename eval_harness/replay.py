@@ -345,7 +345,7 @@ def replay(records: List[tuple], code_diff: str, label_doc: dict,
     diff = load_diff(code_diff, symbols)
     diff_hash = text_sha256(code_diff)
     samples: Dict[str, List[List[Item]]] = {}
-    excluded, mismatches, unlabelled = [], [], []
+    excluded, mismatches, unlabeled = [], [], []
     for path, rec in records:
         sample = rec["metadata"]["debate_id"]
         entry = label_doc["records"].get(sample)
@@ -359,7 +359,7 @@ def replay(records: List[tuple], code_diff: str, label_doc: dict,
             excluded.append((sample, "no labels"))
         else:
             items = raw_items(rec, entry["labels"])
-            unlabelled += [(sample, i.key) for i in items if i.label is None]
+            unlabeled += [(sample, i.key) for i in items if i.label is None]
             for i in items:
                 reason, _ = judge(i, diff, current_judge(rec))
                 if as_stored(reason) != stored_reason(i.key):
@@ -390,7 +390,7 @@ def replay(records: List[tuple], code_diff: str, label_doc: dict,
             results[name] = {s: summarize(r) for s, r in by_set.items()}
             results[name]["pooled"] = summarize([x for r in by_set.values() for x in r])
     return {"results": results, "changes": changes, "excluded": excluded,
-            "mismatches": mismatches, "unlabelled": unlabelled,
+            "mismatches": mismatches, "unlabeled": unlabeled,
             "samples": {s: len(v) for s, v in samples.items()}}
 
 
@@ -439,7 +439,7 @@ def replay_corpus(records: List[tuple], manifest: dict, label_doc: dict,
                for f in manifest["fixtures"]}
     valid_classes = set(label_doc.get("valid", []))
     slots: Dict[str, dict] = {}
-    excluded, mismatches, unlabelled = [], [], []
+    excluded, mismatches, unlabeled = [], [], []
     for path, rec in records:
         sample = rec["metadata"]["debate_id"]
         entry = label_doc["records"].get(sample)
@@ -459,7 +459,7 @@ def replay_corpus(records: List[tuple], manifest: dict, label_doc: dict,
                     json.loads(Path(fixture["index_path"]).read_text(encoding="utf-8"))
                     if fixture.get("index_path") else {}))})
             items = raw_items(rec, entry["labels"])
-            unlabelled += [(sample, i.key) for i in items if i.label is None]
+            unlabeled += [(sample, i.key) for i in items if i.label is None]
             for i in items:
                 reason, _ = judge(i, slot["diff"], current_judge(rec))
                 if as_stored(reason) != stored_reason(i.key):
@@ -497,7 +497,7 @@ def replay_corpus(records: List[tuple], manifest: dict, label_doc: dict,
             results[name]["pooled"] = pool_corpus(
                 {f: r for f, r in results[name].items() if f != "pooled"}, kinds)
     return {"results": results, "changes": changes, "excluded": excluded,
-            "mismatches": mismatches, "unlabelled": unlabelled,
+            "mismatches": mismatches, "unlabeled": unlabeled,
             "samples": {f: len(s["samples"]) for f, s in slots.items()}}
 
 
@@ -505,8 +505,8 @@ def print_corpus_report(out: dict) -> None:
     print("samples (first attempts): " + ", ".join(f"{s} {n}" for s, n in out["samples"].items()))
     for sample, why in out["excluded"]:
         print(f"excluded {sample}: {why}")
-    for sample, key in out["unlabelled"]:
-        print(f"UNLABELLED {sample} {key}")
+    for sample, key in out["unlabeled"]:
+        print(f"UNLABELED {sample} {key}")
     print(f"\nthe recorded judge reproduces the stored split: "
           f"{'yes' if not out['mismatches'] else 'NO'}")
     for sample, key, stored, now in out["mismatches"]:
@@ -546,8 +546,8 @@ def print_report(out: dict) -> None:
     print("samples (first attempts): " + ", ".join(f"{s} {n}" for s, n in out["samples"].items()))
     for sample, why in out["excluded"]:
         print(f"excluded {sample}: {why}")
-    for sample, key in out["unlabelled"]:
-        print(f"UNLABELLED {sample} {key}")
+    for sample, key in out["unlabeled"]:
+        print(f"UNLABELED {sample} {key}")
     print(f"\nthe recorded judge reproduces the stored split: "
           f"{'yes' if not out['mismatches'] else 'NO'}")
     for sample, key, stored, now in out["mismatches"]:

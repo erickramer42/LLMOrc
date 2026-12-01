@@ -245,26 +245,26 @@ class CorpusTests(NoSleep):
         self.assertRegex(out.getvalue(), r"backoff_overshoot\s+found in 1/1 run\(s\)")
         self.assertIn("1 matching no known bug", out.getvalue())
 
-    def test_labelled_summary_counts_valid_fps_recall_and_unlabelled(self):
+    def test_labeled_summary_counts_valid_fps_recall_and_unlabeled(self):
         fixture = corpus.select(self.manifest, ["backoff_clamp_d1c20c0"])[0]
         row = {"id": "r1", "fingerprint": "f",
                "blockers": [{"text": "a", "bugs": []}, {"text": "b", "bugs": []}],
                "unquoted": [{"text": "c", "bugs": []}],
                "hedged": [{"text": "d", "bugs": []}]}
-        unlabelled_row = {**row, "id": "r2"}
+        unlabeled_row = {**row, "id": "r2"}
         scores = {"fixtures": {fixture["id"]: {"fixture": fixture,
-                                               "rows": [row, unlabelled_row]}}}
+                                               "rows": [row, unlabeled_row]}}}
         labels = {"valid": ["unlisted"], "records": {"r1": {"labels": {
             "#1": ["other-fp"], "#2": ["unlisted"], "#e1": ["backoff_overshoot"],
             "#h1": ["thread-confusion"], "#h9": ["other-fp"]}}}}
-        s = corpus.labelled_summary(scores, labels)
+        s = corpus.labeled_summary(scores, labels)
         f = s["fixtures"][fixture["id"]]
         self.assertEqual((f["stored"], f["valid"], f["fp"]), (2, 1, {"other-fp": 1}))
         self.assertEqual((f["evidence"], f["hedge"], f["valid_demoted"]), (1, 1, 1))
         # found only among demoted items: no stored recall, one 'any'
         self.assertEqual(f["recall"]["backoff_overshoot"], {"stored": 0, "any": 1})
-        self.assertIn(("r2", "record"), s["unlabelled"])
-        self.assertIn(("r1", "#h9 (labelled, no such item)"), s["unlabelled"])
+        self.assertIn(("r2", "record"), s["unlabeled"])
+        self.assertIn(("r1", "#h9 (labeled, no such item)"), s["unlabeled"])
 
     def test_an_unlabeled_record_is_not_a_run(self):
         # An unlabeled record counted
@@ -277,7 +277,7 @@ class CorpusTests(NoSleep):
         scores = {"fixtures": {fixture["id"]: {"fixture": fixture,
                                                "rows": [row, {**row, "id": "r2"}]}}}
         labels = {"valid": [], "records": {"r1": {"labels": {"#1": ["backoff_overshoot"]}}}}
-        s = corpus.labelled_summary(scores, labels)
+        s = corpus.labeled_summary(scores, labels)
         f = s["fixtures"][fixture["id"]]
         self.assertEqual((f["runs"], s["pooled"]["runs"]), (1, 1))
         self.assertEqual(f["recall"]["backoff_overshoot"], {"stored": 1, "any": 1})
@@ -285,12 +285,12 @@ class CorpusTests(NoSleep):
         self.assertAlmostEqual(s["pooled"]["mean_recall"]["stored"], 1 / bugs)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            corpus.print_labelled(s)
+            corpus.print_labeled(s)
         self.assertIn("WARNING: 1 unlabeled record(s), left out of every rate",
                       out.getvalue())
         # a fixture with no labeled run adds no recall rate
         scores["fixtures"][fixture["id"]]["rows"] = [{**row, "id": "r2"}]
-        s = corpus.labelled_summary(scores, labels)
+        s = corpus.labeled_summary(scores, labels)
         self.assertEqual((s["pooled"]["mean_recall"]["stored"], s["pooled"]["recall_bugs"]),
                          (None, 0))
 
@@ -341,8 +341,8 @@ class CorpusTests(NoSleep):
                                    "#q1": ["backoff_overshoot"]}},
             scores["fixtures"][clean["id"]]["rows"][0]["id"]: {
                 "labels": {"#1": ["removal-objection"]}}}}
-        s = corpus.labelled_summary(scores, labels)
-        self.assertEqual(s["unlabelled"], [])  # #c1 needs no label
+        s = corpus.labeled_summary(scores, labels)
+        self.assertEqual(s["unlabeled"], [])  # #c1 needs no label
         f, c = s["fixtures"][bug["id"]], s["fixtures"][clean["id"]]
         self.assertEqual((f["stored"], f["valid"], f["hedge"], f["valid_demoted"]), (1, 0, 1, 1))
         self.assertEqual(f["recall"]["backoff_overshoot"], {"stored": 0, "any": 1})
@@ -351,7 +351,7 @@ class CorpusTests(NoSleep):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             corpus.print_report(scores)
-            corpus.print_labelled(s)
+            corpus.print_labeled(s)
         self.assertIn("other items only in 1", out.getvalue())
         self.assertIn("false blockers 1.000 per run; runs with a blocker 2/2, "
                       "on clean fixtures 1/1", out.getvalue())
@@ -382,17 +382,17 @@ class CorpusTests(NoSleep):
         scores = corpus.score_records(common.load_records([str(p) for p in records]),
                                       self.manifest)
         labels = json.loads(corpus.LABELS_PATH.read_text(encoding="utf-8"))
-        s = corpus.labelled_summary(scores, labels)
-        self.assertEqual(s["unlabelled"], [])
+        s = corpus.labeled_summary(scores, labels)
+        self.assertEqual(s["unlabeled"], [])
         self.assertEqual(s["pooled"]["runs"], 33)
         self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (42, 24))
         # the sixteenth measurement's fresh sample, labeled before replay
         fresh = sorted(Path(REPO_ROOT, "coach_artifacts").glob(
             "measurement_round1_20261024_0[34]*.json"))
         if fresh:
-            s = corpus.labelled_summary(corpus.score_records(
+            s = corpus.labeled_summary(corpus.score_records(
                 common.load_records([str(p) for p in fresh]), self.manifest), labels)
-            self.assertEqual(s["unlabelled"], [])
+            self.assertEqual(s["unlabeled"], [])
             self.assertEqual(s["pooled"]["runs"], 33)
             self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (37, 24))
         # the nineteenth measurement's v14 sample, labeled before scoring;
@@ -401,9 +401,9 @@ class CorpusTests(NoSleep):
                                  "measurement_round1_20261026_0[234]*.json")
                      for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
         if v14:
-            s = corpus.labelled_summary(corpus.score_records(
+            s = corpus.labeled_summary(corpus.score_records(
                 common.load_records([str(p) for p in v14]), self.manifest), labels)
-            self.assertEqual(s["unlabelled"], [])
+            self.assertEqual(s["unlabeled"], [])
             self.assertEqual(s["pooled"]["runs"], 69)
             self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (80, 56))
         # the twentieth measurement's v15 sample, labeled before scoring; the
@@ -413,9 +413,9 @@ class CorpusTests(NoSleep):
                                  "measurement_round1_20261026_1[67]*.json")
                      for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
         if v15:
-            s = corpus.labelled_summary(corpus.score_records(
+            s = corpus.labeled_summary(corpus.score_records(
                 common.load_records([str(p) for p in v15]), self.manifest), labels)
-            self.assertEqual(s["unlabelled"], [])
+            self.assertEqual(s["unlabeled"], [])
             self.assertEqual(s["pooled"]["runs"], 74)
             self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (103, 61))
         # the twenty-first measurement's v16 sample (three fixtures), labeled
@@ -425,9 +425,9 @@ class CorpusTests(NoSleep):
                                  "measurement_round1_20261026_21[01]*.json")
                      for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
         if v16:
-            s = corpus.labelled_summary(corpus.score_records(
+            s = corpus.labeled_summary(corpus.score_records(
                 common.load_records([str(p) for p in v16]), self.manifest), labels)
-            self.assertEqual(s["unlabelled"], [])
+            self.assertEqual(s["unlabeled"], [])
             self.assertEqual(s["pooled"]["runs"], 38)
             self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (31, 6))
         # v11.1 poll_override runs from the runaway diagnostic (#19); the
@@ -436,9 +436,9 @@ class CorpusTests(NoSleep):
                                   "measurement_round1_20261026_23*.json")
                       for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
         if poll:
-            s = corpus.labelled_summary(corpus.score_records(
+            s = corpus.labeled_summary(corpus.score_records(
                 common.load_records([str(p) for p in poll]), self.manifest), labels)
-            self.assertEqual(s["unlabelled"], [])
+            self.assertEqual(s["unlabeled"], [])
             self.assertEqual(s["pooled"]["runs"], 18)
             self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (28, 7))
 
@@ -472,9 +472,9 @@ class CorpusTests(NoSleep):
                 continue
             path = corpus.LABELS_PATH if role == "reviewer" else corpus.ENGINEER_LABELS_PATH
             labels = json.loads(path.read_text(encoding="utf-8"))
-            s = corpus.labelled_summary(corpus.score_records(
+            s = corpus.labeled_summary(corpus.score_records(
                 common.load_records([str(p) for p in records]), self.manifest, role), labels)
-            self.assertEqual(s["unlabelled"], [], globs)
+            self.assertEqual(s["unlabeled"], [], globs)
             self.assertEqual((s["pooled"]["runs"], s["pooled"]["stored"], s["pooled"]["valid"]),
                              expected, globs)
 

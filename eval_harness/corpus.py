@@ -216,7 +216,7 @@ def _items(row: dict) -> List[Tuple[str, str]]:
     return [(key, kind) for key, kind, _ in _row_items(row)]
 
 
-def labelled_summary(scores: dict, labels: dict) -> dict:
+def labeled_summary(scores: dict, labels: dict) -> dict:
     """What the hand labels say about the scored rows, per fixture and
     pooled. A label is a list of known-bug ids and classes; an item is
     valid when any of them is a known bug of its fixture or a class in
@@ -229,7 +229,7 @@ def labelled_summary(scores: dict, labels: dict) -> dict:
     as unlabeled and left out of every rate, never counted as a run that
     found nothing."""
     valid_classes = set(labels.get("valid", []))
-    out, unlabelled = {}, []
+    out, unlabeled = {}, []
     pooled = {"runs": 0, "stored": 0, "valid": 0, "fp": {}, "evidence": 0,
               "hedge": 0, "valid_demoted": 0, "blocked_runs": 0}
     rates = {"stored": [], "any": []}
@@ -245,7 +245,7 @@ def labelled_summary(scores: dict, labels: dict) -> dict:
         for row in rows:
             rec_labels = (labels["records"].get(row["id"]) or {}).get("labels")
             if rec_labels is None:
-                unlabelled.append((row["id"], "record"))
+                unlabeled.append((row["id"], "record"))
                 continue
             f["runs"] += 1
             found_stored, found_any = set(), set()
@@ -255,7 +255,7 @@ def labelled_summary(scores: dict, labels: dict) -> dict:
                 if tags is None and kind in OPTIONAL_KINDS:
                     continue
                 if tags is None:
-                    unlabelled.append((row["id"], key))
+                    unlabeled.append((row["id"], key))
                     continue
                 bugs = {t for t in tags if t in bug_ids}
                 valid = bool(bugs) or any(t in valid_classes for t in tags)
@@ -276,7 +276,7 @@ def labelled_summary(scores: dict, labels: dict) -> dict:
             for b in found_any:
                 f["recall"][b]["any"] += 1
             extra = set(rec_labels) - {k for k, _ in _items(row)}
-            unlabelled += [(row["id"], f"{k} (labelled, no such item)") for k in sorted(extra)]
+            unlabeled += [(row["id"], f"{k} (labeled, no such item)") for k in sorted(extra)]
         out[fixture_id] = f
         for k in ("runs", "stored", "valid", "evidence", "hedge", "valid_demoted",
                   "blocked_runs"):
@@ -289,15 +289,15 @@ def labelled_summary(scores: dict, labels: dict) -> dict:
                     rates[k].append(r[k] / f["runs"])
     pooled["mean_recall"] = {k: sum(v) / len(v) if v else None for k, v in rates.items()}
     pooled["recall_bugs"] = len(rates["stored"])
-    return {"fixtures": out, "pooled": pooled, "unlabelled": unlabelled}
+    return {"fixtures": out, "pooled": pooled, "unlabeled": unlabeled}
 
 
-def print_labelled(summary: dict) -> None:
+def print_labeled(summary: dict) -> None:
     print("\n==== hand labels ====")
-    records = sum(1 for _, key in summary["unlabelled"] if key == "record")
-    if summary["unlabelled"]:
+    records = sum(1 for _, key in summary["unlabeled"] if key == "record")
+    if summary["unlabeled"]:
         print(f"WARNING: {records} unlabeled record(s), left out of every rate, and "
-              f"{len(summary['unlabelled']) - records} unlabeled item(s); listed below")
+              f"{len(summary['unlabeled']) - records} unlabeled item(s); listed below")
     print(f"{'fixture':<26} {'runs':>4} {'stored':>6} {'valid':>5} {'FP':>4} "
           f"{'#e':>3} {'#h':>3} {'valid demoted':>13}")
     for fixture_id, f in summary["fixtures"].items():
@@ -327,8 +327,8 @@ def print_labelled(summary: dict) -> None:
         for bug, r in f["recall"].items():
             print(f"   {fixture_id:<26} {bug:<32} {r['stored']}/{f['runs']} "
                   f"/ {r['any']}/{f['runs']}")
-    for record_id, key in summary["unlabelled"]:
-        print(f"UNLABELLED {record_id} {key}")
+    for record_id, key in summary["unlabeled"]:
+        print(f"UNLABELED {record_id} {key}")
 
 
 def print_report(scores: dict) -> None:
@@ -466,7 +466,7 @@ def main(argv: Optional[List[str]] = None) -> None:
                 labels = json.loads(Path(path).read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 raise SystemExit(f"ERROR: cannot read labels {path}: {exc}") from exc
-            print_labelled(labelled_summary(scores, labels))
+            print_labeled(labeled_summary(scores, labels))
 
 
 if __name__ == "__main__":
