@@ -196,8 +196,8 @@ each project's root, rule folder, always-listed files, denylist and
 never-listed paths.
 
 ```sh
-# Submitter: findings.json is a list of {claim, file, quote?, line?}
-python -m tasks submit --project <name> --kind second_read --commit <sha> --findings findings.json
+# Submitter: findings.json is a list of {claim, file, quote?, line?}; --files lists more files to read
+python -m tasks submit --project <name> --kind second_read --commit <sha> --findings findings.json [--files <path> ...]
 python -m tasks get <task_id> --wait 600 --caller-tokens <n>
 python -m tasks list --state open
 

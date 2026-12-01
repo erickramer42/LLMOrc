@@ -6,12 +6,13 @@ shape a worker's answer must have. Pure: no I/O.
 from typing import List, Optional, Tuple
 
 MAX_FINDINGS = 100
+MAX_FILES = 50  # files a submitter adds beyond the findings' own
 MAX_TEXT = 20_000
 VERDICTS = ("supported", "refuted", "unclear")
 CHECKED = ("supported", "refuted")  # verdicts that must quote the code
 
 SECOND_READ = "second_read"
-SECOND_READ_VERSION = "sr1"
+SECOND_READ_VERSION = "sr2"
 SECOND_READ_INSTRUCTIONS = """\
 Second read. Another reviewer raised the findings below about the code at
 this task's commit. For each finding, decide from the code whether it holds.
@@ -25,13 +26,14 @@ Answer with submit_result, one item per finding:
   file     the path, as listed, of the file your quote is from
   quote    code copied exactly from that file: whole lines, the longest at
            least 8 characters that are not spaces
-  reason   one plain sentence on what the quoted code shows
+  reason   one plain sentence on what the quoted code shows, or for an
+           unclear item, what the listed files leave open
 
 A supported or refuted item must quote the code that shows it. Its reason
 must not hedge: no may, might, could, likely, possibly, seems to, appears to.
 An item whose quote is not in that file, or whose reason hedges, comes back
 once with the reason; after that it is reported as unverified. An unclear
-item needs no quote.
+item needs no quote, but needs its reason.
 """
 
 
@@ -50,7 +52,7 @@ def _text(value, name: str, required: bool = True) -> str:
 
 
 def second_read_payload(payload) -> dict:
-    """{findings: [{claim, file, quote?, line?}], question?}, normalized."""
+    """{findings: [{claim, file, quote?, line?}], files?, question?}, normalized."""
     if not isinstance(payload, dict):
         raise PayloadError("the payload must be an object")
     findings = payload.get("findings")
@@ -66,12 +68,17 @@ def second_read_payload(payload) -> dict:
                     "file": _text(f.get("file"), f"finding {i}'s file"),
                     "quote": _text(f.get("quote"), f"finding {i}'s quote", required=False),
                     "line": "" if f.get("line") is None else str(f["line"])[:200]})
+    files = payload.get("files") or []
+    if not isinstance(files, list) or len(files) > MAX_FILES:
+        raise PayloadError(f"files must be a list of at most {MAX_FILES} paths")
     return {"findings": out,
+            "files": [_text(f, f"files[{i}]") for i, f in enumerate(files)],
             "question": _text(payload.get("question"), "question", required=False)}
 
 
 def cited_paths(payload: dict) -> List[str]:
-    return list(dict.fromkeys(f["file"] for f in payload["findings"]))
+    return list(dict.fromkeys([f["file"] for f in payload["findings"]]
+                              + payload.get("files", [])))
 
 
 def second_read_item(item, findings: int) -> Tuple[Optional[dict], Optional[str]]:
@@ -93,6 +100,8 @@ def second_read_item(item, findings: int) -> Tuple[Optional[dict], Optional[str]
     if verdict in CHECKED and not (fields["file"].strip() and fields["quote"].strip()
                                    and fields["reason"].strip()):
         return None, f"a {verdict} item needs a file, a quote and a reason"
+    if not fields["reason"].strip():
+        return None, "an unclear item needs a reason: what the listed files leave open"
     return {"finding": n, "verdict": verdict, **fields}, None
 
 

@@ -29,7 +29,8 @@ class AnswerItem(BaseModel):
     quote: str = Field("", max_length=MAX_TEXT,
                        description="code copied exactly from that file, whole lines")
     reason: str = Field("", max_length=MAX_TEXT,
-                        description="one plain sentence on what the quote shows, no hedge words")
+                        description="one plain sentence on what the quote shows, no hedge words; "
+                                    "for an unclear item, what the listed files leave open")
 
 
 async def _run(fn, *args):

@@ -6356,3 +6356,22 @@ every other kind is on hold, and the board stays for `second_read` alone.
 
 **What one sample cannot say.** It is one diff and one answer; a later
 sample of other diffs can only move the baseline, not reopen the rule.
+
+### Amendment (2026-11-27): the first sample does not count
+
+Written after the first sample's numbers were seen. The sample was L12's
+commit 8 on a Havne work branch, with two findings, both test gaps. Route
+A, a cold read by a read-only `claude-opus-5-5` session, cost 83,807 tokens and
+confirmed both findings in the code. Route B cost the session 6,000 tokens,
+but Lumo answered both findings `unclear` with no reason. The task listed
+no test file, so the listed files could not settle a test gap, and the
+session had no item to check.
+
+By the rule's letter route B is under half of route A. It does not count:
+an answer with nothing to check is the cheapest route B there can be, and
+says nothing about what the board saves when it does its job. A sample
+counts only when the answer holds at least one supported or refuted item
+that passed the board's checks and that the session checked. The ship
+rule and the prediction are unchanged. The board changed before the next
+sample: `second_read` `sr2` (ADR-0006, amendment of 2026-11-27) lets the
+submitter list the test files, and an unclear item must give its reason.

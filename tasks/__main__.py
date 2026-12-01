@@ -2,13 +2,14 @@
 done, 1 refused or failed, 2 usage error.
 
     python -m tasks submit --project havne --kind second_read --commit <sha> \\
-        --findings findings.json [--question "..."]
+        --findings findings.json [--files path ...] [--question "..."]
     python -m tasks list [--state open] [--limit 20]
     python -m tasks get <task_id> [--wait 600] [--caller-tokens N]
     python -m tasks claim <task_id> [--worker name]
     python -m tasks submit-result <task_id> items.json [--worker name]
 
-findings.json is a list of {claim, file, quote?, line?}; items.json is the
+findings.json is a list of {claim, file, quote?, line?}; --files lists more
+files the worker should read (a test, a caller). items.json is the
 worker's list of {finding, verdict, file, quote, reason}. LLMORCH_RECORDS_DIR
 and LLMORCH_PROJECTS_FILE override where tasks and projects.json are read.
 """
@@ -36,6 +37,8 @@ def main(argv=None) -> int:
     s.add_argument("--kind", default=SECOND_READ)
     s.add_argument("--commit", required=True, help="the work branch's commit")
     s.add_argument("--findings", required=True, help="a JSON file: the findings")
+    s.add_argument("--files", nargs="+", default=[],
+                   help="more files to list beyond the findings' own")
     s.add_argument("--question", default="")
     s.add_argument("--caller", default="cli")
     ls = sub.add_parser("list", help="List tasks, newest first")
@@ -58,7 +61,8 @@ def main(argv=None) -> int:
     try:
         if args.command == "submit":
             out = board.submit(args.kind, args.project, args.commit,
-                               {"findings": _load(args.findings), "question": args.question},
+                               {"findings": _load(args.findings), "files": args.files,
+                                "question": args.question},
                                caller=args.caller)
         elif args.command == "list":
             out = {"tasks": board.list(args.state, max(1, args.limit))}

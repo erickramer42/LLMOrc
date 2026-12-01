@@ -120,3 +120,22 @@ is unchanged. The server's version becomes 0.4.0.
   can wait.
 - A new kind is a registry entry in `tasks/kinds.py` (payload, files cited,
   item shape, instructions, version), not a new tool.
+
+## Amendment (2026-11-27): second_read sr2
+
+The first real task (ADR-0002, twenty-seventh measurement) came back with
+both findings `unclear` and no reason: the audit log's hash matches items
+that held only a finding and a verdict. Both findings were test gaps, and
+the task listed no test file, so the listed files could not settle them,
+and the answer said nothing about what was missing. Two changes, kind
+version `sr2`, server 0.4.1:
+- A submission may name more files to list (`files` in the payload,
+  `submit --files` on the command line), such as the test or caller a
+  finding is about. They pass the same path checks as a finding's file,
+  and the rules matching them are listed too.
+- An unclear item needs its reason: what the listed files leave open. One
+  without comes back once, like a failing quote. The instructions and the
+  tool's description of `reason` say so.
+
+`BOARD_VERSION` stays `b1`: the store, claims and checks of quoted items
+are unchanged.

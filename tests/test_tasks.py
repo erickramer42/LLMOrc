@@ -112,6 +112,17 @@ class ProjectTests(BoardTestCase):
         self.assertEqual(out["files"], ["core/a.cpp", "README.md", "rules/core.md"])
         self.assertEqual(self.record(out["task_id"])["commit"], self.head)
 
+    def test_a_submitter_lists_more_files_under_the_same_checks(self):
+        out = self.board.submit("second_read", "demo", self.head,
+                                {"findings": [FINDING], "files": ["core/a_test.cpp"]})
+        self.assertEqual(out["files"], ["core/a.cpp", "core/a_test.cpp", "README.md",
+                                        "rules/core.md"])
+        for files, why in ((["local/deny.txt"], "never list"), ("core/a.cpp", "a list"),
+                           ([""], "non-empty")):
+            with self.subTest(why=why), self.assertRaisesRegex(TaskError, why):
+                self.board.submit("second_read", "demo", self.head,
+                                  {"findings": [FINDING], "files": files})
+
     def test_submissions_a_task_cannot_take_are_refused(self):
         cases = [
             ({"findings": []}, "non-empty list"),
@@ -202,11 +213,19 @@ class AnswerTests(BoardTestCase):
     def test_a_quoted_answer_is_done_and_only_checked_items_come_back(self):
         task_id = self.claimed([FINDING, {"claim": "README is empty", "file": "README.md"}])
         out = self.board.submit_result(task_id, "lumo", [
-            item(), item(finding=1, verdict="unclear", file="", quote="", reason="")])
+            item(), item(finding=1, verdict="unclear", file="", quote="",
+                         reason="The listed files hold no README check.")])
         self.assertEqual(out["state"], "done")
         self.assertEqual([i["finding"] for i in out["result"]["refuted"]], [0])
         self.assertEqual([i["finding"] for i in out["result"]["unclear"]], [1])
         self.assertEqual(out["result"]["unverified"], [])
+
+    def test_an_unclear_item_without_a_reason_comes_back(self):
+        # Lumo's answer on the twenty-seventh measurement's first sample: bare verdicts.
+        task_id = self.claimed()
+        retry = self.board.submit_result(task_id, "lumo", [{"finding": 0, "verdict": "unclear"}])
+        self.assertEqual(retry["status"], "retry")
+        self.assertIn("unclear item needs a reason", retry["rejected"][0]["why"])
 
     def test_a_quote_of_the_old_code_comes_back_once_then_is_unverified(self):
         # The base's line is not in the file at the task's commit.
