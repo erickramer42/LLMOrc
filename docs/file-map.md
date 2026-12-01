@@ -110,8 +110,15 @@ Work one session posts for another agent, with each answer's quotes checked befo
 
 | Path | Purpose |
 |---|---|
-| `tests/test_deterministic.py` | The regression suite. Ollama is faked at the HTTP layer, so the real client, judge and debate code run without a model. Also pins the label counts of every scored sample. |
+| `tests/support.py` | The regression suite's shared helpers: the fake Ollama HTTP layer, so the real client, judge and debate code run without a model, and the common replies and diffs. |
+| `tests/test_judge.py` | Schema validation, derived verdicts, convergence, the diff reader, the evidence and linkage checks, layer notes, the judge cases and `verify_findings`. |
+| `tests/test_agent_client.py` | `agent_client`'s retries and fail-closed paths, and `eval_harness.raw_call`. |
+| `tests/test_debate.py` | The debate protocol end to end: rounds, records, telemetry and the input check. |
+| `tests/test_scoring.py` | The measurement scorers: probe and bake-off tallies, round 1 and round 2, replay, the outside reviewers' findings and the runaway diagnostic. |
+| `tests/test_repair.py` | The repair runners, and the shipped prompt they must leave alone. |
+| `tests/test_corpus.py` | The repo context pack's indexing, the corpus runner and scorer (it pins the label counts of every scored sample), and the CLI. |
 | `tests/test_retrieval.py` | Retrieval and indexer unit tests. |
+| `tests/test_tasks.py` | The task board: the store, claims, the quote check, projects and the CLI. |
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-mcp.txt`. |
 | `requirements.txt` | The core's one dependency, `requests`. |
 | `.gitignore` | Keeps out caches, virtual environments, model weights, golden-suite run files (`gold_tests/run_*.json`), the summary cache (`repo_context_cache.json`), the MCP server's records, indexes and token file (`mcp_records/`, `mcp_indexes/`, `mcp_tokens.json`), the task board's `projects.json` and local notes. |
