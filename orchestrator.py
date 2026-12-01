@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""QtTune Agent Tribunal — CLI entrypoint.
+"""The review tribunal's command line.
 
 Debates live in debate.py, agent calls in agent_client.py, judging and
 guardrails in adjudication.py, configuration in config.py, golden tests

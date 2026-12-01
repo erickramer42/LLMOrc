@@ -216,7 +216,8 @@ def _json(payload: dict, status: int) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m agent_tools",
-                                     description="Short digests of build and test output.")
+                                     description="Short answers about builds, tests, findings "
+                                                 "and mutants.")
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("ctest", help="What failed in a ctest log, and where")
     c.add_argument("log")

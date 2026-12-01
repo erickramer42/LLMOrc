@@ -1,6 +1,6 @@
 """File-to-layer mapping for context-aware review.
 Injects layer metadata into review transcripts so the reviewer knows
-which rules apply to which file paths. Layer rules match QtTune's
+which rules apply to which file paths. Layer rules match Havne's
 actual repo layout (core/ = strict, app/ = Qt-allowed bridge)."""
 
 import re
@@ -16,7 +16,7 @@ def identify_layer(file_path: str) -> str:
     comment lines).
 
     Order matters: core is strictest and wins; UI directories and .qml
-    files are checked before the app/ bridge rule, because QtTune keeps
+    files are checked before the app/ bridge rule, because Havne keeps
     its QML under app/qml/."""
     if not file_path:
         return "unknown"
