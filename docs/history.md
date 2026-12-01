@@ -301,6 +301,13 @@ changed.
   Python unittest runs, and the log reader strips the GitHub Actions
   prefixes of `gh run view --log` output whose step lines start with a
   byte order mark. Tests 326 to 333.
+- Backlog #22 closed: `retrieval.build_context_pack` and
+  `mcp_server.server.build_server` split into helpers, moves only. Every
+  pack the committed fixtures produce (117, at four budgets) and every
+  tool and resource the server lists are unchanged; a test pins the
+  bridge fixture's pack to a committed record. Tests 333 to 334.
+- `docs/layers.md`: the layers around the models, which are built, what
+  each was measured to do, and what is next.
 
 ## Features and measurements, in detail
 

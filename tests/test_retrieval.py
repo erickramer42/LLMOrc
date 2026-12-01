@@ -1,7 +1,9 @@
 """Deterministic tests for retrieval (build_context_pack) and the
 indexer's queued-connection call-site harvester. No network, no Ollama."""
 
+import json
 import unittest
+from pathlib import Path
 
 import debate
 import indexer
@@ -420,6 +422,26 @@ diff --git a/app/qttunebridge.cpp b/app/qttunebridge.cpp
         self.assertIn("the code diff is authoritative", wording)
         self.assertIn("machine-written", wording)
         self.assertEqual(report["index_commit"], self.INDEX["source_commit"])
+
+
+class PackMatchesCommittedRecord(unittest.TestCase):
+    """The pack is model-facing: the bridge fixture with the committed index
+    must give, byte for byte, the pack a committed record sent, so a split
+    of build_context_pack is seen to leave its output unchanged."""
+
+    RECORD = "coach_artifacts/measurement_round2_20261023_184729_d693ca.json"
+
+    def test_the_bridge_pack_and_its_report_match_the_record(self):
+        root = Path(__file__).resolve().parent.parent
+        record = json.loads((root / self.RECORD).read_text(encoding="utf-8"))
+        sent = record["metadata"]["repo_context_pack"]
+        index = json.loads((root / rc.CONTEXT_FILE).read_text(encoding="utf-8"))
+        if index.get("index_version") != sent["index_version"]:
+            self.skipTest("the committed index was rebuilt after the record")
+        diff = (root / "docs/fixtures/qttune_bridge_refactor.diff").read_text(encoding="utf-8")
+        text, report = rc.build_context_pack(diff, index)
+        self.assertEqual(text, sent["text"])
+        self.assertEqual(report, {k: v for k, v in sent.items() if k not in ("text", "sha256")})
 
 
 if __name__ == "__main__":

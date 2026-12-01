@@ -171,6 +171,103 @@ def _base_check(code_diff: str, index: dict) -> dict:
                                  if not indexed[path].startswith(blob))}
 
 
+def _removed_in(text: str, removed: set) -> List[str]:
+    """The removed-only code identifiers that text names."""
+    return sorted(set(IDENT.findall(text)) & removed)
+
+
+def _file_lines(index: dict, changed, removed: set) -> Tuple[list, List[str]]:
+    """Section 1: the modified files (purpose and layer); (matches, lines)."""
+    mod_files = [f for f in index["files"] if f["path"] in changed]
+    # Build/docs/CI files only carry a path-derived hint ("Build
+    # configuration"): list them in one line instead of one line each.
+    meta = [f["path"] for f in mod_files if f.get("layer") == "meta"]
+    file_lines = []
+    for f in [f for f in mod_files if f.get("layer") != "meta"][:MAX_FILES]:
+        purpose = clip(f.get("purpose") or "(no purpose available)",
+                        PURPOSE_LIMIT)
+        gone = _removed_in(purpose, removed)
+        if gone:
+            purpose += f"  [only on the diff's removed lines: {', '.join(gone)}]"
+        file_lines.append(f"[{f['path']}] ({f.get('layer') or 'unknown'}): "
+                          + purpose)
+    if meta:
+        file_lines.append("Also modified (build/docs/CI, no summary): "
+                          + ", ".join(meta))
+    return mod_files, file_lines
+
+
+def _referenced_entries(index: dict, ref_ids: set, changed, removed: set,
+                        omitted: List[str]) -> Tuple[list, list]:
+    """Section 2: the types and constants the diff names; ones the diff
+    removes from a modified file go to omitted. (types, constants)"""
+    type_hits, const_hits = [], []
+    for t in index.get("types", []):
+        if t["name"] not in ref_ids:
+            continue
+        if t.get("def_file") in changed and t["name"] in removed:
+            omitted.append(f"{t['name']} (type, {t['def_file']})")
+        else:
+            type_hits.append(t)
+    for c in index.get("constants", []):
+        if c["name"] not in ref_ids:
+            continue
+        if c["file"] in changed and c["name"] in removed:
+            omitted.append(f"{c['name']} (constant, {c['file']})")
+        else:
+            const_hits.append(c)
+    return type_hits, const_hits
+
+
+def _changed_call_sites(all_sites: list, changed, removed: set,
+                        omitted: List[str]) -> list:
+    """Section 3: queued-connection call sites in the modified files; one
+    that names a removed-only identifier goes to omitted."""
+    call_sites = []
+    for cs in all_sites:
+        if cs["file"] not in changed:
+            continue
+        gone = _removed_in(cs.get("snippet") or "", removed)
+        if gone:
+            omitted.append(f"queued call site in {cs['file']} using "
+                           + ", ".join(gone))
+        else:
+            call_sites.append(cs)
+    return call_sites
+
+
+def _related_call_sites(all_sites: list, type_hits: list, changed) -> list:
+    """Section 4: call sites in unmodified files that define a referenced type."""
+    type_files = {t["def_file"] for t in type_hits if "def_file" in t}
+    return [cs for cs in all_sites if cs["file"] in type_files and cs["file"] not in changed]
+
+
+def _render(sections: list, budget: int) -> Tuple[str, int, list, bool]:
+    """The pack's text from its sections, cut to the budget: (text, chars
+    kept before the marker, each entry line's (key, end offset), truncated)."""
+    # Nothing matched: return no pack at all rather than a bare header
+    # with no facts under it. Each entry line's end offset in the text is
+    # kept, so the report can count what truncation leaves.
+    header = "/*** REPO CONTEXT — INDEXED SNAPSHOT ***/\n"
+    texts, line_ends, offset = [header], [], len(header)
+    for key, title, entry_lines in sections:
+        offset += 1 + len(f"--- {title} ---")  # the join's newline, the title
+        for line in entry_lines:
+            offset += 1 + len(line)
+            line_ends.append((key, offset))
+        offset += 1  # the section's closing newline
+        texts.append("\n".join([f"--- {title} ---", *entry_lines]) + "\n")
+    context_text = "\n".join(texts).strip() if sections else ""
+    kept = len(context_text)
+    marker = "\n[... context truncated ...]"
+    truncated = kept > budget
+    if truncated:
+        # The marker lives inside the budget.
+        kept = max(0, budget - len(marker))
+        context_text = context_text[:kept] + marker
+    return context_text, kept, line_ends, truncated
+
+
 def build_context_pack(code_diff: str, index: dict,
                        budget: int = PACK_BUDGET) -> Tuple[str, dict]:
     """Retrieve indexed context for a given diff. Returns (context_text,
@@ -196,16 +293,10 @@ def build_context_pack(code_diff: str, index: dict,
     4. Queued-connection call sites in files that define a referenced type
     5. Omitted entries
     """
-    report = {
-        "budget": budget,
-        "used": 0,
-        "sections": {},
-        "entries": 0,
-        "index_version": index.get("index_version"),
-        "index_commit": index.get("source_commit"),
-        "format_version": PACK_FORMAT_VERSION,
-        "error": None,
-    }
+    report = {"budget": budget, "used": 0, "sections": {}, "entries": 0,
+              "index_version": index.get("index_version"),
+              "index_commit": index.get("source_commit"),
+              "format_version": PACK_FORMAT_VERSION, "error": None}
 
     if not index.get("files"):
         report["error"] = "empty or missing index"
@@ -222,72 +313,21 @@ def build_context_pack(code_diff: str, index: dict,
         if entry_lines:
             sections.append((key, title, entry_lines))
 
-    def removed_in(text: str) -> List[str]:
-        """The removed-only code identifiers that text names."""
-        return sorted(set(IDENT.findall(text)) & removed)
-
-    # Section 1: Modified files (purpose + layer)
-    mod_files = [f for f in index["files"] if f["path"] in changed]
-    # Build/docs/CI files only carry a path-derived hint ("Build
-    # configuration"): list them in one line instead of one line each.
-    meta = [f["path"] for f in mod_files if f.get("layer") == "meta"]
-    file_lines = []
-    for f in [f for f in mod_files if f.get("layer") != "meta"][:MAX_FILES]:
-        purpose = clip(f.get("purpose") or "(no purpose available)",
-                        PURPOSE_LIMIT)
-        gone = removed_in(purpose)
-        if gone:
-            purpose += f"  [only on the diff's removed lines: {', '.join(gone)}]"
-        file_lines.append(f"[{f['path']}] ({f.get('layer') or 'unknown'}): "
-                          + purpose)
-    if meta:
-        file_lines.append("Also modified (build/docs/CI, no summary): "
-                          + ", ".join(meta))
+    mod_files, file_lines = _file_lines(index, changed, removed)
     add_section("modified_files", "MODIFIED FILES (machine-written summaries "
                 "of the indexed version)", file_lines)
-
-    # Section 2: Referenced types/constants; ones the diff removes from a
-    # modified file are omitted
-    type_hits, const_hits = [], []
-    for t in index.get("types", []):
-        if t["name"] not in ref_ids:
-            continue
-        if t.get("def_file") in changed and t["name"] in removed:
-            omitted.append(f"{t['name']} (type, {t['def_file']})")
-        else:
-            type_hits.append(t)
-    for c in index.get("constants", []):
-        if c["name"] not in ref_ids:
-            continue
-        if c["file"] in changed and c["name"] in removed:
-            omitted.append(f"{c['name']} (constant, {c['file']})")
-        else:
-            const_hits.append(c)
+    type_hits, const_hits = _referenced_entries(index, ref_ids, changed, removed, omitted)
     add_section("types", "KNOWN TYPES",
                 [_type_line(t) for t in type_hits[:MAX_TYPES]])
     add_section("constants", "CONSTANTS",
                 [f"{c['name']} = {c['value']} ({c['kind']})"
                  for c in const_hits[:MAX_CONSTANTS]])
-
-    # Section 3: Queued-connection call sites in the modified files
     all_sites = index.get("callsites", [])
-    call_sites = []
-    for cs in all_sites:
-        if cs["file"] not in changed:
-            continue
-        gone = removed_in(cs.get("snippet") or "")
-        if gone:
-            omitted.append(f"queued call site in {cs['file']} using "
-                           + ", ".join(gone))
-        else:
-            call_sites.append(cs)
+    call_sites = _changed_call_sites(all_sites, changed, removed, omitted)
     add_section("call_sites", "QUEUED CONNECTION CALL SITES (indexed line numbers)",
                 [_callsite_line(cs) for cs in call_sites[:MAX_CALL_SITES]])
 
-    # Section 4: call sites in files that define a referenced type
-    type_files = {t["def_file"] for t in type_hits if "def_file" in t}
-    related_sites = [cs for cs in all_sites
-                     if cs["file"] in type_files and cs["file"] not in changed]
+    related_sites = _related_call_sites(all_sites, type_hits, changed)
     add_section("related_call_sites", "RELATED CALL SITES (TYPE DEFINITIONS)",
                 [_callsite_line(cs) for cs in related_sites[:MAX_RELATED_CALL_SITES]])
 
@@ -296,42 +336,23 @@ def build_context_pack(code_diff: str, index: dict,
     add_section("omitted", "OMITTED (indexed entries this diff removes or "
                 "rewrites)", omitted)
 
-    # Nothing matched: return no pack at all rather than a bare header
-    # with no facts under it. Each entry line's end offset in the text is
-    # kept, so the report can count what truncation leaves.
-    header = "/*** REPO CONTEXT — INDEXED SNAPSHOT ***/\n"
-    texts, line_ends, offset = [header], [], len(header)
-    for key, title, entry_lines in sections:
-        offset += 1 + len(f"--- {title} ---")  # the join's newline, the title
-        for line in entry_lines:
-            offset += 1 + len(line)
-            line_ends.append((key, offset))
-        offset += 1  # the section's closing newline
-        texts.append("\n".join([f"--- {title} ---", *entry_lines]) + "\n")
-    context_text = "\n".join(texts).strip() if sections else ""
-    kept = len(context_text)
-    marker = "\n[... context truncated ...]"
-    truncated = kept > budget
-    if truncated:
-        # The marker lives inside the budget.
-        kept = max(0, budget - len(marker))
-        context_text = context_text[:kept] + marker
-
+    context_text, kept, line_ends, truncated = _render(sections, budget)
     report["used"] = len(context_text)
     # Matches per section; the caps and truncation decide what is shown.
-    report["sections"] = {
-        "modified_files": len(mod_files),
-        "types": len(type_hits),
-        "constants": len(const_hits),
-        "call_sites": len(call_sites),
-        "related_call_sites": len(related_sites),
-    }
+    _count(report, {"modified_files": mod_files, "types": type_hits,
+                    "constants": const_hits, "call_sites": call_sites,
+                    "related_call_sites": related_sites}, omitted, line_ends, kept)
+    report["truncated"] = truncated
+
+    return (context_text, report)
+
+
+def _count(report: dict, matches: dict, omitted: list, line_ends: list, kept: int) -> None:
+    """The report's matches per section, their total and the lines shown."""
+    report["sections"] = {key: len(found) for key, found in matches.items()}
     report["entries"] = sum(report["sections"].values())
     report["sections"]["omitted"] = len(omitted)  # named, not counted as facts
     # Lines per section in the text the model sees: a meta-file line names
     # several files, and a line cut by truncation is not counted.
     report["shown"] = {key: sum(1 for k, end in line_ends if k == key and end <= kept)
                        for key in report["sections"]}
-    report["truncated"] = truncated
-
-    return (context_text, report)

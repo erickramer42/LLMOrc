@@ -383,6 +383,16 @@ def build_server(settings: Optional[Settings] = None,
     server.tribunal = tribunal  # type: ignore[attr-defined]
     server.guard = guard  # type: ignore[attr-defined]
 
+    _register_reviews(server, tribunal)
+    _register_records(server, tribunal)
+    register_task_tools(server, Board(Path(settings.records_dir) / "tasks",
+                                      settings.projects_file))
+    return server
+
+
+def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
+    """review_diff and verify_findings."""
+
     @server.tool(annotations=SUBMITS)
     async def review_diff(proposal: str, diff: str = "", context: str = "",
                           header: bool = False,
@@ -447,6 +457,11 @@ def build_server(settings: Optional[Settings] = None,
                             "send them in several calls")
         return await anyio.to_thread.run_sync(tribunal.verify, findings, diff, context,
                                               index_name)
+
+
+def _register_records(server: MCPServer, tribunal: Tribunal) -> None:
+    """get_decision and list_decisions, and the records and the index as
+    resources."""
 
     @server.tool(annotations=READS)
     async def get_decision(record_id: str, wait_seconds: int = 0,
@@ -513,6 +528,3 @@ def build_server(settings: Optional[Settings] = None,
                         mime_type="application/json",
                         description=f"The committed repo index's {section}."
                         )(index_section(section))
-    register_task_tools(server, Board(Path(settings.records_dir) / "tasks",
-                                      settings.projects_file))
-    return server
