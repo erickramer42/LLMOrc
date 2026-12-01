@@ -1,8 +1,9 @@
 # Design
 
-How the tribunal works, and why it is built this way. For the measured
-results see [results.md](results.md); for the full decision log see
-[ADR-0002](decisions/0002-adjudication-and-fp-remediation.md).
+How the system works, and why it is built this way: the review tribunal
+first, then the parts around it that serve coding agents. For the
+measured results see [results.md](results.md); for the full decision log
+see [ADR-0002](decisions/0002-adjudication-and-fp-remediation.md).
 
 ## Pipeline
 
@@ -42,6 +43,31 @@ The two agents have different jobs:
 - **The domain engineer** (gemma4:12b) argues from the project's intent
   and roadmap: J2534 and CAN-FD domain risks, and extensibility.
 
+## Around the review
+
+The same rule runs through every part: a model drafts, and code checks
+what it can before anyone acts on the answer.
+
+- **The MCP server** serves reviews to MCP clients as queued jobs on the
+  one GPU, with the records and the index as resources, and checks
+  another reviewer's `{claim, file, quote}` findings by the debate's
+  guardrails without a model ([ADR-0003](decisions/0003-mcp-server.md),
+  [ADR-0005](decisions/0005-verify-findings.md)).
+- **The task board** lets a session hand work to another model. A
+  `second_read` asks a worker (Lumo, a hosted model with a large
+  window, over MCP) whether the code supports each finding; every
+  quote in the answer is checked against the file at the work branch's
+  commit, and a failing item goes back once before the submitter sees
+  the result ([ADR-0006](decisions/0006-task-board.md)).
+- **The agent tools** do the checkable part of a coding session's work
+  with no model: log digests, a stale-binary check, a pre-check of a
+  reviewer's quotes and named identifiers at a commit, and a mutant
+  runner with a checked restore
+  ([ADR-0007](decisions/0007-agent-tools.md)).
+
+Judgment goes to the cheapest model that can be checked; what needs no
+judgment goes to code.
+
 ## Code layout
 
 | Module | Purpose |
@@ -60,7 +86,9 @@ The two agents have different jobs:
 | `review_fixtures.py` | Code snippets the golden suite and the bake-off share |
 | `eval_harness/` | Measurement runners and scorers: round-1 and round-2 samples, the corpus, offline replay of judge variants, the probe and the model bake-off |
 | `tests/` | Deterministic regression tests, with Ollama faked at the HTTP layer |
-| `mcp_server/` | MCP server over stdio or HTTP: reviews as queued jobs, records and the index as resources, other reviewers' findings checked by the guardrails without a model, scoped bearer tokens, per-caller limits and an audit log; a separate package the core never imports ([ADR-0003](decisions/0003-mcp-server.md), [ADR-0004](decisions/0004-mcp-http-auth-audit.md), [ADR-0005](decisions/0005-verify-findings.md)) |
+| `mcp_server/` | MCP server over stdio or HTTP: reviews as queued jobs, records and the index as resources, other reviewers' findings checked by the guardrails without a model, the task board's worker tools, scoped bearer tokens, per-caller limits and an audit log; a separate package the core never imports ([ADR-0003](decisions/0003-mcp-server.md), [ADR-0004](decisions/0004-mcp-http-auth-audit.md), [ADR-0005](decisions/0005-verify-findings.md)) |
+| `tasks/` | The task board: one JSON record per task, claims, the quote check on a worker's answer, projects as local configuration, the submitter's command line ([ADR-0006](decisions/0006-task-board.md)) |
+| `agent_tools/` | Short answers for coding agents with no model: ctest and build log digests, the Ninja stale check, the findings pre-check, the mutant runner ([ADR-0007](decisions/0007-agent-tools.md)) |
 
 Every file, the evaluation harness and the committed evidence included, is in [file-map.md](file-map.md).
 
@@ -71,7 +99,8 @@ The dependency direction is acyclic:
   adjudication's validators to the client as callbacks);
 - retrieval, debate and golden_tests sit on top, and orchestrator is
   just the handle;
-- the indexer is loaded only to build the index, never by a debate.
+- the indexer is loaded only to build the index, never by a debate;
+- `tasks` and `agent_tools` sit on adjudication and call no model.
 
 `adjudication.py` imports nothing with side effects. `tests/` fakes
 Ollama at the HTTP layer, so the whole regression suite runs in CI
@@ -213,6 +242,10 @@ These carry over to any codebase:
 - **Layer or role metadata:** wherever file-level rules differ.
 - **Diff-keyed retrieval:** give reviewers indexed facts, not the whole
   repo, and never let a stale index overrule the diff.
+- **A checked worker:** hand judgment to a cheaper or larger-window
+  model, and check every quote in its answer before the caller reads it.
+- **Code before models:** what a log, a build tree or git can answer
+  needs no model at all.
 - **Artifact-type prompting:** headers and implementations differ
   everywhere.
 - **Measure, fix per failure class, re-measure, publish the trend:**

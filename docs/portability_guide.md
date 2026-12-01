@@ -48,6 +48,16 @@ in [design.md](design.md).
    Clean fixtures are not enough: this project scored 100% on synthetic
    fixtures and 17% on its first real diff.
 
+## The board and the agent tools
+
+These need no code change for another project. The task board reads
+each project from the git-ignored `projects.json` (its root, rule
+folder, always-listed files, denylist and never-listed paths; the shape
+is in `projects.example.json`). The agent tools take the build
+directory from the ctest log, the repository and commit as arguments,
+and a mutant plan's build and test commands as templates
+([usage.md](usage.md#agent-tools)).
+
 ## Troubleshooting
 
 | Symptom | Likely cause | What to do |

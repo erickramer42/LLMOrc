@@ -1,6 +1,6 @@
 # Results
 
-What the tribunal achieved on real code, what each change did, and what
+What the system achieved on real code, what each change did, and what
 did not work. Every number here comes from committed records and hand
 labels; the full log, with each prediction written before its run, is
 [ADR-0002](decisions/0002-adjudication-and-fp-remediation.md). Model
@@ -16,6 +16,9 @@ selection is [ADR-0001](decisions/0001-model-selection.md).
   stored blockers are valid, with a mean recall of 0.41 per known bug.
   That gap is the current frontier, and six measured attempts to close
   it are published below, failures included.
+- Handing a second read of findings to another model through the task
+  board cost the submitting session about 14% of the tokens of a hosted
+  cold read, on one Havne diff.
 
 ## How the measurements work
 
@@ -149,6 +152,26 @@ its rule. They are kept because the reasons are informative.
 - A ceiling check without a model is worth running first: twice it
   showed whether a lever could reach its bar before any GPU time.
 
+## The task board: a checked second read
+
+The twenty-seventh measurement asked whether the task board
+([ADR-0006](decisions/0006-task-board.md)) saves a Havne coding session
+tokens. A cold read by a hosted model raised three
+findings on a Havne work branch and cost 79,093 tokens. The session
+then posted the findings as a `second_read`; Lumo answered all three
+(two supported, one refuted), every quote passed the check at the
+commit, and the session checked the three items and agreed with each.
+The session's own count for posting, fetching and checking was about
+11,000 tokens, 14% of the cold read, under the registered bar of half.
+
+It is one diff. Route B's figure is the session's estimate, and the
+cold read it is compared with is the one that raised the findings, not a
+separate check of them. Whether Lumo's checked answers are right is a
+later measurement. The first sample did not count: its task listed no
+test file, and Lumo answered both test-gap findings `unclear` with no
+reason, which led to `second_read` `sr2`. Full write-up:
+[ADR-0002](decisions/0002-adjudication-and-fp-remediation.md#twenty-seventh-measurement-the-task-boards-saving).
+
 ## What it cost
 
 - **False positives moved before they fell.** With the context pack,
@@ -166,7 +189,7 @@ its rule. They are kept because the reasons are informative.
 ## Evidence and reproduction
 
 - **Records:** `coach_artifacts/` holds every debate and measurement
-  record, each stamped with its prompt version, judge version and
+  record (task records stay in the git-ignored `mcp_records/`), each stamped with its prompt version, judge version and
   prompt fingerprint, so a rerun can be matched to the original.
   [file-map.md](file-map.md) and [history.md](history.md) say which
   records belong to which measurement.
