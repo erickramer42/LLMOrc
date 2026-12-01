@@ -226,16 +226,15 @@ class HttpRefusals:
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
             return await self.app(scope, receive, send)
-        status = {}
-
         async def watch(message):
-            if message.get("type") == "http.response.start":
-                status["code"] = message.get("status")
+            # The line is written before the response starts, so no client sees a refusal
+            # that the log does not yet hold.
+            if message.get("type") == "http.response.start" and \
+                    message.get("status") in self.REFUSED:
+                client = scope.get("client")
+                self.audit.write({"transport": "http", "caller": None, "event": "http_refused",
+                                  "status": message["status"], "method": scope.get("method"),
+                                  "path": scope.get("path"),
+                                  "client": client[0] if client else None})
             await send(message)
         await self.app(scope, receive, watch)
-        if status.get("code") in self.REFUSED:
-            client = scope.get("client")
-            self.audit.write({"transport": "http", "caller": None, "event": "http_refused",
-                              "status": status["code"], "method": scope.get("method"),
-                              "path": scope.get("path"),
-                              "client": client[0] if client else None})

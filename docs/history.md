@@ -282,6 +282,9 @@ changed.
   11,000 tokens against 79,093 for the cold read of the same Havne diff,
   with all three of Lumo's items passing the checks and agreed by the
   session. `large_diff_read` is next.
+- Server 0.4.2 (ADR-0004 amendment): a refused HTTP request's audit line
+  is written before its response starts; CI had read the log after a
+  401 and found the line missing. Server tests 49 to 50.
 
 ## Features and measurements, in detail
 

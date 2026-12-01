@@ -154,3 +154,11 @@ server info a client reads at connection, and on every audit line.
   host without it is refused, not a TLS handshake.
 - An operator who loses the token file loses every token; a new one is
   minted per client.
+
+## Amendment (2026-11-30): a refusal is audited before its response
+
+A refused request's audit line was written after the response had been
+sent, so a client could hold a 401 the log did not yet record; CI read
+the log right after a third 401 and found two lines. The line is written
+when the response starts, before it reaches the client, and a test pins
+the order. Server 0.4.2.

@@ -33,7 +33,7 @@ from mcp.client.streamable_http import streamable_http_client  # noqa: E402
 import agent_client  # noqa: E402
 import debate  # noqa: E402
 from mcp_server import __version__  # noqa: E402
-from mcp_server.guard import RateLimiter, redact  # noqa: E402
+from mcp_server.guard import AuditLog, HttpRefusals, RateLimiter, redact  # noqa: E402
 from mcp_server.http_server import HttpOptions, build_app, check_options  # noqa: E402
 from mcp_server.jobs import ReviewQueue  # noqa: E402
 from mcp_server.server import Settings  # noqa: E402
@@ -120,6 +120,29 @@ class HttpTestCase(unittest.TestCase):
         if not self.audit_path.exists():
             return []
         return [json.loads(l) for l in self.audit_path.read_text(encoding="utf-8").splitlines()]
+
+
+
+class RefusalOrderTests(unittest.TestCase):
+
+    def test_a_refusal_is_audited_before_its_response_starts(self):
+        # CI read the log right after a 401 and found the line not yet written.
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = AuditLog(Path(tmp) / "audit.jsonl")
+            seen = []
+
+            async def app(scope, receive, send):
+                await send({"type": "http.response.start", "status": 401, "headers": []})
+                await send({"type": "http.response.body", "body": b""})
+
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    seen.append(audit.path.exists() and audit.path.read_text(encoding="utf-8"))
+
+            scope = {"type": "http", "method": "POST", "path": "/mcp", "client": ("127.0.0.1", 1)}
+            anyio.run(HttpRefusals(app, audit), scope, None, send)
+            self.assertEqual(len(seen), 1)
+            self.assertIn('"event": "http_refused"', seen[0] or "")
 
 
 class AuthTests(HttpTestCase):
