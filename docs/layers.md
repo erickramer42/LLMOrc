@@ -121,11 +121,12 @@ There is no automatic router. Three routes exist, each chosen by hand:
 
 | Route | Cost | Window | Strength | Reached by |
 |---|---|---|---|---|
-| Local (Ollama) | GPU time | 24K tokens | Private, volume; weakest judgment | a debate or `review_diff` |
+| Local (Ollama, or an OpenAI-compatible server) | GPU time | 24K tokens | Private, volume; weakest judgment | a debate or `review_diff` |
 | Lumo | Flat | About 271K tokens | Long inputs; weaker refinement | the task board (Lumo pulls work) |
 | Paid hosted | Per token | Large | Best judgment | a headless CLI, tools off |
 
-No Lumo API is available (ADR-0006, "Context"), so Lumo pulls work from
+A debate's roles can each use another provider (ADR-0008), chosen by
+configuration, not per request. No Lumo API is available (ADR-0006, "Context"), so Lumo pulls work from
 the board rather than being called. A deterministic table of task, size
 and privacy class to route comes once each kind has a measured route; no
 model picks the route, and no route falls back to another on its own.

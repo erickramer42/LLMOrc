@@ -1,18 +1,21 @@
-"""Ollama client: a single agent turn with JSON-mode enforcement and retries.
-The only module that talks to the network. Retry notes go to the
-'agent_client' logger as warnings; with no logging configured, Python
-prints them to stderr."""
+"""Model client: a single agent turn with JSON-mode enforcement and retries.
+The only module that talks to the network. Two backends, Ollama's /api/chat
+and the OpenAI chat completions API, behind one reply shape and one failure
+vocabulary, so the debate never sees which served a call (ADR-0008). Retry
+notes go to the 'agent_client' logger as warnings; with no logging
+configured, Python prints them to stderr."""
 
 import copy
 import json
 import logging
+import os
 import time
 from typing import Callable, List, Optional, Tuple
 
 import requests
 
-from config import (NUM_CTX, NUM_PREDICT, OLLAMA_BASE_URL, REQUEST_TIMEOUT_S,
-                    TEMPERATURE_RETRY)
+from config import (MODELS, NUM_CTX, NUM_PREDICT, PROVIDERS, REQUEST_TIMEOUT_S,
+                    ROLE_PROVIDERS, TEMPERATURE_RETRY)
 
 log = logging.getLogger(__name__)
 
@@ -53,9 +56,11 @@ def failure_result(reason: str) -> dict:
 
 
 def _attempt_stats(attempt: int, temperature: float, prompt_chars: int,
-                   started: float, body: dict, reason: Optional[str]) -> dict:
-    """One telemetry entry. Token counts and done_reason are Ollama's own,
-    None when no reply arrived. A prompt_eval_count near NUM_CTX means the
+                   started: float, reply: dict, reason: Optional[str],
+                   provider: str) -> dict:
+    """One telemetry entry from a normalized reply (_reply). The key names
+    are Ollama's, kept for every backend so the scorers read one shape;
+    counts are None when no reply arrived. A prompt_eval_count near NUM_CTX means the
     prompt is crowding the window; a large eval_count with
     done_reason=length means the output (thinking included) ran out.
     Ollama may count fewer prompt tokens when it reuses a cached prefix,
@@ -66,23 +71,22 @@ def _attempt_stats(attempt: int, temperature: float, prompt_chars: int,
     runaway shows whether the model was looping or still reasoning. An
     attempt that hit the cap or ran past LONG_THINKING_TOKENS, accepted or
     not, keeps its whole thinking as well."""
-    message = body.get("message")
-    message = message if isinstance(message, dict) else {}
-    thinking = message.get("thinking")
+    thinking = reply.get("thinking")
     thinking = thinking if isinstance(thinking, str) else ""
-    content = message.get("content")
+    content = reply.get("content")
     content = content if isinstance(content, str) else ""
     stats = {
         "attempt": attempt,
         "temperature": temperature,
         "prompt_chars": prompt_chars,
-        "prompt_eval_count": body.get("prompt_eval_count"),
-        "eval_count": body.get("eval_count"),
+        "prompt_eval_count": reply.get("prompt_eval_count"),
+        "eval_count": reply.get("eval_count"),
         "thinking_chars": len(thinking),
         "content_chars": len(content),
-        "done_reason": body.get("done_reason"),
+        "done_reason": reply.get("done_reason"),
         "wall_s": round(time.monotonic() - started, 2),
         "outcome": reason or "ok",
+        "provider": provider,
     }
     if reason and (thinking or content):
         stats["thinking_tail"] = thinking[-FAILURE_TAIL_CHARS:]
@@ -92,16 +96,25 @@ def _attempt_stats(attempt: int, temperature: float, prompt_chars: int,
         # said, not only what normalization made of it. Thinking is not
         # kept, unless the attempt ran long (below).
         stats["reply"] = content
-    eval_count = body.get("eval_count")
-    if thinking and (body.get("done_reason") == "length" or (
+    eval_count = reply.get("eval_count")
+    if thinking and (reply.get("done_reason") == "length" or (
             isinstance(eval_count, int) and eval_count >= LONG_THINKING_TOKENS)):
         stats["thinking"] = thinking
     return stats
 
 
+def provider_for(model: str) -> str:
+    """The provider of the role that uses model, else Ollama."""
+    for role, name in MODELS.items():
+        if name == model:
+            return ROLE_PROVIDERS.get(role, "ollama")
+    return "ollama"
+
+
 def call_agent(model: str, system_prompt: str, transcript: str,
                temperature: float, validate: Optional[Validator] = None,
-               telemetry: Optional[List[dict]] = None) -> dict:
+               telemetry: Optional[List[dict]] = None,
+               provider: Optional[str] = None) -> dict:
     """Single agent turn with JSON-mode enforcement and retry logic.
 
     validate, when given, checks the parsed reply against the caller's
@@ -111,7 +124,9 @@ def call_agent(model: str, system_prompt: str, transcript: str,
     attempt fails (fail closed).
 
     telemetry, when given, receives one _attempt_stats entry per attempt,
-    successful or not."""
+    successful or not. provider names an entry of config.PROVIDERS; None
+    takes the provider of the role that uses model."""
+    provider = provider or provider_for(model)
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": transcript},
@@ -122,7 +137,7 @@ def call_agent(model: str, system_prompt: str, transcript: str,
         last = attempt == MAX_ATTEMPTS - 1
         attempt_temp = temperature if attempt == 0 else TEMPERATURE_RETRY
         body, result, reason, correction, stats = send_once(
-            model, messages, attempt_temp, validate, attempt)
+            model, messages, attempt_temp, validate, attempt, provider)
         if telemetry is not None:
             telemetry.append(stats)
         if reason is None:
@@ -142,72 +157,133 @@ def call_agent(model: str, system_prompt: str, transcript: str,
 
 
 def send_once(model: str, messages: List[dict], temperature: float,
-              validate: Optional[Validator] = None, attempt: int = 0
+              validate: Optional[Validator] = None, attempt: int = 0,
+              provider: Optional[str] = None
               ) -> Tuple[dict, Optional[dict], Optional[str], Optional[str], dict]:
     """One request exactly as call_agent sends it, without retries:
-    (ollama_body, result, failure_reason, correction, telemetry entry).
+    (raw_body, result, failure_reason, correction, telemetry entry).
     call_agent's attempts go through here; eval_harness.runaway re-sends a
     recorded attempt with it."""
-    payload = {
-        "model": model,
-        "messages": messages,
-        "stream": False,
-        "format": "json",
-        "options": {
-            "temperature": temperature,
-            "num_ctx": NUM_CTX,
-            "num_predict": NUM_PREDICT,
-        },
-    }
+    provider = provider or provider_for(model)
+    spec = PROVIDERS[provider]
+    payload = _payload(spec["kind"], model, messages, temperature)
     prompt_chars = sum(len(m["content"]) for m in messages)
     started = time.monotonic()
-    body, result, reason, correction = _attempt(payload, validate)
+    body, reply, result, reason, correction = _attempt(spec, payload, validate)
     return (body, result, reason, correction,
-            _attempt_stats(attempt, temperature, prompt_chars, started, body, reason))
+            _attempt_stats(attempt, temperature, prompt_chars, started, reply,
+                           reason, provider))
 
 
-def _attempt(payload: dict, validate: Optional[Validator]
-             ) -> Tuple[dict, Optional[dict], Optional[str], Optional[str]]:
-    """One request. Returns (ollama_body, result, failure_reason,
+def _payload(kind: str, model: str, messages: List[dict], temperature: float) -> dict:
+    """The request body. Ollama's is pinned byte for byte by a test, so its
+    requests match the ones behind every committed record."""
+    if kind == "ollama":
+        return {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "format": "json",
+            "options": {
+                "temperature": temperature,
+                "num_ctx": NUM_CTX,
+                "num_predict": NUM_PREDICT,
+            },
+        }
+    # The context size is the server's own setting; max_tokens caps output.
+    return {"model": model, "messages": messages, "stream": False,
+            "temperature": temperature, "max_tokens": NUM_PREDICT,
+            "response_format": {"type": "json_object"}}
+
+
+def _reply(kind: str, body: dict) -> dict:
+    """A response body in one shape: content, thinking, prompt_eval_count,
+    eval_count, done_reason. Raises KeyError, IndexError or TypeError on a
+    body without a reply."""
+    if kind == "ollama":
+        return _ollama_fields(body, body["message"])
+    choice = body["choices"][0]
+    message = choice["message"]
+    usage = body.get("usage") or {}
+    content = message.get("content")
+    # The API allows null content, e.g. when reasoning used the whole cap.
+    return {"content": "" if content is None else content,
+            "thinking": message.get("reasoning_content") or message.get("reasoning"),
+            "prompt_eval_count": usage.get("prompt_tokens"),
+            "eval_count": usage.get("completion_tokens"),
+            "done_reason": choice.get("finish_reason")}
+
+
+def _ollama_fields(body: dict, message: dict) -> dict:
+    return {"content": message.get("content"), "thinking": message.get("thinking"),
+            "prompt_eval_count": body.get("prompt_eval_count"),
+            "eval_count": body.get("eval_count"),
+            "done_reason": body.get("done_reason")}
+
+
+def _partial(kind: str, body: dict) -> dict:
+    """What telemetry can still read from a malformed body."""
+    if kind != "ollama":
+        return {}
+    message = body.get("message")
+    return _ollama_fields(body, message if isinstance(message, dict) else {})
+
+
+def _post(spec: dict, payload: dict):
+    if spec["kind"] == "ollama":
+        return requests.post(spec["url"], json=payload, timeout=REQUEST_TIMEOUT_S)
+    key = os.environ.get(spec.get("api_key_env") or "", "")
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    return requests.post(spec["url"], json=payload, headers=headers,
+                         timeout=REQUEST_TIMEOUT_S)
+
+
+def _attempt(spec: dict, payload: dict, validate: Optional[Validator]
+             ) -> Tuple[dict, dict, Optional[dict], Optional[str], Optional[str]]:
+    """One request. Returns (raw_body, reply, result, failure_reason,
     correction). Exactly one of result and failure_reason is set.
     correction is the message for the model's next attempt when it replied
-    with unusable content; it is None for transport failures."""
+    with unusable content; it is None for transport failures. A 429 or 5xx
+    is a request failure on every backend, retried after the backoff."""
+    kind = spec["kind"]
     body = {}
-    # ---- transport ----
+    # Transport
     try:
-        resp = requests.post(OLLAMA_BASE_URL, json=payload,
-                             timeout=REQUEST_TIMEOUT_S)
+        resp = _post(spec, payload)
         resp.raise_for_status()
         body = resp.json()
-        content = body["message"]["content"]
+        reply = _reply(kind, body)
+        content = reply["content"]
         if not isinstance(content, str):
             raise TypeError(f"message.content is {type(content).__name__}, "
                             "expected a string")
     except requests.exceptions.Timeout:
-        return {}, None, f"timeout after {REQUEST_TIMEOUT_S}s", None
+        return {}, {}, None, f"timeout after {REQUEST_TIMEOUT_S}s", None
     except requests.exceptions.RequestException as e:
         detail = ""
         if getattr(e, "response", None) is not None:
             detail = f" {e.response.text[:200]}"
-        return {}, None, f"request failed: {type(e).__name__}{detail}", None
-    except (KeyError, TypeError, ValueError) as e:
-        return (body if isinstance(body, dict) else {}, None,
-                f"malformed Ollama response: {type(e).__name__}: {e}", None)
+        return {}, {}, None, f"request failed: {type(e).__name__}{detail}", None
+    except (KeyError, IndexError, TypeError, ValueError) as e:
+        body = body if isinstance(body, dict) else {}
+        source = "Ollama" if kind == "ollama" else "provider"
+        return (body, _partial(kind, body), None,
+                f"malformed {source} response: {type(e).__name__}: {e}", None)
 
-    # ---- content ----
+    # Content
     try:
         parsed = json.loads(content)
     except json.JSONDecodeError:
         reason = "reply was not valid JSON"
-        if body.get("done_reason") == "length":
+        if reply.get("done_reason") == "length":
             reason += (f" (done_reason=length: output truncated after "
-                       f"{body.get('prompt_eval_count')} prompt + "
-                       f"{body.get('eval_count')} output tokens; "
+                       f"{reply.get('prompt_eval_count')} prompt + "
+                       f"{reply.get('eval_count')} output tokens; "
                        f"NUM_PREDICT={NUM_PREDICT}, check NUM_CTX={NUM_CTX})")
-        return body, None, reason, JSON_CORRECTION
+        return body, reply, None, reason, JSON_CORRECTION
     if validate is None:
-        return body, parsed, None, None
+        return body, reply, parsed, None, None
     normalized, problem = validate(parsed)
     if problem is None:
-        return body, normalized, None, None
-    return body, None, SCHEMA_PREFIX + problem, schema_correction(problem)
+        return body, reply, normalized, None, None
+    return body, reply, None, SCHEMA_PREFIX + problem, schema_correction(problem)
