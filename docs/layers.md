@@ -104,8 +104,12 @@ reads the project unmasked: it is treated as a private route
 
 Not built: masking for a paid hosted route (none is automated; the
 twenty-sixth measurement's hosted reviews run by hand through a headless
-CLI with tools off), a prompt-injection test suite, and an output check on
-hosted replies beyond `verify_findings`.
+CLI with tools off) and an output check on hosted replies beyond
+`verify_findings`. Prompt-injection cases against the deterministic layer
+are pinned in `tests/test_redteam.py` (ADR-0011): the fence, the evidence
+check and `verify_findings` stop three; six reach the model, among them
+the proposal and the pack, which sit outside the fence (backlog #23).
+Whether the models follow them is not yet measured.
 
 ## Cache
 
