@@ -16,6 +16,25 @@ pip install -r requirements.txt            # one dependency: requests
 curl http://localhost:11434/api/version    # Ollama must be up for anything model-backed
 ```
 
+### Another provider
+
+Each role runs on Ollama by default. To serve a role from any server with
+the OpenAI chat completions API (vLLM, llama.cpp's server, LM Studio, a
+hosted endpoint), set its provider and model; start the server with a
+context of at least `NUM_CTX` (24576) tokens
+([ADR-0008](decisions/0008-provider-adapter.md)):
+
+```sh
+export LLMORCH_OPENAI_URL=http://localhost:8000/v1/chat/completions
+export LLMORCH_OPENAI_API_KEY=...                 # only if the server needs one
+export LLMORCH_CODE_REVIEWER_PROVIDER=openai      # or LLMORCH_AUTO_ENGINEER_PROVIDER
+export LLMORCH_CODE_REVIEWER_MODEL=<the server's model id>
+python orchestrator.py --proposal "Describe the change" --diff path/to/change.diff
+```
+
+Records name each role's provider (`metadata.providers_used`) and each
+attempt's. ADR-0002's results were measured on Ollama only.
+
 ## Tests (no model needed)
 
 ```sh

@@ -4,15 +4,36 @@ the golden suite and the indexer. The probe and the bake-off keep the
 settings they were measured with, in eval_harness/raw_call.py, so their
 numbers stay comparable with ADR-0001's."""
 
+import os
+
 from reviewer_prompt import (REVIEWER_SYSTEM, IMPL_SCOPE_CLAUSE,
                              HEADER_SCOPE_CLAUSE)
 
 # Runtime
 OLLAMA_BASE_URL = "http://localhost:11434/api/chat"
 
-MODELS = {
+# Each role's model and provider. An environment variable overrides a
+# default (LLMORCH_CODE_REVIEWER_MODEL, LLMORCH_AUTO_ENGINEER_PROVIDER, ...);
+# records stamp both, so a run on another setup is never mistaken for one
+# on the measured models (ADR-0008).
+_DEFAULT_MODELS = {
     "code_reviewer": "laguna-xs-2.1",
     "auto_engineer": "gemma4:12b",
+}
+MODELS = {role: os.environ.get(f"LLMORCH_{role.upper()}_MODEL", model)
+          for role, model in _DEFAULT_MODELS.items()}
+ROLE_PROVIDERS = {role: os.environ.get(f"LLMORCH_{role.upper()}_PROVIDER", "ollama")
+                  for role in _DEFAULT_MODELS}
+
+# Named endpoints. "openai" is any server with the OpenAI chat completions
+# API (vLLM, llama.cpp's server, LM Studio, a hosted endpoint). Its context
+# size is the server's setting, so start it with at least NUM_CTX tokens.
+PROVIDERS = {
+    "ollama": {"kind": "ollama", "url": OLLAMA_BASE_URL},
+    "openai": {"kind": "openai_compatible",
+               "url": os.environ.get("LLMORCH_OPENAI_URL",
+                                     "http://localhost:8000/v1/chat/completions"),
+               "api_key_env": "LLMORCH_OPENAI_API_KEY"},
 }
 
 MAX_DEBATE_ROUNDS = 3

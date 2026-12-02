@@ -25,7 +25,7 @@ from adjudication import (AGENT_FAILURE_VERDICT, INPUT_TOO_LARGE_VERDICT,
 from agent_client import call_agent, failure_result
 from config import (CHARS_PER_TOKEN_FLOOR, MAX_DEBATE_ROUNDS, MODELS, NUM_CTX,
                     NUM_PREDICT, REVIEWER_HEADER_PROMPT, REVIEWER_IMPL_PROMPT,
-                    TEMPERATURE_EXPLORATION, TEMPERATURE_RETRY)
+                    ROLE_PROVIDERS, TEMPERATURE_EXPLORATION, TEMPERATURE_RETRY)
 from diff_reader import diff_paths
 from file_metadata import get_layer_constraints, identify_layer
 from retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
@@ -554,7 +554,8 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
     _notify(on_progress, round=round_num, agent="reviewer")
     reviewer = call_agent(MODELS["code_reviewer"], setup.reviewer_prompt,
                           transcript, temperature, validate=_validate_reviewer,
-                          telemetry=telemetry["reviewer"])
+                          telemetry=telemetry["reviewer"],
+                          provider=ROLE_PROVIDERS["code_reviewer"])
 
     # Guardrails: unquoted, then hedged blockers (before storing)
     reviewer, unquoted = demote_unverified_blockers(reviewer, setup.evidence,
@@ -594,7 +595,7 @@ def _engineer_call(transcript: str, temperature: float,
     both call it, so they send the same request."""
     engineer = call_agent(MODELS["auto_engineer"], AUTO_ENGINEER_PROMPT,
                           transcript, temperature, validate=_validate_engineer,
-                          telemetry=telemetry)
+                          telemetry=telemetry, provider=ROLE_PROVIDERS["auto_engineer"])
     return demote_hedged_blockers(engineer, "concerns")
 
 
@@ -845,6 +846,7 @@ def _save_decision_record(record_id: str, inputs: dict, verdict: str,
             "prompt_version": PROMPT_VERSION,
             "judge_version": JUDGE_VERSION,
             "models_used": MODELS,
+            "providers_used": ROLE_PROVIDERS,
             **run_settings,
         },
         "inputs": inputs,
