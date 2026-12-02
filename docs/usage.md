@@ -117,8 +117,9 @@ with the directories set explicitly:
 
 | Tool | What it does |
 |---|---|
-| `review_diff(proposal, diff, context?, header?, index_name?)` | Checks the input and queues a review; returns its `record_id` at once. Input that is empty or too large for the context window is refused and recorded at once. |
-| `get_decision(record_id, wait_seconds?, include_record?)` | The review's `status` (`queued`, `running`, `done`, `failed` or `lost`), its round and agent while running, and once done the `final_verdict`, the final round's findings and `notes`. Waits up to 55 s, with progress notifications. |
+| `review_diff(proposal, diff, context?, header?, index_name?, idempotency_key?)` | Checks the input and queues a review; returns its `record_id` at once. Input that is empty or too large for the context window is refused and recorded at once. A repeated `idempotency_key` returns your earlier review. |
+| `cancel_review(record_id)` | Cancels one of your reviews: a queued one at once, a running one at its next round boundary ([ADR-0009](decisions/0009-durable-review-jobs.md)). |
+| `get_decision(record_id, wait_seconds?, include_record?)` | The review's `status` (`queued`, `running`, `done`, `failed`, `canceled` or `lost`), its round and agent while running, and once done the `final_verdict`, the final round's findings and `notes`. Waits up to 55 s, with progress notifications. |
 | `list_decisions(limit?, since?)` | Recent reviews, newest first, with status, verdict and input hashes. |
 | `verify_findings(diff, findings, context?, index_name?)` | Checks another reviewer's findings (`{claim, file, quote, id?}`) with the debate's guardrails, at once and without a model: each finding's outcome (`kept`, `quote`, `link`, `hedge` or `invalid`) and where its quote was found. No verdict on the change ([ADR-0005](decisions/0005-verify-findings.md)). |
 
@@ -145,8 +146,21 @@ The server runs one review at a time and queues up to 4 more
 (`LLMORCH_MAX_PENDING`); a call beyond that is refused as busy. Records go
 to `mcp_records/` (git-ignored) or `LLMORCH_RECORDS_DIR`, never to
 `coach_artifacts/`, and carry `metadata.interface` `{"name": "mcp",
-"server_version": ..., "transport": ..., "caller": ...}`. A restart loses
-queued and running reviews; `get_decision` then reports them as `lost`.
+"server_version": ..., "transport": ..., "caller": ..., "request_id": ...}`,
+the id on the submitting call's audit line. Jobs are kept in
+`jobs.sqlite3` beside the records: a restart resumes a running review
+after its last finished round, or from round 1 if the prompt, judge, pack,
+models or providers changed ([ADR-0009](decisions/0009-durable-review-jobs.md)).
+A pending marker left by an older server is reported as `lost`.
+
+Over HTTP, `GET /metrics` serves counters and histograms in the Prometheus
+text format to a token with the `read` scope: tool calls, reviews by verdict,
+model attempts by outcome, tokens and latency by role and provider, and the
+queue ([ADR-0010](decisions/0010-request-ids-and-metrics.md)):
+
+```sh
+curl -H "Authorization: Bearer <read token>" http://127.0.0.1:8765/metrics
+```
 
 ### Over HTTP
 

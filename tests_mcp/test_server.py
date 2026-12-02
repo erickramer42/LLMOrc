@@ -139,8 +139,8 @@ class ToolTests(ServerTestCase):
                              for t in (await c.list_resource_templates()).resource_templates}
                 return tools, resources, templates, c.server_info
         tools, resources, templates, info = run(go)
-        self.assertEqual(tools, {"review_diff", "get_decision", "list_decisions",
-                                 "verify_findings", "list_tasks", "claim_task",
+        self.assertEqual(tools, {"review_diff", "cancel_review", "get_decision",
+                                 "list_decisions", "verify_findings", "list_tasks", "claim_task",
                                  "submit_result"})
         self.assertEqual(resources, {"index://info", "index://files", "index://types",
                                      "index://constants", "index://callsites"})
@@ -173,9 +173,10 @@ class ToolTests(ServerTestCase):
         self.assertEqual(final["final_verdict"], "APPROVED_FOR_MERGE")
         rid = final["record_id"]
         rec = json.loads((self.records / f"decision_{rid}.json").read_text(encoding="utf-8"))
-        self.assertEqual(rec["metadata"]["interface"],
-                         {"name": "mcp", "server_version": __version__,
-                          "transport": "stdio", "caller": "stdio"})
+        interface = dict(rec["metadata"]["interface"])
+        self.assertRegex(interface.pop("request_id"), r"^[0-9a-f]{16}$")
+        self.assertEqual(interface, {"name": "mcp", "server_version": __version__,
+                                     "transport": "stdio", "caller": "stdio"})
         self.assertEqual(rec["inputs"]["diff_sha256"], final["diff_sha256"])
         self.assertFalse(marker_path(self.records, rid).exists())
         self.assertFalse((self.tmp / "coach_artifacts").exists())
@@ -376,23 +377,20 @@ class StatusTests(ServerTestCase):
         self.assertEqual(final["status"], "failed")
         self.assertIsNone(final["final_verdict"])
         self.assertIn("disk full", final["notes"][0])
-        # A restart still answers it from the marker.
         res = self.call(self.server(), "get_decision", {"record_id": final["record_id"]})
         self.assertEqual(res.structured_content["status"], "failed")
 
-    def test_the_marker_is_written_before_the_worker_can_take_the_job(self):
-        # Written after, it overwrote a fast failure's marker, so a restart
-        # reported the failed review as lost.
+    def test_the_job_is_stored_before_the_worker_can_take_it(self):
         queue = ReviewQueue(self.records, {"name": "mcp"}, run=lambda *a, **k: {})
         seen = []
         real_put = queue._pending.put_nowait
 
         def put(record_id):
-            seen.append(marker_path(self.records, record_id).is_file())
+            seen.append(queue.store.get(record_id)["state"])
             real_put(record_id)
         queue._pending.put_nowait = put
         queue.submit("p", DIFF)
-        self.assertEqual(seen, [True])
+        self.assertEqual(seen, ["queued"])
 
     def test_a_review_finished_before_submit_returns_keeps_its_notes(self):
         # The worker can finish before review_diff describes the job.

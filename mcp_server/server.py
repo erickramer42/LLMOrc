@@ -31,9 +31,10 @@ import adjudication
 import debate
 from config import MAX_DEBATE_ROUNDS
 from mcp_server import __version__
-from mcp_server.guard import AuditLog, Guard, RateLimiter, current_caller
-from mcp_server.jobs import (DONE, FAILED, FINISHED, LOST, QueueFull, ReviewQueue,
-                             marker_path, record_path)
+from mcp_server.guard import AuditLog, Guard, RateLimiter, current_caller, current_request
+from mcp_server.jobs import (CANCELED, DONE, FAILED, FINISHED, LOST, QUEUED, RUNNING,
+                             QueueFull, ReviewQueue, marker_path, record_path)
+from mcp_server.metrics import Metrics
 from mcp_server.task_tools import register as register_task_tools
 from mcp_server.tokens import StaticTokenVerifier, TokenStore
 from retrieval import CONTEXT_PATH
@@ -46,6 +47,7 @@ MAX_LIST = 200
 MAX_FINDINGS = 100
 MAX_FINDING_CHARS = 20_000
 INDEX_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json")
+IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9._-]{1,128}")
 INDEX_SECTIONS = ("files", "types", "constants", "callsites")
 # Hints for clients deciding when to ask before a call: nothing reaches past
 # this server and its local models, review_diff writes a record, the rest read
@@ -58,7 +60,7 @@ INSTRUCTIONS = """\
 Multi-agent code review of Havne diffs on local models. review_diff queues
 a review and returns its record_id at once; a review takes minutes to tens
 of minutes. Follow it with get_decision(record_id, wait_seconds=55) until
-status is done, failed or lost. Only final_verdict on a done review is a
+status is done, failed, canceled or lost. Only final_verdict on a done review is a
 verdict; APPROVED_* means approved, anything with MANUAL_REVIEW_REQUIRED
 needs a person. Read notes first: index_base_mismatch means the repo
 context came from another version of the code. verify_findings checks
@@ -226,8 +228,23 @@ class Tribunal:
                  transport: str = "stdio"):
         self.settings = settings
         self.interface = {"name": "mcp", "server_version": __version__, "transport": transport}
+        self.metrics = Metrics()
         self.queue = queue or ReviewQueue(settings.records_dir, self.interface,
                                           settings.max_pending)
+        if self.queue._on_finish is None:
+            self.queue._on_finish = self._finished
+        self.metrics.gauge("llmorch_queue_jobs", self._queue_jobs)
+
+    def _queue_jobs(self) -> dict:
+        states = [j["state"] for j in self.queue.live()]
+        return {(("state", s),): states.count(s) for s in (QUEUED, RUNNING)}
+
+    def _finished(self, job: dict, result: Optional[dict]) -> None:
+        seconds = None
+        if job.get("started_utc") and job.get("finished_utc"):
+            seconds = (_parse_time(job["finished_utc"])
+                       - _parse_time(job["started_utc"])).total_seconds()
+        self.metrics.review(job["state"], (result or {}).get("decision_record_path"), seconds)
 
     def index_path(self, index_name: Optional[str]) -> Optional[str]:
         if not index_name:
@@ -280,6 +297,10 @@ class Tribunal:
                     "started_utc": live["started_utc"], "server_version": __version__}
         if live is not None and live["state"] == FAILED:
             return self._failed(record_id, live["error"])
+        if live is not None and live["state"] == CANCELED:
+            return {"record_id": record_id, "status": CANCELED, "final_verdict": None,
+                    "notes": ["canceled: stopped before a verdict; no record was written"],
+                    "server_version": __version__}
         path = record_path(records, record_id)
         if path.is_file():
             return summarize_record(_read_json(path), include_record)
@@ -326,6 +347,12 @@ class Tribunal:
                          "context_sha256": inputs.get("context_sha256"),
                          "proposal": (inputs.get("original_proposal") or "")[:120]})
             seen.add(record_id)
+        for job in self.queue.store.in_states(FAILED, CANCELED):
+            if job["record_id"] not in seen:
+                rows.append({"record_id": job["record_id"], "status": job["state"],
+                             "final_verdict": None, "time_utc": job["submitted_utc"],
+                             "diff_sha256": job["diff_sha256"]})
+                seen.add(job["record_id"])
         for path in sorted(records.glob("pending_debate_*.json"), reverse=True):
             record_id = path.stem[len("pending_"):]
             if record_id in seen or not debate.DEBATE_ID_PATTERN.fullmatch(record_id):
@@ -370,7 +397,8 @@ def build_server(settings: Optional[Settings] = None,
     tribunal.queue.start()
     guard = Guard(transport, AuditLog(settings.audit_path),
                   limiter or RateLimiter(settings.calls_per_min, settings.reviews_per_hour),
-                  tribunal.queue.active_count, settings.max_reviews_per_caller)
+                  tribunal.queue.active_count, settings.max_reviews_per_caller,
+                  metrics=tribunal.metrics)
     auth = {}
     if transport == "http":
         # No Protected Resource Metadata is served (resource_server_url None),
@@ -396,7 +424,8 @@ def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
     @server.tool(annotations=SUBMITS)
     async def review_diff(proposal: str, diff: str = "", context: str = "",
                           header: bool = False,
-                          index_name: Optional[str] = None) -> dict[str, Any]:
+                          index_name: Optional[str] = None,
+                          idempotency_key: Optional[str] = None) -> dict[str, Any]:
         """Queue a multi-agent review of a unified diff (or, with header=true,
         a header given as context) and return its record_id at once.
 
@@ -405,6 +434,8 @@ def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
         repo index file in the server's index directory, built from the
         diff's base; by default the committed index is used. Input that
         cannot fit the models' context window is refused, never truncated.
+        idempotency_key: a submit that repeats your earlier key returns that
+        review instead of starting another.
         A review takes minutes to tens of minutes: follow it with
         get_decision(record_id, wait_seconds=55) until status is done,
         failed or lost."""
@@ -412,6 +443,10 @@ def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
             _check_text(name, value)
         index_path = tribunal.index_path(index_name)
         caller = current_caller.get()
+        request_id = current_request.get() or None
+        if idempotency_key is not None and not IDEMPOTENCY_KEY.fullmatch(idempotency_key):
+            raise ToolError("idempotency_key: 1-128 letters, digits, dots, underscores "
+                            "or hyphens")
         check = await anyio.to_thread.run_sync(
             debate.check_input, proposal, diff, context, header, index_path)
         if check["verdict"] is not None:
@@ -419,11 +454,14 @@ def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
             result = await anyio.to_thread.run_sync(lambda: debate.run_debate(
                 proposal, diff, context, header_artifact=header, index_path=index_path,
                 records_dir=tribunal.settings.records_dir,
-                interface={**tribunal.interface, "caller": caller}))
+                interface={**tribunal.interface, "caller": caller,
+                           "request_id": request_id}))
+            tribunal.metrics.review(DONE, result.get("decision_record_path"))
             return tribunal.describe(result["debate_id"])
         try:
             record_id = tribunal.queue.submit(proposal, diff, context, header, index_path,
-                                              caller=caller)
+                                              caller=caller, request_id=request_id,
+                                              idempotency_key=idempotency_key)
         except QueueFull as exc:
             raise ToolError(f"busy: {exc}; try again after a review finishes") from None
         notes = []
@@ -436,6 +474,17 @@ def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
         state = tribunal.describe(record_id)  # may already be finished
         state["notes"] = notes + [n for n in state.get("notes", []) if n not in notes]
         return state
+
+    @server.tool(annotations=SUBMITS)
+    async def cancel_review(record_id: str) -> dict[str, Any]:
+        """Cancel one of your queued or running reviews. A queued one is
+        canceled at once; a running one stops at its next round boundary,
+        and one in its last round finishes. Returns the review's status."""
+        _check_id(record_id)
+        state = tribunal.queue.cancel(record_id, current_caller.get())
+        if state is None:
+            raise ToolError(f"no review {record_id} submitted by you on this server")
+        return tribunal.describe(record_id)
 
     @server.tool(annotations=READS)
     async def verify_findings(diff: str, findings: list[Finding], context: str = "",

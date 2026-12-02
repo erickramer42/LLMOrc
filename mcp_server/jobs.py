@@ -1,15 +1,8 @@
 """The review queue: one worker thread runs debates one at a time, since
-they share one GPU, and a bounded queue holds the rest (ADR-0003).
+they share one GPU (ADR-0003), with every job kept in SQLite (ADR-0009)."""
 
-Jobs live in memory. Each submission writes a pending marker beside the
-records, and the debate's record supersedes it, so after a restart a
-review with a marker and no record is reported as lost. No SDK import:
-this module is plain threads and files.
-"""
-
-import json
-import os
 import queue
+import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
@@ -17,13 +10,24 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import debate
+from adjudication import JUDGE_VERSION
+from config import MODELS, ROLE_PROVIDERS
+from mcp_server.job_store import JobStore
+from retrieval import PACK_FORMAT_VERSION
+from reviewer_prompt import PROMPT_VERSION
 
-QUEUED, RUNNING, DONE, FAILED, LOST = "queued", "running", "done", "failed", "lost"
-FINISHED = (DONE, FAILED, LOST)
+QUEUED, RUNNING, DONE, FAILED, LOST, CANCELED = (
+    "queued", "running", "done", "failed", "lost", "canceled")
+FINISHED = (DONE, FAILED, LOST, CANCELED)
+MAX_STARTS = 3
 
 
 class QueueFull(Exception):
     """The queue holds max_pending reviews already."""
+
+
+class _Canceled(Exception):
+    pass
 
 
 def _now() -> str:
@@ -35,67 +39,107 @@ def record_path(records_dir: Path, record_id: str) -> Path:
 
 
 def marker_path(records_dir: Path, record_id: str) -> Path:
+    """Where servers before ADR-0009 kept a job; still read as lost or failed."""
     return Path(records_dir) / f"pending_{record_id}.json"
 
 
-class ReviewQueue:
-    """Runs submitted debates in order on one worker thread.
+def versions() -> dict:
+    """What a checkpoint must match to be resumed."""
+    return {"prompt": PROMPT_VERSION, "judge": JUDGE_VERSION, "pack": PACK_FORMAT_VERSION,
+            "models": dict(MODELS), "providers": dict(ROLE_PROVIDERS)}
 
-    run is debate.run_debate or a stand-in with its signature; interface
-    is stamped into every record."""
+
+class ReviewQueue:
+    """run is debate.run_debate or a stand-in with its signature; interface
+    is stamped into every record; on_finish(job, result) sees each finished job."""
 
     def __init__(self, records_dir: Path, interface: dict,
                  max_pending: int = 4,
-                 run: Callable[..., dict] = debate.run_debate):
+                 run: Callable[..., dict] = debate.run_debate,
+                 on_finish: Optional[Callable[[dict, Optional[dict]], None]] = None):
         self.records_dir = Path(records_dir)
         self.interface = dict(interface)
+        self.max_pending = max_pending
+        self.store = JobStore(self.records_dir)
         self._run = run
-        self._pending: "queue.Queue[str]" = queue.Queue(maxsize=max_pending)
+        self._on_finish = on_finish
+        self._pending: "queue.Queue[str]" = queue.Queue()
         self._jobs: dict = {}
         self._cond = threading.Condition()
         self._worker: Optional[threading.Thread] = None
 
     def start(self) -> None:
         if self._worker is None:
+            self._recover()
             self._worker = threading.Thread(target=self._work, name="review-worker",
                                             daemon=True)
             self._worker.start()
 
     def submit(self, proposal: str, code_diff: str, code_context: str = "",
                header_artifact: bool = False,
-               index_path: Optional[str] = None, caller: str = "stdio") -> str:
-        """Queue a review and return its debate id; QueueFull if full."""
-        record_id = debate.new_debate_id()
-        job = {"record_id": record_id, "state": QUEUED, "caller": caller, "round": None,
-               "agent": None, "submitted_utc": _now(), "started_utc": None,
-               "finished_utc": None, "error": None, "result": None,
-               "args": (proposal, code_diff, code_context, header_artifact,
-                        index_path)}
+               index_path: Optional[str] = None, caller: str = "stdio",
+               request_id: Optional[str] = None,
+               idempotency_key: Optional[str] = None) -> str:
+        """Queue a review and return its debate id; QueueFull if full. A key
+        this caller used before returns that review's id instead."""
         with self._cond:
-            if self._pending.full():
-                raise QueueFull(f"{self._pending.maxsize} reviews already wait")
-            # The marker precedes the worker, which may finish and replace it at once.
-            self._write_marker(record_id, {
-                "record_id": record_id, "state": QUEUED, "caller": caller,
-                "submitted_utc": job["submitted_utc"],
-                "diff_sha256": debate.text_sha256(code_diff) if code_diff else None,
-                "context_sha256": debate.text_sha256(code_context) if code_context else None})
-            self._jobs[record_id] = job
-            self._pending.put_nowait(record_id)  # only submit() puts, under the lock
+            if idempotency_key:
+                earlier = self.store.by_key(caller, idempotency_key)
+                if earlier is not None:
+                    return earlier["record_id"]
+            if self._waiting() >= self.max_pending:
+                raise QueueFull(f"{self.max_pending} reviews already wait")
+            record_id = debate.new_debate_id()
+            job = {"record_id": record_id, "state": QUEUED, "caller": caller,
+                   "request_id": request_id, "idempotency_key": idempotency_key,
+                   "submitted_utc": _now(), "versions": versions(),
+                   "args": [proposal, code_diff, code_context, header_artifact, index_path],
+                   "diff_sha256": debate.text_sha256(code_diff) if code_diff else None,
+                   "context_sha256": debate.text_sha256(code_context) if code_context else None}
+            try:
+                self.store.insert(job)
+            except sqlite3.IntegrityError:
+                return self.store.by_key(caller, idempotency_key)["record_id"]
+            self._remember(job)
+            self._pending.put_nowait(record_id)
         return record_id
 
+    def cancel(self, record_id: str, caller: str) -> Optional[str]:
+        """Cancel the caller's queued or running review; its state after, or
+        None if the caller has no such review. A running one stops at its
+        next round boundary."""
+        with self._cond:
+            job = self._jobs.get(record_id) or self.store.get(record_id)
+            if job is None or job["caller"] != caller:
+                return None
+            if job["state"] == QUEUED:
+                self._finish(record_id, CANCELED, None)
+                return CANCELED
+            if job["state"] == RUNNING and record_id in self._jobs:
+                self._jobs[record_id]["cancel"] = True
+            return job["state"]
+
     def status(self, record_id: str) -> Optional[dict]:
-        """A live job's state without its inputs, or None if not in memory."""
+        """A job's state without its inputs, or None if this server never had it."""
         with self._cond:
             job = self._jobs.get(record_id)
             if job is None:
-                return None
-            view = {k: v for k, v in job.items() if k != "args"}
+                stored = self.store.get(record_id)
+                return None if stored is None else self._view(stored)
+            view = self._view(job)
             if job["state"] == QUEUED:
                 view["queue_position"] = 1 + sum(
                     1 for j in self._jobs.values()
                     if j["state"] == QUEUED and j["submitted_utc"] < job["submitted_utc"])
             return view
+
+    @staticmethod
+    def _view(job: dict) -> dict:
+        hidden = ("args", "rounds", "versions", "cancel")
+        view = {k: v for k, v in job.items() if k not in hidden}
+        for key in ("round", "agent", "result", "started_utc", "finished_utc", "error"):
+            view.setdefault(key, None)
+        return view
 
     def active_count(self, caller: str) -> int:
         """The caller's reviews that are queued or running."""
@@ -115,34 +159,90 @@ class ReviewQueue:
         or timeout seconds pass."""
         def changed():
             job = self._jobs.get(record_id)
-            return job is None or (job["state"], job["round"], job["agent"]) != seen
+            return job is None or (job["state"], job.get("round"), job.get("agent")) != seen
         with self._cond:
             self._cond.wait_for(changed, timeout)
 
-    def _write_marker(self, record_id: str, content: dict) -> None:
-        """Replace the marker whole, so a reader never sees half of one."""
-        self.records_dir.mkdir(parents=True, exist_ok=True)
-        path = marker_path(self.records_dir, record_id)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(content, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+    def _waiting(self) -> int:
+        return sum(1 for j in self._jobs.values() if j["state"] == QUEUED)
+
+    def _remember(self, job: dict) -> None:
+        self._jobs[job["record_id"]] = {**job, "round": None, "agent": None, "result": None}
+
+    def _recover(self) -> None:
+        """Requeue what a stopped server left queued or running."""
+        current = versions()
+        for job in self.store.in_states(QUEUED, RUNNING):
+            record_id = job["record_id"]
+            if record_path(self.records_dir, record_id).is_file():
+                self.store.update(record_id, state=DONE, args=None, rounds=None)
+                continue
+            if job["args"] is None:
+                self.store.update(record_id, state=FAILED, finished_utc=_now(),
+                                  error="its input was not kept; submit it again")
+                continue
+            if job["starts"] >= MAX_STARTS:
+                self.store.update(record_id, state=FAILED, finished_utc=_now(), args=None,
+                                  rounds=None, error=f"interrupted {job['starts']} times; "
+                                  "no verdict was reached, review it by hand")
+                continue
+            if job["versions"] != current:
+                job["rounds"] = None
+            job["state"] = QUEUED
+            self.store.update(record_id, state=QUEUED, rounds=job["rounds"],
+                              versions=current)
+            self._remember(job)
+            self._pending.put_nowait(record_id)
 
     def _update(self, record_id: str, **fields) -> None:
         with self._cond:
             self._jobs[record_id].update(fields)
             self._cond.notify_all()
 
+    def _finish(self, record_id: str, state: str, error: Optional[str],
+                result: Optional[dict] = None) -> None:
+        self.store.update(record_id, state=state, error=error, finished_utc=_now(),
+                          args=None, rounds=None)
+        with self._cond:
+            job = self._jobs.get(record_id)
+            if job is not None:
+                job.update(state=state, error=error, finished_utc=_now(), result=result)
+                job.pop("args", None)
+                job.pop("rounds", None)
+            self._cond.notify_all()
+        if self._on_finish is not None and job is not None:
+            try:
+                self._on_finish(self._view(job), result)
+            except Exception:  # noqa: BLE001 - metrics never stop the queue
+                pass
+
     def _work(self) -> None:
         while True:
             record_id = self._pending.get()
             try:
-                self._run_one(record_id)
+                if self._jobs[record_id]["state"] == QUEUED:
+                    self._run_one(record_id)
             finally:
                 self._pending.task_done()
 
+    def _checkpoint(self, record_id: str, rounds: list) -> None:
+        self.store.update(record_id, rounds=rounds)
+        if self._jobs[record_id].get("cancel"):
+            raise _Canceled()
+
     def _run_one(self, record_id: str) -> None:
-        proposal, code_diff, code_context, header, index_path = self._jobs[record_id]["args"]
-        self._update(record_id, state=RUNNING, started_utc=_now())
+        job = self._jobs[record_id]
+        proposal, code_diff, code_context, header, index_path = job["args"]
+        resumed = job.get("rounds") or []
+        starts = job.get("starts", 0) + 1
+        started = _now()
+        self.store.update(record_id, state=RUNNING, started_utc=started, starts=starts)
+        self._update(record_id, state=RUNNING, started_utc=started, starts=starts)
+        interface = {**self.interface, "caller": job["caller"]}
+        if job.get("request_id"):
+            interface["request_id"] = job["request_id"]
+        if resumed:
+            interface["resumed_after_round"] = len(resumed)
         try:
             result = self._run(
                 proposal, code_diff, code_context, header_artifact=header,
@@ -150,21 +250,15 @@ class ReviewQueue:
                 records_dir=self.records_dir,
                 on_progress=lambda e: self._update(record_id, round=e.get("round"),
                                                    agent=e.get("agent")),
-                interface={**self.interface, "caller": self._jobs[record_id]["caller"]})
-        except Exception as exc:  # a server fault, not a verdict: keep it answerable
-            error = f"{type(exc).__name__}: {exc}"
-            try:
-                self._write_marker(record_id, {"record_id": record_id, "state": FAILED,
-                                               "error": error, "finished_utc": _now()})
-            except OSError:
-                pass
-            self._update(record_id, state=FAILED, error=error, finished_utc=_now())
+                interface=interface, resume_rounds=resumed or None,
+                on_round=lambda rounds: self._checkpoint(record_id, rounds))
+        except _Canceled:
+            self._finish(record_id, CANCELED, None)
             return
-        try:
-            marker_path(self.records_dir, record_id).unlink()
-        except OSError:
-            pass
-        self._update(record_id, state=DONE, result=result, finished_utc=_now())
+        except Exception as exc:  # noqa: BLE001 - a server fault, not a verdict
+            self._finish(record_id, FAILED, f"{type(exc).__name__}: {exc}")
+            return
+        self._finish(record_id, DONE, None, result)
 
     def join(self, timeout: float = 30.0) -> None:
         """Wait until the queue is empty and the worker idle (tests)."""

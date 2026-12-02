@@ -39,12 +39,15 @@ A separate package on top of the core ([ADR-0003](decisions/0003-mcp-server.md),
 | `mcp_server/__main__.py` | The entry point: stdio by default, `--http`, and the `token` commands. Puts the repo root, not its own folder, on the import path, so a client can start it from any directory. |
 | `mcp_server/server.py` | The review tools (`review_diff`, `get_decision`, `list_decisions`, `verify_findings`), the resources (`decision://`, `index://`), the settings from `LLMORCH_*` environment variables, and the summary of a finished record. Imports `debate`, never `orchestrator`, so nothing prints to stdout, which carries the protocol over stdio. |
 | `mcp_server/task_tools.py` | The task board's worker tools: `list_tasks`, `claim_task`, `submit_result`, over `tasks.board`. |
-| `mcp_server/jobs.py` | The review queue: one worker thread, a bounded queue, per-job caller, round and agent, and pending markers that let a restart report a review as lost. |
+| `mcp_server/jobs.py` | The review queue: one worker thread, a bounded queue, per-job caller, round and agent; a checkpoint after each round, resume on start, idempotency keys and cancel ([ADR-0009](decisions/0009-durable-review-jobs.md)). |
+| `mcp_server/job_store.py` | The jobs in SQLite beside the records. |
+| `mcp_server/metrics.py` | Counters and histograms in the Prometheus text format, and the `/metrics` endpoint for a read token ([ADR-0010](decisions/0010-request-ids-and-metrics.md)). |
 | `mcp_server/guard.py` | The middleware around every tool call and resource read: the caller, its scopes, the per-caller limits and the audit line; and the wrapper that audits HTTP requests refused before MCP. |
 | `mcp_server/tokens.py` | The token file (ids, scopes, SHA-256 hashes), minting and revoking, and the SDK token verifier over it. |
 | `mcp_server/http_server.py` | Streamable HTTP: the startup checks (loopback or TLS, tokens present), Host and Origin checks, the app served by `uvicorn`. |
 | `requirements-mcp.txt` | `requirements.txt` plus the pinned SDK, `mcp==2.3.0`. |
 | `tests_mcp/test_server.py` | The server's tests: an in-process MCP client against the fake model, and a stdio launch from another directory. |
+| `tests_mcp/test_durable.py` | Durable jobs (a crash after round 1 resumes at round 2 with one record, recovery by stored state, idempotency, cancel) and the metrics. |
 | `tests_mcp/test_http.py` | The HTTP transport's tests on a loopback `uvicorn`: tokens and scopes, revocation, the audit log's content, the limits, Host and Origin refusals, the startup refusals, the token commands. |
 
 ## Task board
@@ -154,4 +157,4 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `docs/file-map.md` | This file. |
 | `docs/portability_guide.md` | Adapting the tribunal to another codebase. |
 | `docs/history.md` | The dated engineering log. |
-| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools) and ADR-0008 (the provider adapter). |
+| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools), ADR-0008 (the provider adapter), ADR-0009 (durable review jobs) and ADR-0010 (request ids and metrics). |

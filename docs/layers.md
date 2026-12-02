@@ -138,7 +138,11 @@ the prompt fingerprint, the context pack's report and per-attempt
 telemetry (tokens, stop reason, latency, the tail of a long or failed
 attempt). Every task record stamps the kind, board and judge versions,
 each attempt's items with the check's outcome per item, and what each
-side spent. The audit log traces every tool call. Every change that can
+side spent. The audit log traces every tool call, and its request id is
+stamped in the record of the review that call submitted. Over HTTP,
+`/metrics` serves the totals: reviews by verdict, model attempts by
+failure class, tokens and latency by role and provider, the queue
+(ADR-0010). Every change that can
 move a result is measured against a prediction and ship rule written
 before its first sample (ADR-0002), so a wrong answer traces to its
 prompt, grounding, guardrail or worker.

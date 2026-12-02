@@ -190,7 +190,6 @@ def _payload(kind: str, model: str, messages: List[dict], temperature: float) ->
                 "num_predict": NUM_PREDICT,
             },
         }
-    # The context size is the server's own setting; max_tokens caps output.
     return {"model": model, "messages": messages, "stream": False,
             "temperature": temperature, "max_tokens": NUM_PREDICT,
             "response_format": {"type": "json_object"}}
@@ -206,7 +205,7 @@ def _reply(kind: str, body: dict) -> dict:
     message = choice["message"]
     usage = body.get("usage") or {}
     content = message.get("content")
-    # The API allows null content, e.g. when reasoning used the whole cap.
+    # trap: the API allows null content when reasoning used the whole cap
     return {"content": "" if content is None else content,
             "thinking": message.get("reasoning_content") or message.get("reasoning"),
             "prompt_eval_count": usage.get("prompt_tokens"),
@@ -247,7 +246,6 @@ def _attempt(spec: dict, payload: dict, validate: Optional[Validator]
     is a request failure on every backend, retried after the backoff."""
     kind = spec["kind"]
     body = {}
-    # Transport
     try:
         resp = _post(spec, payload)
         resp.raise_for_status()
@@ -270,7 +268,6 @@ def _attempt(spec: dict, payload: dict, validate: Optional[Validator]
         return (body, _partial(kind, body), None,
                 f"malformed {source} response: {type(e).__name__}: {e}", None)
 
-    # Content
     try:
         parsed = json.loads(content)
     except json.JSONDecodeError:

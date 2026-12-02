@@ -22,6 +22,25 @@ jobs:
       - name: Regression tests
         run: python -m unittest discover -s tests -v
 
+  comments:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Comment check selftest
+        run: python scripts/comment_check.py selftest
+      - name: No added comments beyond directives and trap lines
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            python scripts/comment_check.py check "$BASE" HEAD
+          fi
+
   mcp-server:
     # requirements-mcp.txt: the core suite again, then the server's (ADR-0003)
     runs-on: ubuntu-latest
