@@ -14,16 +14,19 @@ fixes.
 - Two local models on one 12 GB GPU review each diff, and code decides:
   a blocker needs a quote from the diff and no hedge
   ([adjudication.py](adjudication.py)).
-- On the first real diff, 2 of 12 blockers were correct (17%). Fixed
-  one failure class at a time, 30 of 32 are valid (94%, 19 samples).
-- From that diff alone, the reviewer found two bugs Havne had shipped
-  and later fixed ([results](docs/results.md#two-real-bugs-found-from-a-diff-alone)).
+- On the first real diff, valid blockers rose from 2 of 12 (17%) to 30
+  of 32 (94%, 19 samples), and the reviewer found two bugs Havne had
+  shipped ([results](docs/results.md#two-real-bugs-found-from-a-diff-alone)).
 - A task board hands findings to a second model for a checked second
   read; on one Havne diff it cost 14% of a hosted cold read's tokens
   ([measurement](docs/decisions/0002-adjudication-and-fp-remediation.md#twenty-seventh-measurement-the-task-boards-saving)).
 - Agent tools with no model digest build and test logs, flag stale
   binaries, pre-check a reviewer's quotes and run mutants
   ([ADR-0007](docs/decisions/0007-agent-tools.md)).
+- An MCP server offers reviews and a model-free check of other
+  reviewers' findings. Over HTTP each client needs a scoped token, and
+  every call is rate-limited and logged
+  ([ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md)).
 - Predictions and ship rules are written before the first sample. The
   tests fake Ollama at the HTTP layer, so the real code runs in CI
   ([tests/](tests/)).
@@ -83,8 +86,7 @@ false-positive class has resisted every lever tried. Details:
 | Short answers for coding agents, no model | [agent_tools/](agent_tools/) |
 | Reviews and checks served to MCP clients | [mcp_server/](mcp_server/) |
 | The layers around the models: built, measured, next | [docs/layers.md](docs/layers.md) |
-| What was measured, what shipped, what did not | [docs/results.md](docs/results.md) |
-| How decisions were made, predictions included | [docs/decisions/](docs/decisions/) |
+| What was measured and shipped, and the decisions with their predictions | [docs/results.md](docs/results.md), [docs/decisions/](docs/decisions/) |
 | Current state, every file, the backlog | [STATUS.md](STATUS.md), [docs/file-map.md](docs/file-map.md) |
 
 ## Quick start
