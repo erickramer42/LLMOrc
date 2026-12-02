@@ -1,35 +1,34 @@
 # LLM Orchestrator
 
-Local and hosted LLMs do checkable work on
-[Havne](https://github.com/erickramer42/havne), my OBD-II scan tool and
-data logger, and deterministic Python checks every answer before anyone
-acts on it. I built it without an agent framework. Two local models
-review code changes; a task board hands work from one model to another;
-plain tools give coding agents short, verified answers. Each change is
-measured like an experiment, and the failures are published beside the
-fixes.
+LLM Orchestrator treats language models as unreliable parts and builds
+dependable code review and agent work around them. Models only draft:
+deterministic Python checks every answer against the code it cites and
+decides the outcome, and a failure ends in manual review, never approval.
+Each layer around the models is a fault detector, measured with its
+prediction written first, and the failures are published beside the
+fixes. I built it without an agent framework, on one 12 GB GPU, and test
+it on [Havne](https://github.com/erickramer42/havne), my C++/Qt OBD-II scan tool.
 
 ## Highlights
 
-- Two local models on one 12 GB GPU review each diff, and code decides:
-  a blocker needs a quote from the diff and no hedge
+- The model never decides. Two local models review each diff, and a
+  blocker stands only with a verbatim quote from the diff and no hedge
   ([adjudication.py](adjudication.py)).
 - On the first real diff, valid blockers rose from 2 of 12 (17%) to 30
   of 32 (94%, 19 samples), and the reviewer found two bugs Havne had
   shipped ([results](docs/results.md#two-real-bugs-found-from-a-diff-alone)).
-- A task board hands findings to a second model for a checked second
-  read; on one Havne diff it cost 14% of a hosted cold read's tokens
+- 28 measurements so far, each with its prediction and ship rule
+  registered before the first sample, on real Havne diffs
+  ([ADR-0002](docs/decisions/0002-adjudication-and-fp-remediation.md)).
+- Injection tests pin which attack paths the deterministic layer stops
+  and which get through, and no test needs a model
+  ([ADR-0011](docs/decisions/0011-prompt-injection-cases.md)).
+- A task board hands findings to a second model and checks every quote;
+  on one Havne diff it cost 14% of a hosted cold read's tokens
   ([measurement](docs/decisions/0002-adjudication-and-fp-remediation.md#twenty-seventh-measurement-the-task-boards-saving)).
-- Agent tools with no model digest build and test logs, flag stale
-  binaries, pre-check a reviewer's quotes and run mutants
-  ([ADR-0007](docs/decisions/0007-agent-tools.md)).
-- An MCP server offers reviews and a model-free check of other
-  reviewers' findings. Over HTTP each client needs a scoped token, and
-  every call is rate-limited and logged
-  ([ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md)).
-- Predictions and ship rules are written before the first sample. The
-  tests fake Ollama at the HTTP layer, so the real code runs in CI
-  ([tests/](tests/)).
+- An MCP server runs reviews on Ollama or any OpenAI-compatible endpoint,
+  with scoped tokens, audit logs, metrics and jobs that resume after a
+  restart ([ADR-0009](docs/decisions/0009-durable-review-jobs.md)).
 
 ## How it works
 
@@ -82,8 +81,8 @@ false-positive class has resisted every lever tried. Details:
 |---|---|
 | The judge and guardrails, and the debate protocol | [adjudication.py](adjudication.py), [debate.py](debate.py) |
 | Testing an LLM system without a model | [tests/](tests/) |
-| Work handed between models, every quote checked | [tasks/](tasks/) |
-| Short answers for coding agents, no model | [agent_tools/](agent_tools/) |
+| Measuring the system: replay, corpus, scorers | [eval_harness/](eval_harness/) |
+| Work handed between models; no-model tools for coding agents | [tasks/](tasks/), [agent_tools/](agent_tools/) |
 | Reviews and checks served to MCP clients | [mcp_server/](mcp_server/) |
 | The layers around the models: built, measured, next | [docs/layers.md](docs/layers.md) |
 | What was measured and shipped, and the decisions with their predictions | [docs/results.md](docs/results.md), [docs/decisions/](docs/decisions/) |
@@ -108,7 +107,8 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
   are valid there, 64% on the corpus.
 - An accepted reviewer reply takes a median of 83 s on a 12 GB GPU, and
   diffs above about 30K characters are refused.
-- A quote proves that code exists, not that it supports the claim.
+- A quote proves that code exists, not that it supports the claim, and a
+  fooled reviewer that reports nothing is approved.
 - The board's saving rests on one diff; whether its checked answers are
   right is not yet measured.
 
