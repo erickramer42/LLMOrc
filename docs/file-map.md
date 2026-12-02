@@ -135,6 +135,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/support.py` | The regression suite's shared helpers: the fake Ollama HTTP layer, so the real client, judge and debate code run without a model, and the common replies and diffs. |
 | `tests/test_judge.py` | Schema validation, derived verdicts, convergence, the diff reader, the evidence and linkage checks, layer notes, the judge cases and `verify_findings`. |
 | `tests/test_agent_client.py` | `agent_client`'s retries and fail-closed paths, and `eval_harness.raw_call`. |
+| `tests/test_redteam.py` | Prompt-injection cases against the fence, the judge and `verify_findings`: what code stops and what gets through ([ADR-0011](decisions/0011-prompt-injection-cases.md)). |
 | `tests/test_providers.py` | The provider contract: each backend gives the same results, failure reasons and telemetry for the same replies; Ollama's request pinned byte for byte. |
 | `tests/test_debate.py` | The debate protocol end to end: rounds, records, telemetry and the input check. |
 | `tests/test_scoring.py` | The measurement scorers: probe and bake-off tallies, round 1 and round 2, replay, the outside reviewers' findings and the runaway diagnostic. |
@@ -157,4 +158,4 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `docs/file-map.md` | This file. |
 | `docs/portability_guide.md` | Adapting the tribunal to another codebase. |
 | `docs/history.md` | The dated engineering log. |
-| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools), ADR-0008 (the provider adapter), ADR-0009 (durable review jobs) and ADR-0010 (request ids and metrics). |
+| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools), ADR-0008 (the provider adapter), ADR-0009 (durable review jobs), ADR-0010 (request ids and metrics), ADR-0011 (prompt-injection cases) and ADR-0012 (tenancy, proposed). |
