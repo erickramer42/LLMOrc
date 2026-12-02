@@ -193,7 +193,6 @@ class AuthTests(HttpTestCase):
                          .read_text(encoding="utf-8"))
         lines = self.audit()
         submit = next(e for e in lines if e.get("tool") == "review_diff")
-        # the submitting call's request id links the audit line to the record
         self.assertEqual(rec["metadata"]["interface"],
                          {"name": "mcp", "server_version": __version__,
                           "transport": "http", "caller": "reviewer",

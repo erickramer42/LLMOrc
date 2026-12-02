@@ -153,8 +153,6 @@ class ProviderContract(NoSleep):
 
 class OllamaRequestPinned(NoSleep):
     def test_payload_is_unchanged(self):
-        # the request behind every committed record; a change here breaks
-        # comparability with ADR-0002's measurements
         with mock.patch.object(agent_client.requests, "post",
                                side_effect=[FakeResp({"blockers": []})]) as post:
             call_agent("laguna", "sys", "t", 0.7, provider="ollama")
@@ -204,7 +202,6 @@ class OpenAIRequest(NoSleep):
             out = call_agent("m", "sys", "t", 0.7, provider="openai",
                              telemetry=telemetry)
         self.assertIn("done_reason=length", out["failure_reason"])
-        # a runaway keeps its whole thinking on every backend (backlog #19)
         self.assertEqual(telemetry[0]["thinking"], "loop")
 
 
@@ -213,7 +210,6 @@ class ProviderSelection(NoSleep):
         super().setUp()
         cwd = os.getcwd()
         tmp = tempfile.TemporaryDirectory()
-        os.chdir(tmp.name)  # records land here, not in coach_artifacts/
         self.addCleanup(tmp.cleanup)
         self.addCleanup(os.chdir, cwd)
 

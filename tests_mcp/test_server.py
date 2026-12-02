@@ -377,13 +377,10 @@ class StatusTests(ServerTestCase):
         self.assertEqual(final["status"], "failed")
         self.assertIsNone(final["final_verdict"])
         self.assertIn("disk full", final["notes"][0])
-        # A restart still answers it from the marker.
         res = self.call(self.server(), "get_decision", {"record_id": final["record_id"]})
         self.assertEqual(res.structured_content["status"], "failed")
 
     def test_the_job_is_stored_before_the_worker_can_take_it(self):
-        # Stored after, a fast failure's row could be overwritten, so a
-        # restart would report the failed review as queued.
         queue = ReviewQueue(self.records, {"name": "mcp"}, run=lambda *a, **k: {})
         seen = []
         real_put = queue._pending.put_nowait
