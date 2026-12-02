@@ -13,6 +13,7 @@ import hashlib
 import json
 import threading
 import time
+import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,7 +29,8 @@ from mcp_server.tokens import READ, REVIEW, SCOPES
 
 REDACTED_ARGS = ("proposal", "diff", "context", "findings", "items", "note")
 # Tools that need the review scope, and of those the ones that run the GPU
-REVIEW_TOOLS = ("review_diff", "verify_findings", "claim_task", "submit_result")
+REVIEW_TOOLS = ("review_diff", "cancel_review", "verify_findings", "claim_task",
+                "submit_result")
 GPU_TOOLS = ("review_diff",)
 AUDITED = ("tools/call", "resources/read")
 STDIO_CALLER = "stdio"
@@ -36,6 +38,7 @@ STDIO_CALLER = "stdio"
 # The caller of the request being handled, for the tools (review_diff
 # records who submitted a review)
 current_caller: contextvars.ContextVar[str] = contextvars.ContextVar("caller", default=STDIO_CALLER)
+current_request: contextvars.ContextVar[str] = contextvars.ContextVar("request", default="")
 
 
 def _now() -> str:
@@ -128,7 +131,9 @@ class Guard:
     middleware answers 401), and one that does anyway is refused."""
 
     def __init__(self, transport: str, audit: AuditLog, limiter: RateLimiter,
-                 active_reviews: Callable[[str], int], max_reviews_per_caller: int):
+                 active_reviews: Callable[[str], int], max_reviews_per_caller: int,
+                 metrics=None):
+        self.metrics = metrics
         self.transport = transport
         self.audit = audit
         self.limiter = limiter
@@ -151,16 +156,24 @@ class Guard:
         is_tool = ctx.method == "tools/call"
         name = params.get("name") if is_tool else None
         caller, scopes = self._caller()
-        entry = {"transport": self.transport, "caller": caller, "method": ctx.method}
+        request_id = uuid.uuid4().hex[:16]
+        entry = {"transport": self.transport, "caller": caller, "method": ctx.method,
+                 "request_id": request_id}
         if is_tool:
             entry.update(tool=name, arguments=redact(params.get("arguments") or {}))
         else:
             entry["uri"] = params.get("uri")
 
-        def refuse(outcome: str, message: str):
-            entry.update(outcome=outcome, error=message,
-                         duration_ms=round((time.monotonic() - started) * 1000))
+        def done():
+            entry["duration_ms"] = round((time.monotonic() - started) * 1000)
             self.audit.write(entry)
+            if self.metrics is not None:
+                self.metrics.call(name or ctx.method, entry["outcome"],
+                                  entry["duration_ms"] / 1000)
+
+        def refuse(outcome: str, message: str):
+            entry.update(outcome=outcome, error=message)
+            done()
             if is_tool:
                 return CallToolResult(content=[TextContent(type="text", text=message)],
                                       is_error=True)
@@ -188,18 +201,18 @@ class Guard:
                               f"reviews an hour; retry in {wait:.0f} s")
 
         reset = current_caller.set(caller)
+        reset_request = current_request.set(request_id)
         try:
             result = await call_next(ctx)
         except Exception as exc:
             entry.update(outcome="error", error=f"{type(exc).__name__}: "
-                         f"{str(exc).splitlines()[0][:200] if str(exc) else ''}",
-                         duration_ms=round((time.monotonic() - started) * 1000))
-            self.audit.write(entry)
+                         f"{str(exc).splitlines()[0][:200] if str(exc) else ''}")
+            done()
             raise
         finally:
             current_caller.reset(reset)
+            current_request.reset(reset_request)
         data = _as_dict(result)
-        entry["duration_ms"] = round((time.monotonic() - started) * 1000)
         if is_tool and data.get("isError"):
             entry.update(outcome="tool_error", error=_first_line(data))
         else:
@@ -208,7 +221,7 @@ class Guard:
             for key in ("record_id", "status", "final_verdict", "model_tokens", "counts"):
                 if structured.get(key) is not None:
                     entry[key] = structured[key]
-        self.audit.write(entry)
+        done()
         return result
 
 

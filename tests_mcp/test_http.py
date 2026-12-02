@@ -191,11 +191,13 @@ class AuthTests(HttpTestCase):
         self.assertEqual(final["server_version"], __version__)
         rec = json.loads((self.records / f"decision_{final['record_id']}.json")
                          .read_text(encoding="utf-8"))
-        self.assertEqual(rec["metadata"]["interface"],
-                         {"name": "mcp", "server_version": __version__,
-                          "transport": "http", "caller": "reviewer"})
         lines = self.audit()
         submit = next(e for e in lines if e.get("tool") == "review_diff")
+        # the submitting call's request id links the audit line to the record
+        self.assertEqual(rec["metadata"]["interface"],
+                         {"name": "mcp", "server_version": __version__,
+                          "transport": "http", "caller": "reviewer",
+                          "request_id": submit["request_id"]})
         self.assertEqual((submit["caller"], submit["outcome"], submit["transport"]),
                          ("reviewer", "ok", "http"))
         self.assertEqual(submit["record_id"], final["record_id"])

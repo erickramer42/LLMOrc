@@ -473,7 +473,9 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
                debate_id: Optional[str] = None,
                records_dir: Optional[Path] = None,
                on_progress: Optional[Callable[[dict], None]] = None,
-               interface: Optional[dict] = None) -> dict:
+               interface: Optional[dict] = None,
+               resume_rounds: Optional[List[dict]] = None,
+               on_round: Optional[Callable[[List[dict]], None]] = None) -> dict:
     """Orchestrates the full debate loop. Returns structured decision
     with audit trail. header_artifact selects the header-scoped reviewer
     prompt (interface definitions) instead of implementation standards.
@@ -482,7 +484,11 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
     records_dir is where the record goes (default: coach_artifacts/);
     on_progress receives one event dict before each agent call; interface
     is stamped as metadata.interface (default: {"name": "cli"}). None of
-    them changes what the agents are sent (ADR-0003).
+    them changes what the agents are sent (ADR-0003). resume_rounds are
+    the finished rounds of an interrupted run of the same input and
+    versions, and on_round receives the rounds after each round that
+    leads to another; an exception it raises stops the debate with no
+    record (ADR-0009).
 
     From round 2 on, the transcript shows the previous round's replies in
     a CRITIQUES section after the code (v11.1; ADR-0002, twelfth
@@ -499,10 +505,11 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
         raise ValueError(f"not a debate id: {debate_id!r}")
 
     def rounds_fn(setup: _Setup):
-        round_history: List[dict] = []
+        round_history: List[dict] = list(resume_rounds or [])
         agent_failures: List[str] = []
-        final_verdict, critiques = None, ""
-        for round_num in range(1, MAX_DEBATE_ROUNDS + 1):
+        final_verdict = None
+        critiques = _critiques_section(round_history[-1]) if round_history else ""
+        for round_num in range(len(round_history) + 1, MAX_DEBATE_ROUNDS + 1):
             entry = _run_round(setup, proposal, round_num, critiques=critiques,
                                on_progress=on_progress)
             round_history.append(entry)
@@ -520,6 +527,10 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
             # Feed the critiques back: the next round's transcript shows this
             # round's replies, and only this round's, after the code
             critiques = _critiques_section(entry)
+            if on_round is not None and round_num < MAX_DEBATE_ROUNDS:
+                on_round(list(round_history))
+        if final_verdict is None:
+            final_verdict = MAX_ROUNDS_VERDICT
         return round_history, {}, agent_failures, final_verdict
 
     run = _run_mode(DEBATE_MODE, debate_id, MAX_DEBATE_ROUNDS, rounds_fn, proposal,
