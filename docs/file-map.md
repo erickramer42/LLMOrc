@@ -163,6 +163,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, checks before an approval, the worker list, the worktree `pr-submit` makes, and re-approvals, against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch`: each push's next step in turn, withdrawals, holds, drafts and an unfetched head. |
 | `tests/test_pr_service.py` | The scheduled pass: one at a time, its health file and thresholds, the token kept out of what it writes, log rotation and the fetch of missing commits. |
+| `tests/test_profiles.py` | Project profiles: Havne's composed prompts, layer notes and path-to-layer table pinned byte for byte ([ADR-0016](decisions/0016-project-profiles.md)). |
 | `Dockerfile`, `.dockerignore` | The server's image: pinned Python, git, the tracing extra, an unprivileged user, `/data` as the volume. |
 | `web/` | The dashboard: React and TypeScript built by Vite (`package.json` pins every package; `src/api.ts` the API client and the event stream reader, `src/App.tsx` the pages). |
 | `compose.yaml` | The server, Ollama with the GPU, and Jaeger under the `tracing` profile. |

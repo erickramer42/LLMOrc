@@ -16,7 +16,7 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
 | Judge | `j9-board-linkage-in-file` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (an OpenAI-compatible server per role is built, not yet run live; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 348 regression tests and 63 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 351 regression tests and 63 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.11.0 over stdio or HTTP with scoped tokens, tenants with quotas and a fair queue, an audit log, optional OpenTelemetry traces, health probes, a web API with live events and a dashboard, an image with compose and Kubernetes examples, jobs that resume after a restart, request ids and `/metrics`, SDK `mcp==2.3.0` ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md), [ADR-0005](docs/decisions/0005-verify-findings.md), [ADR-0006](docs/decisions/0006-task-board.md), [ADR-0009](docs/decisions/0009-durable-review-jobs.md), [ADR-0010](docs/decisions/0010-request-ids-and-metrics.md), [ADR-0012](docs/decisions/0012-tenancy.md), [ADR-0014](docs/decisions/0014-containers.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md), [clients](docs/mcp-clients.md)) |
 | Golden suite | 10/10 at the last live run (3 model fixtures, 7 hedge units); 13 deterministic judge cases since 2026-10-27 |
 
