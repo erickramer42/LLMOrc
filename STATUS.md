@@ -100,6 +100,16 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   `pr-watch` posts REQUEST_CHANGES unattended and whether a concern holds
   every approval. Next: the reads, then the labels.
 
+- **Thirty-first measurement, registered (ADR-0002), not run:** Havne's
+  sessions and Lumo on the same reads. Every core and safety read
+  is posted twice, the sessions' copy posting the review, until Lumo's
+  copies pass 30 blockers (at most 80 pairs); both sides' findings are
+  labeled blind. Lumo takes a category
+  only if it misses no right blocker-class finding the sessions' copy found
+  and its blocker precision's lower bound is at least 60%. Next: board
+  b8 (`submit --pair`, the claim guard), a restart of every server, then
+  the pairs.
+
 The shipped prompt is v11.1.
 
 ## Recently closed
