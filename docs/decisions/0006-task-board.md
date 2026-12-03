@@ -243,3 +243,15 @@ still detached at that commit. These are the only writes to the project's
 clone the board makes. A submitter's view of a claimed task now names its
 worker. `BOARD_VERSION` stays `b6`: the store, kinds and checks are
 unchanged.
+
+## Amendment (2026-12-03): the rules that cover a set of paths
+
+A Havne agent about to change files, or a worker reading them, needs the
+project's rules for exactly those files. A coding session's own client
+may load them by `paths:`; Lumo and a worker handed a file list do not. `python -m tasks rules --project <name> <path> ...` and the MCP
+tool `rules_for_paths` (read scope) return each rule file whose `paths:`
+globs match any given path, with the paths it matched and where to read
+it, and the paths no rule covers. They use the same match a task uses to
+list its rules (`Project.matching_rules`), read the rules from the main
+clone's working tree, call no model and change nothing. A path must be
+relative to the project's root. The server's version becomes 0.10.0.

@@ -395,8 +395,8 @@ def pr_records(board: Board, repo: str, number: Optional[int] = None) -> List[Tu
     folder = board.dir.parent / "pr_reviews"
     pr = str(number) if number is not None else r"\d+"
     name = re.compile(rf"{re.escape(repo.replace('/', '__'))}_pr{pr}_[0-9a-f]{{12}}[.]json")
-    return [(p, json.loads(p.read_text(encoding="utf-8")))
-            for p in (sorted(folder.iterdir()) if folder.is_dir() else []) if name.fullmatch(p.name)]
+    paths = sorted(folder.iterdir()) if folder.is_dir() else []
+    return [(p, json.loads(p.read_text(encoding="utf-8"))) for p in paths if name.fullmatch(p.name)]
 
 
 def _posted(board: Board, repo: str, number: int) -> List[dict]:
@@ -455,7 +455,8 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     pull = _open_pull(gh, number)
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     if labels:
-        raise NotEligible(f"#{number} is labeled {', '.join(labels)}: run pr-submit for a full read")
+        raise NotEligible(f"#{number} is labeled {', '.join(labels)}: "
+                          "run pr-submit for a full read")
     path = record_path(board, proj.github, number, pull["head"])
     if path.is_file():
         raise TaskError(f"#{number} at {pull['head'][:12]} already has a record: {path.name}")

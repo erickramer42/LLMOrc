@@ -38,7 +38,7 @@ A separate package on top of the core ([ADR-0003](decisions/0003-mcp-server.md),
 | `mcp_server/__init__.py` | The server's semantic version, `__version__`. |
 | `mcp_server/__main__.py` | The entry point: stdio by default, `--http`, and the `token` commands. Puts the repo root, not its own folder, on the import path, so a client can start it from any directory. |
 | `mcp_server/server.py` | The review tools (`review_diff`, `get_decision`, `list_decisions`, `verify_findings`), the resources (`decision://`, `index://`), the settings from `LLMORCH_*` environment variables, and the summary of a finished record. Imports `debate`, never `orchestrator`, so nothing prints to stdout, which carries the protocol over stdio. |
-| `mcp_server/task_tools.py` | The task board's worker tools: `list_tasks`, `claim_task`, `submit_result`, over `tasks.board`. |
+| `mcp_server/task_tools.py` | The task board's worker tools: `list_tasks`, `claim_task`, `submit_result`, over `tasks.board`; `rules_for_paths`, over `tasks.projects`. |
 | `mcp_server/jobs.py` | The review queue: one worker thread, a bounded queue, per-job caller, round and agent; a checkpoint after each round, resume on start, idempotency keys and cancel ([ADR-0009](decisions/0009-durable-review-jobs.md)). |
 | `mcp_server/job_store.py` | The jobs in SQLite beside the records. |
 | `mcp_server/tracing.py` | The optional OpenTelemetry traces: one per finished review job, built from the queue's call times and the record's telemetry ([ADR-0010](decisions/0010-request-ids-and-metrics.md)). |
@@ -69,7 +69,7 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tasks/kinds.py` | The task kinds, `second_read` and `large_diff_read`: each one's payload, item shape, what the board checks, the submitter's result and the worker's instructions (model-facing, versioned). |
 | `tasks/pr_review.py` | A pull request to a `large_diff_read` at its head, and the checked answer to a GitHub review whose event follows rules ([ADR-0013](decisions/0013-pr-reviews.md)). The one `tasks` module with network access, through `gh` with the token in `LLMORC_GH_TOKEN`. |
 | `tasks/pr_watch.py` | `pr-watch`: one pass over a project's open pull requests, taking each one's next safe step through `pr_review`; the holds file. |
-| `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `withdraw`, `claim`, `submit-result`, `pr-submit`, `pr-review`, `pr-reapprove`, `pr-watch`, `pr-hold`. |
+| `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `withdraw`, `claim`, `submit-result`, `pr-submit`, `pr-review`, `pr-reapprove`, `pr-watch`, `pr-hold`, `rules`. |
 | `projects.example.json` | The shape of the git-ignored `projects.json`. |
 | `tests/test_tasks.py` | The board's tests on a temporary repository with a worktree. |
 | `tests/test_tasks_large_diff.py` | `large_diff_read`'s tests on the same repository. |

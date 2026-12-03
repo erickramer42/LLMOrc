@@ -305,7 +305,13 @@ found, the list is empty. A note that leaves a changed file unnamed comes
 back once, and a pull request review of such an answer is a COMMENT.
 
 A worker with MCP uses `list_tasks`, `claim_task` and `submit_result`
-(review scope for the last two). The commit must be checked out in a
+(review scope for the last two). The rule files that cover a set of paths
+come from `rules_for_paths` (read scope) or the command line:
+
+```sh
+python -m tasks rules --project <name> <path> [<path> ...]   # each matching rule, the paths it covers, and the paths none covers
+```
+ The commit must be checked out in a
 worktree or the main clone, with no uncommitted changes to the files the
 task lists; the worker reads each file from the path the claim gives.
 Output is JSON; exit status 0 done, 1 refused or failed, 2 usage error.

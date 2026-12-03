@@ -132,8 +132,17 @@ class Project:
         return self._rule_globs
 
     def matching_rules(self, paths: List[str]) -> List[str]:
-        return [rule for rule, globs in self.rule_globs().items()
-                if any(_glob(g).fullmatch(p) for g in globs for p in paths)]
+        return [r["rule"] for r in self.rules_for(paths)]
+
+    def rules_for(self, paths: List[str]) -> List[dict]:
+        """Each rule file whose paths: globs match a path, with the paths it
+        matched and where to read it."""
+        out = []
+        for rule, globs in self.rule_globs().items():
+            hit = [p for p in paths if any(_glob(g).fullmatch(p) for g in globs)]
+            if hit:
+                out.append({"rule": rule, "read_from": str(self.root / rule), "paths": hit})
+        return out
 
     def read_working(self, path: str) -> Tuple[str, str]:
         """A working-tree file of the main clone, and its SHA-256."""
@@ -164,6 +173,16 @@ def relative_path(path: str) -> str:
     if not p or p.startswith("/") or re.match(r"[A-Za-z]:", p) or ".." in p.split("/"):
         raise ProjectError(f"not a path inside the project: {path!r}")
     return p
+
+
+def rules_for_paths(project: str, paths: List[str], projects_file: Optional[Path] = None) -> dict:
+    """The rules a project's files fall under, and the paths no rule covers."""
+    proj = load_project(project, projects_file)
+    clean = list(dict.fromkeys(relative_path(p) for p in paths))
+    rules = proj.rules_for(clean)
+    covered = {p for r in rules for p in r["paths"]}
+    return {"project": project, "rules": rules,
+            "unmatched": [p for p in clean if p not in covered]}
 
 
 def _frontmatter_paths(text: str) -> List[str]:

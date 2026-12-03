@@ -323,6 +323,18 @@ class CliTests(BoardTestCase):
             code = cli.main(list(argv))
         return code, json.loads(out.getvalue())
 
+    def test_rules_lists_the_rule_files_that_cover_each_path(self):
+        code, out = self.run_cli("rules", "--project", "demo", "core/a.cpp", ".\\core\\b.h",
+                                 "README.md", "core/a.cpp")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["rules"], [{"rule": "rules/core.md",
+                                         "read_from": str(self.tmp / "proj" / "rules" / "core.md"),
+                                         "paths": ["core/a.cpp", "core/b.h"]}])
+        self.assertEqual(out["unmatched"], ["README.md"])
+        code, out = self.run_cli("rules", "--project", "demo", "../other/x.cpp")
+        self.assertEqual((code, out["error"]),
+                         (1, "not a path inside the project: '../other/x.cpp'"))
+
     def test_a_task_runs_end_to_end_through_the_cli(self):
         findings = self.tmp / "findings.json"
         findings.write_text(json.dumps([FINDING]), encoding="utf-8")

@@ -16,6 +16,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks pr-reapprove --project havne --pr <n>
     python -m tasks pr-watch --project havne [--once] [--every 120] [--drafts]
     python -m tasks pr-hold --project havne --pr <n> (--reason "..." | --release)
+    python -m tasks rules --project havne <path> [<path> ...]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -28,6 +29,7 @@ pr-submit posts a large_diff_read of a pull request's change; pr-review
 posts its checked answer as a review, as the account whose token is in
 LLMORC_GH_TOKEN (ADR-0013). pr-watch takes the next safe step for each open
 pull request and prints one line per pull request; pr-hold keeps one out of it.
+rules lists the project's rule files whose paths: globs match the given paths.
 """
 
 import argparse
@@ -39,6 +41,7 @@ from pathlib import Path
 from tasks import pr_review, pr_watch
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
+from tasks.projects import ProjectError, rules_for_paths
 
 
 def _load(path: str):
@@ -102,6 +105,9 @@ def _parser() -> argparse.ArgumentParser:
     held = ph.add_mutually_exclusive_group(required=True)
     held.add_argument("--reason", help="why it is held")
     held.add_argument("--release", action="store_true")
+    ru = sub.add_parser("rules", help="The rule files that cover the given paths")
+    ru.add_argument("--project", required=True)
+    ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
     return parser
 
 
@@ -176,13 +182,15 @@ def main(argv=None) -> int:
                                    require_checks=args.require_checks)
             out = {**out, "worktrees": pr_review.prune_worktrees(
                 board, pr_review.github_project(board, args.project))}
+        elif args.command == "rules":
+            out = rules_for_paths(args.project, args.paths, board.projects_file)
         elif args.command == "pr-hold":
             held = pr_watch.hold(board, args.project, args.pr,
                                  None if args.release else args.reason)
             out = {"held": {str(n): why for n, why in held.items()}}
         else:
             out = board.submit_result(args.task_id, args.worker, _load(args.items), args.note)
-    except (TaskError, OSError, json.JSONDecodeError) as exc:
+    except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
     print(json.dumps(out, indent=2, ensure_ascii=False))

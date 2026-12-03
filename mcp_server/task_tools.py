@@ -1,6 +1,7 @@
 """The task board's worker tools (ADR-0006): list open tasks, claim one,
-and send its answer. Submitters use the CLI (python -m tasks); the board
-and its checks are the core's tasks package, which never imports mcp.
+send its answer, and list the rules that cover a project's paths.
+Submitters use the CLI (python -m tasks); the board and its checks are the
+core's tasks package, which never imports mcp.
 """
 
 from typing import Any, Literal
@@ -14,6 +15,10 @@ from pydantic import BaseModel, Field
 from mcp_server.guard import current_caller
 from tasks.board import Board, TaskError
 from tasks.kinds import MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES, VERDICTS
+from tasks.projects import ProjectError
+from tasks.projects import rules_for_paths as select_rules
+
+MAX_PATHS = 500
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False,
                         idempotent_hint=True, open_world_hint=False)
@@ -45,7 +50,7 @@ class AnswerItem(BaseModel):
 async def _run(fn, *args):
     try:
         return await anyio.to_thread.run_sync(fn, *args)
-    except TaskError as exc:
+    except (TaskError, ProjectError) as exc:
         raise ToolError(str(exc)) from None
 
 
@@ -82,6 +87,17 @@ def register(server: MCPServer, board: Board) -> None:
             raise ToolError(f"the note is over {MAX_NOTE} characters")
         return await _run(board.submit_result, task_id, current_caller.get(),
                           [_fields(i) for i in items], note)
+
+
+    @server.tool(annotations=READS)
+    async def rules_for_paths(project: str, paths: list[str]) -> dict[str, Any]:
+        """The project's rule files whose paths: globs match any of the given
+        paths (relative to the project's root), each with the paths it
+        matched and the path to read it from, and the paths no rule covers.
+        Read the rules before changing those files."""
+        if len(paths) > MAX_PATHS:
+            raise ToolError(f"{len(paths)} paths, over the {MAX_PATHS} limit")
+        return await _run(select_rules, project, paths, board.projects_file)
 
 
 def _fields(item: AnswerItem) -> dict:

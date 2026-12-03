@@ -136,7 +136,7 @@ class ToolTests(ServerTestCase):
         tools, resources, templates, info = run(go)
         self.assertEqual(set(tools), {"review_diff", "cancel_review", "get_decision",
                                       "list_decisions", "verify_findings", "list_tasks",
-                                      "claim_task", "submit_result"})
+                                      "claim_task", "submit_result", "rules_for_paths"})
         self.assertEqual(resources, {"index://info", "index://files", "index://types",
                                      "index://constants", "index://callsites"})
         self.assertEqual(templates, {"decision://{record_id}"})
@@ -534,6 +534,16 @@ class TaskToolTests(ServerTestCase):
         self.assertEqual(view["result"]["refuted"][0]["finding"], 0)
         self.assertEqual(json.loads((self.records / "tasks" / f"{self.task_id}.json")
                                     .read_text(encoding="utf-8"))["claim"]["worker"], "stdio")
+
+    def test_rules_for_paths_names_the_rules_that_cover_them(self):
+        found, bad = self.calls(
+            ("rules_for_paths", {"project": "demo", "paths": ["core/a.cpp", "README.md"]}),
+            ("rules_for_paths", {"project": "nope", "paths": ["core/a.cpp"]}))
+        self.assertEqual([r["rule"] for r in found.structured_content["rules"]],
+                         ["rules/core.md"])
+        self.assertEqual(found.structured_content["unmatched"], ["README.md"])
+        self.assertTrue(bad.is_error)
+        self.assertIn("no project 'nope'", bad.content[0].text)
 
     def test_a_refusal_and_a_malformed_item_are_tool_errors(self):
         early, bad = self.calls(
