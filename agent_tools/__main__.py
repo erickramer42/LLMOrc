@@ -5,6 +5,7 @@ error or unreadable input, 3 a mutated file could not be restored.
 
     python -m agent_tools ctest <log> [--build-dir B] [--config Release] [--no-stale]
     python -m agent_tools build <log> [--build-dir B]
+    python -m agent_tools tests <log>
     python -m agent_tools stale --build-dir B [--config Release] [target ...]
     python -m agent_tools findings <file or -> --repo R [--commit HEAD]
     python -m agent_tools mutants <plan.json> --worktree W [--no-baseline]
@@ -12,7 +13,9 @@ error or unreadable input, 3 a mutated file could not be restored.
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
-ctest and build also digest any Python unittest runs in the log.
+ctest and build also digest any Python unittest and pytest runs in the log;
+tests reads those alone, for a project without ctest, and exits 2 when the
+log holds none.
 stale takes test names or binary paths; with none, every test binary of the
 config. findings checks each finding's quote and backticked names against
 the repository at the commit (text whose cites read path:line followed by
@@ -34,7 +37,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, build_log, ctest_log, findings, mutants,  # noqa: E402
-                         ninja_state, unittest_log)
+                         ninja_state, pytest_log, unittest_log)
 from agent_tools.logtext import read_log  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -64,11 +67,27 @@ def _ctest_header(run, log: Path) -> str:
     return f"ctest {log.name} ({_kb(log)}): " + ", ".join(parts)
 
 
-def _with_unittest(out: list[str], runs, failed: bool) -> bool:
-    """Appends the log's Python unittest runs, if any; whether anything failed."""
+def _with_python(out: list[str], runs, pt_runs, failed: bool) -> bool:
+    """Appends the log's Python unittest and pytest runs, if any; whether anything failed."""
     if runs:
         out += unittest_log.describe(runs, _MAX_FAILURES)
-    return failed or unittest_log.failed(runs)
+    if pt_runs:
+        out += pytest_log.describe(pt_runs, _MAX_FAILURES)
+    return failed or unittest_log.failed(runs) or pytest_log.failed(pt_runs)
+
+
+def _python_runs(lines: list[str], covered_outputs) -> tuple[list, list]:
+    """The log's unittest and pytest runs, less those inside a covered output."""
+    covered = [r for output in covered_outputs for r in unittest_log.parse(output)]
+    pt_covered = [r for output in covered_outputs for r in pytest_log.parse(output)]
+    return ([r for r in unittest_log.parse(lines) if r not in covered],
+            [r for r in pytest_log.parse(lines) if r not in pt_covered])
+
+
+def _runs_named(py_runs, pt_runs) -> str:
+    named = ([f"{len(py_runs)} Python unittest runs"] if py_runs else []) + (
+        [f"{len(pt_runs)} pytest runs"] if pt_runs else [])
+    return ", ".join(named)
 
 
 def ctest_command(args) -> int:
@@ -77,8 +96,7 @@ def ctest_command(args) -> int:
     run = ctest_log.parse(lines)
     failed = run.failures()
     # A Python test run under ctest is already digested as its ctest failure
-    covered = [r for result in failed for r in unittest_log.parse(result.output)]
-    py_runs = [r for r in unittest_log.parse(lines) if r not in covered]
+    py_runs, pt_runs = _python_runs(lines, [result.output for result in failed])
     tree = None if args.no_stale else _tree(args.build_dir or run.project)
     out = [_ctest_header(run, log)]
     stale_found = False
@@ -101,13 +119,14 @@ def ctest_command(args) -> int:
         out.append("a failed test's binary is stale now: rebuild before reading these failures")
     if tree is not None and failed and ninja_state.build_running(tree):
         out.append("a build is running in this tree: the stale check may change when it ends")
-    if py_runs and not run.results and run.total is None:
-        out = [f"log {log.name} ({_kb(log)}): no ctest results, {len(py_runs)} Python unittest runs"]
-    any_failed = _with_unittest(out, py_runs, bool(failed))
+    if (py_runs or pt_runs) and not run.results and run.total is None:
+        out = [f"log {log.name} ({_kb(log)}): no ctest results, {_runs_named(py_runs, pt_runs)}"]
+    any_failed = _with_python(out, py_runs, pt_runs, bool(failed))
     if args.json:
         return _json({"failed": [dataclasses.asdict(r) | {"first_error": ctest_log.first_error(
             r.output) if r.output else []} for r in failed],
-            "unittest": [dataclasses.asdict(r) for r in py_runs], "digest": out},
+            "unittest": [dataclasses.asdict(r) for r in py_runs],
+            "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out},
             1 if any_failed else 0)
     print("\n".join(out))
     return 1 if any_failed else 0
@@ -130,7 +149,7 @@ def build_command(args) -> int:
     log = Path(args.log)
     lines = read_log(log)
     run = build_log.parse(lines)
-    py_runs = unittest_log.parse(lines)
+    py_runs, pt_runs = _python_runs(lines, [])
     failed = bool(run.steps or run.loose)
     head = (f"build {log.name} ({_kb(log)}): {len(run.steps)} failed steps, "
             f"{run.warnings} warning lines")
@@ -143,12 +162,29 @@ def build_command(args) -> int:
             target = tree.path(step.target)
             if target in tree.edges and "LINKER" in tree.edges[target].rule:
                 out += ninja_state.describe(tree, ninja_state.check(tree, target))
-    failed = _with_unittest(out, py_runs, failed)
+    failed = _with_python(out, py_runs, pt_runs, failed)
     if args.json:
         return _json({"steps": [dataclasses.asdict(s) for s in run.steps],
                       "other_errors": [dataclasses.asdict(e) for e in run.loose[:50]],
                       "warnings": run.warnings,
-                      "unittest": [dataclasses.asdict(r) for r in py_runs], "digest": out},
+                      "unittest": [dataclasses.asdict(r) for r in py_runs],
+                      "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out},
+                     1 if failed else 0)
+    print("\n".join(out))
+    return 1 if failed else 0
+
+
+def tests_command(args) -> int:
+    log = Path(args.log)
+    py_runs, pt_runs = _python_runs(read_log(log), [])
+    if not (py_runs or pt_runs):
+        print(f"no pytest or unittest results in {log.name}", file=sys.stderr)
+        return 2
+    out = [f"tests {log.name} ({_kb(log)}): {_runs_named(py_runs, pt_runs)}"]
+    failed = _with_python(out, py_runs, pt_runs, False)
+    if args.json:
+        return _json({"unittest": [dataclasses.asdict(r) for r in py_runs],
+                      "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out},
                      1 if failed else 0)
     print("\n".join(out))
     return 1 if failed else 0
@@ -250,6 +286,8 @@ def main(argv=None) -> int:
     b = sub.add_parser("build", help="What broke in a build log")
     b.add_argument("log")
     b.add_argument("--build-dir")
+    t = sub.add_parser("tests", help="What failed in a pytest or unittest log")
+    t.add_argument("log")
     s = sub.add_parser("stale", help="Test binaries older than their sources")
     s.add_argument("--build-dir", required=True)
     s.add_argument("--config", default="Release")
@@ -265,7 +303,7 @@ def main(argv=None) -> int:
     m.add_argument("--recover", action="store_true", help="put back a dead run's backup")
     m.add_argument("--step", help=argparse.SUPPRESS)
     m.add_argument("--logs", help=argparse.SUPPRESS)
-    for p in (c, b, s, f, m):
+    for p in (c, b, t, s, f, m):
         p.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "mutants":
@@ -273,11 +311,11 @@ def main(argv=None) -> int:
     if args.command == "findings" and args.source != "-" and not os.path.isfile(args.source):
         print(f"no such file: {args.source}", file=sys.stderr)
         return 2
-    if args.command in ("ctest", "build") and not os.path.isfile(args.log):
+    if args.command in ("ctest", "build", "tests") and not os.path.isfile(args.log):
         print(f"no such log: {args.log}", file=sys.stderr)
         return 2
-    return {"ctest": ctest_command, "build": build_command, "stale": stale_command,
-            "findings": findings_command}[args.command](args)
+    return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
+            "stale": stale_command, "findings": findings_command}[args.command](args)
 
 
 if __name__ == "__main__":
