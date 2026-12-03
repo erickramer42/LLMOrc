@@ -81,7 +81,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Parse the command line, run the chosen mode and return the exit
     status (see the module docstring)."""
     parser = argparse.ArgumentParser(
-        description="QtTune Agent Tribunal — Multi-agent code review orchestration")
+        description="Multi-agent code review of diffs on local models")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--golden", action="store_true",
                       help="Run golden test suite (reviewer unit test)")
