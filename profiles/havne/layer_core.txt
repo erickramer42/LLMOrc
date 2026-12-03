@@ -1,0 +1,5 @@
+FILE LAYER: core (strictest)
+- NO Qt headers allowed — flag any Qt include as a blocker
+- All boundary functions must use extern "C"
+- Structs must be POD; handles opaque
+- Buffer assumptions: 8-byte CAN vs 64+ CAN-FD

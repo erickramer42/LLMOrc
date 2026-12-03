@@ -1,0 +1,40 @@
+{
+  "name": "havne",
+  "prompt_version": "v11.1-critiques-feedback",
+  "texts": {
+    "reviewer": "reviewer.txt",
+    "impl_scope": "impl_scope.txt",
+    "header_scope": "header_scope.txt",
+    "engineer": "engineer.txt"
+  },
+  "layers": [
+    {
+      "layer": "core",
+      "patterns": [
+        "(^|[/\\s])core/"
+      ],
+      "note": "layer_core.txt"
+    },
+    {
+      "layer": "app",
+      "patterns": [
+        "(^|[/\\s])(ui|qml|gui)/",
+        "\\.qml\\b"
+      ],
+      "note": "layer_app.txt"
+    },
+    {
+      "layer": "bridge",
+      "patterns": [
+        "bridge",
+        "(^|[/\\s])app/"
+      ],
+      "note": "layer_bridge.txt"
+    }
+  ],
+  "fallback": {
+    "layer": "unknown",
+    "note": "layer_unknown.txt"
+  },
+  "index": true
+}

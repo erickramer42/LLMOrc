@@ -14,13 +14,16 @@ together, see [design.md](design.md); for the current versions, see
 | `adjudication.py` | Pure judging logic, no I/O: the verdict constants, schema validation (`normalize_agent_output`), the evidence check (`demote_unverified_blockers`: post-change quotes and claim-quote linkage, j8), the hedge check (`demote_hedged_blockers`), `derive_verdict`, `convergence_verdict` and `JUDGE_VERSION`; and `judge_finding` and `verify_findings`, which judge one blocker or another reviewer's findings by the same checks ([ADR-0005](decisions/0005-verify-findings.md)). Imports cleanly in CI. |
 | `debate.py` | The debate loop. Builds the transcript (fenced code, layer note, context pack, and from round 2 the CRITIQUES section), runs the input check, calls the agents, applies the guardrails, judges, and writes the decision record. Also the measurement modes: `run_round1_review` (a debate's first reviewer call alone) and `run_round2_pair` (two round-2 formats on the same round 1). |
 | `diff_reader.py` | The one unified-diff reader: `read_diff`, `diff_paths`, `base_blobs`, and the identifier helpers (`IDENT`, `code_like`) the judge and retrieval share. Used by the evidence check, retrieval, its base check and layer mapping. |
-| `reviewer_prompt.py` | The agents' system prompts and `PROMPT_VERSION`, with a comment per version on what changed and whether it shipped. |
-| `file_metadata.py` | Maps a file path to its layer (core, bridge, app, unknown), and holds the layer notes the transcript carries. |
+| `reviewer_prompt.py` | Havne's agent prompts and `PROMPT_VERSION`, read from `profiles/havne`, with a comment per version on what changed and whether it shipped. |
+| `file_metadata.py` | A path's layer and the layer's note, by the default profile. |
+| `profiles.py` | Loads a project profile ([ADR-0016](decisions/0016-project-profiles.md)): its prompt texts, layer map and layer notes, and whether it uses a repo index. Standard library only. |
+| `profiles/havne/` | Havne's profile: `profile.json` and one text file per model-facing text, each ending in one newline the loader strips. Model-facing data, pinned by `tests/test_profiles.py`. |
 | `golden_tests.py` | The golden suite: live-model fixtures, reviewed through `debate.review_round1`, plus deterministic hedge units taken from production blocker texts, and the judge cases. |
 | `review_fixtures.py` | The code snippets the golden suite and the bake-off share. Add a fixture rather than edit one. |
 
-**Dependency direction (acyclic):** `reviewer_prompt`, `file_metadata`,
-`diff_reader` and `review_fixtures` are leaves, then `config`, then
+**Dependency direction (acyclic):** `profiles`, `diff_reader` and
+`review_fixtures` are leaves, then `reviewer_prompt` and `file_metadata`
+(both on `profiles`), then `config`, then
 `agent_client` and `adjudication` in parallel, then `retrieval`, then
 `debate`, then `golden_tests`, then `orchestrator`. `indexer` sits on `retrieval` and
 `agent_client`, and only `orchestrator --index` imports it.
@@ -171,6 +174,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-otel.txt`; the image built, the MCP tests run inside it, and its probes checked; the dashboard type-checked and built. |
 | `requirements.txt` | The core's one dependency, `requests`. |
 | `.gitignore` | Keeps out caches, virtual environments, model weights, golden-suite run files (`gold_tests/run_*.json`), the summary cache (`repo_context_cache.json`), the MCP server's records, indexes and token file (`mcp_records/`, `mcp_indexes/`, `mcp_tokens.json`), the task board's `projects.json` and local notes. |
+| `.gitattributes` | Keeps `profiles/` at LF line endings on every checkout, so a profile's texts reach the models byte for byte. |
 | `README.md` | The project in two minutes. |
 | `LICENSE` | MIT. |
 | `STATUS.md` | Current state, work in progress, limitations, backlog and conventions. |

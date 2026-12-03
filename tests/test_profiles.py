@@ -2,6 +2,7 @@
 
 import hashlib
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +13,7 @@ for p in (TESTS.parent, TESTS):
 
 import config  # noqa: E402
 import file_metadata  # noqa: E402
+import profiles  # noqa: E402
 import reviewer_prompt  # noqa: E402
 
 
@@ -49,6 +51,28 @@ class HavneBytesTests(unittest.TestCase):
                 ("docs/x.md", "unknown"), ("", "unknown"), (None, "unknown")):
             with self.subTest(path):
                 self.assertEqual(file_metadata.identify_layer(path), layer)
+
+
+class LoaderTests(unittest.TestCase):
+
+    def test_a_text_loses_exactly_one_final_newline_and_needs_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.txt"
+            for raw, text in ((b"a\r\nb\n\n", "a\r\nb\n"), (b"x\n", "x"), (b"\n", "")):
+                path.write_bytes(raw)
+                self.assertEqual(profiles.read_text(path), text)
+            path.write_bytes(b"no newline")
+            with self.assertRaisesRegex(profiles.ProfileError, "must end with one newline"):
+                profiles.read_text(path)
+
+    def test_a_broken_profile_names_what_is_wrong(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            with self.assertRaisesRegex(profiles.ProfileError, "cannot read"):
+                profiles.load(folder)
+            (folder / "profile.json").write_text('{"name": "x"}', encoding="utf-8")
+            with self.assertRaisesRegex(profiles.ProfileError, "lacks 'texts'"):
+                profiles.load(folder)
 
 
 if __name__ == "__main__":
