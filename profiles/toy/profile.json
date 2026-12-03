@@ -1,6 +1,6 @@
 {
   "name": "toy",
-  "prompt_version": "toy-2",
+  "prompt_version": "toy-3",
   "texts": {
     "reviewer": "reviewer.txt",
     "impl_scope": "impl_scope.txt",
@@ -28,5 +28,5 @@
     "layer": "unknown",
     "note": "layer_unknown.txt"
   },
-  "index": false
+  "index": "python"
 }

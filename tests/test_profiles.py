@@ -146,7 +146,9 @@ class SelectionTests(NoSleep):
         self.assertIn(f"\n{toy.note('lib')}\n", user)
         self.assertEqual(out["blockers"], 1)
         meta = json.loads(Path(out["record_path"]).read_text(encoding="utf-8"))["metadata"]
-        self.assertEqual((meta["profile"], meta["prompt_version"]), ("toy", "toy-2"))
+        self.assertEqual((meta["profile"], meta["prompt_version"]), ("toy", "toy-3"))
+        self.assertEqual(meta["repo_context_pack"]["base_check"], {"checked": 1, "mismatched": []})
+        self.assertIn("[lib/stats.py] (lib): Pure statistics over lists of numbers; no I/O.", user)
         for path, layer in (("lib/stats.py", "lib"), ("+++ b/cli/main.py", "cli"),
                             ("examples/toy/lib/x.py", "lib"), ("core/x.cpp", "unknown")):
             with self.subTest(path):
