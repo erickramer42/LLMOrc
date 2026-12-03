@@ -1,6 +1,9 @@
 # CI workflow: compile checks + deterministic regression suites, no Ollama
 name: CI
 on: [push, pull_request]
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   core:
     # requirements.txt alone: proves the core runs without the MCP SDK
