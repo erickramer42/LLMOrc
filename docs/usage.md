@@ -66,6 +66,8 @@ python orchestrator.py --proposal "Describe the header" --context path/to/header
 Review another codebase with its profile (ADR-0016): `--project NAME`
 reads the `profile` folder that `projects.json` names for NAME. Without
 it, or for a project with no profile, the profile is `profiles/havne`.
+`profiles/toy` reviews `examples/toy`; [portability_guide.md](portability_guide.md)
+says how to write one.
 
 ```sh
 python orchestrator.py --proposal "Describe the change" --diff path/to/change.diff --project <name>
@@ -84,8 +86,8 @@ follows the verdict, so a CI job or a hook can gate on it:
 
 `--golden` exits 1 when any test fails. Run ad-hoc reviews
 from a scratch directory if you don't intend to commit the record;
-retrieval still works, since the index is read from next to
-`retrieval.py`.
+retrieval still works, since the index is read from the profile's
+`index_file`, a path relative to the profile's folder.
 
 An accepted reviewer reply takes a median of 83 s on a local 12 GB GPU,
 and a reply that thinks to the output cap a median of 266 s, so a full
@@ -311,6 +313,12 @@ python -m tasks claim <task_id> --worker <name>
 python -m tasks submit-result <task_id> items.json --worker <name> [--note "..."]
 ```
 
+A claim lasts the project's `claim_minutes` in `projects.json` (60 when
+absent), counted from the claim or the last answer. When it passes with
+no answer, the task reopens with its holds and pair, and `list` and `get`
+show the expired claims; after an answer, the task finishes on what
+passed. A late answer is refused (ADR-0006, board b9).
+
 A `large_diff_read` refuses a diff over 6,000 changed lines or 80 files.
 Its answer carries a `--note` naming each changed file read; with nothing
 found, the list is empty. A note that leaves a changed file unnamed comes
@@ -343,6 +351,7 @@ amendment of 2026-12-03).
 
 ```sh
 python -m tasks pr-submit --project <name> --pr <n>     # a large_diff_read of the change, or a COMMENT if over the cap
+python -m tasks pr-submit --project <name> --pr <n> --fresh   # replace a failed or withdrawn read at the head, twice at most
 python -m tasks pr-review --project <name> --pr <n> [--wait 600]   # once answered: APPROVE, REQUEST_CHANGES or COMMENT
 python -m tasks pr-review --project <name> --pr <n> --require-checks   # an APPROVE only once every check at the head passed
 ```
@@ -358,10 +367,17 @@ The review names the worker that read the change; a `workers` list in
 `projects.json` limits which workers' reads are posted. An `unrun_cancels`
 list of check name prefixes excuses a GitHub Actions job of that name
 canceled before any runner took it.
+A `refuse_pr_text` list of strings, such as `["Generated with",
+"Co-Authored-By"]`, stops any approval while the pull request's title, body
+or a commit message holds one in any case; `pr-watch` posts one COMMENT
+naming each such line, and approves on a later pass once the text is gone
+(ADR-0013, amendment of 2026-12-03).
 
 `pr-watch` takes the next safe step for every open pull request: it
 withdraws reads at older heads, submits a read of a new head or
-re-approves it, and posts a finished read with `--require-checks`. It
+re-approves it, posts a finished read with `--require-checks`, and
+reads a head again when its read failed or was withdrawn (twice at most,
+kept in the record's `earlier_reads`). It
 prints one line per pull request and skips drafts (unless `--drafts`) and
 held pull requests, though it still withdraws their reads at older heads
 (ADR-0013, amendments of 2026-12-03):
@@ -465,7 +481,10 @@ python -m agent_tools ctest <log> [--build-dir <dir>] [--config Release] [--no-s
 
 # A build or CI log: each failed step's first error, repeats collapsed
 python -m agent_tools build <log> [--build-dir <dir>]
-# Both also digest any Python unittest runs in the log (totals, each FAIL or ERROR at file:line)
+# Both also digest any Python unittest and pytest runs in the log (totals, each FAIL or ERROR at file:line)
+
+# A pytest or unittest log alone, for a project without ctest; exits 2 when the log holds neither
+python -m agent_tools tests <log>
 
 # Test binaries older than their sources, in a Ninja tree
 python -m agent_tools stale --build-dir <dir> [--config Release] [<test name or binary> ...]
@@ -522,7 +541,18 @@ LLM purpose summaries:
 
 ```sh
 python orchestrator.py --index ../qttune --no-llm
+python orchestrator.py --index examples/toy --no-llm --project toy
 ```
+
+The profile's `index` names the language: `c` (C, C++ and QML: typedefs,
+numeric constants, Qt queued-connection call sites) or `python` (classes,
+enums, type aliases and upper-case module constants, read with the
+standard library's `ast`). The index takes the profile's layers and is
+written to the profile's `index_file` unless `--index-out` says
+otherwise; Havne's is `repo_context.json`. In a git work tree it reads
+the files git keeps, so ignored files (a virtual environment, build
+output) are left out. A Python file that does not parse is listed under
+`parse_errors` and indexed without its harvest.
 
 The index describes one tree. Index the commit a diff starts from: a
 review warns when the diff's base differs from the indexed files.
@@ -680,8 +710,8 @@ its reply and findings and no outcome. `score` refuses until every
 finding is labeled in `eval_harness/outside_labels.json`.
 
 Any review can use another index: `python orchestrator.py --index REPO
---no-llm --index-out PATH` writes one without touching
-`repo_context.json`, and `--index-file PATH` on a review, or on
+--no-llm --index-out PATH` writes one without touching the profile's
+index file, and `--index-file PATH` on a review, or on
 `round1 run` and `round2 run`, retrieves from it. The record names the
 file under `metadata.repo_context_pack.index_file`.
 

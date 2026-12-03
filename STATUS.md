@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-01.
+Last updated: 2026-12-03.
 
 What works today, what is being measured, what is known to be weak, and
 what comes next. For the system itself see [design.md](docs/design.md);
@@ -16,8 +16,8 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
 | Judge | `j9-board-linkage-in-file` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (an OpenAI-compatible server per role is built, not yet run live; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 355 regression tests and 63 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
-| MCP server | `mcp_server` 0.11.0 over stdio or HTTP with scoped tokens, tenants with quotas and a fair queue, an audit log, optional OpenTelemetry traces, health probes, a web API with live events and a dashboard, an image with compose and Kubernetes examples, jobs that resume after a restart, request ids and `/metrics`, SDK `mcp==2.3.0` ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md), [ADR-0005](docs/decisions/0005-verify-findings.md), [ADR-0006](docs/decisions/0006-task-board.md), [ADR-0009](docs/decisions/0009-durable-review-jobs.md), [ADR-0010](docs/decisions/0010-request-ids-and-metrics.md), [ADR-0012](docs/decisions/0012-tenancy.md), [ADR-0014](docs/decisions/0014-containers.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md), [clients](docs/mcp-clients.md)) |
+| Tests | 375 regression tests and 63 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| MCP server | `mcp_server` 0.12.0 over stdio or HTTP with scoped tokens, tenants with quotas and a fair queue, an audit log, optional OpenTelemetry traces, health probes, a web API with live events and a dashboard, an image with compose and Kubernetes examples, jobs that resume after a restart, request ids and `/metrics`, SDK `mcp==2.3.0` ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md), [ADR-0005](docs/decisions/0005-verify-findings.md), [ADR-0006](docs/decisions/0006-task-board.md), [ADR-0009](docs/decisions/0009-durable-review-jobs.md), [ADR-0010](docs/decisions/0010-request-ids-and-metrics.md), [ADR-0012](docs/decisions/0012-tenancy.md), [ADR-0014](docs/decisions/0014-containers.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md), [clients](docs/mcp-clients.md)) |
 | Golden suite | 10/10 at the last live run (3 model fixtures, 7 hedge units); 13 deterministic judge cases since 2026-10-27 |
 
 **Headline numbers (judge j8, round-1 samples, hand-labeled):**
@@ -66,9 +66,10 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   checked) is built, and the twenty-eighth measurement is registered in
   ADR-0002, not run: three large Havne merges, each also read cold by a
   hosted model. How often Lumo's passed items are right is not yet
-  measured.
+  measured. A claim lapses after its project's lease (board b9), and
+  `pr-watch` reads a head again when its read failed or was withdrawn.
 - **Agent tools (ADR-0007), built:** `python <repo>/agent_tools` digests
-  ctest, build and Python unittest logs, checks whether a failed test's binary is stale
+  ctest, build, Python unittest and pytest logs, checks whether a failed test's binary is stale
   in a Ninja tree, checks a reviewer's quotes and named identifiers at a
   commit, and runs a mutant plan with a checked restore. No model. Run
   on real Havne logs and one real cold-read finding; the mutant runner
@@ -195,8 +196,6 @@ than being measured alone.
   per-file notes drew bridge claims toward the removed UI feature
   (false positives from 0.11 to 0.33 per review) and left invariant-elsewhere
   unchanged. Open, with no successor registered.
-- **#10 Codebase abstraction.** Move the Havne-specific parts (layer
-  rules, the engineer's domain, fixtures) behind configuration.
 - **#13 Probe rerun.** Rerun the probe on the committed `core.h` with
   the fixed scoring. The model bake-offs used the corpus instead, so
   this is still open.
@@ -231,6 +230,15 @@ than being measured alone.
 - **#23 Fence what the author or repo controls.** The proposal, the repo
   context pack and round 2's echoed quotes reach the model outside the
   data fence (ADR-0011). Each is a prompt change and needs a measurement.
+- **#25 Function signatures in the Python index.** The Python harvest
+  takes classes, enums, aliases and constants, not functions, because
+  the pack has no section for them (ADR-0016, 2026-12-03 amendment).
+  Adding one is a pack-format change: `PACK_FORMAT_VERSION`, and the
+  `PROMPT_VERSION` of each profile with a Python index.
+- **#26 A real pytest log.** `agent_tools` reads pytest output, tested
+  only on output written in pytest 8's format (ADR-0007, 2026-12-03
+  amendment). Run it on a real pytest log, local and from CI, and fix
+  what it misses.
 
 ## Conventions
 

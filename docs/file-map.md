@@ -16,8 +16,10 @@ together, see [design.md](design.md); for the current versions, see
 | `diff_reader.py` | The one unified-diff reader: `read_diff`, `diff_paths`, `base_blobs`, and the identifier helpers (`IDENT`, `code_like`) the judge and retrieval share. Used by the evidence check, retrieval, its base check and layer mapping. |
 | `reviewer_prompt.py` | Havne's agent prompts and `PROMPT_VERSION`, read from `profiles/havne`, with a comment per version on what changed and whether it shipped. |
 | `file_metadata.py` | A path's layer and the layer's note, by the default profile. |
-| `profiles.py` | Loads a project profile ([ADR-0016](decisions/0016-project-profiles.md)): its prompt texts, layer map and layer notes, and whether it uses a repo index. Standard library only. |
+| `profiles.py` | Loads a project profile ([ADR-0016](decisions/0016-project-profiles.md)): its prompt texts and transcript header, layer map and layer notes, and whether it uses a repo index. Standard library only. |
 | `profiles/havne/` | Havne's profile: `profile.json` and one text file per model-facing text, each ending in one newline the loader strips. Model-facing data, pinned by `tests/test_profiles.py`. |
+| `profiles/toy/` | The toy's profile (`toy-3`, a Python repo index in its `repo_context.json`, built from `examples/toy`): its own texts and the layers `lib` and `cli`. The one to copy for a new codebase ([portability_guide.md](portability_guide.md)). |
+| `examples/toy/` | A two-layer Python repository written for the toy profile: `lib/` pure statistics, `cli/` its only I/O. |
 | `golden_tests.py` | The golden suite: live-model fixtures, reviewed through `debate.review_round1`, plus deterministic hedge units taken from production blocker texts, and the judge cases. |
 | `review_fixtures.py` | The code snippets the golden suite and the bake-off share. Add a fixture rather than edit one. |
 
@@ -25,8 +27,9 @@ together, see [design.md](design.md); for the current versions, see
 `review_fixtures` are leaves, then `reviewer_prompt` and `file_metadata`
 (both on `profiles`), then `config`, then
 `agent_client` and `adjudication` in parallel, then `retrieval`, then
-`debate`, then `golden_tests`, then `orchestrator`. `indexer` sits on `retrieval` and
-`agent_client`, and only `orchestrator --index` imports it.
+`debate`, then `golden_tests`, then `orchestrator`. `index_python` is a leaf; `indexer`
+sits on it, `profiles`, `retrieval` and `agent_client`, and only
+`orchestrator --index` imports it.
 `eval_harness.common` sits on `retrieval`; `round1` and `round2` on
 `common` and `debate`; `replay` on `common`, `adjudication` and
 `diff_reader`. The probe and bake-off import only `reviewer_prompt`,
@@ -89,10 +92,11 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 
 | Path | Purpose |
 |---|---|
-| `agent_tools/__main__.py` | The command line: `ctest`, `build`, `stale`, `findings`, `mutants`; runs as `python <repo>/agent_tools` from any directory. |
+| `agent_tools/__main__.py` | The command line: `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`; runs as `python <repo>/agent_tools` from any directory. |
 | `agent_tools/logtext.py` | A log as clean lines: UTF-8, no carriage returns or color codes, GitHub Actions prefixes removed; source locations as `path:line`. |
 | `agent_tools/ctest_log.py` | A ctest log parsed into results and totals; each failure's first error and the last case a hung or crashed binary started. |
 | `agent_tools/unittest_log.py` | Python unittest output parsed into runs: totals, the verdict, and each FAIL or ERROR block's last frame and exception line. |
+| `agent_tools/pytest_log.py` | pytest output parsed into runs: the totals line, and each FAILURES or ERRORS block, named by its node id, with its location and `E` lines; a summary line with no block still counts. |
 | `agent_tools/build_log.py` | A build log parsed into failed Ninja steps and their errors (MSVC, GCC, Clang, linkers, CMake, Ninja), repeats collapsed. |
 | `agent_tools/ninja_state.py` | A Ninja tree read without Ninja: the link graph, `.ninja_deps`, the test-to-binary map from the test lists, and the stale check by file times. |
 | `agent_tools/findings.py` | Reviewer findings parsed from text or JSON and checked at a commit: quotes, backticked names, hedges. |
@@ -105,7 +109,8 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 
 | Path | Purpose |
 |---|---|
-| `indexer.py` | Offline indexer (`orchestrator.py --index <repo> [--no-llm]`): C typedefs, numeric constants, queued-connection call sites, and optional LLM purpose summaries cached in `repo_context_cache.json`. Records the source commit and each file's git blob id. |
+| `indexer.py` | Offline indexer (`orchestrator.py --index <repo> [--no-llm] [--project NAME]`) in the profile's language: for `c`, C typedefs, numeric constants and queued-connection call sites; layers from the profile; optional LLM purpose summaries cached in `repo_context_cache.json`. Reads the files git keeps; records the source commit and each file's git blob id. |
+| `index_python.py` | The index's Python harvest on the standard library's `ast`: classes, enums, type aliases and upper-case module constants, and the module docstring as the `--no-llm` purpose. |
 | `retrieval.py` | Review-time retrieval (`build_context_pack`): purposes, types, constants and call sites tied to the diff, under a 6,000-character budget. Entries the diff removes are omitted and named; the base check compares the diff's pre-change blobs with the index. Holds `PACK_FORMAT_VERSION`. No model, no network. |
 | `repo_context.json` | The committed index for Havne, built from the bridge fixture's base (`e0c4c31`). Reviewing another diff needs an index of that diff's base (`--index-out`, `--index-file`). |
 
@@ -135,6 +140,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 |---|---|
 | `docs/fixtures/qttune_bridge_refactor.diff` | The bridge fixture: the reverse patch of Havne commit `e0c4c31`. Its post-state is Havne `8ffbf19`, which has two known bugs: the `m_currentFrameCount` race and the in-flight gate that freezes past 10,000 frames. |
 | `docs/fixtures/qttune_core_e08b455.h` | Havne's `core.h` at `e08b455`, the clean header behind the probe logs and header review 194320. |
+| `docs/fixtures/toy/lib_reads_a_file.diff` | A toy change that reads a file in `lib/`, against `examples/toy`: the toy profile's test input. |
 | `docs/fixtures/judge_cases.json` | The golden suite's judge cases: reviewer blockers copied verbatim from labeled records (corpus and bridge), each with its hand label and the outcome judge j8 gives it alone: kept, quote, link or hedge. Valid and false blockers for each outcome, including the known limits (invariant-elsewhere and thread-confusion claims kept) and costs (removal bugs demoted). |
 | `docs/fixtures/corpus_v2.json`, `docs/fixtures/corpus_v2/<id>/` | Corpus v2 (ADR-0002, "Corpus v2"): seven bug fixtures that are forward diffs of the commits that introduced each known bug, scoped to the bug's file when the commit is over the input limit, each with the `--no-llm` index of its parent; the proposal is the commit subject. The two clean fixtures are v1's. |
 | `docs/fixtures/corpus.json` | The corpus manifest: per fixture the commit, direction, base and post-state revisions, proposal, known bugs with their symbols, and what the removed lines leak. |
@@ -161,12 +167,13 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_repair.py` | The repair runners, and the shipped prompt they must leave alone. |
 | `tests/test_corpus.py` | The repo context pack's indexing, the corpus runner and scorer (it pins the label counts of every scored sample), and the CLI. |
 | `tests/test_retrieval.py` | Retrieval and indexer unit tests. |
+| `tests/test_index_python.py` | The Python harvest on a synthetic module, and a Python index of a git repository chosen by the profile. |
 | `tests/test_tasks.py` | The task board: the store, claims, the quote check, projects and the CLI. |
 | `tests/test_tasks_large_diff.py` | The `large_diff_read` kind: the diff written at submit, its cap, the changed files listed, the checks on findings (quote, hedge, linkage), the note and the files it names. |
 | `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, checks before an approval, the worker list, the worktree `pr-submit` makes, and re-approvals, against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch`: each push's next step in turn, withdrawals, holds, drafts and an unfetched head. |
 | `tests/test_pr_service.py` | The scheduled pass: one at a time, its health file and thresholds, the token kept out of what it writes, log rotation and the fetch of missing commits. |
-| `tests/test_profiles.py` | Project profiles: Havne's composed prompts, layer notes and path-to-layer table pinned byte for byte ([ADR-0016](decisions/0016-project-profiles.md)). |
+| `tests/test_profiles.py` | Project profiles: Havne's composed prompts, layer notes, path-to-layer table, transcripts and fingerprints pinned byte for byte; the toy profile's review of its fixture; `--project` selection ([ADR-0016](decisions/0016-project-profiles.md)). |
 | `Dockerfile`, `.dockerignore` | The server's image: pinned Python, git, the tracing extra, an unprivileged user, `/data` as the volume. |
 | `web/` | The dashboard: React and TypeScript built by Vite (`package.json` pins every package; `src/api.ts` the API client and the event stream reader, `src/App.tsx` the pages). |
 | `compose.yaml` | The server, Ollama with the GPU, and Jaeger under the `tracing` profile. |
@@ -174,7 +181,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-otel.txt`; the image built, the MCP tests run inside it, and its probes checked; the dashboard type-checked and built. |
 | `requirements.txt` | The core's one dependency, `requests`. |
 | `.gitignore` | Keeps out caches, virtual environments, model weights, golden-suite run files (`gold_tests/run_*.json`), the summary cache (`repo_context_cache.json`), the MCP server's records, indexes and token file (`mcp_records/`, `mcp_indexes/`, `mcp_tokens.json`), the task board's `projects.json` and local notes. |
-| `.gitattributes` | Keeps `profiles/` at LF line endings on every checkout, so a profile's texts reach the models byte for byte. |
+| `.gitattributes` | Keeps `profiles/`, `examples/` and the toy fixture at LF line endings on every checkout, so a profile's texts reach the models byte for byte. |
 | `README.md` | The project in two minutes. |
 | `LICENSE` | MIT. |
 | `STATUS.md` | Current state, work in progress, limitations, backlog and conventions. |
@@ -184,6 +191,6 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `docs/usage.md` | Every command. |
 | `docs/mcp-clients.md` | The MCP clients run against the server, dated, with what each run checked and showed; what was read in a client's source and not yet run, apart. |
 | `docs/file-map.md` | This file. |
-| `docs/portability_guide.md` | Adapting the tribunal to another codebase. |
+| `docs/portability_guide.md` | Adding a codebase: writing a project profile, and what stays Havne's. |
 | `docs/history.md` | The dated engineering log. |
 | `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools), ADR-0008 (the provider adapter), ADR-0009 (durable review jobs), ADR-0010 (request ids and metrics), ADR-0011 (prompt-injection cases), ADR-0012 (tenancy), ADR-0013 (pull request reviews), ADR-0014 (containers and probes), ADR-0015 (the web API and dashboard) and ADR-0016 (project profiles). |

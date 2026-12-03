@@ -17,6 +17,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
+CLAIM_MINUTES = 60
 
 
 class ProjectError(ValueError):
@@ -52,6 +53,8 @@ class Project:
     unrun_cancels: Tuple[str, ...] = ()
     pair: Optional[PairRule] = None
     profile: Optional[Path] = None
+    claim_minutes: int = CLAIM_MINUTES
+    refuse_pr_text: Tuple[str, ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
@@ -258,7 +261,21 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    unrun_cancels=tuple(entry.get("unrun_cancels", [])),
                    pair=_pair_rule(entry.get("pair"), name),
                    profile=(path.parent / entry["profile"]).resolve()
-                   if entry.get("profile") else None)
+                   if entry.get("profile") else None,
+                   claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
+                   refuse_pr_text=_texts(entry.get("refuse_pr_text", []), "refuse_pr_text", name))
+
+
+def _texts(value, key: str, name: str) -> Tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(t, str) and t.strip() for t in value):
+        raise ProjectError(f"project {name!r}: {key} takes a list of non-empty strings")
+    return tuple(value)
+
+
+def _claim_minutes(value, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ProjectError(f"project {name!r}: claim_minutes takes a whole number, 1 or more")
+    return value
 
 
 def _pair_rule(entry, name: str) -> Optional[PairRule]:

@@ -22,6 +22,7 @@ FAILED_CHECKS = {"failure", "cancelled", "timed_out", "action_required", "stale"
 CHECKS_POLL_S = 30.0
 STDIO = "stdio"
 WORKTREE = "board-pr{n}-{head}"
+FRESH_READS = 2
 
 
 class Checks(NamedTuple):
@@ -63,6 +64,16 @@ class NotGreen(TaskError):
 
 class NotEligible(TaskError):
     """A head that pr-reapprove does not cover: it needs a full read."""
+
+
+class Attributed(TaskError):
+    """An approval refused because the pull request's title, body or a commit
+    message holds text the project refuses; matches are (where, line) pairs."""
+
+    def __init__(self, number: int, matches: List[Tuple[str, str]]):
+        super().__init__(f"#{number} is not approved while it carries refused text: "
+                         + "; ".join(f"{where}: {line}" for where, line in matches))
+        self.matches = matches
 
 
 def _pull(data: dict) -> dict:
@@ -146,6 +157,24 @@ class GitHub:
         job = self._api(f"actions/jobs/{int(run['id'])}") or {}
         return not job.get("runner_name") and not job.get("steps")
 
+    def pull_text(self, number: int) -> List[Tuple[str, str]]:
+        """(where, text) for the pull request's title, its body and each commit's
+        message; raises when GitHub lists fewer commits than the pull request has."""
+        data = self._api(f"pulls/{number}") or {}
+        out = [("title", data.get("title") or ""), ("body", data.get("body") or "")]
+        commits, page = [], 1
+        while True:
+            got = self._api(f"pulls/{number}/commits?per_page=100&page={page}") or []
+            commits += got
+            if len(got) < 100:
+                break
+            page += 1
+        count = data.get("commits")
+        if isinstance(count, int) and len(commits) < count:
+            raise TaskError(f"GitHub lists {len(commits)} of #{number}'s {count} commits, "
+                            "so their messages cannot all be checked")
+        return out + [(f"commit {c['sha'][:12]}", c["commit"]["message"] or "") for c in commits]
+
     def post_review(self, number: int, commit: str, event: str, body: str):
         data = self._api(f"pulls/{number}/reviews", "POST",
                          {"commit_id": commit, "event": event, "body": body})
@@ -171,6 +200,43 @@ def decide(view: dict, confirmed: Iterable[int] = ()) -> Tuple[Optional[str], st
     if not result["concerns"] and not result.get("note", "").strip():
         return COMMENT, "Nothing in the answer shows the diff was read, so this is not an approval."
     return APPROVE, ""
+
+
+def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[Tuple[str, str]]:
+    """(where, line) for each line of the texts holding a refused string, in any case."""
+    folded = [r.casefold() for r in refused]
+    out = []
+    for where, text in texts:
+        lines = text.splitlines()
+        for n, line in enumerate(lines, 1):
+            if any(r in line.casefold() for r in folded):
+                at = where if where == "title" else f"{where} line {n}"
+                out.append((at, line.strip()[:200]))
+    return out
+
+
+def check_attribution(gh: GitHub, proj: Project, number: int) -> None:
+    """Raises Attributed when the pull request's text holds a string the project refuses."""
+    if proj.refuse_pr_text:
+        matches = refused_lines(gh.pull_text(number), proj.refuse_pr_text)
+        if matches:
+            raise Attributed(number, matches)
+
+
+def post_attribution(gh: GitHub, proj: Project, number: int, head: str,
+                     matches: List[Tuple[str, str]]) -> dict:
+    """Posts the COMMENT that names each refused line and where it is."""
+    lines = [f"Not approved: this pull request carries text that {proj.name} refuses in a "
+             "pull request (attribution). Remove each line below; the title and body can be "
+             "edited without a push, a commit message needs a new commit. The approval is "
+             "checked again on the next pass, with no new read.", ""]
+    lines += [f"- {where}: {_code(line)}" for where, line in matches]
+    return _post(gh, proj, number, head, COMMENT, MENTION.sub("&#64;", "\n".join(lines)))
+
+
+def _code(text: str) -> str:
+    fence = "`" * (max((len(r) for r in re.findall(r"`+", text)), default=0) + 1)
+    return f"{fence} {text} {fence}"
 
 
 def line_of(text: Optional[str], quote: str) -> Optional[int]:
@@ -284,18 +350,24 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
 
 
 def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
-           pair: Optional[bool] = None) -> dict:
+           pair: Optional[bool] = None, fresh: bool = False) -> dict:
     """Posts a large_diff_read of the pull request's change at its head, or a
     COMMENT when the change is over the kind's cap. With pair None, the read is
     posted as a pair when the project's pair rule covers the change; True
     always pairs, False never. Side A's copy is the record's task, whose
-    answer a review posts; side B's is pair_task, measured only."""
+    answer a review posts; side B's is pair_task, measured only. With fresh,
+    a read at the head that failed or was withdrawn before any review is
+    replaced, at most FRESH_READS times, and kept in earlier_reads."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
     path = record_path(board, proj.github, number, pull["head"])
+    old = None
     if path.is_file():
-        raise TaskError(f"#{number} at {pull['head'][:12]} already has a read: {path.name}")
+        if not fresh:
+            raise TaskError(f"#{number} at {pull['head'][:12]} already has a read: {path.name}")
+        old = json.loads(path.read_text(encoding="utf-8"))
+        earlier = _earlier_reads(board, old)
     try:
         head = proj.resolve(pull["head"])
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
@@ -331,8 +403,43 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         record["task_id"] = out["task_id"]
         if made:
             record["worktree"] = str(made)
+    if old is not None:
+        _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _earlier_reads(board: Board, record: dict) -> List[dict]:
+    """The record's earlier reads with its own added, when its read failed or
+    was withdrawn before any review and the head has fresh reads left."""
+    at = f"#{record['pr']} at {record['head'][:12]}"
+    if record.get("review") or not record.get("task_id"):
+        raise TaskError(f"{at} already has a review")
+    view = board.peek(record["task_id"])
+    if view["state"] not in (FAILED, WITHDRAWN):
+        raise TaskError(f"{at}: read {record['task_id']} is {view['state']}; only a failed "
+                        "or withdrawn read is replaced")
+    earlier = list(record.get("earlier_reads") or [])
+    if len(earlier) >= FRESH_READS:
+        raise TaskError(f"{at} already had {FRESH_READS} fresh reads")
+    why = view.get("failure") or (view.get("withdrawn") or {}).get("reason") or ""
+    entry = {"task_id": record["task_id"], "state": view["state"], "why": why,
+             "created_utc": record["created_utc"], "replaced_utc": _now()}
+    if record.get("pair_task"):
+        entry["pair_task"] = record["pair_task"]
+    return earlier + [entry]
+
+
+def _replaced(board: Board, old: dict, record: dict, earlier: List[dict]) -> None:
+    """Carries the old read into the new record: its history, its worktree when
+    the new read made none, and its side B withdrawn while open."""
+    record["earlier_reads"] = earlier
+    if old.get("worktree") and not old.get("worktree_removed_utc") and "worktree" not in record:
+        record["worktree"] = old["worktree"]
+    other = old.get("pair_task")
+    if other and board.peek(other)["state"] in (OPEN, CLAIMED):
+        board.withdraw(other, f"read {old['task_id']} was {earlier[-1]['state']}; "
+                              f"{record['task_id']} replaces it")
 
 
 def _checkout(proj: Project, number: int, head: str) -> Optional[Path]:
@@ -438,6 +545,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if proj.workers and worker not in proj.workers:
         raise TaskError(f"#{number} was read by {worker or 'no worker'}, not one of "
                         f"{proj.name}'s workers in projects.json; nothing was posted")
+    if event == APPROVE:
+        check_attribution(gh, proj, number)
     if event == APPROVE and require_checks:
         passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
         why = passed[0].upper() + passed[1:] + "."
@@ -561,6 +670,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
             raise NotEligible(f"the commits since {prior['head'][:12]} change files no concern "
                               f"names: {', '.join(outside) or 'none changed'}, and {exc}; "
                               "run pr-submit") from None
+    check_attribution(gh, proj, number)
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
         raise NotGreen(head, got)

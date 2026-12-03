@@ -1,6 +1,7 @@
 """Tests of the debate protocol, end to end against the fake HTTP layer."""
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -19,6 +20,7 @@ if str(REPO_ROOT) not in sys.path:
 import adjudication  # noqa: E402
 import debate  # noqa: E402
 import golden_tests  # noqa: E402
+import profiles  # noqa: E402
 import retrieval  # noqa: E402
 from adjudication import JUDGE_VERSION  # noqa: E402
 from eval_harness import bakeoff, common, corpus, round1, round2  # noqa: E402
@@ -28,6 +30,13 @@ from support import (ENGINEER_CLEAN, FakeResp, NoSleep, QUOTE, QUOTED_DIFF,  # n
 
 
 # Debate
+
+
+def index_at(path):
+    """The default profile with its index file at path."""
+    moved = dataclasses.replace(profiles.load(), index_file=Path(path))
+    return mock.patch.object(profiles, "load", return_value=moved)
+
 
 class DebateTests(NoSleep):
     def setUp(self):
@@ -494,7 +503,7 @@ class DebateTests(NoSleep):
             path = self.write_index([{"path": "app/x.cpp", "layer": "bridge", "blob": blob,
                                       "purpose": "Sentinel purpose for retrieval."}])
             stderr = io.StringIO()
-            with mock.patch.object(debate, "CONTEXT_PATH", path), \
+            with index_at(path), \
                     contextlib.redirect_stderr(stderr), \
                     fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
                 result = debate.run_debate("p", diff, "")
@@ -511,7 +520,7 @@ class DebateTests(NoSleep):
         for path, error in ((Path(self._tmp.name) / "nope.json", "FileNotFoundError"),
                             (bad, "malformed index: KeyError")):
             stderr = io.StringIO()
-            with mock.patch.object(debate, "CONTEXT_PATH", path), \
+            with index_at(path), \
                     contextlib.redirect_stderr(stderr), \
                     fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
                 result = debate.run_debate("p", "+++ b/app/x.cpp\n", "")
@@ -525,7 +534,7 @@ class DebateTests(NoSleep):
     def debate_with_purpose(self, purpose):
         path = self.write_index([{"path": "app/x.cpp", "layer": "bridge",
                                   "purpose": purpose}])
-        with mock.patch.object(debate, "CONTEXT_PATH", path), \
+        with index_at(path), \
                 fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
             result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "")
         transcript = post.call_args_list[0].kwargs["json"]["messages"][1]["content"]
@@ -702,7 +711,7 @@ class DebateTests(NoSleep):
         path = self.write_index([{"path": "app/x.cpp", "layer": "bridge",
                                   "purpose": "Sentinel purpose for retrieval."}])
         diff = "+++ b/app/x.cpp\n-int gone;\n+int y;\n"
-        with mock.patch.object(debate, "CONTEXT_PATH", path):
+        with index_at(path):
             with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
                 debated = debate.run_debate("p", diff, "ctx")
             first_call = post.call_args_list[0].kwargs["json"]

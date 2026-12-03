@@ -1,26 +1,61 @@
-# Adapting the Tribunal to Another Codebase
+# Adding a Codebase: Project Profiles
 
 The judging machinery is codebase-independent: derived verdicts, schema
 validation, evidence-quoted blockers, the hedge check and fail-closed
-handling work on any diff. What is specific to Havne is the domain
-knowledge: the engineer's priorities, the layer rules, the indexer's
-harvest and the fixtures. This guide lists each piece and where it
-lives. Moving these behind configuration is backlog #10.
+handling work on any diff. What belongs to one codebase is a profile
+([ADR-0016](decisions/0016-project-profiles.md)): a folder of data
+files under `profiles/` holding the reviewer's standards, the engineer's
+domain, the transcript's header and the layer rules. Adding a codebase
+means adding a folder and naming it in `projects.json`; no Python
+changes. `profiles/havne/` is Havne's; `profiles/toy/` reviews the small
+Python repository in `examples/toy/` and is the one to copy.
 
-## What to change
+## Add a profile
 
-| Piece | Where | What to do |
+1. Copy `profiles/toy/` to `profiles/<name>/` and set `name` and
+   `prompt_version` in its `profile.json`. Records compare only within
+   one profile and version.
+2. Write the texts `profile.json` names under `texts`:
+
+   | Text | What it holds |
+   |---|---|
+   | `reviewer` | The reviewer's standards: what to check in this codebase. Keep the output taxonomy and its rules: the `{claim, file, quote}` blocker schema is what the evidence check reads. |
+   | `impl_scope`, `header_scope` | The clause appended for an implementation, or for an interface-only file (`--header`). |
+   | `engineer` | The engineer's domain: the project's goals, risks and scope. Keep the output schema (blockers, concerns, questions, reasoning). |
+   | `transcript_header` | The line that opens each transcript and names the codebase. |
+
+3. Map paths to layers in `layers`: an ordered list of
+   `{layer, patterns, note}`. A path is lowercased with backslashes
+   turned to slashes, and the first layer with a pattern (a regular
+   expression) found in it wins; `fallback` takes the rest. Each note
+   is a file with that layer's rules. A layer whose rules differ (a
+   library that must stay free of I/O or of a framework) is where this
+   pays off.
+4. Set `index` to the language the repo indexer harvests for you:
+   `c` (C, C++ and QML) or `python`; another language sets it to false
+   and reviews without a context pack. Build the index with
+   `python orchestrator.py --index <repo> --no-llm --project <name>`;
+   it goes to `repo_context.json` in the profile's folder, or to the
+   path `index_file` names. Index the commit your diffs start from.
+5. Name the folder in the project's `projects.json` entry,
+   `"profile": "profiles/<name>"` (relative to `projects.json`; the shape
+   is in `projects.example.json`), and review with `--project <name>`
+   ([usage.md](usage.md)).
+
+Each text file ends with one newline, which the loader strips; it
+refuses a file without one. `.gitattributes` keeps `profiles/` at LF.
+The texts are model-facing: every change to one bumps the profile's
+`prompt_version`, and each record carries its profile, version and
+fingerprint.
+
+## What stays Havne's
+
+| Piece | Where | For another codebase |
 |---|---|---|
-| Models | `MODELS` in [config.py](../config.py) | Set `code_reviewer` and `auto_engineer` to models you have pulled. Keep `NUM_CTX` large enough for the prompt plus the reviewer's thinking (see below). |
-| The engineer's domain | `AUTO_ENGINEER_PROMPT` in [reviewer_prompt.py](../reviewer_prompt.py) | Replace the automotive and J2534 priorities with your domain's: its risks, roadmap and compliance concerns. Keep the output schema (blockers, concerns, questions). |
-| The reviewer's standards | `REVIEWER_SYSTEM`, `IMPL_SCOPE_CLAUSE` and `HEADER_SCOPE_CLAUSE` in `reviewer_prompt.py` | Adjust the rules a reviewer applies to implementations and to interface-only files. Keep the `{claim, file, quote}` blocker schema: the evidence check depends on it. |
-| Layer rules | `identify_layer` and `get_layer_constraints` in [file_metadata.py](../file_metadata.py) | Map your directory layout to layers and write each layer's rules. A layer whose rules differ (for example, a library that must stay framework-free) is where this pays off. |
-| The repo index | [indexer.py](../indexer.py) | It harvests C and C++ typedefs, constants and Qt queued-connection call sites. For another language, adapt the harvest, or run without an index: retrieval is optional and never fatal. |
-| Fixtures | [review_fixtures.py](../review_fixtures.py) and `CASES` in [eval_harness/bakeoff.py](../eval_harness/bakeoff.py) | Replace the snippets with your codebase's known failure modes and clean reference code. |
-| A corpus | `docs/fixtures/corpus.json` and [eval_harness/corpus.py](../eval_harness/corpus.py) | Reverse a few of your own bug-fix commits: each reverse diff reintroduces a known bug, which gives recall. Add one or two clean forward diffs for a false-positive rate. |
-
-Every change to a prompt, a layer note or the pack format bumps
-`PROMPT_VERSION`, so records stay comparable.
+| Models | `MODELS` in [config.py](../config.py) | Shared by every profile. Keep `NUM_CTX` large enough for the prompt plus the reviewer's thinking (see below). |
+| The repo index | [indexer.py](../indexer.py), [index_python.py](../index_python.py) | C, C++ and Qt, or Python; set `index` false until a harvest for your language exists. |
+| Fixtures and the golden suite | [review_fixtures.py](../review_fixtures.py), `CASES` in [eval_harness/bakeoff.py](../eval_harness/bakeoff.py) | Havne's measurement set; `--golden` refuses `--project`. |
+| A corpus | `docs/fixtures/corpus.json` and [eval_harness/corpus.py](../eval_harness/corpus.py) | The measurement tools run Havne's profile. For your own, reverse a few bug-fix commits: each reverse diff reintroduces a known bug, which gives recall; add one or two clean forward diffs for a false-positive rate. |
 
 ## What to keep
 
@@ -38,15 +73,13 @@ in [design.md](design.md).
 
 1. Run the regression suite: `python -m unittest discover -s tests`.
    It needs no model and must stay green.
-2. Probe a clean file from your codebase to see the false-positive
-   floor:
-   `python -m eval_harness.probe --model <reviewer> --fixture path/to/clean_file`.
-3. Run the bake-off on your fixtures:
-   `python -m eval_harness.bakeoff <reviewer> <engineer>`.
-4. Sample round-1 reviews on a real diff and label them by hand:
-   `python -m eval_harness.round1 run --proposal "..." --diff your.diff --runs 10`.
-   Clean fixtures are not enough: this project scored 100% on synthetic
-   fixtures and 17% on its first real diff.
+2. Review a clean diff from your codebase several times with
+   `python orchestrator.py --proposal "..." --diff clean.diff --project <name>`
+   to see the false-positive floor.
+3. Review real diffs that carry a known bug the same way, and label
+   every stored blocker by hand. A new profile's texts are unmeasured,
+   and clean fixtures are not enough: this project scored 100% on
+   synthetic fixtures and 17% on its first real diff.
 
 ## The board and the agent tools
 
@@ -55,7 +88,8 @@ each project from the git-ignored `projects.json` (its root, rule
 folder, always-listed files, denylist and never-listed paths; the shape
 is in `projects.example.json`). The agent tools take the build
 directory from the ctest log, the repository and commit as arguments,
-and a mutant plan's build and test commands as templates
+and a mutant plan's build and test commands as templates; `tests`
+digests a pytest or unittest log
 ([usage.md](usage.md#agent-tools)).
 
 ## Troubleshooting

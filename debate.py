@@ -83,8 +83,7 @@ END REPO CONTEXT.
 """
 
 TRANSCRIPT_TEMPLATE = """
-QTTUNE PROPOSAL FOR DEBATE
-==========================
+{header}
 {proposal}
 {static_section}{critiques}
 RESPOND WITH JSON ONLY using your role specification.
@@ -270,7 +269,7 @@ def _prepare(code_diff: str, code_context: str, header_artifact: bool,
 
     # Context pack retrieval
     pack_text, pack_report, symbols = (
-        _retrieve_pack(code_diff, index_path) if profile.index else
+        _retrieve_pack(code_diff, index_path or profile.index_file) if profile.index else
         ("", {"skipped": f"profile {profile.name} uses no repo index"}, frozenset()))
     if pack_report.get("error"):
         log.warning(f"WARNING: repo context retrieval unavailable "
@@ -320,13 +319,14 @@ def _code_section(code_diff: str, code_context: str,
         truncation=truncation)
 
 
-def _render_transcript(proposal: str, static_section: str, round_num: int,
+def _render_transcript(proposal: str, setup: _Setup, round_num: int,
                        critiques: str = "") -> str:
     """Full per-round transcript, rendered from the current proposal, so
     the agents see the feedback it carries. critiques is a CRITIQUES
     section, sent only by the pair measurement's candidate arm."""
     return TRANSCRIPT_TEMPLATE.format(
-        proposal=proposal, static_section=static_section,
+        header=setup.profile.transcript_header, proposal=proposal,
+        static_section=setup.static_section,
         critiques=critiques, round_num=round_num)
 
 
@@ -344,7 +344,7 @@ def _input_check(setup: _Setup, proposal: str, code_diff: str,
     by the feedback only and are not checked again: if one overflows, its
     reply ends on done_reason=length and fails closed."""
     request_chars = (max(len(setup.reviewer_prompt), len(setup.profile.engineer))
-                     + len(_render_transcript(proposal, setup.static_section, 1)))
+                     + len(_render_transcript(proposal, setup, 1)))
     check = {"request_chars": request_chars,
              "estimated_tokens": math.ceil(request_chars / CHARS_PER_TOKEN_FLOOR),
              "token_limit": NUM_CTX - NUM_PREDICT,
@@ -408,7 +408,8 @@ def _run_settings(setup: _Setup, mode: str, max_rounds: int,
         "profile": setup.profile.name,
         "prompt_fingerprint": _prompt_fingerprint(
             setup.reviewer_prompt, setup.profile.engineer, STATIC_TEMPLATE,
-            TRUNCATION_NOTE, TRANSCRIPT_TEMPLATE,
+            TRUNCATION_NOTE,
+            TRANSCRIPT_TEMPLATE.replace("{header}", setup.profile.transcript_header, 1),
             # only the pair measurement's V9_ARM still sends v9's feedback
             FEEDBACK_TEMPLATE if mode == PAIR_MODE else "",
             setup.layer_note,
@@ -567,7 +568,7 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
     measurements); critiques is the pair measurement's candidate arm.
     temperature overrides the first attempt's (the golden suite); by
     default it is a debate's, exploratory in round 1 only."""
-    transcript = _render_transcript(proposal, setup.static_section, round_num,
+    transcript = _render_transcript(proposal, setup, round_num,
                                     critiques)
     if temperature is None:
         temperature = (TEMPERATURE_EXPLORATION if round_num == 1
@@ -759,7 +760,7 @@ def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = 
     measurement_id = _new_id("engineer")
 
     def rounds_fn(setup: _Setup):
-        transcript = _render_transcript(proposal, setup.static_section, 1)
+        transcript = _render_transcript(proposal, setup, 1)
         telemetry = {"auto_engineer": []}
         engineer, demoted = _engineer_call(transcript, TEMPERATURE_EXPLORATION,
                                            telemetry["auto_engineer"], setup.profile.engineer)

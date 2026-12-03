@@ -440,7 +440,7 @@ def run(set_name: str, dry: bool = False, variant: str = "v12",
             continue
         assert len(offered) == len(demoted)
         proposal = sample["record"]["inputs"]["proposal"]
-        transcript = debate._render_transcript(proposal, setup.static_section, 1)
+        transcript = debate._render_transcript(proposal, setup, 1)
         code_diff = read_input(sample["diff_path"]) if variant != "v12" else None
         if dry:
             chars = (len(REPAIR_SYSTEM_PROMPT) + len(

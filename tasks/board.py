@@ -2,10 +2,13 @@
 by every process that names the same directory (the CLI, the MCP server).
 
 A task is open until a worker claims it, then claimed until its answer is
-checked: done, or failed. A submitter withdraws a task that is not finished. Every change to a record holds the task's lock
-file, created exclusively, so two workers never both claim a task. A
-worker's quotes are checked against the files at the task's commit (or,
-for git-ignored files, the working tree as hashed at the claim) by
+checked: done, or failed. A claim with no answer within the project's
+lease (claim_minutes) ends: the task reopens, or finishes on the answer
+already sent. A submitter withdraws a task that is not finished. Every
+change to a record holds the task's lock file, created exclusively, so
+two workers never both claim a task. A worker's quotes are checked
+against the files at the task's commit (or, for git-ignored files, the
+working tree as hashed at the claim) by
 adjudication.judge_finding; an item that fails goes back once with the
 reason, then is reported as unverified. Nothing here calls a model.
 """
@@ -17,7 +20,7 @@ import os
 import re
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -25,9 +28,9 @@ import adjudication
 import diff_reader
 from diff_reader import diff_paths
 from tasks import kinds
-from tasks.projects import Project, ProjectError, load_project
+from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b8"
+BOARD_VERSION = "b9"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -35,6 +38,7 @@ MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
 LOCK_STALE_S = 30.0
 SIDES = ("A", "B")
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def _code_hash() -> str:
@@ -72,8 +76,12 @@ def records_dir() -> Path:
     return Path(os.environ.get("LLMORCH_RECORDS_DIR") or root / "mcp_records")
 
 
+def _utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _utc().strftime(STAMP)
 
 
 def _chars(value) -> int:
@@ -135,6 +143,41 @@ class Board:
 
     def _project(self, name: str) -> Project:
         return load_project(name, self.projects_file)
+
+    def _lease(self, task: dict) -> int:
+        try:
+            return self._project(task["project"]).claim_minutes
+        except ProjectError:
+            return CLAIM_MINUTES
+
+    def _lapse(self, task: dict) -> bool:
+        """Ends a claim with no answer within its project's lease: an answer
+        already sent finishes as it stands, else the task reopens with the
+        claim kept in its history. True when the task changed."""
+        if task["state"] != CLAIMED:
+            return False
+        claim = task["claim"]
+        last = task["attempts"][-1]["submitted_utc"] if task["attempts"] else claim["claimed_utc"]
+        due = datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc)
+        if _utc() < due + timedelta(minutes=self._lease(task)):
+            return False
+        claim["expired_utc"] = _now()
+        if task["attempts"]:
+            self._finish(task)
+        else:
+            task.setdefault("claims", []).append(claim)
+            task["claim"], task["state"] = None, OPEN
+        return True
+
+    def _current(self, task_id: str) -> dict:
+        """The task as stored, after ending a lapsed claim."""
+        task = self._read(task_id)
+        if task["state"] != CLAIMED:
+            return task
+        with self._locked(task_id) as task:
+            if self._lapse(task):
+                self._write(task)
+            return task
 
     # Submitters
 
@@ -202,6 +245,7 @@ class Board:
 
     def get(self, task_id: str, caller_tokens: Optional[int] = None) -> dict:
         with self._locked(task_id) as task:
+            self._lapse(task)
             view = _view(task)
             task["cost"]["result_chars"] += _chars(view)
             if caller_tokens is not None:
@@ -211,7 +255,7 @@ class Board:
 
     def peek(self, task_id: str) -> dict:
         """The task's view, not counted as a fetch of its result."""
-        return _view(self._read(task_id))
+        return _view(self._current(task_id))
 
     def sent_item(self, task_id: str, finding: int) -> Optional[dict]:
         """The last item a worker sent for a finding, as sent, checked or not."""
@@ -223,7 +267,7 @@ class Board:
     def wait(self, task_id: str, seconds: float) -> None:
         """Returns once the task is finished, or the time is up."""
         deadline = time.monotonic() + max(0.0, seconds)
-        while (self._read(task_id)["state"] not in FINISHED
+        while (self._current(task_id)["state"] not in FINISHED
                and time.monotonic() < deadline):
             time.sleep(1.0)
 
@@ -233,6 +277,11 @@ class Board:
         rows = []
         for path in sorted(self.dir.glob("task_*.json"), reverse=True) if self.dir.is_dir() else []:
             task = json.loads(path.read_text(encoding="utf-8"))
+            if task["state"] == CLAIMED:
+                try:
+                    task = self._current(task["task_id"])
+                except TaskError:
+                    pass
             if state and task["state"] != state:
                 continue
             if worker is not None and not _may_claim(task, worker):
@@ -240,7 +289,7 @@ class Board:
             rows.append({"task_id": task["task_id"], "kind": task["kind"],
                          "project": task["project"], "commit": task["commit"][:12],
                          "state": task["state"], "created_utc": task["created_utc"],
-                         **kinds.KINDS[task["kind"]]["row"](task)})
+                         **_claims_row(task), **kinds.KINDS[task["kind"]]["row"](task)})
             if len(rows) >= limit:
                 break
         return rows
@@ -274,6 +323,8 @@ class Board:
     def claim(self, task_id: str, worker: str) -> dict:
         _check_code()
         with self._locked(task_id) as task:
+            if self._lapse(task):
+                self._write(task)
             if task["state"] in FINISHED:
                 raise TaskError(f"task {task_id} is {task['state']}")
             if not _may_claim(task, worker):
@@ -316,8 +367,15 @@ class Board:
         """note: for a kind that takes one, why an answer has no items."""
         _check_code()
         with self._locked(task_id) as task:
+            if self._lapse(task):
+                self._write(task)
             if task["state"] == WITHDRAWN:
                 raise TaskError(f"task {task_id} is withdrawn")
+            late = _expired_claim(task, worker)
+            if late:
+                now = {OPEN: "claim it again", CLAIMED: "another worker holds it now"}
+                raise TaskError(f"task {task_id}: your claim expired at {late['expired_utc']}; "
+                                + now.get(task["state"], f"the task is {task['state']}"))
             if task["state"] != CLAIMED or task["claim"]["worker"] != worker:
                 raise TaskError(f"task {task_id} is not claimed by this worker")
             try:
@@ -406,6 +464,23 @@ class Board:
         listed = {f["path"] for f in task["claim"]["files"]}
         changed = [p for p in diff_paths(self._diff_text(task)) if p in listed]
         return kinds.unnamed(notes, changed)
+
+
+def _expired_claim(task: dict, worker: str) -> Optional[dict]:
+    """The worker's latest claim on the task, when it expired and the worker
+    holds no claim on the task now."""
+    if task["claim"] and task["claim"]["worker"] == worker and not task["claim"].get("expired_utc"):
+        return None
+    mine = [c for c in [*(task.get("claims") or []), task["claim"]]
+            if c and c["worker"] == worker and c.get("expired_utc")]
+    return mine[-1] if mine else None
+
+
+def _claims_row(task: dict) -> dict:
+    row = {"worker": task["claim"]["worker"]} if task["claim"] else {}
+    if task.get("claims"):
+        row["expired_claims"] = len(task["claims"])
+    return row
 
 
 def _patterns(workers) -> Optional[List[str]]:
@@ -528,6 +603,11 @@ def _view(task: dict) -> dict:
         view["diff"] = _diff_stats(task["diff"])
     if task["claim"]:
         view["worker"] = task["claim"]["worker"]
+        if task["claim"].get("expired_utc"):
+            view["claim_expired_utc"] = task["claim"]["expired_utc"]
+    if task.get("claims"):
+        view["expired_claims"] = [{k: c[k] for k in ("worker", "claimed_utc", "expired_utc")}
+                                  for c in task["claims"]]
     if task["state"] == DONE:
         view["result"] = task["result"]
     if task["failure"]:

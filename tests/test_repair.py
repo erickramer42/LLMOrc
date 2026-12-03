@@ -81,7 +81,7 @@ class RepairV13Tests(NoSleep):
 
     def test_the_v13_request_has_its_own_prompt_and_only_the_diff(self):
         setup, offered = self.offer()
-        transcript = debate._render_transcript("THE PROPOSAL", setup.static_section, 1)
+        transcript = debate._render_transcript("THE PROPOSAL", setup, 1)
         with fake_ollama({"repairs": [{"id": 1, "file": "app/x.cpp",
                                        "quote": "m_dropped.fetch_add(1);"}]}) as post:
             repairs, skipped = repair.repair_call(setup, transcript, offered, [],
@@ -120,7 +120,7 @@ class RepairV13Tests(NoSleep):
 
     def test_the_v12_request_is_unchanged_without_a_diff(self):
         setup, offered = self.offer()
-        transcript = debate._render_transcript("p", setup.static_section, 1)
+        transcript = debate._render_transcript("p", setup, 1)
         with fake_ollama(REPAIR_NONE) as post:
             repair.repair_call(setup, transcript, offered, [], repair.REPAIR_VERSION)
         messages = post.call_args.kwargs["json"]["messages"]
@@ -231,7 +231,7 @@ class RepairCallTests(NoSleep):
         return repair.repair_offer(adjudication.before_sources(REPAIR_DIFF), demoted)
 
     def call(self, offered, *replies):
-        transcript = debate._render_transcript("p", self.setup.static_section, 1)
+        transcript = debate._render_transcript("p", self.setup, 1)
         with fake_ollama(*replies) as post:
             result = repair.repair_call(self.setup, transcript, offered, [],
                                         repair.REPAIR_VERSION)

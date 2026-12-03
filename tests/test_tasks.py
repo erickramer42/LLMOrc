@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -348,6 +349,79 @@ class AnswerTests(BoardTestCase):
         self.assertEqual(cost["result_chars"], len(json.dumps(view, ensure_ascii=False)))
         self.assertGreater(cost["submit_chars"], 0)
         self.assertEqual(self.record(task_id)["judge_version"], adjudication.JUDGE_VERSION)
+
+
+T0 = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+
+
+def at(minutes):
+    """The board's clock, the given minutes after T0."""
+    return mock.patch("tasks.board._utc", return_value=T0 + timedelta(minutes=minutes))
+
+
+def stamp(minutes):
+    return f"{T0 + timedelta(minutes=minutes):%Y-%m-%dT%H:%M:%SZ}"
+
+
+class LeaseTests(BoardTestCase):
+
+    def test_a_claim_with_no_answer_in_its_lease_reopens_with_its_hold_and_pair(self):
+        out = self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},
+                                     [["havne-sub-*"], ["stdio"]])
+        a, b = (t["task_id"] for t in out["tasks"])
+        with at(0):
+            self.board.claim(b, "stdio")
+        with at(59):
+            self.assertEqual(self.board.peek(b)["state"], "claimed")
+        with at(60):
+            view = self.board.peek(b)
+            row = self.board.list(worker="stdio")[0]
+        self.assertEqual((view["state"], view["pair"]["other"]), ("open", a))
+        self.assertEqual(view["expired_claims"],
+                         [{"worker": "stdio", "claimed_utc": stamp(0), "expired_utc": stamp(60)}])
+        self.assertEqual((row["task_id"], row["expired_claims"]), (b, 1))
+        with at(61):
+            with self.assertRaisesRegex(TaskError, "held for workers matching stdio"):
+                self.board.claim(b, "havne-sub-1")
+            with self.assertRaisesRegex(TaskError, f"expired at {stamp(60)}; claim it again"):
+                self.board.submit_result(b, "stdio", [item()])
+            self.board.claim(b, "stdio")
+            self.assertEqual(self.board.submit_result(b, "stdio", [item()])["state"], "done")
+
+    def test_a_lease_after_an_answer_finishes_on_it_and_refuses_a_late_one(self):
+        task_id = self.post([FINDING, dict(FINDING, claim="count is never reset")])
+        with at(0):
+            self.board.claim(task_id, "lumo")
+        with at(30):
+            retry = self.board.submit_result(task_id, "lumo", [
+                item(), item(finding=1, verdict="supported", reason="It might never be reset.")])
+        self.assertEqual(retry["status"], "retry")
+        with at(89):
+            self.assertEqual(self.board.peek(task_id)["state"], "claimed")
+        with at(90):
+            view = self.board.get(task_id)
+            with self.assertRaisesRegex(TaskError, f"expired at {stamp(90)}; the task is done"):
+                self.board.submit_result(task_id, "lumo", [item(finding=1)])
+        self.assertEqual((view["state"], view["claim_expired_utc"]), ("done", stamp(90)))
+        self.assertEqual([i["finding"] for i in view["result"]["refuted"]], [0])
+        self.assertEqual(view["result"]["unverified"], [{"finding": 1, "why": "the reason hedges"}])
+
+    def test_a_project_sets_its_own_lease(self):
+        data = json.loads(self.projects.read_text(encoding="utf-8"))
+        for bad in (0, "60", True, 1.5):
+            data["projects"]["demo"]["claim_minutes"] = bad
+            self.projects.write_text(json.dumps(data), encoding="utf-8")
+            with self.subTest(bad=bad), self.assertRaisesRegex(ProjectError, "claim_minutes"):
+                load_project("demo", self.projects)
+        data["projects"]["demo"]["claim_minutes"] = 5
+        self.projects.write_text(json.dumps(data), encoding="utf-8")
+        task_id = self.post()
+        with at(0):
+            self.board.claim(task_id, "lumo")
+        with at(5):
+            self.board.claim(task_id, "other")
+            with self.assertRaisesRegex(TaskError, "another worker holds it now"):
+                self.board.submit_result(task_id, "lumo", [item()])
 
 
 class CliTests(BoardTestCase):

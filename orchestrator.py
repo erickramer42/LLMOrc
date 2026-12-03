@@ -10,6 +10,7 @@ Usage:
     python orchestrator.py --proposal "..." [--diff file] [--context file] [--header]
                            [--index-file path] [--project name]
     python orchestrator.py --index <repo-path> [--no-llm] [--index-out path]
+                           [--project name]
 
 Exit status, so a CI job or a hook can gate on a review:
     0  approved, with or without open questions
@@ -49,17 +50,20 @@ def exit_status(final_verdict: str) -> int:
     return EXIT_NO_DECISION
 
 
-def run_index(target: str, use_llm: bool, out_path: str = None) -> None:
-    """Build and save the repo context pack, to out_path or the default
-    repo_context.json. Imported here, so a debate never loads the indexer
-    or its summary prompt."""
+def run_index(target: str, use_llm: bool, out_path: str = None,
+              profile: Optional[Profile] = None) -> None:
+    """Build and save the repo context pack in the profile's language
+    (profiles/havne by default), to out_path or the profile's index file.
+    Imported here, so a debate never loads the indexer or its summary
+    prompt."""
     from indexer import build_index, save_index
 
+    profile = profile or profiles.load()
     try:
-        index = build_index(target, use_llm=use_llm)
-    except FileNotFoundError as exc:
+        index = build_index(target, use_llm=use_llm, profile=profile)
+    except (FileNotFoundError, ValueError) as exc:
         raise SystemExit(f"ERROR: {exc}") from None
-    out_path = save_index(index, out_path)
+    out_path = save_index(index, out_path or profile.index_file)
     print(f"Wrote {out_path}: {len(index['files'])} files, "
           f"{len(index['types'])} types, "
           f"{len(index['constants'])} constants")
@@ -81,7 +85,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Parse the command line, run the chosen mode and return the exit
     status (see the module docstring)."""
     parser = argparse.ArgumentParser(
-        description="QtTune Agent Tribunal — Multi-agent code review orchestration")
+        description="Multi-agent code review of diffs on local models")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--golden", action="store_true",
                       help="Run golden test suite (reviewer unit test)")
@@ -100,14 +104,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="Index deterministically, skipping LLM purpose "
                              "summaries (applies to --index)")
     parser.add_argument("--index-out", type=str, required=False, metavar="PATH",
-                        help="Write the index to PATH instead of "
-                             "repo_context.json (with --index)")
+                        help="Write the index to PATH instead of the "
+                             "profile's index file (with --index)")
     parser.add_argument("--index-file", type=str, required=False, metavar="PATH",
-                        help="Retrieve from the index at PATH instead of "
-                             "repo_context.json (with --proposal)")
+                        help="Retrieve from the index at PATH instead of the "
+                             "profile's index file (with --proposal)")
     parser.add_argument("--project", type=str, required=False, metavar="NAME",
-                        help="Review with the profile projects.json names for NAME "
-                             "(default: profiles/havne; with --proposal)")
+                        help="Review or index with the profile projects.json names "
+                             "for NAME (default: profiles/havne)")
 
     args = parser.parse_args(argv)
 
@@ -122,14 +126,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error("--index-out applies only to --index")
     if args.index_file and not args.proposal:
         parser.error("--index-file applies only to --proposal")
-    if args.project and not args.proposal:
-        parser.error("--project applies only to --proposal")
+    if args.project and not (args.proposal or args.index):
+        parser.error("--project applies only to --proposal and --index")
     for flag, path in (("--diff", args.diff), ("--context", args.context)):
         if path and not Path(path).is_file():
             parser.error(f"{flag} path not found: {path}")
 
+    try:
+        profile = project_profile(args.project)
+    except (ProjectError, ProfileError) as exc:
+        parser.error(str(exc))
     if args.index:
-        run_index(args.index, use_llm=not args.no_llm, out_path=args.index_out)
+        run_index(args.index, use_llm=not args.no_llm, out_path=args.index_out,
+                  profile=profile)
         return 0
     if args.golden:
         summary = run_golden_tests()
@@ -138,10 +147,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.proposal:
         code_diff = read_input(args.diff) if args.diff else ""
         code_context = read_input(args.context) if args.context else ""
-        try:
-            profile = project_profile(args.project)
-        except (ProjectError, ProfileError) as exc:
-            parser.error(str(exc))
         result = run_debate(args.proposal, code_diff, code_context,
                             header_artifact=args.header,
                             index_path=args.index_file, profile=profile)

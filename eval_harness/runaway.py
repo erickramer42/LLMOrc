@@ -159,7 +159,7 @@ def rebuild(record: dict, attempt: int) -> Tuple[List[dict], float, str]:
                          f"({meta.get('prompt_fingerprint')}); today's prompt is "
                          f"{debate.PROMPT_VERSION} ({fingerprint})")
     transcript = debate._render_transcript(record["inputs"]["proposal"],
-                                           setup.static_section, 1)
+                                           setup, 1)
     messages = [{"role": "system", "content": setup.reviewer_prompt},
                 {"role": "user", "content": transcript}]
     messages += [{"role": "user", "content": c} for c in corrections(calls, attempt)]

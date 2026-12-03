@@ -48,7 +48,9 @@ class FakeGh:
 
     def __init__(self, head, base, state="open"):
         self.pull = {"number": 5, "state": state, "draft": False, "head": {"sha": head},
-                     "base": {"sha": base}, "labels": []}
+                     "base": {"sha": base}, "labels": [], "title": "Count ticks",
+                     "body": "Counts ticks up to ten."}
+        self.commits = [{"sha": head, "commit": {"message": "Count ticks"}}]
         self.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
         self.runs = {"check_runs": []}
         self.jobs = {}
@@ -65,6 +67,7 @@ class FakeGh:
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         answer = (self.status if path.endswith("/status") else
                   self.runs if "/check-runs" in path else
+                  self.commits if "/commits?" in path else
                   [self.pull] if "pulls?state=open" in path else self.pull)
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
 
@@ -300,6 +303,29 @@ class FlowTests(PullTestCase):
                             .read_text(encoding="utf-8"))
         self.assertEqual((out["review"]["event"], record["worktree"]), (APPROVE, str(tree)))
         self.assertIn("worktree_removed_utc", record)
+
+    def test_a_fresh_read_replaces_a_failed_one_keeping_its_worktree(self):
+        head = self.unchecked_out(self.head)
+        self.fake.pull["head"]["sha"] = head
+        self.configure(worktrees="trees", pair={"sides": [["havne-sub-*"], ["stdio"]],
+                                                "paths": ["core/"]})
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        with self.assertRaisesRegex(TaskError, "is open; only a failed"):
+            pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
+        self.board.claim(rec["task_id"], "havne-sub-1")
+        for answer in ("nope", [{"verdict": "maybe"}]):
+            self.board.submit_result(rec["task_id"], "havne-sub-1", answer)
+        new = pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
+        self.assertEqual(new["worktree"], rec["worktree"])
+        self.assertEqual(self.board.peek(rec["pair_task"])["state"], "withdrawn")
+        self.assertEqual(self.board.peek(new["pair_task"])["state"], "open")
+        old, = new["earlier_reads"]
+        self.assertEqual({k: old[k] for k in ("task_id", "pair_task", "state", "why")},
+                         {"task_id": rec["task_id"], "pair_task": rec["pair_task"],
+                          "state": "failed", "why": "no item had the answer's shape"})
+        proj = pr_review.github_project(self.board, "demo")
+        self.assertEqual(pr_review.prune_worktrees(self.board, proj), [])
+        self.assertTrue(Path(rec["worktree"]).is_dir())
 
     def test_a_later_review_that_is_not_an_approval_stops_a_reapproval(self):
         clock = (f"2026-12-03T00:00:{59 - i:02d}Z" for i in itertools.count())

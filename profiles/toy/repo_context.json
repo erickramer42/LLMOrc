@@ -1,0 +1,27 @@
+{
+  "index_version": "idx_20261203_202343",
+  "language": "python",
+  "source_commit": "f0cc697b3be2c1ce21e87ee59801b5d7be1e1951",
+  "source_dirty": false,
+  "llm_summaries": false,
+  "summary_model": null,
+  "summary_prompt_version": null,
+  "files": [
+    {
+      "path": "cli/main.py",
+      "purpose": "Reads numbers from a file and prints their mean and median; the toy's only I/O.",
+      "layer": "cli",
+      "blob": "39d9f76623efd7d8ff48e94455561881760d2ffe"
+    },
+    {
+      "path": "lib/stats.py",
+      "purpose": "Pure statistics over lists of numbers; no I/O.",
+      "layer": "lib",
+      "blob": "1f20662872ab82de334854e35cf08c303abd6658"
+    }
+  ],
+  "types": [],
+  "constants": [],
+  "callsites": [],
+  "parse_errors": []
+}

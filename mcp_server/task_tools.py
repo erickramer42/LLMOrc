@@ -71,7 +71,8 @@ def register(server: MCPServer, board: Board) -> None:
         instructions, the findings or the diff, and the files with the path to
         read each from. Calling it again for a task you hold returns the same
         task, with any items sent back for a retry. Then answer with
-        submit_result."""
+        submit_result. A claim with no answer within the project's
+        claim_minutes (60 by default) ends and the task reopens."""
         return await _run(board.claim, task_id, current_caller.get())
 
     @server.tool(annotations=WRITES)
@@ -82,7 +83,9 @@ def register(server: MCPServer, board: Board) -> None:
         names; a failing item comes back once with the reason (status retry:
         resend those items only), then is reported as unverified. A
         large_diff_read answer carries a note naming each changed file read;
-        with nothing found it is no items and the note."""
+        with nothing found it is no items and the note. An answer after the
+        claim expired (claim_minutes since the claim or your last answer)
+        is refused."""
         if len(items) > MAX_FINDINGS:
             raise ToolError(f"{len(items)} items, over the {MAX_FINDINGS} limit")
         if len(note) > MAX_NOTE:

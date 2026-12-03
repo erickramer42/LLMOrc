@@ -330,6 +330,35 @@ changed.
   replies, the walkers and quote checks on every fixture diff against
   1,077 archived blockers, and the replay and corpus scorer output on
   the committed records. Tests 334 to 336.
+- Project profiles (ADR-0016, accepted): Havne's prompt texts, transcript
+  header, layer map and layer notes move into `profiles/havne/` as data
+  files, with every composed prompt, note, transcript and fingerprint
+  pinned before the move and byte-identical after it (the bridge
+  debate's fingerprint stays `8e76794ac4946aab`). `orchestrator
+  --project` reviews with the profile `projects.json` names. A second
+  profile, `profiles/toy/`, reviews a two-layer Python repository in
+  `examples/toy/` without a repo index. Backlog #10 closed; the
+  portability guide is now "add a profile". Tests 357.
+- Claim lease, board b9 (ADR-0006): a claim with no answer within the
+  project's `claim_minutes` (60 by default) reopens its task with its
+  holds and pair, or finishes it on the answer already sent; a late
+  answer is refused. `pr-submit --fresh`, and `pr-watch` on its own,
+  read a head again when its read failed or was withdrawn, twice at most
+  (ADR-0013). Server 0.12.0. Tests 362.
+- A repo index per language (ADR-0016 amendment): a profile's `index`
+  names `c` or `python` and its `index_file`; the Python harvest reads
+  classes, enums, type aliases and constants with `ast`. The indexer
+  reads the files git keeps and takes layers from the profile; Havne's
+  index from a clean `e0c4c31` clone is unchanged. The toy gets a Python
+  index (`toy-3`). `agent_tools` 0.3.0 (ADR-0007 amendment) digests
+  pytest runs, and `tests` reads a test log without ctest. The MCP
+  server's description and the command line's help no longer name a
+  codebase. Tests 373.
+- No approval while a pull request carries attribution (ADR-0013
+  amendment): a project's `refuse_pr_text` stops `pr-review` and
+  `pr-reapprove` from approving while the title, body or a commit message
+  holds a refused string; `pr-watch` posts one COMMENT naming each line
+  and approves from the same read once the text is gone. Tests 375.
 
 ## Features and measurements, in detail
 
