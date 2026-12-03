@@ -141,3 +141,12 @@ the reason. It lowers an APPROVE and leaves a REQUEST_CHANGES or COMMENT
 as it is, adding the reason, so a hand check can only make a review
 stricter. A COMMENT record is no base for `pr-reapprove`: the fix push
 needs a full read.
+
+## Amendment (2026-12-03): concerns hold a safety or abi approval
+
+A pull request labeled `safety` or `abi` touches code where a concern can
+be a defect a vehicle sees, and its concerns are fixed before merge. A
+read of such a pull request that would approve with any concern, or with
+a concern confirmed by hand, posts a COMMENT instead, naming the label.
+The fix push needs a full read, as `pr-reapprove` already refuses these
+labels.

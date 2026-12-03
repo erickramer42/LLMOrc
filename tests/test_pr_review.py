@@ -174,6 +174,19 @@ class FlowTests(BoardTestCase):
                               out["review"]["body"])
         self.assertEqual(len(self.fake.posted), 2)
 
+    def test_a_safety_or_abi_pull_request_with_a_concern_is_not_approved(self):
+        concern = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
+        cases = [("safety", [concern], COMMENT), ("abi", [concern], COMMENT),
+                 ("docs", [concern], APPROVE)]
+        for number, (label, items, event) in enumerate(cases, start=5):
+            with self.subTest(label):
+                self.fake.pull["labels"] = [{"name": label}]
+                rec = pr_review.submit(self.board, "demo", number, self.gh)
+                self.answer(rec["task_id"], items)
+                out = pr_review.review(self.board, "demo", number, self.gh)
+                self.assertEqual(out["review"]["event"], event)
+        self.assertIn("labeled safety, so its concerns are fixed", self.fake.posted[0]["body"])
+
     def test_an_unverified_blocker_cannot_be_confirmed_by_hand(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         missing = blocker(quote="tick(42);")

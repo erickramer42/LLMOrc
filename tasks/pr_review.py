@@ -230,7 +230,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         raise TaskError("--comment needs the reason this is not an approval")
     proj = _project(board, project)
     gh = gh or GitHub(proj.github)
-    head = _open_pull(gh, number)["head"]
+    pull = _open_pull(gh, number)
+    head = pull["head"]
     path = _record_path(board, proj.github, number, head)
     if not path.is_file():
         raise TaskError(f"no read of #{number} at its head {head[:12]}: run pr-submit")
@@ -248,6 +249,10 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         return {**record, "state": view["state"]}
     if checked and event != APPROVE:
         raise TaskError(f"the confirmations leave this review a {event}: {why}")
+    labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
+    if event == APPROVE and labels and ((view.get("result") or {}).get("concerns") or checked):
+        event, why = COMMENT, (f"This pull request is labeled {', '.join(labels)}, so its "
+                               "concerns are fixed before it is approved.")
     if comment is not None:
         event = COMMENT if event == APPROVE else event
         why = f"{why} Not an approval: {comment.strip()}".strip()
