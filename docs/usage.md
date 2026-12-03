@@ -490,6 +490,33 @@ schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
   /TR "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"<repo>\scripts\pr_watch_alert.ps1\" -Project <name> -Python \"<python.exe>\""
 ```
 
+### Pulling the checkout that serves the board
+
+The checkout that runs pr-watch and serves the board moves to a new `dev`
+commit with one command, run from that checkout:
+
+```sh
+python scripts/main_pull.py
+```
+
+It fetches `origin/dev` and refuses, with one `refused: <why>` line and
+exit 1, unless the checkout is on `dev`, `origin/dev` is a fast-forward of
+it, and that commit's latest push run of `ci.yml` passed. When the pull
+changes a file under `mcp_server/` (the tool schemas live there) or a file
+in the board's code hash (`tasks/board.py`, `kinds.py`, `projects.py`,
+`adjudication.py`, `diff_reader.py`), it lists the claimed tasks and
+refuses while any exists, naming each with its worker: an answer to a
+claim made under older board code is refused, and a server restart cuts
+off its worker. Otherwise it fast-forwards and prints one line: the
+range, the CI run, the `mcp_server/` files that need each MCP server
+restarted, and any board-code change, which the servers reload on their
+next call.
+
+The merge runs with `LLMORC_MAIN_PULL=1` set. A local
+`reference-transaction` hook in `.git/hooks` that refuses moves of `dev`,
+`main` or the checkout's `HEAD` unless that variable is 1 lets this pull
+through while still refusing a stray merge or reset from another session.
+
 ## Agent tools
 
 Short answers about builds, tests, findings, mutants and symbols, with no model
