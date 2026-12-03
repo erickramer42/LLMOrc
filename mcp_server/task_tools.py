@@ -1,7 +1,8 @@
 """The task board's worker tools (ADR-0006): list open tasks, claim one,
 send its answer, and list the rules that cover a project's paths.
 Submitters use the CLI (python -m tasks); the board and its checks are the
-core's tasks package, which never imports mcp.
+core's tasks package, which never imports mcp. Each call runs under the
+board code on disk (board_code.BoardCode).
 """
 
 from typing import Any, Literal
@@ -12,11 +13,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field
 
+from mcp_server.board_code import BoardCode
 from mcp_server.guard import current_caller
-from tasks.board import Board, TaskError
 from tasks.kinds import MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES, VERDICTS
-from tasks.projects import ProjectError
-from tasks.projects import rules_for_paths as select_rules
 
 MAX_PATHS = 500
 
@@ -47,22 +46,26 @@ class AnswerItem(BaseModel):
                                    "what the quote shows; a blocker's has no hedge words")
 
 
-async def _run(fn, *args):
-    try:
-        return await anyio.to_thread.run_sync(fn, *args)
-    except (TaskError, ProjectError) as exc:
-        raise ToolError(str(exc)) from None
+async def _run(code: BoardCode, step):
+    """step(loaded) in a worker thread, under the board code as on disk."""
+    def call():
+        loaded = code.current()
+        try:
+            return step(loaded)
+        except (loaded.board_module.TaskError, loaded.projects_module.ProjectError) as exc:
+            raise ToolError(str(exc)) from None
+    return await anyio.to_thread.run_sync(call)
 
 
-def register(server: MCPServer, board: Board) -> None:
+def register(server: MCPServer, code: BoardCode) -> None:
 
     @server.tool(annotations=READS)
     async def list_tasks(state: str = "open", limit: int = 20) -> dict[str, Any]:
         """Tasks on the board, newest first: id, kind, project, commit, state
         (open, claimed, done, failed or withdrawn). Claim an open one with claim_task.
         Tasks held for other workers are not listed."""
-        rows = await _run(board.list, state or None, max(1, min(int(limit), 200)),
-                          current_caller.get())
+        caller, limit = current_caller.get(), max(1, min(int(limit), 200))
+        rows = await _run(code, lambda b: b.board.list(state or None, limit, caller))
         return {"tasks": rows}
 
     @server.tool(annotations=WRITES)
@@ -73,7 +76,8 @@ def register(server: MCPServer, board: Board) -> None:
         task, with any items sent back for a retry. Then answer with
         submit_result. A claim with no answer within the project's
         claim_minutes (60 by default) ends and the task reopens."""
-        return await _run(board.claim, task_id, current_caller.get())
+        caller = current_caller.get()
+        return await _run(code, lambda b: b.board.claim(task_id, caller))
 
     @server.tool(annotations=WRITES)
     async def submit_result(task_id: str, items: list[AnswerItem],
@@ -90,8 +94,8 @@ def register(server: MCPServer, board: Board) -> None:
             raise ToolError(f"{len(items)} items, over the {MAX_FINDINGS} limit")
         if len(note) > MAX_NOTE:
             raise ToolError(f"the note is over {MAX_NOTE} characters")
-        return await _run(board.submit_result, task_id, current_caller.get(),
-                          [_fields(i) for i in items], note)
+        caller, sent = current_caller.get(), [_fields(i) for i in items]
+        return await _run(code, lambda b: b.board.submit_result(task_id, caller, sent, note))
 
 
     @server.tool(annotations=READS)
@@ -102,7 +106,8 @@ def register(server: MCPServer, board: Board) -> None:
         Read the rules before changing those files."""
         if len(paths) > MAX_PATHS:
             raise ToolError(f"{len(paths)} paths, over the {MAX_PATHS} limit")
-        return await _run(select_rules, project, paths, board.projects_file)
+        return await _run(code, lambda b: b.projects_module.rules_for_paths(
+            project, paths, code.projects_file))
 
 
 def _fields(item: AnswerItem) -> dict:

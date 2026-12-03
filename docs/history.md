@@ -367,6 +367,11 @@ changed.
   JSON line per call with the subcommand, input and output bytes, exit
   status and duration, no arguments or text, in the ignored `logs/`;
   `agent_tools usage` counts it. Tests 385.
+- The server reloads its board code, board b10 (ADR-0006): before each
+  board tool call, the MCP server loads a fresh copy of the board's code
+  when the disk's differs, and audits it; a claim records the code that
+  made it, and an answer under other code is refused until the worker
+  claims again. Server 0.13.0. Tests 387.
 
 ## Features and measurements, in detail
 

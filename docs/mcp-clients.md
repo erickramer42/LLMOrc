@@ -104,7 +104,9 @@ long as the app runs. On 2026-11-26 it still listed server 0.2.1's three
 tools a week after the server reached 0.4.0, and its "Refresh tools"
 asked the same old process again. Quitting and restarting the app
 started a new server process, which listed all seven tools. After a
-server update, restart Lumo Desktop, not only the connector.
+server update, restart Lumo Desktop, not only the connector. A change
+to the board's code alone needs no restart: the server loads it before
+its next board call (ADR-0006, board b10).
 
 ### From its source
 

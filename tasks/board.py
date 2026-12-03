@@ -4,7 +4,9 @@ by every process that names the same directory (the CLI, the MCP server).
 A task is open until a worker claims it, then claimed until its answer is
 checked: done, or failed. A claim with no answer within the project's
 lease (claim_minutes) ends: the task reopens, or finishes on the answer
-already sent. A submitter withdraws a task that is not finished. Every
+already sent. A claim records the board code it was made under; an answer
+is checked only under that code, so a claim from older code is made again
+before its answer counts. A submitter withdraws a task that is not finished. Every
 change to a record holds the task's lock file, created exclusively, so
 two workers never both claim a task. A worker's quotes are checked
 against the files at the task's commit (or, for git-ignored files, the
@@ -30,7 +32,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b9"
+BOARD_VERSION = "b10"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -63,8 +65,9 @@ def _check_code() -> None:
         raise TaskError(f"the board's code could not be read: {exc}") from None
     if current != LOADED_CODE:
         raise TaskError("the board's code on disk changed since this process started "
-                        f"(loaded {LOADED_CODE}, on disk {current}): restart it, such as "
-                        "the MCP server, then claim again")
+                        f"(loaded {LOADED_CODE}, on disk {current}): call again, as the MCP "
+                        "server reloads its board code on its next call; restart any other "
+                        "process")
 
 
 class TaskError(ValueError):
@@ -162,11 +165,10 @@ class Board:
         if _utc() < due + timedelta(minutes=self._lease(task)):
             return False
         claim["expired_utc"] = _now()
-        if task["attempts"]:
+        if task["attempts"] and claim.get("code") == LOADED_CODE:
             self._finish(task)
         else:
-            task.setdefault("claims", []).append(claim)
-            task["claim"], task["state"] = None, OPEN
+            _release(task, "claims")
         return True
 
     def _current(self, task_id: str) -> dict:
@@ -332,6 +334,9 @@ class Board:
                                 f"{', '.join(task['workers'])}")
             if task["state"] == CLAIMED and task["claim"]["worker"] != worker:
                 raise TaskError(f"task {task_id} is claimed by another worker")
+            if task["state"] == CLAIMED and task["claim"].get("code") != LOADED_CODE:
+                task["claim"]["superseded_utc"] = _now()
+                _release(task, "superseded_claims")
             if task["state"] == OPEN:
                 task["claim"] = self._claim(task, worker)
                 task["state"] = CLAIMED
@@ -360,7 +365,8 @@ class Board:
                     missing.append(path)
         except ProjectError as exc:
             raise TaskError(str(exc)) from None
-        return {"worker": worker, "claimed_utc": _now(), "checkout": str(checkout),
+        return {"worker": worker, "claimed_utc": _now(), "code": LOADED_CODE,
+                "checkout": str(checkout),
                 "files": files, "working_hashes": hashes, "missing": missing}
 
     def submit_result(self, task_id: str, worker: str, items, note: str = "") -> dict:
@@ -378,6 +384,10 @@ class Board:
                                 + now.get(task["state"], f"the task is {task['state']}"))
             if task["state"] != CLAIMED or task["claim"]["worker"] != worker:
                 raise TaskError(f"task {task_id} is not claimed by this worker")
+            if task["claim"].get("code") != LOADED_CODE:
+                raise TaskError(f"task {task_id}: the board's code changed since your claim "
+                                f"(claimed under {task['claim'].get('code')}, now {LOADED_CODE}); "
+                                "claim it again, then send your whole answer again")
             try:
                 note = kinds.note(note)
             except kinds.PayloadError as exc:
@@ -474,6 +484,16 @@ def _expired_claim(task: dict, worker: str) -> Optional[dict]:
     mine = [c for c in [*(task.get("claims") or []), task["claim"]]
             if c and c["worker"] == worker and c.get("expired_utc")]
     return mine[-1] if mine else None
+
+
+def _release(task: dict, history: str) -> None:
+    """Ends the current claim into the named history with the attempts made
+    under it, and reopens the task."""
+    claim = task["claim"]
+    if task["attempts"]:
+        claim["attempts"], task["attempts"] = task["attempts"], []
+    task.setdefault(history, []).append(claim)
+    task["claim"], task["state"] = None, OPEN
 
 
 def _claims_row(task: dict) -> dict:
@@ -608,6 +628,10 @@ def _view(task: dict) -> dict:
     if task.get("claims"):
         view["expired_claims"] = [{k: c[k] for k in ("worker", "claimed_utc", "expired_utc")}
                                   for c in task["claims"]]
+    if task.get("superseded_claims"):
+        view["superseded_claims"] = [{k: c.get(k) for k in ("worker", "claimed_utc", "code",
+                                                            "superseded_utc")}
+                                     for c in task["superseded_claims"]]
     if task["state"] == DONE:
         view["result"] = task["result"]
     if task["failure"]:

@@ -319,6 +319,11 @@ no answer, the task reopens with its holds and pair, and `list` and `get`
 show the expired claims; after an answer, the task finishes on what
 passed. A late answer is refused (ADR-0006, board b9).
 
+The MCP server loads the board's code again before a call when a pull
+changed it; the audit line of that call carries `board_reload`. An
+answer to a claim made under the earlier code is refused: claim the task
+again and send the whole answer (board b10).
+
 A `large_diff_read` refuses a diff over 6,000 changed lines or 80 files.
 Its answer carries a `--note` naming each changed file read; with nothing
 found, the list is empty. A note that leaves a changed file unnamed comes

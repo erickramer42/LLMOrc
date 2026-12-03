@@ -581,6 +581,44 @@ class TaskToolTests(ServerTestCase):
         self.assertEqual(set(note), {"sha256", "chars"})
 
 
+class BoardReloadTests(TaskToolTests):
+    """The server's board code against the disk's (ADR-0006, board b10)."""
+
+    def audited(self):
+        lines = (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+        return [e["board_reload"] for e in map(json.loads, lines) if "board_reload" in e]
+
+    def test_changed_board_code_is_loaded_between_calls_and_a_stale_claim_is_made_again(self):
+        started = self.mcp.board_code.loaded.board_module
+        disk = started.LOADED_CODE
+        with mock.patch.object(started, "LOADED_CODE", "0" * 16):
+            with mock.patch.object(started, "_code_hash", return_value="0" * 16):
+                self.calls(("claim_task", {"task_id": self.task_id}))
+            refused, _, answered = self.calls(
+                ("submit_result", {"task_id": self.task_id, "items": [TASK_ITEM]}),
+                ("claim_task", {"task_id": self.task_id}),
+                ("submit_result", {"task_id": self.task_id, "items": [TASK_ITEM]}))
+        self.assertTrue(refused.is_error)
+        self.assertIn("changed since your claim", refused.content[0].text)
+        self.assertEqual(answered.structured_content["state"], "done")
+        self.assertEqual(self.audited(), [{"from": "0" * 16, "disk": disk, "to": disk}])
+        fresh = self.mcp.board_code.loaded.board_module
+        self.assertIsNot(fresh, started)
+        self.assertIs(sys.modules["tasks.board"], started)
+        self.assertIs(sys.modules["tasks"].board, started)
+        self.assertIs(sys.modules["adjudication"], adjudication)
+        self.assertIsNot(fresh.adjudication, adjudication)
+
+    def test_a_reload_that_fails_keeps_refusing_claims(self):
+        started = self.mcp.board_code.loaded.board_module
+        with mock.patch.object(started, "LOADED_CODE", "0" * 16),                 mock.patch("mcp_server.board_code.load_fresh", side_effect=SyntaxError("half")):
+            claimed, = self.calls(("claim_task", {"task_id": self.task_id}))
+        self.assertTrue(claimed.is_error)
+        self.assertIn("changed since this process started", claimed.content[0].text)
+        self.assertEqual(self.audited()[0]["error"], "SyntaxError: half")
+        self.assertIs(self.mcp.board_code.loaded.board_module, started)
+
+
 class StdioLaunchTests(unittest.TestCase):
 
     def test_the_server_starts_over_stdio_from_another_directory(self):
