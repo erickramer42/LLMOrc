@@ -78,14 +78,13 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   held-out local one (`gpt-oss:20b`), native and quoted, plus a
   hand-written control of known-true findings, on corpus v2. It decides
   what the docs may claim for each reviewer and format, and whether
-  line-number mapping is registered as a judge change. The hosted
-  model's 90 reviews and 35 of the local model's 54 are recorded, and
-  all 679 findings so far, the control's included, are labeled
+  line-number mapping is registered as a judge change. All 90 of the
+  hosted model's reviews and all 54 of the local model's are recorded,
+  and all 695 findings, the control's included, are labeled
   (`eval_harness/outside_labels.json`). The control and the hosted model
   were scored after their labels were reviewed, on 2026-11-27; nothing
-  is written up. Next: the local model's last 19 reviews, their labels,
-  then the results with the records. Then concurrent agent calls,
-  measured.
+  is written up. Next: score all three and write up the results with the
+  records. Then concurrent agent calls, measured.
 
 The shipped prompt is v11.1.
 
