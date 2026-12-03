@@ -245,6 +245,24 @@ review's id, status and verdict, the duration, for a finished review
 the model token counts, and for `verify_findings` the outcome counts. A request refused before MCP gets a line with
 its status, path and client address.
 
+### In a container
+
+The image runs the HTTP server as an unprivileged user, with records,
+indexes and tokens in the `/data` volume
+([ADR-0014](decisions/0014-containers.md)). With Docker Compose, the
+server and Ollama (and Jaeger with `--profile tracing`):
+
+```sh
+docker compose run --rm llmorch python -m mcp_server token add laptop --scope review
+docker compose up -d
+docker compose exec ollama ollama pull laguna-xs-2.1
+curl http://127.0.0.1:8765/readyz      # 200 once the job store and every provider answer
+```
+
+`GET /healthz` and `GET /readyz` need no token. `LLMORCH_OLLAMA_URL` points
+the Ollama provider at another host. `deploy/k8s/llmorch.yaml` is an
+example for one replica, not run on a cluster.
+
 ## Task board
 
 A session posts work for another agent; the agent's answer is checked

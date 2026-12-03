@@ -321,6 +321,29 @@ class HostAndOriginTests(HttpTestCase):
         self.assertEqual(refused, [403, 421])
 
 
+class ProbeTests(HttpTestCase):
+
+    def test_probes_answer_without_a_token_and_readiness_names_a_down_provider(self):
+        self.start()
+        base = self.url[:-len("/mcp")]
+        refused = agent_client.requests.exceptions.ConnectionError("refused")
+        with httpx2.Client(timeout=10) as hc:
+            alive = hc.get(base + "/healthz")
+            with mock.patch.object(agent_client.requests, "get",
+                                   return_value=mock.Mock(status_code=200)) as get:
+                ready = hc.get(base + "/readyz")
+            with mock.patch.object(agent_client.requests, "get", side_effect=refused):
+                down = hc.get(base + "/readyz")
+            posted = hc.post(base + "/healthz")
+        self.assertEqual((alive.status_code, ready.status_code, ready.text),
+                         (200, 200, "ready\n"))
+        self.assertEqual(get.call_args_list[0].args, ("http://localhost:11434/api/tags",))
+        self.assertEqual(down.status_code, 503)
+        self.assertIn("code_reviewer: http://localhost:11434/api/tags unreachable "
+                      "(ConnectionError)", down.text)
+        self.assertEqual(posted.status_code, 405)
+
+
 class StartupTests(HttpTestCase):
 
     def settings(self, tokens=True):

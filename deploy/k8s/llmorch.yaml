@@ -1,0 +1,91 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llmorch
+data:
+  LLMORCH_OLLAMA_URL: http://ollama:11434/api/chat
+  LLMORCH_ALLOWED_HOSTS: llmorch:8765,llmorch.default.svc:8765
+  LLMORCH_TOKENS_FILE: /secrets/mcp_tokens.json
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: llmorch-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llmorch
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: llmorch
+  template:
+    metadata:
+      labels:
+        app: llmorch
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: llmorch
+          image: llmorch:0.8.0
+          ports:
+            - containerPort: 8765
+          envFrom:
+            - configMapRef:
+                name: llmorch
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tokens
+              mountPath: /secrets
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8765
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8765
+            periodSeconds: 30
+            timeoutSeconds: 10
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: llmorch-data
+        - name: tokens
+          secret:
+            secretName: llmorch-tokens
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llmorch
+spec:
+  selector:
+    app: llmorch
+  ports:
+    - port: 8765
+      targetPort: 8765

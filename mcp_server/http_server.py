@@ -13,6 +13,7 @@ from typing import List, Optional
 from mcp.server.transport_security import TransportSecuritySettings
 
 from mcp_server.guard import HttpRefusals
+from mcp_server.health import HealthEndpoints
 from mcp_server.metrics import MetricsEndpoint
 from mcp_server.server import Settings, build_server
 from mcp_server.tokens import TokenStore
@@ -69,9 +70,9 @@ def security_settings(opts: HttpOptions) -> TransportSecuritySettings:
 
 
 def build_app(opts: HttpOptions, settings: Optional[Settings] = None, queue=None, limiter=None):
-    """The ASGI app: the MCP endpoint at /mcp behind the token check and
-    /metrics for a read token, wrapped to audit refused requests. Returns
-    (app, server)."""
+    """The ASGI app: the MCP endpoint at /mcp behind the token check,
+    /metrics for a read token, and the /healthz and /readyz probes, wrapped
+    to audit refused requests. Returns (app, server)."""
     settings = settings or Settings.from_env()
     check_options(opts, settings)
     scheme = "https" if opts.certfile else "http"
@@ -79,7 +80,9 @@ def build_app(opts: HttpOptions, settings: Optional[Settings] = None, queue=None
                           base_url=f"{scheme}://{opts.host}:{opts.port}", limiter=limiter)
     app = server.streamable_http_app(host=opts.host, transport_security=security_settings(opts))
     app = MetricsEndpoint(app, server.tribunal.metrics, TokenStore(settings.tokens_path))
-    return HttpRefusals(app, server.guard.audit), server
+    app = HttpRefusals(app, server.guard.audit)
+    store = server.tribunal.queue.store
+    return HealthEndpoints(app, lambda: store.in_states("queued")), server
 
 
 def serve(opts: HttpOptions) -> None:

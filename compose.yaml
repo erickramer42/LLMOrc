@@ -1,0 +1,36 @@
+services:
+  ollama:
+    image: ollama/ollama:0.40.19
+    volumes:
+      - ollama:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  llmorch:
+    build: .
+    depends_on:
+      - ollama
+    environment:
+      LLMORCH_OLLAMA_URL: http://ollama:11434/api/chat
+      LLMORCH_ALLOWED_HOSTS: localhost:8765,127.0.0.1:8765
+      LLMORCH_OTEL: ${LLMORCH_OTEL:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - data:/data
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.76.0
+    profiles: [tracing]
+    ports:
+      - "127.0.0.1:16686:16686"
+
+volumes:
+  ollama:
+  data:

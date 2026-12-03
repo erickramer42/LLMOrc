@@ -103,6 +103,28 @@ def _attempt_stats(attempt: int, temperature: float, prompt_chars: int,
     return stats
 
 
+READY_TIMEOUT_S = 3
+
+
+def provider_ready(role: str) -> Optional[str]:
+    """None when the role's provider answers its model listing, else why not.
+    Calls no model."""
+    spec = PROVIDERS.get(ROLE_PROVIDERS.get(role, "ollama"))
+    if spec is None:
+        return f"{role}: no provider named {ROLE_PROVIDERS.get(role)!r}"
+    if spec["kind"] == "ollama":
+        url = spec["url"].rsplit("/api/", 1)[0] + "/api/tags"
+    else:
+        url = spec["url"].rsplit("/chat/completions", 1)[0] + "/models"
+    key = os.environ.get(spec.get("api_key_env") or "", "")
+    try:
+        resp = requests.get(url, timeout=READY_TIMEOUT_S,
+                            headers={"Authorization": f"Bearer {key}"} if key else {})
+    except requests.exceptions.RequestException as exc:
+        return f"{role}: {url} unreachable ({type(exc).__name__})"
+    return None if resp.status_code == 200 else f"{role}: {url} answered {resp.status_code}"
+
+
 def provider_for(model: str) -> str:
     """The provider of the role that uses model, else Ollama."""
     for role, name in MODELS.items():
