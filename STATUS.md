@@ -230,6 +230,15 @@ than being measured alone.
 - **#23 Fence what the author or repo controls.** The proposal, the repo
   context pack and round 2's echoed quotes reach the model outside the
   data fence (ADR-0011). Each is a prompt change and needs a measurement.
+- **#25 Function signatures in the Python index.** The Python harvest
+  takes classes, enums, aliases and constants, not functions, because
+  the pack has no section for them (ADR-0016, 2026-12-03 amendment).
+  Adding one is a pack-format change: `PACK_FORMAT_VERSION`, and the
+  `PROMPT_VERSION` of each profile with a Python index.
+- **#26 A real pytest log.** `agent_tools` reads pytest output, tested
+  only on output written in pytest 8's format (ADR-0007, 2026-12-03
+  amendment). Run it on a real pytest log, local and from CI, and fix
+  what it misses.
 
 ## Conventions
 
