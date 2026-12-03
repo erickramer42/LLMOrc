@@ -2,6 +2,7 @@
   "projects": {
     "example": {
       "root": "../example-project",
+      "github": "owner/example-project",
       "rules": "docs/rules",
       "always": ["README.md", "docs/architecture.md"],
       "denylist": "local/denylist.txt",

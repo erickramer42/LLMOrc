@@ -59,10 +59,12 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tasks/board.py` | The store (one JSON record per task, a lock file per change), claims, the quote check on an answer, the one retry, the denylist check, the submitter's view and its cost counts. |
 | `tasks/projects.py` | `projects.json`: a project's root, rules, always-listed files, denylist and never-listed paths; the checkout at a commit, the rules whose globs match, working-tree reads with their hashes. Runs git with `--no-optional-locks`. |
 | `tasks/kinds.py` | The task kinds, `second_read` and `large_diff_read`: each one's payload, item shape, what the board checks, the submitter's result and the worker's instructions (model-facing, versioned). |
-| `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `claim`, `submit-result`. |
+| `tasks/pr_review.py` | A pull request to a `large_diff_read` at its head, and the checked answer to a GitHub review whose event follows rules ([ADR-0013](decisions/0013-pr-reviews.md)). The one `tasks` module with network access, through `gh` with the token in `LLMORC_GH_TOKEN`. |
+| `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `claim`, `submit-result`, `pr-submit`, `pr-review`. |
 | `projects.example.json` | The shape of the git-ignored `projects.json`. |
 | `tests/test_tasks.py` | The board's tests on a temporary repository with a worktree. |
 | `tests/test_tasks_large_diff.py` | `large_diff_read`'s tests on the same repository. |
+| `tests/test_pr_review.py` | Pull request reviews against a fake `gh`. |
 
 ## Agent tools
 
@@ -144,6 +146,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_retrieval.py` | Retrieval and indexer unit tests. |
 | `tests/test_tasks.py` | The task board: the store, claims, the quote check, projects and the CLI. |
 | `tests/test_tasks_large_diff.py` | The `large_diff_read` kind: the diff written at submit, its cap, the changed files listed, the checks on findings, the note. |
+| `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, against a fake `gh`. |
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-mcp.txt`. |
 | `requirements.txt` | The core's one dependency, `requests`. |
 | `.gitignore` | Keeps out caches, virtual environments, model weights, golden-suite run files (`gold_tests/run_*.json`), the summary cache (`repo_context_cache.json`), the MCP server's records, indexes and token file (`mcp_records/`, `mcp_indexes/`, `mcp_tokens.json`), the task board's `projects.json` and local notes. |
@@ -158,4 +161,4 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `docs/file-map.md` | This file. |
 | `docs/portability_guide.md` | Adapting the tribunal to another codebase. |
 | `docs/history.md` | The dated engineering log. |
-| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools), ADR-0008 (the provider adapter), ADR-0009 (durable review jobs), ADR-0010 (request ids and metrics), ADR-0011 (prompt-injection cases) and ADR-0012 (tenancy, proposed). |
+| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools), ADR-0008 (the provider adapter), ADR-0009 (durable review jobs), ADR-0010 (request ids and metrics), ADR-0011 (prompt-injection cases), ADR-0012 (tenancy, proposed) and ADR-0013 (pull request reviews). |

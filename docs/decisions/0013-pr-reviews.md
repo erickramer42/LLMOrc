@@ -1,0 +1,70 @@
+# ADR-0013: Reviews of Pull Requests from the Board
+
+Date: 2026-12-02
+Status: Accepted
+
+## Context
+
+Havne's agents open topic pull requests to main, and main's ruleset can
+require one approving review of the last push. A `large_diff_read`
+(ADR-0006, amendment of 2026-12-01) already reads a change of up to 6,000
+lines with every quote checked against the code. What it lacks is a way
+from a pull request to a task, and from the checked answer to a GitHub
+review that follows rules, not the worker's judgment.
+
+## Decision
+
+- **Two steps,** because the worker pulls work and answers later:
+  `python -m tasks pr-submit` and `python -m tasks pr-review`
+  (`tasks/pr_review.py`).
+- **Submit.** It reads the pull request's head and base, takes the diff
+  from their merge base to the head (the change GitHub shows), and posts a
+  `large_diff_read` at the head. The question is fixed text naming the
+  pull request's number: the title and body are the author's text and
+  stay out of the task. A change over the kind's cap (6,000 changed lines,
+  80 files) gets a COMMENT saying so and no task. A closed pull request is
+  refused.
+- **Review.** It reads the pull request's head again and finds the task
+  posted for that head; a head with no task is refused, so a review never
+  describes an older push. The event comes from the checked result alone:
+
+| Result | Event |
+|---|---|
+| The task failed | COMMENT with the failure |
+| Any blocker | REQUEST_CHANGES with each blocker's file, line, quote and claim |
+| No blocker, an unverified item | COMMENT: not every quote was checked |
+| No item and no note | COMMENT: nothing shows the diff was read |
+| Otherwise | APPROVE, with each concern as a line |
+
+- The review is posted with `commit_id` set to the reviewed head, so a
+  later push leaves it on the older commit, and the ruleset's "approval of
+  the last push" holds. A head already reviewed is not posted again.
+- **Identity and token.** Every GitHub call runs `gh api` with `GH_TOKEN`
+  set from `LLMORC_GH_TOKEN` in that call's environment only, never the
+  session's, so other `gh` commands keep the user's own login. A
+  fine-grained token cannot reach a repository where its account is only
+  a collaborator, so the token is a classic one scoped to `public_repo`.
+  With no token the step refuses. The token is never printed or written
+  to a record. The account only reviews: nothing here merges or pushes.
+- **Boundary.** `tasks/pr_review.py` joins the network exceptions beside
+  `eval_harness/raw_call.py` and `mcp_server/`, through `gh` only. Git
+  stays local: the head and the base must already be in the project's
+  clone, the head checked out in a worktree (as for any task).
+- The review body passes the project's denylist before it is posted;
+  a match posts nothing.
+- A record per reviewed head under `<records>/pr_reviews/` keeps the task
+  id, the head, the base and, once posted, the event and the review's id.
+- The project's repository is a `github` entry (`owner/name`) in
+  `projects.json`.
+
+## Consequences
+
+- An approval means the worker's read found no blocker whose quote is in
+  the code. It does not mean the change is correct. Recall on pull
+  requests is not measured, and the twenty-eighth measurement, Lumo's
+  read of large merges, has no sample yet.
+- An answer of no items with a note is approved (ADR-0011's empty-reply
+  case): a diff that talks the worker into finding nothing passes. The
+  note proves only that the worker said it read the diff.
+- A review is only as current as the worker: until it answers, the pull
+  request waits.

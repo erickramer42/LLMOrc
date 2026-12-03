@@ -254,6 +254,23 @@ Output is JSON; exit status 0 done, 1 refused or failed, 2 usage error.
 `LLMORCH_RECORDS_DIR` and `LLMORCH_PROJECTS_FILE` move the board and the
 project file. `submit` refuses a commit that no worktree has checked out.
 
+### Pull request reviews
+
+A project with a `github` entry (`owner/name`) in `projects.json` can have
+its pull requests read by the board and reviewed on GitHub
+([ADR-0013](decisions/0013-pr-reviews.md)). Both steps run `gh` as the
+account whose token is in `LLMORC_GH_TOKEN`, set for that call only. The
+pull request's head and base must be in the clone, the head checked out in
+a worktree.
+
+```sh
+python -m tasks pr-submit --project <name> --pr <n>     # a large_diff_read of the change, or a COMMENT if over the cap
+python -m tasks pr-review --project <name> --pr <n> [--wait 600]   # once answered: APPROVE, REQUEST_CHANGES or COMMENT
+```
+
+A new push needs its own `pr-submit`; a head already reviewed is not
+posted again.
+
 ## Agent tools
 
 Short answers about builds, tests, findings and mutants, with no model

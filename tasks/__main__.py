@@ -9,6 +9,8 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks get <task_id> [--wait 600] [--caller-tokens N]
     python -m tasks claim <task_id> [--worker name]
     python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
+    python -m tasks pr-submit --project havne --pr <n>
+    python -m tasks pr-review --project havne --pr <n> [--wait 600]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -17,6 +19,9 @@ items.json is the worker's list: {finding, verdict, file, quote, reason}
 for a second read, {finding, severity, file, quote, claim} for a large
 diff read, where an empty list needs --note. LLMORCH_RECORDS_DIR and
 LLMORCH_PROJECTS_FILE override where tasks and projects.json are read.
+pr-submit posts a large_diff_read of a pull request's change; pr-review
+posts its checked answer as a review, as the account whose token is in
+LLMORC_GH_TOKEN (ADR-0013).
 """
 
 import argparse
@@ -24,6 +29,7 @@ import json
 import sys
 from pathlib import Path
 
+from tasks import pr_review
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
 
@@ -32,7 +38,7 @@ def _load(path: str):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def main(argv=None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m tasks",
                                      description="Post work for another agent and read "
                                                  "its checked answer.")
@@ -62,7 +68,17 @@ def main(argv=None) -> int:
     r.add_argument("items", help="a JSON file: the answer's items")
     r.add_argument("--worker", default="cli")
     r.add_argument("--note", default="", help="why an answer has no items (large_diff_read)")
-    args = parser.parse_args(argv)
+    ps = sub.add_parser("pr-submit", help="Post a read of a pull request's change")
+    pv = sub.add_parser("pr-review", help="Post a pull request's checked read as a review")
+    for p in (ps, pv):
+        p.add_argument("--project", required=True)
+        p.add_argument("--pr", type=int, required=True)
+    pv.add_argument("--wait", type=float, default=0, help="seconds to wait for the answer")
+    return parser
+
+
+def main(argv=None) -> int:
+    args = _parser().parse_args(argv)
 
     board = Board()
     try:
@@ -82,6 +98,10 @@ def main(argv=None) -> int:
             out = board.get(args.task_id, args.caller_tokens)
         elif args.command == "claim":
             out = board.claim(args.task_id, args.worker)
+        elif args.command == "pr-submit":
+            out = pr_review.submit(board, args.project, args.pr)
+        elif args.command == "pr-review":
+            out = pr_review.review(board, args.project, args.pr, wait=args.wait)
         else:
             out = board.submit_result(args.task_id, args.worker, _load(args.items), args.note)
     except (TaskError, OSError, json.JSONDecodeError) as exc:

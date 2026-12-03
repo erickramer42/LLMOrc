@@ -1,0 +1,170 @@
+"""Pull request reviews from the board (ADR-0013): the event rules, the body,
+and the submit and review steps against a fake gh. No model, no network.
+"""
+
+import json
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import kinds, pr_review  # noqa: E402
+from tasks.board import TaskError  # noqa: E402
+from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
+from test_tasks import BoardTestCase, _git  # noqa: E402
+
+NEW_LINE = "void tick() { if (count < 10) count++; }"
+TOKEN = "ghp_test_token_value"
+
+
+def blocker(**kw):
+    out = {"finding": 0, "severity": "blocker", "file": "core/a.cpp", "quote": NEW_LINE,
+           "claim": "tick() stops at 10 and nothing reports the dropped ticks."}
+    out.update(kw)
+    return out
+
+
+def view(state="done", blockers=(), concerns=(), unverified=(), note="", failure=None):
+    out = {"task_id": "t", "state": state, "commit": "a" * 40,
+           "diff": {"base": "b" * 40, "changed_lines": 2, "changed_files": 1}}
+    if state == "done":
+        out["result"] = {"blockers": list(blockers), "concerns": list(concerns),
+                         "unverified": list(unverified), "note": note}
+    if failure:
+        out["failure"] = failure
+    return out
+
+
+class FakeGh:
+    """Stands in for subprocess.run of gh: answers the pull request and
+    records every review posted."""
+
+    def __init__(self, head, base, state="open"):
+        self.pull = {"state": state, "head": {"sha": head}, "base": {"sha": base}}
+        self.posted, self.envs = [], []
+
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+        self.envs.append(env)
+        if args[-1] == "-":
+            self.posted.append(json.loads(input.decode("utf-8")))
+            return SimpleNamespace(returncode=0, stdout=b'{"id": 7}', stderr=b"")
+        return SimpleNamespace(returncode=0, stdout=json.dumps(self.pull).encode(), stderr=b"")
+
+
+class DecideTests(unittest.TestCase):
+
+    def test_the_event_comes_from_the_checked_result_alone(self):
+        unverified = [{"finding": 1, "why": "the quote is not in core/a.cpp"}]
+        cases = [
+            ("unanswered", view(state="claimed"), None),
+            ("failed", view(state="failed", failure="no item had the answer's shape"), COMMENT),
+            ("a blocker", view(blockers=[blocker()], concerns=[blocker()]), REQUEST_CHANGES),
+            ("an unverified item", view(concerns=[blocker()], unverified=unverified), COMMENT),
+            ("no items and no note", view(), COMMENT),
+            ("concerns only", view(concerns=[blocker(severity="concern")]), APPROVE),
+            ("no items with a note", view(note="Read the whole diff."), APPROVE),
+        ]
+        for name, v, event in cases:
+            with self.subTest(name):
+                self.assertEqual(pr_review.decide(v)[0], event)
+
+    def test_the_body_cites_each_blocker_with_its_line_and_quote(self):
+        text = "int count = 0;\n" + NEW_LINE + "\n"
+        concern = blocker(severity="concern", claim="Ask @someone whether 10 is right.")
+        v = view(blockers=[blocker()], concerns=[concern])
+        body = pr_review.render(v, REQUEST_CHANGES, "", lambda f: text)
+        self.assertIn("- `core/a.cpp:2`: tick() stops at 10", body)
+        self.assertIn("  ```\n  " + NEW_LINE + "\n  ```", body)
+        self.assertIn("Ask &#64;someone", body)
+        self.assertEqual(body.count(NEW_LINE), 1)
+        approve = pr_review.render(view(note="Read it."), APPROVE, "", lambda f: None)
+        self.assertTrue(approve.endswith("No defects found."))
+
+
+class FlowTests(BoardTestCase):
+
+    def setUp(self):
+        super().setUp()
+        data = json.loads(self.projects.read_text(encoding="utf-8"))
+        data["projects"]["demo"]["github"] = "owner/demo"
+        self.projects.write_text(json.dumps(data), encoding="utf-8")
+        root = self.tmp / "proj"
+        (root / "NOTES.md").write_text("main moved on\n", encoding="utf-8")
+        _git(root, "add", "NOTES.md")
+        _git(root, "commit", "-q", "-m", "main moves on")
+        self.main_tip = _git(root, "rev-parse", "HEAD")
+        self.fake = FakeGh(self.head, self.main_tip)
+        self.gh = pr_review.GitHub("owner/demo", token=TOKEN, run=self.fake)
+
+    def answer(self, task_id, items, note=""):
+        self.board.claim(task_id, "lumo")
+        self.board.submit_result(task_id, "lumo", items, note)
+
+    def test_submit_reads_from_the_merge_base_with_no_author_text(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        task = self.record(rec["task_id"])
+        self.assertEqual((task["commit"], task["payload"]["base"]), (self.head, self.base))
+        self.assertEqual(task["payload"]["question"], pr_review.QUESTION.format(n=5))
+        self.assertEqual(task["diff"]["changed_files"], 1)
+        self.assertEqual(self.fake.posted, [])
+        with self.assertRaisesRegex(TaskError, "already has a read"):
+            pr_review.submit(self.board, "demo", 5, self.gh)
+
+    def test_review_waits_for_the_answer_then_posts_once_at_the_head(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["state"], "open")
+        self.assertEqual(self.fake.posted, [])
+        self.answer(rec["task_id"], [blocker()])
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(out["review"]["event"], REQUEST_CHANGES)
+        self.assertEqual(len(self.fake.posted), 1)
+        self.assertEqual(self.fake.posted[0]["commit_id"], self.head)
+        self.assertIn("core/a.cpp:2", self.fake.posted[0]["body"])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(len(self.fake.posted), 1)
+
+    def test_a_new_push_needs_its_own_read(self):
+        pr_review.submit(self.board, "demo", 5, self.gh)
+        self.fake.pull["head"]["sha"] = self.base
+        with self.assertRaisesRegex(TaskError, "no read of #5 at its head"):
+            pr_review.review(self.board, "demo", 5, self.gh)
+
+    def test_a_change_over_the_cap_gets_a_comment_and_no_task(self):
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 1):
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertIsNone(rec["task_id"])
+        self.assertEqual(self.fake.posted[0]["event"], COMMENT)
+        self.assertIn("over the review cap", self.fake.posted[0]["body"])
+        self.assertEqual(self.board.list(), [])
+
+    def test_refusals_post_nothing(self):
+        pr_review.submit(self.board, "demo", 5, self.gh)
+        leaked = view(blockers=[blocker(claim="zanzibar reads the counter.")])
+        with mock.patch.object(self.board, "get", return_value=leaked), \
+                self.assertRaisesRegex(TaskError, "denylist"):
+            pr_review.review(self.board, "demo", 5, self.gh)
+        self.fake.pull["state"] = "closed"
+        with self.assertRaisesRegex(TaskError, "is closed"):
+            pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(self.fake.posted, [])
+
+    def test_the_token_goes_to_gh_alone_and_is_required(self):
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "other"}):
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        env = self.fake.envs[0]
+        self.assertEqual(env["GH_TOKEN"], TOKEN)
+        self.assertNotIn("GITHUB_TOKEN", env)
+        self.assertNotIn(TOKEN, json.dumps(rec))
+        with mock.patch.dict("os.environ", {pr_review.TOKEN_VAR: ""}), \
+                self.assertRaisesRegex(TaskError, pr_review.TOKEN_VAR):
+            pr_review.GitHub("owner/demo")
+
+
+if __name__ == "__main__":
+    unittest.main()

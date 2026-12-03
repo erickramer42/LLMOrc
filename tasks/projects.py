@@ -35,6 +35,7 @@ class Project:
     always: Tuple[str, ...] = ()
     denylist: Optional[Path] = None
     never: Tuple[str, ...] = ()
+    github: Optional[str] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
@@ -188,4 +189,5 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
     rules, deny = entry.get("rules"), entry.get("denylist")
     return Project(name=name, root=root.resolve(), rules=Path(rules) if rules else None,
                    always=tuple(entry.get("always", [])),
-                   denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])))
+                   denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])),
+                   github=entry.get("github"))
