@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 import index_python
+import index_symbols
 import profiles
 from agent_client import call_agent
 from config import MODELS, TEMPERATURE_RETRY
@@ -508,8 +509,9 @@ class Language(NamedTuple):
 
 
 LANGUAGES = {
-    "c": Language(frozenset({".c", ".cpp", ".h", ".hpp", ".qml"}), _harvest_c, _header_purpose),
-    "python": Language(frozenset({".py"}), index_python.harvest, index_python.module_purpose),
+    "c": Language(index_symbols.EXTENSIONS["c"], _harvest_c, _header_purpose),
+    "python": Language(index_symbols.EXTENSIONS["python"], index_python.harvest,
+                       index_python.module_purpose),
 }
 
 

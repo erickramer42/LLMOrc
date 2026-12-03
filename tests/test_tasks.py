@@ -94,6 +94,20 @@ class BoardTestCase(unittest.TestCase):
     def record(self, task_id):
         return json.loads((self.board.dir / f"{task_id}.json").read_text(encoding="utf-8"))
 
+    def stamp_claim(self, task_id, code):
+        """As if the claim was made by a process on other board code."""
+        task = self.record(task_id)
+        task["claim"]["code"] = code
+        (self.board.dir / f"{task_id}.json").write_text(json.dumps(task), encoding="utf-8")
+
+    def retry_pending(self):
+        task_id = self.post([FINDING, dict(FINDING, claim="count is never reset")])
+        self.board.claim(task_id, "lumo")
+        retry = self.board.submit_result(task_id, "lumo", [
+            item(), item(finding=1, verdict="supported", reason="It might never be reset.")])
+        self.assertEqual(retry["status"], "retry")
+        return task_id
+
 
 class ProjectTests(BoardTestCase):
 
@@ -312,6 +326,23 @@ class AnswerTests(BoardTestCase):
         self.assertEqual(self.record(task_id)["attempts"], [])
         self.board.submit_result(task_id, "lumo", [item()])
 
+    def test_an_answer_to_a_claim_from_other_board_code_waits_for_a_new_claim(self):
+        task_id = self.retry_pending()
+        self.stamp_claim(task_id, "0" * 16)
+        with self.assertRaisesRegex(TaskError, r"changed since your claim \(claimed under 0{16}"):
+            self.board.submit_result(task_id, "lumo", [item(finding=1)])
+        with self.assertRaisesRegex(TaskError, "claimed by another worker"):
+            self.board.claim(task_id, "other")
+        bundle = self.board.claim(task_id, "lumo")
+        self.assertEqual((bundle["attempt"], bundle["rejected"]), (1, []))
+        record = self.record(task_id)
+        self.assertEqual((record["attempts"], len(record["superseded_claims"][0]["attempts"])),
+                         ([], 1))
+        view = self.board.submit_result(task_id, "lumo", [item(), item(finding=1)])
+        self.assertEqual((view["state"], len(view["result"]["refuted"])), ("done", 2))
+        self.assertEqual([(c["worker"], c["code"]) for c in view["superseded_claims"]],
+                         [("lumo", "0" * 16)])
+
     def test_a_reserved_task_is_listed_and_claimed_only_by_matching_workers(self):
         task_id = self.post()
         self.board.reserve(task_id, ["havne-sub-*"])
@@ -405,6 +436,16 @@ class LeaseTests(BoardTestCase):
         self.assertEqual((view["state"], view["claim_expired_utc"]), ("done", stamp(90)))
         self.assertEqual([i["finding"] for i in view["result"]["refuted"]], [0])
         self.assertEqual(view["result"]["unverified"], [{"finding": 1, "why": "the reason hedges"}])
+
+    def test_a_lapsed_claim_from_other_board_code_reopens_without_finishing(self):
+        with at(0):
+            task_id = self.retry_pending()
+        self.stamp_claim(task_id, "0" * 16)
+        with at(60):
+            view = self.board.peek(task_id)
+        record = self.record(task_id)
+        self.assertEqual((view["state"], record["attempts"]), ("open", []))
+        self.assertEqual(len(record["claims"][0]["attempts"]), 1)
 
     def test_a_project_sets_its_own_lease(self):
         data = json.loads(self.projects.read_text(encoding="utf-8"))

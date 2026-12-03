@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import struct
 import subprocess
@@ -383,12 +384,15 @@ class CliTest(BuildTreeCase):
         self.assertEqual(status, 1)
         self.assertTrue(out.startswith("build build.log (1 KB): 4 failed steps, 1 warning lines"))
 
-    def test_runs_as_a_folder_from_another_directory(self):
+    def test_runs_as_a_folder_from_another_directory_and_logs_the_call(self):
+        usage = Path(self.tmp.name) / "usage.jsonl"
         done = subprocess.run([sys.executable, str(REPO_ROOT / "agent_tools"), "stale",
                                "--build-dir", str(self.build)], cwd=self.tmp.name,
-                              capture_output=True, text=True, encoding="utf-8")
+                              capture_output=True, text=True, encoding="utf-8",
+                              env=os.environ | {"AGENT_TOOLS_USAGE_LOG": str(usage)})
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("1 binaries checked, 0 stale", done.stdout)
+        self.assertEqual(json.loads(usage.read_text(encoding="utf-8"))["command"], "stale")
 
 
 if __name__ == "__main__":

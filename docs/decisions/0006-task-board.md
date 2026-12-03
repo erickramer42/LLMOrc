@@ -318,3 +318,57 @@ so no timer runs. A worker on a long read answers within the lease or
 loses the claim. `BOARD_VERSION` becomes `b9` and the server's version
 0.12.0, since views and list rows gain fields; kinds, items and checks
 are unchanged.
+
+## Amendment (2026-12-03): the server reloads its board code, board b10
+
+b8's check kept a server on old board code from answering, but only a
+restart by hand cleared it: after each pull that changed the board's
+code, every claim through Lumo's server was refused until the owner
+restarted Lumo Desktop, so pulls waited for an idle board and a person.
+A server that exits instead stays down: Lumo Desktop starts its stdio
+server once and starts no new one while the app runs (docs/mcp-clients.md,
+2026-11-26).
+
+**The server reloads.** Before each board tool call, the server compares
+the hash on disk with its copy's. When they differ, it loads a fresh copy
+of the five hashed modules beside the ones the process started with:
+`sys.modules` keeps the originals, so reviews and running debates never
+see the new code. Later calls use the fresh copy; a call already running
+finishes on the copy it started with, so each call runs under one
+version. The audit line of the call that loaded it carries
+`board_reload` with the old and new hashes. A copy that fails to load,
+such as a file half written by a pull, is logged with its error and
+retried on the next call; meanwhile the old copy's check refuses claims
+and answers, as in b8.
+
+**A claim and its answer share one version.** A claim records the hash
+of the code that made it, as `code`. An answer is checked only under
+that code: when the claim's code differs from the code that would check
+the answer, the answer is refused, telling the worker to claim again and
+send the whole answer again, and nothing is recorded. The worker's next
+claim of the task ends the old claim into `superseded_claims` (the view
+lists worker, claimed time, code and the time it was superseded), moves
+the answers sent under it there too, and makes a new claim under the
+current code, so a retry pending under the old code starts again at
+attempt 1. Another worker still cannot take the task. A claim from
+before b10 has no `code` and counts as other code. The CLI starts a new
+process for each command and so always runs the code on disk; the stamp
+also closes its gap, where a claim made before a pull was answered under
+the code after it.
+
+**With the lease (b9).** A new claim starts a new lease. A superseded
+claim is not an expired one: `expired_claims`, the late-answer refusal
+and `pr-watch`'s reopened line ignore it, since the task never reopened.
+If the lease passes before the worker claims again, the claim expires as
+in b9, with one change: when an answer was sent under other code, the
+task reopens with that answer kept on the expired claim, instead of
+finishing on it, since finishing would build the result under code
+other than the code that checked it.
+
+**Not reloaded.** The server's own files, its tool descriptions and the
+answer schema it gives clients load once; a change there still needs a
+restart. A pull that writes the board's files while a fresh copy loads
+can leave the copy named for newer code than it read; the window is the
+import, a fraction of a second, as at any process start.
+`BOARD_VERSION` becomes `b10` and the server's version 0.13.0; kinds,
+items and checks are unchanged.

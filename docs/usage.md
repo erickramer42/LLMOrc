@@ -319,6 +319,11 @@ no answer, the task reopens with its holds and pair, and `list` and `get`
 show the expired claims; after an answer, the task finishes on what
 passed. A late answer is refused (ADR-0006, board b9).
 
+The MCP server loads the board's code again before a call when a pull
+changed it; the audit line of that call carries `board_reload`. An
+answer to a claim made under the earlier code is refused: claim the task
+again and send the whole answer (board b10).
+
 A `large_diff_read` refuses a diff over 6,000 changed lines or 80 files.
 Its answer carries a `--note` naming each changed file read; with nothing
 found, the list is empty. A note that leaves a changed file unnamed comes
@@ -471,7 +476,7 @@ schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
 
 ## Agent tools
 
-Short answers about builds, tests, findings and mutants, with no model
+Short answers about builds, tests, findings, mutants and symbols, with no model
 ([ADR-0007](decisions/0007-agent-tools.md)). Each runs from any directory
 as `python <repo>/agent_tools`, and each takes `--json`.
 
@@ -495,7 +500,25 @@ python -m agent_tools findings <file or -> --repo <clone or worktree> [--commit 
 # A mutant plan, and recovery after a run that died
 python -m agent_tools mutants <plan.json> --worktree <worktree> [--no-baseline]
 python -m agent_tools mutants --recover --worktree <worktree>
+
+# A symbol's definitions, callers and tests with file:line at a commit (C, C++, QML, Python)
+python -m agent_tools where <name, Class::name or Class.name> [--repo <clone>] [--commit <sha>]
+
+# Calls counted in the local usage log, per subcommand
+python -m agent_tools usage [--since YYYY-MM-DD]
 ```
+
+Each call appends one line to `logs/agent_tools_usage.jsonl` in the
+checkout the tools run from (git ignores it): time, subcommand, input
+and output bytes, exit status and duration, never arguments or text.
+`AGENT_TOOLS_USAGE_LOG=<file>` moves it and `AGENT_TOOLS_USAGE_LOG=off`
+stops it; a failed write never changes a tool's output or exit status
+([ADR-0007](decisions/0007-agent-tools.md), amendment of 2026-12-03).
+
+`where` reads the commit's git objects, so it needs no checkout. It
+exits 1 when nothing at the commit defines the symbol (listing any uses)
+and 2 when the repository or commit cannot be read
+([ADR-0007](decisions/0007-agent-tools.md), amendment of 2026-12-03).
 
 `ctest` reads the build directory from the log's `Test project` line. A
 finding in text cites `path:line` followed by a backticked quote; JSON is a

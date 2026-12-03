@@ -7,4 +7,4 @@ module imports it or the SDK. Install with requirements-mcp.txt; run with
 from anywhere.
 """
 
-__version__ = "0.12.0"
+__version__ = "0.13.0"

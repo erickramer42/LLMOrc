@@ -31,6 +31,7 @@ import adjudication
 import debate
 from config import MAX_DEBATE_ROUNDS
 from mcp_server import __version__
+from mcp_server.board_code import BoardCode
 from mcp_server.guard import (AuditLog, Guard, RateLimiter, current_admin, current_caller,
                               current_request, current_tenant, note_audit)
 from mcp_server.jobs import (CANCELED, DONE, FAILED, FINISHED, LOST, QUEUED, RUNNING,
@@ -41,7 +42,6 @@ from mcp_server.task_tools import register as register_task_tools
 from mcp_server.tokens import LOCAL_TENANT, StaticTokenVerifier, TokenStore
 from mcp_server.tracing import JobTracer, exporter_from_env
 from retrieval import CONTEXT_PATH
-from tasks.board import Board
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MAX_FIELD_CHARS = 200_000  # per text field; the input check refuses far less
@@ -492,8 +492,10 @@ def build_server(settings: Optional[Settings] = None,
 
     _register_reviews(server, tribunal)
     _register_records(server, tribunal)
-    register_task_tools(server, Board(Path(settings.records_dir) / "tasks",
-                                      settings.projects_file))
+    server.board_code = BoardCode(  # type: ignore[attr-defined]
+        Path(settings.records_dir) / "tasks", settings.projects_file,
+        lambda entry: note_audit(**entry))
+    register_task_tools(server, server.board_code)
     return server
 
 

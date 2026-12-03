@@ -27,13 +27,13 @@ together, see [design.md](design.md); for the current versions, see
 `review_fixtures` are leaves, then `reviewer_prompt` and `file_metadata`
 (both on `profiles`), then `config`, then
 `agent_client` and `adjudication` in parallel, then `retrieval`, then
-`debate`, then `golden_tests`, then `orchestrator`. `index_python` is a leaf; `indexer`
-sits on it, `profiles`, `retrieval` and `agent_client`, and only
+`debate`, then `golden_tests`, then `orchestrator`. `index_python` and `index_symbols`
+are leaves; `indexer` sits on them, `profiles`, `retrieval` and `agent_client`, and only
 `orchestrator --index` imports it.
 `eval_harness.common` sits on `retrieval`; `round1` and `round2` on
 `common` and `debate`; `replay` on `common`, `adjudication` and
 `diff_reader`. The probe and bake-off import only `reviewer_prompt`,
-`eval_harness.raw_call` and `review_fixtures`. `tasks` and `agent_tools` sit on `adjudication`. `tests/` sits on top.
+`eval_harness.raw_call` and `review_fixtures`. `tasks` and `agent_tools` sit on `adjudication`, and `agent_tools` on `index_symbols`. `tests/` sits on top.
 
 ## MCP server
 
@@ -44,6 +44,7 @@ A separate package on top of the core ([ADR-0003](decisions/0003-mcp-server.md),
 | `mcp_server/__init__.py` | The server's semantic version, `__version__`. |
 | `mcp_server/__main__.py` | The entry point: stdio by default, `--http`, and the `token` commands. Puts the repo root, not its own folder, on the import path, so a client can start it from any directory. |
 | `mcp_server/server.py` | The review tools (`review_diff`, `get_decision`, `list_decisions`, `verify_findings`), the resources (`decision://`, `index://`), the settings from `LLMORCH_*` environment variables, and the summary of a finished record. Imports `debate`, never `orchestrator`, so nothing prints to stdout, which carries the protocol over stdio. |
+| `mcp_server/board_code.py` | The server's copy of the board's code: loaded afresh, beside the process's own modules, before a board tool call when the code on disk changed. |
 | `mcp_server/task_tools.py` | The task board's worker tools: `list_tasks`, `claim_task`, `submit_result`, over `tasks.board`; `rules_for_paths`, over `tasks.projects`. |
 | `mcp_server/jobs.py` | The review queue: one worker thread, a bounded queue, per-job caller, round and agent; a checkpoint after each round, resume on start, idempotency keys and cancel ([ADR-0009](decisions/0009-durable-review-jobs.md)). |
 | `mcp_server/job_store.py` | The jobs in SQLite beside the records. |
@@ -92,7 +93,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 
 | Path | Purpose |
 |---|---|
-| `agent_tools/__main__.py` | The command line: `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`; runs as `python <repo>/agent_tools` from any directory. |
+| `agent_tools/__main__.py` | The command line: `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`, `where`, `usage`; runs as `python <repo>/agent_tools` from any directory and logs each call. |
 | `agent_tools/logtext.py` | A log as clean lines: UTF-8, no carriage returns or color codes, GitHub Actions prefixes removed; source locations as `path:line`. |
 | `agent_tools/ctest_log.py` | A ctest log parsed into results and totals; each failure's first error and the last case a hung or crashed binary started. |
 | `agent_tools/unittest_log.py` | Python unittest output parsed into runs: totals, the verdict, and each FAIL or ERROR block's last frame and exception line. |
@@ -101,6 +102,10 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `agent_tools/ninja_state.py` | A Ninja tree read without Ninja: the link graph, `.ninja_deps`, the test-to-binary map from the test lists, and the stale check by file times. |
 | `agent_tools/findings.py` | Reviewer findings parsed from text or JSON and checked at a commit: quotes, backticked names, hedges. |
 | `agent_tools/mutants.py` | The mutant runner: the plan, its refusals, backup and recovery, the step under a lock, the restore with its touch and checksum. |
+| `agent_tools/where.py` | `where`: the files that name a symbol at a commit, read from git objects and sorted into definitions, callers and tests through `index_symbols`; the short answer and its JSON. |
+| `agent_tools/usage_log.py` | The local usage log: its path, one line per call (sizes, exit status, time; no arguments or text), a write that never fails the call, and the counts `usage` prints. |
+| `tests/test_agent_usage_log.py` | What one call logs and never logs, stdin as input, an unwritable or disabled log leaving output and status unchanged, and the `usage` counts. |
+| `tests/test_where.py` | The symbol pass on C++, QML and Python text, and `where` on a temporary repository: the answer, its limits, and its exit codes. |
 | `tests/test_agent_tools.py` | The log digests, the stale check on a synthetic Ninja tree, the findings check on a temporary repository, and the CLI. |
 | `tests/test_agent_unittest_log.py` | The unittest digest and the GitHub Actions prefixes it reads through, on a log shaped like `gh run view --log-failed` output, and the CLI. |
 | `tests/test_agent_mutants.py` | The mutant runner on a temporary worktree with Python stand-ins for the build and the test. |
@@ -110,6 +115,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | Path | Purpose |
 |---|---|
 | `indexer.py` | Offline indexer (`orchestrator.py --index <repo> [--no-llm] [--project NAME]`) in the profile's language: for `c`, C typedefs, numeric constants and queued-connection call sites; layers from the profile; optional LLM purpose summaries cached in `repo_context_cache.json`. Reads the files git keeps; records the source commit and each file's git blob id. |
+| `index_symbols.py` | The index's symbol pass, standard library only: each line of a file that names a symbol, as a definition of a kind (function, class, macro, QML property and more) or a use, with its scope; the language extensions; which paths are tests. |
 | `index_python.py` | The index's Python harvest on the standard library's `ast`: classes, enums, type aliases and upper-case module constants, and the module docstring as the `--no-llm` purpose. |
 | `retrieval.py` | Review-time retrieval (`build_context_pack`): purposes, types, constants and call sites tied to the diff, under a 6,000-character budget. Entries the diff removes are omitted and named; the base check compares the diff's pre-change blobs with the index. Holds `PACK_FORMAT_VERSION`. No model, no network. |
 | `repo_context.json` | The committed index for Havne, built from the bridge fixture's base (`e0c4c31`). Reviewing another diff needs an index of that diff's base (`--index-out`, `--index-file`). |
