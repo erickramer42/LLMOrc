@@ -292,6 +292,8 @@ python -m tasks get <task_id> --wait 600 --caller-tokens <n>
 python -m tasks list --state open
 # A task whose branch moved on: withdrawn tasks take no claim; the record keeps the reason
 python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
+# Hold an open task for workers whose names match a pattern; others neither see nor claim it
+python -m tasks reserve <task_id> [<task_id> ...] --workers 'havne-sub-*'
 
 # Worker without MCP: items.json is a list of {finding, verdict, file, quote, reason} for a
 # second_read, {finding, severity, file, quote, claim} for a large_diff_read

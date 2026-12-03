@@ -255,3 +255,15 @@ it, and the paths no rule covers. They use the same match a task uses to
 list its rules (`Project.matching_rules`), read the rules from the main
 clone's working tree, call no model and change nothing. A path must be
 relative to the project's root. The server's version becomes 0.10.0.
+
+## Amendment (2026-12-03): tasks held for named workers, board b7
+
+The owner routes core and safety reads to stronger workers and the rest
+to Lumo. A route written in the question text is advice a worker can
+miss: Lumo claimed two core areas first, and both came back thin. A task
+can now name worker patterns (`submit --workers`, or `reserve` on an open
+task), matched as shell globs against the claiming worker's name. Any
+other worker's claim is refused and the task stays open, and
+`list_tasks` leaves the task out for that worker. A task without
+patterns stays open to every worker. `BOARD_VERSION` becomes `b7`; kinds,
+items and checks are unchanged.

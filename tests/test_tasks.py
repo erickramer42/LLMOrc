@@ -286,6 +286,18 @@ class AnswerTests(BoardTestCase):
         with self.assertRaisesRegex(TaskError, "not claimed by this worker"):
             self.board.submit_result(task_id, "other", [item()])
 
+    def test_a_reserved_task_is_listed_and_claimed_only_by_matching_workers(self):
+        task_id = self.post()
+        self.board.reserve(task_id, ["havne-sub-*"])
+        self.assertEqual(self.board.list("open", worker="stdio"), [])
+        self.assertEqual(len(self.board.list("open", worker="havne-sub-7")), 1)
+        with self.assertRaisesRegex(TaskError, "held for workers matching havne-sub-"):
+            self.board.claim(task_id, "stdio")
+        self.assertEqual(self.record(task_id)["state"], "open")
+        self.board.claim(task_id, "havne-sub-7")
+        with self.assertRaisesRegex(TaskError, "is claimed"):
+            self.board.reserve(task_id, ["other"])
+
     def test_a_withdrawn_task_takes_no_claim_or_answer_and_keeps_its_reason(self):
         task_id = self.claimed()
         with self.assertRaisesRegex(TaskError, "say why"):

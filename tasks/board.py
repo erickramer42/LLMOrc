@@ -10,6 +10,7 @@ adjudication.judge_finding; an item that fails goes back once with the
 reason, then is reported as unverified. Nothing here calls a model.
 """
 
+import fnmatch
 import json
 import os
 import re
@@ -24,7 +25,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import Project, ProjectError, load_project
 
-BOARD_VERSION = "b6"
+BOARD_VERSION = "b7"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -108,7 +109,9 @@ class Board:
 
     # Submitters
 
-    def submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli") -> dict:
+    def submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli",
+               workers: Optional[List[str]] = None) -> dict:
+        workers = _patterns(workers)
         if kind not in kinds.KINDS:
             raise TaskError(f"no task kind {kind!r}; kinds: {', '.join(kinds.KINDS)}")
         diff, text = None, ""
@@ -131,7 +134,7 @@ class Board:
                 "board_version": BOARD_VERSION, "judge_version": adjudication.JUDGE_VERSION,
                 "project": project, "commit": full, "state": OPEN, "created_utc": _now(),
                 "caller": caller, "payload": payload, "files": files, "claim": None,
-                "attempts": [], "result": None, "failure": None,
+                "attempts": [], "result": None, "failure": None, "workers": workers,
                 "cost": {"submit_chars": _chars(payload), "result_chars": 0,
                          "caller_tokens": None, "claim_chars": 0, "worker_chars": 0}}
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -174,11 +177,15 @@ class Board:
                and time.monotonic() < deadline):
             time.sleep(1.0)
 
-    def list(self, state: Optional[str] = None, limit: int = 20) -> List[dict]:
+    def list(self, state: Optional[str] = None, limit: int = 20,
+             worker: Optional[str] = None) -> List[dict]:
+        """worker: only the tasks that worker may claim."""
         rows = []
         for path in sorted(self.dir.glob("task_*.json"), reverse=True) if self.dir.is_dir() else []:
             task = json.loads(path.read_text(encoding="utf-8"))
             if state and task["state"] != state:
+                continue
+            if worker is not None and not _may_claim(task, worker):
                 continue
             rows.append({"task_id": task["task_id"], "kind": task["kind"],
                          "project": task["project"], "commit": task["commit"][:12],
@@ -200,12 +207,27 @@ class Board:
             self._write(task)
             return _view(task)
 
+    def reserve(self, task_id: str, workers: List[str]) -> dict:
+        """Holds an open task for the workers whose names match a pattern."""
+        workers = _patterns(workers)
+        if not workers:
+            raise TaskError("name at least one worker pattern")
+        with self._locked(task_id) as task:
+            if task["state"] != OPEN:
+                raise TaskError(f"task {task_id} is {task['state']}")
+            task["workers"] = workers
+            self._write(task)
+        return {"task_id": task_id, "workers": workers}
+
     # Workers
 
     def claim(self, task_id: str, worker: str) -> dict:
         with self._locked(task_id) as task:
             if task["state"] in FINISHED:
                 raise TaskError(f"task {task_id} is {task['state']}")
+            if not _may_claim(task, worker):
+                raise TaskError(f"task {task_id} is held for workers matching "
+                                f"{', '.join(task['workers'])}")
             if task["state"] == CLAIMED and task["claim"]["worker"] != worker:
                 raise TaskError(f"task {task_id} is claimed by another worker")
             if task["state"] == OPEN:
@@ -332,6 +354,16 @@ class Board:
         listed = {f["path"] for f in task["claim"]["files"]}
         changed = [p for p in diff_paths(self._diff_text(task)) if p in listed]
         return kinds.unnamed(notes, changed)
+
+
+def _patterns(workers) -> Optional[List[str]]:
+    out = [w.strip() for w in workers or [] if isinstance(w, str) and w.strip()]
+    return out or None
+
+
+def _may_claim(task: dict, worker: str) -> bool:
+    patterns = task.get("workers")
+    return not patterns or any(fnmatch.fnmatchcase(worker, p) for p in patterns)
 
 
 def _notes(task: dict, latest: str = "") -> str:

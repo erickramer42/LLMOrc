@@ -63,6 +63,11 @@ def _parser() -> argparse.ArgumentParser:
                    help="more files to list beyond the findings' own")
     s.add_argument("--question", default="")
     s.add_argument("--caller", default="cli")
+    s.add_argument("--workers", nargs="+", default=None, metavar="PATTERN",
+                   help="only workers whose names match one of these may claim it")
+    rv = sub.add_parser("reserve", help="Hold open tasks for workers matching a pattern")
+    rv.add_argument("task_ids", nargs="+")
+    rv.add_argument("--workers", nargs="+", required=True, metavar="PATTERN")
     ls = sub.add_parser("list", help="List tasks, newest first")
     ls.add_argument("--state")
     ls.add_argument("--limit", type=int, default=20)
@@ -161,13 +166,15 @@ def main(argv=None) -> int:
             if args.base:
                 payload["base"] = args.base
             out = board.submit(args.kind, args.project, args.commit, payload,
-                               caller=args.caller)
+                               caller=args.caller, workers=args.workers)
         elif args.command == "list":
             out = {"tasks": board.list(args.state, max(1, args.limit))}
         elif args.command == "get":
             if args.wait:
                 board.wait(args.task_id, args.wait)
             out = board.get(args.task_id, args.caller_tokens)
+        elif args.command == "reserve":
+            out = {"reserved": [board.reserve(t, args.workers) for t in args.task_ids]}
         elif args.command == "withdraw":
             out = _withdraw(board, args.task_ids, args.reason)
         elif args.command == "claim":
