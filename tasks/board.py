@@ -24,7 +24,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import Project, ProjectError, load_project
 
-BOARD_VERSION = "b4"
+BOARD_VERSION = "b5"
 OPEN, CLAIMED, DONE, FAILED = "open", "claimed", "done", "failed"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
@@ -230,7 +230,7 @@ class Board:
                 outcomes = []
             else:
                 outcomes = self._check(task, items)
-            unread = self._unread(task, note) if spec["note"] else []
+            unread = self._unread(task, _notes(task, note)) if spec["note"] else []
             if unread and (items or note.strip()):
                 outcomes.append({"finding": None, "outcome": "rejected", "item": None,
                                  "why": "the note does not name these changed files: "
@@ -282,7 +282,7 @@ class Board:
                     passed.setdefault(o["finding"], o["item"])
                 elif isinstance(o["finding"], int):
                     last[o["finding"]] = o["why"]
-        note = _latest_note(task) if spec["note"] else ""
+        note = _notes(task) if spec["note"] else ""
         unverified = [{"finding": f, "why": why} for f, why in sorted(last.items())
                       if f not in passed]
         task["result"] = spec["result"](passed, unverified, task["payload"], note)
@@ -296,22 +296,22 @@ class Board:
         except (ProjectError, TaskError) as exc:
             task["state"], task["result"], task["failure"] = FAILED, None, str(exc)
 
-
     def _diff_text(self, task: dict) -> str:
         if not task.get("diff"):
             return ""
         return (self.dir / task["diff"]["path"]).read_text(encoding="utf-8")
 
-    def _unread(self, task: dict, note: str) -> List[str]:
-        """The changed files the answer's latest note leaves unnamed."""
+    def _unread(self, task: dict, notes: str) -> List[str]:
+        """The changed files that no note of the answer names."""
         listed = {f["path"] for f in task["claim"]["files"]}
         changed = [p for p in diff_paths(self._diff_text(task)) if p in listed]
-        return kinds.unnamed(note.strip() or _latest_note(task), changed)
+        return kinds.unnamed(notes, changed)
 
 
-def _latest_note(task: dict) -> str:
-    return next((a["note"].strip() for a in reversed(task["attempts"])
-                 if a.get("note", "").strip()), "")
+def _notes(task: dict, latest: str = "") -> str:
+    """Every attempt's note, then latest, each once, one per line."""
+    notes = [a.get("note", "").strip() for a in task["attempts"]] + [latest.strip()]
+    return "\n".join(dict.fromkeys(n for n in notes if n))
 
 
 class _Sources:

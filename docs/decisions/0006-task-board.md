@@ -209,3 +209,8 @@ records carry judge `j8`, and an answer of no items passed on any note.
   comes back once; the result's `unread` lists the files the final note
   leaves unnamed, and the latest non-empty note is the one read. This
   shows which files the worker says it read, not that it read them.
+- **Board b5 (same day).** Under `b4` a retry's note replaced the first:
+  a worker that named every file, then resent one item with "fixed the
+  quote", had every file reported unread. `b5` reads every attempt's
+  note: a file named in any of them is named, and the result's `note` is
+  each distinct note, one per line.

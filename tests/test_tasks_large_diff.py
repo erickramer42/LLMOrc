@@ -156,6 +156,15 @@ class AnswerTests(LargeDiffTestCase):
                 self.assertEqual(([f["finding"] for f in out["result"]["blockers"]],
                                   out["result"]["unread"]), ([0], unread))
 
+    def test_a_retry_note_keeps_the_files_an_earlier_note_named(self):
+        task_id, _ = self.claimed()
+        removed = finding(finding=1, quote="void tick() { count++; }")
+        retry = self.board.submit_result(task_id, "lumo", [finding(), removed], note=READ)
+        self.assertEqual([r["finding"] for r in retry["rejected"]], [1])
+        out = self.board.submit_result(task_id, "lumo", [], note="Dropping finding 1.")
+        self.assertEqual((out["result"]["unread"], out["result"]["note"]),
+                         ([], READ + "\nDropping finding 1."))
+
     def test_no_items_and_no_note_twice_fails_the_task(self):
         task_id, _ = self.claimed()
         self.board.submit_result(task_id, "lumo", [], note="  ")
