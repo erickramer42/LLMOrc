@@ -99,3 +99,23 @@ says how:
 
 The decision still comes from checked items alone: a hand check stands
 in for the board's quote check on that finding, and is recorded as one.
+
+## Amendment (2026-12-03): fix commits after an approval
+
+A lane often fixes an approved pull request's concerns in the same pull
+request, and that push dismisses the approval. A full read of each such
+push repeats work the approval already did. `pr-reapprove` approves the
+new head without a read when all of these hold, and refuses otherwise:
+
+- An APPROVE is recorded at an earlier head, and the new head descends
+  from it (no rebase, no merge of main).
+- Every file the commits since then change is a file that approval's
+  concerns name; a hand-confirmed concern's file counts.
+- Every status and check run at the new head passed, and at least one
+  ran.
+- The pull request has no `safety` or `abi` label: those get a full read.
+
+The review says what it rests on: the commits are taken to address the
+concerns, which is a file-level check, not a read of the fix. A record
+for the new head keeps the concern files, so a later fix push chains
+from it on the same terms.

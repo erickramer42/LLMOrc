@@ -46,7 +46,9 @@ class FakeGh:
     records every review posted."""
 
     def __init__(self, head, base, state="open"):
-        self.pull = {"state": state, "head": {"sha": head}, "base": {"sha": base}}
+        self.pull = {"state": state, "head": {"sha": head}, "base": {"sha": base}, "labels": []}
+        self.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
+        self.runs = {"check_runs": []}
         self.posted, self.envs = [], []
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
@@ -54,7 +56,10 @@ class FakeGh:
         if args[-1] == "-":
             self.posted.append(json.loads(input.decode("utf-8")))
             return SimpleNamespace(returncode=0, stdout=b'{"id": 7}', stderr=b"")
-        return SimpleNamespace(returncode=0, stdout=json.dumps(self.pull).encode(), stderr=b"")
+        path = args[-1]
+        answer = (self.status if path.endswith("/status") else
+                  self.runs if "/check-runs" in path else self.pull)
+        return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
 
 
 class DecideTests(unittest.TestCase):
@@ -161,6 +166,42 @@ class FlowTests(BoardTestCase):
         with self.assertRaisesRegex(TaskError, "sent as a blocker"):
             pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "read it"})
         self.assertEqual(self.fake.posted, [])
+
+    def commit_on(self, start, path, line):
+        root = self.tmp / "proj"
+        _git(root, "checkout", "-q", "-B", "fix", start)
+        target = root / path
+        target.write_text(target.read_text(encoding="utf-8") + line, encoding="utf-8")
+        _git(root, "commit", "-qam", "a fix")
+        return _git(root, "rev-parse", "HEAD")
+
+    def test_fix_commits_on_concern_files_alone_are_reapproved(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker(severity="concern")])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
+        self.fake.pull["head"]["sha"] = fix
+        pending = {"name": "build", "status": "in_progress", "conclusion": None}
+        refusals = [("labels", [{"name": "safety"}], "labeled safety"),
+                    ("check_runs", [pending], "build=in_progress")]
+        for key, value, message in refusals:
+            with self.subTest(message), \
+                    mock.patch.dict(self.fake.runs if key == "check_runs" else self.fake.pull,
+                                    {key: value}), self.assertRaisesRegex(TaskError, message):
+                pr_review.reapprove(self.board, "demo", 5, self.gh)
+        out = pr_review.reapprove(self.board, "demo", 5, self.gh)
+        self.assertEqual((out["review"]["event"], out["reapproved_from"]), (APPROVE, self.head))
+        self.assertIn("the 1 commits since the approval at " + self.head[:12]
+                      + " change only core/a.cpp", self.fake.posted[-1]["body"])
+        with self.assertRaisesRegex(TaskError, "already has a record"):
+            pr_review.reapprove(self.board, "demo", 5, self.gh)
+        self.fake.pull["head"]["sha"] = self.commit_on(fix, "README.md", "more\n")
+        with self.assertRaisesRegex(TaskError, "change files no concern names: README.md"):
+            pr_review.reapprove(self.board, "demo", 5, self.gh)
+        self.fake.pull["head"]["sha"] = self.main_tip
+        with self.assertRaisesRegex(TaskError, "no approval at an earlier head"):
+            pr_review.reapprove(self.board, "demo", 5, self.gh)
+        self.assertEqual(len(self.fake.posted), 2)
 
     def test_a_new_push_needs_its_own_read(self):
         pr_review.submit(self.board, "demo", 5, self.gh)

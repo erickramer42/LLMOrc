@@ -11,6 +11,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
     python -m tasks pr-submit --project havne --pr <n>
     python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
+    python -m tasks pr-reapprove --project havne --pr <n>
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -70,7 +71,8 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--note", default="", help="one line naming each changed file read (large_diff_read)")
     ps = sub.add_parser("pr-submit", help="Post a read of a pull request's change")
     pv = sub.add_parser("pr-review", help="Post a pull request's checked read as a review")
-    for p in (ps, pv):
+    pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files")
+    for p in (ps, pv, pa):
         p.add_argument("--project", required=True)
         p.add_argument("--pr", type=int, required=True)
     pv.add_argument("--wait", type=float, default=0, help="seconds to wait for the answer")
@@ -112,6 +114,8 @@ def main(argv=None) -> int:
             out = board.claim(args.task_id, args.worker)
         elif args.command == "pr-submit":
             out = pr_review.submit(board, args.project, args.pr)
+        elif args.command == "pr-reapprove":
+            out = pr_review.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":
             out = pr_review.review(board, args.project, args.pr, wait=args.wait,
                                    confirmed=_confirmed(args.confirmed))

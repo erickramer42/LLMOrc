@@ -15,6 +15,8 @@ TOKEN_VAR = "LLMORC_GH_TOKEN"
 APPROVE, REQUEST_CHANGES, COMMENT = "APPROVE", "REQUEST_CHANGES", "COMMENT"
 QUESTION = "Pull request #{n}. Report the defects this change brings in."
 MENTION = re.compile(r"@(?=[A-Za-z0-9])")
+FULL_READ_LABELS = frozenset({"safety", "abi"})
+FAILED_CHECKS = {"failure", "cancelled", "timed_out", "action_required", "stale"}
 
 
 class GitHub:
@@ -45,7 +47,19 @@ class GitHub:
 
     def pull(self, number: int) -> dict:
         data = self._api(f"pulls/{number}")
-        return {"state": data["state"], "head": data["head"]["sha"], "base": data["base"]["sha"]}
+        return {"state": data["state"], "head": data["head"]["sha"], "base": data["base"]["sha"],
+                "labels": [label["name"] for label in data.get("labels") or []]}
+
+    def checks(self, commit: str) -> Tuple[List[str], List[str]]:
+        """The commit's statuses and check runs as (passed, not passed), each "name=state"."""
+        passed, other = [], []
+        for st in (self._api(f"commits/{commit}/status") or {}).get("statuses", []):
+            (passed if st["state"] == "success" else other).append(f"{st['context']}={st['state']}")
+        runs = (self._api(f"commits/{commit}/check-runs?per_page=100") or {}).get("check_runs", [])
+        for run in runs:
+            done = run["status"] == "completed" and run["conclusion"] not in FAILED_CHECKS
+            (passed if done else other).append(f"{run['name']}={run['conclusion'] or run['status']}")
+        return passed, other
 
     def post_review(self, number: int, commit: str, event: str, body: str):
         data = self._api(f"pulls/{number}/reviews", "POST",
@@ -239,5 +253,77 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if record["review"]:
         record.setdefault("earlier", []).append(record["review"])
     record["review"] = _post(gh, proj, number, head, event, render(view, event, why, show, checked))
+    _save(path, record)
+    return record
+
+
+def _approvals(board: Board, repo: str, number: int) -> List[dict]:
+    """This pull request's records whose review is an APPROVE, latest first."""
+    folder = board.dir.parent / "pr_reviews"
+    name = re.compile(rf"{re.escape(repo.replace('/', '__'))}_pr{number}_[0-9a-f]{{12}}[.]json")
+    records = [json.loads(p.read_text(encoding="utf-8"))
+               for p in (folder.iterdir() if folder.is_dir() else []) if name.fullmatch(p.name)]
+    return sorted((r for r in records if (r.get("review") or {}).get("event") == APPROVE),
+                  key=lambda r: r["review"]["posted_utc"], reverse=True)
+
+
+def _concern_files(board: Board, record: dict) -> List[str]:
+    if not record.get("task_id"):
+        return list(record.get("concern_files") or [])
+    result = board.get(record["task_id"]).get("result") or {}
+    files = {c["file"] for c in result.get("concerns", [])}
+    for u in result.get("unverified", []):
+        item = board.sent_item(record["task_id"], u["finding"])
+        files.update([item["file"]] if item else [])
+    return sorted(files)
+
+
+def _fix_base(proj: Project, approvals: List[dict], head: str) -> dict:
+    for record in approvals:
+        try:
+            if proj.git("merge-base", record["head"], head).strip() == record["head"]:
+                return record
+        except ProjectError:
+            continue
+    raise TaskError("no approval at an earlier head that the new head descends from: run pr-submit")
+
+
+def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = None) -> dict:
+    """Approves a new head whose commits since an approved head change only the
+    files that approval's concerns name, with every check at the head passed
+    (ADR-0013); anything else needs a full read from pr-submit."""
+    proj = _project(board, project)
+    gh = gh or GitHub(proj.github)
+    pull = _open_pull(gh, number)
+    labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
+    if labels:
+        raise TaskError(f"#{number} is labeled {', '.join(labels)}: run pr-submit for a full read")
+    path = _record_path(board, proj.github, number, pull["head"])
+    if path.is_file():
+        raise TaskError(f"#{number} at {pull['head'][:12]} already has a record: {path.name}")
+    try:
+        head = proj.resolve(pull["head"])
+        prior = _fix_base(proj, _approvals(board, proj.github, number), head)
+        commits = int(proj.git("rev-list", "--count", f"{prior['head']}..{head}").strip())
+        changed = sorted(n for n in proj.git("diff", "-z", "--name-only", prior["head"], head)
+                         .split("\0") if n)
+    except ProjectError as exc:
+        raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None
+    files = _concern_files(board, prior)
+    outside = [n for n in changed if n not in files]
+    if not commits or outside:
+        raise TaskError(f"the commits since {prior['head'][:12]} change files no concern names: "
+                        f"{', '.join(outside) or 'none changed'}; run pr-submit")
+    passed, other = gh.checks(head)
+    if other or not passed:
+        raise TaskError(f"the checks at {head[:12]} have not all passed: "
+                        f"{', '.join(other) or 'none ran'}")
+    body = (f"Re-approved {head[:12]}: the {commits} commits since the approval at "
+            f"{prior['head'][:12]} change only {', '.join(changed)}, files that approval's "
+            f"concerns name, and every check at this head passed ({', '.join(passed)}). "
+            "This is not a full read: the commits are taken to address those concerns.")
+    record = {"repo": proj.github, "pr": number, "head": head, "base": prior["base"],
+              "created_utc": _now(), "task_id": None, "reapproved_from": prior["head"],
+              "concern_files": files, "review": _post(gh, proj, number, head, APPROVE, body)}
     _save(path, record)
     return record
