@@ -93,14 +93,14 @@ class PythonHarvestTests(unittest.TestCase):
         self.assertIsNone(index_python.module_purpose("def broken(:\n"))
 
 
-def python_profile(tmp: Path) -> profiles.Profile:
-    """The toy's profile with a Python index."""
-    folder = tmp / "pyprofile"
+def toy_with_index(tmp: Path, index) -> Path:
+    """A copy of the toy's profile folder with its index set to index."""
+    folder = tmp / f"toy-{index}"
     shutil.copytree(profiles.DEFAULT.parent / "toy", folder)
     spec = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
-    spec.update(index="python")
+    spec.update(index=index)
     (folder / "profile.json").write_text(json.dumps(spec), encoding="utf-8")
-    return profiles.load(folder)
+    return folder
 
 
 class PythonIndexTests(unittest.TestCase):
@@ -126,7 +126,7 @@ class PythonIndexTests(unittest.TestCase):
         blob = subprocess.run(git + ["rev-parse", "HEAD:proj/lib/stats.py"], capture_output=True,
                               text=True, check=True).stdout.strip()
         idx = indexer.build_index(str(repo / "proj"), use_llm=False,
-                                  profile=python_profile(self.tmp))
+                                  profile=profiles.load(toy_with_index(self.tmp, "python")))
         self.assertEqual([(f["path"], f["layer"], f["purpose"]) for f in idx["files"]],
                          [("cli/main.py", "cli", ""), ("lib/stats.py", "lib", "Pure math.")])
         self.assertEqual((idx["language"], idx["parse_errors"]), ("python", ["cli/main.py"]))
@@ -135,24 +135,18 @@ class PythonIndexTests(unittest.TestCase):
         self.assertEqual(idx["files"][1]["blob"], blob)
 
     def test_a_profile_without_an_index_builds_none(self):
-        toy = profiles.load(profiles.DEFAULT.parent / "toy")
+        plain = profiles.load(toy_with_index(self.tmp, False))
         with self.assertRaisesRegex(ValueError, "uses no repo index"):
-            indexer.build_index(str(self.tmp), use_llm=False, profile=toy)
+            indexer.build_index(str(self.tmp), use_llm=False, profile=plain)
 
     def test_every_profile_language_has_a_harvest(self):
         self.assertEqual(set(indexer.LANGUAGES), set(profiles.INDEX_LANGUAGES))
 
     def test_index_must_name_a_known_language(self):
         for value in (True, "rust"):
-            folder = self.tmp / f"bad-{value}"
-            shutil.copytree(profiles.DEFAULT.parent / "toy", folder)
-            spec = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
-            spec.update(index=value)
-            (folder / "profile.json").write_text(json.dumps(spec), encoding="utf-8")
             with self.subTest(value), self.assertRaisesRegex(profiles.ProfileError,
                                                              "index must be false or one of"):
-                profiles.load(folder)
-
+                profiles.load(toy_with_index(self.tmp, value))
 
 if __name__ == "__main__":
     unittest.main()
