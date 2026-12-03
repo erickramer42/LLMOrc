@@ -65,7 +65,7 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | Path | Purpose |
 |---|---|
 | `tasks/board.py` | The store (one JSON record per task, a lock file per change), claims, the quote check on an answer, the one retry, the denylist check, the submitter's view and its cost counts. |
-| `tasks/projects.py` | `projects.json`: a project's root, rules, always-listed files, denylist, never-listed paths, worktree folder and workers; the checkout at a commit, the worktrees `pr-submit` adds and removes, the rules whose globs match, working-tree reads with their hashes. Runs git with `--no-optional-locks`. |
+| `tasks/projects.py` | `projects.json`: a project's root, rules, always-listed files, denylist, never-listed paths, worktree folder, workers and excused check prefixes; the checkout at a commit, the worktrees `pr-submit` adds and removes, the rules whose globs match, working-tree reads with their hashes. Runs git with `--no-optional-locks`. |
 | `tasks/kinds.py` | The task kinds, `second_read` and `large_diff_read`: each one's payload, item shape, what the board checks, the submitter's result and the worker's instructions (model-facing, versioned). |
 | `tasks/pr_review.py` | A pull request to a `large_diff_read` at its head, and the checked answer to a GitHub review whose event follows rules ([ADR-0013](decisions/0013-pr-reviews.md)). The one `tasks` module with network access, through `gh` with the token in `LLMORC_GH_TOKEN`. |
 | `tasks/pr_watch.py` | `pr-watch`: one pass over a project's open pull requests, taking each one's next safe step through `pr_review`; the holds file. |

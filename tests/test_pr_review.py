@@ -51,6 +51,7 @@ class FakeGh:
                      "base": {"sha": base}, "labels": []}
         self.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
         self.runs = {"check_runs": []}
+        self.jobs = {}
         self.posted, self.envs = [], []
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
@@ -59,6 +60,9 @@ class FakeGh:
             self.posted.append(json.loads(input.decode("utf-8")))
             return SimpleNamespace(returncode=0, stdout=b'{"id": 7}', stderr=b"")
         path = args[-1]
+        if "/actions/jobs/" in path:
+            answer = self.jobs[int(path.rpartition("/")[2])]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         answer = (self.status if path.endswith("/status") else
                   self.runs if "/check-runs" in path else
                   [self.pull] if "pulls?state=open" in path else self.pull)
@@ -240,6 +244,33 @@ class FlowTests(PullTestCase):
         self.assertIn("in 1 files, read by `lumo`.\n\nEvery check at this head passed "
                       "(ci-result=success).", out["review"]["body"])
         self.assertEqual(len(self.fake.posted), 2)
+
+    def test_a_cancel_before_any_runner_is_excused_only_where_configured(self):
+        def run(name, id_):
+            return {"id": id_, "name": name, "status": "completed", "conclusion": "cancelled",
+                    "app": {"slug": "github-actions"}}
+        self.fake.status["statuses"][0]["context"] = "CI-result"
+        self.fake.runs["check_runs"] = [run("ios-build / build", 1), run("linux / build", 2)]
+        self.fake.jobs = {1: {"runner_name": "", "steps": []},
+                          2: {"runner_name": "", "steps": []}}
+        cases = [((), ["ios-build / build=cancelled", "linux / build=cancelled"], []),
+                 (("macos-", "ios-"), ["linux / build=cancelled"], ["ios-build / build"])]
+        for prefixes, failed, excused in cases:
+            with self.subTest(prefixes):
+                got = self.gh.checks(self.head, prefixes)
+                self.assertEqual((got.failed, got.excused), (failed, excused))
+        self.fake.runs["check_runs"].pop()
+        self.fake.jobs[1] = {"runner_name": "mac-7", "steps": []}
+        self.assertEqual(self.gh.checks(self.head, ("ios-",)).failed,
+                         ["ios-build / build=cancelled"])
+        self.fake.jobs[1] = {"runner_name": "", "steps": []}
+        self.configure(unrun_cancels=["ios-"])
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker(severity="concern")])
+        out = pr_review.review(self.board, "demo", 5, self.gh, require_checks=True)
+        self.assertIn("Every check at this head passed (CI-result=success), apart from "
+                      "ios-build / build, canceled before a runner took it.",
+                      out["review"]["body"])
 
     def test_a_read_by_a_worker_off_the_list_posts_nothing(self):
         self.configure(workers=["havne-sub-1"])

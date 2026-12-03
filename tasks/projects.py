@@ -38,6 +38,7 @@ class Project:
     github: Optional[str] = None
     worktrees: Optional[Path] = None
     workers: Tuple[str, ...] = ()
+    unrun_cancels: Tuple[str, ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
@@ -240,4 +241,5 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    always=tuple(entry.get("always", [])),
                    denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])),
                    github=entry.get("github"), worktrees=Path(trees) if trees else None,
-                   workers=tuple(entry.get("workers", [])))
+                   workers=tuple(entry.get("workers", [])),
+                   unrun_cancels=tuple(entry.get("unrun_cancels", [])))

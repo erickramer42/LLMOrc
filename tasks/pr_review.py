@@ -28,10 +28,18 @@ class Checks(NamedTuple):
     passed: List[str]
     pending: List[str]
     failed: List[str]
+    excused: List[str]
 
     @property
     def green(self) -> bool:
         return bool(self.passed) and not self.pending and not self.failed
+
+    def passed_text(self) -> str:
+        out = f"every check at this head passed ({', '.join(self.passed)})"
+        if self.excused:
+            out += (f", apart from {', '.join(self.excused)}, canceled before a runner "
+                    "took it")
+        return out
 
     def waiting(self) -> str:
         """The pending checks as a count per state, such as "24 queued, 2 in progress"."""
@@ -97,9 +105,11 @@ class GitHub:
         return sorted((_pull(p) for p in self._api("pulls?state=open&per_page=100") or []),
                       key=lambda p: p["number"])
 
-    def checks(self, commit: str) -> Checks:
-        """The commit's statuses and check runs, each "name=state"."""
-        out = Checks([], [], [])
+    def checks(self, commit: str, unrun_cancels: Iterable[str] = ()) -> Checks:
+        """The commit's statuses and check runs, each "name=state". A canceled
+        Actions run whose name starts with one of unrun_cancels is excused when
+        its job had no runner and ran no step."""
+        out = Checks([], [], [], [])
         for st in (self._api(f"commits/{commit}/status") or {}).get("statuses", []):
             kind = {"success": out.passed, "pending": out.pending}.get(st["state"], out.failed)
             kind.append(f"{st['context']}={st['state']}")
@@ -107,8 +117,19 @@ class GitHub:
         for run in runs:
             kind = (out.pending if run["status"] != "completed" else
                     out.failed if run["conclusion"] in FAILED_CHECKS else out.passed)
+            if kind is out.failed and self._never_ran(run, tuple(unrun_cancels)):
+                out.excused.append(run["name"])
+                continue
             kind.append(f"{run['name']}={run['conclusion'] or run['status']}")
         return out
+
+    def _never_ran(self, run: dict, prefixes: Tuple[str, ...]) -> bool:
+        if (not prefixes or run["conclusion"] != "cancelled"
+                or not run["name"].startswith(prefixes)
+                or (run.get("app") or {}).get("slug") != "github-actions"):
+            return False
+        job = self._api(f"actions/jobs/{int(run['id'])}") or {}
+        return not job.get("runner_name") and not job.get("steps")
 
     def post_review(self, number: int, commit: str, event: str, body: str):
         data = self._api(f"pulls/{number}/reviews", "POST",
@@ -371,7 +392,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         raise TaskError(f"#{number} was read by {worker or 'no worker'}, not one of "
                         f"{proj.name}'s workers in projects.json; nothing was posted")
     if event == APPROVE and require_checks:
-        why = f"Every check at this head passed ({', '.join(_green(gh, head, until).passed)})."
+        passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
+        why = passed[0].upper() + passed[1:] + "."
 
     def show(file: str) -> Optional[str]:
         try:
@@ -386,11 +408,11 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     return record
 
 
-def _green(gh: GitHub, head: str, until: float) -> Checks:
+def _green(gh: GitHub, head: str, until: float, unrun_cancels: Tuple[str, ...]) -> Checks:
     """The head's checks once all passed, polling until a deadline; NotGreen
     as soon as one fails, or at the deadline while any is pending or none ran."""
     while True:
-        checks = gh.checks(head)
+        checks = gh.checks(head, unrun_cancels)
         if checks.green:
             return checks
         if checks.failed or time.monotonic() >= until:
@@ -492,10 +514,10 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
             raise NotEligible(f"the commits since {prior['head'][:12]} change files no concern "
                               f"names: {', '.join(outside) or 'none changed'}, and {exc}; "
                               "run pr-submit") from None
-    got = gh.checks(head)
+    got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
         raise NotGreen(head, got)
-    checks = f"every check at this head passed ({', '.join(got.passed)})"
+    checks = got.passed_text()
     if gone is None:
         body = (f"Re-approved {head[:12]}: the {commits} commits since the approval at "
                 f"{prior['head'][:12]} change only {', '.join(changed)}, files that approval's "

@@ -191,3 +191,17 @@ green CI run or a new push, and to run the next step by hand. Four changes:
   `projects.json`; then a read by any other worker posts nothing. With no
   list every worker counts: the name is for transparency, not a check of
   the read.
+
+## Amendment (2026-12-03): a job canceled before any runner took it
+
+GitHub cancels a queued Apple job that no runner takes in time, and Havne's
+own CI result script passes such a job. Counted as failed, it held every
+approval of a pull request whose code had passed everything else (Havne #73,
+`ios-build / build`). A project may list check name prefixes as
+`unrun_cancels` in `projects.json`. A check run whose name starts with one
+of them, from GitHub Actions and concluded `cancelled`, is excused when its
+job (the Actions job with the check run's id) has no runner name and no
+steps. An excused check counts neither as passed nor as failed, and at
+least one other check must have passed. The approval names each excused
+check. A cancel after a runner took the job still fails, as does every
+cancel when the project lists no prefix.

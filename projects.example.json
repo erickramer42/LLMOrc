@@ -8,7 +8,8 @@
       "denylist": "local/denylist.txt",
       "never": ["local/", "private/"],
       "worktrees": "../example-project-worktrees",
-      "workers": []
+      "workers": [],
+      "unrun_cancels": []
     }
   }
 }

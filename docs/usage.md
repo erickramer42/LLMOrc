@@ -336,7 +336,9 @@ python -m tasks pr-review --project <name> --pr <n> --require-checks   # an APPR
 ```
 
 The review names the worker that read the change; a `workers` list in
-`projects.json` limits which workers' reads are posted.
+`projects.json` limits which workers' reads are posted. An `unrun_cancels`
+list of check name prefixes excuses a GitHub Actions job of that name
+canceled before any runner took it.
 
 `pr-watch` takes the next safe step for every open pull request: it
 withdraws reads at older heads, submits a read of a new head or
