@@ -58,12 +58,12 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
 def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
           drafts: bool) -> str:
     number, head = pull["number"], pull["head"]
-    if number in held:
-        return f"held: {held[number]}"
-    if pull["draft"] and not drafts:
-        return "skipped: a draft"
     gone = _withdraw_superseded(board, proj, number, head)
     after = f" (withdrew {', '.join(gone)})" if gone else ""
+    if number in held:
+        return f"held: {held[number]}{after}"
+    if pull["draft"] and not drafts:
+        return f"skipped: a draft{after}"
     path = pr_review.record_path(board, proj.github, number, head)
     if not path.is_file():
         try:

@@ -206,6 +206,16 @@ least one other check must have passed. The approval names each excused
 check. A cancel after a runner took the job still fails, as does every
 cancel when the project lists no prefix.
 
+## Amendment (2026-12-03): stale reads of a held pull request
+
+`pr-watch` skipped a held pull request or a draft before anything else,
+so a read posted at an earlier head stayed open on the board after the
+branch moved on, and a worker could spend a read on code no review would
+use. A pass now withdraws a pull request's open reads at older heads
+first, held or draft alike, and names them on the pull request's line;
+it still submits, re-approves and posts nothing for a held pull request
+or, without `--drafts`, a draft.
+
 ## Amendment (2026-12-03): pr-watch as a scheduled task
 
 Havne's code owners file names this reviewing account for every path (Havne

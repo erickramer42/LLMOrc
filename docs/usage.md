@@ -355,7 +355,8 @@ canceled before any runner took it.
 withdraws reads at older heads, submits a read of a new head or
 re-approves it, and posts a finished read with `--require-checks`. It
 prints one line per pull request and skips drafts (unless `--drafts`) and
-held pull requests (ADR-0013, amendment of 2026-12-03):
+held pull requests, though it still withdraws their reads at older heads
+(ADR-0013, amendments of 2026-12-03):
 
 ```sh
 python -m tasks pr-watch --project <name> --once         # one pass; without --once, a pass every --every seconds (120)

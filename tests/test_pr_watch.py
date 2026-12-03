@@ -73,6 +73,16 @@ class WatchTests(PullTestCase):
                                         "(git fetch origin pull/5/head)"])
         self.assertEqual((self.board.list(), self.fake.posted), ([], []))
 
+    def test_a_held_pull_request_still_loses_its_reads_at_older_heads(self):
+        first, = self.watch()
+        task_id = first.split()[3]
+        pr_watch.hold(self.board, "demo", 5, "lane D lands first")
+        self.assertEqual(self.watch(), ["#5 held: lane D lands first"])
+        self.push(self.commit_on(self.head, "README.md", "more\n"))
+        self.assertEqual(self.watch(), [f"#5 held: lane D lands first (withdrew {task_id})"])
+        self.assertEqual([t["state"] for t in self.board.list()], ["withdrawn"])
+        self.assertEqual(self.fake.posted, [])
+
     def test_a_covered_pull_request_is_read_twice_and_side_a_alone_posts(self):
         with self.assertRaisesRegex(TaskError, "no pair rule"):
             pr_review.submit(self.board, "demo", 5, self.gh, pair=True)
