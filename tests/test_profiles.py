@@ -61,6 +61,19 @@ class HavneBytesTests(unittest.TestCase):
                           "app": "d7e11eae0b0db467", "unknown": "93eb6a7db7b10c45",
                           "other": "93eb6a7db7b10c45"})
 
+    def test_the_transcripts_and_fingerprints_are_unchanged(self):
+        bridge = (TESTS.parent / "docs" / "fixtures" / "qttune_bridge_refactor.diff"
+                  ).read_text(encoding="utf-8")
+        for diff, mode, transcript, fingerprint in (
+                (QUOTED_DIFF, debate.MEASUREMENT_MODE, "ec33b1e0c20693c2", "bcd6a6e3937f992e"),
+                (bridge, debate.DEBATE_MODE, None, "8e76794ac4946aab")):
+            setup = debate._prepare(diff, "", False)
+            with self.subTest(fingerprint):
+                self.assertEqual(debate._run_settings(setup, mode, 3, {})["prompt_fingerprint"],
+                                 fingerprint)
+                if transcript:
+                    self.assertEqual(sha(debate._render_transcript("p", setup, 1)), transcript)
+
     def test_each_path_gets_its_layer(self):
         for path, layer in (
                 ("core/src/x.cpp", "core"), ("// core/src/x.cpp", "core"),
@@ -129,10 +142,11 @@ class SelectionTests(NoSleep):
             out = debate.run_round1_review("p", diff, profile=toy)
         system, user = (m["content"] for m in post.call_args.kwargs["json"]["messages"])
         self.assertEqual(system, toy.reviewer + toy.impl_scope)
+        self.assertTrue(user.startswith(f"\n{toy.transcript_header}\np\n"))
         self.assertIn(f"\n{toy.note('lib')}\n", user)
         self.assertEqual(out["blockers"], 1)
         meta = json.loads(Path(out["record_path"]).read_text(encoding="utf-8"))["metadata"]
-        self.assertEqual((meta["profile"], meta["prompt_version"]), ("toy", "toy-1"))
+        self.assertEqual((meta["profile"], meta["prompt_version"]), ("toy", "toy-2"))
         for path, layer in (("lib/stats.py", "lib"), ("+++ b/cli/main.py", "cli"),
                             ("examples/toy/lib/x.py", "lib"), ("core/x.cpp", "unknown")):
             with self.subTest(path):

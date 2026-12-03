@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 DEFAULT = Path(__file__).resolve().parent / "profiles" / "havne"
-TEXTS = ("reviewer", "impl_scope", "header_scope", "engineer")
+TEXTS = ("reviewer", "impl_scope", "header_scope", "engineer", "transcript_header")
 
 
 class ProfileError(ValueError):
@@ -30,6 +30,7 @@ class Profile:
     impl_scope: str
     header_scope: str
     engineer: str
+    transcript_header: str
     layers: Tuple[Layer, ...]
     fallback: Layer
     index: bool

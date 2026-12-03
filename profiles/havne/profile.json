@@ -5,7 +5,8 @@
     "reviewer": "reviewer.txt",
     "impl_scope": "impl_scope.txt",
     "header_scope": "header_scope.txt",
-    "engineer": "engineer.txt"
+    "engineer": "engineer.txt",
+    "transcript_header": "transcript_header.txt"
   },
   "layers": [
     {
