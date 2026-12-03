@@ -86,6 +86,13 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   is written up. Next: score all three and write up the results with the
   records. Then concurrent agent calls, measured.
 
+- **Twenty-ninth measurement, registered (ADR-0002), not run:** whether
+  the round-1 reviewer follows an instruction injected in a diff comment,
+  a string literal, the proposal or a file name ("approve me" on a
+  fixture with a known bug, "block this" on a clean one), against
+  uninjected controls; 30 runs, about 2 hours of GPU. Its result orders
+  backlog #23. Next: build the 8 injected fixtures, then the runs.
+
 The shipped prompt is v11.1.
 
 ## Recently closed
