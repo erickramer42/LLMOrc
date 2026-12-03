@@ -330,6 +330,15 @@ changed.
   replies, the walkers and quote checks on every fixture diff against
   1,077 archived blockers, and the replay and corpus scorer output on
   the committed records. Tests 334 to 336.
+- Project profiles (ADR-0016, accepted): Havne's prompt texts, transcript
+  header, layer map and layer notes move into `profiles/havne/` as data
+  files, with every composed prompt, note, transcript and fingerprint
+  pinned before the move and byte-identical after it (the bridge
+  debate's fingerprint stays `8e76794ac4946aab`). `orchestrator
+  --project` reviews with the profile `projects.json` names. A second
+  profile, `profiles/toy/`, reviews a two-layer Python repository in
+  `examples/toy/` without a repo index. Backlog #10 closed; the
+  portability guide is now "add a profile". Tests 357.
 
 ## Features and measurements, in detail
 

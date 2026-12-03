@@ -1,7 +1,7 @@
 # ADR-0016: Project Profiles
 
 Date: 2026-12-03
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -35,7 +35,8 @@ Python changes.
 `profile.json` holds:
 - `name` and `prompt_version`, the version records carry;
 - `texts`: the files holding the reviewer's standards, the
-  implementation and header scope clauses, and the engineer's prompt;
+  implementation and header scope clauses, the engineer's prompt and
+  the transcript's header line;
 - `layers`: an ordered list of `{layer, patterns, note}`. A path is
   lowercased with backslashes turned to slashes, and the first layer
   with a pattern (a regular expression) found in it wins;
@@ -45,11 +46,16 @@ Python changes.
 
 **What moves.** Havne's four prompt texts and its four layer notes move
 into `profiles/havne/` without an edit, and `identify_layer`'s rules
-become Havne's `layers`. How the reviewer prompt is composed (standards
-plus a scope clause, in `config.py`) does not change. The transcript
-templates (the data fence, the transcript, the critiques and the pack
+become Havne's `layers`. So does the transcript's header
+(`QTTUNE PROPOSAL FOR DEBATE` and its underline), which names the
+codebase; the transcript template keeps a `{header}` slot. How the
+reviewer prompt is composed (standards plus a scope clause, in
+`config.py`) does not change. The rest of the transcript templates (the
+data fence, the transcript's sections, the critiques and the pack
 template), the hedge patterns and the judge stay in code: they are the
-tribunal's protocol, the same for every codebase.
+tribunal's protocol, the same for every codebase. The fingerprint hashes
+the transcript template with the profile's header in its slot, so
+Havne's is unchanged.
 
 **Exact bytes.** A text file ends with one newline that is not part of
 the text; the loader refuses a file without it, strips exactly that one
@@ -60,9 +66,11 @@ them; a lint finding there is fixed in the lint's configuration.
 
 **Byte identity is pinned before the move.** A test pins the SHA-256 of
 each composed Havne prompt (both reviewer variants and the engineer's),
-each layer note, the layer of a table of paths, the debate fingerprint
-`8e76794ac4946aab` and the bridge fixture's pack. It lands before any
-text moves, and every later step keeps it passing.
+each layer note and the layer of a table of paths. It lands before any
+text moves, and every later step keeps it passing. The header's move
+adds two fingerprints to it, the bridge fixture's debate
+(`8e76794ac4946aab`) and a one-line core diff's round-1 review
+(`bcd6a6e3937f992e`), and that review's transcript.
 
 **Selection.** A `projects.json` entry may name `"profile"`, a folder
 relative to `projects.json`. With no project named, or a project without
@@ -84,8 +92,10 @@ until a later amendment gives them a project.
 **A second profile.** `examples/toy/` is a small Python repository
 written for this, with two layers, and `profiles/toy/` its profile, with
 `index` false. A test reviews a toy diff from `docs/fixtures/toy/` with
-a fake model and checks that the transcript carries the toy's texts and
-notes while Havne's pins hold.
+a fake model and checks that the transcript carries the toy's texts,
+header and notes, and that a blocker quoting the diff is kept while one
+quoting absent code is not, while Havne's pins hold. The toy's version
+is `toy-2`.
 
 ## Consequences
 

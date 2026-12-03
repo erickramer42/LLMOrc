@@ -66,6 +66,8 @@ python orchestrator.py --proposal "Describe the header" --context path/to/header
 Review another codebase with its profile (ADR-0016): `--project NAME`
 reads the `profile` folder that `projects.json` names for NAME. Without
 it, or for a project with no profile, the profile is `profiles/havne`.
+`profiles/toy` reviews `examples/toy`; [portability_guide.md](portability_guide.md)
+says how to write one.
 
 ```sh
 python orchestrator.py --proposal "Describe the change" --diff path/to/change.diff --project <name>
