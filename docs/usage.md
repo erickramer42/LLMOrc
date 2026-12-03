@@ -313,6 +313,12 @@ python -m tasks claim <task_id> --worker <name>
 python -m tasks submit-result <task_id> items.json --worker <name> [--note "..."]
 ```
 
+A claim lasts the project's `claim_minutes` in `projects.json` (60 when
+absent), counted from the claim or the last answer. When it passes with
+no answer, the task reopens with its holds and pair, and `list` and `get`
+show the expired claims; after an answer, the task finishes on what
+passed. A late answer is refused (ADR-0006, board b9).
+
 A `large_diff_read` refuses a diff over 6,000 changed lines or 80 files.
 Its answer carries a `--note` naming each changed file read; with nothing
 found, the list is empty. A note that leaves a changed file unnamed comes
@@ -345,6 +351,7 @@ amendment of 2026-12-03).
 
 ```sh
 python -m tasks pr-submit --project <name> --pr <n>     # a large_diff_read of the change, or a COMMENT if over the cap
+python -m tasks pr-submit --project <name> --pr <n> --fresh   # replace a failed or withdrawn read at the head, twice at most
 python -m tasks pr-review --project <name> --pr <n> [--wait 600]   # once answered: APPROVE, REQUEST_CHANGES or COMMENT
 python -m tasks pr-review --project <name> --pr <n> --require-checks   # an APPROVE only once every check at the head passed
 ```
@@ -363,7 +370,9 @@ canceled before any runner took it.
 
 `pr-watch` takes the next safe step for every open pull request: it
 withdraws reads at older heads, submits a read of a new head or
-re-approves it, and posts a finished read with `--require-checks`. It
+re-approves it, posts a finished read with `--require-checks`, and
+reads a head again when its read failed or was withdrawn (twice at most,
+kept in the record's `earlier_reads`). It
 prints one line per pull request and skips drafts (unless `--drafts`) and
 held pull requests, though it still withdraws their reads at older heads
 (ADR-0013, amendments of 2026-12-03):

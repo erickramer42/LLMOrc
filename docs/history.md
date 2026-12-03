@@ -339,6 +339,12 @@ changed.
   profile, `profiles/toy/`, reviews a two-layer Python repository in
   `examples/toy/` without a repo index. Backlog #10 closed; the
   portability guide is now "add a profile". Tests 357.
+- Claim lease, board b9 (ADR-0006): a claim with no answer within the
+  project's `claim_minutes` (60 by default) reopens its task with its
+  holds and pair, or finishes it on the answer already sent; a late
+  answer is refused. `pr-submit --fresh`, and `pr-watch` on its own,
+  read a head again when its read failed or was withdrawn, twice at most
+  (ADR-0013). Server 0.12.0. Tests 362.
 
 ## Features and measurements, in detail
 
