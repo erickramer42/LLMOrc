@@ -538,6 +538,14 @@ class TaskToolTests(ServerTestCase):
         self.assertEqual(json.loads((self.records / "tasks" / f"{self.task_id}.json")
                                     .read_text(encoding="utf-8"))["claim"]["worker"], "stdio")
 
+    def test_list_tasks_shows_a_hold_and_lists_for_the_worker_it_names(self):
+        self.board.reserve(self.task_id, ["havne-sub-*"])
+        own, named = self.calls(("list_tasks", {}),
+                                ("list_tasks", {"claimable_by": "havne-sub-3"}))
+        self.assertEqual(own.structured_content["tasks"], [])
+        row = named.structured_content["tasks"][0]
+        self.assertEqual((row["task_id"], row["workers"]), (self.task_id, ["havne-sub-*"]))
+
     def test_rules_for_paths_names_the_rules_that_cover_them(self):
         found, bad = self.calls(
             ("rules_for_paths", {"project": "demo", "paths": ["core/a.cpp", "README.md"]}),

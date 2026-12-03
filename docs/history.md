@@ -372,6 +372,10 @@ changed.
   when the disk's differs, and audits it; a claim records the code that
   made it, and an answer under other code is refused until the worker
   claims again. Server 0.13.0. Tests 387.
+- Holds are visible, board b11 (ADR-0006): a task's view and list row
+  show the worker patterns it is held for, and a list row a pair's side;
+  `list --claimable-by` and `list_tasks`'s `claimable_by` list what a
+  named worker may claim. Server 0.14.0.
 
 ## Features and measurements, in detail
 

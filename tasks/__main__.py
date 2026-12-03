@@ -6,7 +6,7 @@ done, 1 refused or failed, 2 usage error.
         [--workers PATTERN ...] [--pair PATTERN PATTERN]
     python -m tasks submit --project havne --kind large_diff_read --commit <sha> \\
         --base <sha> [--files path ...] [--question "..."]
-    python -m tasks list [--state open] [--limit 20]
+    python -m tasks list [--state open] [--limit 20] [--claimable-by WORKER]
     python -m tasks get <task_id> [--wait 600] [--caller-tokens N]
     python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
     python -m tasks claim <task_id> [--worker name]
@@ -85,6 +85,8 @@ def _parser() -> argparse.ArgumentParser:
     ls = sub.add_parser("list", help="List tasks, newest first")
     ls.add_argument("--state")
     ls.add_argument("--limit", type=int, default=20)
+    ls.add_argument("--claimable-by", metavar="WORKER",
+                    help="only the tasks this worker may claim")
     g = sub.add_parser("get", help="A task's state and, once done, its checked result")
     g.add_argument("task_id")
     g.add_argument("--wait", type=float, default=0, help="seconds to wait for it to finish")
@@ -230,7 +232,7 @@ def main(argv=None) -> int:
                 out = board.submit(args.kind, args.project, args.commit, payload,
                                    caller=args.caller, workers=args.workers)
         elif args.command == "list":
-            out = {"tasks": board.list(args.state, max(1, args.limit))}
+            out = {"tasks": board.list(args.state, max(1, args.limit), args.claimable_by)}
         elif args.command == "get":
             if args.wait:
                 board.wait(args.task_id, args.wait)

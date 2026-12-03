@@ -32,7 +32,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b10"
+BOARD_VERSION = "b11"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -291,7 +291,7 @@ class Board:
             rows.append({"task_id": task["task_id"], "kind": task["kind"],
                          "project": task["project"], "commit": task["commit"][:12],
                          "state": task["state"], "created_utc": task["created_utc"],
-                         **_claims_row(task), **kinds.KINDS[task["kind"]]["row"](task)})
+                         **_holds_row(task), **_claims_row(task), **kinds.KINDS[task["kind"]]["row"](task)})
             if len(rows) >= limit:
                 break
         return rows
@@ -496,6 +496,13 @@ def _release(task: dict, history: str) -> None:
     task["claim"], task["state"] = None, OPEN
 
 
+def _holds_row(task: dict) -> dict:
+    row = {"workers": task["workers"]} if task.get("workers") else {}
+    if task.get("pair"):
+        row["side"] = task["pair"]["side"]
+    return row
+
+
 def _claims_row(task: dict) -> dict:
     row = {"worker": task["claim"]["worker"]} if task["claim"] else {}
     if task.get("claims"):
@@ -619,6 +626,8 @@ def _view(task: dict) -> dict:
     view = {"task_id": task["task_id"], "kind": task["kind"], "state": task["state"],
             "commit": task["commit"], "kind_version": task["kind_version"],
             "judge_version": task["judge_version"]}
+    if task.get("workers"):
+        view["workers"] = task["workers"]
     if task.get("diff"):
         view["diff"] = _diff_stats(task["diff"])
     if task["claim"]:

@@ -300,6 +300,8 @@ python -m tasks submit --project <name> --kind second_read --commit <sha> --find
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--question "..."]
 python -m tasks get <task_id> --wait 600 --caller-tokens <n>
 python -m tasks list --state open
+# Only what one worker may claim; each row shows a held task's workers patterns and a pair's side
+python -m tasks list --state open --claimable-by havne-sub-3
 # A task whose branch moved on: withdrawn tasks take no claim; the record keeps the reason
 python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
 # Hold an open task for workers whose names match a pattern; others neither see nor claim it
@@ -323,6 +325,10 @@ The MCP server loads the board's code again before a call when a pull
 changed it; the audit line of that call carries `board_reload`. An
 answer to a claim made under the earlier code is refused: claim the task
 again and send the whole answer (board b10).
+
+The MCP tool `list_tasks` lists what the caller may claim, or with
+`claimable_by` what the worker it names may claim (board b11; a client
+sees the parameter after its server restarts).
 
 A `large_diff_read` refuses a diff over 6,000 changed lines or 80 files.
 Its answer carries a `--note` naming each changed file read; with nothing

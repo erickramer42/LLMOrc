@@ -372,3 +372,33 @@ can leave the copy named for newer code than it read; the window is the
 import, a fraction of a second, as at any process start.
 `BOARD_VERSION` becomes `b10` and the server's version 0.13.0; kinds,
 items and checks are unchanged.
+
+## Amendment (2026-12-03): holds are visible, board b11
+
+A hold (`workers`, from `--workers`, `reserve` or a pair's side) kept a
+task from other workers, but nothing showed it: the view and list rows
+left out `workers`, and a worker's list showed only the tasks it may
+claim, with no way to ask what another worker may claim. So a session
+coordinating workers learned which reads were held for which worker
+from a refused claim, or told each worker its task ids and sides by
+hand.
+
+**The view and list rows show holds.** A held task's view carries
+`workers`, its patterns; a list row carries `workers` and, for a pair's
+copy, `side` (A or B). The view already carried `pair`.
+
+**A list for a named worker.** The CLI's `list --claimable-by WORKER`
+lists only the tasks that worker may claim; without it, `list` lists
+every task, as before. The MCP tool `list_tasks` takes `claimable_by`:
+empty, it lists for the caller, as before; given, it lists for the
+worker it names, so a coordinator connected under its own name sees
+another worker's queue. It shows a hold and claims nothing; claims stay
+checked against the caller.
+
+**A restart.** `list_tasks` gains a parameter and its description
+changes. The server loads a tool's schema and description once (b10's
+"Not reloaded"), so an MCP client sees `claimable_by` only after its
+server restarts. Until then the old server's tool still lists for the
+caller, and its board calls already run the b11 code and show the holds.
+`BOARD_VERSION` becomes `b11` and the server's version 0.14.0; kinds,
+items, checks and claims are unchanged.

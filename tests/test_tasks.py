@@ -308,7 +308,9 @@ class AnswerTests(BoardTestCase):
         self.assertEqual(out["pair"], a)
         self.assertEqual(self.board.peek(b)["pair"], {"id": a, "side": "B", "other": a})
         self.assertEqual(self.record(a)["pair"], {"id": a, "side": "A", "other": b})
-        self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")], [b])
+        self.assertEqual([(r["task_id"], r["workers"], r["side"])
+                          for r in self.board.list("open", worker="stdio")], [(b, ["stdio"], "B")])
+        self.assertEqual(self.board.peek(a)["workers"], ["havne-sub-*"])
         with self.assertRaisesRegex(TaskError, "held for workers matching havne-sub-"):
             self.board.claim(a, "stdio")
         self.assertNotIn(a, json.dumps(self.board.claim(b, "stdio")))
@@ -493,10 +495,12 @@ class CliTests(BoardTestCase):
         answer = self.tmp / "items.json"
         answer.write_text(json.dumps([item()]), encoding="utf-8")
         code, sub = self.run_cli("submit", "--project", "demo", "--commit", self.head,
-                                 "--findings", str(findings))
+                                 "--findings", str(findings), "--workers", "w*")
         self.assertEqual(code, 0)
         tid = sub["task_id"]
-        self.assertEqual(self.run_cli("list", "--state", "open")[1]["tasks"][0]["task_id"], tid)
+        self.assertEqual(self.run_cli("list", "--state", "open")[1]["tasks"][0]["workers"], ["w*"])
+        self.assertEqual(self.run_cli("list", "--claimable-by", "lumo")[1]["tasks"], [])
+        self.assertEqual(self.run_cli("list", "--claimable-by", "w")[1]["tasks"][0]["task_id"], tid)
         self.assertEqual(self.run_cli("claim", tid, "--worker", "w")[0], 0)
         self.assertEqual(self.run_cli("submit-result", tid, str(answer), "--worker", "w")[0], 0)
         code, got = self.run_cli("get", tid, "--caller-tokens", "900")

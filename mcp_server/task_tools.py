@@ -60,12 +60,16 @@ async def _run(code: BoardCode, step):
 def register(server: MCPServer, code: BoardCode) -> None:
 
     @server.tool(annotations=READS)
-    async def list_tasks(state: str = "open", limit: int = 20) -> dict[str, Any]:
+    async def list_tasks(state: str = "open", limit: int = 20,
+                         claimable_by: str = "") -> dict[str, Any]:
         """Tasks on the board, newest first: id, kind, project, commit, state
-        (open, claimed, done, failed or withdrawn). Claim an open one with claim_task.
-        Tasks held for other workers are not listed."""
-        caller, limit = current_caller.get(), max(1, min(int(limit), 200))
-        rows = await _run(code, lambda b: b.board.list(state or None, limit, caller))
+        (open, claimed, done, failed or withdrawn), the worker patterns a held
+        task is held for, and a paired task's side. Claim an open one with
+        claim_task. Only the tasks you may claim are listed; claimable_by
+        names another worker to list the tasks that worker may claim."""
+        worker = claimable_by.strip() or current_caller.get()
+        limit = max(1, min(int(limit), 200))
+        rows = await _run(code, lambda b: b.board.list(state or None, limit, worker))
         return {"tasks": rows}
 
     @server.tool(annotations=WRITES)
