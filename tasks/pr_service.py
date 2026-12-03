@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, Iterator, List, NamedTuple, Optional
 
 from tasks import pr_review, pr_watch
-from tasks.board import Board, TaskError
+from tasks.board import OPEN, Board, TaskError
 from tasks.board import _now as board_now
 from tasks.pr_review import TOKEN_VAR, GitHub
 from tasks.projects import ProjectError
@@ -29,6 +29,7 @@ OK, ERROR, TOKEN_MISSING, TOKEN_REJECTED = "ok", "error", "token_missing", "toke
 REJECTED = re.compile(r"HTTP 40[13]\b")
 TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
 ACTED = re.compile(r"^(?:#\d+ (?:posted|reapproved|submitted):|removed )|\(withdrew ")
+POSTED_BY_PR = re.compile(r"pr-(\d+)")
 MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 
 
@@ -160,12 +161,39 @@ def finished(board: Board, project: str, since: Optional[str]) -> List[str]:
             for r in reversed(rows) if r["project"] == project]
 
 
+def _waiting_line(read: dict) -> str:
+    who = f"#{read['pr']}" if read["pr"] is not None else f"posted by {read['poster']}"
+    side = f", side {read['side']}" if read["side"] else ""
+    held = f"held for {', '.join(read['workers'])}" if read["workers"] else "any worker"
+    return f"waiting: {read['task_id']} {who} at {read['head']}{side}, {held}"
+
+
+def waiting(board: Board, project: str) -> tuple:
+    """The project's open tasks, oldest first, as rows for the health file
+    and one log line each; an error line instead when the listing fails."""
+    try:
+        rows = board.list(OPEN, limit=1_000_000)
+    except (TaskError, OSError, json.JSONDecodeError) as exc:
+        return [], [f"error: waiting reads: {exc}"]
+    reads = []
+    for r in reversed(rows):
+        if r["project"] != project:
+            continue
+        pr = POSTED_BY_PR.fullmatch(r["poster"])
+        read = {"task_id": r["task_id"], "pr": int(pr[1]) if pr else None, "poster": r["poster"],
+                "head": r["commit"], "side": r.get("side"), "workers": r.get("workers") or [],
+                "created_utc": r["created_utc"]}
+        reads.append(read)
+    return reads, [_waiting_line(read) for read in reads]
+
+
 def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitHub] = None,
              secret: Optional[str] = None, now: Callable[[], datetime] = datetime.now,
              log_bytes: int = LOG_BYTES, log_keep: int = LOG_KEEP) -> dict:
     """One pr-watch pass under the project's lock, logged, with the health file
     rewritten; raises Busy when another pass is running. The log names
-    each task of the project finished since the last pass's cursor."""
+    each task of the project finished since the last pass's cursor, then
+    each open one waiting for a claim."""
     where = paths(board, project)
     secret = token() if secret is None else secret
     with lock(where.lock):
@@ -176,7 +204,8 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
         if any(line.startswith("error: ") for line in done):
             cursor = prior["finished_cursor"]
         result, lines, expiry = _watch(board, project, gh, secret, drafts)
-        lines = [redact(line, secret) for line in done + lines]
+        reads, open_lines = waiting(board, project)
+        lines = [redact(line, secret) for line in done + lines + open_lines]
         errors = [line for line in lines if " error: " in f" {line}"]
         result = ERROR if result == OK and errors else result
         ended = _stamp(now)
@@ -185,7 +214,8 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
             "last_pass": {"started": started, "finished": ended, "result": result,
                           "actions": [line for line in lines if ACTED.search(line)],
                           "errors": errors,
-                          "finished_tasks": [line for line in done if line not in errors]},
+                          "finished_tasks": [line for line in done if line not in errors],
+                          "waiting_reads": reads},
             "last_ok": ended if result == OK else prior.get("last_ok"),
             "errors_in_a_row": 0 if result == OK else int(prior.get("errors_in_a_row", 0)) + 1,
             "token_expires": expiry or prior.get("token_expires"),

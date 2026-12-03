@@ -450,7 +450,11 @@ times, result, actions and errors, the last good pass, the failed passes in
 a row and the token's expiry as GitHub reports it. Each pass also logs a
 `finished: <id> <state>, posted by <poster>` line for each task of the
 project finished since the pass before, kept in `last_pass.finished_tasks`
-(board b12). A lock on
+(board b12), then a `waiting: <id> #<n> at <head>[, side <A|B>], held for
+<patterns>` line (or `any worker`) for each of the project's open tasks,
+oldest first, kept in `last_pass.waiting_reads` with the task, pull
+request, poster, head, side, workers and creation time. A worker reads
+that list from `pr-watch-health`'s output instead of being sent each read. A lock on
 `<records>/pr_watch/<name>.lock` lets one pass run at a time; the system
 frees it when a pass's process ends. The token comes from `LLMORC_GH_TOKEN`
 in the environment (on Windows, also the stored user or machine

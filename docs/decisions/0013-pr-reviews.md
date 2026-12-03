@@ -295,3 +295,14 @@ lines in `<records>/pr_attribution.json`; while the matching lines stay
 the same, later passes post nothing more and say the comment is posted.
 Every pass checks again, so a title or body edited clean, which is no
 new push, is approved on the next pass from the read already done.
+
+## Amendment (2026-12-03): reads waiting for a claim
+
+Workers learned of new reads from messages, so a read nobody was told
+about sat open. Each pass now lists the project's open tasks after its
+own steps, oldest first: one `waiting:` log line each, and
+`last_pass.waiting_reads` in the health file with the task, its pull
+request (from a `pr-<n>` poster), poster, head, pair side and the worker
+patterns it is held for. `pr-watch-health` prints the health file, so a
+worker polls one place. A failed listing makes the pass an error. The
+board is unchanged.

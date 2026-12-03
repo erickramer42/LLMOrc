@@ -83,7 +83,7 @@ class ServiceTests(PullTestCase):
         with board_at(2), mock.patch.object(self.board, "list", side_effect=OSError("disk")):
             failed = self.run_pass()
         self.assertEqual((failed["last_pass"]["result"], failed["last_pass"]["errors"]),
-                         ("error", ["error: finished tasks: disk"]))
+                         ("error", ["error: finished tasks: disk", "error: waiting reads: disk"]))
         with board_at(3):
             named = self.run_pass()["last_pass"]["finished_tasks"]
         with board_at(4):
@@ -91,6 +91,30 @@ class ServiceTests(PullTestCase):
         self.assertEqual(named, [f"finished: {task_id} withdrawn, posted by pr-5"])
         self.assertIn(f"finished: {task_id} withdrawn, posted by pr-5",
                       self.where.log.read_text(encoding="utf-8"))
+
+    def test_each_pass_lists_the_open_reads_waiting_for_a_claim(self):
+        read = self.run_pass()["last_pass"]["waiting_reads"]
+        task_id = read[0]["task_id"]
+        self.assertEqual([{**r, "created_utc": None} for r in read],
+                         [{"task_id": task_id, "pr": 5, "poster": "pr-5", "head": self.head[:12],
+                           "side": None, "workers": [], "created_utc": None}])
+        self.board.reserve(task_id, ["havne-sub-*"])
+        self.assertEqual(self.run_pass()["last_pass"]["waiting_reads"][0]["workers"], ["havne-sub-*"])
+        self.board.claim(task_id, "havne-sub-1")
+        self.assertEqual(self.run_pass()["last_pass"]["waiting_reads"], [])
+        log = self.where.log.read_text(encoding="utf-8")
+        self.assertIn(f"waiting: {task_id} #5 at {self.head[:12]}, any worker", log)
+        self.assertIn(f"waiting: {task_id} #5 at {self.head[:12]}, held for havne-sub-*", log)
+        rows = [{"task_id": "t3", "project": "demo", "poster": "cli", "commit": "c3",
+                 "created_utc": "u3"},
+                {"task_id": "t2", "project": "other", "poster": "pr-9", "commit": "c2",
+                 "created_utc": "u2"},
+                {"task_id": "t1", "project": "demo", "poster": "pr-7", "commit": "c1",
+                 "created_utc": "u1", "side": "B", "workers": ["lumo", "stdio"]}]
+        with mock.patch.object(self.board, "list", return_value=rows):
+            self.assertEqual(pr_service.waiting(self.board, "demo")[1],
+                             ["waiting: t1 #7 at c1, side B, held for lumo, stdio",
+                              "waiting: t3 posted by cli at c3, any worker"])
 
     def test_the_token_never_reaches_the_log_or_the_health_file(self):
         leak = [f"#5 error: gh said {TOKEN} and ghp_{'a' * 36}"]

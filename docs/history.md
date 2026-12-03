@@ -386,6 +386,10 @@ changed.
   `scripts/token_burn.py`, which counts an agent project's
   main-session calls, context per call and tool traffic between two
   times. Tests 393.
+- Each pr-watch pass lists the reads waiting for a claim (ADR-0013
+  amendment): a `waiting:` log line per open task of the project, and
+  `last_pass.waiting_reads` in the health file with its pull request,
+  head, side and the workers it is held for. Tests 394.
 
 ## Features and measurements, in detail
 
