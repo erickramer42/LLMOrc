@@ -1,7 +1,7 @@
-# ADR-0012: Tenancy for the MCP Server (Design)
+# ADR-0012: Tenancy for the MCP Server
 
 Date: 2026-12-02
-Status: Proposed
+Status: Accepted (built 2026-12-02, server 0.6.0)
 
 ## Context
 
@@ -48,3 +48,30 @@ directory; the `admin` scope reading across.
 - Whether the task board's projects map to tenants.
 - Whether the index directory is per tenant (an index is built from a
   tenant's code).
+
+## Amendment (2026-12-02): as built
+
+Server 0.6.0 builds the decision above, with these choices:
+- **The tenant is a token claim.** `StaticTokenVerifier` puts the token
+  entry's `tenant` in the access token's claims, where an OIDC verifier
+  would put the mapped group claim; the guard reads it from there. A
+  token minted before tenancy is in tenant `default`. `token add
+  --tenant` names it; `token list` shows it.
+- **Records go to `<records>/tenants/<tenant>/`**, not `<records>/<tenant>/`,
+  so a tenant name cannot collide with `tasks/`, the job store or the
+  audit log. Records and jobs from before tenancy stay where they are and
+  belong to tenant `local`.
+- **stdio is tenant `local` with the `admin` scope:** the operator of the
+  machine reads everything. `admin` implies `review` and `read`.
+- **Refusals.** Another tenant's id gets the unknown-review error (a
+  resource read, the same not-found error), and the request's audit line
+  carries `cross_tenant: true`. Every audit line names the tenant.
+  `cancel_review` stays limited to the submitting token, stricter than the
+  tenant.
+- **Quotas** are the token file's `tenants` table, `{"<tenant>":
+  {"max_active": n, "reviews_per_hour": n}}`, checked after the
+  per-caller limits; a tenant with no entry has no tenant limit.
+- **The queue** picks the next tenant after the one served last, in name
+  order, among those with queued work, and that tenant's oldest job.
+- **Open, unchanged:** the task board and the index directory are not
+  per tenant.

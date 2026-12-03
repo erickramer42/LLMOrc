@@ -25,7 +25,7 @@ from mcp_types import INVALID_REQUEST, CallToolResult, TextContent
 from pydantic import BaseModel
 
 from mcp_server import __version__
-from mcp_server.tokens import READ, REVIEW, SCOPES
+from mcp_server.tokens import ADMIN, DEFAULT_TENANT, LOCAL_TENANT, READ, REVIEW, SCOPES
 
 REDACTED_ARGS = ("proposal", "diff", "context", "findings", "items", "note")
 # Tools that need the review scope, and of those the ones that run the GPU
@@ -39,6 +39,18 @@ STDIO_CALLER = "stdio"
 # records who submitted a review)
 current_caller: contextvars.ContextVar[str] = contextvars.ContextVar("caller", default=STDIO_CALLER)
 current_request: contextvars.ContextVar[str] = contextvars.ContextVar("request", default="")
+current_tenant: contextvars.ContextVar[str] = contextvars.ContextVar("tenant",
+                                                                    default=LOCAL_TENANT)
+current_admin: contextvars.ContextVar[bool] = contextvars.ContextVar("admin", default=True)
+audit_extra: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar("audit_extra",
+                                                                            default=None)
+
+
+def note_audit(**fields) -> None:
+    """Add fields to the audit line of the request being handled."""
+    extra = audit_extra.get()
+    if extra is not None:
+        extra.update(fields)
 
 
 def _now() -> str:
@@ -91,6 +103,7 @@ class RateLimiter:
         self.clock = clock
         self._calls = defaultdict(deque)
         self._reviews = defaultdict(deque)
+        self._tenant_reviews = defaultdict(deque)
         self._lock = threading.Lock()
 
     @staticmethod
@@ -110,6 +123,10 @@ class RateLimiter:
     def take_review(self, caller: str) -> Optional[float]:
         with self._lock:
             return self._take(self._reviews[caller], self.reviews_per_hour, 3600.0, self.clock())
+
+    def take_tenant_review(self, tenant: str, limit: int) -> Optional[float]:
+        with self._lock:
+            return self._take(self._tenant_reviews[tenant], limit, 3600.0, self.clock())
 
 
 def _as_dict(result) -> dict:
@@ -132,8 +149,11 @@ class Guard:
 
     def __init__(self, transport: str, audit: AuditLog, limiter: RateLimiter,
                  active_reviews: Callable[[str], int], max_reviews_per_caller: int,
-                 metrics=None):
+                 metrics=None, tenant_quota: Callable[[str], dict] = lambda _t: {},
+                 tenant_active: Callable[[str], int] = lambda _t: 0):
         self.metrics = metrics
+        self.tenant_quota = tenant_quota
+        self.tenant_active = tenant_active
         self.transport = transport
         self.audit = audit
         self.limiter = limiter
@@ -143,10 +163,26 @@ class Guard:
     def _caller(self):
         token = get_access_token()
         if token is not None:
-            return token.client_id, set(token.scopes)
+            tenant = str((token.claims or {}).get("tenant") or DEFAULT_TENANT)
+            return token.client_id, set(token.scopes), tenant
         if self.transport == "stdio":
-            return STDIO_CALLER, set(SCOPES)
-        return None, set()
+            return STDIO_CALLER, set(SCOPES), LOCAL_TENANT
+        return None, set(), None
+
+    def _tenant_refusal(self, tenant: str) -> Optional[str]:
+        """Why the tenant's quota refuses another review, or None."""
+        quota = self.tenant_quota(tenant)
+        most = quota.get("max_active")
+        if isinstance(most, int) and self.tenant_active(tenant) >= most:
+            return (f"rate_limited: tenant {tenant} has {most} reviews queued or running, "
+                    "its limit; retry when one finishes")
+        hourly = quota.get("reviews_per_hour")
+        if isinstance(hourly, int):
+            wait = self.limiter.take_tenant_review(tenant, hourly)
+            if wait is not None:
+                return (f"rate_limited: tenant {tenant} is over {hourly} reviews an hour; "
+                        f"retry in {wait:.0f} s")
+        return None
 
     async def __call__(self, ctx, call_next):
         if ctx.request_id is None or ctx.method not in AUDITED:
@@ -155,10 +191,11 @@ class Guard:
         params = dict(ctx.params or {})
         is_tool = ctx.method == "tools/call"
         name = params.get("name") if is_tool else None
-        caller, scopes = self._caller()
+        caller, scopes, tenant = self._caller()
         request_id = uuid.uuid4().hex[:16]
-        entry = {"transport": self.transport, "caller": caller, "method": ctx.method,
-                 "request_id": request_id}
+        entry = {"transport": self.transport, "caller": caller, "tenant": tenant,
+                 "method": ctx.method, "request_id": request_id}
+        extra: dict = {}
         if is_tool:
             entry.update(tool=name, arguments=redact(params.get("arguments") or {}))
         else:
@@ -166,6 +203,7 @@ class Guard:
 
         def done():
             entry["duration_ms"] = round((time.monotonic() - started) * 1000)
+            entry.update(extra)
             self.audit.write(entry)
             if self.metrics is not None:
                 self.metrics.call(name or ctx.method, entry["outcome"],
@@ -199,9 +237,15 @@ class Guard:
             if wait is not None:
                 return refuse("rate_limited", f"rate_limited: over {self.limiter.reviews_per_hour} "
                               f"reviews an hour; retry in {wait:.0f} s")
+            refusal = self._tenant_refusal(tenant)
+            if refusal is not None:
+                return refuse("rate_limited", refusal)
 
-        reset = current_caller.set(caller)
-        reset_request = current_request.set(request_id)
+        resets = [(current_caller, current_caller.set(caller)),
+                  (current_request, current_request.set(request_id)),
+                  (current_tenant, current_tenant.set(tenant)),
+                  (current_admin, current_admin.set(ADMIN in scopes)),
+                  (audit_extra, audit_extra.set(extra))]
         try:
             result = await call_next(ctx)
         except Exception as exc:
@@ -210,8 +254,8 @@ class Guard:
             done()
             raise
         finally:
-            current_caller.reset(reset)
-            current_request.reset(reset_request)
+            for var, token in reversed(resets):
+                var.reset(token)
         data = _as_dict(result)
         if is_tool and data.get("isError"):
             entry.update(outcome="tool_error", error=_first_line(data))

@@ -178,6 +178,17 @@ python -m mcp_server token revoke dashboard            # takes effect at once
 python -m mcp_server --http                            # 127.0.0.1:8765
 ```
 
+Each token belongs to a tenant (`--tenant`, default `default`): a token
+reads and cancels only its tenant's reviews, and records are written
+under `<records>/tenants/<tenant>/`. An `admin` token reads across
+tenants; stdio is tenant `local` with `admin`. Per-tenant limits go in
+the token file beside the tokens
+([ADR-0012](decisions/0012-tenancy.md)):
+
+```json
+{"tokens": [...], "tenants": {"team-a": {"max_active": 2, "reviews_per_hour": 10}}}
+```
+
 A client sends `Authorization: Bearer <token>` on every request. In an
 `mcpServers` file:
 

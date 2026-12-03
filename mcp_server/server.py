@@ -31,12 +31,14 @@ import adjudication
 import debate
 from config import MAX_DEBATE_ROUNDS
 from mcp_server import __version__
-from mcp_server.guard import AuditLog, Guard, RateLimiter, current_caller, current_request
+from mcp_server.guard import (AuditLog, Guard, RateLimiter, current_admin, current_caller,
+                              current_request, current_tenant, note_audit)
 from mcp_server.jobs import (CANCELED, DONE, FAILED, FINISHED, LOST, QUEUED, RUNNING,
-                             QueueFull, ReviewQueue, marker_path, record_path)
+                             QueueFull, ReviewQueue, job_tenant, marker_path, record_path,
+                             tenant_dir)
 from mcp_server.metrics import Metrics
 from mcp_server.task_tools import register as register_task_tools
-from mcp_server.tokens import StaticTokenVerifier, TokenStore
+from mcp_server.tokens import LOCAL_TENANT, StaticTokenVerifier, TokenStore
 from retrieval import CONTEXT_PATH
 from tasks.board import Board
 
@@ -285,10 +287,33 @@ class Tribunal:
                 "judge_version": adjudication.JUDGE_VERSION,
                 "index": index_name or "committed", "server_version": __version__}
 
-    def describe(self, record_id: str, include_record: bool = False) -> dict:
-        """A review's state: live job, finished record, or marker."""
-        records = self.settings.records_dir
+    def _dirs(self, tenant: str, admin: bool) -> list:
+        """The record directories a reader sees: its tenant's, and for local
+        also the records from before tenancy; every one for admin."""
+        root = Path(self.settings.records_dir)
+        if not admin:
+            return [tenant_dir(root, tenant)] + ([root] if tenant == LOCAL_TENANT else [])
+        base = root / "tenants"
+        return [root] + (sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else [])
+
+    @staticmethod
+    def _find(dirs: list, where, record_id: str) -> Optional[Path]:
+        return next((p for p in (where(d, record_id) for d in dirs) if p.is_file()), None)
+
+    def _elsewhere(self, record_id: str) -> bool:
+        """Whether another tenant has this review, so the refusal is audited as one."""
+        everywhere = self._dirs(LOCAL_TENANT, True)
+        return (self.queue.status(record_id) is not None
+                or any(self._find(everywhere, w, record_id) for w in (record_path, marker_path)))
+
+    def describe(self, record_id: str, include_record: bool = False,
+                 tenant: str = LOCAL_TENANT, admin: bool = True) -> dict:
+        """A review's state: live job, finished record, or marker, as the
+        tenant sees it; another tenant's review is an unknown one."""
+        dirs = self._dirs(tenant, admin)
         live = self.queue.status(record_id)
+        if live is not None and not (admin or job_tenant(live) == tenant):
+            live = None
         if live is not None and live["state"] not in FINISHED:
             return {"record_id": record_id, "status": live["state"],
                     "final_verdict": None, "round": live["round"],
@@ -301,11 +326,11 @@ class Tribunal:
             return {"record_id": record_id, "status": CANCELED, "final_verdict": None,
                     "notes": ["canceled: stopped before a verdict; no record was written"],
                     "server_version": __version__}
-        path = record_path(records, record_id)
-        if path.is_file():
+        path = self._find(dirs, record_path, record_id)
+        if path is not None:
             return summarize_record(_read_json(path), include_record)
-        marker = marker_path(records, record_id)
-        if marker.is_file():
+        marker = self._find(dirs, marker_path, record_id)
+        if marker is not None:
             content = _read_json(marker)
             if content.get("state") == FAILED:
                 return self._failed(record_id, content.get("error"))
@@ -314,6 +339,8 @@ class Tribunal:
                               "no record was written. Submit it again."],
                     "submitted_utc": content.get("submitted_utc"),
                     "server_version": __version__}
+        if self._elsewhere(record_id):
+            note_audit(cross_tenant=True)
         raise ToolError(f"unknown review {record_id}: no queued, running or recorded "
                         "review on this server")
 
@@ -323,15 +350,21 @@ class Tribunal:
                 "notes": [f"server_error: {error}; no verdict was reached"],
                 "server_version": __version__}
 
-    def list_reviews(self, limit: int, since: Optional[datetime]) -> list:
-        """Live jobs, records and markers, newest first."""
+    def list_reviews(self, limit: int, since: Optional[datetime],
+                     tenant: str = LOCAL_TENANT, admin: bool = True) -> list:
+        """The tenant's live jobs, records and markers, newest first."""
+        dirs = self._dirs(tenant, admin)
+
+        def visible(job: dict) -> bool:
+            return admin or job_tenant(job) == tenant
+
         rows = []
-        for job in self.queue.live():
+        for job in filter(visible, self.queue.live()):
             rows.append({"record_id": job["record_id"], "status": job["state"],
                          "final_verdict": None, "time_utc": job["submitted_utc"]})
         seen = {r["record_id"] for r in rows}
-        records = self.settings.records_dir
-        for path in sorted(records.glob("decision_debate_*.json"), reverse=True):
+        for path in sorted((p for d in dirs for p in d.glob("decision_debate_*.json")),
+                           key=lambda p: p.name, reverse=True):
             record_id = path.stem[len("decision_"):]
             if record_id in seen or not debate.DEBATE_ID_PATTERN.fullmatch(record_id):
                 continue
@@ -347,13 +380,14 @@ class Tribunal:
                          "context_sha256": inputs.get("context_sha256"),
                          "proposal": (inputs.get("original_proposal") or "")[:120]})
             seen.add(record_id)
-        for job in self.queue.store.in_states(FAILED, CANCELED):
+        for job in filter(visible, self.queue.store.in_states(FAILED, CANCELED)):
             if job["record_id"] not in seen:
                 rows.append({"record_id": job["record_id"], "status": job["state"],
                              "final_verdict": None, "time_utc": job["submitted_utc"],
                              "diff_sha256": job["diff_sha256"]})
                 seen.add(job["record_id"])
-        for path in sorted(records.glob("pending_debate_*.json"), reverse=True):
+        for path in sorted((p for d in dirs for p in d.glob("pending_debate_*.json")),
+                           key=lambda p: p.name, reverse=True):
             record_id = path.stem[len("pending_"):]
             if record_id in seen or not debate.DEBATE_ID_PATTERN.fullmatch(record_id):
                 continue
@@ -395,15 +429,17 @@ def build_server(settings: Optional[Settings] = None,
     settings = settings or Settings.from_env()
     tribunal = Tribunal(settings, queue, transport)
     tribunal.queue.start()
+    tokens = TokenStore(settings.tokens_path)
     guard = Guard(transport, AuditLog(settings.audit_path),
                   limiter or RateLimiter(settings.calls_per_min, settings.reviews_per_hour),
                   tribunal.queue.active_count, settings.max_reviews_per_caller,
-                  metrics=tribunal.metrics)
+                  metrics=tribunal.metrics, tenant_quota=tokens.quota,
+                  tenant_active=tribunal.queue.tenant_active_count)
     auth = {}
     if transport == "http":
         # No Protected Resource Metadata is served (resource_server_url None),
         # so issuer_url is never published (ADR-0004)
-        auth = {"token_verifier": StaticTokenVerifier(TokenStore(settings.tokens_path)),
+        auth = {"token_verifier": StaticTokenVerifier(tokens),
                 "auth": AuthSettings(issuer_url=base_url or "http://127.0.0.1",
                                      resource_server_url=None)}
     server = MCPServer(name="llm-orchestrator", version=__version__,
@@ -442,7 +478,7 @@ def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
         for name, value in (("proposal", proposal), ("diff", diff), ("context", context)):
             _check_text(name, value)
         index_path = tribunal.index_path(index_name)
-        caller = current_caller.get()
+        caller, tenant, admin = current_caller.get(), current_tenant.get(), current_admin.get()
         request_id = current_request.get() or None
         if idempotency_key is not None and not IDEMPOTENCY_KEY.fullmatch(idempotency_key):
             raise ToolError("idempotency_key: 1-128 letters, digits, dots, underscores "
@@ -453,15 +489,15 @@ def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
             # Refused without a model call; record it now, not after the queue.
             result = await anyio.to_thread.run_sync(lambda: debate.run_debate(
                 proposal, diff, context, header_artifact=header, index_path=index_path,
-                records_dir=tribunal.settings.records_dir,
-                interface={**tribunal.interface, "caller": caller,
+                records_dir=tenant_dir(tribunal.settings.records_dir, tenant),
+                interface={**tribunal.interface, "caller": caller, "tenant": tenant,
                            "request_id": request_id}))
             tribunal.metrics.review(DONE, result.get("decision_record_path"))
-            return tribunal.describe(result["debate_id"])
+            return tribunal.describe(result["debate_id"], tenant=tenant, admin=admin)
         try:
             record_id = tribunal.queue.submit(proposal, diff, context, header, index_path,
                                               caller=caller, request_id=request_id,
-                                              idempotency_key=idempotency_key)
+                                              idempotency_key=idempotency_key, tenant=tenant)
         except QueueFull as exc:
             raise ToolError(f"busy: {exc}; try again after a review finishes") from None
         notes = []
@@ -471,7 +507,7 @@ def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
                          "with an index built from the diff's base")
         if check.get("retrieval_error"):
             notes.append(f"retrieval_error: {check['retrieval_error']}")
-        state = tribunal.describe(record_id)  # may already be finished
+        state = tribunal.describe(record_id, tenant=tenant, admin=admin)
         state["notes"] = notes + [n for n in state.get("notes", []) if n not in notes]
         return state
 
@@ -484,7 +520,8 @@ def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
         state = tribunal.queue.cancel(record_id, current_caller.get())
         if state is None:
             raise ToolError(f"no review {record_id} submitted by you on this server")
-        return tribunal.describe(record_id)
+        return tribunal.describe(record_id, tenant=current_tenant.get(),
+                                 admin=current_admin.get())
 
     @server.tool(annotations=READS)
     async def verify_findings(diff: str, findings: list[Finding], context: str = "",
@@ -524,12 +561,13 @@ def _register_records(server: MCPServer, tribunal: Tribunal) -> None:
         person. Read notes first. include_record adds the full decision record."""
         _check_id(record_id)
         deadline = time.monotonic() + max(0, min(int(wait_seconds), MAX_WAIT_S))
-        state = tribunal.describe(record_id, include_record)
+        seen_as = {"tenant": current_tenant.get(), "admin": current_admin.get()}
+        state = tribunal.describe(record_id, include_record, **seen_as)
         while state["status"] not in FINISHED and time.monotonic() < deadline:
             seen = (state["status"], state.get("round"), state.get("agent"))
             await anyio.to_thread.run_sync(tribunal.queue.wait_for_change, record_id, seen,
                                            min(5.0, max(0.0, deadline - time.monotonic())))
-            state = tribunal.describe(record_id, include_record)
+            state = tribunal.describe(record_id, include_record, **seen_as)
             if ctx is not None and state["status"] not in FINISHED and state.get("round"):
                 step = 2 * (state["round"] - 1) + (state["agent"] == "auto_engineer")
                 await ctx.report_progress(step, 2 * MAX_DEBATE_ROUNDS,
@@ -547,7 +585,8 @@ def _register_records(server: MCPServer, tribunal: Tribunal) -> None:
             if since_dt == _EPOCH:
                 raise ToolError(f"since is not an ISO 8601 date or time: {since!r}")
         rows = await anyio.to_thread.run_sync(
-            tribunal.list_reviews, max(1, min(int(limit), MAX_LIST)), since_dt)
+            tribunal.list_reviews, max(1, min(int(limit), MAX_LIST)), since_dt,
+            current_tenant.get(), current_admin.get())
         return {"reviews": rows, "server_version": __version__}
 
     @server.resource("decision://{record_id}", mime_type="application/json",
@@ -555,8 +594,11 @@ def _register_records(server: MCPServer, tribunal: Tribunal) -> None:
     def decision_record(record_id: str) -> str:
         if not debate.DEBATE_ID_PATTERN.fullmatch(record_id):
             raise ResourceNotFoundError(f"not a review id: {record_id!r}")
-        path = record_path(tribunal.settings.records_dir, record_id)
-        if not path.is_file():
+        path = tribunal._find(tribunal._dirs(current_tenant.get(), current_admin.get()),
+                              record_path, record_id)
+        if path is None:
+            if tribunal._elsewhere(record_id):
+                note_audit(cross_tenant=True)
             raise ResourceNotFoundError(f"no record for {record_id}")
         return path.read_text(encoding="utf-8")
 

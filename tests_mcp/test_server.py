@@ -77,6 +77,7 @@ class ServerTestCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.records = self.tmp / "records"
+        self.local = self.records / "tenants" / "local"
         self.indexes = self.tmp / "indexes"
         self.indexes.mkdir()
         cwd = os.getcwd()
@@ -158,11 +159,11 @@ class ToolTests(ServerTestCase):
         self.assertEqual(final["status"], "done")
         self.assertEqual(final["final_verdict"], "APPROVED_FOR_MERGE")
         rid = final["record_id"]
-        rec = json.loads((self.records / f"decision_{rid}.json").read_text(encoding="utf-8"))
+        rec = json.loads((self.local / f"decision_{rid}.json").read_text(encoding="utf-8"))
         interface = dict(rec["metadata"]["interface"])
         self.assertRegex(interface.pop("request_id"), r"^[0-9a-f]{16}$")
         self.assertEqual(interface, {"name": "mcp", "server_version": __version__,
-                                     "transport": "stdio", "caller": "stdio"})
+                                     "transport": "stdio", "caller": "stdio", "tenant": "local"})
         self.assertEqual(rec["inputs"]["diff_sha256"], final["diff_sha256"])
         self.assertFalse(marker_path(self.records, rid).exists())
         self.assertFalse((self.tmp / "coach_artifacts").exists())
@@ -211,7 +212,7 @@ class ToolTests(ServerTestCase):
             self.assertEqual(res.structured_content["final_verdict"], verdict)
             self.assertTrue(any(n.startswith("input_refused:")
                                 for n in res.structured_content["notes"]))
-        self.assertEqual(len(list(self.records.glob("decision_*.json"))), 2)
+        self.assertEqual(len(list(self.local.glob("decision_*.json"))), 2)
 
     def test_an_index_name_outside_the_index_directory_or_a_field_over_the_cap_is_a_tool_error(self):
         # The files exist, so only the name check can refuse them.
@@ -236,7 +237,7 @@ class ToolTests(ServerTestCase):
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
             _, final = self.review(self.server(),
                                    {"proposal": "p", "diff": DIFF, "index_name": "base.json"})
-        rec = json.loads((self.records / f"decision_{final['record_id']}.json")
+        rec = json.loads((self.local / f"decision_{final['record_id']}.json")
                          .read_text(encoding="utf-8"))
         self.assertTrue(rec["metadata"]["repo_context_pack"]["index_file"].endswith("base.json"))
 
@@ -276,7 +277,7 @@ class VerifyTests(ServerTestCase):
         self.assertIn("no merge verdict", out["notes"][0])
         self.assertEqual((out["judge_version"], out["index"]),
                          (adjudication.JUDGE_VERSION, "committed"))
-        self.assertFalse(self.records.exists() and any(self.records.glob("decision_*")))
+        self.assertFalse(self.records.exists() and any(self.records.rglob("decision_*")))
 
     def test_a_quote_from_the_context_is_found_there(self):
         res = self.verify({"diff": "", "context": "uint8_t buf[8];",
@@ -357,12 +358,12 @@ class StatusTests(ServerTestCase):
     def test_the_job_is_stored_before_the_worker_can_take_it(self):
         queue = ReviewQueue(self.records, {"name": "mcp"}, run=lambda *a, **k: {})
         seen = []
-        real_put = queue._pending.put_nowait
+        real_remember = queue._remember
 
-        def put(record_id):
-            seen.append(queue.store.get(record_id)["state"])
-            real_put(record_id)
-        queue._pending.put_nowait = put
+        def remember(job):
+            seen.append(queue.store.get(job["record_id"])["state"])
+            real_remember(job)
+        queue._remember = remember
         queue.submit("p", DIFF)
         self.assertEqual(seen, ["queued"])
 

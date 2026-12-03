@@ -60,7 +60,7 @@ class DurableJobTests(ServerTestCase):
         self.assertEqual(post.call_count, 2)
         self.assertIn("CRITIQUES", post.call_args_list[0].kwargs["json"]["messages"][1]["content"])
         self.assertEqual(second.status(rid)["state"], "done")
-        records = list(self.records.glob("decision_*.json"))
+        records = list(self.records.rglob("decision_*.json"))
         self.assertEqual(len(records), 1)
         rec = json.loads(records[0].read_text(encoding="utf-8"))
         self.assertEqual(len(rec["outputs"]["round_history"]), 2)
@@ -122,7 +122,7 @@ class DurableJobTests(ServerTestCase):
         q.join()
         for rid in (running, queued):
             self.assertEqual(q.status(rid)["state"], "canceled")
-        self.assertEqual(list(self.records.glob("decision_*.json")), [])
+        self.assertEqual(list(self.records.rglob("decision_*.json")), [])
 
     def test_cancel_review_tool_and_the_listing(self):
         hold = threading.Event()

@@ -1,7 +1,6 @@
 """The review queue: one worker thread runs debates one at a time, since
 they share one GPU (ADR-0003), with every job kept in SQLite (ADR-0009)."""
 
-import queue
 import sqlite3
 import threading
 import time
@@ -13,6 +12,7 @@ import debate
 from adjudication import JUDGE_VERSION
 from config import MODELS, ROLE_PROVIDERS
 from mcp_server.job_store import JobStore
+from mcp_server.tokens import LOCAL_TENANT
 from retrieval import PACK_FORMAT_VERSION
 from reviewer_prompt import PROMPT_VERSION
 
@@ -32,6 +32,17 @@ class _Canceled(Exception):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def tenant_dir(records_dir: Path, tenant: Optional[str]) -> Path:
+    """Where a tenant's records are written; None is a job from before
+    tenancy, whose record is in records_dir itself."""
+    return Path(records_dir) if tenant is None else Path(records_dir) / "tenants" / tenant
+
+
+def job_tenant(job: dict) -> str:
+    """The tenant a job belongs to; a job from before tenancy is local's."""
+    return job.get("tenant") or LOCAL_TENANT
 
 
 def record_path(records_dir: Path, record_id: str) -> Path:
@@ -63,8 +74,8 @@ class ReviewQueue:
         self.store = JobStore(self.records_dir)
         self._run = run
         self._on_finish = on_finish
-        self._pending: "queue.Queue[str]" = queue.Queue()
         self._jobs: dict = {}
+        self._last_tenant = ""
         self._cond = threading.Condition()
         self._worker: Optional[threading.Thread] = None
 
@@ -79,7 +90,7 @@ class ReviewQueue:
                header_artifact: bool = False,
                index_path: Optional[str] = None, caller: str = "stdio",
                request_id: Optional[str] = None,
-               idempotency_key: Optional[str] = None) -> str:
+               idempotency_key: Optional[str] = None, tenant: str = LOCAL_TENANT) -> str:
         """Queue a review and return its debate id; QueueFull if full. A key
         this caller used before returns that review's id instead."""
         with self._cond:
@@ -90,7 +101,7 @@ class ReviewQueue:
             if self._waiting() >= self.max_pending:
                 raise QueueFull(f"{self.max_pending} reviews already wait")
             record_id = debate.new_debate_id()
-            job = {"record_id": record_id, "state": QUEUED, "caller": caller,
+            job = {"record_id": record_id, "state": QUEUED, "caller": caller, "tenant": tenant,
                    "request_id": request_id, "idempotency_key": idempotency_key,
                    "submitted_utc": _now(), "versions": versions(),
                    "args": [proposal, code_diff, code_context, header_artifact, index_path],
@@ -101,7 +112,7 @@ class ReviewQueue:
             except sqlite3.IntegrityError:
                 return self.store.by_key(caller, idempotency_key)["record_id"]
             self._remember(job)
-            self._pending.put_nowait(record_id)
+            self._cond.notify_all()
         return record_id
 
     def cancel(self, record_id: str, caller: str) -> Optional[str]:
@@ -147,6 +158,12 @@ class ReviewQueue:
             return sum(1 for j in self._jobs.values()
                        if j["caller"] == caller and j["state"] in (QUEUED, RUNNING))
 
+    def tenant_active_count(self, tenant: str) -> int:
+        """The tenant's reviews that are queued or running."""
+        with self._cond:
+            return sum(1 for j in self._jobs.values()
+                       if job_tenant(j) == tenant and j["state"] in (QUEUED, RUNNING))
+
     def live(self) -> list:
         """Every queued or running job, oldest first."""
         with self._cond:
@@ -174,7 +191,7 @@ class ReviewQueue:
         current = versions()
         for job in self.store.in_states(QUEUED, RUNNING):
             record_id = job["record_id"]
-            if record_path(self.records_dir, record_id).is_file():
+            if record_path(self._dir(job), record_id).is_file():
                 self.store.update(record_id, state=DONE, args=None, rounds=None)
                 continue
             if job["args"] is None:
@@ -192,7 +209,9 @@ class ReviewQueue:
             self.store.update(record_id, state=QUEUED, rounds=job["rounds"],
                               versions=current)
             self._remember(job)
-            self._pending.put_nowait(record_id)
+
+    def _dir(self, job: dict) -> Path:
+        return tenant_dir(self.records_dir, job.get("tenant"))
 
     def _update(self, record_id: str, **fields) -> None:
         with self._cond:
@@ -216,14 +235,23 @@ class ReviewQueue:
             except Exception:  # noqa: BLE001 - metrics never stop the queue
                 pass
 
+    def _next(self) -> str:
+        """The next job to run: round-robin across the tenants with queued
+        jobs, after the one served last, and oldest first within a tenant."""
+        with self._cond:
+            self._cond.wait_for(lambda: any(j["state"] == QUEUED for j in self._jobs.values()))
+            queued = sorted((j for j in self._jobs.values() if j["state"] == QUEUED),
+                            key=lambda j: j["submitted_utc"])
+            tenants = sorted({job_tenant(j) for j in queued})
+            tenant = next((t for t in tenants if t > self._last_tenant), tenants[0])
+            self._last_tenant = tenant
+            return next(j["record_id"] for j in queued if job_tenant(j) == tenant)
+
     def _work(self) -> None:
         while True:
-            record_id = self._pending.get()
-            try:
-                if self._jobs[record_id]["state"] == QUEUED:
-                    self._run_one(record_id)
-            finally:
-                self._pending.task_done()
+            record_id = self._next()
+            if self._jobs[record_id]["state"] == QUEUED:
+                self._run_one(record_id)
 
     def _checkpoint(self, record_id: str, rounds: list) -> None:
         self.store.update(record_id, rounds=rounds)
@@ -238,7 +266,7 @@ class ReviewQueue:
         started = _now()
         self.store.update(record_id, state=RUNNING, started_utc=started, starts=starts)
         self._update(record_id, state=RUNNING, started_utc=started, starts=starts)
-        interface = {**self.interface, "caller": job["caller"]}
+        interface = {**self.interface, "caller": job["caller"], "tenant": job_tenant(job)}
         if job.get("request_id"):
             interface["request_id"] = job["request_id"]
         if resumed:
@@ -247,7 +275,7 @@ class ReviewQueue:
             result = self._run(
                 proposal, code_diff, code_context, header_artifact=header,
                 index_path=index_path, debate_id=record_id,
-                records_dir=self.records_dir,
+                records_dir=self._dir(job),
                 on_progress=lambda e: self._update(record_id, round=e.get("round"),
                                                    agent=e.get("agent")),
                 interface=interface, resume_rounds=resumed or None,

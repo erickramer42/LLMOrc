@@ -57,6 +57,7 @@ class HttpTestCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.records = self.tmp / "records"
+        self.mine = self.records / "tenants" / "default"
         self.store = TokenStore(self.tmp / "tokens.json")
         self.review_token = self.store.add("reviewer", ["review"])
         self.read_token = self.store.add("reader", ["read"])
@@ -155,7 +156,7 @@ class AuthTests(HttpTestCase):
         refused = [e for e in self.audit() if e.get("event") == "http_refused"]
         self.assertEqual([e["status"] for e in refused], [401, 401, 401, 401])
         self.assertTrue(all(e["caller"] is None for e in refused))
-        self.assertFalse(self.records.exists() and any(self.records.glob("decision_*")))
+        self.assertFalse(self.records.exists() and any(self.records.rglob("decision_*")))
 
     def test_a_read_token_reads_but_cannot_review(self):
         self.start()
@@ -178,13 +179,13 @@ class AuthTests(HttpTestCase):
             final = self.review(self.review_token, {"proposal": "p", "diff": DIFF})
         self.assertEqual(final["final_verdict"], "APPROVED_FOR_MERGE")
         self.assertEqual(final["server_version"], __version__)
-        rec = json.loads((self.records / f"decision_{final['record_id']}.json")
+        rec = json.loads((self.mine / f"decision_{final['record_id']}.json")
                          .read_text(encoding="utf-8"))
         lines = self.audit()
         submit = next(e for e in lines if e.get("tool") == "review_diff")
         self.assertEqual(rec["metadata"]["interface"],
                          {"name": "mcp", "server_version": __version__,
-                          "transport": "http", "caller": "reviewer",
+                          "transport": "http", "caller": "reviewer", "tenant": "default",
                           "request_id": submit["request_id"]})
         self.assertEqual((submit["caller"], submit["outcome"], submit["transport"]),
                          ("reviewer", "ok", "http"))
@@ -351,7 +352,7 @@ class TokenStoreTests(HttpTestCase):
         self.assertIsNone(self.store.verify(""))
 
     def test_ids_and_scopes_are_checked(self):
-        for token_id, scopes in (("../x", ["read"]), ("", ["read"]), ("ok", ["admin"]),
+        for token_id, scopes in (("../x", ["read"]), ("", ["read"]), ("ok", ["root"]),
                                  ("ok", []), ("reviewer", ["read"])):
             with self.assertRaises(ValueError, msg=(token_id, scopes)):
                 self.store.add(token_id, scopes)
@@ -370,7 +371,7 @@ class TokenStoreTests(HttpTestCase):
         self.assertIn("ci\tread", run("list").stdout)
         self.assertEqual(run("revoke", "ci").returncode, 0)
         self.assertEqual(run("revoke", "ci").returncode, 1)
-        self.assertNotEqual(run("add", "x", "--scope", "admin").returncode, 0)
+        self.assertNotEqual(run("add", "x", "--scope", "root").returncode, 0)
 
 
 if __name__ == "__main__":
