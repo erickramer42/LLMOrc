@@ -267,3 +267,29 @@ other worker's claim is refused and the task stays open, and
 `list_tasks` leaves the task out for that worker. A task without
 patterns stays open to every worker. `BOARD_VERSION` becomes `b7`; kinds,
 items and checks are unchanged.
+
+## Amendment (2026-12-03): pairs and the code check at claim, board b8
+
+The Thirty-First Measurement (ADR-0002) reads the same change with two
+workers. `submit --pair A B` posts a task twice in one call: side A held
+for pattern A, side B for pattern B (b7's reservations), with the same
+kind, commit and payload. Each record names its pair as `{id, side,
+other}`, the submitter's view shows it, and a worker's bundle does not.
+If the second copy is refused, the first is withdrawn. A project's
+`pair` entry in `projects.json` names the two sides and the path
+prefixes and labels whose pull requests `pr-submit` and `pr-watch` post
+as pairs; `pr-submit --pair` pairs any read. The pull request record
+keeps side A as its task and side B as `pair_task`: a review posts side
+A's answer alone, and when a push moves the pull request on, side B is
+withdrawn only together with side A, so a side B still reading an older
+head that side A answered stays a valid pair.
+
+A process that serves the board keeps the code it loaded. On 2026-12-03
+an MCP server started before b7 gave a task held for `havne-sub-*` to
+`stdio`. The board now hashes the code that decides a claim and checks
+an answer (`tasks/board.py`, `kinds.py`, `projects.py`, `adjudication.py`
+and `diff_reader.py`) when it loads and again at each claim and answer,
+and refuses both while they differ, telling the worker to restart the
+process. A process older than b8 has no such check; every server is
+restarted once on b8. `BOARD_VERSION` becomes `b8` and the server's
+version 0.11.0; kinds, items and checks are unchanged.

@@ -100,7 +100,8 @@ def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -
     if out["task_id"] is None:
         return f"posted: COMMENT at {head[:12]}, over the review cap"
     tree = f" in {Path(out['worktree']).name}" if out.get("worktree") else ""
-    return f"submitted: read {out['task_id']} at {head[:12]}{tree}"
+    paired = f", paired with {out['pair_task']}" if out.get("pair_task") else ""
+    return f"submitted: read {out['task_id']} at {head[:12]}{tree}{paired}"
 
 
 def _not_green(what: str, exc: NotGreen) -> str:
@@ -115,7 +116,10 @@ def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) ->
     for _, record in pr_review.pr_records(board, proj.github, number):
         if record["head"] == head or not record.get("task_id") or record.get("review"):
             continue
-        if board.peek(record["task_id"])["state"] in (OPEN, CLAIMED):
-            board.withdraw(record["task_id"], f"pull request #{number} moved on to {head[:12]}")
-            out.append(record["task_id"])
+        if board.peek(record["task_id"])["state"] not in (OPEN, CLAIMED):
+            continue
+        for task_id in filter(None, (record["task_id"], record.get("pair_task"))):
+            if board.peek(task_id)["state"] in (OPEN, CLAIMED):
+                board.withdraw(task_id, f"pull request #{number} moved on to {head[:12]}")
+                out.append(task_id)
     return out

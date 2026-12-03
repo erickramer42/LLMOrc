@@ -3,6 +3,7 @@ done, 1 refused or failed, 2 usage error.
 
     python -m tasks submit --project havne --kind second_read --commit <sha> \\
         --findings findings.json [--files path ...] [--question "..."]
+        [--workers PATTERN ...] [--pair PATTERN PATTERN]
     python -m tasks submit --project havne --kind large_diff_read --commit <sha> \\
         --base <sha> [--files path ...] [--question "..."]
     python -m tasks list [--state open] [--limit 20]
@@ -10,7 +11,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
     python -m tasks claim <task_id> [--worker name]
     python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
-    python -m tasks pr-submit --project havne --pr <n>
+    python -m tasks pr-submit --project havne --pr <n> [--pair]
     python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
         [--comment REASON] [--require-checks]
     python -m tasks pr-reapprove --project havne --pr <n>
@@ -36,6 +37,9 @@ pr-watch-service runs one fetched, locked, logged pr-watch pass for a
 scheduled task and rewrites its health file; pr-watch-health exits 1 and
 says why when that file shows a stale, failing or token problem.
 rules lists the project's rule files whose paths: globs match the given paths.
+--pair posts a task twice, each copy held for one side's workers (side A
+first); pr-submit pairs when the project's pair rule covers the change, or
+always with --pair, and a review posts side A's answer alone.
 """
 
 import argparse
@@ -72,6 +76,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--caller", default="cli")
     s.add_argument("--workers", nargs="+", default=None, metavar="PATTERN",
                    help="only workers whose names match one of these may claim it")
+    s.add_argument("--pair", nargs=2, metavar="PATTERN",
+                   help="post it twice: side A held for the first pattern, side B for the second")
     rv = sub.add_parser("reserve", help="Hold open tasks for workers matching a pattern")
     rv.add_argument("task_ids", nargs="+")
     rv.add_argument("--workers", nargs="+", required=True, metavar="PATTERN")
@@ -99,6 +105,8 @@ def _parser() -> argparse.ArgumentParser:
     for p in (ps, pv, pa):
         p.add_argument("--project", required=True)
         p.add_argument("--pr", type=int, required=True)
+    ps.add_argument("--pair", action="store_true",
+                    help="post a pair even when the project's pair rule does not cover it")
     pv.add_argument("--wait", type=float, default=0, help="seconds to wait for the answer")
     pv.add_argument("--confirmed", action="append", default=[], metavar="N=HOW",
                     help="an unverified concern checked by hand at the head, and how (ADR-0013)")
@@ -210,8 +218,14 @@ def main(argv=None) -> int:
                 payload["findings"] = _load(args.findings)
             if args.base:
                 payload["base"] = args.base
-            out = board.submit(args.kind, args.project, args.commit, payload,
-                               caller=args.caller, workers=args.workers)
+            if args.pair and args.workers:
+                raise TaskError("--pair names each side's workers; leave out --workers")
+            if args.pair:
+                out = board.submit_pair(args.kind, args.project, args.commit, payload,
+                                        [[w] for w in args.pair], caller=args.caller)
+            else:
+                out = board.submit(args.kind, args.project, args.commit, payload,
+                                   caller=args.caller, workers=args.workers)
         elif args.command == "list":
             out = {"tasks": board.list(args.state, max(1, args.limit))}
         elif args.command == "get":
@@ -225,7 +239,7 @@ def main(argv=None) -> int:
         elif args.command == "claim":
             out = board.claim(args.task_id, args.worker)
         elif args.command == "pr-submit":
-            out = pr_review.submit(board, args.project, args.pr)
+            out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None)
         elif args.command == "pr-reapprove":
             out = pr_review.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":

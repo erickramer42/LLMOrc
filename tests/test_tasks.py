@@ -286,6 +286,31 @@ class AnswerTests(BoardTestCase):
         with self.assertRaisesRegex(TaskError, "not claimed by this worker"):
             self.board.submit_result(task_id, "other", [item()])
 
+    def test_a_pair_posts_two_held_copies_that_name_each_other(self):
+        out = self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},
+                                     [["havne-sub-*"], ["stdio"]])
+        a, b = (t["task_id"] for t in out["tasks"])
+        self.assertEqual(out["pair"], a)
+        self.assertEqual(self.board.peek(b)["pair"], {"id": a, "side": "B", "other": a})
+        self.assertEqual(self.record(a)["pair"], {"id": a, "side": "A", "other": b})
+        self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")], [b])
+        with self.assertRaisesRegex(TaskError, "held for workers matching havne-sub-"):
+            self.board.claim(a, "stdio")
+        self.assertNotIn(a, json.dumps(self.board.claim(b, "stdio")))
+        with self.assertRaisesRegex(TaskError, "two sides"):
+            self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},
+                                   [["havne-sub-*"], []])
+
+    def test_a_worker_step_is_refused_once_the_board_code_on_disk_changed(self):
+        task_id = self.claimed()
+        with mock.patch("tasks.board.LOADED_CODE", "0" * 16):
+            for call in (lambda: self.board.claim(task_id, "lumo"),
+                         lambda: self.board.submit_result(task_id, "lumo", [item()])):
+                with self.assertRaisesRegex(TaskError, "changed since this process started"):
+                    call()
+        self.assertEqual(self.record(task_id)["attempts"], [])
+        self.board.submit_result(task_id, "lumo", [item()])
+
     def test_a_reserved_task_is_listed_and_claimed_only_by_matching_workers(self):
         task_id = self.post()
         self.board.reserve(task_id, ["havne-sub-*"])

@@ -10,7 +10,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_watch  # noqa: E402
+from tasks import pr_review, pr_watch  # noqa: E402
+from tasks.board import TaskError  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
 
 TASK = r"task_\d{8}_\d{6}_[0-9a-f]{6}"
@@ -71,6 +72,36 @@ class WatchTests(PullTestCase):
         self.assertEqual(self.watch(), [f"#5 fetch: {'f' * 12} is not in the clone "
                                         "(git fetch origin pull/5/head)"])
         self.assertEqual((self.board.list(), self.fake.posted), ([], []))
+
+    def test_a_covered_pull_request_is_read_twice_and_side_a_alone_posts(self):
+        with self.assertRaisesRegex(TaskError, "no pair rule"):
+            pr_review.submit(self.board, "demo", 5, self.gh, pair=True)
+        self.configure(pair={"sides": [["havne-sub-*"], ["stdio"]], "paths": ["core/"]})
+        first, = self.watch()
+        self.assertRegex(first, rf"^#5 submitted: read {TASK} at {self.head[:12]}, "
+                                rf"paired with {TASK}$")
+        note = "Read core/a.cpp and README.md."
+        self.answer_as(first.split()[3], "havne-sub-1", [])
+        other = self.commit_on(self.head, "README.md", "more\n")
+        self.push(other)
+        second, = self.watch()
+        self.assertNotIn("withdrew", second)
+        self.assertEqual(self.board.peek(first.split()[-1])["state"], "open")
+        third = self.commit_on(other, "README.md", "again\n")
+        self.push(third)
+        line, = self.watch()
+        a, b = line.split()[3], line.split()[8]
+        self.assertIn(f"(withdrew {second.split()[3]}, {second.split()[-1]})", line)
+        self.assertEqual(self.board.peek(a)["pair"]["other"], b)
+        self.answer_as(b, "stdio", [blocker()], note)
+        self.assertEqual(self.watch(), [f"#5 waiting: read {a} is open"])
+        self.answer_as(a, "havne-sub-1", [], note)
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {third[:12]}"])
+        self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE"])
+
+    def answer_as(self, task_id, worker, items, note="Read core/a.cpp."):
+        self.board.claim(task_id, worker)
+        self.board.submit_result(task_id, worker, items, note)
 
 
 if __name__ == "__main__":

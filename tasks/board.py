@@ -11,6 +11,7 @@ reason, then is reported as unverified. Nothing here calls a model.
 """
 
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -21,17 +22,45 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import adjudication
+import diff_reader
 from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import Project, ProjectError, load_project
 
-BOARD_VERSION = "b7"
+BOARD_VERSION = "b8"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
 LOCK_STALE_S = 30.0
+SIDES = ("A", "B")
+
+
+def _code_hash() -> str:
+    """A hash of the code that decides a claim and checks an answer, as on disk."""
+    here = Path(__file__).resolve().parent
+    files = [here / "board.py", here / "kinds.py", here / "projects.py",
+             Path(adjudication.__file__), Path(diff_reader.__file__)]
+    digest = hashlib.sha256()
+    for path in files:
+        digest.update(path.name.encode("utf-8") + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+LOADED_CODE = _code_hash()
+
+
+def _check_code() -> None:
+    """Refuses a worker's step in a process whose board code is older than the disk's."""
+    try:
+        current = _code_hash()
+    except OSError as exc:
+        raise TaskError(f"the board's code could not be read: {exc}") from None
+    if current != LOADED_CODE:
+        raise TaskError("the board's code on disk changed since this process started "
+                        f"(loaded {LOADED_CODE}, on disk {current}): restart it, such as "
+                        "the MCP server, then claim again")
 
 
 class TaskError(ValueError):
@@ -150,6 +179,27 @@ class Board:
             out["diff"] = _diff_stats(diff)
         return out
 
+    def submit_pair(self, kind: str, project: str, commit: str, payload, sides,
+                    caller: str = "cli") -> dict:
+        """Posts the task twice, each copy held for one side's worker patterns
+        and naming the other; a worker's bundle never names the other copy."""
+        sides = [_patterns(side) for side in sides or []]
+        if len(sides) != 2 or not all(sides):
+            raise TaskError("a pair takes two sides, each with a worker pattern")
+        first = self.submit(kind, project, commit, payload, caller, sides[0])
+        try:
+            second = self.submit(kind, project, commit, payload, caller, sides[1])
+        except TaskError:
+            self.withdraw(first["task_id"], "the other copy of its pair was refused")
+            raise
+        ids = [first["task_id"], second["task_id"]]
+        for i, task_id in enumerate(ids):
+            with self._locked(task_id) as task:
+                task["pair"] = {"id": ids[0], "side": SIDES[i], "other": ids[1 - i]}
+                self._write(task)
+        return {"pair": ids[0], "tasks": [{**out, "side": SIDES[i], "workers": sides[i]}
+                                          for i, out in enumerate((first, second))]}
+
     def get(self, task_id: str, caller_tokens: Optional[int] = None) -> dict:
         with self._locked(task_id) as task:
             view = _view(task)
@@ -222,6 +272,7 @@ class Board:
     # Workers
 
     def claim(self, task_id: str, worker: str) -> dict:
+        _check_code()
         with self._locked(task_id) as task:
             if task["state"] in FINISHED:
                 raise TaskError(f"task {task_id} is {task['state']}")
@@ -263,6 +314,7 @@ class Board:
 
     def submit_result(self, task_id: str, worker: str, items, note: str = "") -> dict:
         """note: for a kind that takes one, why an answer has no items."""
+        _check_code()
         with self._locked(task_id) as task:
             if task["state"] == WITHDRAWN:
                 raise TaskError(f"task {task_id} is withdrawn")
@@ -482,6 +534,8 @@ def _view(task: dict) -> dict:
         view["failure"] = task["failure"]
     if task.get("withdrawn"):
         view["withdrawn"] = task["withdrawn"]
+    if task.get("pair"):
+        view["pair"] = task["pair"]
     if task["claim"] and task["claim"]["missing"]:
         view["missing_files"] = task["claim"]["missing"]
     return view

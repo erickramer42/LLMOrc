@@ -9,7 +9,8 @@
       "never": ["local/", "private/"],
       "worktrees": "../example-project-worktrees",
       "workers": [],
-      "unrun_cancels": []
+      "unrun_cancels": [],
+      "pair": {"sides": [["strong-worker-*"], ["other-worker"]], "paths": ["core/"], "labels": ["safety"]}
     }
   }
 }

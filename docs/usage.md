@@ -294,6 +294,8 @@ python -m tasks list --state open
 python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
 # Hold an open task for workers whose names match a pattern; others neither see nor claim it
 python -m tasks reserve <task_id> [<task_id> ...] --workers 'havne-sub-*'
+# Post it twice, side A held for the first pattern and side B for the second; each names the other
+python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> --pair 'havne-sub-*' stdio
 
 # Worker without MCP: items.json is a list of {finding, verdict, file, quote, reason} for a
 # second_read, {finding, severity, file, quote, claim} for a large_diff_read
@@ -336,6 +338,13 @@ python -m tasks pr-submit --project <name> --pr <n>     # a large_diff_read of t
 python -m tasks pr-review --project <name> --pr <n> [--wait 600]   # once answered: APPROVE, REQUEST_CHANGES or COMMENT
 python -m tasks pr-review --project <name> --pr <n> --require-checks   # an APPROVE only once every check at the head passed
 ```
+
+A `pair` entry in `projects.json`, `{"sides": [["havne-sub-*"], ["stdio"]],
+"paths": ["core/"], "labels": ["safety"]}`, makes `pr-submit` and `pr-watch`
+post a read twice when the change touches a listed path prefix or the pull
+request carries a listed label; `pr-submit --pair` pairs any read. The
+review posts side A's answer alone, side B's is measured only, and a push
+withdraws side B only with side A (ADR-0006, amendment of 2026-12-03).
 
 The review names the worker that read the change; a `workers` list in
 `projects.json` limits which workers' reads are posted. An `unrun_cancels`

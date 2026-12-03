@@ -283,9 +283,13 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
     return []
 
 
-def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None) -> dict:
+def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
+           pair: Optional[bool] = None) -> dict:
     """Posts a large_diff_read of the pull request's change at its head, or a
-    COMMENT when the change is over the kind's cap."""
+    COMMENT when the change is over the kind's cap. With pair None, the read is
+    posted as a pair when the project's pair rule covers the change; True
+    always pairs, False never. Side A's copy is the record's task, whose
+    answer a review posts; side B's is pair_task, measured only."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -295,9 +299,13 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None)
     try:
         head = proj.resolve(pull["head"])
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
-        lines, files = proj.diff(base, head)[2:]
+        _, changed, lines, files = proj.diff(base, head)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head and base into the clone") from None
+    if pair and proj.pair is None:
+        raise TaskError(f"project {project!r} has no pair rule in projects.json")
+    sides = (proj.pair.sides if proj.pair and (pair or (
+        pair is None and proj.pair.covers(changed, pull["labels"]))) else None)
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "created_utc": _now(), "task_id": None, "review": None}
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
@@ -308,9 +316,14 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None)
     else:
         made = _checkout(proj, number, head)
         try:
-            out = board.submit(kinds.LARGE_DIFF_READ, project, head,
-                               {"base": base, "files": [], "question": QUESTION.format(n=number)},
-                               caller=f"pr-{number}")
+            payload = {"base": base, "files": [], "question": QUESTION.format(n=number)}
+            if sides:
+                out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
+                                        sides, caller=f"pr-{number}")
+                out, record["pair_task"] = out["tasks"][0], out["tasks"][1]["task_id"]
+            else:
+                out = board.submit(kinds.LARGE_DIFF_READ, project, head, payload,
+                                   caller=f"pr-{number}")
         except TaskError:
             if made:
                 proj.remove_worktree(made, head)

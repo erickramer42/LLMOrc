@@ -13,7 +13,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
@@ -21,6 +21,17 @@ SHA = re.compile(r"[0-9a-f]{7,40}")
 
 class ProjectError(ValueError):
     """A project, commit or path a task cannot use; the message says why."""
+
+
+class PairRule(NamedTuple):
+    """Which pull request reads pr-submit posts as a pair, and each side's workers."""
+    sides: Tuple[Tuple[str, ...], ...]
+    paths: Tuple[str, ...]
+    labels: Tuple[str, ...]
+
+    def covers(self, changed: List[str], labels: List[str]) -> bool:
+        return (bool(set(labels) & set(self.labels))
+                or any(path.startswith(self.paths) for path in changed if self.paths))
 
 
 def projects_path() -> Path:
@@ -39,6 +50,7 @@ class Project:
     worktrees: Optional[Path] = None
     workers: Tuple[str, ...] = ()
     unrun_cancels: Tuple[str, ...] = ()
+    pair: Optional[PairRule] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
@@ -242,4 +254,17 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])),
                    github=entry.get("github"), worktrees=Path(trees) if trees else None,
                    workers=tuple(entry.get("workers", [])),
-                   unrun_cancels=tuple(entry.get("unrun_cancels", [])))
+                   unrun_cancels=tuple(entry.get("unrun_cancels", [])),
+                   pair=_pair_rule(entry.get("pair"), name))
+
+
+def _pair_rule(entry, name: str) -> Optional[PairRule]:
+    if entry is None:
+        return None
+    sides = entry.get("sides") if isinstance(entry, dict) else None
+    if (not isinstance(sides, list) or len(sides) != 2
+            or not all(isinstance(side, list) and side for side in sides)):
+        raise ProjectError(f"project {name!r}: pair.sides takes two lists of worker patterns")
+    return PairRule(tuple(tuple(str(w) for w in side) for side in sides),
+                    tuple(str(p) for p in entry.get("paths", [])),
+                    tuple(str(label) for label in entry.get("labels", [])))
