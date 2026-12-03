@@ -425,19 +425,25 @@ def _concern_files(board: Board, record: dict) -> List[str]:
 
 
 def _fix_base(proj: Project, posted: List[dict], head: str) -> dict:
-    """The latest review at a head the new head descends from, when it is an APPROVE."""
+    """The review at the nearest earlier head the new head descends from (by
+    commits, the latest posted on a tie), when it is an APPROVE."""
+    behind = []
     for record in posted:
         try:
             if proj.git("merge-base", record["head"], head).strip() != record["head"]:
                 continue
+            behind.append((int(proj.git("rev-list", "--count", f"{record['head']}..{head}")),
+                           record))
         except ProjectError:
             continue
-        if record["review"]["event"] == APPROVE:
-            return record
+    if not behind:
+        raise NotEligible("no approval at an earlier head that the new head descends from: "
+                          "run pr-submit")
+    record = min(behind, key=lambda b: b[0])[1]
+    if record["review"]["event"] != APPROVE:
         raise NotEligible(f"the latest review this head descends from, at {record['head'][:12]}, "
                           f"is a {record['review']['event']}: run pr-submit")
-    raise NotEligible("no approval at an earlier head that the new head descends from: "
-                      "run pr-submit")
+    return record
 
 
 def _same_change(proj: Project, prior: dict, head: str, main: str) -> Tuple[str, List[str]]:

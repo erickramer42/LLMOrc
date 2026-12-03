@@ -180,10 +180,11 @@ green CI run or a new push, and to run the next step by hand. Four changes:
   unanswered one, and it never fetches: the head and base come into the
   clone as before.
 - **The latest review decides a re-approval.** `pr-reapprove` now starts
-  from the latest posted review at a head the new head descends from, and
-  refuses unless that review is an APPROVE. Before, it took the latest
-  APPROVE, so a REQUEST_CHANGES or COMMENT at a later head of the same
-  branch was passed over.
+  from the review at the nearest earlier head the new head descends from,
+  counted in commits (posting times have one-second steps, so two
+  reviews can tie), and refuses unless that review is an APPROVE. Before,
+  it took the latest APPROVE, so a REQUEST_CHANGES or COMMENT at a later
+  head of the same branch was passed over.
 - **Who read it.** The review names the worker that claimed the read (a
   worker on the MCP server over stdio is named as a local MCP client),
   and the record keeps it. A project may list `workers` in

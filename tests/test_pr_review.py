@@ -1,5 +1,6 @@
 """Tests of pull request reviews from the board (ADR-0013) against a fake gh."""
 
+import itertools
 import json
 import sys
 import unittest
@@ -270,6 +271,8 @@ class FlowTests(PullTestCase):
         self.assertIn("worktree_removed_utc", record)
 
     def test_a_later_review_that_is_not_an_approval_stops_a_reapproval(self):
+        clock = (f"2026-12-03T00:00:{59 - i:02d}Z" for i in itertools.count())
+        self.enterContext(mock.patch.object(pr_review, "_now", side_effect=clock))
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(rec["task_id"], [blocker(severity="concern")])
         pr_review.review(self.board, "demo", 5, self.gh)
