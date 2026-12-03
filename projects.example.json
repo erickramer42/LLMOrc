@@ -11,6 +11,7 @@
       "workers": [],
       "unrun_cancels": [],
       "profile": "profiles/havne",
+      "claim_minutes": 60,
       "pair": {"sides": [["strong-worker-*"], ["other-worker"]], "paths": ["core/"], "labels": ["safety"]}
     }
   }

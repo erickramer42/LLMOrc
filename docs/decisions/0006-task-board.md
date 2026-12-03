@@ -293,3 +293,28 @@ and refuses both while they differ, telling the worker to restart the
 process. A process older than b8 has no such check; every server is
 restarted once on b8. `BOARD_VERSION` becomes `b8` and the server's
 version 0.11.0; kinds, items and checks are unchanged.
+
+## Amendment (2026-12-03): a claim lease, board b9
+
+A claim had no end. On 2026-12-03 Lumo held the read of Havne #81 for two
+hours after its server restarted, with no answer coming, and `pr-watch`
+waited on it. A claim now lasts a project's lease, `claim_minutes` in
+`projects.json` (a whole number, 1 or more; 60 when absent), counted from
+the claim or from the worker's last answer. When the lease passes:
+
+- **No answer sent:** the claim ends and the task reopens. Its holds
+  (b7) and its pair (b8) stay, so the same workers may claim it again.
+  The record keeps the ended claim in `claims`; the view lists each as
+  `expired_claims` (worker, claimed and expired times) and `list_tasks`
+  shows their count, with the current claim's worker.
+- **An answer sent and a retry pending:** the task finishes on what it
+  has, as a second answer would: items that passed stand, rejected ones
+  become unverified. The view shows `claim_expired_utc`.
+
+A late answer is refused and says when the claim expired and what the
+task is now: open, claimed by another worker, or finished. The lease is
+checked whenever a task is read (get, peek, wait, list, claim, answer),
+so no timer runs. A worker on a long read answers within the lease or
+loses the claim. `BOARD_VERSION` becomes `b9` and the server's version
+0.12.0, since views and list rows gain fields; kinds, items and checks
+are unchanged.
