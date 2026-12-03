@@ -10,6 +10,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools findings <file or -> --repo R [--commit HEAD]
     python -m agent_tools mutants <plan.json> --worktree W [--no-baseline]
     python -m agent_tools mutants --recover --worktree W
+    python -m agent_tools where <symbol> [--repo R] [--commit HEAD]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -22,6 +23,10 @@ the repository at the commit (text whose cites read path:line followed by
 a backticked quote, or a JSON list of {claim, file, line, quote}). mutants
 runs a plan (agent_tools/mutants.py says its format and rules) and is the
 one command that writes in the project: the mutated file, always restored.
+where names a symbol's definitions, callers and tests with file:line at the
+commit (C, C++, QML and Python, from git objects, no checkout needed); it
+exits 1 when nothing at the commit defines the symbol, and 2 when the
+repository or commit cannot be read.
 From any directory, `python <repo>/agent_tools` works the same.
 """
 
@@ -37,7 +42,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, build_log, ctest_log, findings, mutants,  # noqa: E402
-                         ninja_state, pytest_log, unittest_log)
+                         ninja_state, pytest_log, unittest_log, where)
 from agent_tools.logtext import read_log  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -267,6 +272,22 @@ def mutants_command(args) -> int:
     return status
 
 
+def where_command(args) -> int:
+    try:
+        answer = where.find(args.repo, args.symbol, args.commit)
+    except where.WhereError as exc:
+        print(f"cannot answer where: {exc}", file=sys.stderr)
+        return 2
+    status = 0 if answer.definitions else 1
+    if not (answer.definitions or answer.callers or answer.tests or answer.left_out):
+        print(f"no {args.symbol} in the code files at {answer.commit[:12]}", file=sys.stderr)
+        return 1
+    if args.json:
+        return _json(where.as_json(answer) | {"digest": where.describe(answer)}, status)
+    print("\n".join(where.describe(answer)))
+    return status
+
+
 def _json(payload: dict, status: int) -> int:
     payload["version"] = VERSION
     print(json.dumps(payload, indent=1, default=str))
@@ -275,8 +296,8 @@ def _json(payload: dict, status: int) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m agent_tools",
-                                     description="Short answers about builds, tests, findings "
-                                                 "and mutants.")
+                                     description="Short answers about builds, tests, findings, "
+                                                 "mutants and symbols.")
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("ctest", help="What failed in a ctest log, and where")
     c.add_argument("log")
@@ -303,7 +324,11 @@ def main(argv=None) -> int:
     m.add_argument("--recover", action="store_true", help="put back a dead run's backup")
     m.add_argument("--step", help=argparse.SUPPRESS)
     m.add_argument("--logs", help=argparse.SUPPRESS)
-    for p in (c, b, t, s, f, m):
+    w = sub.add_parser("where", help="A symbol's definitions, callers and tests at a commit")
+    w.add_argument("symbol", help="a name, Class::name or Class.name")
+    w.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    w.add_argument("--commit", default="HEAD")
+    for p in (c, b, t, s, f, m, w):
         p.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "mutants":
@@ -315,7 +340,8 @@ def main(argv=None) -> int:
         print(f"no such log: {args.log}", file=sys.stderr)
         return 2
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
-            "stale": stale_command, "findings": findings_command}[args.command](args)
+            "stale": stale_command, "findings": findings_command,
+            "where": where_command}[args.command](args)
 
 
 if __name__ == "__main__":

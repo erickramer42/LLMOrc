@@ -120,3 +120,42 @@ the log holds neither, so a log it cannot read never reads as a pass.
 The parser is tested on output written in pytest 8's format; no real
 pytest log has been read yet, and other runners are not read.
 `agent_tools.VERSION` becomes 0.3.0.
+
+## Amendment (2026-12-03): where a symbol is defined and used, version 0.4.0
+
+Havne's sessions spend most of their tool output reading files, often a
+chain of grep, sed and cat calls to find where a symbol is defined, who
+calls it and which tests reach it, each call re-reading a large context.
+A new command, `where <symbol> [--repo R] [--commit C]`, answers that in
+one call: the symbol's definitions, its callers outside tests and its
+uses in tests, each with `file:line`, the enclosing function or test,
+and the line itself, clipped. It takes a name, `Class::name` or
+`Class.name`; a qualified symbol keeps the definitions in that class and
+the uses written as a member access.
+
+It reads git objects at the commit (`git grep` for the files that name
+the symbol, one `git cat-file --batch` for their text), so it needs no
+checkout and never sees uncommitted edits. Each file goes through the
+repo index's symbol pass (`index_symbols.py`, standard library only,
+beside the Python harvest): Python through `ast` and `tokenize`; C, C++
+and QML through regular expressions and a brace scan on text with
+comments and string contents blanked. It knows functions, declarations,
+classes, structs, enums and enumerators, namespaces, macros, typedefs
+and aliases, variables outside function bodies, and QML components,
+functions, properties, signals and ids. A test is a file under a
+`test`, `tests`, `testing`, `unittests` or `autotests` folder, or named
+`test_*`, `tst_*`, `*_test` or `conftest.py`. The C++ pass is a
+heuristic, not a compiler: a definition made through a macro, or a call
+through a pointer or a template it cannot see, is missed, and a name
+used for several things is listed under all of them.
+
+The answer stays short: ten definitions, 25 callers and 12 test sites
+at most, the rest counted per file; on Havne at `1720f19a` the busiest
+class name gives under 5 KB, in about half a second. Forward
+declarations and Python imports are counted, not listed, and a Python
+file that does not parse is named. It exits 0 when the commit defines
+the symbol; 1 when nothing defines it, after listing any uses, or when
+no code file names it at all; 2 when the repository, commit or symbol
+cannot be read. `agent_tools` now also imports `index_symbols`, and the
+indexer takes its language extensions from it. `agent_tools.VERSION`
+becomes 0.4.0.

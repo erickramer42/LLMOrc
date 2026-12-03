@@ -471,7 +471,7 @@ schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
 
 ## Agent tools
 
-Short answers about builds, tests, findings and mutants, with no model
+Short answers about builds, tests, findings, mutants and symbols, with no model
 ([ADR-0007](decisions/0007-agent-tools.md)). Each runs from any directory
 as `python <repo>/agent_tools`, and each takes `--json`.
 
@@ -495,7 +495,15 @@ python -m agent_tools findings <file or -> --repo <clone or worktree> [--commit 
 # A mutant plan, and recovery after a run that died
 python -m agent_tools mutants <plan.json> --worktree <worktree> [--no-baseline]
 python -m agent_tools mutants --recover --worktree <worktree>
+
+# A symbol's definitions, callers and tests with file:line at a commit (C, C++, QML, Python)
+python -m agent_tools where <name, Class::name or Class.name> [--repo <clone>] [--commit <sha>]
 ```
+
+`where` reads the commit's git objects, so it needs no checkout. It
+exits 1 when nothing at the commit defines the symbol (listing any uses)
+and 2 when the repository or commit cannot be read
+([ADR-0007](decisions/0007-agent-tools.md), amendment of 2026-12-03).
 
 `ctest` reads the build directory from the log's `Test project` line. A
 finding in text cites `path:line` followed by a backticked quote; JSON is a

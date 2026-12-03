@@ -359,6 +359,10 @@ changed.
   `pr-reapprove` from approving while the title, body or a commit message
   holds a refused string; `pr-watch` posts one COMMENT naming each line
   and approves from the same read once the text is gone. Tests 375.
+- `agent_tools where` (ADR-0007 amendment, 0.4.0): a symbol's definitions,
+  callers and tests with `file:line` at a commit, read from git objects
+  through the index's new symbol pass (`index_symbols.py`) for C, C++, QML
+  and Python, in one short answer. Tests 379.
 
 ## Features and measurements, in detail
 
