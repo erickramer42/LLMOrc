@@ -86,8 +86,8 @@ follows the verdict, so a CI job or a hook can gate on it:
 
 `--golden` exits 1 when any test fails. Run ad-hoc reviews
 from a scratch directory if you don't intend to commit the record;
-retrieval still works, since the index is read from next to
-`retrieval.py`.
+retrieval still works, since the index is read from the profile's
+`index_file`, a path relative to the profile's folder.
 
 An accepted reviewer reply takes a median of 83 s on a local 12 GB GPU,
 and a reply that thinks to the output cap a median of 266 s, so a full
@@ -476,7 +476,10 @@ python -m agent_tools ctest <log> [--build-dir <dir>] [--config Release] [--no-s
 
 # A build or CI log: each failed step's first error, repeats collapsed
 python -m agent_tools build <log> [--build-dir <dir>]
-# Both also digest any Python unittest runs in the log (totals, each FAIL or ERROR at file:line)
+# Both also digest any Python unittest and pytest runs in the log (totals, each FAIL or ERROR at file:line)
+
+# A pytest or unittest log alone, for a project without ctest; exits 2 when the log holds neither
+python -m agent_tools tests <log>
 
 # Test binaries older than their sources, in a Ninja tree
 python -m agent_tools stale --build-dir <dir> [--config Release] [<test name or binary> ...]
@@ -533,7 +536,18 @@ LLM purpose summaries:
 
 ```sh
 python orchestrator.py --index ../qttune --no-llm
+python orchestrator.py --index examples/toy --no-llm --project toy
 ```
+
+The profile's `index` names the language: `c` (C, C++ and QML: typedefs,
+numeric constants, Qt queued-connection call sites) or `python` (classes,
+enums, type aliases and upper-case module constants, read with the
+standard library's `ast`). The index takes the profile's layers and is
+written to the profile's `index_file` unless `--index-out` says
+otherwise; Havne's is `repo_context.json`. In a git work tree it reads
+the files git keeps, so ignored files (a virtual environment, build
+output) are left out. A Python file that does not parse is listed under
+`parse_errors` and indexed without its harvest.
 
 The index describes one tree. Index the commit a diff starts from: a
 review warns when the diff's base differs from the indexed files.
@@ -691,8 +705,8 @@ its reply and findings and no outcome. `score` refuses until every
 finding is labeled in `eval_harness/outside_labels.json`.
 
 Any review can use another index: `python orchestrator.py --index REPO
---no-llm --index-out PATH` writes one without touching
-`repo_context.json`, and `--index-file PATH` on a review, or on
+--no-llm --index-out PATH` writes one without touching the profile's
+index file, and `--index-file PATH` on a review, or on
 `round1 run` and `round2 run`, retrieves from it. The record names the
 file under `metadata.repo_context_pack.index_file`.
 

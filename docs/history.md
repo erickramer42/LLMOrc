@@ -345,6 +345,15 @@ changed.
   answer is refused. `pr-submit --fresh`, and `pr-watch` on its own,
   read a head again when its read failed or was withdrawn, twice at most
   (ADR-0013). Server 0.12.0. Tests 362.
+- A repo index per language (ADR-0016 amendment): a profile's `index`
+  names `c` or `python` and its `index_file`; the Python harvest reads
+  classes, enums, type aliases and constants with `ast`. The indexer
+  reads the files git keeps and takes layers from the profile; Havne's
+  index from a clean `e0c4c31` clone is unchanged. The toy gets a Python
+  index (`toy-3`). `agent_tools` 0.3.0 (ADR-0007 amendment) digests
+  pytest runs, and `tests` reads a test log without ctest. The MCP
+  server's description and the command line's help no longer name a
+  codebase. Tests 373.
 
 ## Features and measurements, in detail
 

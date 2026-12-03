@@ -31,9 +31,12 @@ Python repository in `examples/toy/` and is the one to copy.
    is a file with that layer's rules. A layer whose rules differ (a
    library that must stay free of I/O or of a framework) is where this
    pays off.
-4. Set `index`. The repo indexer harvests C and C++ types, constants
-   and Qt call sites only, so another language sets it to false and
-   reviews without a context pack.
+4. Set `index` to the language the repo indexer harvests for you:
+   `c` (C, C++ and QML) or `python`; another language sets it to false
+   and reviews without a context pack. Build the index with
+   `python orchestrator.py --index <repo> --no-llm --project <name>`;
+   it goes to `repo_context.json` in the profile's folder, or to the
+   path `index_file` names. Index the commit your diffs start from.
 5. Name the folder in the project's `projects.json` entry,
    `"profile": "profiles/<name>"` (relative to `projects.json`; the shape
    is in `projects.example.json`), and review with `--project <name>`
@@ -50,7 +53,7 @@ fingerprint.
 | Piece | Where | For another codebase |
 |---|---|---|
 | Models | `MODELS` in [config.py](../config.py) | Shared by every profile. Keep `NUM_CTX` large enough for the prompt plus the reviewer's thinking (see below). |
-| The repo index | [indexer.py](../indexer.py) | C, C++ and Qt only; set `index` false until a harvest for your language exists. |
+| The repo index | [indexer.py](../indexer.py), [index_python.py](../index_python.py) | C, C++ and Qt, or Python; set `index` false until a harvest for your language exists. |
 | Fixtures and the golden suite | [review_fixtures.py](../review_fixtures.py), `CASES` in [eval_harness/bakeoff.py](../eval_harness/bakeoff.py) | Havne's measurement set; `--golden` refuses `--project`. |
 | A corpus | `docs/fixtures/corpus.json` and [eval_harness/corpus.py](../eval_harness/corpus.py) | The measurement tools run Havne's profile. For your own, reverse a few bug-fix commits: each reverse diff reintroduces a known bug, which gives recall; add one or two clean forward diffs for a false-positive rate. |
 
@@ -85,7 +88,8 @@ each project from the git-ignored `projects.json` (its root, rule
 folder, always-listed files, denylist and never-listed paths; the shape
 is in `projects.example.json`). The agent tools take the build
 directory from the ctest log, the repository and commit as arguments,
-and a mutant plan's build and test commands as templates
+and a mutant plan's build and test commands as templates; `tests`
+digests a pytest or unittest log
 ([usage.md](usage.md#agent-tools)).
 
 ## Troubleshooting

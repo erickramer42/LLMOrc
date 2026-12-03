@@ -108,3 +108,54 @@ is `toy-2`.
   without a pack until its own harvest exists.
 - `docs/portability_guide.md` becomes "add a profile", and backlog #10
   closes.
+
+## Amendment (2026-12-03): a repo index per language, Python first
+
+A profile with `index` false reviewed without a context pack, and only
+C, C++ and QML had a harvest, so the README's claim that a project is a
+config entry and a profile folder held only partly.
+
+**`index` names a language:** false, `c` (C, C++ and QML: typedefs,
+numeric constants, Qt queued-connection call sites, as before) or
+`python`. Any other value, `true` included, is refused, since it names
+no harvest. `index_file` is the index a review reads when it is given
+no `--index-file`, and where `orchestrator --index --project NAME`
+writes; a path relative to the profile's folder, `repo_context.json`
+there when absent. Havne's profile says `c` and
+`../../repo_context.json`, so its reviews read the same committed index
+and records name it `repo_context.json` as before.
+
+**The Python harvest** (`index_python.py`) uses the standard library's
+`ast` and no other parser. From a module's top level it takes classes
+(annotated fields and public methods, with `__init__`, as a compact
+declaration; the docstring's first paragraph), enums with their literal
+values, type aliases (`type X = ...` and `X: TypeAlias = ...`) and
+upper-case names bound to a one-line literal of at most 80 characters.
+Its entries have the C harvest's shape, so retrieval and the pack's
+format are unchanged; Python has no call sites to harvest. With
+`--no-llm` a module's purpose is its docstring's first paragraph. A file
+that does not parse is listed under the index's `parse_errors` and kept
+without a harvest. Functions are not harvested: the pack has no section
+for them, and adding one is a pack-format change.
+
+**What the indexer reads.** In a git work tree it reads the files git
+keeps (tracked, and untracked but not ignored), so a virtual
+environment, build output or a nested worktree under an ignored folder
+is left out; elsewhere it walks the folder as before. Layers come from
+the profile's map, not the default profile's. Each index records its
+`language` and `parse_errors`. Blob ids were null for a root inside a
+git repository's subdirectory, because `git hash-object --stdin-paths`
+reads paths from the top of the work tree; the indexer now passes
+absolute paths.
+
+**Checked.** Havne's index built from a clean clone at `e0c4c31` is
+byte-identical before and after the change, apart from `index_version`
+and the two new keys, and matches the committed `repo_context.json` in
+its files, layers, blob ids, types, constants and call sites. Havne's
+prompts, packs and fingerprints are unchanged.
+
+**The toy has a Python index**, `profiles/toy/repo_context.json`, built
+with `--no-llm` from `examples/toy`. Its reviews now carry a pack, so
+its version is `toy-3`; the toy's test checks the pack's file line and a
+base check of one file with no mismatch. The MCP server's review tools
+still use the default profile.

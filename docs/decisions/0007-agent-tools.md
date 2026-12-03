@@ -104,3 +104,19 @@ has already digested as a failed test's output, so each failure is
 named once. On that log the digest is
 four lines, naming `tests_mcp/test_http.py:137` and its
 `AssertionError`. `agent_tools.VERSION` becomes 0.2.0.
+
+## Amendment (2026-12-03): pytest output, version 0.3.0
+
+`ctest` and `build` read only unittest among Python runners, and a
+project without ctest had no command for its test log. `ctest` and
+`build` now also digest pytest runs (`agent_tools/pytest_log.py`): each
+run's totals line, and each FAILURES or ERRORS block named by its node
+id from the short test summary, with the block's last `path:line` and
+its `E` lines. A summary line with no block (`--tb=no`) still counts as
+a failure; captured output is skipped. A run fails when its totals name
+a failure or an error, or when it holds a failure. A new command,
+`tests <log>`, digests a pytest or unittest log alone and exits 2 when
+the log holds neither, so a log it cannot read never reads as a pass.
+The parser is tested on output written in pytest 8's format; no real
+pytest log has been read yet, and other runners are not read.
+`agent_tools.VERSION` becomes 0.3.0.
