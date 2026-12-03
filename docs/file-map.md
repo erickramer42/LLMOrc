@@ -72,6 +72,7 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tasks/pr_service.py` | `pr-watch` for a scheduler: one pass under a lock, its rotating log, the health file and the thresholds `pr-watch-health` checks; the token from the environment, redacted from every line written. |
 | `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `withdraw`, `claim`, `submit-result`, `pr-submit`, `pr-review`, `pr-reapprove`, `pr-watch`, `pr-hold`, `pr-watch-service`, `pr-watch-health`, `rules`. |
 | `scripts/run_tasks.py` | `python -m tasks` from any working directory, for a scheduled task. |
+| `scripts/pr_watch_alert.ps1` | A Windows notification when `pr-watch-health` exits 1, for a scheduled task. |
 | `projects.example.json` | The shape of the git-ignored `projects.json`. |
 | `tests/test_tasks.py` | The board's tests on a temporary repository with a worktree. |
 | `tests/test_tasks_large_diff.py` | `large_diff_read`'s tests on the same repository. |

@@ -241,6 +241,8 @@ The reviewer now runs from the operating system's scheduler:
   expires within seven days. Each threshold is a flag.
 
 Havne's merges now depend on the reviewing machine being on, awake and
-holding a valid token. The health check reports these problems; it does
-not notify anyone by itself, and Havne's documented break-glass path
-remains the way around an outage.
+holding a valid token. The health check reports these problems, and on
+Windows `scripts/pr_watch_alert.ps1`, run by a second scheduled task while
+the account is logged on, shows them as a desktop notification with no
+added dependency. Havne's documented break-glass path remains the way
+around an outage.

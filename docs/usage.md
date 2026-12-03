@@ -425,6 +425,16 @@ a laptop, clear that condition in Task Scheduler. A sleeping machine runs
 no passes, which `pr-watch-health` reports as stale. Remove the task with
 `schtasks /Delete /TN "llmorch pr-watch <name>" /F`.
 
+`scripts/pr_watch_alert.ps1` runs `pr-watch-health` and, when it exits 1,
+shows a Windows notification with the first three problems. Register it
+every 15 minutes, without a password, so it runs while the account is
+logged on:
+
+```bat
+schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
+  /TR "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"<repo>\scripts\pr_watch_alert.ps1\" -Project <name> -Python \"<python.exe>\""
+```
+
 ## Agent tools
 
 Short answers about builds, tests, findings and mutants, with no model
