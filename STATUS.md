@@ -73,15 +73,17 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   commit, and runs a mutant plan with a checked restore. No model. Run
   on real Havne logs and one real cold-read finding; the mutant runner
   only on stand-in commands. No session's saving has been counted.
-- **Twenty-sixth measurement, registered (ADR-0002), not run:**
-  `verify_findings` on findings by a hosted model and a held-out local
-  one (`gpt-oss:20b`), native and quoted, plus a hand-written control
-  of known-true findings, on corpus v2. It decides what the docs may
-  claim for each reviewer and format, and whether line-number mapping
-  is registered as a judge change. The runner (`eval_harness/outside.py`)
-  and the hand-written control are built; no review has run. Next: the
-  hosted model's reviews and their labels; the local ones need the GPU.
-  Then concurrent agent calls, measured.
+- **Twenty-sixth measurement, registered (ADR-0002), reviews in, not
+  scored:** `verify_findings` on findings by a hosted model and a
+  held-out local one (`gpt-oss:20b`), native and quoted, plus a
+  hand-written control of known-true findings, on corpus v2. It decides
+  what the docs may claim for each reviewer and format, and whether
+  line-number mapping is registered as a judge change. The hosted
+  model's 90 reviews and 35 of the local model's 36 runs are recorded;
+  the control's and the hosted model's 619 findings are labeled
+  (`eval_harness/outside_labels.json`), the local model's 60 are not, and
+  no check has run. Next: label those 60, commit the records with the
+  results, then score. Then concurrent agent calls, measured.
 
 The shipped prompt is v11.1.
 

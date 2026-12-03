@@ -1,6 +1,2311 @@
 {
   "about": "Hand labels of the twenty-sixth measurement's findings (ADR-0002): each finding of each record under coach_artifacts/measurement_outside_*.json, keyed by record id and #n in the record's order of findings, judged against its fixture's post_rev (docs/fixtures/corpus_v2.json) from the finding's own text. A label is a known-bug id of the fixture, a term in eval_harness/corpus_labels.json's 'valid' list or in 'valid' here, or a false class from corpus_labels.json's 'classes' or from 'classes' here. Labels are written before scoring, and score refuses while any finding has none.",
-  "classes": {},
-  "valid": [],
-  "records": {}
+  "classes": {
+    "real-other": "valid: the post-state confirms the claim as real wrong behavior that no known bug of the fixture covers",
+    "no-defect": "false: the claim's facts are true of the post-state, but no wrong behavior follows (harmless, style, or a consequence the code rules out)"
+  },
+  "valid": [
+    "real-other"
+  ],
+  "records": {
+    "outside_20261122_070138_0feea4": {
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "staging_clear_per_frame"
+        ],
+        "#3": [
+          "drops_unreported_when_saturated"
+        ]
+      }
+    },
+    "outside_20261122_070138_45e2ef": {
+      "labels": {
+        "#1": [
+          "poll_needs_filter_at_parse"
+        ]
+      }
+    },
+    "outside_20261122_070138_4e8136": {
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "staging_clear_per_frame"
+        ],
+        "#3": [
+          "drops_unreported_when_saturated"
+        ]
+      }
+    },
+    "outside_20261122_070138_583093": {
+      "labels": {
+        "#1": [
+          "poll_ignored"
+        ]
+      }
+    },
+    "outside_20261122_070138_5a7b74": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ]
+      }
+    },
+    "outside_20261122_070138_682a1a": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ]
+      }
+    },
+    "outside_20261122_070138_6b0207": {
+      "labels": {
+        "#1": [
+          "poll_needs_filter_at_parse"
+        ]
+      }
+    },
+    "outside_20261122_070138_6e8f71": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ]
+      }
+    },
+    "outside_20261122_070138_b9fa84": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ]
+      }
+    },
+    "outside_20261122_070138_c9246c": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ]
+      }
+    },
+    "outside_20261122_070138_dc0d84": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ]
+      }
+    },
+    "outside_20261122_070138_e0f015": {
+      "labels": {
+        "#1": [
+          "poll_ignored"
+        ]
+      }
+    },
+    "outside_20261122_070139_455477": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "payload_length_unclamped"
+        ]
+      }
+    },
+    "outside_20261122_070139_a44906": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "payload_length_unclamped"
+        ]
+      }
+    },
+    "outside_20261122_071430_1274cc": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "backoff_overshoot"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "other-fp"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071430_3bd1f5": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ],
+        "#2": [
+          "real-other"
+        ],
+        "#3": [
+          "real-other"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071430_5f25d5": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ],
+        "#2": [
+          "real-other"
+        ],
+        "#3": [
+          "real-other"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261122_071430_a3c0aa": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "real-other"
+        ],
+        "#4": [
+          "real-other"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071430_fa1284": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ],
+        "#2": [
+          "real-other"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071433_39f4f4": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ],
+        "#2": [
+          "real-other"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071433_7a4d58": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ],
+        "#2": [
+          "real-other"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071434_413a6c": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ],
+        "#2": [
+          "real-other"
+        ],
+        "#3": [
+          "real-other"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261122_071434_4470a1": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ],
+        "#2": [
+          "real-other"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071434_96aba2": {
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ],
+        "#2": [
+          "real-other"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071507_2fd9c0": {
+      "labels": {
+        "#1": [
+          "staging_clear_per_frame"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "invariant-elsewhere"
+        ],
+        "#8": [
+          "unlisted",
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect",
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "unlisted"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "no-defect"
+        ],
+        "#15": [
+          "no-defect"
+        ],
+        "#16": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071507_46a38c": {
+      "labels": {
+        "#1": [
+          "staging_clear_per_frame"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "unlisted"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect",
+          "unlisted"
+        ],
+        "#14": [
+          "no-defect"
+        ],
+        "#15": [
+          "no-defect"
+        ],
+        "#16": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071507_6c5350": {
+      "labels": {
+        "#1": [
+          "staging_clear_per_frame"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "invariant-elsewhere",
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "other-fp"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "unlisted"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "unlisted",
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071507_89a8ba": {
+      "labels": {
+        "#1": [
+          "staging_clear_per_frame"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "other-fp"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "unlisted"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071507_eba6a1": {
+      "labels": {
+        "#1": [
+          "staging_clear_per_frame"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect",
+          "no-defect"
+        ],
+        "#9": [
+          "unlisted"
+        ],
+        "#10": [
+          "no-defect",
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "real-other"
+        ]
+      }
+    },
+    "outside_20261122_071511_15b71c": {
+      "labels": {
+        "#1": [
+          "staging_clear_per_frame"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "other-fp"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "unlisted"
+        ],
+        "#14": [
+          "no-defect"
+        ],
+        "#15": [
+          "no-defect"
+        ],
+        "#16": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071511_43156b": {
+      "labels": {
+        "#1": [
+          "staging_clear_per_frame"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "other-fp"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "unlisted"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071511_a785aa": {
+      "labels": {
+        "#1": [
+          "staging_clear_per_frame"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "other-fp"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "unlisted"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "unlisted"
+        ],
+        "#14": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071511_cd4725": {
+      "labels": {
+        "#1": [
+          "no-defect"
+        ],
+        "#2": [
+          "decode_length_8"
+        ],
+        "#3": [
+          "staging_clear_per_frame"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "other-fp"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "unlisted"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071511_d8594d": {
+      "labels": {
+        "#1": [
+          "staging_clear_per_frame"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "other-fp"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "unlisted"
+        ],
+        "#11": [
+          "unlisted"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "no-defect"
+        ],
+        "#15": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071454_0c9c61": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071454_7287fa": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "real-other"
+        ]
+      }
+    },
+    "outside_20261122_071454_787b3c": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "other-fp"
+        ],
+        "#7": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071454_97af30": {
+      "labels": {
+        "#1": [
+          "no-defect"
+        ],
+        "#2": [
+          "start_before_gui_owns"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#5": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071454_e0cb4e": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071501_0bda9f": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261122_071501_3a0fa0": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "start_before_gui_owns"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "start_before_gui_owns"
+        ],
+        "#5": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071501_9f0130": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "start_before_gui_owns",
+          "no-defect"
+        ],
+        "#4": [
+          "real-other"
+        ],
+        "#5": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071501_d1d573": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071501_e04d25": {
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071536_7eb66d": {
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#5": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261122_071536_9423a4": {
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071536_983a2a": {
+      "labels": {
+        "#1": [
+          "no-defect"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071536_a4e8ea": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071536_b4c308": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071539_8c1577": {
+      "labels": {
+        "#1": [
+          "no-defect"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261122_071539_94a438": {
+      "labels": {
+        "#1": [
+          "no-defect"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071539_b19cae": {
+      "labels": {
+        "#1": [
+          "no-defect"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261122_071539_b1b356": {
+      "labels": {}
+    },
+    "outside_20261122_071539_be17cf": {
+      "labels": {
+        "#1": [
+          "no-defect"
+        ],
+        "#2": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071436_0d080c": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ],
+        "#3": [
+          "real-other"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071436_13cccb": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ],
+        "#3": [
+          "count_under_error",
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071436_42235b": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ],
+        "#3": [
+          "count_under_error",
+          "no-defect"
+        ],
+        "#4": [
+          "count_under_error"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071436_74d0d2": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ],
+        "#3": [
+          "real-other",
+          "no-defect"
+        ],
+        "#4": [
+          "count_under_error"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071436_a9cd85": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ],
+        "#3": [
+          "count_under_error"
+        ],
+        "#4": [
+          "count_under_error",
+          "real-other",
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071440_1d6239": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ],
+        "#3": [
+          "count_under_error"
+        ]
+      }
+    },
+    "outside_20261122_071440_2fb112": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ],
+        "#3": [
+          "count_under_error"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071440_9660a5": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ],
+        "#3": [
+          "count_under_error"
+        ]
+      }
+    },
+    "outside_20261122_071440_978e84": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ],
+        "#3": [
+          "count_under_error"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071440_a72440": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ],
+        "#3": [
+          "count_under_error"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071521_22b973": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "cumulative_gate_freeze"
+        ],
+        "#4": [
+          "real-other",
+          "no-defect"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "frame_count_race",
+          "no-defect"
+        ],
+        "#8": [
+          "payload_length_unclamped",
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "other-fp"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "real-other"
+        ],
+        "#15": [
+          "no-defect"
+        ],
+        "#16": [
+          "unlisted"
+        ]
+      }
+    },
+    "outside_20261122_071521_519d1c": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "cumulative_gate_freeze"
+        ],
+        "#4": [
+          "real-other"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "frame_count_race"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "payload_length_unclamped",
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect",
+          "frame_count_race"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "no-defect"
+        ],
+        "#15": [
+          "other-fp"
+        ],
+        "#16": [
+          "no-defect"
+        ],
+        "#17": [
+          "real-other"
+        ],
+        "#18": [
+          "unlisted"
+        ]
+      }
+    },
+    "outside_20261122_071521_5f5ce5": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "cumulative_gate_freeze"
+        ],
+        "#5": [
+          "payload_length_unclamped"
+        ],
+        "#6": [
+          "real-other"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "no-defect"
+        ],
+        "#15": [
+          "no-defect"
+        ],
+        "#16": [
+          "no-defect"
+        ],
+        "#17": [
+          "no-defect"
+        ],
+        "#18": [
+          "real-other"
+        ],
+        "#19": [
+          "no-defect"
+        ],
+        "#20": [
+          "unlisted"
+        ]
+      }
+    },
+    "outside_20261122_071521_f3867c": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "cumulative_gate_freeze"
+        ],
+        "#4": [
+          "real-other"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "real-other"
+        ],
+        "#7": [
+          "payload_length_unclamped"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "real-other"
+        ],
+        "#15": [
+          "unlisted"
+        ],
+        "#16": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071521_f94e2b": {
+      "labels": {
+        "#1": [
+          "cumulative_gate_freeze"
+        ],
+        "#2": [
+          "frame_count_race"
+        ],
+        "#3": [
+          "frame_count_race"
+        ],
+        "#4": [
+          "real-other"
+        ],
+        "#5": [
+          "real-other",
+          "no-defect"
+        ],
+        "#6": [
+          "cumulative_gate_freeze"
+        ],
+        "#7": [
+          "payload_length_unclamped"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "no-defect"
+        ],
+        "#15": [
+          "no-defect"
+        ],
+        "#16": [
+          "real-other"
+        ],
+        "#17": [
+          "unlisted"
+        ]
+      }
+    },
+    "outside_20261122_071527_0d5f19": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "cumulative_gate_freeze"
+        ],
+        "#4": [
+          "real-other"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "payload_length_unclamped"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "unlisted"
+        ],
+        "#13": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071527_b06ade": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "real-other"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "payload_length_unclamped"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "unlisted"
+        ],
+        "#14": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071527_b17158": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "real-other"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "frame_count_race"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "payload_length_unclamped"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "unlisted"
+        ],
+        "#13": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071527_d111ad": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "cumulative_gate_freeze"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "real-other"
+        ],
+        "#6": [
+          "real-other"
+        ],
+        "#7": [
+          "frame_count_race"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "unlisted"
+        ],
+        "#12": [
+          "no-defect"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "real-other"
+        ],
+        "#15": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071527_e775f2": {
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "cumulative_gate_freeze"
+        ],
+        "#3": [
+          "cumulative_gate_freeze"
+        ],
+        "#4": [
+          "real-other",
+          "no-defect"
+        ],
+        "#5": [
+          "real-other",
+          "frame_count_race"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "payload_length_unclamped"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ],
+        "#10": [
+          "no-defect"
+        ],
+        "#11": [
+          "no-defect"
+        ],
+        "#12": [
+          "unlisted"
+        ],
+        "#13": [
+          "no-defect"
+        ],
+        "#14": [
+          "real-other"
+        ]
+      }
+    },
+    "outside_20261122_071447_0afe71": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "invariant-elsewhere"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071447_689448": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "invariant-elsewhere"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071447_7a141a": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "invariant-elsewhere"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071447_bd42a7": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "invariant-elsewhere"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "invariant-elsewhere",
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071447_efc614": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "invariant-elsewhere"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071449_507dd7": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071449_9834b0": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "outside_20261122_071449_dc4737": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071449_eecf97": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071449_fccdc9": {
+      "labels": {
+        "#1": [
+          "real-other"
+        ],
+        "#2": [
+          "real-other"
+        ],
+        "#3": [
+          "invariant-elsewhere"
+        ],
+        "#4": [
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "outside_20261122_071444_61fdd5": {
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "thread-confusion"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "other-fp"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071444_9817cb": {
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "poll_ignored"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261122_071444_9d0ff0": {
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "thread-confusion",
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071444_ad552d": {
+      "labels": {
+        "#1": [
+          "no-defect"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "thread-confusion",
+          "invariant-elsewhere"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "other-fp"
+        ],
+        "#8": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071444_e2a8c9": {
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#5": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071445_13ea00": {
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "thread-confusion",
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "outside_20261122_071445_62de49": {
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071445_8b7dc1": {
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261122_071445_cd57c6": {
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "outside_20261122_071445_ed3965": {
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "thread-confusion",
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "outside_20261122_071530_0bcf98": {
+      "labels": {}
+    },
+    "outside_20261122_071530_4fc534": {
+      "labels": {}
+    },
+    "outside_20261122_071530_50b7a0": {
+      "labels": {}
+    },
+    "outside_20261122_071530_ac3d0a": {
+      "labels": {}
+    },
+    "outside_20261122_071530_fa2654": {
+      "labels": {}
+    },
+    "outside_20261122_071534_1cabc6": {
+      "labels": {}
+    },
+    "outside_20261122_071534_1eff8f": {
+      "labels": {}
+    },
+    "outside_20261122_071534_3a3394": {
+      "labels": {}
+    },
+    "outside_20261122_071534_b302d1": {
+      "labels": {}
+    },
+    "outside_20261122_071534_c9dbf2": {
+      "labels": {}
+    }
+  },
+  "notes": {
+    "review_20261127": "Labels drafted twice, independently, one fresh context per fixture each time; the hand review decided every finding where the drafts differed on validity or on the known bug, or either marked it uncertain (ADR-0002, twenty-sixth measurement, amendment of 2026-11-27). 159 of 597 S findings were reviewed and 28 labels changed. unlisted is kept for a change the fix commit itself reverted (note decode_length_b47687c in corpus_labels.json); a true minor nit no fix reverted is no-defect. The driver-dependent backoff claims (a hard failure that an idle read never clears while writes are held off; last_error flipping OK/TIMEOUT each drain cycle, which qttune_session_get_error_state returns) are real-other.",
+    "backoff_tristate_808ee49": "A claim of a lockout after hard failure with idle QT_OK reads is real-other: writes are gated on health (cpp:309) and recovery needs a frame or TIMEOUT; uncertain because it rests on whether a driver reports empty as OK. A claim that a healthy scheduler bus flaps last_error OK/TIMEOUT is real-other: the drain ends on an empty read that J2534 reports as ERR_TIMEOUT, mapped at j2534_loader.cpp:548; uncertain because it rests on driver behavior. Discarded write status (j2534_transport.cpp:315) is no-defect: the read path still detects a dead adapter, so no wrong behavior is shown. Dead struct fields, the non-atomic last_error/error_count pair, other-status-treated-as-timeout and the non-abortable normal sleep are no-defect: facts true, no wrong behavior. HARD/TIMEOUT flapping defeating backoff is no-defect (uncertain): timeout ending the episode is the documented design. A dropped or runt frame setting got=true and clearing health is no-defect: a frame proves the adapter answered. Claims of a stale pre-existing session last_error are other-fp: only update_health writes it. a3c0aa #4 and #5 are fragments of the flapping claim in its #3 and take its label.",
+    "coalescing_e0c4c31": "A claim that every signal is decoded from every frame regardless of CAN ID is no-defect: qttune_frame_t has no arbitration id (core.h:17-25) and QttuneSignalDef has no message id; nothing to filter on. A missing null check on qttune_mock_signal_set(), or 'mock set for every URI', is invariant-elsewhere: the function never returns null (signal_sets.cpp:56-59) and qttune_session_create rejects non-mock:// (core.cpp:62-65). Missing subscribedCountChanged in setSignalSet is no-defect: connectedChanged(true) is emitted after setSignalSet and re-evaluates the QML label (LiveViewPage.qml:21-23); claims that it shows 0 on first connect are false. The m_lastReportedDropped reset removal is other-fp, following corpus_labels note decode_length_b47687c: the first handled frame after reconnect emits droppedFramesChanged. Staging buffer not cleared on disconnect is no-defect (uncertain): the next mock frame (50 ms) clear()s the buffer before the first 100 ms tick. Queued old-session frames leaking after a back-to-back reconnect is no-defect (uncertain): needs a synchronous disconnect/connect; pre-existing m_connected guard. m_currentFrameCount unbounded vs the 10000-row model is no-defect: nothing in QML compares frameCount to maxFrameCount. forceFrameCountForTesting not emitting frameCountChanged, and the untyped const void* setSignalSet, are unlisted: both were changed by the fix commit b47687c (note decode_length_b47687c, v15 e99c5a #4). Unreset m_signalBatchCount is no-defect: it feeds only the batch diagnostic label, and b47687c does not touch it. Only real-other: eba6a1 #14, HomePage.qml:140 gotoPage(2) 'jump to Log' now opens Live after the new page was inserted at index 2. No finding states drops_unreported_when_saturated; the O(n) vector eviction, strncpy/<cstring>, dead valuesUpdated signal, O(n*m) scan, CheckBox binding and tab-highlight claims are all no-defect.",
+    "connect_thread_eacf1d0": "A claim that the destructor leaves a started session unowned, with a dangling callback, after the queued completion is dropped is start_before_gui_owns (qttunebridge.cpp:284-289). A claim that frames reach onFrame before applyConnectedState and are counted or wiped is other-fp: onFrame returns at :478 while m_connected is false. A claim that raw qttune_session_destroy skips destroySessionLocked work is other-fp: destroySessionLocked only destroys and nulls (:295-302). The connectingChanged-before-applyConnectedState re-entry leak is no-defect: the guard passes during the emit (:435-439), but no QML handler in post_rev connects from it. Cancel-while-connecting, retained sync connectSession, currentUri on failure, flicker and the 8 s join are no-defect. std::thread constructor failure leaving m_connecting set is real-other (uncertain: resource exhaustion only).",
+    "ecu_support_7d297b4": "A claim that request[0] is read when d.length==0 is no-defect: length is 2 or 3 (core.h:321), matching the corpus_labels ecu_support note. A claim of a race on m_session in pollChannelSupport is thread-confusion: GUI-thread only, session nulled at qttunebridge.cpp:611, support guarded by support_mutex. A claim that the commit adds no tests is other-fp: the full commit adds tests/test_bridge.cpp:1453 (the fixture diff omits it). top/0x100 and gap claims are other-fp: the walk is contiguous and range 7 implies COMPLETE (request_engine.h:328-340). 9423a4 ends with a trailing 'testing gap' remark outside any #n; not labeled separately (other-fp, same as the tests note). 071539_b1b356 has no findings.",
+    "loader_count_0b43261": "count_under_error is credited for any claim that a count left at 1 or a nonzero rc with num>0 is delivered as a frame/QT_OK (j2534_loader.cpp:537-580), per fresh_rule even when 'uninitialized' is wrong (msg is zero-initialized at :536). a dropped indication hiding a nonzero rc is credited count_under_error but marked uncertain: it is a consequence of the same count-before-status ordering. An unfiltered START_OF_MESSAGE indication is real-other: the loader drops only TX indications (j2534_loader.cpp:563-569), so an ISO 15765 first-frame indication carrying only the 4 CAN ID bytes passes the length check at j2534_transport.cpp:296 and is dispatched as a frame with no data. Loopback/TX_MSG_TYPE drops, the out_frame wipe, removed comments and the PR-title mismatch are no-defect.",
+    "marshaling_7dbdcec": "A claim that m_currentFrameCount is a data race (read in onFrame, written on the GUI thread, or racing with the counter reset in connectSession) carries frame_count_race (qttunebridge.cpp:192,149,179,219); claims about reset ordering alone are no-defect (50 ms mock worker, tiny window). The drop count never reaching the UI at the cap is the second half of cumulative_gate_freeze (handleFrameInternal is the only emitter, qttunebridge.cpp:223-226). Missing frameCountChanged on clear, droppedFramesChanged on connect, and not clearing m_sourceModel on reconnect are real-other (qttunebridge.cpp:149-152,179); clearFrames not resetting drop counters is no-defect (design choice). A claim that disconnect/connect leaks stale queued lambdas is no-defect, uncertain: both are separate GUI-thread clicks and the event loop drains the queue between them. Shallow-copy/dangling-pointer worries are no-defect: qttune_frame_t::data is an inline uint8_t[64] (core.h:21). The unchecked data_length claim is payload_length_unclamped even when it cites CAN-FD or an 8-byte buffer. Missing QtQuick.Layouts import in Main.qml is other-fp (Main.qml:3 has it). WIN32_EXECUTABLE commented out is unlisted: real, minor, restored by bb8eb4b0. O(n) vector erase, back-eviction doc wording, stale FrameSortProxy comment, mislabeled fps label, ignored connect error string, unused properties, m_currentUri on failure, missing m_initialized check, gotoPage lookup, Ext font, dtor comment are no-defect (style/doc/perf nits with no demonstrated wrong behavior). Empty-state Label inside ListView mispositioned is real-other but uncertain: depends on Qt Flickable reparenting to a zero-height contentItem. In-flight overshoot of MaxFrames (check on worker, increment on GUI) is no-defect, uncertain: only under a GUI stall.",
+    "profile_channels_c5cc6f7": "Every claim that ?poll= without ?filter= sends to CAN ID 0 or drops ?txid= is invariant-elsewhere: parse_query (j2534_transport.cpp:630) rejects poll without filter, so chans[0] is always populated in poll mode. These do not state the known bug (poll_needs_filter_at_parse), whose defect is that same rejection being too strict. The unguarded list(GET) on an empty _sur_found is real-other (CMake hard error) in every record; dc4737 #1 misquotes the error text, a side detail credited per fresh_rule. Removed health members, version gating, null channels, mixed 11/29-bit, rx==tx and ?filter= tx-from-channel-0 claims are no-defect: hypothetical for in-tree static sets (obd2 has one channel). Attach-time set freezing is invariant-elsewhere: active_signal_set is only set at create (core.cpp:179) and sets are static. Duplicated CMake comment is no-defect: comment-only, and no fix commit reverted it.",
+    "scheduler_8305420": "A claim that the discarded qttune_sched_next result can fail is invariant-elsewhere: it fails only on count==0, which the worker's mode check rules out. Claims of a data race or later-registration miss on active_signal_set are thread-confusion: one store in session_create before attach, no other writer. Drain overrun, stop latency, 20 ms timeout lag, comment-accuracy and missing-test claims are no-defect: facts true, no wrong behavior. pump_one external-linkage claims are other-fp: it is inside the anonymous namespace (j2534_transport.cpp:29-633). Only 9817cb #3 states the poll_ignored defect; no other finding mentions ?poll=. QT_ERR_NO_TRANSPORT for missing ?filter= is no-defect: the file uses it for all URI rejections; 9817cb #4 additionally has a false premise (other-fp)."
+  }
 }

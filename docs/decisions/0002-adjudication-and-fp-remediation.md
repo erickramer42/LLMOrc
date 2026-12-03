@@ -6327,6 +6327,33 @@ What the section left open, fixed here before the first sample:
   the model, the arm, the fixture, the conversion rule (`n1`) for arm N,
   the SHA-256 of the prompt sent, and L's settings, and no outcome.
 
+### Amendment (2026-11-27): how S ran and how the labels are reviewed
+
+Written after S's 90 reviews and before any outcome is computed; no
+check has run on the control, S or L.
+- **S's invocation** (2026-11-22). Each message file was piped byte for
+  byte into a headless command-line call of `claude-opus-5-5` with no
+  tools, no MCP servers, no settings and no saved session, from an empty
+  directory. Every review was one turn and used no tool.
+- **Two label terms** (2026-11-22, after S's samples, before labeling).
+  `real-other` is valid: the post-state confirms the claim as wrong
+  behavior no known bug covers. `no-defect` is false: the claim's facts
+  are true, but no wrong behavior follows. Both are defined in
+  `eval_harness/outside_labels.json`.
+- **The review by hand** reads a subset, not all 597 S findings. The
+  labels were drafted twice, independently, one fresh
+  `claude-opus-5-5` context per fixture each time, the second without
+  sight of the first. The hand review decides every finding where the
+  two drafts' validity differs (valid against false), every finding
+  either draft marks uncertain, and the five groups flagged with the
+  first draft; elsewhere the first draft's labels stand. Where the
+  drafts agree on validity and differ only in the class, the first
+  draft's class stands, since the measures read validity and the known
+  bug only (a known-bug id that differs goes to the hand review). The
+  labeler shares S's model, so an error both drafts share in S's favor
+  is not caught; the results report how many findings the hand review
+  decided and how many it changed. L's labels follow the same method.
+
 ## Twenty-Seventh Measurement: The Task Board's Saving
 
 **Status (2026-11-30): rule met. Route B, the board, cost about 11,000
