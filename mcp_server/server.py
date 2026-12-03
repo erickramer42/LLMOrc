@@ -60,7 +60,7 @@ SUBMITS = ToolAnnotations(read_only_hint=False, destructive_hint=False,
                           idempotent_hint=False, open_world_hint=False)
 
 INSTRUCTIONS = """\
-Multi-agent code review of Havne diffs on local models. review_diff queues
+Multi-agent code review of diffs on local models. review_diff queues
 a review and returns its record_id at once; a review takes minutes to tens
 of minutes. Follow it with get_decision(record_id, wait_seconds=55) until
 status is done, failed, canceled or lost. Only final_verdict on a done review is a
