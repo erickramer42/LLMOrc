@@ -68,3 +68,13 @@ review that follows rules, not the worker's judgment.
   note proves only that the worker said it read the diff.
 - A review is only as current as the worker: until it answers, the pull
   request waits.
+
+## Amendment (2026-12-02): unread files block an approval
+
+With `large_diff_read` `ld2` (ADR-0006, amendment of 2026-12-02), a result
+whose `unread` names any changed file gets a COMMENT naming those files,
+after the unverified check and before an approval. The worker's note must
+name every changed file it read, so an approval now also needs the worker
+to say it read each one; that is still a claim, not a proof, and the
+empty-reply risk above stands. A reviewed head's earlier review is not
+changed.

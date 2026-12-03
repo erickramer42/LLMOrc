@@ -407,6 +407,27 @@ class LinkageTests(unittest.TestCase):
             _, n = adjudication.demote_unverified_blockers(out, sources, "questions", *args)
             self.assertEqual(n, 0, claim)
 
+    def test_a_whole_file_quote_is_linked_to_the_hunks_it_overlaps(self):
+        text = "int count = 0;\nvoid tick() { if (count < 10) count++; }\nint other_total = 3;\n"
+        diff = ("--- a/a.cpp\n+++ b/a.cpp\n@@ -1,2 +1,2 @@ void setup()\n int count = 0;\n"
+                "-void tick() { m_inFlight++; }\n+void tick() { if (count < 10) count++; }\n")
+        sources = adjudication.file_sources({"a.cpp": text})
+        spans = adjudication.file_hunk_spans(diff, {"a.cpp": text})
+        self.assertEqual([s[:2] for s in spans["a.cpp"]], [(0, 2)])
+        for claim, quote, outcome in (
+                ("m_lastReported races", "int count = 0;", "link"),
+                ("m_inFlight is gone", "int count = 0;", "kept"),
+                ("setup() runs twice", "int count = 0;", "kept"),
+                ("m_lastReported races", "int other_total = 3;", "kept"),
+                ("SCONFIG is wrong", "int count = 0;", "kept"),
+                ("m_lastReported might race", "int count = 0;", "link"),
+                ("m_lastReported races", "int missing = 1;", "quote")):
+            finding = {"claim": claim, "file": "a.cpp", "quote": quote}
+            self.assertEqual(adjudication.judge_file_finding(finding, sources, spans),
+                             outcome, (claim, quote))
+        self.assertEqual(adjudication.file_hunk_spans(diff, {"a.cpp": "int other_total = 3;\n"}),
+                         {"a.cpp": []})
+
     def test_quote_location_agrees_with_the_evidence_check(self):
         sources = adjudication.evidence_sources(REPLAY_DIFF)
         for quote in (GATE_LINE, "appendFrame(vm);\n++m_count;", "m_inFlight.fetch_add(1);",

@@ -21,6 +21,7 @@ from test_tasks import BoardTestCase, _git  # noqa: E402
 
 LD = kinds.LARGE_DIFF_READ
 NEW_LINE = "void tick() { if (count < 10) count++; }"
+READ = "Read core/a.cpp and its rule."
 
 
 def finding(**kw):
@@ -99,30 +100,34 @@ class AnswerTests(LargeDiffTestCase):
         out = self.board.submit_result(task_id, "lumo", [
             finding(),
             finding(finding=1, severity="concern", quote="int count = 0;",
-                    claim="count might need a reset between drives.")])
+                    claim="count might need a reset between drives.")], note=READ)
         self.assertEqual(out["state"], "done")
         self.assertEqual([f["finding"] for f in out["result"]["blockers"]], [0])
         self.assertEqual([f["finding"] for f in out["result"]["concerns"]], [1])
-        self.assertEqual(out["result"]["unverified"], [])
+        self.assertEqual((out["result"]["unverified"], out["result"]["unread"]), ([], []))
         self.assertEqual(out["diff"]["changed_lines"], 2)
 
     def test_a_hedged_blocker_and_a_removed_line_come_back_then_are_unverified(self):
         task_id, _ = self.claimed()
         hedged = finding(claim="tick() might drop ticks past 10.")
         removed = finding(finding=1, severity="concern", quote="void tick() { count++; }")
-        retry = self.board.submit_result(task_id, "lumo", [hedged, removed])
+        unlinked = finding(finding=2, claim="m_lastReported is read off-thread.")
+        retry = self.board.submit_result(task_id, "lumo", [hedged, removed, unlinked], note=READ)
         self.assertEqual(retry["status"], "retry")
         self.assertEqual([r["why"] for r in retry["rejected"]],
                          ["the claim hedges", "the quote is not in core/a.cpp at "
-                          + self.head[:12]])
-        out = self.board.submit_result(task_id, "lumo", [dict(hedged, severity="concern")])
+                          + self.head[:12], "the claim names only code outside the changed "
+                          "part the quote is from"])
+        out = self.board.submit_result(task_id, "lumo", [dict(hedged, severity="concern"),
+                                                         dict(unlinked, claim="count races.")])
         self.assertEqual([f["finding"] for f in out["result"]["concerns"]], [0])
+        self.assertEqual([f["finding"] for f in out["result"]["blockers"]], [2])
         self.assertEqual([u["finding"] for u in out["result"]["unverified"]], [1])
 
     def test_a_finding_needs_its_severity_file_quote_and_claim(self):
         task_id, _ = self.claimed()
         retry = self.board.submit_result(task_id, "lumo", [
-            finding(severity="nit"), finding(finding=1, claim=""), {"finding": 2}])
+            finding(severity="nit"), finding(finding=1, claim=""), {"finding": 2}], note=READ)
         self.assertEqual([r["why"][:12] for r in retry["rejected"]],
                          ["severity mus", "a finding ne", "severity mus"])
 
@@ -132,10 +137,24 @@ class AnswerTests(LargeDiffTestCase):
             self.board.submit_result(task_id, "lumo", [], note="x" * (kinds.MAX_NOTE + 1))
         retry = self.board.submit_result(task_id, "lumo", [])
         self.assertIn("no items and a note", retry["rejected"][0]["why"])
-        out = self.board.submit_result(task_id, "lumo", [], note="Read the whole diff; nothing.")
+        out = self.board.submit_result(task_id, "lumo", [], note="Read a.cpp; nothing.")
         self.assertEqual(out["state"], "done")
         self.assertEqual(out["result"], {"blockers": [], "concerns": [], "unverified": [],
-                                         "note": "Read the whole diff; nothing."})
+                                         "note": "Read a.cpp; nothing.", "unread": []})
+
+    def test_a_note_must_name_each_changed_file_or_the_result_says_which_it_left_out(self):
+        unnamed = "the note does not name these changed files: core/a.cpp; name each file you read"
+        for second, unread in (("Read core/a.cpp; nothing.", []),
+                               ("Read the whole diff; nothing.", ["core/a.cpp"])):
+            with self.subTest(second):
+                task_id, _ = self.claimed()
+                retry = self.board.submit_result(task_id, "lumo", [finding()],
+                                                 note="Read the whole diff.")
+                self.assertEqual([(r["finding"], r["why"]) for r in retry["rejected"]],
+                                 [(None, unnamed)])
+                out = self.board.submit_result(task_id, "lumo", [], note=second)
+                self.assertEqual(([f["finding"] for f in out["result"]["blockers"]],
+                                  out["result"]["unread"]), ([0], unread))
 
     def test_no_items_and_no_note_twice_fails_the_task(self):
         task_id, _ = self.claimed()
@@ -169,7 +188,7 @@ class LargeDiffCliTests(LargeDiffTestCase):
         tid = sub["task_id"]
         self.assertEqual(self.run_cli("claim", tid, "--worker", "w")[0], 0)
         code, out = self.run_cli("submit-result", tid, str(empty), "--worker", "w",
-                                 "--note", "Read it all; nothing found.")
+                                 "--note", "Read core/a.cpp; nothing found.")
         self.assertEqual((code, out["state"]), (0, "done"))
 
     def test_a_second_read_without_findings_is_refused(self):

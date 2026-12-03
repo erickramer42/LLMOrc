@@ -188,3 +188,24 @@ each optional, and the kind checks the shape. A note reaches the audit
 log by hash and size only. `BOARD_VERSION` becomes `b3` for the diff
 folder and the note. `second_read` stays `sr2`: its instructions, items
 and checks are unchanged.
+
+## Amendment (2026-12-02): large_diff_read ld2, board b4
+
+`ld1` checked a quote and a hedge but not claim-quote linkage, though its
+records carry judge `j8`, and an answer of no items passed on any note.
+`ld2` (board `b4`, server 0.5.1) closes both:
+- **Linkage on whole files.** `adjudication.file_hunk_spans` finds where
+  each hunk of the task's diff lies in the file at the commit, and
+  `adjudication.judge_file_finding` applies j8's rule to it: when a quote
+  overlaps a hunk, a claim that names code must name code of that hunk
+  (its removed lines and header context included). A quote outside every
+  hunk is not linked, as a supplied context's quote is not in a debate.
+  Both severities are checked; an unlinked item comes back once, then is
+  reported as unverified. A second read has no diff, so linkage still does
+  not apply to it.
+- **The note names the files.** Every answer carries a note naming each
+  changed file that exists at the commit, by its path or by its file name
+  when no other changed file shares it. A note that leaves one unnamed
+  comes back once; the result's `unread` lists the files the final note
+  leaves unnamed, and the latest non-empty note is the one read. This
+  shows which files the worker says it read, not that it read them.

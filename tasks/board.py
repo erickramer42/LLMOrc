@@ -20,10 +20,11 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import adjudication
+from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import Project, ProjectError, load_project
 
-BOARD_VERSION = "b3"
+BOARD_VERSION = "b4"
 OPEN, CLAIMED, DONE, FAILED = "open", "claimed", "done", "failed"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
@@ -224,10 +225,16 @@ class Board:
             except kinds.PayloadError as exc:
                 raise TaskError(str(exc)) from None
             task["cost"]["worker_chars"] += _chars(items) + len(note)
-            if kinds.KINDS[task["kind"]]["note"] and items == [] and note.strip():
+            spec = kinds.KINDS[task["kind"]]
+            if spec["note"] and items == [] and note.strip():
                 outcomes = []
             else:
                 outcomes = self._check(task, items)
+            unread = self._unread(task, note) if spec["note"] else []
+            if unread and (items or note.strip()):
+                outcomes.append({"finding": None, "outcome": "rejected", "item": None,
+                                 "why": "the note does not name these changed files: "
+                                        + ", ".join(unread) + "; name each file you read"})
             task["attempts"].append({"submitted_utc": _now(), "items": items,
                                      "outcomes": outcomes, "note": note})
             rejected = [o for o in outcomes if o["outcome"] == "rejected"]
@@ -275,10 +282,12 @@ class Board:
                     passed.setdefault(o["finding"], o["item"])
                 elif isinstance(o["finding"], int):
                     last[o["finding"]] = o["why"]
-        note = task["attempts"][-1].get("note", "").strip() if spec["note"] else ""
+        note = _latest_note(task) if spec["note"] else ""
         unverified = [{"finding": f, "why": why} for f, why in sorted(last.items())
                       if f not in passed]
         task["result"] = spec["result"](passed, unverified, task["payload"], note)
+        if spec["note"]:
+            task["result"]["unread"] = self._unread(task, note)
         task["state"] = DONE
         if not passed and not last and not note:
             task["state"], task["failure"] = FAILED, "no item had the answer's shape"
@@ -288,11 +297,29 @@ class Board:
             task["state"], task["result"], task["failure"] = FAILED, None, str(exc)
 
 
+    def _diff_text(self, task: dict) -> str:
+        if not task.get("diff"):
+            return ""
+        return (self.dir / task["diff"]["path"]).read_text(encoding="utf-8")
+
+    def _unread(self, task: dict, note: str) -> List[str]:
+        """The changed files the answer's latest note leaves unnamed."""
+        listed = {f["path"] for f in task["claim"]["files"]}
+        changed = [p for p in diff_paths(self._diff_text(task)) if p in listed]
+        return kinds.unnamed(note.strip() or _latest_note(task), changed)
+
+
+def _latest_note(task: dict) -> str:
+    return next((a["note"].strip() for a in reversed(task["attempts"])
+                 if a.get("note", "").strip()), "")
+
+
 class _Sources:
     """The task's files as quote sources, read once per check."""
 
     def __init__(self, board: Board, task: dict):
         self.board, self.task = board, task
+        self.diff = board._diff_text(task)
         self.cache: Dict[str, Optional[str]] = {}
 
     def _text(self, path: str) -> Optional[str]:
@@ -323,13 +350,16 @@ class _Sources:
         if text is None:
             return f"{path} changed since the claim; its quotes cannot be checked"
         finding = {"claim": target["claim"], "file": path, "quote": target["quote"]}
-        outcome = adjudication.judge_finding(finding, adjudication.file_sources({path: text}),
-                                             {}, frozenset())
+        files = {path: text}
+        outcome = adjudication.judge_file_finding(finding, adjudication.file_sources(files),
+                                                  adjudication.file_hunk_spans(self.diff, files))
         if outcome == adjudication.HEDGE and target["hedge_ok"]:
             return None
         return {adjudication.KEPT: None,
                 adjudication.QUOTE: f"the quote is not in {path} at {self.task['commit'][:12]}",
                 adjudication.HEDGE: f"the {target['field']} hedges",
+                adjudication.LINK: f"the {target['field']} names only code outside the "
+                                   "changed part the quote is from",
                 }.get(outcome, "the item has no checkable content")
 
 

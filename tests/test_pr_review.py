@@ -28,12 +28,14 @@ def blocker(**kw):
     return out
 
 
-def view(state="done", blockers=(), concerns=(), unverified=(), note="", failure=None):
+def view(state="done", blockers=(), concerns=(), unverified=(), note="", failure=None,
+         unread=()):
     out = {"task_id": "t", "state": state, "commit": "a" * 40,
            "diff": {"base": "b" * 40, "changed_lines": 2, "changed_files": 1}}
     if state == "done":
         out["result"] = {"blockers": list(blockers), "concerns": list(concerns),
-                         "unverified": list(unverified), "note": note}
+                         "unverified": list(unverified), "note": note,
+                         "unread": list(unread)}
     if failure:
         out["failure"] = failure
     return out
@@ -67,6 +69,7 @@ class DecideTests(unittest.TestCase):
             ("no items and no note", view(), COMMENT),
             ("concerns only", view(concerns=[blocker(severity="concern")]), APPROVE),
             ("no items with a note", view(note="Read the whole diff."), APPROVE),
+            ("a changed file left unnamed", view(note="Read it.", unread=["core/a.cpp"]), COMMENT),
         ]
         for name, v, event in cases:
             with self.subTest(name):
@@ -100,7 +103,7 @@ class FlowTests(BoardTestCase):
         self.fake = FakeGh(self.head, self.main_tip)
         self.gh = pr_review.GitHub("owner/demo", token=TOKEN, run=self.fake)
 
-    def answer(self, task_id, items, note=""):
+    def answer(self, task_id, items, note="Read core/a.cpp."):
         self.board.claim(task_id, "lumo")
         self.board.submit_result(task_id, "lumo", items, note)
 

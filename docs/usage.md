@@ -243,8 +243,9 @@ python -m tasks submit-result <task_id> items.json --worker <name> [--note "..."
 ```
 
 A `large_diff_read` refuses a diff over 6,000 changed lines or 80 files.
-Its answer with nothing found is an empty list and a `--note` on what was
-read.
+Its answer carries a `--note` naming each changed file read; with nothing
+found, the list is empty. A note that leaves a changed file unnamed comes
+back once, and a pull request review of such an answer is a COMMENT.
 
 A worker with MCP uses `list_tasks`, `claim_task` and `submit_result`
 (review scope for the last two). The commit must be checked out in a

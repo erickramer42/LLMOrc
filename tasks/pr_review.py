@@ -65,6 +65,9 @@ def decide(view: dict) -> Tuple[Optional[str], str]:
     if result["unverified"]:
         return COMMENT, ("Not every quote could be checked against the code, "
                          "so this is not an approval.")
+    if result.get("unread"):
+        return COMMENT, ("The answer does not name these changed files as read: "
+                         + ", ".join(result["unread"]) + ". This is not an approval.")
     if not result["concerns"] and not result.get("note", "").strip():
         return COMMENT, "Nothing in the answer shows the diff was read, so this is not an approval."
     return APPROVE, ""

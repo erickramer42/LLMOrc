@@ -145,7 +145,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_corpus.py` | The repo context pack's indexing, the corpus runner and scorer (it pins the label counts of every scored sample), and the CLI. |
 | `tests/test_retrieval.py` | Retrieval and indexer unit tests. |
 | `tests/test_tasks.py` | The task board: the store, claims, the quote check, projects and the CLI. |
-| `tests/test_tasks_large_diff.py` | The `large_diff_read` kind: the diff written at submit, its cap, the changed files listed, the checks on findings, the note. |
+| `tests/test_tasks_large_diff.py` | The `large_diff_read` kind: the diff written at submit, its cap, the changed files listed, the checks on findings (quote, hedge, linkage), the note and the files it names. |
 | `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, against a fake `gh`. |
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-mcp.txt`. |
 | `requirements.txt` | The core's one dependency, `requests`. |

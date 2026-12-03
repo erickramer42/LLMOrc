@@ -6483,3 +6483,15 @@ which few merges reach.
 
 **What three merges cannot say.** Recall against a hosted read is not
 recall against the real bugs, and three merges are three merges.
+
+### Amendment (2026-12-02): the samples run on ld2
+
+Written before the first sample; no merge has been read on either route.
+The kind is now `large_diff_read` `ld2` (ADR-0006, amendment of
+2026-12-02): route B's findings also pass claim-quote linkage against the
+hunks their quotes overlap, and every answer's note names each changed
+file read. Every sample runs on `ld2`. Linkage only removes findings
+from route B's passed set, so condition 2 may read higher than it would
+under `ld1` and condition 3 can only read lower; the results report how
+many findings linkage sent back and how many of those came back passed.
+The prediction, the ship rule and the labels are unchanged.

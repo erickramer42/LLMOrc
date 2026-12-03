@@ -17,7 +17,7 @@ files the worker should read (a test, a caller). A large_diff_read task
 reads the diff from --base to --commit and lists the changed files.
 items.json is the worker's list: {finding, verdict, file, quote, reason}
 for a second read, {finding, severity, file, quote, claim} for a large
-diff read, where an empty list needs --note. LLMORCH_RECORDS_DIR and
+diff read, whose --note names each changed file read. LLMORCH_RECORDS_DIR and
 LLMORCH_PROJECTS_FILE override where tasks and projects.json are read.
 pr-submit posts a large_diff_read of a pull request's change; pr-review
 posts its checked answer as a review, as the account whose token is in
@@ -67,7 +67,7 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("task_id")
     r.add_argument("items", help="a JSON file: the answer's items")
     r.add_argument("--worker", default="cli")
-    r.add_argument("--note", default="", help="why an answer has no items (large_diff_read)")
+    r.add_argument("--note", default="", help="one line naming each changed file read (large_diff_read)")
     ps = sub.add_parser("pr-submit", help="Post a read of a pull request's change")
     pv = sub.add_parser("pr-review", help="Post a pull request's checked read as a review")
     for p in (ps, pv):

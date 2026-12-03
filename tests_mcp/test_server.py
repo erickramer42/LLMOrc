@@ -545,7 +545,6 @@ class TaskToolTests(ServerTestCase):
         self.assertEqual(self.board.list()[0]["state"], "open")
 
     def test_a_large_diff_read_takes_findings_or_a_note_and_the_note_is_hashed(self):
-        # ADR-0006, amendment of 2026-12-01: the large_diff_read kind (ld1).
         posted = [self.board.submit("large_diff_read", "demo", self.head,
                                     {"base": self.base})["task_id"] for _ in range(2)]
         blocker = {"finding": 0, "severity": "blocker", "file": "core/a.cpp",
@@ -553,10 +552,11 @@ class TaskToolTests(ServerTestCase):
                    "claim": "tick() stops at 10 and nothing reports the dropped ticks."}
         claimed, found, _, empty = self.calls(
             ("claim_task", {"task_id": posted[0]}),
-            ("submit_result", {"task_id": posted[0], "items": [blocker]}),
+            ("submit_result", {"task_id": posted[0], "items": [blocker],
+                               "note": "Read core/a.cpp."}),
             ("claim_task", {"task_id": posted[1]}),
             ("submit_result", {"task_id": posted[1], "items": [],
-                               "note": "Read the whole diff; nothing found."}))
+                               "note": "Read a.cpp; nothing found."}))
         self.assertTrue(Path(claimed.structured_content["diff"]["read_from"]).is_file())
         self.assertEqual(found.structured_content["result"]["blockers"][0]["claim"],
                          blocker["claim"])

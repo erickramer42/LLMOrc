@@ -74,7 +74,8 @@ def register(server: MCPServer, board: Board) -> None:
         one item per finding. Each quote is checked against the file it
         names; a failing item comes back once with the reason (status retry:
         resend those items only), then is reported as unverified. A
-        large_diff_read answer with nothing found is no items and a note."""
+        large_diff_read answer carries a note naming each changed file read;
+        with nothing found it is no items and the note."""
         if len(items) > MAX_FINDINGS:
             raise ToolError(f"{len(items)} items, over the {MAX_FINDINGS} limit")
         if len(note) > MAX_NOTE:
