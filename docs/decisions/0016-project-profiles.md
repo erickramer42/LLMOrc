@@ -68,8 +68,8 @@ text moves, and every later step keeps it passing.
 relative to `projects.json`. With no project named, or a project without
 a profile, the profile is `profiles/havne`, so every existing command
 behaves as before. `profiles.py` loads a profile and imports only the
-standard library. The command line (`orchestrator`, the golden suite)
-reads `projects.json` and passes the profile to the debate, which never
+standard library. The command line (`orchestrator --project`) reads
+`projects.json` and passes the profile to the debate, which never
 imports `tasks/`. `reviewer_prompt.py` and `file_metadata.py` keep their
 public names, read from the default profile, so their importers do not
 change. `PROMPT_VERSION` is the profile's `prompt_version`; Havne's stays

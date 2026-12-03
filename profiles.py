@@ -35,6 +35,10 @@ class Profile:
     index: bool
     folder: Path
 
+    def reviewer_prompt(self, header: bool) -> str:
+        """The reviewer's standards and the scope clause for a header or an implementation."""
+        return self.reviewer + (self.header_scope if header else self.impl_scope)
+
     def layer_of(self, path: Optional[str]) -> Layer:
         """The first layer with a pattern found in the lowercased path, else the fallback."""
         if not path:

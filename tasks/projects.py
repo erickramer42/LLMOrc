@@ -51,6 +51,7 @@ class Project:
     workers: Tuple[str, ...] = ()
     unrun_cancels: Tuple[str, ...] = ()
     pair: Optional[PairRule] = None
+    profile: Optional[Path] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
@@ -255,7 +256,9 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    github=entry.get("github"), worktrees=Path(trees) if trees else None,
                    workers=tuple(entry.get("workers", [])),
                    unrun_cancels=tuple(entry.get("unrun_cancels", [])),
-                   pair=_pair_rule(entry.get("pair"), name))
+                   pair=_pair_rule(entry.get("pair"), name),
+                   profile=(path.parent / entry["profile"]).resolve()
+                   if entry.get("profile") else None)
 
 
 def _pair_rule(entry, name: str) -> Optional[PairRule]:

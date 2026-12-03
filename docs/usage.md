@@ -63,6 +63,14 @@ Review a header-only C ABI artifact with the header-scoped prompt:
 python orchestrator.py --proposal "Describe the header" --context path/to/header.h --header
 ```
 
+Review another codebase with its profile (ADR-0016): `--project NAME`
+reads the `profile` folder that `projects.json` names for NAME. Without
+it, or for a project with no profile, the profile is `profiles/havne`.
+
+```sh
+python orchestrator.py --proposal "Describe the change" --diff path/to/change.diff --project <name>
+```
+
 `--proposal` needs `--diff` or `--context`. Each run prints a JSON summary
 and writes a decision record to `coach_artifacts/`. The exit status
 follows the verdict, so a CI job or a hook can gate on it:

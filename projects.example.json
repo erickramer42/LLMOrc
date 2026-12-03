@@ -10,6 +10,7 @@
       "worktrees": "../example-project-worktrees",
       "workers": [],
       "unrun_cancels": [],
+      "profile": "profiles/havne",
       "pair": {"sides": [["strong-worker-*"], ["other-worker"]], "paths": ["core/"], "labels": ["safety"]}
     }
   }
