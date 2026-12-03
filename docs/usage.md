@@ -498,7 +498,17 @@ python -m agent_tools mutants --recover --worktree <worktree>
 
 # A symbol's definitions, callers and tests with file:line at a commit (C, C++, QML, Python)
 python -m agent_tools where <name, Class::name or Class.name> [--repo <clone>] [--commit <sha>]
+
+# Calls counted in the local usage log, per subcommand
+python -m agent_tools usage [--since YYYY-MM-DD]
 ```
+
+Each call appends one line to `logs/agent_tools_usage.jsonl` in the
+checkout the tools run from (git ignores it): time, subcommand, input
+and output bytes, exit status and duration, never arguments or text.
+`AGENT_TOOLS_USAGE_LOG=<file>` moves it and `AGENT_TOOLS_USAGE_LOG=off`
+stops it; a failed write never changes a tool's output or exit status
+([ADR-0007](decisions/0007-agent-tools.md), amendment of 2026-12-03).
 
 `where` reads the commit's git objects, so it needs no checkout. It
 exits 1 when nothing at the commit defines the symbol (listing any uses)

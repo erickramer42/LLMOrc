@@ -92,7 +92,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 
 | Path | Purpose |
 |---|---|
-| `agent_tools/__main__.py` | The command line: `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`, `where`; runs as `python <repo>/agent_tools` from any directory. |
+| `agent_tools/__main__.py` | The command line: `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`, `where`, `usage`; runs as `python <repo>/agent_tools` from any directory and logs each call. |
 | `agent_tools/logtext.py` | A log as clean lines: UTF-8, no carriage returns or color codes, GitHub Actions prefixes removed; source locations as `path:line`. |
 | `agent_tools/ctest_log.py` | A ctest log parsed into results and totals; each failure's first error and the last case a hung or crashed binary started. |
 | `agent_tools/unittest_log.py` | Python unittest output parsed into runs: totals, the verdict, and each FAIL or ERROR block's last frame and exception line. |
@@ -102,6 +102,8 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `agent_tools/findings.py` | Reviewer findings parsed from text or JSON and checked at a commit: quotes, backticked names, hedges. |
 | `agent_tools/mutants.py` | The mutant runner: the plan, its refusals, backup and recovery, the step under a lock, the restore with its touch and checksum. |
 | `agent_tools/where.py` | `where`: the files that name a symbol at a commit, read from git objects and sorted into definitions, callers and tests through `index_symbols`; the short answer and its JSON. |
+| `agent_tools/usage_log.py` | The local usage log: its path, one line per call (sizes, exit status, time; no arguments or text), a write that never fails the call, and the counts `usage` prints. |
+| `tests/test_agent_usage_log.py` | What one call logs and never logs, stdin as input, an unwritable or disabled log leaving output and status unchanged, and the `usage` counts. |
 | `tests/test_where.py` | The symbol pass on C++, QML and Python text, and `where` on a temporary repository: the answer, its limits, and its exit codes. |
 | `tests/test_agent_tools.py` | The log digests, the stale check on a synthetic Ninja tree, the findings check on a temporary repository, and the CLI. |
 | `tests/test_agent_unittest_log.py` | The unittest digest and the GitHub Actions prefixes it reads through, on a log shaped like `gh run view --log-failed` output, and the CLI. |

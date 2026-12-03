@@ -159,3 +159,31 @@ no code file names it at all; 2 when the repository, commit or symbol
 cannot be read. `agent_tools` now also imports `index_symbols`, and the
 indexer takes its language extensions from it. `agent_tools.VERSION`
 becomes 0.4.0.
+
+## Amendment (2026-12-03): a local usage log, version 0.5.0
+
+How often a session calls each tool, and how much it reads back, cannot
+be counted from the tools themselves, so whether they save anything goes
+unmeasured. Each call now appends one JSON line to a local usage log:
+the UTC time, the subcommand, the input's size in bytes (the named log,
+plan or findings file, plus what was read from stdin), the bytes written
+to stdout and to stderr, the exit status, the duration in seconds, the
+tools' version, and, when the call raised, the exception's class name.
+It holds no arguments, paths, symbols or text, so no personal data or
+repository content goes in; a subcommand argparse does not know is
+logged as null.
+
+The log is `logs/agent_tools_usage.jsonl` in the checkout the tools run
+from, which git ignores (`logs/`), so it stays on the machine and needs
+no setup after a clone. `AGENT_TOOLS_USAGE_LOG` names another file, or
+turns the log off with `off`. Only a run through `python <repo>/agent_tools`
+or `python -m agent_tools` writes it: `main` called from Python does not,
+nor does `usage` itself or the mutant runner's internal step. A log
+write that fails is dropped without a word: the tool's output and exit
+status stay what they would have been. Concurrent calls each append one
+short line; a line cut by a crash is counted as unreadable, not read.
+
+`usage [--since YYYY-MM-DD]` reads the log back: per subcommand, the
+calls, their exit statuses, the median and largest output, the total
+input and the median duration. It exits 2 when the log is off or cannot
+be read, 0 otherwise. `agent_tools.VERSION` becomes 0.5.0.

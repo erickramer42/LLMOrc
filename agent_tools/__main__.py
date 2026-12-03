@@ -11,6 +11,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools mutants <plan.json> --worktree W [--no-baseline]
     python -m agent_tools mutants --recover --worktree W
     python -m agent_tools where <symbol> [--repo R] [--commit HEAD]
+    python -m agent_tools usage [--since YYYY-MM-DD]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -27,6 +28,8 @@ where names a symbol's definitions, callers and tests with file:line at the
 commit (C, C++, QML and Python, from git objects, no checkout needed); it
 exits 1 when nothing at the commit defines the symbol, and 2 when the
 repository or commit cannot be read.
+Each call but usage appends one line to a local usage log (usage_log.py
+says where and what); usage counts it.
 From any directory, `python <repo>/agent_tools` works the same.
 """
 
@@ -35,6 +38,7 @@ import dataclasses
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 _PACKAGE = Path(__file__).resolve().parent
@@ -42,7 +46,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, build_log, ctest_log, findings, mutants,  # noqa: E402
-                         ninja_state, pytest_log, unittest_log, where)
+                         ninja_state, pytest_log, unittest_log, usage_log, where)
 from agent_tools.logtext import read_log  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -288,13 +292,34 @@ def where_command(args) -> int:
     return status
 
 
+def usage_command(args) -> int:
+    path = usage_log.log_path()
+    if path is None:
+        print(f"the usage log is off ({usage_log.ENV}=off)", file=sys.stderr)
+        return 2
+    if not path.is_file():
+        print(f"usage {path}: no calls logged")
+        return 0
+    try:
+        tallies, bad = usage_log.read(path, args.since)
+    except OSError as exc:
+        print(f"cannot read the usage log: {exc}", file=sys.stderr)
+        return 2
+    out = usage_log.describe(tallies, bad, path, args.since)
+    if args.json:
+        return _json({"log": str(path), "unreadable_lines": bad,
+                      "commands": usage_log.as_json(tallies), "digest": out}, 0)
+    print("\n".join(out))
+    return 0
+
+
 def _json(payload: dict, status: int) -> int:
     payload["version"] = VERSION
     print(json.dumps(payload, indent=1, default=str))
     return status
 
 
-def main(argv=None) -> int:
+def parse(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m agent_tools",
                                      description="Short answers about builds, tests, findings, "
                                                  "mutants and symbols.")
@@ -328,9 +353,14 @@ def main(argv=None) -> int:
     w.add_argument("symbol", help="a name, Class::name or Class.name")
     w.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
     w.add_argument("--commit", default="HEAD")
-    for p in (c, b, t, s, f, m, w):
+    u = sub.add_parser("usage", help="Calls counted in the local usage log")
+    u.add_argument("--since", default="", help="a UTC date, YYYY-MM-DD")
+    for p in (c, b, t, s, f, m, w, u):
         p.add_argument("--json", action="store_true")
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
+
+
+def dispatch(args) -> int:
     if args.command == "mutants":
         return mutants_command(args)
     if args.command == "findings" and args.source != "-" and not os.path.isfile(args.source):
@@ -341,8 +371,55 @@ def main(argv=None) -> int:
         return 2
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
-            "where": where_command}[args.command](args)
+            "where": where_command, "usage": usage_command}[args.command](args)
+
+
+def main(argv=None) -> int:
+    return dispatch(parse(argv))
+
+
+def _input_bytes(args) -> int:
+    name = getattr(args, "log", None) or getattr(args, "source", None) or getattr(args, "plan", None)
+    try:
+        return os.path.getsize(name) if name and name != "-" else 0
+    except OSError:
+        return 0
+
+
+def _exit_status(code) -> int:
+    if code is None:
+        return 0
+    return code if isinstance(code, int) else 1
+
+
+def run(argv=None) -> int:
+    """main, with one usage log line per call; the log never changes the output or the status."""
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if (argv[:1] == ["usage"] or "--step" in argv or not all(
+            hasattr(stream, "write") for stream in (sys.stdout, sys.stderr))):
+        return main(argv)
+    streams = (sys.stdin, sys.stdout, sys.stderr)
+    counted = [usage_log.Counted(stream) if stream is not None else None for stream in streams]
+    sys.stdin, sys.stdout, sys.stderr = (c or s for c, s in zip(counted, streams))
+    command, in_bytes, raised, started = (argv[:1] or [None])[0], 0, None, time.monotonic()
+    try:
+        args = parse(argv)
+        command, in_bytes = args.command, _input_bytes(args)
+        status = dispatch(args)
+    except SystemExit as exc:
+        status = _exit_status(exc.code)
+        raise
+    except BaseException as exc:
+        status, raised = 1, type(exc).__name__
+        raise
+    finally:
+        sys.stdin, sys.stdout, sys.stderr = streams
+        usage_log.append(usage_log.entry(
+            command, in_bytes + (counted[0].bytes if counted[0] else 0), counted[1].bytes,
+            counted[2].bytes, status, time.monotonic() - started, VERSION, raised),
+            usage_log.log_path())
+    return status
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())

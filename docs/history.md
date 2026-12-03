@@ -363,6 +363,10 @@ changed.
   callers and tests with `file:line` at a commit, read from git objects
   through the index's new symbol pass (`index_symbols.py`) for C, C++, QML
   and Python, in one short answer. Tests 379.
+- A local usage log for `agent_tools` (ADR-0007 amendment, 0.5.0): one
+  JSON line per call with the subcommand, input and output bytes, exit
+  status and duration, no arguments or text, in the ignored `logs/`;
+  `agent_tools usage` counts it. Tests 385.
 
 ## Features and measurements, in detail
 
