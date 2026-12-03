@@ -214,6 +214,13 @@ than being measured alone.
 - **#23 Fence what the author or repo controls.** The proposal, the repo
   context pack and round 2's echoed quotes reach the model outside the
   data fence (ADR-0011). Each is a prompt change and needs a measurement.
+- **#24 Linkage can't place a claim about something missing.** The
+  board's linkage check rejects a finding whose claim names code that
+  is absent from the file, such as a missing `chmod +x` beside a hook
+  added as 100644 (Havne #64), even when the quote and the claim hold.
+  The finding is reported as unverified, so the review is a comment and
+  never an approval; the cost is a true finding without a check behind
+  it. A fix is a judge change for the board's kinds.
 
 ## Conventions
 
