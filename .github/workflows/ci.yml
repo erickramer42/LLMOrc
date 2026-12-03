@@ -54,7 +54,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install deps
-        run: pip install -r requirements-mcp.txt
+        run: pip install -r requirements-otel.txt
       - name: Syntax check
         run: python -m py_compile $(ls mcp_server/*.py) $(ls tests_mcp/*.py)
       - name: Regression tests

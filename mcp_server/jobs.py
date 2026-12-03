@@ -62,20 +62,25 @@ def versions() -> dict:
 
 class ReviewQueue:
     """run is debate.run_debate or a stand-in with its signature; interface
-    is stamped into every record; on_finish(job, result) sees each finished job."""
+    is stamped into every record; on_finish(job, result) sees each finished
+    job, and on_trace(job, events, started_ns, ended_ns, result) each one
+    this server ran, with the (time_ns, round, agent) of each agent call."""
 
     def __init__(self, records_dir: Path, interface: dict,
                  max_pending: int = 4,
                  run: Callable[..., dict] = debate.run_debate,
-                 on_finish: Optional[Callable[[dict, Optional[dict]], None]] = None):
+                 on_finish: Optional[Callable[[dict, Optional[dict]], None]] = None,
+                 on_trace: Optional[Callable[..., None]] = None):
         self.records_dir = Path(records_dir)
         self.interface = dict(interface)
         self.max_pending = max_pending
         self.store = JobStore(self.records_dir)
         self._run = run
         self._on_finish = on_finish
+        self._on_trace = on_trace
         self._jobs: dict = {}
         self._last_tenant = ""
+        self._busy = False
         self._cond = threading.Condition()
         self._worker: Optional[threading.Thread] = None
 
@@ -251,7 +256,11 @@ class ReviewQueue:
         while True:
             record_id = self._next()
             if self._jobs[record_id]["state"] == QUEUED:
-                self._run_one(record_id)
+                self._busy = True
+                try:
+                    self._run_one(record_id)
+                finally:
+                    self._busy = False
 
     def _checkpoint(self, record_id: str, rounds: list) -> None:
         self.store.update(record_id, rounds=rounds)
@@ -259,6 +268,20 @@ class ReviewQueue:
             raise _Canceled()
 
     def _run_one(self, record_id: str) -> None:
+        started_ns, events = time.time_ns(), []
+        result = self._run_job(record_id, events)
+        if self._on_trace is not None:
+            try:
+                self._on_trace(self._view(self._jobs[record_id]), events, started_ns,
+                               time.time_ns(), result)
+            except Exception:  # noqa: BLE001 - tracing never stops the queue
+                pass
+
+    def _progress(self, record_id: str, events: list, event: dict) -> None:
+        events.append((time.time_ns(), event.get("round"), event.get("agent")))
+        self._update(record_id, round=event.get("round"), agent=event.get("agent"))
+
+    def _run_job(self, record_id: str, events: list) -> Optional[dict]:
         job = self._jobs[record_id]
         proposal, code_diff, code_context, header, index_path = job["args"]
         resumed = job.get("rounds") or []
@@ -276,20 +299,20 @@ class ReviewQueue:
                 proposal, code_diff, code_context, header_artifact=header,
                 index_path=index_path, debate_id=record_id,
                 records_dir=self._dir(job),
-                on_progress=lambda e: self._update(record_id, round=e.get("round"),
-                                                   agent=e.get("agent")),
+                on_progress=lambda e: self._progress(record_id, events, e),
                 interface=interface, resume_rounds=resumed or None,
                 on_round=lambda rounds: self._checkpoint(record_id, rounds))
         except _Canceled:
             self._finish(record_id, CANCELED, None)
-            return
+            return None
         except Exception as exc:  # noqa: BLE001 - a server fault, not a verdict
             self._finish(record_id, FAILED, f"{type(exc).__name__}: {exc}")
-            return
+            return None
         self._finish(record_id, DONE, None, result)
+        return result
 
     def join(self, timeout: float = 30.0) -> None:
         """Wait until the queue is empty and the worker idle (tests)."""
         deadline = time.monotonic() + timeout
-        while self.live() and time.monotonic() < deadline:
+        while (self.live() or self._busy) and time.monotonic() < deadline:
             time.sleep(0.01)

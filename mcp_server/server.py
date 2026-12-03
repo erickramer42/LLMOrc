@@ -39,6 +39,7 @@ from mcp_server.jobs import (CANCELED, DONE, FAILED, FINISHED, LOST, QUEUED, RUN
 from mcp_server.metrics import Metrics
 from mcp_server.task_tools import register as register_task_tools
 from mcp_server.tokens import LOCAL_TENANT, StaticTokenVerifier, TokenStore
+from mcp_server.tracing import JobTracer, exporter_from_env
 from retrieval import CONTEXT_PATH
 from tasks.board import Board
 
@@ -235,6 +236,10 @@ class Tribunal:
                                           settings.max_pending)
         if self.queue._on_finish is None:
             self.queue._on_finish = self._finished
+        exporter = exporter_from_env()
+        self.tracer = JobTracer(exporter) if exporter is not None else None
+        if self.tracer is not None and self.queue._on_trace is None:
+            self.queue._on_trace = self.tracer.job_done
         self.metrics.gauge("llmorch_queue_jobs", self._queue_jobs)
 
     def _queue_jobs(self) -> dict:

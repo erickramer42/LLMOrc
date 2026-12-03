@@ -162,6 +162,20 @@ queue ([ADR-0010](decisions/0010-request-ids-and-metrics.md)):
 curl -H "Authorization: Bearer <read token>" http://127.0.0.1:8765/metrics
 ```
 
+With the optional extra (`pip install -r requirements-otel.txt`) and
+`LLMORCH_OTEL=otlp`, each finished review is exported as one trace: the
+job, each round and each agent call, with the model, provider, attempts,
+tokens, request id and tenant. `otlp` sends to
+`OTEL_EXPORTER_OTLP_ENDPOINT` (default `http://localhost:4318`);
+`console` prints the spans to stderr. Unset, or without the extra, there is
+no tracing. A local Jaeger takes OTLP on port 4318 and shows traces on
+16686 (not tried here):
+
+```sh
+docker run --rm -p 16686:16686 -p 4318:4318 jaegertracing/all-in-one
+LLMORCH_OTEL=otlp python -m mcp_server --http
+```
+
 ### Over HTTP
 
 The same tools at `http://127.0.0.1:8765/mcp`, for a server shared by

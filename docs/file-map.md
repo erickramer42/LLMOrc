@@ -41,12 +41,15 @@ A separate package on top of the core ([ADR-0003](decisions/0003-mcp-server.md),
 | `mcp_server/task_tools.py` | The task board's worker tools: `list_tasks`, `claim_task`, `submit_result`, over `tasks.board`. |
 | `mcp_server/jobs.py` | The review queue: one worker thread, a bounded queue, per-job caller, round and agent; a checkpoint after each round, resume on start, idempotency keys and cancel ([ADR-0009](decisions/0009-durable-review-jobs.md)). |
 | `mcp_server/job_store.py` | The jobs in SQLite beside the records. |
+| `mcp_server/tracing.py` | The optional OpenTelemetry traces: one per finished review job, built from the queue's call times and the record's telemetry ([ADR-0010](decisions/0010-request-ids-and-metrics.md)). |
 | `mcp_server/metrics.py` | Counters and histograms in the Prometheus text format, and the `/metrics` endpoint for a read token ([ADR-0010](decisions/0010-request-ids-and-metrics.md)). |
 | `mcp_server/guard.py` | The middleware around every tool call and resource read: the caller, its scopes, the per-caller limits and the audit line; and the wrapper that audits HTTP requests refused before MCP. |
 | `mcp_server/tokens.py` | The token file (ids, scopes, SHA-256 hashes), minting and revoking, and the SDK token verifier over it. |
 | `mcp_server/http_server.py` | Streamable HTTP: the startup checks (loopback or TLS, tokens present), Host and Origin checks, the app served by `uvicorn`. |
 | `requirements-mcp.txt` | `requirements.txt` plus the pinned SDK, `mcp==2.3.0`. |
+| `requirements-otel.txt` | `requirements-mcp.txt` plus the pinned OpenTelemetry API, SDK and OTLP/HTTP exporter, for the optional traces. |
 | `tests_mcp/test_server.py` | The server's tests: an in-process MCP client against the fake model, and a stdio launch from another directory. |
+| `tests_mcp/test_tracing.py` | The traces: a faked job's span tree and attributes, and no setting or no extra meaning no tracing. |
 | `tests_mcp/test_durable.py` | Durable jobs (a crash after round 1 resumes at round 2 with one record, recovery by stored state, idempotency, cancel) and the metrics. |
 | `tests_mcp/test_tenancy.py` | Tenancy: another tenant's review refused and audited on every read path, a tenant quota, the queue taking tenants in turn, tenant tokens and the quota table. |
 | `tests_mcp/test_http.py` | The HTTP transport's tests on a loopback `uvicorn`: tokens and scopes, revocation, the audit log's content, the limits, Host and Origin refusals, the startup refusals, the token commands. |
@@ -148,7 +151,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_tasks.py` | The task board: the store, claims, the quote check, projects and the CLI. |
 | `tests/test_tasks_large_diff.py` | The `large_diff_read` kind: the diff written at submit, its cap, the changed files listed, the checks on findings (quote, hedge, linkage), the note and the files it names. |
 | `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, against a fake `gh`. |
-| `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-mcp.txt`. |
+| `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-otel.txt`. |
 | `requirements.txt` | The core's one dependency, `requests`. |
 | `.gitignore` | Keeps out caches, virtual environments, model weights, golden-suite run files (`gold_tests/run_*.json`), the summary cache (`repo_context_cache.json`), the MCP server's records, indexes and token file (`mcp_records/`, `mcp_indexes/`, `mcp_tokens.json`), the task board's `projects.json` and local notes. |
 | `README.md` | The project in two minutes. |
