@@ -269,7 +269,7 @@ def _prepare(code_diff: str, code_context: str, header_artifact: bool,
 
     # Context pack retrieval
     pack_text, pack_report, symbols = (
-        _retrieve_pack(code_diff, index_path) if profile.index else
+        _retrieve_pack(code_diff, index_path or profile.index_file) if profile.index else
         ("", {"skipped": f"profile {profile.name} uses no repo index"}, frozenset()))
     if pack_report.get("error"):
         log.warning(f"WARNING: repo context retrieval unavailable "

@@ -1,9 +1,10 @@
 """Offline repo indexer: builds repo_context.json for a target codebase.
 
 Two-tier extraction:
-  - Deterministic (free, CI-safe): file walk, typedef harvesting,
-    constant extraction, queued-connection call sites, layer
-    classification via file_metadata.
+  - Deterministic (free, CI-safe): the files git keeps, a harvest in
+    the profile's language (C, C++ and QML here: typedefs, constants,
+    queued-connection call sites; Python in index_python.py), layers
+    from the profile.
   - LLM-assisted (optional, cached): one-line purpose summaries per file.
     Cached by content hash, model and summary-prompt version; only
     changed files re-summarize.
@@ -29,11 +30,12 @@ import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+import index_python
+import profiles
 from agent_client import call_agent
 from config import MODELS, TEMPERATURE_RETRY
-from file_metadata import identify_layer
 from retrieval import (CONTEXT_PATH, PURPOSE_LIMIT, QUEUED_CONN_RE,
                        SNIPPET_LIMIT, blank_comments, clip)
 
@@ -492,14 +494,58 @@ def _git_blobs(root: Path, rels: List[str]) -> Dict[str, str]:
     return dict(zip(rels, ids)) if len(ids) == len(rels) else {}
 
 
-def build_index(target_root: str, use_llm: bool = True) -> dict:
-    """Walk the target repo and harvest its context index: per file the
-    purpose, layer and git blob id; C typedefs; numeric constants; queued
-    connection call sites; and the commit and dirty flag of the tree.
-    Purposes come from the summary model (cached) or, with
-    use_llm=False, from each file's first prose comment. Build, docs and
-    CI files get a path-derived hint and layer 'meta'. Not saved; see
+def _harvest_c(text: str, rel: str) -> Tuple[List[Dict], List[Dict], List[Dict]]:
+    return harvest_typedefs(text), harvest_constants(text, rel), harvest_callsites(text, rel)
+
+
+class Language(NamedTuple):
+    """A harvest the profile's index names: which files it reads, what it
+    takes from each (None when the file does not parse) and the --no-llm
+    purpose."""
+    extensions: frozenset
+    harvest: Callable[[str, str], Optional[Tuple[List[Dict], List[Dict], List[Dict]]]]
+    plain_purpose: Callable[[str], Optional[str]]
+
+
+LANGUAGES = {
+    "c": Language(frozenset({".c", ".cpp", ".h", ".hpp", ".qml"}), _harvest_c, _header_purpose),
+    "python": Language(frozenset({".py"}), index_python.harvest, index_python.module_purpose),
+}
+
+
+def _listed(root: Path, source_commit: Optional[str]) -> List[Path]:
+    """The files to index, sorted: in a git work tree the tracked and
+    untracked files git does not ignore, else every file under root;
+    either way none under a skipped directory."""
+    paths = None
+    if source_commit:
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
+                 "--exclude-standard"], capture_output=True, check=True).stdout
+            paths = {root / rel for rel in out.decode("utf-8").split("\0") if rel}
+        except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+            paths = None
+    found = paths if paths is not None else root.rglob("*")
+    return sorted(p for p in found
+                  if p.is_file() and not _skipped(p.relative_to(root).parts))
+
+
+def build_index(target_root: str, use_llm: bool = True,
+                profile: Optional[profiles.Profile] = None) -> dict:
+    """Harvest the target repo's context index in the profile's language
+    (profiles/havne, C, C++ and QML, by default): per file the purpose,
+    layer (the profile's) and git blob id; types; constants; call sites;
+    and the commit and dirty flag of the tree. Purposes come from the
+    summary model (cached) or, with use_llm=False, from the language's
+    plain purpose. Build, docs and CI files get a path-derived hint and
+    layer 'meta'. A source file that does not parse is listed under
+    parse_errors and indexed without a harvest. Not saved; see
     save_index."""
+    profile = profile or profiles.load()
+    if not profile.index:
+        raise ValueError(f"profile {profile.name} uses no repo index")
+    language = LANGUAGES[profile.index]
     root = Path(target_root).resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"target repo not found: {root}")
@@ -508,6 +554,7 @@ def build_index(target_root: str, use_llm: bool = True) -> dict:
     source_commit, source_dirty = _git_source(root)
     index = {
         "index_version": None,
+        "language": profile.index,
         "source_commit": source_commit,
         "source_dirty": source_dirty,
         "llm_summaries": use_llm,
@@ -517,45 +564,34 @@ def build_index(target_root: str, use_llm: bool = True) -> dict:
         "types": [],
         "constants": [],
         "callsites": [],  # queued-connection call sites
+        "parse_errors": [],
     }
-
-    src_exts = {".c", ".cpp", ".h", ".hpp", ".qml"}
     seen_types, seen_consts = {}, {}
     cache = _load_cache() if use_llm else {}
 
-    for path in sorted(root.rglob("*")):
-        rel_path = path.relative_to(root)
-        if not path.is_file() or _skipped(rel_path.parts):
-            continue
-        rel = rel_path.as_posix()
-        if path.suffix not in src_exts:
+    for path in _listed(root, source_commit):
+        rel = path.relative_to(root).as_posix()
+        if path.suffix not in language.extensions:
             if path.suffix in (".md", ".yml", ".yaml") or "CMakeLists" in path.name:
                 index["files"].append(_meta_entry(rel))
             continue
-
         text = path.read_text(encoding="utf-8", errors="replace")
-        if not use_llm:
-            purpose = _header_purpose(text)
-        else:
-            purpose = _cached_purpose(cache, summary_model, rel, text,
-                                      _file_digest(path))
-
-        index["files"].append({
-            "path": rel,
-            "purpose": clip(purpose or "", PURPOSE_LIMIT),
-            "layer": None,
-        })
-
-        for t in harvest_typedefs(text):
+        purpose = (_cached_purpose(cache, summary_model, rel, text, _file_digest(path))
+                   if use_llm else language.plain_purpose(text))
+        index["files"].append({"path": rel, "purpose": clip(purpose or "", PURPOSE_LIMIT),
+                               "layer": None})
+        harvest = language.harvest(text, rel)
+        if harvest is None:
+            index["parse_errors"].append(rel)
+            continue
+        types, constants, callsites = harvest
+        for t in types:
             if t["name"] not in seen_types:
                 t["def_file"] = rel
                 seen_types[t["name"]] = t
-        for c in harvest_constants(text, rel):
-            key = (c["name"], c["file"])
-            if key not in seen_consts:
-                seen_consts[key] = c
-        for cs in harvest_callsites(text, rel):
-            index["callsites"].append(cs)
+        for c in constants:
+            seen_consts.setdefault((c["name"], c["file"]), c)
+        index["callsites"].extend(callsites)
 
     index["types"] = list(seen_types.values())
     index["constants"] = list(seen_consts.values())
@@ -565,7 +601,7 @@ def build_index(target_root: str, use_llm: bool = True) -> dict:
              if source_commit else {})
     for f in index["files"]:
         if f.get("layer") is None:
-            f["layer"] = identify_layer(f["path"])
+            f["layer"] = profile.layer_of(f["path"]).name
         f["blob"] = blobs.get(f["path"])
 
     return index

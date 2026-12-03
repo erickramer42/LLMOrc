@@ -9,6 +9,7 @@ from typing import Optional, Tuple
 
 DEFAULT = Path(__file__).resolve().parent / "profiles" / "havne"
 TEXTS = ("reviewer", "impl_scope", "header_scope", "engineer", "transcript_header")
+INDEX_LANGUAGES = ("c", "python")
 
 
 class ProfileError(ValueError):
@@ -33,7 +34,8 @@ class Profile:
     transcript_header: str
     layers: Tuple[Layer, ...]
     fallback: Layer
-    index: bool
+    index: Optional[str]
+    index_file: Optional[Path]
     folder: Path
 
     def reviewer_prompt(self, header: bool) -> str:
@@ -72,6 +74,18 @@ def _layer(folder: Path, entry: dict, patterns: bool = True) -> Layer:
         raise ProfileError(f"{folder.name}: a layer needs layer, patterns and note ({exc})") from None
 
 
+def _index(folder: Path, spec: dict) -> dict:
+    """The index language (None for no index) and its file, by default repo_context.json in the folder."""
+    language = spec.get("index", False)
+    if language is False:
+        return {"index": None, "index_file": None}
+    if language not in INDEX_LANGUAGES:
+        raise ProfileError(f"{folder / 'profile.json'}: index must be false or one of "
+                           f"{', '.join(INDEX_LANGUAGES)}, not {language!r}")
+    return {"index": language,
+            "index_file": (folder / str(spec.get("index_file", "repo_context.json"))).resolve()}
+
+
 @functools.lru_cache(maxsize=None)
 def load(folder: Optional[Path] = None) -> Profile:
     """The profile in the folder (profiles/havne by default)."""
@@ -82,7 +96,7 @@ def load(folder: Optional[Path] = None) -> Profile:
         return Profile(name=str(spec["name"]), prompt_version=str(spec["prompt_version"]),
                        layers=tuple(_layer(folder, e) for e in spec["layers"]),
                        fallback=_layer(folder, spec["fallback"], patterns=False),
-                       index=bool(spec.get("index", False)), folder=folder, **texts)
+                       folder=folder, **_index(folder, spec), **texts)
     except (OSError, json.JSONDecodeError) as exc:
         raise ProfileError(f"cannot read {folder / 'profile.json'}: {exc}") from None
     except (KeyError, TypeError) as exc:
