@@ -158,6 +158,22 @@ class FlowTests(BoardTestCase):
             pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "again"})
         self.assertEqual(len(self.fake.posted), 2)
 
+    def test_a_comment_reason_lowers_an_approval_and_never_raises_an_event(self):
+        clean = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
+        cases = [(clean, COMMENT), (blocker(), REQUEST_CHANGES)]
+        for number, (item, event) in enumerate(cases, start=5):
+            with self.subTest(event):
+                rec = pr_review.submit(self.board, "demo", number, self.gh)
+                self.answer(rec["task_id"], [item])
+                with self.assertRaisesRegex(TaskError, "needs the reason"):
+                    pr_review.review(self.board, "demo", number, self.gh, comment=" ")
+                out = pr_review.review(self.board, "demo", number, self.gh,
+                                       comment="the coverage path is wrong")
+                self.assertEqual(out["review"]["event"], event)
+                self.assertIn("Not an approval: the coverage path is wrong",
+                              out["review"]["body"])
+        self.assertEqual(len(self.fake.posted), 2)
+
     def test_an_unverified_blocker_cannot_be_confirmed_by_hand(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         missing = blocker(quote="tick(42);")

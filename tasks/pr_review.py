@@ -220,10 +220,14 @@ def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[
 
 
 def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
-           wait: float = 0, confirmed: Optional[Dict[int, str]] = None) -> dict:
+           wait: float = 0, confirmed: Optional[Dict[int, str]] = None,
+           comment: Optional[str] = None) -> dict:
     """Posts the review of the pull request's head once its task is answered;
     before that, returns the task's state. Confirmed findings replace a
-    COMMENT posted for them."""
+    COMMENT posted for them. A comment reason turns an APPROVE into a
+    COMMENT that states it, and never raises an event."""
+    if comment is not None and not comment.strip():
+        raise TaskError("--comment needs the reason this is not an approval")
     proj = _project(board, project)
     gh = gh or GitHub(proj.github)
     head = _open_pull(gh, number)["head"]
@@ -244,6 +248,9 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         return {**record, "state": view["state"]}
     if checked and event != APPROVE:
         raise TaskError(f"the confirmations leave this review a {event}: {why}")
+    if comment is not None:
+        event = COMMENT if event == APPROVE else event
+        why = f"{why} Not an approval: {comment.strip()}".strip()
 
     def show(file: str) -> Optional[str]:
         try:

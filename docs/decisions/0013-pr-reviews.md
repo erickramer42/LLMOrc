@@ -130,3 +130,14 @@ head's diff against its merge base, apart from files main deleted, and
 every check at the head passed. The safety and abi exclusion stands:
 code merged from main can interact with the change, and CI is the only
 check of that. The review says it is not a full read of the merged tree.
+
+## Amendment (2026-12-03): a reviewer can lower an approval
+
+The event comes from the read's severities, so a worker that files a real
+defect as a concern gets the pull request approved. Two reads on
+2026-12-03 did this: one concern said the change misses its own purpose.
+`pr-review --comment REASON` posts such a read as a COMMENT that states
+the reason. It lowers an APPROVE and leaves a REQUEST_CHANGES or COMMENT
+as it is, adding the reason, so a hand check can only make a review
+stricter. A COMMENT record is no base for `pr-reapprove`: the fix push
+needs a full read.

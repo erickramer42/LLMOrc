@@ -335,6 +335,10 @@ amendment of 2026-12-03):
 python -m tasks pr-review --project <name> --pr <n> --confirmed "3=line 133 scans the raw header text"
 ```
 
+When a concern shows the change is wrong, `--comment REASON` posts the read
+as a COMMENT stating the reason; it never raises an event (ADR-0013,
+amendment of 2026-12-03).
+
 A push that only fixes an approval's concerns, or only merges main in, is
 approved without a read when its commits change only the files those
 concerns name (or its change against main is byte-identical to the

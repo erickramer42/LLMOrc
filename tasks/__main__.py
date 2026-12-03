@@ -12,6 +12,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
     python -m tasks pr-submit --project havne --pr <n>
     python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
+        [--comment REASON]
     python -m tasks pr-reapprove --project havne --pr <n>
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
@@ -82,6 +83,8 @@ def _parser() -> argparse.ArgumentParser:
     pv.add_argument("--wait", type=float, default=0, help="seconds to wait for the answer")
     pv.add_argument("--confirmed", action="append", default=[], metavar="N=HOW",
                     help="an unverified concern checked by hand at the head, and how (ADR-0013)")
+    pv.add_argument("--comment", metavar="REASON",
+                    help="post an approval as a COMMENT giving this reason (ADR-0013)")
     return parser
 
 
@@ -134,7 +137,7 @@ def main(argv=None) -> int:
             out = pr_review.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":
             out = pr_review.review(board, args.project, args.pr, wait=args.wait,
-                                   confirmed=_confirmed(args.confirmed))
+                                   confirmed=_confirmed(args.confirmed), comment=args.comment)
         else:
             out = board.submit_result(args.task_id, args.worker, _load(args.items), args.note)
     except (TaskError, OSError, json.JSONDecodeError) as exc:
