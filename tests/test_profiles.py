@@ -117,6 +117,27 @@ class SelectionTests(NoSleep):
         self.assertEqual((meta["profile"], meta["prompt_version"]), ("demo", "demo-1"))
         self.assertEqual(meta["repo_context_pack"]["skipped"], "profile demo uses no repo index")
 
+    def test_the_toy_profile_reviews_its_fixture_with_its_own_texts(self):
+        toy = profiles.load(profiles.DEFAULT.parent / "toy")
+        diff = (TESTS.parent / "docs" / "fixtures" / "toy" / "lib_reads_a_file.diff"
+                ).read_text(encoding="utf-8")
+        held = 'with open(path, encoding="utf-8") as handle:'
+        reply = {"verdict": "reject", "questions": [], "nits": [], "blockers": [
+            {"claim": "I/O in lib/", "file": "lib/stats.py", "quote": held},
+            {"claim": "prints in lib/", "file": "lib/stats.py", "quote": "print(path)"}]}
+        with fake_ollama(reply) as post:
+            out = debate.run_round1_review("p", diff, profile=toy)
+        system, user = (m["content"] for m in post.call_args.kwargs["json"]["messages"])
+        self.assertEqual(system, toy.reviewer + toy.impl_scope)
+        self.assertIn(f"\n{toy.note('lib')}\n", user)
+        self.assertEqual(out["blockers"], 1)
+        meta = json.loads(Path(out["record_path"]).read_text(encoding="utf-8"))["metadata"]
+        self.assertEqual((meta["profile"], meta["prompt_version"]), ("toy", "toy-1"))
+        for path, layer in (("lib/stats.py", "lib"), ("+++ b/cli/main.py", "cli"),
+                            ("examples/toy/lib/x.py", "lib"), ("core/x.cpp", "unknown")):
+            with self.subTest(path):
+                self.assertEqual(toy.layer_of(path).name, layer)
+
     def test_project_names_the_profile_and_havne_is_the_default(self):
         projects = self.tmp / "projects.json"
         projects.write_text(json.dumps({"projects": {

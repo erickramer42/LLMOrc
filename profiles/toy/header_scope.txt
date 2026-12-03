@@ -1,0 +1,8 @@
+
+
+ARTIFACT TYPE: interface stub (signatures and docstrings without bodies).
+- Flag as blockers ONLY violations the signatures themselves make certain
+  (e.g. a lib/ function whose parameter is a file path or stream).
+- Missing bodies, validation or error handling are NOT blockers at this
+  stage; they are future work.
+- Unstated contracts (accepted input, raised errors) belong in "questions".

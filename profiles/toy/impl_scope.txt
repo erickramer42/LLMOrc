@@ -1,0 +1,6 @@
+
+
+ARTIFACT TYPE: implementation code. Apply full standards.
+- Validation and error-handling expectations are active.
+- Failure modes (empty input, unreadable files, malformed lines) should be
+  handled where the code claims to handle input.

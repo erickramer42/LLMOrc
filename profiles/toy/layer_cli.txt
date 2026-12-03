@@ -1,0 +1,4 @@
+FILE LAYER: cli (I/O edge)
+- All file and console I/O lives here
+- Errors reach stderr with a nonzero exit code; no traceback for bad input
+- No statistics logic: compute through lib/
