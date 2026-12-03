@@ -2,7 +2,7 @@
 by every process that names the same directory (the CLI, the MCP server).
 
 A task is open until a worker claims it, then claimed until its answer is
-checked: done, or failed. Every change to a record holds the task's lock
+checked: done, or failed. A submitter withdraws a task that is not finished. Every change to a record holds the task's lock
 file, created exclusively, so two workers never both claim a task. A
 worker's quotes are checked against the files at the task's commit (or,
 for git-ignored files, the working tree as hashed at the claim) by
@@ -24,8 +24,9 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import Project, ProjectError, load_project
 
-BOARD_VERSION = "b5"
-OPEN, CLAIMED, DONE, FAILED = "open", "claimed", "done", "failed"
+BOARD_VERSION = "b6"
+OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
+FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
@@ -163,9 +164,9 @@ class Board:
         return items[-1] if items else None
 
     def wait(self, task_id: str, seconds: float) -> None:
-        """Returns once the task is done or failed, or the time is up."""
+        """Returns once the task is finished, or the time is up."""
         deadline = time.monotonic() + max(0.0, seconds)
-        while (self._read(task_id)["state"] not in (DONE, FAILED)
+        while (self._read(task_id)["state"] not in FINISHED
                and time.monotonic() < deadline):
             time.sleep(1.0)
 
@@ -183,11 +184,23 @@ class Board:
                 break
         return rows
 
+    def withdraw(self, task_id: str, reason: str) -> dict:
+        """Takes an open or claimed task off the board; its record stays."""
+        if not reason.strip():
+            raise TaskError("say why the task is withdrawn")
+        with self._locked(task_id) as task:
+            if task["state"] in FINISHED:
+                raise TaskError(f"task {task_id} is {task['state']}")
+            task["state"] = WITHDRAWN
+            task["withdrawn"] = {"withdrawn_utc": _now(), "reason": reason.strip()}
+            self._write(task)
+            return _view(task)
+
     # Workers
 
     def claim(self, task_id: str, worker: str) -> dict:
         with self._locked(task_id) as task:
-            if task["state"] in (DONE, FAILED):
+            if task["state"] in FINISHED:
                 raise TaskError(f"task {task_id} is {task['state']}")
             if task["state"] == CLAIMED and task["claim"]["worker"] != worker:
                 raise TaskError(f"task {task_id} is claimed by another worker")
@@ -225,6 +238,8 @@ class Board:
     def submit_result(self, task_id: str, worker: str, items, note: str = "") -> dict:
         """note: for a kind that takes one, why an answer has no items."""
         with self._locked(task_id) as task:
+            if task["state"] == WITHDRAWN:
+                raise TaskError(f"task {task_id} is withdrawn")
             if task["state"] != CLAIMED or task["claim"]["worker"] != worker:
                 raise TaskError(f"task {task_id} is not claimed by this worker")
             try:
@@ -427,6 +442,8 @@ def _view(task: dict) -> dict:
         view["result"] = task["result"]
     if task["failure"]:
         view["failure"] = task["failure"]
+    if task.get("withdrawn"):
+        view["withdrawn"] = task["withdrawn"]
     if task["claim"] and task["claim"]["missing"]:
         view["missing_files"] = task["claim"]["missing"]
     return view

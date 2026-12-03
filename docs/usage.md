@@ -290,6 +290,8 @@ python -m tasks submit --project <name> --kind second_read --commit <sha> --find
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--question "..."]
 python -m tasks get <task_id> --wait 600 --caller-tokens <n>
 python -m tasks list --state open
+# A task whose branch moved on: withdrawn tasks take no claim; the record keeps the reason
+python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
 
 # Worker without MCP: items.json is a list of {finding, verdict, file, quote, reason} for a
 # second_read, {finding, severity, file, quote, claim} for a large_diff_read

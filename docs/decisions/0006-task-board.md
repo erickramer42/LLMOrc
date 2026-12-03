@@ -214,3 +214,16 @@ records carry judge `j8`, and an answer of no items passed on any note.
   quote", had every file reported unread. `b5` reads every attempt's
   note: a file named in any of them is named, and the result's `note` is
   each distinct note, one per line.
+
+## Amendment (2026-12-03): withdrawn tasks, board b6
+
+A task posted at a branch's commit stays open after the branch moves on
+or is rebased, and every claim of it fails at the checkout check. Four
+such tasks sat open on 2026-12-03 with no way off the board. A submitter
+now withdraws an open or claimed task with a reason (`python -m tasks
+withdraw`); it is `withdrawn`, a finished state like `done` and `failed`.
+A claim, an answer or a second withdrawal is refused, `wait` returns, and
+the record stays with the reason and the time. `pr-review` posts nothing
+for a withdrawn read. Withdrawing is a submitter's act, so it is on the
+CLI only, not a worker tool. `BOARD_VERSION` becomes `b6`; kinds, items
+and checks are unchanged.

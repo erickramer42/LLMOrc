@@ -7,6 +7,7 @@ done, 1 refused or failed, 2 usage error.
         --base <sha> [--files path ...] [--question "..."]
     python -m tasks list [--state open] [--limit 20]
     python -m tasks get <task_id> [--wait 600] [--caller-tokens N]
+    python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
     python -m tasks claim <task_id> [--worker name]
     python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
     python -m tasks pr-submit --project havne --pr <n>
@@ -61,6 +62,9 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("task_id")
     g.add_argument("--wait", type=float, default=0, help="seconds to wait for it to finish")
     g.add_argument("--caller-tokens", type=int, help="tokens this session spent on the task")
+    w = sub.add_parser("withdraw", help="Take open or claimed tasks off the board")
+    w.add_argument("task_ids", nargs="+")
+    w.add_argument("--reason", required=True, help="why, kept in each record")
     c = sub.add_parser("claim", help="Claim a task as its worker")
     c.add_argument("task_id")
     c.add_argument("--worker", default="cli")
@@ -91,6 +95,16 @@ def _confirmed(pairs: list) -> dict:
     return out
 
 
+def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
+    out = {"withdrawn": [], "refused": []}
+    for task_id in task_ids:
+        try:
+            out["withdrawn"].append(board.withdraw(task_id, reason)["task_id"])
+        except TaskError as exc:
+            out["refused"].append({"task_id": task_id, "error": str(exc)})
+    return out
+
+
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
 
@@ -110,6 +124,8 @@ def main(argv=None) -> int:
             if args.wait:
                 board.wait(args.task_id, args.wait)
             out = board.get(args.task_id, args.caller_tokens)
+        elif args.command == "withdraw":
+            out = _withdraw(board, args.task_ids, args.reason)
         elif args.command == "claim":
             out = board.claim(args.task_id, args.worker)
         elif args.command == "pr-submit":
@@ -125,7 +141,7 @@ def main(argv=None) -> int:
         print(json.dumps({"error": str(exc)}))
         return 1
     print(json.dumps(out, indent=2, ensure_ascii=False))
-    return 1 if out.get("state") == "failed" else 0
+    return 1 if out.get("state") == "failed" or out.get("refused") else 0
 
 
 if __name__ == "__main__":

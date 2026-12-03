@@ -286,6 +286,22 @@ class AnswerTests(BoardTestCase):
         with self.assertRaisesRegex(TaskError, "not claimed by this worker"):
             self.board.submit_result(task_id, "other", [item()])
 
+    def test_a_withdrawn_task_takes_no_claim_or_answer_and_keeps_its_reason(self):
+        task_id = self.claimed()
+        with self.assertRaisesRegex(TaskError, "say why"):
+            self.board.withdraw(task_id, " ")
+        view = self.board.withdraw(task_id, "the branch moved on")
+        self.assertEqual((view["state"], view["withdrawn"]["reason"]),
+                         ("withdrawn", "the branch moved on"))
+        for call in (lambda: self.board.claim(task_id, "lumo"),
+                     lambda: self.board.submit_result(task_id, "lumo", [item()]),
+                     lambda: self.board.withdraw(task_id, "again")):
+            with self.assertRaisesRegex(TaskError, "is withdrawn"):
+                call()
+        with mock.patch("tasks.board.time.sleep", side_effect=AssertionError("waited")):
+            self.board.wait(task_id, 60)
+        self.assertEqual(self.board.list("open"), [])
+
     def test_the_record_counts_what_the_submitter_spent(self):
         task_id = self.claimed()
         self.board.submit_result(task_id, "lumo", [item()])
@@ -321,6 +337,13 @@ class CliTests(BoardTestCase):
         self.assertEqual(self.run_cli("submit-result", tid, str(answer), "--worker", "w")[0], 0)
         code, got = self.run_cli("get", tid, "--caller-tokens", "900")
         self.assertEqual((code, got["state"]), (0, "done"))
+
+    def test_withdraw_takes_each_task_it_can_and_exits_1_naming_the_rest(self):
+        tid = self.post()
+        code, out = self.run_cli("withdraw", tid, "task_20260101_000000_abcdef",
+                                 "--reason", "stale")
+        self.assertEqual((code, out["withdrawn"]), (1, [tid]))
+        self.assertIn("no task", out["refused"][0]["error"])
 
     def test_a_refusal_exits_1_with_its_reason(self):
         code, out = self.run_cli("get", "task_20260101_000000_abcdef")

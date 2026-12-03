@@ -54,7 +54,7 @@ def register(server: MCPServer, board: Board) -> None:
     @server.tool(annotations=READS)
     async def list_tasks(state: str = "open", limit: int = 20) -> dict[str, Any]:
         """Tasks on the board, newest first: id, kind, project, commit, state
-        (open, claimed, done or failed). Claim an open one with claim_task."""
+        (open, claimed, done, failed or withdrawn). Claim an open one with claim_task."""
         rows = await _run(board.list, state or None, max(1, min(int(limit), 200)))
         return {"tasks": rows}
 
