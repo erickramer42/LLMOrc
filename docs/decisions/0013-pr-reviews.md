@@ -150,3 +150,43 @@ read of such a pull request that would approve with any concern, or with
 a concern confirmed by hand, posts a COMMENT instead, naming the label.
 The fix push needs a full read, as `pr-reapprove` already refuses these
 labels.
+
+## Amendment (2026-12-03): pr-watch, checks before an approval, and who read it
+
+Each pull request took a person or session to notice a finished read, a
+green CI run or a new push, and to run the next step by hand. Four changes:
+
+- **`pr-review --require-checks`.** An APPROVE is posted only once every
+  status and check run at the head passed and at least one ran; within
+  `--wait` it waits for pending checks, and it posts nothing when one
+  failed, is still pending at the deadline, or none ran. A
+  REQUEST_CHANGES or COMMENT does not wait. The approval says which checks
+  passed.
+- **`pr-watch --project <name> [--once]`.** One pass over the open pull
+  requests takes the next safe step for each and prints one line per pull
+  request; without `--once` it repeats every `--every` seconds. The steps:
+  - a head with no record: withdraw the pull request's open reads at
+    older heads, then `pr-reapprove` when the head qualifies and every
+    check passed, otherwise `pr-submit`;
+  - a finished read at the head: `pr-review --require-checks`, which
+    decides the event as for a review by hand, the safety and abi rule
+    included;
+  - an open read, pending checks, a head not yet fetched into the clone,
+    or a head already reviewed: a line saying so, and nothing else.
+  It skips drafts unless given `--drafts`, and the pull requests in a
+  local holds file (`<records>/pr_holds.json`, git-ignored with the
+  records), each with a reason, kept by `pr-hold`. It never posts an
+  APPROVE on a failed, pending or missing check, a failed read or an
+  unanswered one, and it never fetches: the head and base come into the
+  clone as before.
+- **The latest review decides a re-approval.** `pr-reapprove` now starts
+  from the latest posted review at a head the new head descends from, and
+  refuses unless that review is an APPROVE. Before, it took the latest
+  APPROVE, so a REQUEST_CHANGES or COMMENT at a later head of the same
+  branch was passed over.
+- **Who read it.** The review names the worker that claimed the read (a
+  worker on the MCP server over stdio is named as a local MCP client),
+  and the record keeps it. A project may list `workers` in
+  `projects.json`; then a read by any other worker posts nothing. With no
+  list every worker counts: the name is for transparency, not a check of
+  the read.

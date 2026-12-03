@@ -156,6 +156,10 @@ class Board:
             self._write(task)
         return view
 
+    def peek(self, task_id: str) -> dict:
+        """The task's view, not counted as a fetch of its result."""
+        return _view(self._read(task_id))
+
     def sent_item(self, task_id: str, finding: int) -> Optional[dict]:
         """The last item a worker sent for a finding, as sent, checked or not."""
         task = self._read(task_id)
@@ -438,6 +442,8 @@ def _view(task: dict) -> dict:
             "judge_version": task["judge_version"]}
     if task.get("diff"):
         view["diff"] = _diff_stats(task["diff"])
+    if task["claim"]:
+        view["worker"] = task["claim"]["worker"]
     if task["state"] == DONE:
         view["result"] = task["result"]
     if task["failure"]:

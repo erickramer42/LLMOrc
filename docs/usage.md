@@ -318,12 +318,29 @@ A project with a `github` entry (`owner/name`) in `projects.json` can have
 its pull requests read by the board and reviewed on GitHub
 ([ADR-0013](decisions/0013-pr-reviews.md)). Both steps run `gh` as the
 account whose token is in `LLMORC_GH_TOKEN`, set for that call only. The
-pull request's head and base must be in the clone, the head checked out in
-a worktree.
+pull request's head and base must be in the clone. When no checkout is at
+the head, `pr-submit` adds a detached worktree in the folder the project's
+`worktrees` entry names, and removes it once the read is over (ADR-0006,
+amendment of 2026-12-03).
 
 ```sh
 python -m tasks pr-submit --project <name> --pr <n>     # a large_diff_read of the change, or a COMMENT if over the cap
 python -m tasks pr-review --project <name> --pr <n> [--wait 600]   # once answered: APPROVE, REQUEST_CHANGES or COMMENT
+python -m tasks pr-review --project <name> --pr <n> --require-checks   # an APPROVE only once every check at the head passed
+```
+
+The review names the worker that read the change; a `workers` list in
+`projects.json` limits which workers' reads are posted.
+
+`pr-watch` takes the next safe step for every open pull request: it
+withdraws reads at older heads, submits a read of a new head or
+re-approves it, and posts a finished read with `--require-checks`. It
+prints one line per pull request and skips drafts (unless `--drafts`) and
+held pull requests (ADR-0013, amendment of 2026-12-03):
+
+```sh
+python -m tasks pr-watch --project <name> --once         # one pass; without --once, a pass every --every seconds (120)
+python -m tasks pr-hold --project <name> --pr <n> --reason "lane D lands first"   # or --release
 ```
 
 A new push needs its own `pr-submit`; a head already reviewed is not

@@ -227,3 +227,19 @@ the record stays with the reason and the time. `pr-review` posts nothing
 for a withdrawn read. Withdrawing is a submitter's act, so it is on the
 CLI only, not a worker tool. `BOARD_VERSION` becomes `b6`; kinds, items
 and checks are unchanged.
+
+## Amendment (2026-12-03): pr-submit makes its own checkout
+
+`submit` refuses a commit no checkout is at, so each pull request read
+needed a worktree made by hand at the new head. When none is at the head,
+`pr-submit` adds a detached worktree, `board-pr<n>-<sha12>`, in the
+folder that the project's `worktrees` entry in `projects.json` names
+(relative to its root); with no entry it refuses as before. The pull
+request's record keeps the path. Once the read is over (its review
+posted, or its task failed or withdrawn) and no open or claimed task is at
+that commit, `pr-review` and `pr-watch` remove the worktree with `git
+worktree remove`, which keeps one that has changes, and only while it is
+still detached at that commit. These are the only writes to the project's
+clone the board makes. A submitter's view of a claimed task now names its
+worker. `BOARD_VERSION` stays `b6`: the store, kinds and checks are
+unchanged.

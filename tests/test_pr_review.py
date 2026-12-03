@@ -46,7 +46,8 @@ class FakeGh:
     records every review posted."""
 
     def __init__(self, head, base, state="open"):
-        self.pull = {"state": state, "head": {"sha": head}, "base": {"sha": base}, "labels": []}
+        self.pull = {"number": 5, "state": state, "draft": False, "head": {"sha": head},
+                     "base": {"sha": base}, "labels": []}
         self.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
         self.runs = {"check_runs": []}
         self.posted, self.envs = [], []
@@ -58,7 +59,8 @@ class FakeGh:
             return SimpleNamespace(returncode=0, stdout=b'{"id": 7}', stderr=b"")
         path = args[-1]
         answer = (self.status if path.endswith("/status") else
-                  self.runs if "/check-runs" in path else self.pull)
+                  self.runs if "/check-runs" in path else
+                  [self.pull] if "pulls?state=open" in path else self.pull)
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
 
 
@@ -96,7 +98,8 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(approve.endswith("No defects found."))
 
 
-class FlowTests(BoardTestCase):
+class PullTestCase(BoardTestCase):
+    """A project with a github repository, main moved on past the base, and a fake gh."""
 
     def setUp(self):
         super().setUp()
@@ -114,6 +117,27 @@ class FlowTests(BoardTestCase):
     def answer(self, task_id, items, note="Read core/a.cpp."):
         self.board.claim(task_id, "lumo")
         self.board.submit_result(task_id, "lumo", items, note)
+
+    def configure(self, **fields):
+        data = json.loads(self.projects.read_text(encoding="utf-8"))
+        data["projects"]["demo"].update(fields)
+        self.projects.write_text(json.dumps(data), encoding="utf-8")
+
+    def commit_on(self, start, path, line):
+        root = self.tmp / "proj"
+        _git(root, "checkout", "-q", "-B", "fix", start)
+        target = root / path
+        target.write_text(target.read_text(encoding="utf-8") + line, encoding="utf-8")
+        _git(root, "commit", "-qam", "a fix")
+        return _git(root, "rev-parse", "HEAD")
+
+    def unchecked_out(self, parent):
+        """A commit after parent, with its tree, that no checkout is at."""
+        return _git(self.tmp / "proj", "commit-tree", f"{parent}^{{tree}}", "-p", parent,
+                    "-m", "a push")
+
+
+class FlowTests(PullTestCase):
 
     def test_submit_reads_from_the_merge_base_with_no_author_text(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
@@ -196,13 +220,66 @@ class FlowTests(BoardTestCase):
             pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "read it"})
         self.assertEqual(self.fake.posted, [])
 
-    def commit_on(self, start, path, line):
-        root = self.tmp / "proj"
-        _git(root, "checkout", "-q", "-B", "fix", start)
-        target = root / path
-        target.write_text(target.read_text(encoding="utf-8") + line, encoding="utf-8")
-        _git(root, "commit", "-qam", "a fix")
-        return _git(root, "rev-parse", "HEAD")
+    def test_require_checks_holds_an_approval_until_every_check_passed(self):
+        ci = [("none ran", []), ("ci=pending", [{"context": "ci", "state": "pending"}]),
+              ("ci=failure", [{"context": "ci", "state": "failure"}])]
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker(severity="concern")])
+        for message, statuses in ci:
+            with self.subTest(message), mock.patch.dict(self.fake.status, statuses=statuses), \
+                    self.assertRaisesRegex(pr_review.NotGreen, message):
+                pr_review.review(self.board, "demo", 5, self.gh, require_checks=True)
+        rec = pr_review.submit(self.board, "demo", 6, self.gh)
+        self.answer(rec["task_id"], [blocker()])
+        with mock.patch.dict(self.fake.status, statuses=ci[1][1]):
+            out = pr_review.review(self.board, "demo", 6, self.gh, require_checks=True)
+        self.assertEqual(out["review"]["event"], REQUEST_CHANGES)
+        out = pr_review.review(self.board, "demo", 5, self.gh, require_checks=True)
+        self.assertEqual((out["review"]["event"], out["worker"]), (APPROVE, "lumo"))
+        self.assertIn("in 1 files, read by `lumo`.\n\nEvery check at this head passed "
+                      "(ci-result=success).", out["review"]["body"])
+        self.assertEqual(len(self.fake.posted), 2)
+
+    def test_a_read_by_a_worker_off_the_list_posts_nothing(self):
+        self.configure(workers=["havne-sub-1"])
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker()])
+        with self.assertRaisesRegex(TaskError, "read by lumo, not one of demo's workers"):
+            pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(self.fake.posted, [])
+
+    def test_submit_makes_a_worktree_for_a_head_with_no_checkout_and_prunes_it(self):
+        head = self.unchecked_out(self.head)
+        self.fake.pull["head"]["sha"] = head
+        with self.assertRaisesRegex(TaskError, "names no worktrees folder"):
+            pr_review.submit(self.board, "demo", 5, self.gh)
+        self.configure(worktrees="trees")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        tree = Path(rec["worktree"])
+        self.assertEqual((tree.parent.name, tree.name), ("trees", f"board-pr5-{head[:12]}"))
+        self.assertEqual(_git(tree, "rev-parse", "HEAD"), head)
+        self.answer(rec["task_id"], [], note="Read core/a.cpp.")
+        self.assertTrue(tree.is_dir())
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        proj = pr_review.github_project(self.board, "demo")
+        self.assertEqual(pr_review.prune_worktrees(self.board, proj), [f"removed {tree}"])
+        self.assertFalse(tree.exists())
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, head)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual((out["review"]["event"], record["worktree"]), (APPROVE, str(tree)))
+        self.assertIn("worktree_removed_utc", record)
+
+    def test_a_later_review_that_is_not_an_approval_stops_a_reapproval(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker(severity="concern")])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int a = 1;\n")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker()])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        self.fake.pull["head"]["sha"] = self.commit_on("fix", "core/a.cpp", "int b = 2;\n")
+        with self.assertRaisesRegex(pr_review.NotEligible, "is a REQUEST_CHANGES: run pr-submit"):
+            pr_review.reapprove(self.board, "demo", 5, self.gh)
 
     def test_fix_commits_on_concern_files_alone_are_reapproved(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)

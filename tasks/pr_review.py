@@ -4,11 +4,12 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from tasks import kinds
-from tasks.board import DONE, FAILED, Board, TaskError, _now
+from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.projects import Project, ProjectError, load_project
 
 TOKEN_VAR = "LLMORC_GH_TOKEN"
@@ -17,6 +18,41 @@ QUESTION = "Pull request #{n}. Report the defects this change brings in."
 MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 FULL_READ_LABELS = frozenset({"safety", "abi"})
 FAILED_CHECKS = {"failure", "cancelled", "timed_out", "action_required", "stale"}
+CHECKS_POLL_S = 30.0
+STDIO = "stdio"
+WORKTREE = "board-pr{n}-{head}"
+
+
+class Checks(NamedTuple):
+    passed: List[str]
+    pending: List[str]
+    failed: List[str]
+
+    @property
+    def green(self) -> bool:
+        return bool(self.passed) and not self.pending and not self.failed
+
+    def why(self, commit: str) -> str:
+        return (f"the checks at {commit[:12]} have not all passed: "
+                f"{', '.join(self.failed + self.pending) or 'none ran'}")
+
+
+class NotGreen(TaskError):
+    """An approval refused because a check at the head failed, is pending or none ran."""
+
+    def __init__(self, commit: str, checks: Checks):
+        super().__init__(checks.why(commit))
+        self.checks = checks
+
+
+class NotEligible(TaskError):
+    """A head that pr-reapprove does not cover: it needs a full read."""
+
+
+def _pull(data: dict) -> dict:
+    return {"number": data.get("number"), "state": data["state"], "draft": bool(data.get("draft")),
+            "head": data["head"]["sha"], "base": data["base"]["sha"],
+            "labels": [label["name"] for label in data.get("labels") or []]}
 
 
 class GitHub:
@@ -46,20 +82,25 @@ class GitHub:
         return json.loads((out.stdout or b"null").decode("utf-8") or "null")
 
     def pull(self, number: int) -> dict:
-        data = self._api(f"pulls/{number}")
-        return {"state": data["state"], "head": data["head"]["sha"], "base": data["base"]["sha"],
-                "labels": [label["name"] for label in data.get("labels") or []]}
+        return _pull(self._api(f"pulls/{number}"))
 
-    def checks(self, commit: str) -> Tuple[List[str], List[str]]:
-        """The commit's statuses and check runs as (passed, not passed), each "name=state"."""
-        passed, other = [], []
+    def pulls(self) -> List[dict]:
+        """The open pull requests, lowest number first."""
+        return sorted((_pull(p) for p in self._api("pulls?state=open&per_page=100") or []),
+                      key=lambda p: p["number"])
+
+    def checks(self, commit: str) -> Checks:
+        """The commit's statuses and check runs, each "name=state"."""
+        out = Checks([], [], [])
         for st in (self._api(f"commits/{commit}/status") or {}).get("statuses", []):
-            (passed if st["state"] == "success" else other).append(f"{st['context']}={st['state']}")
+            kind = {"success": out.passed, "pending": out.pending}.get(st["state"], out.failed)
+            kind.append(f"{st['context']}={st['state']}")
         runs = (self._api(f"commits/{commit}/check-runs?per_page=100") or {}).get("check_runs", [])
         for run in runs:
-            done = run["status"] == "completed" and run["conclusion"] not in FAILED_CHECKS
-            (passed if done else other).append(f"{run['name']}={run['conclusion'] or run['status']}")
-        return passed, other
+            kind = (out.pending if run["status"] != "completed" else
+                    out.failed if run["conclusion"] in FAILED_CHECKS else out.passed)
+            kind.append(f"{run['name']}={run['conclusion'] or run['status']}")
+        return out
 
     def post_review(self, number: int, commit: str, event: str, body: str):
         data = self._api(f"pulls/{number}/reviews", "POST",
@@ -121,7 +162,8 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
     the concerns, and each unverified concern checked by hand with how."""
     diff = view.get("diff") or {}
     out = [f"Reviewed {view['commit'][:12]} against {str(diff.get('base', ''))[:12]}: "
-           f"{diff.get('changed_lines')} changed lines in {diff.get('changed_files')} files."]
+           f"{diff.get('changed_lines')} changed lines in {diff.get('changed_files')} files, "
+           f"read by {_reader(view.get('worker'))}."]
     if why:
         out += ["", why]
     result = view.get("result") or {}
@@ -138,7 +180,13 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
     return MENTION.sub("&#64;", "\n".join(out))
 
 
-def _record_path(board: Board, repo: str, number: int, head: str) -> Path:
+def _reader(worker: Optional[str]) -> str:
+    if not worker:
+        return "no worker"
+    return "a local MCP client (stdio)" if worker == STDIO else f"`{worker}`"
+
+
+def record_path(board: Board, repo: str, number: int, head: str) -> Path:
     name = f"{repo.replace('/', '__')}_pr{number}_{head[:12]}.json"
     return board.dir.parent / "pr_reviews" / name
 
@@ -162,7 +210,7 @@ def _open_pull(gh: GitHub, number: int) -> dict:
     return pull
 
 
-def _project(board: Board, name: str) -> Project:
+def github_project(board: Board, name: str) -> Project:
     try:
         proj = load_project(name, board.projects_file)
     except ProjectError as exc:
@@ -175,10 +223,10 @@ def _project(board: Board, name: str) -> Project:
 def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None) -> dict:
     """Posts a large_diff_read of the pull request's change at its head, or a
     COMMENT when the change is over the kind's cap."""
-    proj = _project(board, project)
+    proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
-    path = _record_path(board, proj.github, number, pull["head"])
+    path = record_path(board, proj.github, number, pull["head"])
     if path.is_file():
         raise TaskError(f"#{number} at {pull['head'][:12]} already has a read: {path.name}")
     try:
@@ -195,12 +243,63 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None)
                 "Split the change to get a review.")
         record["review"] = _post(gh, proj, number, head, COMMENT, body)
     else:
-        out = board.submit(kinds.LARGE_DIFF_READ, project, head,
-                           {"base": base, "files": [], "question": QUESTION.format(n=number)},
-                           caller=f"pr-{number}")
+        made = _checkout(proj, number, head)
+        try:
+            out = board.submit(kinds.LARGE_DIFF_READ, project, head,
+                               {"base": base, "files": [], "question": QUESTION.format(n=number)},
+                               caller=f"pr-{number}")
+        except TaskError:
+            if made:
+                proj.remove_worktree(made, head)
+            raise
         record["task_id"] = out["task_id"]
+        if made:
+            record["worktree"] = str(made)
     _save(path, record)
     return record
+
+
+def _checkout(proj: Project, number: int, head: str) -> Optional[Path]:
+    """None when a checkout is at the head, else the worktree made for it."""
+    try:
+        proj.checkout(head)
+        return None
+    except ProjectError:
+        pass
+    try:
+        return proj.add_worktree(head, WORKTREE.format(n=number, head=head[:12]))
+    except ProjectError as exc:
+        raise TaskError(str(exc)) from None
+
+
+def prune_worktrees(board: Board, proj: Project) -> List[str]:
+    """Removes each worktree pr-submit made once its read is over (its review
+    posted, or its task failed or withdrawn) and no open task is at its commit.
+    One line per worktree removed or kept for a reason."""
+    out, busy = [], None
+    for path, record in pr_records(board, proj.github):
+        tree = record.get("worktree")
+        if not tree or record.get("worktree_removed_utc"):
+            continue
+        try:
+            state = board.peek(record["task_id"])["state"] if record.get("task_id") else None
+        except TaskError:
+            continue
+        if not record.get("review") and state not in (FAILED, WITHDRAWN):
+            continue
+        if busy is None:
+            busy = {row["commit"] for s in (OPEN, CLAIMED) for row in board.list(s, 10 ** 6)}
+        if record["head"][:12] in busy:
+            continue
+        try:
+            gone = proj.remove_worktree(Path(tree), record["head"])
+        except ProjectError as exc:
+            out.append(f"kept {tree}: {exc}")
+            continue
+        record["worktree_removed_utc"] = _now()
+        _save(path, record)
+        out.append(f"removed {tree}" if gone else f"{tree} was already gone")
+    return out
 
 
 def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[Tuple[dict, str]]:
@@ -221,18 +320,21 @@ def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[
 
 def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            wait: float = 0, confirmed: Optional[Dict[int, str]] = None,
-           comment: Optional[str] = None) -> dict:
+           comment: Optional[str] = None, require_checks: bool = False) -> dict:
     """Posts the review of the pull request's head once its task is answered;
     before that, returns the task's state. Confirmed findings replace a
     COMMENT posted for them. A comment reason turns an APPROVE into a
-    COMMENT that states it, and never raises an event."""
+    COMMENT that states it, and never raises an event. With require_checks,
+    an APPROVE waits within `wait` for every check at the head to pass, and
+    raises NotGreen instead of posting when one fails, is pending or none ran."""
     if comment is not None and not comment.strip():
         raise TaskError("--comment needs the reason this is not an approval")
-    proj = _project(board, project)
+    until = time.monotonic() + wait
+    proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
     head = pull["head"]
-    path = _record_path(board, proj.github, number, head)
+    path = record_path(board, proj.github, number, head)
     if not path.is_file():
         raise TaskError(f"no read of #{number} at its head {head[:12]}: run pr-submit")
     record = json.loads(path.read_text(encoding="utf-8"))
@@ -256,6 +358,12 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if comment is not None:
         event = COMMENT if event == APPROVE else event
         why = f"{why} Not an approval: {comment.strip()}".strip()
+    worker = view.get("worker")
+    if proj.workers and worker not in proj.workers:
+        raise TaskError(f"#{number} was read by {worker or 'no worker'}, not one of "
+                        f"{proj.name}'s workers in projects.json; nothing was posted")
+    if event == APPROVE and require_checks:
+        why = f"Every check at this head passed ({', '.join(_green(gh, head, until).passed)})."
 
     def show(file: str) -> Optional[str]:
         try:
@@ -264,18 +372,36 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
             return None
     if record["review"]:
         record.setdefault("earlier", []).append(record["review"])
+    record["worker"] = worker
     record["review"] = _post(gh, proj, number, head, event, render(view, event, why, show, checked))
     _save(path, record)
     return record
 
 
-def _approvals(board: Board, repo: str, number: int) -> List[dict]:
-    """This pull request's records whose review is an APPROVE, latest first."""
+def _green(gh: GitHub, head: str, until: float) -> Checks:
+    """The head's checks once all passed, polling until a deadline; NotGreen
+    as soon as one fails, or at the deadline while any is pending or none ran."""
+    while True:
+        checks = gh.checks(head)
+        if checks.green:
+            return checks
+        if checks.failed or time.monotonic() >= until:
+            raise NotGreen(head, checks)
+        time.sleep(min(CHECKS_POLL_S, max(0.0, until - time.monotonic())))
+
+
+def pr_records(board: Board, repo: str, number: Optional[int] = None) -> List[Tuple[Path, dict]]:
+    """The records of one pull request, or of every one, with their paths."""
     folder = board.dir.parent / "pr_reviews"
-    name = re.compile(rf"{re.escape(repo.replace('/', '__'))}_pr{number}_[0-9a-f]{{12}}[.]json")
-    records = [json.loads(p.read_text(encoding="utf-8"))
-               for p in (folder.iterdir() if folder.is_dir() else []) if name.fullmatch(p.name)]
-    return sorted((r for r in records if (r.get("review") or {}).get("event") == APPROVE),
+    pr = str(number) if number is not None else r"\d+"
+    name = re.compile(rf"{re.escape(repo.replace('/', '__'))}_pr{pr}_[0-9a-f]{{12}}[.]json")
+    return [(p, json.loads(p.read_text(encoding="utf-8")))
+            for p in (sorted(folder.iterdir()) if folder.is_dir() else []) if name.fullmatch(p.name)]
+
+
+def _posted(board: Board, repo: str, number: int) -> List[dict]:
+    """This pull request's records with a posted review, latest first."""
+    return sorted((r for _, r in pr_records(board, repo, number) if r.get("review")),
                   key=lambda r: r["review"]["posted_utc"], reverse=True)
 
 
@@ -290,14 +416,20 @@ def _concern_files(board: Board, record: dict) -> List[str]:
     return sorted(files)
 
 
-def _fix_base(proj: Project, approvals: List[dict], head: str) -> dict:
-    for record in approvals:
+def _fix_base(proj: Project, posted: List[dict], head: str) -> dict:
+    """The latest review at a head the new head descends from, when it is an APPROVE."""
+    for record in posted:
         try:
-            if proj.git("merge-base", record["head"], head).strip() == record["head"]:
-                return record
+            if proj.git("merge-base", record["head"], head).strip() != record["head"]:
+                continue
         except ProjectError:
             continue
-    raise TaskError("no approval at an earlier head that the new head descends from: run pr-submit")
+        if record["review"]["event"] == APPROVE:
+            return record
+        raise NotEligible(f"the latest review this head descends from, at {record['head'][:12]}, "
+                          f"is a {record['review']['event']}: run pr-submit")
+    raise NotEligible("no approval at an earlier head that the new head descends from: "
+                      "run pr-submit")
 
 
 def _same_change(proj: Project, prior: dict, head: str, main: str) -> Tuple[str, List[str]]:
@@ -318,18 +450,18 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     """Approves a new head whose commits since an approved head change only the
     files that approval's concerns name, or only merge main in, with every check
     at the head passed (ADR-0013); anything else needs a full read from pr-submit."""
-    proj = _project(board, project)
+    proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     if labels:
-        raise TaskError(f"#{number} is labeled {', '.join(labels)}: run pr-submit for a full read")
-    path = _record_path(board, proj.github, number, pull["head"])
+        raise NotEligible(f"#{number} is labeled {', '.join(labels)}: run pr-submit for a full read")
+    path = record_path(board, proj.github, number, pull["head"])
     if path.is_file():
         raise TaskError(f"#{number} at {pull['head'][:12]} already has a record: {path.name}")
     try:
         head = proj.resolve(pull["head"])
-        prior = _fix_base(proj, _approvals(board, proj.github, number), head)
+        prior = _fix_base(proj, _posted(board, proj.github, number), head)
         commits = int(proj.git("rev-list", "--count", f"{prior['head']}..{head}").strip())
         changed = sorted(n for n in proj.git("diff", "-z", "--name-only", prior["head"], head)
                          .split("\0") if n)
@@ -342,14 +474,13 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
         try:
             base, gone = _same_change(proj, prior, head, proj.resolve(pull["base"]))
         except (TaskError, ProjectError) as exc:
-            raise TaskError(f"the commits since {prior['head'][:12]} change files no concern names: "
-                            f"{', '.join(outside) or 'none changed'}, and {exc}; "
-                            "run pr-submit") from None
-    passed, other = gh.checks(head)
-    if other or not passed:
-        raise TaskError(f"the checks at {head[:12]} have not all passed: "
-                        f"{', '.join(other) or 'none ran'}")
-    checks = f"every check at this head passed ({', '.join(passed)})"
+            raise NotEligible(f"the commits since {prior['head'][:12]} change files no concern "
+                              f"names: {', '.join(outside) or 'none changed'}, and {exc}; "
+                              "run pr-submit") from None
+    got = gh.checks(head)
+    if not got.green:
+        raise NotGreen(head, got)
+    checks = f"every check at this head passed ({', '.join(got.passed)})"
     if gone is None:
         body = (f"Re-approved {head[:12]}: the {commits} commits since the approval at "
                 f"{prior['head'][:12]} change only {', '.join(changed)}, files that approval's "

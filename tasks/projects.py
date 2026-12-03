@@ -36,6 +36,8 @@ class Project:
     denylist: Optional[Path] = None
     never: Tuple[str, ...] = ()
     github: Optional[str] = None
+    worktrees: Optional[Path] = None
+    workers: Tuple[str, ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
@@ -62,6 +64,28 @@ class Project:
                 return Path(fields["worktree"])
         raise ProjectError(f"no checkout of {self.name} is at {commit[:12]}: "
                            "check out the work branch's commit in a worktree first")
+
+    def add_worktree(self, commit: str, name: str) -> Path:
+        """A detached worktree at the commit in the project's worktree folder."""
+        if self.worktrees is None:
+            raise ProjectError(f"no checkout of {self.name} is at {commit[:12]} and projects.json "
+                               "names no worktrees folder to make one in")
+        path = (self.root / self.worktrees / name).resolve()
+        self.git("worktree", "add", "--detach", str(path), commit)
+        return path
+
+    def remove_worktree(self, path: Path, commit: str) -> bool:
+        """Removes a clean worktree still detached at the commit: False when it
+        is no longer a worktree, ProjectError when it moved or has changes."""
+        for block in self.git("worktree", "list", "--porcelain").split("\n\n"):
+            fields = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
+            if not fields.get("worktree") or Path(fields["worktree"]).resolve() != path.resolve():
+                continue
+            if fields.get("HEAD") != commit or "detached" not in block.splitlines():
+                raise ProjectError(f"{path} is no longer detached at {commit[:12]}")
+            self.git("worktree", "remove", str(path))
+            return True
+        return False
 
     def tracked(self, commit: str, path: str) -> bool:
         try:
@@ -92,11 +116,7 @@ class Project:
 
     def check_path(self, path: str) -> str:
         """A task path, relative and inside the project, never a listed one."""
-        p = path.replace("\\", "/").strip()
-        while p.startswith("./"):
-            p = p[2:]
-        if not p or p.startswith("/") or re.match(r"[A-Za-z]:", p) or ".." in p.split("/"):
-            raise ProjectError(f"not a path inside the project: {path!r}")
+        p = relative_path(path)
         if any(p == n.rstrip("/") or p.startswith(n.rstrip("/") + "/") for n in self.never):
             raise ProjectError(f"{p} is under a path tasks never list")
         return p
@@ -134,6 +154,16 @@ class Project:
             if line and not line.startswith("#") and not line.startswith("allow "):
                 out.append(re.compile(line, re.IGNORECASE))
         return out
+
+
+def relative_path(path: str) -> str:
+    """A path relative to a project's root, or ProjectError when it leaves it."""
+    p = path.replace("\\", "/").strip()
+    while p.startswith("./"):
+        p = p[2:]
+    if not p or p.startswith("/") or re.match(r"[A-Za-z]:", p) or ".." in p.split("/"):
+        raise ProjectError(f"not a path inside the project: {path!r}")
+    return p
 
 
 def _frontmatter_paths(text: str) -> List[str]:
@@ -186,8 +216,9 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
         raise ProjectError(f"no project {name!r} in {path.name}")
     root = Path(entry["root"])
     root = root if root.is_absolute() else (path.parent / root)
-    rules, deny = entry.get("rules"), entry.get("denylist")
+    rules, deny, trees = entry.get("rules"), entry.get("denylist"), entry.get("worktrees")
     return Project(name=name, root=root.resolve(), rules=Path(rules) if rules else None,
                    always=tuple(entry.get("always", [])),
                    denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])),
-                   github=entry.get("github"))
+                   github=entry.get("github"), worktrees=Path(trees) if trees else None,
+                   workers=tuple(entry.get("workers", [])))

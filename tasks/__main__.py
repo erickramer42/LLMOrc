@@ -12,8 +12,10 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
     python -m tasks pr-submit --project havne --pr <n>
     python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
-        [--comment REASON]
+        [--comment REASON] [--require-checks]
     python -m tasks pr-reapprove --project havne --pr <n>
+    python -m tasks pr-watch --project havne [--once] [--every 120] [--drafts]
+    python -m tasks pr-hold --project havne --pr <n> (--reason "..." | --release)
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -24,15 +26,17 @@ diff read, whose --note names each changed file read. LLMORCH_RECORDS_DIR and
 LLMORCH_PROJECTS_FILE override where tasks and projects.json are read.
 pr-submit posts a large_diff_read of a pull request's change; pr-review
 posts its checked answer as a review, as the account whose token is in
-LLMORC_GH_TOKEN (ADR-0013).
+LLMORC_GH_TOKEN (ADR-0013). pr-watch takes the next safe step for each open
+pull request and prints one line per pull request; pr-hold keeps one out of it.
 """
 
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
-from tasks import pr_review
+from tasks import pr_review, pr_watch
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
 
@@ -85,7 +89,36 @@ def _parser() -> argparse.ArgumentParser:
                     help="an unverified concern checked by hand at the head, and how (ADR-0013)")
     pv.add_argument("--comment", metavar="REASON",
                     help="post an approval as a COMMENT giving this reason (ADR-0013)")
+    pv.add_argument("--require-checks", action="store_true",
+                    help="post an APPROVE only once every check at the head passed")
+    pw = sub.add_parser("pr-watch", help="Take the next safe step for each open pull request")
+    pw.add_argument("--project", required=True)
+    pw.add_argument("--once", action="store_true", help="one pass, then exit")
+    pw.add_argument("--every", type=float, default=120, help="seconds between passes")
+    pw.add_argument("--drafts", action="store_true", help="also act on draft pull requests")
+    ph = sub.add_parser("pr-hold", help="Keep a pull request out of pr-watch, or release it")
+    ph.add_argument("--project", required=True)
+    ph.add_argument("--pr", type=int, required=True)
+    held = ph.add_mutually_exclusive_group(required=True)
+    held.add_argument("--reason", help="why it is held")
+    held.add_argument("--release", action="store_true")
     return parser
+
+
+def _watch(board: Board, args) -> int:
+    """Prints each pass's lines; with --once, exits 1 when a line is an error."""
+    while True:
+        try:
+            lines = pr_watch.watch_once(board, args.project, drafts=args.drafts)
+        except (TaskError, OSError, json.JSONDecodeError) as exc:
+            lines = [f"error: {exc}"]
+        print("\n".join(lines), flush=True)
+        if args.once:
+            return 1 if any(" error: " in f" {line}" for line in lines) else 0
+        try:
+            time.sleep(max(1.0, args.every))
+        except KeyboardInterrupt:
+            return 0
 
 
 def _confirmed(pairs: list) -> dict:
@@ -112,6 +145,8 @@ def main(argv=None) -> int:
     args = _parser().parse_args(argv)
 
     board = Board()
+    if args.command == "pr-watch":
+        return _watch(board, args)
     try:
         if args.command == "submit":
             payload = {"files": args.files, "question": args.question}
@@ -137,7 +172,14 @@ def main(argv=None) -> int:
             out = pr_review.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":
             out = pr_review.review(board, args.project, args.pr, wait=args.wait,
-                                   confirmed=_confirmed(args.confirmed), comment=args.comment)
+                                   confirmed=_confirmed(args.confirmed), comment=args.comment,
+                                   require_checks=args.require_checks)
+            out = {**out, "worktrees": pr_review.prune_worktrees(
+                board, pr_review.github_project(board, args.project))}
+        elif args.command == "pr-hold":
+            held = pr_watch.hold(board, args.project, args.pr,
+                                 None if args.release else args.reason)
+            out = {"held": {str(n): why for n, why in held.items()}}
         else:
             out = board.submit_result(args.task_id, args.worker, _load(args.items), args.note)
     except (TaskError, OSError, json.JSONDecodeError) as exc:
