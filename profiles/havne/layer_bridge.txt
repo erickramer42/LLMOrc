@@ -1,0 +1,6 @@
+FILE LAYER: bridge (Qt ALLOWED)
+- Qt headers ARE permitted — this is the Qt integration layer.
+  Do NOT flag Qt includes (QString, QAbstractListModel, etc.)
+  as Qt-leakage blockers in bridge files.
+- Core ABI rules still apply to C-boundary calls (qttune_*)
+- Thread-safety requirements are ACTIVE (worker/GUI threads)

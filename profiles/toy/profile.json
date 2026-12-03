@@ -1,0 +1,31 @@
+{
+  "name": "toy",
+  "prompt_version": "toy-1",
+  "texts": {
+    "reviewer": "reviewer.txt",
+    "impl_scope": "impl_scope.txt",
+    "header_scope": "header_scope.txt",
+    "engineer": "engineer.txt"
+  },
+  "layers": [
+    {
+      "layer": "lib",
+      "patterns": [
+        "(^|[/\\s])lib/"
+      ],
+      "note": "layer_lib.txt"
+    },
+    {
+      "layer": "cli",
+      "patterns": [
+        "(^|[/\\s])cli/"
+      ],
+      "note": "layer_cli.txt"
+    }
+  ],
+  "fallback": {
+    "layer": "unknown",
+    "note": "layer_unknown.txt"
+  },
+  "index": false
+}

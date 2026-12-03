@@ -2,7 +2,7 @@
 by every process that names the same directory (the CLI, the MCP server).
 
 A task is open until a worker claims it, then claimed until its answer is
-checked: done, or failed. Every change to a record holds the task's lock
+checked: done, or failed. A submitter withdraws a task that is not finished. Every change to a record holds the task's lock
 file, created exclusively, so two workers never both claim a task. A
 worker's quotes are checked against the files at the task's commit (or,
 for git-ignored files, the working tree as hashed at the claim) by
@@ -10,6 +10,8 @@ adjudication.judge_finding; an item that fails goes back once with the
 reason, then is reported as unverified. Nothing here calls a model.
 """
 
+import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -20,15 +22,45 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import adjudication
+import diff_reader
+from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import Project, ProjectError, load_project
 
-BOARD_VERSION = "b3"
-OPEN, CLAIMED, DONE, FAILED = "open", "claimed", "done", "failed"
+BOARD_VERSION = "b8"
+OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
+FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
 LOCK_STALE_S = 30.0
+SIDES = ("A", "B")
+
+
+def _code_hash() -> str:
+    """A hash of the code that decides a claim and checks an answer, as on disk."""
+    here = Path(__file__).resolve().parent
+    files = [here / "board.py", here / "kinds.py", here / "projects.py",
+             Path(adjudication.__file__), Path(diff_reader.__file__)]
+    digest = hashlib.sha256()
+    for path in files:
+        digest.update(path.name.encode("utf-8") + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+LOADED_CODE = _code_hash()
+
+
+def _check_code() -> None:
+    """Refuses a worker's step in a process whose board code is older than the disk's."""
+    try:
+        current = _code_hash()
+    except OSError as exc:
+        raise TaskError(f"the board's code could not be read: {exc}") from None
+    if current != LOADED_CODE:
+        raise TaskError("the board's code on disk changed since this process started "
+                        f"(loaded {LOADED_CODE}, on disk {current}): restart it, such as "
+                        "the MCP server, then claim again")
 
 
 class TaskError(ValueError):
@@ -106,7 +138,9 @@ class Board:
 
     # Submitters
 
-    def submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli") -> dict:
+    def submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli",
+               workers: Optional[List[str]] = None) -> dict:
+        workers = _patterns(workers)
         if kind not in kinds.KINDS:
             raise TaskError(f"no task kind {kind!r}; kinds: {', '.join(kinds.KINDS)}")
         diff, text = None, ""
@@ -129,7 +163,7 @@ class Board:
                 "board_version": BOARD_VERSION, "judge_version": adjudication.JUDGE_VERSION,
                 "project": project, "commit": full, "state": OPEN, "created_utc": _now(),
                 "caller": caller, "payload": payload, "files": files, "claim": None,
-                "attempts": [], "result": None, "failure": None,
+                "attempts": [], "result": None, "failure": None, "workers": workers,
                 "cost": {"submit_chars": _chars(payload), "result_chars": 0,
                          "caller_tokens": None, "claim_chars": 0, "worker_chars": 0}}
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -145,6 +179,27 @@ class Board:
             out["diff"] = _diff_stats(diff)
         return out
 
+    def submit_pair(self, kind: str, project: str, commit: str, payload, sides,
+                    caller: str = "cli") -> dict:
+        """Posts the task twice, each copy held for one side's worker patterns
+        and naming the other; a worker's bundle never names the other copy."""
+        sides = [_patterns(side) for side in sides or []]
+        if len(sides) != 2 or not all(sides):
+            raise TaskError("a pair takes two sides, each with a worker pattern")
+        first = self.submit(kind, project, commit, payload, caller, sides[0])
+        try:
+            second = self.submit(kind, project, commit, payload, caller, sides[1])
+        except TaskError:
+            self.withdraw(first["task_id"], "the other copy of its pair was refused")
+            raise
+        ids = [first["task_id"], second["task_id"]]
+        for i, task_id in enumerate(ids):
+            with self._locked(task_id) as task:
+                task["pair"] = {"id": ids[0], "side": SIDES[i], "other": ids[1 - i]}
+                self._write(task)
+        return {"pair": ids[0], "tasks": [{**out, "side": SIDES[i], "workers": sides[i]}
+                                          for i, out in enumerate((first, second))]}
+
     def get(self, task_id: str, caller_tokens: Optional[int] = None) -> dict:
         with self._locked(task_id) as task:
             view = _view(task)
@@ -154,18 +209,33 @@ class Board:
             self._write(task)
         return view
 
+    def peek(self, task_id: str) -> dict:
+        """The task's view, not counted as a fetch of its result."""
+        return _view(self._read(task_id))
+
+    def sent_item(self, task_id: str, finding: int) -> Optional[dict]:
+        """The last item a worker sent for a finding, as sent, checked or not."""
+        task = self._read(task_id)
+        items = [o["item"] for a in task["attempts"] for o in a["outcomes"]
+                 if o["finding"] == finding and o.get("item")]
+        return items[-1] if items else None
+
     def wait(self, task_id: str, seconds: float) -> None:
-        """Returns once the task is done or failed, or the time is up."""
+        """Returns once the task is finished, or the time is up."""
         deadline = time.monotonic() + max(0.0, seconds)
-        while (self._read(task_id)["state"] not in (DONE, FAILED)
+        while (self._read(task_id)["state"] not in FINISHED
                and time.monotonic() < deadline):
             time.sleep(1.0)
 
-    def list(self, state: Optional[str] = None, limit: int = 20) -> List[dict]:
+    def list(self, state: Optional[str] = None, limit: int = 20,
+             worker: Optional[str] = None) -> List[dict]:
+        """worker: only the tasks that worker may claim."""
         rows = []
         for path in sorted(self.dir.glob("task_*.json"), reverse=True) if self.dir.is_dir() else []:
             task = json.loads(path.read_text(encoding="utf-8"))
             if state and task["state"] != state:
+                continue
+            if worker is not None and not _may_claim(task, worker):
                 continue
             rows.append({"task_id": task["task_id"], "kind": task["kind"],
                          "project": task["project"], "commit": task["commit"][:12],
@@ -175,12 +245,40 @@ class Board:
                 break
         return rows
 
+    def withdraw(self, task_id: str, reason: str) -> dict:
+        """Takes an open or claimed task off the board; its record stays."""
+        if not reason.strip():
+            raise TaskError("say why the task is withdrawn")
+        with self._locked(task_id) as task:
+            if task["state"] in FINISHED:
+                raise TaskError(f"task {task_id} is {task['state']}")
+            task["state"] = WITHDRAWN
+            task["withdrawn"] = {"withdrawn_utc": _now(), "reason": reason.strip()}
+            self._write(task)
+            return _view(task)
+
+    def reserve(self, task_id: str, workers: List[str]) -> dict:
+        """Holds an open task for the workers whose names match a pattern."""
+        workers = _patterns(workers)
+        if not workers:
+            raise TaskError("name at least one worker pattern")
+        with self._locked(task_id) as task:
+            if task["state"] != OPEN:
+                raise TaskError(f"task {task_id} is {task['state']}")
+            task["workers"] = workers
+            self._write(task)
+        return {"task_id": task_id, "workers": workers}
+
     # Workers
 
     def claim(self, task_id: str, worker: str) -> dict:
+        _check_code()
         with self._locked(task_id) as task:
-            if task["state"] in (DONE, FAILED):
+            if task["state"] in FINISHED:
                 raise TaskError(f"task {task_id} is {task['state']}")
+            if not _may_claim(task, worker):
+                raise TaskError(f"task {task_id} is held for workers matching "
+                                f"{', '.join(task['workers'])}")
             if task["state"] == CLAIMED and task["claim"]["worker"] != worker:
                 raise TaskError(f"task {task_id} is claimed by another worker")
             if task["state"] == OPEN:
@@ -216,7 +314,10 @@ class Board:
 
     def submit_result(self, task_id: str, worker: str, items, note: str = "") -> dict:
         """note: for a kind that takes one, why an answer has no items."""
+        _check_code()
         with self._locked(task_id) as task:
+            if task["state"] == WITHDRAWN:
+                raise TaskError(f"task {task_id} is withdrawn")
             if task["state"] != CLAIMED or task["claim"]["worker"] != worker:
                 raise TaskError(f"task {task_id} is not claimed by this worker")
             try:
@@ -224,10 +325,16 @@ class Board:
             except kinds.PayloadError as exc:
                 raise TaskError(str(exc)) from None
             task["cost"]["worker_chars"] += _chars(items) + len(note)
-            if kinds.KINDS[task["kind"]]["note"] and items == [] and note.strip():
+            spec = kinds.KINDS[task["kind"]]
+            if spec["note"] and items == [] and note.strip():
                 outcomes = []
             else:
                 outcomes = self._check(task, items)
+            unread = self._unread(task, _notes(task, note)) if spec["note"] else []
+            if unread and (items or note.strip()):
+                outcomes.append({"finding": None, "outcome": "rejected", "item": None,
+                                 "why": "the note does not name these changed files: "
+                                        + ", ".join(unread) + "; name each file you read"})
             task["attempts"].append({"submitted_utc": _now(), "items": items,
                                      "outcomes": outcomes, "note": note})
             rejected = [o for o in outcomes if o["outcome"] == "rejected"]
@@ -275,10 +382,12 @@ class Board:
                     passed.setdefault(o["finding"], o["item"])
                 elif isinstance(o["finding"], int):
                     last[o["finding"]] = o["why"]
-        note = task["attempts"][-1].get("note", "").strip() if spec["note"] else ""
+        note = _notes(task) if spec["note"] else ""
         unverified = [{"finding": f, "why": why} for f, why in sorted(last.items())
                       if f not in passed]
         task["result"] = spec["result"](passed, unverified, task["payload"], note)
+        if spec["note"]:
+            task["result"]["unread"] = self._unread(task, note)
         task["state"] = DONE
         if not passed and not last and not note:
             task["state"], task["failure"] = FAILED, "no item had the answer's shape"
@@ -287,12 +396,40 @@ class Board:
         except (ProjectError, TaskError) as exc:
             task["state"], task["result"], task["failure"] = FAILED, None, str(exc)
 
+    def _diff_text(self, task: dict) -> str:
+        if not task.get("diff"):
+            return ""
+        return (self.dir / task["diff"]["path"]).read_text(encoding="utf-8")
+
+    def _unread(self, task: dict, notes: str) -> List[str]:
+        """The changed files that no note of the answer names."""
+        listed = {f["path"] for f in task["claim"]["files"]}
+        changed = [p for p in diff_paths(self._diff_text(task)) if p in listed]
+        return kinds.unnamed(notes, changed)
+
+
+def _patterns(workers) -> Optional[List[str]]:
+    out = [w.strip() for w in workers or [] if isinstance(w, str) and w.strip()]
+    return out or None
+
+
+def _may_claim(task: dict, worker: str) -> bool:
+    patterns = task.get("workers")
+    return not patterns or any(fnmatch.fnmatchcase(worker, p) for p in patterns)
+
+
+def _notes(task: dict, latest: str = "") -> str:
+    """Every attempt's note, then latest, each once, one per line."""
+    notes = [a.get("note", "").strip() for a in task["attempts"]] + [latest.strip()]
+    return "\n".join(dict.fromkeys(n for n in notes if n))
+
 
 class _Sources:
     """The task's files as quote sources, read once per check."""
 
     def __init__(self, board: Board, task: dict):
         self.board, self.task = board, task
+        self.diff = board._diff_text(task)
         self.cache: Dict[str, Optional[str]] = {}
 
     def _text(self, path: str) -> Optional[str]:
@@ -323,13 +460,16 @@ class _Sources:
         if text is None:
             return f"{path} changed since the claim; its quotes cannot be checked"
         finding = {"claim": target["claim"], "file": path, "quote": target["quote"]}
-        outcome = adjudication.judge_finding(finding, adjudication.file_sources({path: text}),
-                                             {}, frozenset())
+        files = {path: text}
+        outcome = adjudication.judge_file_finding(finding, adjudication.file_sources(files),
+                                                  adjudication.file_hunk_spans(self.diff, files))
         if outcome == adjudication.HEDGE and target["hedge_ok"]:
             return None
         return {adjudication.KEPT: None,
                 adjudication.QUOTE: f"the quote is not in {path} at {self.task['commit'][:12]}",
                 adjudication.HEDGE: f"the {target['field']} hedges",
+                adjudication.LINK: f"the {target['field']} names only code outside the "
+                                   "changed part the quote is from",
                 }.get(outcome, "the item has no checkable content")
 
 
@@ -386,10 +526,16 @@ def _view(task: dict) -> dict:
             "judge_version": task["judge_version"]}
     if task.get("diff"):
         view["diff"] = _diff_stats(task["diff"])
+    if task["claim"]:
+        view["worker"] = task["claim"]["worker"]
     if task["state"] == DONE:
         view["result"] = task["result"]
     if task["failure"]:
         view["failure"] = task["failure"]
+    if task.get("withdrawn"):
+        view["withdrawn"] = task["withdrawn"]
+    if task.get("pair"):
+        view["pair"] = task["pair"]
     if task["claim"] and task["claim"]["missing"]:
         view["missing_files"] = task["claim"]["missing"]
     return view

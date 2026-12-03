@@ -1,0 +1,4 @@
+FILE LAYER: lib (pure, strictest)
+- NO I/O: flag open, print, input, sys.stdin/stdout/stderr, os, socket or environment access as a blocker
+- Functions take values and return values; no module-level mutable state
+- Bad input raises ValueError; never print or exit

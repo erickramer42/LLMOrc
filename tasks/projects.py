@@ -13,7 +13,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
@@ -21,6 +21,17 @@ SHA = re.compile(r"[0-9a-f]{7,40}")
 
 class ProjectError(ValueError):
     """A project, commit or path a task cannot use; the message says why."""
+
+
+class PairRule(NamedTuple):
+    """Which pull request reads pr-submit posts as a pair, and each side's workers."""
+    sides: Tuple[Tuple[str, ...], ...]
+    paths: Tuple[str, ...]
+    labels: Tuple[str, ...]
+
+    def covers(self, changed: List[str], labels: List[str]) -> bool:
+        return (bool(set(labels) & set(self.labels))
+                or any(path.startswith(self.paths) for path in changed if self.paths))
 
 
 def projects_path() -> Path:
@@ -35,6 +46,12 @@ class Project:
     always: Tuple[str, ...] = ()
     denylist: Optional[Path] = None
     never: Tuple[str, ...] = ()
+    github: Optional[str] = None
+    worktrees: Optional[Path] = None
+    workers: Tuple[str, ...] = ()
+    unrun_cancels: Tuple[str, ...] = ()
+    pair: Optional[PairRule] = None
+    profile: Optional[Path] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
@@ -61,6 +78,28 @@ class Project:
                 return Path(fields["worktree"])
         raise ProjectError(f"no checkout of {self.name} is at {commit[:12]}: "
                            "check out the work branch's commit in a worktree first")
+
+    def add_worktree(self, commit: str, name: str) -> Path:
+        """A detached worktree at the commit in the project's worktree folder."""
+        if self.worktrees is None:
+            raise ProjectError(f"no checkout of {self.name} is at {commit[:12]} and projects.json "
+                               "names no worktrees folder to make one in")
+        path = (self.root / self.worktrees / name).resolve()
+        self.git("worktree", "add", "--detach", str(path), commit)
+        return path
+
+    def remove_worktree(self, path: Path, commit: str) -> bool:
+        """Removes a clean worktree still detached at the commit: False when it
+        is no longer a worktree, ProjectError when it moved or has changes."""
+        for block in self.git("worktree", "list", "--porcelain").split("\n\n"):
+            fields = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
+            if not fields.get("worktree") or Path(fields["worktree"]).resolve() != path.resolve():
+                continue
+            if fields.get("HEAD") != commit or "detached" not in block.splitlines():
+                raise ProjectError(f"{path} is no longer detached at {commit[:12]}")
+            self.git("worktree", "remove", str(path))
+            return True
+        return False
 
     def tracked(self, commit: str, path: str) -> bool:
         try:
@@ -91,11 +130,7 @@ class Project:
 
     def check_path(self, path: str) -> str:
         """A task path, relative and inside the project, never a listed one."""
-        p = path.replace("\\", "/").strip()
-        while p.startswith("./"):
-            p = p[2:]
-        if not p or p.startswith("/") or re.match(r"[A-Za-z]:", p) or ".." in p.split("/"):
-            raise ProjectError(f"not a path inside the project: {path!r}")
+        p = relative_path(path)
         if any(p == n.rstrip("/") or p.startswith(n.rstrip("/") + "/") for n in self.never):
             raise ProjectError(f"{p} is under a path tasks never list")
         return p
@@ -111,8 +146,17 @@ class Project:
         return self._rule_globs
 
     def matching_rules(self, paths: List[str]) -> List[str]:
-        return [rule for rule, globs in self.rule_globs().items()
-                if any(_glob(g).fullmatch(p) for g in globs for p in paths)]
+        return [r["rule"] for r in self.rules_for(paths)]
+
+    def rules_for(self, paths: List[str]) -> List[dict]:
+        """Each rule file whose paths: globs match a path, with the paths it
+        matched and where to read it."""
+        out = []
+        for rule, globs in self.rule_globs().items():
+            hit = [p for p in paths if any(_glob(g).fullmatch(p) for g in globs)]
+            if hit:
+                out.append({"rule": rule, "read_from": str(self.root / rule), "paths": hit})
+        return out
 
     def read_working(self, path: str) -> Tuple[str, str]:
         """A working-tree file of the main clone, and its SHA-256."""
@@ -133,6 +177,26 @@ class Project:
             if line and not line.startswith("#") and not line.startswith("allow "):
                 out.append(re.compile(line, re.IGNORECASE))
         return out
+
+
+def relative_path(path: str) -> str:
+    """A path relative to a project's root, or ProjectError when it leaves it."""
+    p = path.replace("\\", "/").strip()
+    while p.startswith("./"):
+        p = p[2:]
+    if not p or p.startswith("/") or re.match(r"[A-Za-z]:", p) or ".." in p.split("/"):
+        raise ProjectError(f"not a path inside the project: {path!r}")
+    return p
+
+
+def rules_for_paths(project: str, paths: List[str], projects_file: Optional[Path] = None) -> dict:
+    """The rules a project's files fall under, and the paths no rule covers."""
+    proj = load_project(project, projects_file)
+    clean = list(dict.fromkeys(relative_path(p) for p in paths))
+    rules = proj.rules_for(clean)
+    covered = {p for r in rules for p in r["paths"]}
+    return {"project": project, "rules": rules,
+            "unmatched": [p for p in clean if p not in covered]}
 
 
 def _frontmatter_paths(text: str) -> List[str]:
@@ -185,7 +249,25 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
         raise ProjectError(f"no project {name!r} in {path.name}")
     root = Path(entry["root"])
     root = root if root.is_absolute() else (path.parent / root)
-    rules, deny = entry.get("rules"), entry.get("denylist")
+    rules, deny, trees = entry.get("rules"), entry.get("denylist"), entry.get("worktrees")
     return Project(name=name, root=root.resolve(), rules=Path(rules) if rules else None,
                    always=tuple(entry.get("always", [])),
-                   denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])))
+                   denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])),
+                   github=entry.get("github"), worktrees=Path(trees) if trees else None,
+                   workers=tuple(entry.get("workers", [])),
+                   unrun_cancels=tuple(entry.get("unrun_cancels", [])),
+                   pair=_pair_rule(entry.get("pair"), name),
+                   profile=(path.parent / entry["profile"]).resolve()
+                   if entry.get("profile") else None)
+
+
+def _pair_rule(entry, name: str) -> Optional[PairRule]:
+    if entry is None:
+        return None
+    sides = entry.get("sides") if isinstance(entry, dict) else None
+    if (not isinstance(sides, list) or len(sides) != 2
+            or not all(isinstance(side, list) and side for side in sides)):
+        raise ProjectError(f"project {name!r}: pair.sides takes two lists of worker patterns")
+    return PairRule(tuple(tuple(str(w) for w in side) for side in sides),
+                    tuple(str(p) for p in entry.get("paths", [])),
+                    tuple(str(label) for label in entry.get("labels", [])))

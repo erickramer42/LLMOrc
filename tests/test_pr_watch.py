@@ -1,0 +1,118 @@
+"""Tests of pr-watch (ADR-0013): each open pull request's next safe step, against a fake gh."""
+
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import pr_review, pr_watch  # noqa: E402
+from tasks.board import TaskError  # noqa: E402
+from test_pr_review import PullTestCase, blocker  # noqa: E402
+
+TASK = r"task_\d{8}_\d{6}_[0-9a-f]{6}"
+PENDING = [{"context": "ci", "state": "pending"}]
+
+
+class WatchTests(PullTestCase):
+
+    def watch(self):
+        return pr_watch.watch_once(self.board, "demo", self.gh)
+
+    def push(self, head):
+        self.fake.pull["head"]["sha"] = head
+
+    def test_each_push_gets_the_next_safe_step(self):
+        self.configure(worktrees="trees")
+        first, = self.watch()
+        self.assertRegex(first, rf"^#5 submitted: read ({TASK}) at {self.head[:12]}$")
+        task_id = first.split()[3]
+        self.assertEqual(self.watch(), [f"#5 waiting: read {task_id} is open"])
+        self.answer(task_id, [blocker(severity="concern")])
+        with mock.patch.dict(self.fake.status, statuses=PENDING):
+            self.assertEqual(self.watch(), ["#5 waiting on checks for the approval: 1 pending"])
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {self.head[:12]}"])
+
+        fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
+        self.push(fix)
+        with mock.patch.dict(self.fake.status, statuses=[{"context": "ci", "state": "error"}]):
+            self.assertEqual(self.watch(),
+                             ["#5 checks failed, a re-approval is not posted: ci=error"])
+        self.assertEqual(self.watch(),
+                         [f"#5 reapproved: {fix[:12]} from the approval at {self.head[:12]}"])
+
+        other = self.commit_on(fix, "README.md", "more\n")
+        self.push(other)
+        line, = self.watch()
+        self.assertRegex(line, rf"^#5 submitted: read {TASK} at {other[:12]}$")
+        again = self.unchecked_out(other)
+        self.push(again)
+        line, tree = self.watch(), f"board-pr5-{again[:12]}"
+        self.assertRegex(line[0], rf"^#5 submitted: read ({TASK}) at {again[:12]} in {tree} "
+                                  rf"\(withdrew {TASK}\)$")
+        self.answer(line[0].split()[3], [], note="Read core/a.cpp and README.md.")
+        lines = self.watch()
+        self.assertEqual(lines[0], f"#5 posted: APPROVE at {again[:12]}")
+        self.assertRegex(lines[1], rf"^removed .*{tree}$")
+        self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE"] * 3)
+
+    def test_held_draft_and_unfetched_pull_requests_are_left_alone(self):
+        pr_watch.hold(self.board, "demo", 5, "lane D lands first")
+        self.assertEqual(self.watch(), ["#5 held: lane D lands first"])
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
+        self.fake.pull["draft"] = True
+        self.assertEqual(self.watch(), ["#5 skipped: a draft"])
+        self.fake.pull["draft"] = False
+        self.push("f" * 40)
+        self.assertEqual(self.watch(), [f"#5 fetch: {'f' * 12} is not in the clone "
+                                        "(git fetch origin pull/5/head)"])
+        self.assertEqual((self.board.list(), self.fake.posted), ([], []))
+
+    def test_a_held_pull_request_still_loses_its_reads_at_older_heads(self):
+        first, = self.watch()
+        task_id = first.split()[3]
+        pr_watch.hold(self.board, "demo", 5, "lane D lands first")
+        self.assertEqual(self.watch(), ["#5 held: lane D lands first"])
+        self.push(self.commit_on(self.head, "README.md", "more\n"))
+        self.assertEqual(self.watch(), [f"#5 held: lane D lands first (withdrew {task_id})"])
+        self.assertEqual([t["state"] for t in self.board.list()], ["withdrawn"])
+        self.assertEqual(self.fake.posted, [])
+
+    def test_a_covered_pull_request_is_read_twice_and_side_a_alone_posts(self):
+        with self.assertRaisesRegex(TaskError, "no pair rule"):
+            pr_review.submit(self.board, "demo", 5, self.gh, pair=True)
+        self.configure(pair={"sides": [["havne-sub-*"], ["stdio"]], "paths": ["core/"]})
+        first, = self.watch()
+        self.assertRegex(first, rf"^#5 submitted: read {TASK} at {self.head[:12]}, "
+                                rf"paired with {TASK}$")
+        note = "Read core/a.cpp and README.md."
+        self.answer_as(first.split()[3], "havne-sub-1", [])
+        other = self.commit_on(self.head, "README.md", "more\n")
+        self.push(other)
+        second, = self.watch()
+        self.assertNotIn("withdrew", second)
+        self.assertEqual(self.board.peek(first.split()[-1])["state"], "open")
+        third = self.commit_on(other, "README.md", "again\n")
+        self.push(third)
+        line, = self.watch()
+        a, b = line.split()[3], line.split()[8]
+        self.assertIn(f"(withdrew {second.split()[3]}, {second.split()[-1]})", line)
+        self.assertEqual(self.board.peek(a)["pair"]["other"], b)
+        self.answer_as(b, "stdio", [blocker()], note)
+        self.assertEqual(self.watch(), [f"#5 waiting: read {a} is open"])
+        self.answer_as(a, "havne-sub-1", [], note)
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {third[:12]}"])
+        self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE"])
+
+    def answer_as(self, task_id, worker, items, note="Read core/a.cpp."):
+        self.board.claim(task_id, worker)
+        self.board.submit_result(task_id, worker, items, note)
+
+
+if __name__ == "__main__":
+    unittest.main()

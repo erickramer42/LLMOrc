@@ -1,7 +1,4 @@
-"""The task board (ADR-0006): projects, claims, the quote check on a
-worker's answer, the retry, the denylist and the CLI, on a temporary git
-repository with a worktree. No model, no network.
-"""
+"""Tests of the task board (ADR-0006) on a temporary git repository with a worktree."""
 
 import contextlib
 import io
@@ -107,12 +104,10 @@ class ProjectTests(BoardTestCase):
         self.assertEqual(_frontmatter_paths(RULE), ["core/**"])
         self.assertEqual(_frontmatter_paths("# no frontmatter\n"), [])
 
-    def test_a_task_lists_the_cited_files_the_always_files_and_the_matching_rules(self):
+    def test_a_task_lists_cited_always_submitted_and_matching_rule_files(self):
         out = self.board.submit("second_read", "demo", self.head, {"findings": [FINDING]})
         self.assertEqual(out["files"], ["core/a.cpp", "README.md", "rules/core.md"])
         self.assertEqual(self.record(out["task_id"])["commit"], self.head)
-
-    def test_a_submitter_lists_more_files_under_the_same_checks(self):
         out = self.board.submit("second_read", "demo", self.head,
                                 {"findings": [FINDING], "files": ["core/a_test.cpp"]})
         self.assertEqual(out["files"], ["core/a.cpp", "core/a_test.cpp", "README.md",
@@ -139,14 +134,12 @@ class ProjectTests(BoardTestCase):
             self.board.submit("second_read", "nope", self.head, {"findings": [FINDING]})
         self.assertEqual(self.board.list(), [])
 
-    def test_a_missing_denylist_refuses_every_task(self):
+    def test_a_missing_denylist_or_projects_file_is_named(self):
+        with self.assertRaisesRegex(ProjectError, "no projects.json"):
+            load_project("demo", self.tmp / "projects.json.absent")
         (self.tmp / "proj" / "local" / "deny.txt").unlink()
         with self.assertRaisesRegex(TaskError, "denylist is missing"):
             self.post()
-
-    def test_load_project_names_what_is_missing(self):
-        with self.assertRaisesRegex(ProjectError, "no projects.json"):
-            load_project("demo", self.tmp / "projects.json.absent")
 
 
 class ClaimTests(BoardTestCase):
@@ -227,12 +220,12 @@ class AnswerTests(BoardTestCase):
         self.assertEqual([i["finding"] for i in out["result"]["unclear"]], [1])
         self.assertEqual(out["result"]["unverified"], [])
 
-    def test_an_unclear_item_without_a_reason_comes_back(self):
-        # Lumo's answer on the twenty-seventh measurement's first sample: bare verdicts.
-        task_id = self.claimed()
-        retry = self.board.submit_result(task_id, "lumo", [{"finding": 0, "verdict": "unclear"}])
-        self.assertEqual(retry["status"], "retry")
-        self.assertIn("unclear item needs a reason", retry["rejected"][0]["why"])
+    def test_a_bare_unclear_item_or_a_quote_from_an_unlisted_file_comes_back(self):
+        for answer, why in (([{"finding": 0, "verdict": "unclear"}], "unclear item needs a reason"),
+                            ([item(file="core/b.cpp")], "not one of the task's files")):
+            retry = self.board.submit_result(self.claimed(), "lumo", answer)
+            self.assertEqual(retry["status"], "retry", why)
+            self.assertIn(why, retry["rejected"][0]["why"])
 
     def test_a_quote_of_the_old_code_comes_back_once_then_is_unverified(self):
         # The base's line is not in the file at the task's commit.
@@ -259,11 +252,6 @@ class AnswerTests(BoardTestCase):
                  reason="count is set to 0 only where it is declared.")])
         self.assertEqual([i["finding"] for i in out["result"]["refuted"]], [0])
         self.assertEqual([i["finding"] for i in out["result"]["supported"]], [1])
-
-    def test_quotes_must_come_from_a_listed_file(self):
-        task_id = self.claimed()
-        retry = self.board.submit_result(task_id, "lumo", [item(file="core/b.cpp")])
-        self.assertIn("not one of the task's files", retry["rejected"][0]["why"])
 
     def test_a_quote_from_an_ignored_rule_passes_until_the_rule_changes(self):
         task_id = self.claimed([FINDING, dict(FINDING, claim="the rule allows unbounded counters")])
@@ -298,6 +286,59 @@ class AnswerTests(BoardTestCase):
         with self.assertRaisesRegex(TaskError, "not claimed by this worker"):
             self.board.submit_result(task_id, "other", [item()])
 
+    def test_a_pair_posts_two_held_copies_that_name_each_other(self):
+        out = self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},
+                                     [["havne-sub-*"], ["stdio"]])
+        a, b = (t["task_id"] for t in out["tasks"])
+        self.assertEqual(out["pair"], a)
+        self.assertEqual(self.board.peek(b)["pair"], {"id": a, "side": "B", "other": a})
+        self.assertEqual(self.record(a)["pair"], {"id": a, "side": "A", "other": b})
+        self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")], [b])
+        with self.assertRaisesRegex(TaskError, "held for workers matching havne-sub-"):
+            self.board.claim(a, "stdio")
+        self.assertNotIn(a, json.dumps(self.board.claim(b, "stdio")))
+        with self.assertRaisesRegex(TaskError, "two sides"):
+            self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},
+                                   [["havne-sub-*"], []])
+
+    def test_a_worker_step_is_refused_once_the_board_code_on_disk_changed(self):
+        task_id = self.claimed()
+        with mock.patch("tasks.board.LOADED_CODE", "0" * 16):
+            for call in (lambda: self.board.claim(task_id, "lumo"),
+                         lambda: self.board.submit_result(task_id, "lumo", [item()])):
+                with self.assertRaisesRegex(TaskError, "changed since this process started"):
+                    call()
+        self.assertEqual(self.record(task_id)["attempts"], [])
+        self.board.submit_result(task_id, "lumo", [item()])
+
+    def test_a_reserved_task_is_listed_and_claimed_only_by_matching_workers(self):
+        task_id = self.post()
+        self.board.reserve(task_id, ["havne-sub-*"])
+        self.assertEqual(self.board.list("open", worker="stdio"), [])
+        self.assertEqual(len(self.board.list("open", worker="havne-sub-7")), 1)
+        with self.assertRaisesRegex(TaskError, "held for workers matching havne-sub-"):
+            self.board.claim(task_id, "stdio")
+        self.assertEqual(self.record(task_id)["state"], "open")
+        self.board.claim(task_id, "havne-sub-7")
+        with self.assertRaisesRegex(TaskError, "is claimed"):
+            self.board.reserve(task_id, ["other"])
+
+    def test_a_withdrawn_task_takes_no_claim_or_answer_and_keeps_its_reason(self):
+        task_id = self.claimed()
+        with self.assertRaisesRegex(TaskError, "say why"):
+            self.board.withdraw(task_id, " ")
+        view = self.board.withdraw(task_id, "the branch moved on")
+        self.assertEqual((view["state"], view["withdrawn"]["reason"]),
+                         ("withdrawn", "the branch moved on"))
+        for call in (lambda: self.board.claim(task_id, "lumo"),
+                     lambda: self.board.submit_result(task_id, "lumo", [item()]),
+                     lambda: self.board.withdraw(task_id, "again")):
+            with self.assertRaisesRegex(TaskError, "is withdrawn"):
+                call()
+        with mock.patch("tasks.board.time.sleep", side_effect=AssertionError("waited")):
+            self.board.wait(task_id, 60)
+        self.assertEqual(self.board.list("open"), [])
+
     def test_the_record_counts_what_the_submitter_spent(self):
         task_id = self.claimed()
         self.board.submit_result(task_id, "lumo", [item()])
@@ -319,6 +360,18 @@ class CliTests(BoardTestCase):
             code = cli.main(list(argv))
         return code, json.loads(out.getvalue())
 
+    def test_rules_lists_the_rule_files_that_cover_each_path(self):
+        code, out = self.run_cli("rules", "--project", "demo", "core/a.cpp", ".\\core\\b.h",
+                                 "README.md", "core/a.cpp")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["rules"], [{"rule": "rules/core.md",
+                                         "read_from": str(self.tmp / "proj" / "rules" / "core.md"),
+                                         "paths": ["core/a.cpp", "core/b.h"]}])
+        self.assertEqual(out["unmatched"], ["README.md"])
+        code, out = self.run_cli("rules", "--project", "demo", "../other/x.cpp")
+        self.assertEqual((code, out["error"]),
+                         (1, "not a path inside the project: '../other/x.cpp'"))
+
     def test_a_task_runs_end_to_end_through_the_cli(self):
         findings = self.tmp / "findings.json"
         findings.write_text(json.dumps([FINDING]), encoding="utf-8")
@@ -333,6 +386,13 @@ class CliTests(BoardTestCase):
         self.assertEqual(self.run_cli("submit-result", tid, str(answer), "--worker", "w")[0], 0)
         code, got = self.run_cli("get", tid, "--caller-tokens", "900")
         self.assertEqual((code, got["state"]), (0, "done"))
+
+    def test_withdraw_takes_each_task_it_can_and_exits_1_naming_the_rest(self):
+        tid = self.post()
+        code, out = self.run_cli("withdraw", tid, "task_20260101_000000_abcdef",
+                                 "--reason", "stale")
+        self.assertEqual((code, out["withdrawn"]), (1, [tid]))
+        self.assertIn("no task", out["refused"][0]["error"])
 
     def test_a_refusal_exits_1_with_its_reason(self):
         code, out = self.run_cli("get", "task_20260101_000000_abcdef")

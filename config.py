@@ -10,7 +10,7 @@ from reviewer_prompt import (REVIEWER_SYSTEM, IMPL_SCOPE_CLAUSE,
                              HEADER_SCOPE_CLAUSE)
 
 # Runtime
-OLLAMA_BASE_URL = "http://localhost:11434/api/chat"
+OLLAMA_BASE_URL = os.environ.get("LLMORCH_OLLAMA_URL", "http://localhost:11434/api/chat")
 
 _DEFAULT_MODELS = {
     "code_reviewer": "laguna-xs-2.1",

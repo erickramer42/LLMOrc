@@ -63,6 +63,14 @@ Review a header-only C ABI artifact with the header-scoped prompt:
 python orchestrator.py --proposal "Describe the header" --context path/to/header.h --header
 ```
 
+Review another codebase with its profile (ADR-0016): `--project NAME`
+reads the `profile` folder that `projects.json` names for NAME. Without
+it, or for a project with no profile, the profile is `profiles/havne`.
+
+```sh
+python orchestrator.py --proposal "Describe the change" --diff path/to/change.diff --project <name>
+```
+
 `--proposal` needs `--diff` or `--context`. Each run prints a JSON summary
 and writes a decision record to `coach_artifacts/`. The exit status
 follows the verdict, so a CI job or a hook can gate on it:
@@ -162,6 +170,20 @@ queue ([ADR-0010](decisions/0010-request-ids-and-metrics.md)):
 curl -H "Authorization: Bearer <read token>" http://127.0.0.1:8765/metrics
 ```
 
+With the optional extra (`pip install -r requirements-otel.txt`) and
+`LLMORCH_OTEL=otlp`, each finished review is exported as one trace: the
+job, each round and each agent call, with the model, provider, attempts,
+tokens, request id and tenant. `otlp` sends to
+`OTEL_EXPORTER_OTLP_ENDPOINT` (default `http://localhost:4318`);
+`console` prints the spans to stderr. Unset, or without the extra, there is
+no tracing. A local Jaeger takes OTLP on port 4318 and shows traces on
+16686 (not tried here):
+
+```sh
+docker run --rm -p 16686:16686 -p 4318:4318 jaegertracing/all-in-one
+LLMORCH_OTEL=otlp python -m mcp_server --http
+```
+
 ### Over HTTP
 
 The same tools at `http://127.0.0.1:8765/mcp`, for a server shared by
@@ -176,6 +198,17 @@ python -m mcp_server token add dashboard --scope read
 python -m mcp_server token list
 python -m mcp_server token revoke dashboard            # takes effect at once
 python -m mcp_server --http                            # 127.0.0.1:8765
+```
+
+Each token belongs to a tenant (`--tenant`, default `default`): a token
+reads and cancels only its tenant's reviews, and records are written
+under `<records>/tenants/<tenant>/`. An `admin` token reads across
+tenants; stdio is tenant `local` with `admin`. Per-tenant limits go in
+the token file beside the tokens
+([ADR-0012](decisions/0012-tenancy.md)):
+
+```json
+{"tokens": [...], "tenants": {"team-a": {"max_active": 2, "reviews_per_hour": 10}}}
 ```
 
 A client sends `Authorization: Bearer <token>` on every request. In an
@@ -220,6 +253,36 @@ review's id, status and verdict, the duration, for a finished review
 the model token counts, and for `verify_findings` the outcome counts. A request refused before MCP gets a line with
 its status, path and client address.
 
+### In a container
+
+The image runs the HTTP server as an unprivileged user, with records,
+indexes and tokens in the `/data` volume
+([ADR-0014](decisions/0014-containers.md)). With Docker Compose, the
+server and Ollama (and Jaeger with `--profile tracing`):
+
+```sh
+docker compose run --rm llmorch python -m mcp_server token add laptop --scope review
+docker compose up -d
+docker compose exec ollama ollama pull laguna-xs-2.1
+curl http://127.0.0.1:8765/readyz      # 200 once the job store and every provider answer
+```
+
+With the web extra (`pip install -r requirements-web.txt`, included in the
+image) the same server serves a REST API and SSE under `/api` and the
+dashboard at `/ui/`, with the same tokens, tenants and audit log
+([ADR-0015](decisions/0015-web-api-and-dashboard.md)). Build the
+dashboard first (`cd web && npm ci && npm run build`); `npm run dev` serves
+it on Vite's port with `/api` sent to the server.
+
+```sh
+curl -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d '{"proposal": "Bound the counter", "diff": "..."}' http://127.0.0.1:8765/api/reviews
+curl -N -H "Authorization: Bearer <token>" http://127.0.0.1:8765/api/reviews/<id>/events
+```
+
+`GET /healthz` and `GET /readyz` need no token. `LLMORCH_OLLAMA_URL` points
+the Ollama provider at another host. `deploy/k8s/llmorch.yaml` is an
+example for one replica, not run on a cluster.
+
 ## Task board
 
 A session posts work for another agent; the agent's answer is checked
@@ -235,6 +298,12 @@ python -m tasks submit --project <name> --kind second_read --commit <sha> --find
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--question "..."]
 python -m tasks get <task_id> --wait 600 --caller-tokens <n>
 python -m tasks list --state open
+# A task whose branch moved on: withdrawn tasks take no claim; the record keeps the reason
+python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
+# Hold an open task for workers whose names match a pattern; others neither see nor claim it
+python -m tasks reserve <task_id> [<task_id> ...] --workers 'havne-sub-*'
+# Post it twice, side A held for the first pattern and side B for the second; each names the other
+python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> --pair 'havne-sub-*' stdio
 
 # Worker without MCP: items.json is a list of {finding, verdict, file, quote, reason} for a
 # second_read, {finding, severity, file, quote, claim} for a large_diff_read
@@ -243,16 +312,146 @@ python -m tasks submit-result <task_id> items.json --worker <name> [--note "..."
 ```
 
 A `large_diff_read` refuses a diff over 6,000 changed lines or 80 files.
-Its answer with nothing found is an empty list and a `--note` on what was
-read.
+Its answer carries a `--note` naming each changed file read; with nothing
+found, the list is empty. A note that leaves a changed file unnamed comes
+back once, and a pull request review of such an answer is a COMMENT.
 
 A worker with MCP uses `list_tasks`, `claim_task` and `submit_result`
-(review scope for the last two). The commit must be checked out in a
+(review scope for the last two). The rule files that cover a set of paths
+come from `rules_for_paths` (read scope) or the command line:
+
+```sh
+python -m tasks rules --project <name> <path> [<path> ...]   # each matching rule, the paths it covers, and the paths none covers
+```
+ The commit must be checked out in a
 worktree or the main clone, with no uncommitted changes to the files the
 task lists; the worker reads each file from the path the claim gives.
 Output is JSON; exit status 0 done, 1 refused or failed, 2 usage error.
 `LLMORCH_RECORDS_DIR` and `LLMORCH_PROJECTS_FILE` move the board and the
 project file. `submit` refuses a commit that no worktree has checked out.
+
+### Pull request reviews
+
+A project with a `github` entry (`owner/name`) in `projects.json` can have
+its pull requests read by the board and reviewed on GitHub
+([ADR-0013](decisions/0013-pr-reviews.md)). Both steps run `gh` as the
+account whose token is in `LLMORC_GH_TOKEN`, set for that call only. The
+pull request's head and base must be in the clone. When no checkout is at
+the head, `pr-submit` adds a detached worktree in the folder the project's
+`worktrees` entry names, and removes it once the read is over (ADR-0006,
+amendment of 2026-12-03).
+
+```sh
+python -m tasks pr-submit --project <name> --pr <n>     # a large_diff_read of the change, or a COMMENT if over the cap
+python -m tasks pr-review --project <name> --pr <n> [--wait 600]   # once answered: APPROVE, REQUEST_CHANGES or COMMENT
+python -m tasks pr-review --project <name> --pr <n> --require-checks   # an APPROVE only once every check at the head passed
+```
+
+A `pair` entry in `projects.json`, `{"sides": [["havne-sub-*"], ["stdio"]],
+"paths": ["core/"], "labels": ["safety"]}`, makes `pr-submit` and `pr-watch`
+post a read twice when the change touches a listed path prefix or the pull
+request carries a listed label; `pr-submit --pair` pairs any read. The
+review posts side A's answer alone, side B's is measured only, and a push
+withdraws side B only with side A (ADR-0006, amendment of 2026-12-03).
+
+The review names the worker that read the change; a `workers` list in
+`projects.json` limits which workers' reads are posted. An `unrun_cancels`
+list of check name prefixes excuses a GitHub Actions job of that name
+canceled before any runner took it.
+
+`pr-watch` takes the next safe step for every open pull request: it
+withdraws reads at older heads, submits a read of a new head or
+re-approves it, and posts a finished read with `--require-checks`. It
+prints one line per pull request and skips drafts (unless `--drafts`) and
+held pull requests, though it still withdraws their reads at older heads
+(ADR-0013, amendments of 2026-12-03):
+
+```sh
+python -m tasks pr-watch --project <name> --once         # one pass; without --once, a pass every --every seconds (120)
+python -m tasks pr-hold --project <name> --pr <n> --reason "lane D lands first"   # or --release
+```
+
+A new push needs its own `pr-submit`; a head already reviewed is not
+posted again, except that `--confirmed N=HOW` replaces a COMMENT left by
+an unverified concern once it is checked by hand at the head (ADR-0013,
+amendment of 2026-12-03):
+
+```sh
+python -m tasks pr-review --project <name> --pr <n> --confirmed "3=line 133 scans the raw header text"
+```
+
+When a concern shows the change is wrong, `--comment REASON` posts the read
+as a COMMENT stating the reason; it never raises an event (ADR-0013,
+amendment of 2026-12-03).
+
+A push that only fixes an approval's concerns, or only merges main in, is
+approved without a read when its commits change only the files those
+concerns name (or its change against main is byte-identical to the
+approved one, apart from files main deleted), it descends
+from the approved head, every check at the head passed, and the pull
+request has no `safety` or `abi` label; otherwise run `pr-submit`
+(ADR-0013, amendment of 2026-12-03):
+
+```sh
+python -m tasks pr-reapprove --project <name> --pr <n>
+```
+
+### pr-watch as a scheduled task
+
+`pr-watch-service` runs one `pr-watch` pass for a scheduler, and
+`pr-watch-health` says whether those passes are keeping up (ADR-0013,
+amendment of 2026-12-03):
+
+```sh
+python -m tasks pr-watch-service --project <name> [--drafts]   # exit 0 when the pass succeeded or another pass was running
+python -m tasks pr-watch-health --project <name> [--stale-minutes 20] [--errors 3] [--expiry-days 7]
+```
+
+Each pass fetches the open pull requests' heads and bases the clone lacks,
+by commit id from `https://github.com/<github>.git` with no credentials (a
+public repository), then runs `pr-watch`. It appends its lines to
+`<records>/pr_watch/<name>.log` (moved to `.log.1` at 1 MB, five old files
+kept) and rewrites `<records>/pr_watch/<name>.health.json`: the last pass's
+times, result, actions and errors, the last good pass, the failed passes in
+a row and the token's expiry as GitHub reports it. A lock on
+`<records>/pr_watch/<name>.lock` lets one pass run at a time; the system
+frees it when a pass's process ends. The token comes from `LLMORC_GH_TOKEN`
+in the environment (on Windows, also the stored user or machine
+environment) and is replaced by `[token]` in every line written.
+
+`pr-watch-health` exits 1 and lists each problem when no pass has
+succeeded, the last good pass is older than `--stale-minutes`, `--errors`
+passes in a row failed, the last pass found the token missing or rejected
+(HTTP 401, or 403 other than a rate limit), or the token expires within
+`--expiry-days`.
+
+On Windows, register a pass every five minutes from `cmd.exe` in the
+checkout whose `mcp_records` the board uses (the path to `run_tasks.py`
+sets the working directory, which Task Scheduler does not):
+
+```bat
+schtasks /Create /TN "llmorch pr-watch <name>" /SC MINUTE /MO 5 /RU %USERNAME% /RP * /F ^
+  /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" pr-watch-service --project <name> --drafts"
+schtasks /Run /TN "llmorch pr-watch <name>"
+python -m tasks pr-watch-health --project <name>
+```
+
+`/RP *` asks for the account's password, so the task runs whether or not
+the account is logged on, with its user environment, where
+`LLMORC_GH_TOKEN` is set. New tasks start only on AC power: on
+a laptop, clear that condition in Task Scheduler. A sleeping machine runs
+no passes, which `pr-watch-health` reports as stale. Remove the task with
+`schtasks /Delete /TN "llmorch pr-watch <name>" /F`.
+
+`scripts/pr_watch_alert.ps1` runs `pr-watch-health` and, when it exits 1,
+shows a Windows notification with the first three problems. Register it
+every 15 minutes, without a password, so it runs while the account is
+logged on:
+
+```bat
+schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
+  /TR "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"<repo>\scripts\pr_watch_alert.ps1\" -Project <name> -Python \"<python.exe>\""
+```
 
 ## Agent tools
 

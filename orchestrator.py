@@ -8,7 +8,7 @@ in golden_tests.py. This file only parses arguments and dispatches.
 Usage:
     python orchestrator.py --golden
     python orchestrator.py --proposal "..." [--diff file] [--context file] [--header]
-                           [--index-file path]
+                           [--index-file path] [--project name]
     python orchestrator.py --index <repo-path> [--no-llm] [--index-out path]
 
 Exit status, so a CI job or a hook can gate on a review:
@@ -29,6 +29,9 @@ from adjudication import (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS,
                           MAX_ROUNDS_VERDICT)
 from debate import run_debate
 from golden_tests import print_summary, run_golden_tests
+import profiles
+from profiles import Profile, ProfileError
+from tasks.projects import ProjectError, load_project
 
 EXIT_APPROVED = 0
 EXIT_BLOCKED = 1
@@ -60,6 +63,12 @@ def run_index(target: str, use_llm: bool, out_path: str = None) -> None:
     print(f"Wrote {out_path}: {len(index['files'])} files, "
           f"{len(index['types'])} types, "
           f"{len(index['constants'])} constants")
+
+
+def project_profile(name: Optional[str]) -> Profile:
+    """The profile projects.json names for a project, or profiles/havne."""
+    folder = load_project(name).profile if name else None
+    return profiles.load(folder)
 
 
 def read_input(path: str) -> str:
@@ -96,6 +105,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--index-file", type=str, required=False, metavar="PATH",
                         help="Retrieve from the index at PATH instead of "
                              "repo_context.json (with --proposal)")
+    parser.add_argument("--project", type=str, required=False, metavar="NAME",
+                        help="Review with the profile projects.json names for NAME "
+                             "(default: profiles/havne; with --proposal)")
 
     args = parser.parse_args(argv)
 
@@ -110,6 +122,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error("--index-out applies only to --index")
     if args.index_file and not args.proposal:
         parser.error("--index-file applies only to --proposal")
+    if args.project and not args.proposal:
+        parser.error("--project applies only to --proposal")
     for flag, path in (("--diff", args.diff), ("--context", args.context)):
         if path and not Path(path).is_file():
             parser.error(f"{flag} path not found: {path}")
@@ -124,9 +138,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.proposal:
         code_diff = read_input(args.diff) if args.diff else ""
         code_context = read_input(args.context) if args.context else ""
+        try:
+            profile = project_profile(args.project)
+        except (ProjectError, ProfileError) as exc:
+            parser.error(str(exc))
         result = run_debate(args.proposal, code_diff, code_context,
                             header_artifact=args.header,
-                            index_path=args.index_file)
+                            index_path=args.index_file, profile=profile)
         print(json.dumps(result, indent=2))
         return exit_status(result["final_verdict"])
     print(__doc__)

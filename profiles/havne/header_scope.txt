@@ -1,0 +1,12 @@
+
+
+ARTIFACT TYPE: header-only interface definition (C ABI stub).
+- Flag as blockers ONLY violations the header itself enables or makes
+  impossible (e.g. a C++ type in an extern "C" signature).
+- Missing implementation logic, thread-safety enforcement, or runtime
+  validation are NOT blockers at this stage — they are future work.
+- Undocumented ownership/lifetime/concurrency contracts for opaque handles
+  belong in "questions".
+- Value type-range mismatches that permit misuse (e.g. a length field whose
+  type admits values larger than the buffer it indexes) ARE blockers IF no
+  contract comment constrains the field; otherwise note as a question.

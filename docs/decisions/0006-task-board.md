@@ -188,3 +188,108 @@ each optional, and the kind checks the shape. A note reaches the audit
 log by hash and size only. `BOARD_VERSION` becomes `b3` for the diff
 folder and the note. `second_read` stays `sr2`: its instructions, items
 and checks are unchanged.
+
+## Amendment (2026-12-02): large_diff_read ld2, board b4
+
+`ld1` checked a quote and a hedge but not claim-quote linkage, though its
+records carry judge `j8`, and an answer of no items passed on any note.
+`ld2` (board `b4`, server 0.5.1) closes both:
+- **Linkage on whole files.** `adjudication.file_hunk_spans` finds where
+  each hunk of the task's diff lies in the file at the commit, and
+  `adjudication.judge_file_finding` applies j8's rule to it: when a quote
+  overlaps a hunk, a claim that names code must name code of that hunk
+  (its removed lines and header context included). A quote outside every
+  hunk is not linked, as a supplied context's quote is not in a debate.
+  Both severities are checked; an unlinked item comes back once, then is
+  reported as unverified. A second read has no diff, so linkage still does
+  not apply to it.
+- **The note names the files.** Every answer carries a note naming each
+  changed file that exists at the commit, by its path or by its file name
+  when no other changed file shares it. A note that leaves one unnamed
+  comes back once; the result's `unread` lists the files the final note
+  leaves unnamed, and the latest non-empty note is the one read. This
+  shows which files the worker says it read, not that it read them.
+- **Board b5 (same day).** Under `b4` a retry's note replaced the first:
+  a worker that named every file, then resent one item with "fixed the
+  quote", had every file reported unread. `b5` reads every attempt's
+  note: a file named in any of them is named, and the result's `note` is
+  each distinct note, one per line.
+
+## Amendment (2026-12-03): withdrawn tasks, board b6
+
+A task posted at a branch's commit stays open after the branch moves on
+or is rebased, and every claim of it fails at the checkout check. Four
+such tasks sat open on 2026-12-03 with no way off the board. A submitter
+now withdraws an open or claimed task with a reason (`python -m tasks
+withdraw`); it is `withdrawn`, a finished state like `done` and `failed`.
+A claim, an answer or a second withdrawal is refused, `wait` returns, and
+the record stays with the reason and the time. `pr-review` posts nothing
+for a withdrawn read. Withdrawing is a submitter's act, so it is on the
+CLI only, not a worker tool. `BOARD_VERSION` becomes `b6`; kinds, items
+and checks are unchanged.
+
+## Amendment (2026-12-03): pr-submit makes its own checkout
+
+`submit` refuses a commit no checkout is at, so each pull request read
+needed a worktree made by hand at the new head. When none is at the head,
+`pr-submit` adds a detached worktree, `board-pr<n>-<sha12>`, in the
+folder that the project's `worktrees` entry in `projects.json` names
+(relative to its root); with no entry it refuses as before. The pull
+request's record keeps the path. Once the read is over (its review
+posted, or its task failed or withdrawn) and no open or claimed task is at
+that commit, `pr-review` and `pr-watch` remove the worktree with `git
+worktree remove`, which keeps one that has changes, and only while it is
+still detached at that commit. These are the only writes to the project's
+clone the board makes. A submitter's view of a claimed task now names its
+worker. `BOARD_VERSION` stays `b6`: the store, kinds and checks are
+unchanged.
+
+## Amendment (2026-12-03): the rules that cover a set of paths
+
+A Havne agent about to change files, or a worker reading them, needs the
+project's rules for exactly those files. A coding session's own client
+may load them by `paths:`; Lumo and a worker handed a file list do not. `python -m tasks rules --project <name> <path> ...` and the MCP
+tool `rules_for_paths` (read scope) return each rule file whose `paths:`
+globs match any given path, with the paths it matched and where to read
+it, and the paths no rule covers. They use the same match a task uses to
+list its rules (`Project.matching_rules`), read the rules from the main
+clone's working tree, call no model and change nothing. A path must be
+relative to the project's root. The server's version becomes 0.10.0.
+
+## Amendment (2026-12-03): tasks held for named workers, board b7
+
+The owner routes core and safety reads to stronger workers and the rest
+to Lumo. A route written in the question text is advice a worker can
+miss: Lumo claimed two core areas first, and both came back thin. A task
+can now name worker patterns (`submit --workers`, or `reserve` on an open
+task), matched as shell globs against the claiming worker's name. Any
+other worker's claim is refused and the task stays open, and
+`list_tasks` leaves the task out for that worker. A task without
+patterns stays open to every worker. `BOARD_VERSION` becomes `b7`; kinds,
+items and checks are unchanged.
+
+## Amendment (2026-12-03): pairs and the code check at claim, board b8
+
+The Thirty-First Measurement (ADR-0002) reads the same change with two
+workers. `submit --pair A B` posts a task twice in one call: side A held
+for pattern A, side B for pattern B (b7's reservations), with the same
+kind, commit and payload. Each record names its pair as `{id, side,
+other}`, the submitter's view shows it, and a worker's bundle does not.
+If the second copy is refused, the first is withdrawn. A project's
+`pair` entry in `projects.json` names the two sides and the path
+prefixes and labels whose pull requests `pr-submit` and `pr-watch` post
+as pairs; `pr-submit --pair` pairs any read. The pull request record
+keeps side A as its task and side B as `pair_task`: a review posts side
+A's answer alone, and when a push moves the pull request on, side B is
+withdrawn only together with side A, so a side B still reading an older
+head that side A answered stays a valid pair.
+
+A process that serves the board keeps the code it loaded. On 2026-12-03
+an MCP server started before b7 gave a task held for `havne-sub-*` to
+`stdio`. The board now hashes the code that decides a claim and checks
+an answer (`tasks/board.py`, `kinds.py`, `projects.py`, `adjudication.py`
+and `diff_reader.py`) when it loads and again at each claim and answer,
+and refuses both while they differ, telling the worker to restart the
+process. A process older than b8 has no such check; every server is
+restarted once on b8. `BOARD_VERSION` becomes `b8` and the server's
+version 0.11.0; kinds, items and checks are unchanged.

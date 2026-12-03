@@ -1,9 +1,4 @@
-"""Tests of the judge: schema validation, derived verdicts, convergence, the diff reader, the evidence
-and linkage checks, layer notes, the judge cases and verify_findings.
-
-Run from the repo root:
-    python -m unittest discover -s tests -v
-"""
+"""Tests of the judge: schema, verdicts, convergence, diff reading, evidence, linkage, findings."""
 
 import json
 import os
@@ -37,22 +32,16 @@ from support import (ENGINEER_CLEAN, GATE_LINE, QUOTE, REPLAY_DIFF, REVIEWER_CLE
 # Adjudication
 
 class SchemaValidationTests(unittest.TestCase):
-    def test_wrong_keys_are_a_failure_not_an_empty_review(self):
-        out, err = normalize_agent_output(
-            {"verdict": "reject", "issues": ["overflow at line 4"]}, "reviewer")
-        self.assertIsNone(out)
-        self.assertIn("missing required keys", err)
-
-    def test_nested_reply_is_a_failure(self):
-        out, err = normalize_agent_output(
-            {"review": {"verdict": "reject", "blockers": ["x"]}}, "reviewer")
-        self.assertIsNone(out)
-
-    def test_non_object_reply_is_a_failure(self):
-        for raw in (["x"], "text", 3, None):
-            out, err = normalize_agent_output(raw, "engineer")
+    def test_malformed_replies_are_failures_not_empty_reviews(self):
+        for raw, why in (
+                ({"verdict": "reject", "issues": ["overflow at line 4"]}, "missing required keys"),
+                ({"review": {"verdict": "reject", "blockers": ["x"]}}, "missing required keys"),
+                ({"blockers": 3, "questions": []}, "expected a list"),
+                (["x"], "expected an object"), ("text", "expected an object"),
+                (3, "expected an object"), (None, "expected an object")):
+            out, err = normalize_agent_output(raw, "reviewer")
             self.assertIsNone(out, raw)
-            self.assertIn("expected an object", err)
+            self.assertIn(why, err)
 
     def test_object_items_keep_their_line_citation(self):
         out, err = normalize_agent_output(
@@ -89,10 +78,6 @@ class SchemaValidationTests(unittest.TestCase):
              "blocker_evidence": [{"claim": "spoofed", "file": "f", "quote": "q"}]},
             "reviewer")
         self.assertEqual([e["quote"] for e in rev["blocker_evidence"]], [QUOTE])
-
-    def test_non_list_array_is_a_failure(self):
-        out, err = normalize_agent_output({"blockers": 3, "questions": []}, "reviewer")
-        self.assertIsNone(out)
 
 
 class VerdictTests(unittest.TestCase):
@@ -282,31 +267,26 @@ class EvidenceTests(unittest.TestCase):
         # kept for the hedge check, aligned with the kept blockers
         self.assertEqual([e["quote"] for e in out["blocker_evidence"]], ["FrameView {}"])
 
-    def test_removed_lines_between_quoted_lines_do_not_break_the_quote(self):
-        # G's matcher read the diff interleaved and lost these (ec62e7). The
-        # quote also omits the first line's trailing comment.
-        _, n = self.demote(quoted("x", "ApplicationWindow {\n    FrameView {}\n}",
-                                  "app/qml/Main.qml"))
-        self.assertEqual(n, 0)
-
-    def test_a_quote_cannot_join_two_hunks(self):
-        _, n = self.demote(quoted("x", "}\n    width: 800", "app/qml/Main.qml"))
-        self.assertEqual(n, 1)
-
-    def test_unquoted_short_and_unknown_file_blockers_are_demoted(self):
-        _, n = self.demote("a plain string blocker",
-                           quoted("short", "FrameView", "app/qml/Main.qml"),
-                           quoted("short", "View {}", "app/qml/Main.qml"),
-                           quoted("unknown file", "FrameView {}", "app/qml/Other.qml"))
-        self.assertEqual(n, 3)  # "FrameView" has 9 characters and passes
+    def test_unquoted_short_unknown_file_and_unfound_blockers_are_demoted(self):
+        out, n = self.demote("a plain string blocker",
+                             quoted("nine characters", "FrameView", "app/qml/Main.qml"),
+                             quoted("short", "View {}", "app/qml/Main.qml"),
+                             quoted("unknown file", "FrameView {}", "app/qml/Other.qml"),
+                             quoted("two hunks", "}\n    width: 800", "app/qml/Main.qml"),
+                             quoted("ellipsis", "ApplicationWindow { ... NotThere",
+                                    "app/qml/Main.qml"))
+        self.assertEqual((n, [b.split(";")[0] for b in out["blockers"]]),
+                         (5, ["claim: nine characters"]))
 
     def test_quote_formats_the_model_actually_writes(self):
         out, n = self.demote(
             quoted("marker", "+    FrameView {}", "Main.qml"),
             quoted("ellipsis", "ApplicationWindow { ... FrameView", "b/app/qml/Main.qml:2"),
             quoted("backticks", "`ApplicationWindow {`", "app/qml/Main.qml (line 1)"),
-            quoted("reflowed", "ApplicationWindow { // root FrameView {}", "app/qml/Main.qml"))
-        self.assertEqual((n, len(out["blockers"])), (0, 4))
+            quoted("reflowed", "ApplicationWindow { // root FrameView {}", "app/qml/Main.qml"),
+            quoted("across removed lines", "ApplicationWindow {\n    FrameView {}\n}",
+                   "app/qml/Main.qml"))
+        self.assertEqual((n, len(out["blockers"])), (0, 5))
 
     def test_a_diff_without_hunk_headers_is_evidence(self):
         # Under j4 such a diff had no evidence, so every reviewer blocker
@@ -335,10 +315,6 @@ class EvidenceTests(unittest.TestCase):
             "+++ b/a.cpp\n+int alpha_value = 1;\n+++ b/b.cpp\n+int beta_value = 2;\n")
         self.assertEqual(sources, {"a.cpp": ["int alpha_value = 1;"],
                                    "b.cpp": ["int beta_value = 2;"]})
-
-    def test_ellipsis_fragments_must_all_be_found(self):
-        _, n = self.demote(quoted("x", "ApplicationWindow { ... NotThere", "app/qml/Main.qml"))
-        self.assertEqual(n, 1)
 
     def test_a_supplied_context_accepts_its_own_quotes(self):
         sources = adjudication.evidence_sources("", "struct qttune_frame { uint8_t data[8]; };")
@@ -418,22 +394,41 @@ class LinkageTests(unittest.TestCase):
         self.assertEqual(self.judged("SCONFIG is wrong",
                                      symbols=frozenset({"SCONFIG"}))[1], 1)
 
-    def test_without_hunks_the_j7_check_is_unchanged(self):
-        raw = {**REVIEWER_CLEAN, "blockers": [{"claim": "m_lastReported races",
-                                               "file": "app/x.cpp", "quote": GATE_LINE}]}
-        out, _ = adjudication.normalize_agent_output(raw, "reviewer")
-        _, n = adjudication.demote_unverified_blockers(
-            out, adjudication.evidence_sources(REPLAY_DIFF), "questions")
-        self.assertEqual(n, 0)
+    def test_without_a_hunk_the_claim_is_not_linked(self):
+        for claim, file, quote, sources, hunks in (
+                ("m_lastReported races", "app/x.cpp", GATE_LINE,
+                 adjudication.evidence_sources(REPLAY_DIFF), None),
+                ("m_other races", "x.h", "uint8_t buf[8];",
+                 adjudication.evidence_sources("", "uint8_t buf[8];"),
+                 adjudication.hunk_identifiers(""))):
+            raw = {**REVIEWER_CLEAN, "blockers": [{"claim": claim, "file": file, "quote": quote}]}
+            out, _ = adjudication.normalize_agent_output(raw, "reviewer")
+            args = () if hunks is None else (hunks, frozenset())
+            _, n = adjudication.demote_unverified_blockers(out, sources, "questions", *args)
+            self.assertEqual(n, 0, claim)
 
-    def test_a_context_quote_has_no_hunk_and_passes(self):
-        raw = {**REVIEWER_CLEAN, "blockers": [{"claim": "m_other races",
-                                               "file": "x.h", "quote": "uint8_t buf[8];"}]}
-        out, _ = adjudication.normalize_agent_output(raw, "reviewer")
-        _, n = adjudication.demote_unverified_blockers(
-            out, adjudication.evidence_sources("", "uint8_t buf[8];"), "questions",
-            adjudication.hunk_identifiers(""), frozenset())
-        self.assertEqual(n, 0)
+    def test_a_whole_file_quote_is_linked_to_the_hunks_it_overlaps(self):
+        text = "int count = 0;\nvoid tick() { if (count < LIMIT) count++; }\nint m_lastReported = 3;\n"
+        diff = ("--- a/a.cpp\n+++ b/a.cpp\n@@ -1,2 +1,2 @@ void setup()\n int count = 0;\n"
+                "-void tick() { m_inFlight++; }\n+void tick() { if (count < LIMIT) count++; }\n")
+        sources = adjudication.file_sources({"a.cpp": text})
+        spans = adjudication.file_hunk_spans(diff, {"a.cpp": text})
+        self.assertEqual([s[:2] for s in spans["a.cpp"]], [(0, 2)])
+        for claim, quote, outcome in (
+                ("m_lastReported races", "int count = 0;", "link"),
+                ("m_inFlight is gone", "int count = 0;", "kept"),
+                ("setup() runs twice", "int count = 0;", "kept"),
+                ("m_lastReported races", "int m_lastReported = 3;", "kept"),
+                ("SCONFIG is wrong", "int count = 0;", "kept"),
+                ("m_lastReported might race", "int count = 0;", "link"),
+                ("m_lastReported races", "int missing = 1;", "quote"),
+                ("m_resetPending is never cleared", "int count = 0;", "kept"),
+                ("LIMIT lets m_lastReported race", "int count = 0;", "kept")):
+            finding = {"claim": claim, "file": "a.cpp", "quote": quote}
+            self.assertEqual(adjudication.judge_file_finding(finding, sources, spans),
+                             outcome, (claim, quote))
+        self.assertEqual(adjudication.file_hunk_spans(diff, {"a.cpp": "int other_total = 3;\n"}),
+                         {"a.cpp": []})
 
     def test_quote_location_agrees_with_the_evidence_check(self):
         sources = adjudication.evidence_sources(REPLAY_DIFF)
@@ -443,7 +438,7 @@ class LinkageTests(unittest.TestCase):
             self.assertEqual(adjudication.quote_location(ev, sources) is not None,
                              adjudication._quote_verified(ev, sources), quote)
 
-    def test_debates_stamp_j8_and_demote_unlinked_blockers(self):
+    def test_debates_stamp_j9_and_demote_unlinked_blockers(self):
         cwd, tmp = os.getcwd(), tempfile.TemporaryDirectory()
         os.chdir(tmp.name)
         try:
@@ -456,7 +451,7 @@ class LinkageTests(unittest.TestCase):
         finally:
             os.chdir(cwd)
             tmp.cleanup()
-        self.assertEqual(rec["metadata"]["judge_version"], "j8-claim-quote-linkage")
+        self.assertEqual(rec["metadata"]["judge_version"], "j9-board-linkage-in-file")
         first = rec["outputs"]["round_history"][0]
         self.assertEqual(first["reviewer"]["blockers"], [])
         self.assertEqual(first["evidence_demotions"]["reviewer_demoted"], 1)
@@ -566,7 +561,7 @@ class VerifyFindingsTests(unittest.TestCase):
             rec = json.loads(path.read_text(encoding="utf-8"))
             meta, inputs = rec["metadata"], rec["inputs"]
             diff_path = fixtures.get(inputs.get("diff_sha256"))
-            if (meta.get("judge_version") != JUDGE_VERSION or diff_path is None
+            if (replay.current_judge(rec) != "flinked" or diff_path is None
                     or inputs.get("context_sha256") or not rec["outputs"]["round_history"]):
                 continue
             index_file = meta["repo_context_pack"].get("index_file")

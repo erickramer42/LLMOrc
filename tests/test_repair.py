@@ -1,8 +1,4 @@
-"""Tests of the repair runners and the shipped prompt they must leave alone.
-
-Run from the repo root:
-    python -m unittest discover -s tests -v
-"""
+"""Tests of the repair runners and the shipped prompt they must leave alone."""
 
 import contextlib
 import io
@@ -35,12 +31,8 @@ REPAIR_DIFF = ("--- a/app/x.cpp\n+++ b/app/x.cpp\n"
 
 
 class ShippedPromptTests(unittest.TestCase):
-    def test_debates_send_the_v11_1_prompt(self):
-        # v12 (the repair pass) and v14 to v16 were measured and not shipped
-        # (ADR-0002, seventeenth and nineteenth to twenty-first measurements)
+    def test_debates_keep_the_v11_1_prompt_and_fingerprint(self):
         self.assertEqual(debate.PROMPT_VERSION, "v11.1-critiques-feedback")
-
-    def test_debates_keep_the_v11_1_fingerprint(self):
         # A part added to the hash, even an empty one, changes it: the
         # bridge fixture's debates must still group with v11.1's records.
         # v14 (0e64900137072695), v15 (d0a576d5de90cb90, pack f4) and v16
@@ -169,30 +161,21 @@ class RepairV13Tests(NoSleep):
         self.assertTrue(self.exit_of(ok, 3, declined=2).startswith("marginal"))
         self.assertTrue(self.exit_of(["runaway"] + ["usable"] * 4, 3).startswith("marginal"))
 
-    def test_an_unknown_repair_version_raises_before_any_call(self):
-        # An unknown version fell through to v13's
-        # request and v12's fingerprint
+    def test_an_unknown_version_or_a_missing_diff_raises_before_any_call(self):
         setup, offered = self.offer()
-        with fake_ollama(REPAIR_NONE) as post:
-            with self.assertRaises(KeyError):
-                repair.repair_call(setup, "", offered, [], "v13.2-unknown",
-                                   code_diff=REPAIR_DIFF)
-        post.assert_not_called()
+        for error, version, diff in ((KeyError, "v13.2-unknown", {"code_diff": REPAIR_DIFF}),
+                                     (ValueError, repair.REPAIR_V13_1_VERSION, {})):
+            with fake_ollama(REPAIR_NONE) as post:
+                with self.assertRaises(error):
+                    repair.repair_call(setup, "", offered, [], version, **diff)
+            post.assert_not_called()
         with self.assertRaises(KeyError):
             repair.repair_request_v13(setup, REPAIR_DIFF, offered, "v13.2-unknown")
+        with self.assertRaises(ValueError):
+            repair.repair_request_v13(setup, REPAIR_DIFF, offered, repair.REPAIR_VERSION)
         with mock.patch.dict(repair.VERSIONS, {"v13.2": "v13.2-unknown"}):
             with self.assertRaises(KeyError):
                 repair.repair_fingerprint("v13.2")
-
-    def test_a_version_gets_the_input_it_needs_or_raises(self):
-        # Without a diff, any version sent v12's request
-        setup, offered = self.offer()
-        with fake_ollama(REPAIR_NONE) as post:
-            with self.assertRaises(ValueError):
-                repair.repair_call(setup, "", offered, [], repair.REPAIR_V13_1_VERSION)
-        post.assert_not_called()
-        with self.assertRaises(ValueError):
-            repair.repair_request_v13(setup, REPAIR_DIFF, offered, repair.REPAIR_VERSION)
 
     def test_the_runner_reads_the_variant_it_is_given(self):
         # pilot refuses v12, and ceiling refuses --variant
@@ -297,20 +280,16 @@ class RepairCallTests(NoSleep):
         unlinked = self.block("m_lastReported races", "if (self->m_count >= MaxFrames) {")
         self.assertEqual(self.offered([hedged, unlinked]), [])
 
-    def test_a_failed_repair_call_restores_nothing(self):
-        offered = self.offered([self.block("m_count races", "no such line")])
-        (repairs, skipped), post = self.call(offered, "not json", "still not json", ["a list"])
-        self.assertEqual(post.call_count, 3)
-        self.assertIsNone(repairs)
-        self.assertIn("repair call failed", skipped)
-
-    def test_an_oversized_repair_request_is_skipped(self):
-        # the claim travels in the repair request, not in round 1's
-        offered = self.offered([self.block("m_count races " + "x" * 40000, "no such line")])
-        (repairs, skipped), post = self.call(offered)
-        post.assert_not_called()
-        self.assertIsNone(repairs)
-        self.assertIn("estimated", skipped)
+    def test_a_failed_or_oversized_repair_call_restores_nothing(self):
+        for claim, replies, calls, why in (
+                ("m_count races", ("not json", "still not json", ["a list"]), 3,
+                 "repair call failed"),
+                ("m_count races " + "x" * 40000, (), 0, "estimated")):
+            offered = self.offered([self.block(claim, "no such line")])
+            (repairs, skipped), post = self.call(offered, *replies)
+            self.assertEqual(post.call_count, calls, why)
+            self.assertIsNone(repairs)
+            self.assertIn(why, skipped)
 
     def test_debates_make_no_repair_call(self):
         rev = {**REVIEWER_CLEAN, "blockers": [self.block("m_count races", "no such line")]}

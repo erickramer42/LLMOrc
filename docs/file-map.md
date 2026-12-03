@@ -8,19 +8,22 @@ together, see [design.md](design.md); for the current versions, see
 
 | Path | Purpose |
 |---|---|
-| `orchestrator.py` | CLI entry point: argument parsing and dispatch only. `--golden`, `--proposal` and `--index` are mutually exclusive; `--proposal` needs `--diff` or `--context`. Inputs are read as UTF-8. |
+| `orchestrator.py` | CLI entry point: argument parsing and dispatch only. `--golden`, `--proposal` and `--index` are mutually exclusive; `--project` picks the profile `projects.json` names; `--proposal` needs `--diff` or `--context`. Inputs are read as UTF-8. |
 | `config.py` | Models, `NUM_CTX`, the `NUM_PREDICT` output cap, the input check's chars-per-token floor, timeouts and temperatures; composes the reviewer prompts. The one place to swap models (the probe and bake-off excepted). |
 | `agent_client.py` | The model client and the only module that touches the network: Ollama and the OpenAI chat completions API behind one reply shape and one failure vocabulary ([ADR-0008](decisions/0008-provider-adapter.md)). One agent turn in JSON mode; invalid or schema-violating replies are retried with a corrective message, then fail closed with `FAILURE_SENTINEL`. Records per-attempt telemetry: token counts, thinking and reply sizes, `done_reason`, wall time, the verbatim accepted reply, the tails of failed ones, and the whole thinking of any attempt that hit the cap or ran past `LONG_THINKING_TOKENS` (backlog #19). |
 | `adjudication.py` | Pure judging logic, no I/O: the verdict constants, schema validation (`normalize_agent_output`), the evidence check (`demote_unverified_blockers`: post-change quotes and claim-quote linkage, j8), the hedge check (`demote_hedged_blockers`), `derive_verdict`, `convergence_verdict` and `JUDGE_VERSION`; and `judge_finding` and `verify_findings`, which judge one blocker or another reviewer's findings by the same checks ([ADR-0005](decisions/0005-verify-findings.md)). Imports cleanly in CI. |
 | `debate.py` | The debate loop. Builds the transcript (fenced code, layer note, context pack, and from round 2 the CRITIQUES section), runs the input check, calls the agents, applies the guardrails, judges, and writes the decision record. Also the measurement modes: `run_round1_review` (a debate's first reviewer call alone) and `run_round2_pair` (two round-2 formats on the same round 1). |
 | `diff_reader.py` | The one unified-diff reader: `read_diff`, `diff_paths`, `base_blobs`, and the identifier helpers (`IDENT`, `code_like`) the judge and retrieval share. Used by the evidence check, retrieval, its base check and layer mapping. |
-| `reviewer_prompt.py` | The agents' system prompts and `PROMPT_VERSION`, with a comment per version on what changed and whether it shipped. |
-| `file_metadata.py` | Maps a file path to its layer (core, bridge, app, unknown), and holds the layer notes the transcript carries. |
+| `reviewer_prompt.py` | Havne's agent prompts and `PROMPT_VERSION`, read from `profiles/havne`, with a comment per version on what changed and whether it shipped. |
+| `file_metadata.py` | A path's layer and the layer's note, by the default profile. |
+| `profiles.py` | Loads a project profile ([ADR-0016](decisions/0016-project-profiles.md)): its prompt texts, layer map and layer notes, and whether it uses a repo index. Standard library only. |
+| `profiles/havne/` | Havne's profile: `profile.json` and one text file per model-facing text, each ending in one newline the loader strips. Model-facing data, pinned by `tests/test_profiles.py`. |
 | `golden_tests.py` | The golden suite: live-model fixtures, reviewed through `debate.review_round1`, plus deterministic hedge units taken from production blocker texts, and the judge cases. |
 | `review_fixtures.py` | The code snippets the golden suite and the bake-off share. Add a fixture rather than edit one. |
 
-**Dependency direction (acyclic):** `reviewer_prompt`, `file_metadata`,
-`diff_reader` and `review_fixtures` are leaves, then `config`, then
+**Dependency direction (acyclic):** `profiles`, `diff_reader` and
+`review_fixtures` are leaves, then `reviewer_prompt` and `file_metadata`
+(both on `profiles`), then `config`, then
 `agent_client` and `adjudication` in parallel, then `retrieval`, then
 `debate`, then `golden_tests`, then `orchestrator`. `indexer` sits on `retrieval` and
 `agent_client`, and only `orchestrator --index` imports it.
@@ -38,16 +41,24 @@ A separate package on top of the core ([ADR-0003](decisions/0003-mcp-server.md),
 | `mcp_server/__init__.py` | The server's semantic version, `__version__`. |
 | `mcp_server/__main__.py` | The entry point: stdio by default, `--http`, and the `token` commands. Puts the repo root, not its own folder, on the import path, so a client can start it from any directory. |
 | `mcp_server/server.py` | The review tools (`review_diff`, `get_decision`, `list_decisions`, `verify_findings`), the resources (`decision://`, `index://`), the settings from `LLMORCH_*` environment variables, and the summary of a finished record. Imports `debate`, never `orchestrator`, so nothing prints to stdout, which carries the protocol over stdio. |
-| `mcp_server/task_tools.py` | The task board's worker tools: `list_tasks`, `claim_task`, `submit_result`, over `tasks.board`. |
+| `mcp_server/task_tools.py` | The task board's worker tools: `list_tasks`, `claim_task`, `submit_result`, over `tasks.board`; `rules_for_paths`, over `tasks.projects`. |
 | `mcp_server/jobs.py` | The review queue: one worker thread, a bounded queue, per-job caller, round and agent; a checkpoint after each round, resume on start, idempotency keys and cancel ([ADR-0009](decisions/0009-durable-review-jobs.md)). |
 | `mcp_server/job_store.py` | The jobs in SQLite beside the records. |
+| `mcp_server/tracing.py` | The optional OpenTelemetry traces: one per finished review job, built from the queue's call times and the record's telemetry ([ADR-0010](decisions/0010-request-ids-and-metrics.md)). |
 | `mcp_server/metrics.py` | Counters and histograms in the Prometheus text format, and the `/metrics` endpoint for a read token ([ADR-0010](decisions/0010-request-ids-and-metrics.md)). |
 | `mcp_server/guard.py` | The middleware around every tool call and resource read: the caller, its scopes, the per-caller limits and the audit line; and the wrapper that audits HTTP requests refused before MCP. |
 | `mcp_server/tokens.py` | The token file (ids, scopes, SHA-256 hashes), minting and revoking, and the SDK token verifier over it. |
+| `mcp_server/web.py` | The optional web API under `/api`, its event stream, and the built dashboard under `/ui` ([ADR-0015](decisions/0015-web-api-and-dashboard.md)). |
+| `mcp_server/health.py` | The `/healthz` and `/readyz` probes ([ADR-0014](decisions/0014-containers.md)). |
 | `mcp_server/http_server.py` | Streamable HTTP: the startup checks (loopback or TLS, tokens present), Host and Origin checks, the app served by `uvicorn`. |
 | `requirements-mcp.txt` | `requirements.txt` plus the pinned SDK, `mcp==2.3.0`. |
+| `requirements-web.txt` | `requirements-mcp.txt` plus the pinned FastAPI, for the web API. |
+| `requirements-otel.txt` | `requirements-mcp.txt` plus the pinned OpenTelemetry API, SDK and OTLP/HTTP exporter, for the optional traces. |
 | `tests_mcp/test_server.py` | The server's tests: an in-process MCP client against the fake model, and a stdio launch from another directory. |
+| `tests_mcp/test_web.py` | The web API: tokens, scopes and tenants on every answer, the event stream to a review's end, the dashboard's files, and the Host check. |
+| `tests_mcp/test_tracing.py` | The traces: a faked job's span tree and attributes, and no setting or no extra meaning no tracing. |
 | `tests_mcp/test_durable.py` | Durable jobs (a crash after round 1 resumes at round 2 with one record, recovery by stored state, idempotency, cancel) and the metrics. |
+| `tests_mcp/test_tenancy.py` | Tenancy: another tenant's review refused and audited on every read path, a tenant quota, the queue taking tenants in turn, tenant tokens and the quota table. |
 | `tests_mcp/test_http.py` | The HTTP transport's tests on a loopback `uvicorn`: tokens and scopes, revocation, the audit log's content, the limits, Host and Origin refusals, the startup refusals, the token commands. |
 
 ## Task board
@@ -56,13 +67,21 @@ Work one session posts for another agent, with each answer's quotes checked befo
 
 | Path | Purpose |
 |---|---|
-| `tasks/board.py` | The store (one JSON record per task, a lock file per change), claims, the quote check on an answer, the one retry, the denylist check, the submitter's view and its cost counts. |
-| `tasks/projects.py` | `projects.json`: a project's root, rules, always-listed files, denylist and never-listed paths; the checkout at a commit, the rules whose globs match, working-tree reads with their hashes. Runs git with `--no-optional-locks`. |
+| `tasks/board.py` | The store (one JSON record per task, a lock file per change), pairs, claims refused while the board's code on disk differs from the loaded code, the quote check on an answer, the one retry, the denylist check, the submitter's view and its cost counts. |
+| `tasks/projects.py` | `projects.json`: a project's root, rules, always-listed files, denylist, never-listed paths, worktree folder, workers, excused check prefixes, the pair rule and the profile folder; the checkout at a commit, the worktrees `pr-submit` adds and removes, the rules whose globs match, working-tree reads with their hashes. Runs git with `--no-optional-locks`. |
 | `tasks/kinds.py` | The task kinds, `second_read` and `large_diff_read`: each one's payload, item shape, what the board checks, the submitter's result and the worker's instructions (model-facing, versioned). |
-| `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `claim`, `submit-result`. |
+| `tasks/pr_review.py` | A pull request to a `large_diff_read` at its head, and the checked answer to a GitHub review whose event follows rules ([ADR-0013](decisions/0013-pr-reviews.md)). The one `tasks` module with network access: `gh` with the token in `LLMORC_GH_TOKEN`, and `git fetch` over https with none. |
+| `tasks/pr_watch.py` | `pr-watch`: one pass over a project's open pull requests, taking each one's next safe step through `pr_review`; the holds file. |
+| `tasks/pr_service.py` | `pr-watch` for a scheduler: one pass under a lock, its rotating log, the health file and the thresholds `pr-watch-health` checks; the token from the environment, redacted from every line written. |
+| `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `withdraw`, `claim`, `submit-result`, `pr-submit`, `pr-review`, `pr-reapprove`, `pr-watch`, `pr-hold`, `pr-watch-service`, `pr-watch-health`, `rules`. |
+| `scripts/run_tasks.py` | `python -m tasks` from any working directory, for a scheduled task. |
+| `scripts/pr_watch_alert.ps1` | A Windows notification when `pr-watch-health` exits 1, for a scheduled task. |
 | `projects.example.json` | The shape of the git-ignored `projects.json`. |
 | `tests/test_tasks.py` | The board's tests on a temporary repository with a worktree. |
 | `tests/test_tasks_large_diff.py` | `large_diff_read`'s tests on the same repository. |
+| `tests/test_pr_review.py` | Pull request reviews against a fake `gh`. |
+| `tests/test_pr_watch.py` | `pr-watch` against the same fake. |
+| `tests/test_pr_service.py` | The scheduled pass against the same fake. |
 
 ## Agent tools
 
@@ -143,10 +162,19 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_corpus.py` | The repo context pack's indexing, the corpus runner and scorer (it pins the label counts of every scored sample), and the CLI. |
 | `tests/test_retrieval.py` | Retrieval and indexer unit tests. |
 | `tests/test_tasks.py` | The task board: the store, claims, the quote check, projects and the CLI. |
-| `tests/test_tasks_large_diff.py` | The `large_diff_read` kind: the diff written at submit, its cap, the changed files listed, the checks on findings, the note. |
-| `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-mcp.txt`. |
+| `tests/test_tasks_large_diff.py` | The `large_diff_read` kind: the diff written at submit, its cap, the changed files listed, the checks on findings (quote, hedge, linkage), the note and the files it names. |
+| `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, checks before an approval, the worker list, the worktree `pr-submit` makes, and re-approvals, against a fake `gh`. |
+| `tests/test_pr_watch.py` | `pr-watch`: each push's next step in turn, withdrawals, holds, drafts and an unfetched head. |
+| `tests/test_pr_service.py` | The scheduled pass: one at a time, its health file and thresholds, the token kept out of what it writes, log rotation and the fetch of missing commits. |
+| `tests/test_profiles.py` | Project profiles: Havne's composed prompts, layer notes and path-to-layer table pinned byte for byte ([ADR-0016](decisions/0016-project-profiles.md)). |
+| `Dockerfile`, `.dockerignore` | The server's image: pinned Python, git, the tracing extra, an unprivileged user, `/data` as the volume. |
+| `web/` | The dashboard: React and TypeScript built by Vite (`package.json` pins every package; `src/api.ts` the API client and the event stream reader, `src/App.tsx` the pages). |
+| `compose.yaml` | The server, Ollama with the GPU, and Jaeger under the `tracing` profile. |
+| `deploy/k8s/llmorch.yaml` | An example Kubernetes deployment: one replica, a read-only root, the token file from a Secret, the probes. |
+| `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-otel.txt`; the image built, the MCP tests run inside it, and its probes checked; the dashboard type-checked and built. |
 | `requirements.txt` | The core's one dependency, `requests`. |
 | `.gitignore` | Keeps out caches, virtual environments, model weights, golden-suite run files (`gold_tests/run_*.json`), the summary cache (`repo_context_cache.json`), the MCP server's records, indexes and token file (`mcp_records/`, `mcp_indexes/`, `mcp_tokens.json`), the task board's `projects.json` and local notes. |
+| `.gitattributes` | Keeps `profiles/` at LF line endings on every checkout, so a profile's texts reach the models byte for byte. |
 | `README.md` | The project in two minutes. |
 | `LICENSE` | MIT. |
 | `STATUS.md` | Current state, work in progress, limitations, backlog and conventions. |
@@ -158,4 +186,4 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `docs/file-map.md` | This file. |
 | `docs/portability_guide.md` | Adapting the tribunal to another codebase. |
 | `docs/history.md` | The dated engineering log. |
-| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools), ADR-0008 (the provider adapter), ADR-0009 (durable review jobs), ADR-0010 (request ids and metrics), ADR-0011 (prompt-injection cases) and ADR-0012 (tenancy, proposed). |
+| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools), ADR-0008 (the provider adapter), ADR-0009 (durable review jobs), ADR-0010 (request ids and metrics), ADR-0011 (prompt-injection cases), ADR-0012 (tenancy), ADR-0013 (pull request reviews), ADR-0014 (containers and probes), ADR-0015 (the web API and dashboard) and ADR-0016 (project profiles). |

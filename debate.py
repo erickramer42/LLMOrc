@@ -23,13 +23,14 @@ from adjudication import (AGENT_FAILURE_VERDICT, INPUT_TOO_LARGE_VERDICT,
                           index_symbols as _index_symbols,
                           normalize_agent_output)
 from agent_client import call_agent, failure_result
+import profiles
 from config import (CHARS_PER_TOKEN_FLOOR, MAX_DEBATE_ROUNDS, MODELS, NUM_CTX,
-                    NUM_PREDICT, REVIEWER_HEADER_PROMPT, REVIEWER_IMPL_PROMPT,
-                    ROLE_PROVIDERS, TEMPERATURE_EXPLORATION, TEMPERATURE_RETRY)
+                    NUM_PREDICT, ROLE_PROVIDERS, TEMPERATURE_EXPLORATION,
+                    TEMPERATURE_RETRY)
 from diff_reader import diff_paths
-from file_metadata import get_layer_constraints, identify_layer
+from profiles import Profile
 from retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
-from reviewer_prompt import PROMPT_VERSION, AUTO_ENGINEER_PROMPT
+from reviewer_prompt import PROMPT_VERSION
 
 log = logging.getLogger(__name__)
 
@@ -252,21 +253,25 @@ class _Setup(NamedTuple):
     evidence: Dict[str, List[str]]  # post-change lines reviewer blocker quotes are checked against
     hunks: Dict[str, List[set]]     # each file's hunk identifiers, for claim-quote linkage (j8)
     symbols: frozenset              # the index's type and constant names, for linkage
+    profile: Profile
 
 
 def _prepare(code_diff: str, code_context: str, header_artifact: bool,
-             index_path: Optional[str] = None) -> _Setup:
+             index_path: Optional[str] = None, profile: Optional[Profile] = None) -> _Setup:
     """Retrieve the context pack and build the static transcript sections.
     header_artifact selects the header-scoped reviewer prompt (interface
     definitions) instead of implementation standards. index_path names
     the repo context index to retrieve from; by default the checked-in
     one, built from the bridge fixture's base. A corpus fixture passes
-    the index of its own base."""
-    reviewer_prompt = (REVIEWER_HEADER_PROMPT if header_artifact
-                       else REVIEWER_IMPL_PROMPT)
+    the index of its own base. profile gives the prompts and layers
+    (profiles/havne by default); one without an index gets no pack."""
+    profile = profile or profiles.load()
+    reviewer_prompt = profile.reviewer_prompt(header_artifact)
 
     # Context pack retrieval
-    pack_text, pack_report, symbols = _retrieve_pack(code_diff, index_path)
+    pack_text, pack_report, symbols = (
+        _retrieve_pack(code_diff, index_path) if profile.index else
+        ("", {"skipped": f"profile {profile.name} uses no repo index"}, frozenset()))
     if pack_report.get("error"):
         log.warning(f"WARNING: repo context retrieval unavailable "
                     f"({pack_report['error']}); continuing without it.")
@@ -288,8 +293,8 @@ def _prepare(code_diff: str, code_context: str, header_artifact: bool,
     # Without a path the layer is 'unknown', whose note says to apply every
     # rule (v10.2; before it, such input got no layer note at all).
     file_path = extract_file_path(code_diff, code_context)
-    layer = identify_layer(file_path)
-    layer_note = get_layer_constraints(layer)
+    found = profile.layer_of(file_path)
+    layer, layer_note = found.name, found.note
     if pack_text:
         static_section += REPO_CONTEXT_TEMPLATE.format(pack=pack_text)
     static_section = f"{static_section}\n{layer_note}\n"
@@ -297,7 +302,7 @@ def _prepare(code_diff: str, code_context: str, header_artifact: bool,
     return _Setup(reviewer_prompt, static_section, pack_text, pack_report,
                   file_path, layer, layer_note,
                   evidence_sources(code_diff, shown_context),
-                  hunk_identifiers(code_diff), symbols)
+                  hunk_identifiers(code_diff), symbols, profile)
 
 
 def _code_section(code_diff: str, code_context: str,
@@ -338,7 +343,7 @@ def _input_check(setup: _Setup, proposal: str, code_diff: str,
     measurements refuse exactly what a debate refuses. Later rounds grow
     by the feedback only and are not checked again: if one overflows, its
     reply ends on done_reason=length and fails closed."""
-    request_chars = (max(len(setup.reviewer_prompt), len(AUTO_ENGINEER_PROMPT))
+    request_chars = (max(len(setup.reviewer_prompt), len(setup.profile.engineer))
                      + len(_render_transcript(proposal, setup.static_section, 1)))
     check = {"request_chars": request_chars,
              "estimated_tokens": math.ceil(request_chars / CHARS_PER_TOKEN_FLOOR),
@@ -400,8 +405,9 @@ def _run_settings(setup: _Setup, mode: str, max_rounds: int,
         "context_char_limit": CONTEXT_CHAR_LIMIT,
         "input_check": input_check,
         "repo_context_pack": setup.pack_report,
+        "profile": setup.profile.name,
         "prompt_fingerprint": _prompt_fingerprint(
-            setup.reviewer_prompt, AUTO_ENGINEER_PROMPT, STATIC_TEMPLATE,
+            setup.reviewer_prompt, setup.profile.engineer, STATIC_TEMPLATE,
             TRUNCATION_NOTE, TRANSCRIPT_TEMPLATE,
             # only the pair measurement's V9_ARM still sends v9's feedback
             FEEDBACK_TEMPLATE if mode == PAIR_MODE else "",
@@ -426,11 +432,12 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
               proposal: str, code_diff: str, code_context: str,
               header_artifact: bool, index_path: Optional[str],
               records_dir: Optional[Path] = None,
-              interface: Optional[dict] = None) -> _Run:
+              interface: Optional[dict] = None,
+              profile: Optional[Profile] = None) -> _Run:
     """What every entry point shares: setup, the input check, the record.
     rounds_fn(setup) runs only on accepted input and returns (rounds, arms,
     agent_failures, verdict); refused input gets its verdict and no round."""
-    setup = _prepare(code_diff, code_context, header_artifact, index_path)
+    setup = _prepare(code_diff, code_context, header_artifact, index_path, profile)
     check = _input_check(setup, proposal, code_diff, code_context)
     rounds, arms, failures, verdict = [], {}, [], check["verdict"]
     if verdict is None:
@@ -441,18 +448,20 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
     record = _save_decision_record(
         record_id, _record_inputs(setup, proposal, code_diff, code_context, header_artifact),
         verdict, rounds, settings, failures,
-        round2_arms=arms if mode == PAIR_MODE else None, output_dir=records_dir)
+        round2_arms=arms if mode == PAIR_MODE else None, output_dir=records_dir,
+        prompt_version=setup.profile.prompt_version)
     return _Run(setup, check, rounds, arms, failures, verdict, record)
 
 
 def check_input(proposal: str, code_diff: str = "", code_context: str = "",
                 header_artifact: bool = False,
-                index_path: Optional[str] = None) -> dict:
+                index_path: Optional[str] = None,
+                profile: Optional[Profile] = None) -> dict:
     """The input check a debate of this input would make, without a
     model call or a record: the size estimate, 'verdict' and 'reason' when
     the input would be refused, and any retrieval error or index base
     mismatch."""
-    setup = _prepare(code_diff, code_context, header_artifact, index_path)
+    setup = _prepare(code_diff, code_context, header_artifact, index_path, profile)
     check = _input_check(setup, proposal, code_diff, code_context)
     return _with_diagnostics(dict(check), [], setup, check)
 
@@ -475,7 +484,8 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
                on_progress: Optional[Callable[[dict], None]] = None,
                interface: Optional[dict] = None,
                resume_rounds: Optional[List[dict]] = None,
-               on_round: Optional[Callable[[List[dict]], None]] = None) -> dict:
+               on_round: Optional[Callable[[List[dict]], None]] = None,
+               profile: Optional[Profile] = None) -> dict:
     """Orchestrates the full debate loop. Returns structured decision
     with audit trail. header_artifact selects the header-scoped reviewer
     prompt (interface definitions) instead of implementation standards.
@@ -535,7 +545,8 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
 
     run = _run_mode(DEBATE_MODE, debate_id, MAX_DEBATE_ROUNDS, rounds_fn, proposal,
                     code_diff, code_context, header_artifact, index_path,
-                    records_dir=records_dir, interface=dict(interface or {"name": "cli"}))
+                    records_dir=records_dir, interface=dict(interface or {"name": "cli"}),
+                    profile=profile)
     result = {
         "debate_id": debate_id,
         "final_verdict": run.verdict,
@@ -588,7 +599,7 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
         else:
             _notify(on_progress, round=round_num, agent="auto_engineer")
             entry["auto_engineer"], hedge_stats["engineer_demoted"] = _engineer_call(
-                transcript, temperature, telemetry["auto_engineer"])
+                transcript, temperature, telemetry["auto_engineer"], setup.profile.engineer)
 
     entry.update({
         "evidence_demotions": {"reviewer_demoted": unquoted},
@@ -600,11 +611,11 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
 
 
 def _engineer_call(transcript: str, temperature: float,
-                   telemetry: List[dict]) -> Tuple[dict, int]:
+                   telemetry: List[dict], prompt: str) -> Tuple[dict, int]:
     """The engineer's call on a round's transcript, then its hedge check:
     (output, hedge-demoted count). Debates and the engineer measurement
     both call it, so they send the same request."""
-    engineer = call_agent(MODELS["auto_engineer"], AUTO_ENGINEER_PROMPT,
+    engineer = call_agent(MODELS["auto_engineer"], prompt,
                           transcript, temperature, validate=_validate_engineer,
                           telemetry=telemetry, provider=ROLE_PROVIDERS["auto_engineer"])
     return demote_hedged_blockers(engineer, "concerns")
@@ -697,7 +708,8 @@ def _with_diagnostics(result: dict, agent_failures: List[str],
 
 def run_round1_review(proposal: str, code_diff: str = "", code_context: str = "",
                       header_artifact: bool = False,
-                      index_path: Optional[str] = None) -> dict:
+                      index_path: Optional[str] = None,
+                      profile: Optional[Profile] = None) -> dict:
     """One reviewer call on the transcript a debate's first round sends,
     for measurements, which score round-1 reviewer blockers. The round-1
     reviewer never sees the engineer, so this samples the same output as
@@ -718,7 +730,7 @@ def run_round1_review(proposal: str, code_diff: str = "", code_context: str = ""
                                        else MEASUREMENT_VERDICT)
 
     run = _run_mode(MEASUREMENT_MODE, measurement_id, 1, rounds_fn, proposal,
-                    code_diff, code_context, header_artifact, index_path)
+                    code_diff, code_context, header_artifact, index_path, profile=profile)
     result = {
         "measurement_id": measurement_id,
         "final_verdict": run.verdict,
@@ -731,7 +743,8 @@ def run_round1_review(proposal: str, code_diff: str = "", code_context: str = ""
 
 def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = "",
                         header_artifact: bool = False,
-                        index_path: Optional[str] = None) -> dict:
+                        index_path: Optional[str] = None,
+                        profile: Optional[Profile] = None) -> dict:
     """One engineer call on the transcript a debate's first round sends
     (ADR-0002, twenty-third measurement). Within a round the engineer
     never sees the reviewer, so this samples a debate's round-1 engineer
@@ -749,7 +762,7 @@ def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = 
         transcript = _render_transcript(proposal, setup.static_section, 1)
         telemetry = {"auto_engineer": []}
         engineer, demoted = _engineer_call(transcript, TEMPERATURE_EXPLORATION,
-                                           telemetry["auto_engineer"])
+                                           telemetry["auto_engineer"], setup.profile.engineer)
         entry = {"round": 1, "auto_engineer": engineer,
                  "hedge_demotions": {"engineer_demoted": demoted},
                  "telemetry": telemetry,
@@ -759,7 +772,7 @@ def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = 
                                        else MEASUREMENT_VERDICT)
 
     run = _run_mode(ENGINEER_MODE, measurement_id, 1, rounds_fn, proposal,
-                    code_diff, code_context, header_artifact, index_path)
+                    code_diff, code_context, header_artifact, index_path, profile=profile)
     result = {
         "measurement_id": measurement_id,
         "final_verdict": run.verdict,
@@ -773,19 +786,21 @@ def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = 
 
 def review_round1(proposal: str, code_diff: str = "", code_context: str = "",
                   header_artifact: bool = False,
-                  temperature: Optional[float] = None) -> dict:
+                  temperature: Optional[float] = None,
+                  profile: Optional[Profile] = None) -> dict:
     """A debate's round-1 reviewer call with both guardrails, as its
     round_history entry, saved nowhere: the golden suite's path (backlog
     #14), so a fixture is reviewed as a debate reviews it. No input check:
     the fixtures are fixed and small."""
-    setup = _prepare(code_diff, code_context, header_artifact)
+    setup = _prepare(code_diff, code_context, header_artifact, profile=profile)
     return _run_round(setup, proposal, 1, with_engineer=False,
                       temperature=temperature)
 
 
 def run_round2_pair(proposal: str, code_diff: str = "", code_context: str = "",
                     header_artifact: bool = False,
-                    index_path: Optional[str] = None) -> dict:
+                    index_path: Optional[str] = None,
+                    profile: Optional[Profile] = None) -> dict:
     """The feedback-format measurement (ADR-0002, eleventh and twelfth
     measurements): a debate's round 1, both agents, then the round-2
     reviewer twice on the same round-1 replies. The CRITIQUES_ARM gets
@@ -816,7 +831,7 @@ def run_round2_pair(proposal: str, code_diff: str = "", code_context: str = "",
                                                else PAIR_VERDICT)
 
     run = _run_mode(PAIR_MODE, pair_id, 2, rounds_fn, proposal, code_diff,
-                    code_context, header_artifact, index_path)
+                    code_context, header_artifact, index_path, profile=profile)
     result = {
         "measurement_id": pair_id,
         "final_verdict": run.verdict,
@@ -844,7 +859,8 @@ def _save_decision_record(record_id: str, inputs: dict, verdict: str,
                            round_history: List[dict], run_settings: dict,
                            agent_failures: List[str],
                            round2_arms: Optional[dict] = None,
-                           output_dir: Optional[Path] = None) -> Path:
+                           output_dir: Optional[Path] = None,
+                           prompt_version: str = PROMPT_VERSION) -> Path:
     """ADR-style artifact for coach pipeline. A measurement is saved as
     measurement_<id>.json, so nothing reads it as a merge decision. All
     kinds keep the id under metadata.debate_id, so record readers need no
@@ -854,7 +870,7 @@ def _save_decision_record(record_id: str, inputs: dict, verdict: str,
         "metadata": {
             "debate_id": record_id,
             "created_utc": datetime.now(timezone.utc).isoformat(),
-            "prompt_version": PROMPT_VERSION,
+            "prompt_version": prompt_version,
             "judge_version": JUDGE_VERSION,
             "models_used": MODELS,
             "providers_used": ROLE_PROVIDERS,

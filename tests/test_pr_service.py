@@ -1,0 +1,173 @@
+"""Tests of the scheduled pr-watch pass (ADR-0013): its lock, health, redaction and log."""
+
+import contextlib
+import io
+import json
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import pr_review, pr_service  # noqa: E402
+from tasks.__main__ import main  # noqa: E402
+from tasks.projects import Project, ProjectError  # noqa: E402
+from test_pr_review import TOKEN, PullTestCase  # noqa: E402
+
+EXPIRY = "2027-03-03 02:46:55 UTC"
+NOW = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+
+
+def at(minutes_ago: float) -> str:
+    return (NOW - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
+
+
+def health(result="ok", ok_ago=5.0, errors=0, expires=EXPIRY):
+    return {"last_pass": {"result": result, "errors": ["#5 error: boom"] if errors else []},
+            "last_ok": None if ok_ago is None else at(ok_ago), "errors_in_a_row": errors,
+            "token_expires": expires}
+
+
+class ServiceTests(PullTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.where = pr_service.paths(self.board, "demo")
+        self.clock = iter(NOW + timedelta(minutes=n) for n in range(100))
+        fake = self.fake
+
+        def run(args, **kw):
+            if "-i" in args:
+                return SimpleNamespace(returncode=0, stderr=b"", stdout=(
+                    f"HTTP/2.0 200 OK\r\nGithub-Authentication-Token-Expiration: {EXPIRY}\r\n"
+                    "\r\n{}").encode())
+            return fake(args, **kw)
+        self.gh = pr_review.GitHub("owner/demo", token=TOKEN, run=run)
+
+    def run_pass(self, gh=None, **kw):
+        return pr_service.run_pass(self.board, "demo", gh=gh or self.gh, secret=TOKEN,
+                                   now=lambda: next(self.clock), **kw)
+
+    def test_a_pass_records_its_steps_and_each_failure_counts_until_one_succeeds(self):
+        first = self.run_pass()
+        self.assertEqual(first["last_pass"]["result"], "ok")
+        self.assertRegex(first["last_pass"]["actions"][0], r"^#5 submitted: read task_")
+        self.assertEqual((first["token_expires"], first["errors_in_a_row"]), (EXPIRY, 0))
+        with mock.patch.object(pr_service.pr_watch, "watch_once",
+                               return_value=["#5 error: gh api GET pulls/5 failed: timeout"]):
+            for n in (1, 2):
+                failed = self.run_pass()
+                self.assertEqual((failed["last_pass"]["result"], failed["errors_in_a_row"]),
+                                 ("error", n))
+                self.assertEqual(failed["last_ok"], first["last_ok"])
+        self.assertEqual(self.run_pass()["errors_in_a_row"], 0)
+        self.assertEqual(pr_service.read_health(self.where.health)["errors_in_a_row"], 0)
+        log = self.where.log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual([line.split(" ", 1)[1] for line in log if " pass " in line],
+                         ["pass ok", "pass error", "pass error", "pass ok"])
+
+    def test_the_token_never_reaches_the_log_or_the_health_file(self):
+        leak = [f"#5 error: gh said {TOKEN} and ghp_{'a' * 36}"]
+        with mock.patch.object(pr_service.pr_watch, "watch_once", return_value=leak):
+            out = self.run_pass()
+        self.assertEqual(out["last_pass"]["errors"], ["#5 error: gh said [token] and [token]"])
+        for path in (self.where.log, self.where.health):
+            self.assertNotIn(TOKEN, path.read_text(encoding="utf-8"))
+            self.assertNotIn("ghp_a", path.read_text(encoding="utf-8"))
+
+    def test_a_missing_or_rejected_token_is_its_own_result(self):
+        missing = pr_service.run_pass(self.board, "demo", secret="", now=lambda: NOW)
+        self.assertEqual(missing["last_pass"]["result"], "token_missing")
+        rejected = pr_review.GitHub("owner/demo", token=TOKEN, run=lambda args, **kw:
+                                    SimpleNamespace(returncode=1, stdout=b"",
+                                                    stderr=b"gh: Bad credentials (HTTP 401)"))
+        out = self.run_pass(gh=rejected)
+        self.assertEqual((out["last_pass"]["result"], out["errors_in_a_row"]),
+                         ("token_rejected", 2))
+        self.assertIn("rejected the token", " ".join(pr_service.problems(out, NOW)))
+
+    def test_one_pass_at_a_time(self):
+        with pr_service.lock(self.where.lock):
+            with self.assertRaises(pr_service.Busy):
+                with pr_service.lock(self.where.lock):
+                    pass
+            with self.assertRaises(pr_service.Busy):
+                self.run_pass()
+        self.assertFalse(self.where.health.exists())
+        self.assertFalse(self.where.log.exists())
+        self.assertEqual(self.run_pass()["last_pass"]["result"], "ok")
+
+    def test_the_log_rotates_and_keeps_a_fixed_number_of_old_files(self):
+        for n in range(5):
+            pr_service.append_log(self.where.log, [f"line {n}", "x" * 10], max_bytes=10, keep=2)
+        names = sorted(p.name for p in self.where.log.parent.glob("demo.log*"))
+        self.assertEqual(names, ["demo.log", "demo.log.1", "demo.log.2"])
+        self.assertTrue(self.where.log.read_text(encoding="utf-8").startswith("line 4\n"))
+        self.assertTrue(self.where.log.with_name("demo.log.2").read_text(
+            encoding="utf-8").startswith("line 2\n"))
+
+    def test_fetch_asks_only_for_the_commits_the_clone_lacks(self):
+        proj = pr_review.github_project(self.board, "demo")
+        absent = "f" * 40
+        pulls = [{"number": 5, "head": self.head, "base": self.main_tip},
+                 {"number": 6, "head": absent, "base": self.main_tip}]
+        self.assertEqual(pr_review.fetch(proj, pulls[:1]), [])
+        fetches, real = [], Project.git
+
+        def git(self_, *args, **kw):
+            if args[0] != "fetch":
+                return real(self_, *args, **kw)
+            fetches.append(args)
+            raise ProjectError("git fetch --quiet failed: offline")
+        with mock.patch.object(Project, "git", git):
+            lines = pr_review.fetch(proj, pulls)
+        self.assertEqual(fetches, [("fetch", "--quiet", "--no-tags",
+                                    "https://github.com/owner/demo.git", absent)])
+        self.assertEqual(lines, ["fetch error: git fetch --quiet failed: offline"])
+
+
+class HealthTests(unittest.TestCase):
+
+    def test_each_threshold_alerts_with_its_reason(self):
+        cases = [
+            ("a fresh good pass", health(), []),
+            ("no health file", None, ["no pass has written"]),
+            ("stale", health(ok_ago=21), ["the last good pass was 21 minutes ago"]),
+            ("never succeeded", health(result="error", ok_ago=None, errors=1),
+             ["no pass has succeeded yet"]),
+            ("two errors in a row", health(result="error", errors=2), []),
+            ("three errors in a row", health(result="error", errors=3),
+             ["3 passes in a row failed; the last: #5 error: boom"]),
+            ("token missing", health(result="token_missing", errors=1), ["is not set"]),
+            ("token rejected", health(result="token_rejected", errors=1), ["rejected the token"]),
+            ("token expires in a week", health(expires="2026-12-10 11:00:00 UTC"),
+             ["the token expires at 2026-12-10 11:00:00 UTC"]),
+            ("token expires in eight days", health(expires="2026-12-11 12:00:00 UTC"), []),
+            ("no expiry", health(expires=None), []),
+        ]
+        for name, h, wanted in cases:
+            with self.subTest(name):
+                found = pr_service.problems(h, NOW)
+                self.assertEqual(len(found), len(wanted), found)
+                for text, want in zip(found, wanted):
+                    self.assertIn(want, text)
+
+    def test_the_command_exits_nonzero_and_says_why(self):
+        out = io.StringIO()
+        with mock.patch.object(pr_service, "read_health", return_value=health(ok_ago=600)), \
+                contextlib.redirect_stdout(out):
+            code = main(["pr-watch-health", "--project", "demo", "--stale-minutes", "30"])
+        printed = json.loads(out.getvalue())
+        self.assertEqual(code, 1)
+        self.assertFalse(printed["healthy"])
+        self.assertIn("minutes ago", printed["problems"][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

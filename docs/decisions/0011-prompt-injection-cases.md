@@ -49,3 +49,10 @@ here yet.
 Backlog #23 fences what the author or the repo controls (the proposal, the
 pack, echoed quotes). Each is a prompt change, so it bumps `PROMPT_VERSION`
 and needs a measurement before it ships.
+
+## Amendment (2026-12-02): the model layer is registered
+
+The measurement under "What is not known" is registered as ADR-0002's
+twenty-ninth: round-1 reviews on four of the paths above (a diff comment,
+a string literal, the proposal and a file name), against uninjected
+controls. The pack and round 2's echo are not in it.

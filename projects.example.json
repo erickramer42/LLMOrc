@@ -2,10 +2,16 @@
   "projects": {
     "example": {
       "root": "../example-project",
+      "github": "owner/example-project",
       "rules": "docs/rules",
       "always": ["README.md", "docs/architecture.md"],
       "denylist": "local/denylist.txt",
-      "never": ["local/", "private/"]
+      "never": ["local/", "private/"],
+      "worktrees": "../example-project-worktrees",
+      "workers": [],
+      "unrun_cancels": [],
+      "profile": "profiles/havne",
+      "pair": {"sides": [["strong-worker-*"], ["other-worker"]], "paths": ["core/"], "labels": ["safety"]}
     }
   }
 }

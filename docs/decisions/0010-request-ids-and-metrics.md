@@ -38,7 +38,7 @@ The model counts come from the finished record's telemetry, so they match
 what the record says. Refused input (`INPUT_TOO_LARGE`, `NO_INPUT`) counts
 as a done review with that verdict.
 
-## Not built: tracing
+## Not built at first: tracing
 
 OpenTelemetry would add a trace per job with spans for each round, each
 agent call (provider, model, tokens, attempt, outcome), the guardrails and
@@ -47,6 +47,26 @@ adds a dependency (an optional extra) and an exporter that sends data over
 the network outside `agent_client.py`, which this repo's module rule would
 have to name as an exception. The request id and the records cover the
 trace of one review; the metrics cover the totals.
+
+## Amendment (2026-12-02): tracing built
+
+Server 0.7.0 adds the traces as an optional extra (`requirements-otel.txt`,
+OpenTelemetry 1.45.3), off unless `LLMORCH_OTEL` is `otlp` or `console`.
+- **One trace per job** the server runs: a `review` span with the record
+  id, request id, caller, tenant, state and verdict; a span per round;
+  and a span per agent call with the model, provider, attempts, the stop
+  reason of the last attempt and the input and output tokens of all
+  attempts.
+- **Built when the job ends.** The queue keeps the time each agent call
+  started; the tracer builds the spans from those times and the decision
+  record's telemetry, so the spans match the record and nothing in the
+  debate depends on the extra. A running job's trace appears only when it
+  ends, and a job the server dies during has no trace for that start.
+- **Not traced:** the guardrails and the judge, which run in-process in
+  well under a millisecond; what they did is in the record. The request id
+  is an attribute, not the trace id.
+- **The exporter's network use** sits inside `mcp_server/`, which the
+  module rule already names as an exception beside `agent_client.py`.
 
 ## Tests
 

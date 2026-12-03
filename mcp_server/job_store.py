@@ -23,14 +23,15 @@ CREATE TABLE IF NOT EXISTS jobs (
     args TEXT,
     rounds TEXT,
     diff_sha256 TEXT,
-    context_sha256 TEXT
+    context_sha256 TEXT,
+    tenant TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_key ON jobs (caller, idempotency_key)
     WHERE idempotency_key IS NOT NULL;
 """
 FIELDS = ("record_id", "state", "caller", "request_id", "idempotency_key", "submitted_utc",
           "started_utc", "finished_utc", "error", "starts", "versions", "args", "rounds",
-          "diff_sha256", "context_sha256")
+          "diff_sha256", "context_sha256", "tenant")
 JSON_FIELDS = ("versions", "args", "rounds")
 
 
@@ -40,6 +41,9 @@ class JobStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as conn, conn:
             conn.executescript(SCHEMA)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+            if "tenant" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN tenant TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)

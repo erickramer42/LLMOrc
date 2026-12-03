@@ -1,0 +1,3 @@
+FILE LAYER: app (least restricted)
+- Qt fully permitted
+- Focus on UI patterns, lifecycle, performance

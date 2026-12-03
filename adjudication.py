@@ -26,7 +26,7 @@ from diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # also demotes a blocker whose claim names code identifiers, none of
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
-JUDGE_VERSION = "j8-claim-quote-linkage"
+JUDGE_VERSION = "j9-board-linkage-in-file"
 
 
 # Verdicts
@@ -522,3 +522,56 @@ def verify_findings(findings: list, code_diff: str, code_context: str = "",
         results.append({"outcome": judge_finding(finding, sources, hunks, symbols),
                         "found_in": where[0] if where else None})
     return results
+
+
+def _run_at(run: List[str], lines: List[str], start: int) -> Optional[int]:
+    k = len(run)
+    return next((j for j in range(start, len(lines) - k + 1) if lines[j:j + k] == run), None)
+
+
+def file_hunk_spans(code_diff: str, files: Dict[str, str]
+                    ) -> Dict[str, List[Tuple[int, int, Set[str]]]]:
+    """Where each hunk of the diff lies in each whole file, as file_sources'
+    positions (start, end excluded) with the hunk's hunk_identifiers, so
+    claim-quote linkage can judge a quote from a whole file. A hunk whose
+    lines after the change are not found in order in the file is left out."""
+    after, ids = evidence_sources(code_diff), hunk_identifiers(code_diff)
+    spans: Dict[str, List[Tuple[int, int, Set[str]]]] = {}
+    for path, lines in file_sources(files).items():
+        found, start, run, h = [], 0, [], 0
+        for line in after.get(path, []) + [_HUNK_BREAK]:
+            if line != _HUNK_BREAK:
+                run.append(line)
+                continue
+            at = _run_at(run, lines, start) if run and h < len(ids.get(path, [])) else None
+            if at is not None:
+                found.append((at, at + len(run), ids[path][h]))
+                start = at + len(run)
+            run, h = [], h + 1
+        spans[path] = found
+    return spans
+
+
+def judge_file_finding(finding: dict, sources: Dict[str, List[str]],
+                       spans: Dict[str, List[Tuple[int, int, Set[str]]]],
+                       symbols: FrozenSet[str] = frozenset()) -> str:
+    """judge_finding for a finding that quotes a whole file (file_sources),
+    as the task board's are: the quote and hedge checks as there, and
+    claim-quote linkage against the hunks the quote overlaps (spans, from
+    file_hunk_spans). A quote outside every hunk is not linked, as a
+    supplied context's is not. Since j9 the whole file is known, so only
+    the claim's names that occur in it count (a name of something missing,
+    a product or another file's code is no sign of another hunk), and a
+    name in capitals only links when one of those hunks holds it."""
+    outcome, evidence = judge_finding(finding, sources, {}, symbols), _evidence(finding)
+    where = quote_location(evidence, sources) if outcome in (KEPT, HEDGE) else None
+    if where is None:
+        return outcome
+    path, positions = where
+    near = [s for s in spans.get(path, []) if any(s[0] <= i < s[1] for i in positions)]
+    in_file = set(IDENT.findall("\n".join(sources[path])))
+    names = claim_identifiers(evidence["assertion"], symbols) & in_file
+    held = set().union(*(s[2] for s in near)) if near else set()
+    if near and names and not claim_identifiers(evidence["assertion"]) & held:
+        return LINK
+    return outcome

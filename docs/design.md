@@ -126,7 +126,10 @@ without any model.
      the claim. Judge j8 also requires a claim that names code
      identifiers to name one from the hunk its quote comes from, which
      catches claims resting on code the quote does not show (ADR-0002, sixteenth
-     measurement).
+     measurement). On the task board, which reads whole files, j9 counts
+     only the names that occur in the quoted file, so a claim about
+     something missing is not refused, and a capitals-only name links
+     when the quoted hunk holds it (ADR-0002, "Board Linkage j9").
 
 3. **Hedged claims are questions.** A blocker must be a demonstrable
    violation. Blockers phrased as speculation ("may", "might", "could",

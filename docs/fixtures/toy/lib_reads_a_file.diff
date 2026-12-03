@@ -1,0 +1,13 @@
+diff --git a/lib/stats.py b/lib/stats.py
+index 1f20662..a4aba50 100644
+--- a/lib/stats.py
++++ b/lib/stats.py
+@@ -15,3 +15,8 @@ def median(values):
+     if len(ordered) % 2:
+         return ordered[mid]
+     return (ordered[mid - 1] + ordered[mid]) / 2
++
++
++def mean_of_file(path):
++    with open(path, encoding="utf-8") as handle:
++        return mean([float(line) for line in handle])

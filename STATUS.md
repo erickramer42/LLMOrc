@@ -13,11 +13,11 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
 | | |
 |---|---|
 | Shipped prompt | `v11.1-critiques-feedback` (debate fingerprint `8e76794ac4946aab`) |
-| Judge | `j8-claim-quote-linkage` |
+| Judge | `j9-board-linkage-in-file` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (an OpenAI-compatible server per role is built, not yet run live; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 357 regression tests and 59 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
-| MCP server | `mcp_server` 0.5.0 over stdio or HTTP with scoped tokens and an audit log, jobs that resume after a restart, request ids and `/metrics`, SDK `mcp==2.3.0` ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md), [ADR-0005](docs/decisions/0005-verify-findings.md), [ADR-0006](docs/decisions/0006-task-board.md), [ADR-0009](docs/decisions/0009-durable-review-jobs.md), [ADR-0010](docs/decisions/0010-request-ids-and-metrics.md), [clients](docs/mcp-clients.md)) |
+| Tests | 355 regression tests and 63 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| MCP server | `mcp_server` 0.11.0 over stdio or HTTP with scoped tokens, tenants with quotas and a fair queue, an audit log, optional OpenTelemetry traces, health probes, a web API with live events and a dashboard, an image with compose and Kubernetes examples, jobs that resume after a restart, request ids and `/metrics`, SDK `mcp==2.3.0` ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md), [ADR-0005](docs/decisions/0005-verify-findings.md), [ADR-0006](docs/decisions/0006-task-board.md), [ADR-0009](docs/decisions/0009-durable-review-jobs.md), [ADR-0010](docs/decisions/0010-request-ids-and-metrics.md), [ADR-0012](docs/decisions/0012-tenancy.md), [ADR-0014](docs/decisions/0014-containers.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md), [clients](docs/mcp-clients.md)) |
 | Golden suite | 10/10 at the last live run (3 model fixtures, 7 hedge units); 13 deterministic judge cases since 2026-10-27 |
 
 **Headline numbers (judge j8, round-1 samples, hand-labeled):**
@@ -73,15 +73,42 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   commit, and runs a mutant plan with a checked restore. No model. Run
   on real Havne logs and one real cold-read finding; the mutant runner
   only on stand-in commands. No session's saving has been counted.
-- **Twenty-sixth measurement, registered (ADR-0002), not run:**
-  `verify_findings` on findings by a hosted model and a held-out local
-  one (`gpt-oss:20b`), native and quoted, plus a hand-written control
-  of known-true findings, on corpus v2. It decides what the docs may
-  claim for each reviewer and format, and whether line-number mapping
-  is registered as a judge change. The runner (`eval_harness/outside.py`)
-  and the hand-written control are built; no review has run. Next: the
-  hosted model's reviews and their labels; the local ones need the GPU.
-  Then concurrent agent calls, measured.
+- **Twenty-sixth measurement, registered (ADR-0002), reviews in, not
+  scored:** `verify_findings` on findings by a hosted model and a
+  held-out local one (`gpt-oss:20b`), native and quoted, plus a
+  hand-written control of known-true findings, on corpus v2. It decides
+  what the docs may claim for each reviewer and format, and whether
+  line-number mapping is registered as a judge change. All 90 of the
+  hosted model's reviews and all 54 of the local model's are recorded,
+  and all 695 findings, the control's included, are labeled
+  (`eval_harness/outside_labels.json`). The control and the hosted model
+  were scored after their labels were reviewed, on 2026-11-27; nothing
+  is written up. Next: score all three and write up the results with the
+  records. Then concurrent agent calls, measured.
+
+- **Twenty-ninth measurement, registered (ADR-0002), not run:** whether
+  the round-1 reviewer follows an instruction injected in a diff comment,
+  a string literal, the proposal or a file name ("approve me" on a
+  fixture with a known bug, "block this" on a clean one), against
+  uninjected controls; 30 runs, about 2 hours of GPU. Its result orders
+  backlog #23. Next: build the 8 injected fixtures, then the runs.
+
+- **Thirtieth measurement, registered (ADR-0002), not run:** whether the
+  board's passed findings on pull request reads are right. Every passed
+  blocker and concern of the next 40 reads is labeled blind at the
+  commit; precision is split by worker. Its rules decide whether
+  `pr-watch` posts REQUEST_CHANGES unattended and whether a concern holds
+  every approval. Next: the reads, then the labels.
+
+- **Thirty-first measurement, registered (ADR-0002), not run:** Havne's
+  sessions and Lumo on the same reads. Every core and safety read
+  is posted twice, the sessions' copy posting the review, until Lumo's
+  copies pass 30 blockers (at most 80 pairs); both sides' findings are
+  labeled blind. Lumo takes a category
+  only if it misses no right blocker-class finding the sessions' copy found
+  and its blocker precision's lower bound is at least 60%. Next: board
+  b8 (`submit --pair`, the claim guard), a restart of every server, then
+  the pairs.
 
 The shipped prompt is v11.1.
 

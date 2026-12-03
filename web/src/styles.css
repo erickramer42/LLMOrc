@@ -1,0 +1,57 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color-scheme: light dark;
+}
+main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 1rem;
+}
+header {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) 2fr;
+  gap: 1.5rem;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+td, th {
+  text-align: left;
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid #8884;
+}
+tr.selected, tbody tr:hover {
+  background: #8882;
+  cursor: pointer;
+}
+input, textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0.25rem 0;
+  font: inherit;
+}
+header input {
+  width: 20rem;
+}
+pre {
+  white-space: pre-wrap;
+  background: #8881;
+  padding: 0.5rem;
+}
+.verdict {
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+.error {
+  color: #c33;
+}
+.note {
+  font-family: monospace;
+}

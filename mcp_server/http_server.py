@@ -13,6 +13,7 @@ from typing import List, Optional
 from mcp.server.transport_security import TransportSecuritySettings
 
 from mcp_server.guard import HttpRefusals
+from mcp_server.health import HealthEndpoints
 from mcp_server.metrics import MetricsEndpoint
 from mcp_server.server import Settings, build_server
 from mcp_server.tokens import TokenStore
@@ -69,9 +70,9 @@ def security_settings(opts: HttpOptions) -> TransportSecuritySettings:
 
 
 def build_app(opts: HttpOptions, settings: Optional[Settings] = None, queue=None, limiter=None):
-    """The ASGI app: the MCP endpoint at /mcp behind the token check and
-    /metrics for a read token, wrapped to audit refused requests. Returns
-    (app, server)."""
+    """The ASGI app: the MCP endpoint at /mcp behind the token check,
+    /metrics for a read token, and the /healthz and /readyz probes, wrapped
+    to audit refused requests. Returns (app, server)."""
     settings = settings or Settings.from_env()
     check_options(opts, settings)
     scheme = "https" if opts.certfile else "http"
@@ -79,7 +80,39 @@ def build_app(opts: HttpOptions, settings: Optional[Settings] = None, queue=None
                           base_url=f"{scheme}://{opts.host}:{opts.port}", limiter=limiter)
     app = server.streamable_http_app(host=opts.host, transport_security=security_settings(opts))
     app = MetricsEndpoint(app, server.tribunal.metrics, TokenStore(settings.tokens_path))
-    return HttpRefusals(app, server.guard.audit), server
+    app = HttpRefusals(app, server.guard.audit)
+    app = _with_web(app, server, settings, security_settings(opts).allowed_hosts)
+    store = server.tribunal.queue.store
+    return HealthEndpoints(app, lambda: store.in_states("queued")), server
+
+
+class WebRoutes:
+    """ASGI dispatch: /api and /ui go to the web app (ADR-0015) after the
+    same Host check the MCP endpoint makes; everything else to the MCP app."""
+
+    def __init__(self, mcp_app, web_app, allowed_hosts: List[str]):
+        self.mcp_app, self.web_app = mcp_app, web_app
+        self.allowed = set(allowed_hosts)
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path") or ""
+        if scope.get("type") != "http" or not path.startswith(("/api/", "/ui")):
+            return await self.mcp_app(scope, receive, send)
+        host = dict(scope.get("headers") or []).get(b"host", b"").decode("latin-1")
+        if host not in self.allowed:
+            await send({"type": "http.response.start", "status": 421,
+                        "headers": [(b"content-type", b"text/plain; charset=utf-8")]})
+            return await send({"type": "http.response.body", "body": b"misdirected\n"})
+        await self.web_app(scope, receive, send)
+
+
+def _with_web(app, server, settings: Settings, allowed_hosts: List[str]):
+    """The app with the web API when the web extra is installed; unchanged otherwise."""
+    try:
+        from mcp_server.web import build_web_app
+    except ImportError:
+        return app
+    return WebRoutes(app, build_web_app(server, TokenStore(settings.tokens_path)), allowed_hosts)
 
 
 def serve(opts: HttpOptions) -> None:

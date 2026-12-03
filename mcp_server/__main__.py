@@ -20,27 +20,29 @@ _PACKAGE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
-from mcp_server.tokens import SCOPES  # noqa: E402
+from mcp_server.tokens import DEFAULT_TENANT, SCOPES  # noqa: E402
 
 
 def token_command(args) -> int:
     from mcp_server.server import Settings
-    from mcp_server.tokens import TokenStore
+    from mcp_server.tokens import TokenStore, tenant_of
 
     store = TokenStore(Settings.from_env().tokens_path)
     if args.action == "add":
         try:
-            token = store.add(args.id, args.scope or [])
+            token = store.add(args.id, args.scope or [], args.tenant)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-        print(f"Token for {args.id} ({', '.join(sorted(set(args.scope)))}); it is shown once "
+        print(f"Token for {args.id} ({', '.join(sorted(set(args.scope)))}, tenant "
+              f"{args.tenant}); it is shown once "
               f"and stored only as a hash in {store.path}:")
         print(token)
         return 0
     if args.action == "list":
         for e in store.entries():
-            print(f"{e['id']}\t{','.join(e.get('scopes', []))}\t{e.get('created_utc', '')}")
+            print(f"{e['id']}\t{','.join(e.get('scopes', []))}\t{tenant_of(e)}\t"
+                  f"{e.get('created_utc', '')}")
         return 0
     if store.revoke(args.id):
         print(f"Revoked {args.id}")
@@ -57,6 +59,8 @@ def main(argv=None) -> int:
         add = sub.add_parser("add")
         add.add_argument("id")
         add.add_argument("--scope", action="append", choices=SCOPES, required=True)
+        add.add_argument("--tenant", default=DEFAULT_TENANT,
+                         help="the tenant whose reviews the token reads and submits")
         sub.add_parser("list")
         rev = sub.add_parser("revoke")
         rev.add_argument("id")

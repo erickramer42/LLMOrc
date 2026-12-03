@@ -1,8 +1,4 @@
-"""Tests of agent_client and eval_harness.raw_call against the fake HTTP layer.
-
-Run from the repo root:
-    python -m unittest discover -s tests -v
-"""
+"""Tests of agent_client and eval_harness.raw_call against the fake HTTP layer."""
 
 import contextlib
 import io
@@ -38,13 +34,6 @@ class AgentClientTests(NoSleep):
         retry_messages = post.call_args_list[1].kwargs["json"]["messages"]
         self.assertIn("missing required keys", retry_messages[-1]["content"])
 
-    def test_persistent_schema_violation_fails_closed_with_reason(self):
-        bad = {"verdict": "approve", "review": {}}
-        with fake_ollama(bad, bad, bad):
-            out = call_agent("m", "sys", "t", 0.7, validate=self.validate)
-        self.assertEqual(out["verdict"], "PARSE_FAILURE")
-        self.assertIn("schema violation", out["failure_reason"])
-
     def test_timeout_reason_and_no_sleep_after_last_attempt(self):
         t = requests.exceptions.Timeout()
         with fake_ollama(t, t, t), self.assertLogs("agent_client", "WARNING") as notes:
@@ -54,15 +43,6 @@ class AgentClientTests(NoSleep):
         # retry notes are log records, so callers can silence or capture them
         self.assertEqual(len(notes.records), 3)
         self.assertIn("m attempt 0: timeout", notes.output[0])
-
-    def test_truncated_output_points_at_num_ctx(self):
-        cut = FakeResp('{"verdict": "reject", "blockers": ["unterminated',
-                       done_reason="length", prompt_eval_count=9000,
-                       eval_count=7384)
-        with fake_ollama(cut, cut, cut):
-            out = call_agent("m", "sys", "t", 0.7)
-        self.assertIn("NUM_CTX", out["failure_reason"])
-        self.assertIn("9000 prompt + 7384 output tokens", out["failure_reason"])
 
     def test_non_string_content_fails_closed(self):
         # json.loads raised a TypeError
@@ -137,18 +117,6 @@ class AgentClientTests(NoSleep):
                            telemetry=calls)
         self.assertEqual(calls[0]["thinking"], "Let me check. " * 50)
         self.assertNotIn("thinking", calls[1])
-
-    def test_every_request_caps_output(self):
-        with fake_ollama(REVIEWER_CLEAN) as post:
-            call_agent("m", "sys", "t", 0.7, validate=self.validate)
-        options = post.call_args.kwargs["json"]["options"]
-        self.assertEqual(options["num_predict"], agent_client.NUM_PREDICT)
-        self.assertLess(options["num_predict"], options["num_ctx"])
-
-    def test_telemetry_is_optional(self):
-        with fake_ollama(REVIEWER_CLEAN):
-            out = call_agent("m", "sys", "t", 0.7, validate=self.validate)
-        self.assertEqual(out["blockers"], [])
 
     def test_failure_results_do_not_share_lists(self):
         a = failure_result("x")

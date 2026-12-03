@@ -1,9 +1,4 @@
-"""Tests of the measurement scorers: the probe and bake-off tallies, round 1 and round 2, replay,
-the outside reviewers' findings and the runaway diagnostic.
-
-Run from the repo root:
-    python -m unittest discover -s tests -v
-"""
+"""Tests of the measurement scorers: probe, bake-off, rounds 1 and 2, replay, outside, runaway."""
 
 import contextlib
 import io
@@ -113,11 +108,15 @@ class Round1ScoringTests(unittest.TestCase):
                    ("p", round1_record("retry", ["b"], attempts=(0, 1))),
                    ("p", round1_record("failed", [], failed=True)),
                    ("p", round1_record("other", ["b"], diff="+++ b/y.cpp\n")),
-                   ("p", round1_record("old", ["b"], attempts=None))]
+                   ("p", round1_record("old", ["b"], attempts=None)),
+                   ("p", round1_record("refused", []))]
+        records[-1][1]["outputs"]["round_history"] = []
         scores = round1.score_records(records, ROUND1_DIFF, ["SignalListModel"],
                                       lambda n: True)
         self.assertEqual([r["id"] for r in scores["rows"]], ["first", "old"])
-        self.assertEqual([r for r, _ in scores["excluded"]], ["retry", "failed", "other"])
+        self.assertEqual([r for r, _ in scores["excluded"]],
+                         ["retry", "failed", "other", "refused"])
+        self.assertEqual(scores["excluded"][-1], ("refused", "input refused, no round"))
         self.assertEqual(scores["rows"][0]["blockers"][0]["m2"],
                          ["SignalListModel", "m_gone"])
         out = io.StringIO()
@@ -127,9 +126,7 @@ class Round1ScoringTests(unittest.TestCase):
                       out.getvalue())
         self.assertIn("1 record(s) predate telemetry", out.getvalue())
 
-    def test_hedge_demoted_blockers_come_from_the_tail_of_questions(self):
-        # demote_hedged_blockers appends demoted blockers after the model's
-        # own questions, so the count identifies them.
+    def test_demoted_blockers_are_the_tail_of_questions_evidence_first(self):
         rec = round1_record("r", ["b"], hedge_demoted=1,
                             questions=["own question", "m_gone might survive"])
         (row,) = round1.score_records([("p", rec)], ROUND1_DIFF, [],
@@ -137,19 +134,11 @@ class Round1ScoringTests(unittest.TestCase):
         self.assertEqual([d["text"] for d in row["demoted"]], ["m_gone might survive"])
         self.assertEqual(row["demoted"][0]["m2"], ["m_gone"])
         self.assertEqual(len(row["blockers"]), 1)
-
-    def test_evidence_demoted_blockers_precede_the_hedged_ones(self):
         rec = round1_record("r", [], evidence_demoted=2, hedge_demoted=1,
                             questions=["own", "unquoted 1", "unquoted 2", "hedged"])
         (row,) = round1.score_records([("p", rec)], ROUND1_DIFF, [], None)["rows"]
         self.assertEqual([d["text"] for d in row["unquoted"]], ["unquoted 1", "unquoted 2"])
         self.assertEqual([d["text"] for d in row["demoted"]], ["hedged"])
-
-    def test_refused_input_is_excluded(self):
-        rec = round1_record("refused", [])
-        rec["outputs"]["round_history"] = []
-        scores = round1.score_records([("p", rec)], ROUND1_DIFF, [], None)
-        self.assertEqual(scores["excluded"], [("refused", "input refused, no round")])
 
     @unittest.skipUnless(shutil.which("git"), "git not installed")
     def test_post_state_check_greps_the_given_commit(self):
@@ -226,12 +215,15 @@ class Round2ScoringTests(unittest.TestCase):
                    ("p", pair_record("retry", retried)),
                    ("p", pair_record("other", both, diff="+++ b/y.cpp\n")),
                    ("p", pair_record("failed", both, failures=["round 1 reviewer: x"])),
-                   ("p", round1_record("round1", ["b"]))]
+                   ("p", round1_record("round1", ["b"])),
+                   ("p", pair_record("refused", {}))]
+        records[-1][1]["outputs"]["round_history"] = []
         scores = round2.score_pairs(records, ROUND1_DIFF, [], None)
         self.assertEqual([r["id"] for r in scores["rows"]], ["ok"])
         self.assertEqual(scores["converged"], ["converged"])
         self.assertEqual([r for r, _ in scores["excluded"]],
-                         ["retry", "other", "failed", "round1"])
+                         ["retry", "other", "failed", "round1", "refused"])
+        self.assertEqual(scores["excluded"][-1], ("refused", "input refused, no round"))
 
     def test_runaways_count_over_every_sample_reaching_round_two(self):
         # A runaway's retry excludes its pair, so pairs alone would hide it.
@@ -250,13 +242,6 @@ class Round2ScoringTests(unittest.TestCase):
         self.assertEqual(scores["runaways"], {debate.CRITIQUES_ARM: 2, debate.V9_ARM: 1})
         # a retry after a reply that was not valid JSON is no runaway
         self.assertFalse(round2.ran_away(pair_arm(["b"], attempts=(0, 1))))
-
-    def test_refused_input_is_excluded_not_converged(self):
-        rec = pair_record("refused", {})
-        rec["outputs"]["round_history"] = []
-        scores = round2.score_pairs([("p", rec)], ROUND1_DIFF, [], None)
-        self.assertEqual((scores["converged"], scores["excluded"]),
-                         ([], [("refused", "input refused, no round")]))
 
     def test_demoted_round2_blockers_are_listed_apart(self):
         arms = {debate.CRITIQUES_ARM: pair_arm([], questions=["own", "unquoted"],
@@ -496,11 +481,6 @@ class OutsideTests(unittest.TestCase):
             path = outside.save(rec, Path(tmp))
             self.assertEqual(path.name, f"measurement_{rec['metadata']['id']}.json")
 
-    def test_score_refuses_unlabeled_findings(self):
-        records = self.records(("S", "Q", [{"claim": "c", "file": "f", "quote": "q"}]))
-        with self.assertRaises(SystemExit):
-            outside.score(records, {"records": {}})
-
     def test_score_computes_the_registered_measures(self):
         good = {"claim": "num is checked before rc, so an error read delivers a frame",
                 "file": "core/src/j2534_loader.cpp", "quote": self.GOOD_QUOTE}
@@ -520,6 +500,8 @@ class OutsideTests(unittest.TestCase):
         self.assertFalse(m["claim_rule_holds"])  # R_kept below 0.75 x R_all
         self.assertEqual(m["outcomes"], {"valid": {"kept": 1, "hedge": 1},
                                          "false": {"quote": 1}})
+        with self.assertRaises(SystemExit):
+            outside.score(records, {"records": {}})
 
     def test_the_line_trigger_counts_line_only_valid_quote_demotions(self):
         row = {"reviewer": "S", "arm": "N", "valid": True, "outcome": "quote",

@@ -1,0 +1,125 @@
+"""The next safe step for each open pull request (ADR-0013); GitHub only through pr_review's gh."""
+
+import json
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from tasks import pr_review
+from tasks.board import CLAIMED, OPEN, WITHDRAWN, Board, TaskError
+from tasks.pr_review import GitHub, NotEligible, NotGreen
+from tasks.projects import Project, ProjectError
+
+
+def holds_path(board: Board) -> Path:
+    return board.dir.parent / "pr_holds.json"
+
+
+def holds(board: Board, project: str) -> Dict[int, str]:
+    """The pull requests held from pr-watch, with the reason for each."""
+    path = holds_path(board)
+    data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    return {int(n): str(why) for n, why in data.get(project, {}).items()}
+
+
+def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
+    """Holds a pull request with a reason, or releases it when the reason is None."""
+    if reason is not None and not reason.strip():
+        raise TaskError("say why the pull request is held")
+    path = holds_path(board)
+    data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    entries = data.setdefault(project, {})
+    if reason is None:
+        entries.pop(str(number), None)
+    else:
+        entries[str(number)] = reason.strip()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    return holds(board, project)
+
+
+def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
+               drafts: bool = False, fetch: bool = False) -> List[str]:
+    """One pass over the open pull requests: one line per pull request saying
+    what was done or what it waits on, then one per worktree pruned. With
+    fetch, the heads and bases the clone lacks are fetched first."""
+    proj = pr_review.github_project(board, project)
+    gh = gh or GitHub(proj.github)
+    held = holds(board, project)
+    pulls = gh.pulls()
+    lines = pr_review.fetch(proj, pulls) if fetch else []
+    for pull in pulls:
+        try:
+            lines.append(f"#{pull['number']} {_step(board, proj, gh, pull, held, drafts)}")
+        except (TaskError, ProjectError) as exc:
+            lines.append(f"#{pull['number']} error: {exc}")
+    return lines + pr_review.prune_worktrees(board, proj)
+
+
+def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
+          drafts: bool) -> str:
+    number, head = pull["number"], pull["head"]
+    gone = _withdraw_superseded(board, proj, number, head)
+    after = f" (withdrew {', '.join(gone)})" if gone else ""
+    if number in held:
+        return f"held: {held[number]}{after}"
+    if pull["draft"] and not drafts:
+        return f"skipped: a draft{after}"
+    path = pr_review.record_path(board, proj.github, number, head)
+    if not path.is_file():
+        try:
+            proj.resolve(head)
+        except ProjectError:
+            return (f"fetch: {head[:12]} is not in the clone "
+                    f"(git fetch origin pull/{number}/head){after}")
+        return _new_head(board, proj, gh, number, head) + after
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if record["review"]:
+        return f"reviewed: {record['review']['event']} at {head[:12]}{after}"
+    view = board.peek(record["task_id"])
+    if view["state"] in (OPEN, CLAIMED):
+        by = f" by {view['worker']}" if view.get("worker") else ""
+        return f"waiting: read {record['task_id']} is {view['state']}{by}{after}"
+    if view["state"] == WITHDRAWN:
+        return f"stopped: the read at {head[:12]} was withdrawn; nothing to post{after}"
+    try:
+        out = pr_review.review(board, proj.name, number, gh, require_checks=True)
+    except NotGreen as exc:
+        return _not_green("the approval", exc) + after
+    return f"posted: {out['review']['event']} at {head[:12]}{after}"
+
+
+def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
+    try:
+        out = pr_review.reapprove(board, proj.name, number, gh)
+        return f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}"
+    except NotGreen as exc:
+        return _not_green("a re-approval", exc)
+    except NotEligible:
+        pass
+    out = pr_review.submit(board, proj.name, number, gh)
+    if out["task_id"] is None:
+        return f"posted: COMMENT at {head[:12]}, over the review cap"
+    tree = f" in {Path(out['worktree']).name}" if out.get("worktree") else ""
+    paired = f", paired with {out['pair_task']}" if out.get("pair_task") else ""
+    return f"submitted: read {out['task_id']} at {head[:12]}{tree}{paired}"
+
+
+def _not_green(what: str, exc: NotGreen) -> str:
+    if exc.checks.failed:
+        return f"checks failed, {what} is not posted: {', '.join(exc.checks.failed)}"
+    return f"waiting on checks for {what}: {exc.checks.waiting() or 'none ran yet'}"
+
+
+def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) -> List[str]:
+    """Withdraws this pull request's open reads at older heads."""
+    out = []
+    for _, record in pr_review.pr_records(board, proj.github, number):
+        if record["head"] == head or not record.get("task_id") or record.get("review"):
+            continue
+        if board.peek(record["task_id"])["state"] not in (OPEN, CLAIMED):
+            continue
+        for task_id in filter(None, (record["task_id"], record.get("pair_task"))):
+            if board.peek(task_id)["state"] in (OPEN, CLAIMED):
+                board.withdraw(task_id, f"pull request #{number} moved on to {head[:12]}")
+                out.append(task_id)
+    return out

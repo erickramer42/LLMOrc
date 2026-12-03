@@ -3,36 +3,63 @@ done, 1 refused or failed, 2 usage error.
 
     python -m tasks submit --project havne --kind second_read --commit <sha> \\
         --findings findings.json [--files path ...] [--question "..."]
+        [--workers PATTERN ...] [--pair PATTERN PATTERN]
     python -m tasks submit --project havne --kind large_diff_read --commit <sha> \\
         --base <sha> [--files path ...] [--question "..."]
     python -m tasks list [--state open] [--limit 20]
     python -m tasks get <task_id> [--wait 600] [--caller-tokens N]
+    python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
     python -m tasks claim <task_id> [--worker name]
     python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
+    python -m tasks pr-submit --project havne --pr <n> [--pair]
+    python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
+        [--comment REASON] [--require-checks]
+    python -m tasks pr-reapprove --project havne --pr <n>
+    python -m tasks pr-watch --project havne [--once] [--every 120] [--drafts]
+    python -m tasks pr-hold --project havne --pr <n> (--reason "..." | --release)
+    python -m tasks pr-watch-service --project havne [--drafts]
+    python -m tasks pr-watch-health --project havne [--stale-minutes 20] [--errors 3]
+        [--expiry-days 7]
+    python -m tasks rules --project havne <path> [<path> ...]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
 reads the diff from --base to --commit and lists the changed files.
 items.json is the worker's list: {finding, verdict, file, quote, reason}
 for a second read, {finding, severity, file, quote, claim} for a large
-diff read, where an empty list needs --note. LLMORCH_RECORDS_DIR and
+diff read, whose --note names each changed file read. LLMORCH_RECORDS_DIR and
 LLMORCH_PROJECTS_FILE override where tasks and projects.json are read.
+pr-submit posts a large_diff_read of a pull request's change; pr-review
+posts its checked answer as a review, as the account whose token is in
+LLMORC_GH_TOKEN (ADR-0013). pr-watch takes the next safe step for each open
+pull request and prints one line per pull request; pr-hold keeps one out of it.
+pr-watch-service runs one fetched, locked, logged pr-watch pass for a
+scheduled task and rewrites its health file; pr-watch-health exits 1 and
+says why when that file shows a stale, failing or token problem.
+rules lists the project's rule files whose paths: globs match the given paths.
+--pair posts a task twice, each copy held for one side's workers (side A
+first); pr-submit pairs when the project's pair rule covers the change, or
+always with --pair, and a review posts side A's answer alone.
 """
 
 import argparse
 import json
 import sys
+import time
+from datetime import datetime
 from pathlib import Path
 
+from tasks import pr_review, pr_service, pr_watch
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
+from tasks.projects import ProjectError, rules_for_paths
 
 
 def _load(path: str):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def main(argv=None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m tasks",
                                      description="Post work for another agent and read "
                                                  "its checked answer.")
@@ -47,6 +74,13 @@ def main(argv=None) -> int:
                    help="more files to list beyond the findings' own")
     s.add_argument("--question", default="")
     s.add_argument("--caller", default="cli")
+    s.add_argument("--workers", nargs="+", default=None, metavar="PATTERN",
+                   help="only workers whose names match one of these may claim it")
+    s.add_argument("--pair", nargs=2, metavar="PATTERN",
+                   help="post it twice: side A held for the first pattern, side B for the second")
+    rv = sub.add_parser("reserve", help="Hold open tasks for workers matching a pattern")
+    rv.add_argument("task_ids", nargs="+")
+    rv.add_argument("--workers", nargs="+", required=True, metavar="PATTERN")
     ls = sub.add_parser("list", help="List tasks, newest first")
     ls.add_argument("--state")
     ls.add_argument("--limit", type=int, default=20)
@@ -54,6 +88,9 @@ def main(argv=None) -> int:
     g.add_argument("task_id")
     g.add_argument("--wait", type=float, default=0, help="seconds to wait for it to finish")
     g.add_argument("--caller-tokens", type=int, help="tokens this session spent on the task")
+    w = sub.add_parser("withdraw", help="Take open or claimed tasks off the board")
+    w.add_argument("task_ids", nargs="+")
+    w.add_argument("--reason", required=True, help="why, kept in each record")
     c = sub.add_parser("claim", help="Claim a task as its worker")
     c.add_argument("task_id")
     c.add_argument("--worker", default="cli")
@@ -61,10 +98,119 @@ def main(argv=None) -> int:
     r.add_argument("task_id")
     r.add_argument("items", help="a JSON file: the answer's items")
     r.add_argument("--worker", default="cli")
-    r.add_argument("--note", default="", help="why an answer has no items (large_diff_read)")
-    args = parser.parse_args(argv)
+    r.add_argument("--note", default="", help="one line naming each changed file read (large_diff_read)")
+    ps = sub.add_parser("pr-submit", help="Post a read of a pull request's change")
+    pv = sub.add_parser("pr-review", help="Post a pull request's checked read as a review")
+    pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files")
+    for p in (ps, pv, pa):
+        p.add_argument("--project", required=True)
+        p.add_argument("--pr", type=int, required=True)
+    ps.add_argument("--pair", action="store_true",
+                    help="post a pair even when the project's pair rule does not cover it")
+    pv.add_argument("--wait", type=float, default=0, help="seconds to wait for the answer")
+    pv.add_argument("--confirmed", action="append", default=[], metavar="N=HOW",
+                    help="an unverified concern checked by hand at the head, and how (ADR-0013)")
+    pv.add_argument("--comment", metavar="REASON",
+                    help="post an approval as a COMMENT giving this reason (ADR-0013)")
+    pv.add_argument("--require-checks", action="store_true",
+                    help="post an APPROVE only once every check at the head passed")
+    pw = sub.add_parser("pr-watch", help="Take the next safe step for each open pull request")
+    pw.add_argument("--project", required=True)
+    pw.add_argument("--once", action="store_true", help="one pass, then exit")
+    pw.add_argument("--every", type=float, default=120, help="seconds between passes")
+    pw.add_argument("--drafts", action="store_true", help="also act on draft pull requests")
+    ph = sub.add_parser("pr-hold", help="Keep a pull request out of pr-watch, or release it")
+    ph.add_argument("--project", required=True)
+    ph.add_argument("--pr", type=int, required=True)
+    held = ph.add_mutually_exclusive_group(required=True)
+    held.add_argument("--reason", help="why it is held")
+    held.add_argument("--release", action="store_true")
+    sv = sub.add_parser("pr-watch-service",
+                        help="One fetched, locked, logged pr-watch pass for a scheduled task")
+    sv.add_argument("--project", required=True)
+    sv.add_argument("--drafts", action="store_true", help="also act on draft pull requests")
+    hc = sub.add_parser("pr-watch-health", help="Exit 1 and say why when the service needs attention")
+    hc.add_argument("--project", required=True)
+    hc.add_argument("--stale-minutes", type=float, default=pr_service.STALE_MINUTES,
+                    help="alert when the last good pass is older than this")
+    hc.add_argument("--errors", type=int, default=pr_service.ERRORS_IN_A_ROW,
+                    help="alert after this many failed passes in a row")
+    hc.add_argument("--expiry-days", type=float, default=pr_service.EXPIRY_DAYS,
+                    help="alert when the token expires within this many days")
+    ru = sub.add_parser("rules", help="The rule files that cover the given paths")
+    ru.add_argument("--project", required=True)
+    ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
+    return parser
+
+
+def _watch(board: Board, args) -> int:
+    """Prints each pass's lines; with --once, exits 1 when a line is an error."""
+    while True:
+        try:
+            lines = pr_watch.watch_once(board, args.project, drafts=args.drafts)
+        except (TaskError, OSError, json.JSONDecodeError) as exc:
+            lines = [f"error: {exc}"]
+        print("\n".join(lines), flush=True)
+        if args.once:
+            return 1 if any(" error: " in f" {line}" for line in lines) else 0
+        try:
+            time.sleep(max(1.0, args.every))
+        except KeyboardInterrupt:
+            return 0
+
+
+def _service(board: Board, args) -> int:
+    try:
+        health = pr_service.run_pass(board, args.project, drafts=args.drafts)
+    except pr_service.Busy as exc:
+        print(json.dumps({"skipped": str(exc)}))
+        return 0
+    except OSError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps(health, indent=2, ensure_ascii=False))
+    return 0 if health["last_pass"]["result"] == pr_service.OK else 1
+
+
+def _health(board: Board, args) -> int:
+    health = pr_service.read_health(pr_service.paths(board, args.project).health)
+    found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
+                                args.errors, args.expiry_days)
+    print(json.dumps({"healthy": not found, "problems": found, "health": health},
+                     indent=2, ensure_ascii=False))
+    return 1 if found else 0
+
+
+def _confirmed(pairs: list) -> dict:
+    out = {}
+    for pair in pairs:
+        finding, sep, how = pair.partition("=")
+        if not sep or not finding.strip().isdigit():
+            raise TaskError(f"--confirmed takes N=HOW, not {pair!r}")
+        out[int(finding)] = how
+    return out
+
+
+def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
+    out = {"withdrawn": [], "refused": []}
+    for task_id in task_ids:
+        try:
+            out["withdrawn"].append(board.withdraw(task_id, reason)["task_id"])
+        except TaskError as exc:
+            out["refused"].append({"task_id": task_id, "error": str(exc)})
+    return out
+
+
+def main(argv=None) -> int:
+    args = _parser().parse_args(argv)
 
     board = Board()
+    if args.command == "pr-watch":
+        return _watch(board, args)
+    if args.command == "pr-watch-service":
+        return _service(board, args)
+    if args.command == "pr-watch-health":
+        return _health(board, args)
     try:
         if args.command == "submit":
             payload = {"files": args.files, "question": args.question}
@@ -72,23 +218,49 @@ def main(argv=None) -> int:
                 payload["findings"] = _load(args.findings)
             if args.base:
                 payload["base"] = args.base
-            out = board.submit(args.kind, args.project, args.commit, payload,
-                               caller=args.caller)
+            if args.pair and args.workers:
+                raise TaskError("--pair names each side's workers; leave out --workers")
+            if args.pair:
+                out = board.submit_pair(args.kind, args.project, args.commit, payload,
+                                        [[w] for w in args.pair], caller=args.caller)
+            else:
+                out = board.submit(args.kind, args.project, args.commit, payload,
+                                   caller=args.caller, workers=args.workers)
         elif args.command == "list":
             out = {"tasks": board.list(args.state, max(1, args.limit))}
         elif args.command == "get":
             if args.wait:
                 board.wait(args.task_id, args.wait)
             out = board.get(args.task_id, args.caller_tokens)
+        elif args.command == "reserve":
+            out = {"reserved": [board.reserve(t, args.workers) for t in args.task_ids]}
+        elif args.command == "withdraw":
+            out = _withdraw(board, args.task_ids, args.reason)
         elif args.command == "claim":
             out = board.claim(args.task_id, args.worker)
+        elif args.command == "pr-submit":
+            out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None)
+        elif args.command == "pr-reapprove":
+            out = pr_review.reapprove(board, args.project, args.pr)
+        elif args.command == "pr-review":
+            out = pr_review.review(board, args.project, args.pr, wait=args.wait,
+                                   confirmed=_confirmed(args.confirmed), comment=args.comment,
+                                   require_checks=args.require_checks)
+            out = {**out, "worktrees": pr_review.prune_worktrees(
+                board, pr_review.github_project(board, args.project))}
+        elif args.command == "rules":
+            out = rules_for_paths(args.project, args.paths, board.projects_file)
+        elif args.command == "pr-hold":
+            held = pr_watch.hold(board, args.project, args.pr,
+                                 None if args.release else args.reason)
+            out = {"held": {str(n): why for n, why in held.items()}}
         else:
             out = board.submit_result(args.task_id, args.worker, _load(args.items), args.note)
-    except (TaskError, OSError, json.JSONDecodeError) as exc:
+    except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
     print(json.dumps(out, indent=2, ensure_ascii=False))
-    return 1 if out.get("state") == "failed" else 0
+    return 1 if out.get("state") == "failed" or out.get("refused") else 0
 
 
 if __name__ == "__main__":

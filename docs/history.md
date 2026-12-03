@@ -308,6 +308,14 @@ changed.
   bridge fixture's pack to a committed record. Tests 333 to 334.
 - `docs/layers.md`: the layers around the models, which are built, what
   each was measured to do, and what is next.
+
+### 2026-12-03
+
+- Judge j9 (ADR-0002, "Board Linkage j9"): the board's claim-quote
+  linkage counts only the names a claim takes from the quoted file, and
+  a capitals-only name the quoted hunk holds. Seven of the eight findings
+  the board had refused for linkage alone now pass; debates are
+  unchanged. Backlog #24 closed.
 - Four refactors, none changing a record or a verdict:
   - the scorers' names and output in American spelling ("labeled");
   - library warnings go through module loggers, and `build_index` raises

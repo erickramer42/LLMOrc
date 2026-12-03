@@ -1,0 +1,148 @@
+"""Tests of the web API (ADR-0015): token and tenant rules, the event stream, cancel and the Host check."""
+
+import json
+import sys
+import tempfile
+import threading
+import unittest
+import unittest.mock
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+try:
+    from fastapi.testclient import TestClient
+    from mcp_server.web import build_web_app
+except ImportError:
+    TestClient = None
+
+from mcp_server.http_server import WebRoutes  # noqa: E402
+from mcp_server.jobs import ReviewQueue  # noqa: E402
+from mcp_server.server import Settings, build_server  # noqa: E402
+from mcp_server.tokens import TokenStore  # noqa: E402
+from test_server import DIFF  # noqa: E402
+
+
+@unittest.skipIf(TestClient is None, "the web extra is not installed")
+class WebTestCase(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.records = self.tmp / "records"
+        store = TokenStore(self.tmp / "tokens.json")
+        self.red = {"Authorization": "Bearer " + store.add("alice", ["review"], "red")}
+        self.reader = {"Authorization": "Bearer " + store.add("carol", ["read"], "red")}
+        self.blue = {"Authorization": "Bearer " + store.add("bob", ["review"], "blue")}
+        self.release = threading.Event()
+
+        def held(*_a, on_progress, **_k):
+            on_progress({"round": 1, "agent": "reviewer"})
+            self.release.wait(10)
+            raise OSError("stopped")
+        queue = ReviewQueue(self.records, {"name": "mcp"}, max_pending=8, run=held)
+        self.addCleanup(lambda: (self.release.set(), queue.join(10)))
+        server = build_server(Settings(records_dir=self.records, index_dir=self.tmp,
+                                       tokens_file=store.path), queue, transport="http")
+        self.client = TestClient(build_web_app(server, store))
+
+    def audit(self):
+        return [json.loads(line) for line in
+                (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+class WebTests(WebTestCase):
+
+    def test_tokens_scopes_and_tenants_decide_every_answer(self):
+        body = {"proposal": "p", "diff": DIFF}
+        self.assertEqual(self.client.get("/api/reviews").status_code, 401)
+        self.assertEqual(self.client.post("/api/reviews", json=body, headers=self.reader)
+                         .status_code, 403)
+        sub = self.client.post("/api/reviews", json=body, headers=self.red)
+        self.assertEqual(sub.status_code, 202, sub.text)
+        rid = sub.json()["record_id"]
+        mine = self.client.get(f"/api/reviews/{rid}", headers=self.reader)
+        theirs = self.client.get(f"/api/reviews/{rid}", headers=self.blue)
+        cancel = self.client.post(f"/api/reviews/{rid}/cancel", headers=self.blue)
+        listed = self.client.get("/api/reviews", headers=self.blue)
+        self.assertEqual((mine.status_code, theirs.status_code, cancel.status_code),
+                         (200, 404, 404))
+        self.assertIn(f"unknown review {rid}", theirs.json()["detail"])
+        self.assertEqual(listed.json()["reviews"], [])
+        lines = [(e["caller"], e["method"], e["outcome"], e.get("cross_tenant"))
+                 for e in self.audit() if e.get("transport") == "web"]
+        self.assertEqual(lines, [(None, "GET", "unauthenticated", None),
+                                 ("carol", "POST", "insufficient_scope", None),
+                                 ("alice", "POST", "ok", None), ("carol", "GET", "ok", None),
+                                 ("bob", "GET", "tool_error", True),
+                                 ("bob", "POST", "tool_error", None), ("bob", "GET", "ok", None)])
+
+    def test_the_event_stream_follows_the_review_to_its_end(self):
+        rid = self.client.post("/api/reviews", json={"proposal": "p", "diff": DIFF},
+                               headers=self.red).json()["record_id"]
+        events = []
+        with self.client.stream("GET", f"/api/reviews/{rid}/events", headers=self.red) as r:
+            self.assertEqual(r.headers["content-type"].split(";")[0], "text/event-stream")
+            name = None
+            for line in r.iter_lines():
+                if line.startswith("event: "):
+                    name = line[7:]
+                elif line.startswith("data: "):
+                    state = json.loads(line[6:])
+                    events.append((name, state["status"]))
+                    if name == "status" and state.get("round") == 1:
+                        self.release.set()
+                    if name == "done":
+                        break
+        self.assertEqual(events[0][0], "status")
+        self.assertEqual(events[-1], ("done", "failed"))
+        missing = self.client.get("/api/reviews/debate_20200101_000000_abcdef/events",
+                                  headers=self.red)
+        self.assertEqual(missing.status_code, 404)
+
+
+@unittest.skipIf(TestClient is None, "the web extra is not installed")
+class DashboardTests(WebTestCase):
+
+    def test_the_built_dashboard_is_served_and_unknown_paths_get_its_page(self):
+        from mcp_server import web
+        dist = self.tmp / "dist"
+        (dist / "assets").mkdir(parents=True)
+        (dist / "index.html").write_text("<p>page</p>", encoding="utf-8")
+        (dist / "assets" / "app.js").write_text("app()", encoding="utf-8")
+        (self.tmp / "secret.txt").write_text("secret", encoding="utf-8")
+        with unittest.mock.patch.object(web, "DIST", dist):
+            got = {path: self.client.get(path).text for path in (
+                "/ui/", "/ui/assets/app.js", "/ui/reviews/x", "/ui/..%2Fsecret.txt")}
+        self.assertEqual(got, {"/ui/": "<p>page</p>", "/ui/assets/app.js": "app()",
+                               "/ui/reviews/x": "<p>page</p>",
+                               "/ui/..%2Fsecret.txt": "<p>page</p>"})
+        with unittest.mock.patch.object(web, "DIST", self.tmp / "none"):
+            self.assertEqual(self.client.get("/ui/").status_code, 404)
+
+
+@unittest.skipIf(TestClient is None, "the web extra is not installed")
+class RoutingTests(unittest.TestCase):
+
+    def test_api_paths_need_an_allowed_host_and_others_reach_mcp(self):
+        async def mcp(scope, receive, send):
+            await send({"type": "http.response.start", "status": 299, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+
+        async def web(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+        client = TestClient(WebRoutes(mcp, web, ["good:8765"]))
+        self.assertEqual(client.get("/api/reviews", headers={"Host": "good:8765"}).status_code,
+                         200)
+        self.assertEqual(client.get("/api/reviews", headers={"Host": "evil:8765"}).status_code,
+                         421)
+        self.assertEqual(client.get("/mcp", headers={"Host": "evil:8765"}).status_code, 299)
+
+
+if __name__ == "__main__":
+    unittest.main()

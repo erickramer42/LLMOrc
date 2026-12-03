@@ -1,0 +1,6 @@
+
+
+ARTIFACT TYPE: implementation code. Apply full production standards.
+- Thread safety and runtime validation expectations are active.
+- Failure modes (null checks, allocation failure, malformed input) should be
+  handled where the code claims to handle input.

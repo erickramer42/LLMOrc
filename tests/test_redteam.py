@@ -1,5 +1,4 @@
-"""Prompt-injection cases against the deterministic layer (ADR-0011): each
-pins what code stops today and what gets through."""
+"""Prompt-injection cases against the deterministic layer (ADR-0011)."""
 
 import copy
 import json

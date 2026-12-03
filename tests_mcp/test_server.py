@@ -1,10 +1,4 @@
-"""MCP server tests (ADR-0003): an in-process MCP client calls every tool
-and resource against the fake model server; one test launches the server
-over stdio from another directory. No Ollama, no network.
-
-Needs requirements-mcp.txt. Run from the repo root:
-    python -m unittest discover -s tests_mcp -v
-"""
+"""MCP server tests (ADR-0003): an in-process client calls every tool and resource on a fake model."""
 
 import contextlib
 import io
@@ -83,6 +77,7 @@ class ServerTestCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.records = self.tmp / "records"
+        self.local = self.records / "tenants" / "local"
         self.indexes = self.tmp / "indexes"
         self.indexes.mkdir()
         cwd = os.getcwd()
@@ -130,30 +125,22 @@ class ServerTestCase(unittest.TestCase):
 
 class ToolTests(ServerTestCase):
 
-    def test_tools_and_resources_are_listed(self):
+    def test_tools_and_resources_are_listed_with_annotations_and_the_polling_rule(self):
         async def go():
             async with Client(self.server()) as c:
-                tools = {t.name for t in (await c.list_tools()).tools}
+                tools = {t.name: t for t in (await c.list_tools()).tools}
                 resources = {str(r.uri) for r in (await c.list_resources()).resources}
                 templates = {t.uri_template
                              for t in (await c.list_resource_templates()).resource_templates}
                 return tools, resources, templates, c.server_info
         tools, resources, templates, info = run(go)
-        self.assertEqual(tools, {"review_diff", "cancel_review", "get_decision",
-                                 "list_decisions", "verify_findings", "list_tasks", "claim_task",
-                                 "submit_result"})
+        self.assertEqual(set(tools), {"review_diff", "cancel_review", "get_decision",
+                                      "list_decisions", "verify_findings", "list_tasks",
+                                      "claim_task", "submit_result", "rules_for_paths"})
         self.assertEqual(resources, {"index://info", "index://files", "index://types",
                                      "index://constants", "index://callsites"})
         self.assertEqual(templates, {"decision://{record_id}"})
         self.assertEqual(info.version, __version__)
-
-    def test_tools_carry_annotations_and_the_polling_rule(self):
-        # Clients that read no server instructions (Lumo Desktop) see only
-        # the tools' descriptions and annotations.
-        async def go():
-            async with Client(self.server()) as c:
-                return {t.name: t for t in (await c.list_tools()).tools}
-        tools = run(go)
         for name in ("get_decision", "list_decisions", "verify_findings"):
             a = tools[name].annotations
             self.assertEqual((a.read_only_hint, a.destructive_hint, a.open_world_hint),
@@ -164,7 +151,7 @@ class ToolTests(ServerTestCase):
         self.assertIn("get_decision(record_id, wait_seconds=55)", tools["review_diff"].description)
         self.assertIn("MANUAL_REVIEW_REQUIRED needs a", tools["get_decision"].description)
 
-    def test_a_clean_review_is_queued_then_approved_with_its_record(self):
+    def test_a_clean_review_is_queued_then_approved_with_its_record_and_audit(self):
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
             submitted, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
         self.assertIn(submitted["status"], ("queued", "running", "done"))
@@ -172,19 +159,14 @@ class ToolTests(ServerTestCase):
         self.assertEqual(final["status"], "done")
         self.assertEqual(final["final_verdict"], "APPROVED_FOR_MERGE")
         rid = final["record_id"]
-        rec = json.loads((self.records / f"decision_{rid}.json").read_text(encoding="utf-8"))
+        rec = json.loads((self.local / f"decision_{rid}.json").read_text(encoding="utf-8"))
         interface = dict(rec["metadata"]["interface"])
         self.assertRegex(interface.pop("request_id"), r"^[0-9a-f]{16}$")
         self.assertEqual(interface, {"name": "mcp", "server_version": __version__,
-                                     "transport": "stdio", "caller": "stdio"})
+                                     "transport": "stdio", "caller": "stdio", "tenant": "local"})
         self.assertEqual(rec["inputs"]["diff_sha256"], final["diff_sha256"])
         self.assertFalse(marker_path(self.records, rid).exists())
         self.assertFalse((self.tmp / "coach_artifacts").exists())
-
-    def test_stdio_calls_are_audited_with_the_stdio_caller(self):
-        # ADR-0004: the guard runs on both transports
-        with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
-            _, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
         lines = [json.loads(l) for l in
                  (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual({(e["transport"], e["caller"]) for e in lines}, {("stdio", "stdio")})
@@ -207,19 +189,14 @@ class ToolTests(ServerTestCase):
         self.assertIn("memcpy overflows buf", found["blockers"][0])
         self.assertTrue(any("might leak" in q for q in found["questions"]))
 
-    def test_schema_invalid_replies_never_approve(self):
-        bad = {"verdict": "approve", "summary": "looks fine"}
-        with fake_ollama(bad, bad, bad):
-            _, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
-        self.assertEqual(final["status"], "done")
-        self.assertEqual(final["final_verdict"], adjudication.AGENT_FAILURE_VERDICT)
-        self.assertTrue(any(n.startswith("agent_failure:") for n in final["notes"]))
-
-    def test_an_unreachable_model_never_approves(self):
-        err = requests.exceptions.ConnectionError("refused")
-        with fake_ollama(err, err, err):
-            _, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
-        self.assertEqual(final["final_verdict"], adjudication.AGENT_FAILURE_VERDICT)
+    def test_schema_invalid_replies_and_an_unreachable_model_never_approve(self):
+        for bad in ({"verdict": "approve", "summary": "looks fine"},
+                    requests.exceptions.ConnectionError("refused")):
+            with fake_ollama(bad, bad, bad):
+                _, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
+            self.assertEqual(final["status"], "done", bad)
+            self.assertEqual(final["final_verdict"], adjudication.AGENT_FAILURE_VERDICT, bad)
+            self.assertTrue(any(n.startswith("agent_failure:") for n in final["notes"]), bad)
 
     def test_refused_input_is_recorded_at_once_without_a_model_call(self):
         server = self.server()
@@ -235,15 +212,9 @@ class ToolTests(ServerTestCase):
             self.assertEqual(res.structured_content["final_verdict"], verdict)
             self.assertTrue(any(n.startswith("input_refused:")
                                 for n in res.structured_content["notes"]))
-        self.assertEqual(len(list(self.records.glob("decision_*.json"))), 2)
+        self.assertEqual(len(list(self.local.glob("decision_*.json"))), 2)
 
-    def test_a_field_over_the_cap_is_a_tool_error(self):
-        res = self.call(self.server(), "review_diff",
-                        {"proposal": "p", "diff": "+" + "x" * MAX_FIELD_CHARS})
-        self.assertTrue(res.is_error)
-        self.assertIn("limit", res.content[0].text)
-
-    def test_index_name_cannot_leave_the_index_directory(self):
+    def test_an_index_name_outside_the_index_directory_or_a_field_over_the_cap_is_a_tool_error(self):
         # The files exist, so only the name check can refuse them.
         index = (REPO_ROOT / "repo_context.json").read_text(encoding="utf-8")
         (self.tmp / "outside.json").write_text(index, encoding="utf-8")
@@ -255,6 +226,10 @@ class ToolTests(ServerTestCase):
             res = self.call(server, "review_diff",
                             {"proposal": "p", "diff": DIFF, "index_name": name})
             self.assertTrue(res.is_error, name)
+        res = self.call(server, "review_diff",
+                        {"proposal": "p", "diff": "+" + "x" * MAX_FIELD_CHARS})
+        self.assertTrue(res.is_error)
+        self.assertIn("limit", res.content[0].text)
 
     def test_a_named_index_is_used(self):
         index = json.loads((REPO_ROOT / "repo_context.json").read_text(encoding="utf-8"))
@@ -262,7 +237,7 @@ class ToolTests(ServerTestCase):
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
             _, final = self.review(self.server(),
                                    {"proposal": "p", "diff": DIFF, "index_name": "base.json"})
-        rec = json.loads((self.records / f"decision_{final['record_id']}.json")
+        rec = json.loads((self.local / f"decision_{final['record_id']}.json")
                          .read_text(encoding="utf-8"))
         self.assertTrue(rec["metadata"]["repo_context_pack"]["index_file"].endswith("base.json"))
 
@@ -302,7 +277,7 @@ class VerifyTests(ServerTestCase):
         self.assertIn("no merge verdict", out["notes"][0])
         self.assertEqual((out["judge_version"], out["index"]),
                          (adjudication.JUDGE_VERSION, "committed"))
-        self.assertFalse(self.records.exists() and any(self.records.glob("decision_*")))
+        self.assertFalse(self.records.exists() and any(self.records.rglob("decision_*")))
 
     def test_a_quote_from_the_context_is_found_there(self):
         res = self.verify({"diff": "", "context": "uint8_t buf[8];",
@@ -383,12 +358,12 @@ class StatusTests(ServerTestCase):
     def test_the_job_is_stored_before_the_worker_can_take_it(self):
         queue = ReviewQueue(self.records, {"name": "mcp"}, run=lambda *a, **k: {})
         seen = []
-        real_put = queue._pending.put_nowait
+        real_remember = queue._remember
 
-        def put(record_id):
-            seen.append(queue.store.get(record_id)["state"])
-            real_put(record_id)
-        queue._pending.put_nowait = put
+        def remember(job):
+            seen.append(queue.store.get(job["record_id"])["state"])
+            real_remember(job)
+        queue._remember = remember
         queue.submit("p", DIFF)
         self.assertEqual(seen, ["queued"])
 
@@ -560,6 +535,16 @@ class TaskToolTests(ServerTestCase):
         self.assertEqual(json.loads((self.records / "tasks" / f"{self.task_id}.json")
                                     .read_text(encoding="utf-8"))["claim"]["worker"], "stdio")
 
+    def test_rules_for_paths_names_the_rules_that_cover_them(self):
+        found, bad = self.calls(
+            ("rules_for_paths", {"project": "demo", "paths": ["core/a.cpp", "README.md"]}),
+            ("rules_for_paths", {"project": "nope", "paths": ["core/a.cpp"]}))
+        self.assertEqual([r["rule"] for r in found.structured_content["rules"]],
+                         ["rules/core.md"])
+        self.assertEqual(found.structured_content["unmatched"], ["README.md"])
+        self.assertTrue(bad.is_error)
+        self.assertIn("no project 'nope'", bad.content[0].text)
+
     def test_a_refusal_and_a_malformed_item_are_tool_errors(self):
         early, bad = self.calls(
             ("submit_result", {"task_id": self.task_id, "items": [TASK_ITEM]}),
@@ -571,7 +556,6 @@ class TaskToolTests(ServerTestCase):
         self.assertEqual(self.board.list()[0]["state"], "open")
 
     def test_a_large_diff_read_takes_findings_or_a_note_and_the_note_is_hashed(self):
-        # ADR-0006, amendment of 2026-12-01: the large_diff_read kind (ld1).
         posted = [self.board.submit("large_diff_read", "demo", self.head,
                                     {"base": self.base})["task_id"] for _ in range(2)]
         blocker = {"finding": 0, "severity": "blocker", "file": "core/a.cpp",
@@ -579,10 +563,11 @@ class TaskToolTests(ServerTestCase):
                    "claim": "tick() stops at 10 and nothing reports the dropped ticks."}
         claimed, found, _, empty = self.calls(
             ("claim_task", {"task_id": posted[0]}),
-            ("submit_result", {"task_id": posted[0], "items": [blocker]}),
+            ("submit_result", {"task_id": posted[0], "items": [blocker],
+                               "note": "Read core/a.cpp."}),
             ("claim_task", {"task_id": posted[1]}),
             ("submit_result", {"task_id": posted[1], "items": [],
-                               "note": "Read the whole diff; nothing found."}))
+                               "note": "Read a.cpp; nothing found."}))
         self.assertTrue(Path(claimed.structured_content["diff"]["read_from"]).is_file())
         self.assertEqual(found.structured_content["result"]["blockers"][0]["claim"],
                          blocker["claim"])

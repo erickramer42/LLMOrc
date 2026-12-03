@@ -1,6 +1,4 @@
-"""The agent tools' log digests and the Ninja stale check, on synthetic
-logs and a synthetic build tree. No model, no network, no Ninja.
-"""
+"""Tests of the agent tools' log digests and Ninja stale check on synthetic logs and trees."""
 
 import contextlib
 import io
@@ -178,13 +176,10 @@ class NinjaStateTest(BuildTreeCase):
         report = ninja_state.check(tree, self.exe(tree))
         self.assertEqual([Path(m).name for m in report.missing], ["b.obj"])
 
-    def test_a_renamed_test_falls_back_to_its_suite(self):
+    def test_a_renamed_test_falls_back_to_its_suite_and_a_script_is_not_built(self):
         tree = self.tree()
         self.assertEqual(ninja_state.test_binary(tree, "CoreTest.Gone", None), self.exe(tree))
         self.assertIsNone(ninja_state.test_binary(tree, "Other.Gone", None))
-
-    def test_a_script_test_is_not_a_build_output(self):
-        tree = self.tree()
         exe = ninja_state.test_binary(tree, "ScriptTest.Py", None)
         self.assertTrue(ninja_state.check(tree, exe).not_built_here)
 
@@ -226,12 +221,10 @@ class CtestLogTest(unittest.TestCase):
         self.assertEqual(ctest_log.first_error(lines),
                          ["/w/tests/test_m.py:9: AssertionError: 1 != 2"])
 
-    def test_github_prefixes_are_stripped(self):
+    def test_github_prefixes_are_stripped_and_plain_tabs_kept(self):
         lines = clean_lines("build\tRun ctest\t2026-11-30T12:00:00.1234567Z  1/1 Test #1: A.b "
                             "....***Failed  0.10 sec\nbuild\tRun ctest\t2026-11-30T12:00:01Z x")
         self.assertEqual([r.name for r in ctest_log.parse(lines).failures()], ["A.b"])
-
-    def test_tabs_in_a_plain_log_are_kept(self):
         self.assertEqual(clean_lines("a\tb\tc\n\t 2 - X (Failed)"), ["a\tb\tc", "\t 2 - X (Failed)"])
 
 
@@ -239,11 +232,6 @@ class BuildLogTest(unittest.TestCase):
     def setUp(self):
         self.run_ = build_log.parse(clean_lines(BUILD_LOG))
         self.text = build_log.describe(self.run_)
-
-    def test_steps_errors_and_warnings_are_counted(self):
-        self.assertEqual(len(self.run_.steps), 4)
-        self.assertEqual(self.run_.warnings, 1)
-        self.assertEqual(self.run_.stopped, "ninja: build stopped: subcommand failed.")
 
     def test_a_shared_first_error_is_shown_once_with_a_count(self):
         self.assertEqual(self.text[:4], [
@@ -257,6 +245,7 @@ class BuildLogTest(unittest.TestCase):
         self.assertIn('  test_core.cpp.obj: LNK2019: unresolved external symbol "int f(void)" '
                       "referenced in function main", self.text)
         self.assertIn("  " + build_log._LOCKED_HINT, self.text)
+        self.assertEqual(self.run_.stopped, "ninja: build stopped: subcommand failed.")
 
     def test_gnu_errors_without_ninja_steps_fall_back_to_error_lines(self):
         run = build_log.parse(["/w/core/a.cpp:12:3: error: 'n' was not declared",
@@ -326,16 +315,12 @@ class FindingsTest(unittest.TestCase):
         self.assertIn("quote at 3, ignoring braces", line)
         self.assertIn("names: 3 of 4 in the file; helper_elsewhere in core/other.h", line)
 
-    def test_an_invented_quote_name_and_hedge_are_reported(self):
-        line, ok = self.facts()[1]
-        self.assertFalse(ok)
-        self.assertEqual(line, "2 core/closing.h:40: quote NOT in file; names: 0 of 1 in the "
-                               "file; no_such_gate NOWHERE; hedged ('might')")
-
-    def test_a_missing_file_and_a_missing_cite_fail(self):
-        facts = self.facts()
-        self.assertEqual(facts[2], ("3 core/missing.h:1: FILE NOT at this commit", False))
-        self.assertEqual(facts[3], ("4 no file:line cite", False))
+    def test_an_invented_quote_a_missing_file_and_a_missing_cite_fail(self):
+        self.assertEqual(self.facts()[1:], [
+            ("2 core/closing.h:40: quote NOT in file; names: 0 of 1 in the "
+             "file; no_such_gate NOWHERE; hedged ('might')", False),
+            ("3 core/missing.h:1: FILE NOT at this commit", False),
+            ("4 no file:line cite", False)])
 
     def test_an_exact_quote_far_from_its_line_fails(self):
         exact = findings.Finding(1, "", "core/closing.h", 40, "return nullptr;")
@@ -375,12 +360,14 @@ class CliTest(BuildTreeCase):
         self.assertIn("binary Release/test_core.exe: STALE", out)
         self.assertIn("rebuild before reading these failures", out)
 
-    def test_a_clean_log_exits_zero(self):
+    def test_a_clean_log_exits_zero_and_a_missing_one_two(self):
         log = Path(self.tmp.name) / "ok.log"
         log.write_text(" 1/1 Test #1: A.b ....   Passed    0.10 sec\n\n"
                        "100% tests passed, 0 tests failed out of 1\n", encoding="utf-8")
         self.assertEqual(self.run_cli("ctest", str(log), "--no-stale"),
                          (0, "ctest ok.log (0 KB): 1 tests, 0 failed\n"))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.run_cli("ctest", "no/such.log")[0], 2)
 
     def test_stale_lists_only_stale_binaries(self):
         self.assertEqual(self.run_cli("stale", "--build-dir", str(self.build))[0], 0)
@@ -395,10 +382,6 @@ class CliTest(BuildTreeCase):
         status, out = self.run_cli("build", str(log))
         self.assertEqual(status, 1)
         self.assertTrue(out.startswith("build build.log (1 KB): 4 failed steps, 1 warning lines"))
-
-    def test_a_missing_log_is_a_usage_error(self):
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(self.run_cli("ctest", "no/such.log")[0], 2)
 
     def test_runs_as_a_folder_from_another_directory(self):
         done = subprocess.run([sys.executable, str(REPO_ROOT / "agent_tools"), "stale",

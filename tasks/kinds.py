@@ -10,6 +10,7 @@ passed and unverified items; row, its columns in a listing; and whether it
 takes a diff, and an answer of no items with a note.
 """
 
+import re
 from typing import List, Optional, Tuple
 
 MAX_FINDINGS = 100
@@ -48,7 +49,7 @@ item needs no quote, but needs its reason.
 """
 
 LARGE_DIFF_READ = "large_diff_read"
-LARGE_DIFF_READ_VERSION = "ld1"
+LARGE_DIFF_READ_VERSION = "ld2"
 LARGE_DIFF_READ_INSTRUCTIONS = """\
 Large diff read. Review the change from this task's base commit to its
 commit. Read the diff first, at the read_from path under diff. Then read the
@@ -66,15 +67,18 @@ Answer with submit_result, one item per finding:
   claim     one plain sentence on what is wrong and what the quoted code shows
 
 Quote the code as it reads at this task's commit, from the file, never a
-removed line and never a line of the diff with its + or - mark. A blocker's
-claim must not hedge: no may, might, could, likely, possibly, seems to,
-appears to; a finding you are not sure of is a concern. An item whose quote
-is not in that file, or a blocker whose claim hedges, comes back once with
-the reason; resend it with the same number, fixed, or drop it. After that it
-is reported as unverified.
+removed line and never a line of the diff with its + or - mark. When the
+quote is from a changed part of the file, a claim that names code must name
+code from that part of the change. A blocker's claim must not hedge: no
+may, might, could, likely, possibly, seems to, appears to; a finding you are
+not sure of is a concern. An item whose quote is not in that file, whose
+claim names only code outside the changed part it quotes, or a blocker
+whose claim hedges, comes back once with the reason; resend it with the same
+number, fixed, or drop it. After that it is reported as unverified.
 
-If you read the whole diff and found nothing, send no items and a note: one
-line on what you read.
+Every answer carries a note: one line on what you read that names each
+changed file you read, by its path or its file name. If you read the whole
+diff and found nothing, send no items and the note.
 """
 
 
@@ -106,6 +110,18 @@ def note(value) -> str:
     if not isinstance(value, str) or len(value) > MAX_NOTE:
         raise PayloadError(f"the note must be text of at most {MAX_NOTE} characters")
     return value
+
+
+def unnamed(note: str, paths: List[str]) -> List[str]:
+    """The paths a note does not name, by the path or by its file name when
+    no other path shares that name."""
+    names = [p.rsplit("/", 1)[-1] for p in paths]
+
+    def named(text: str) -> bool:
+        return re.search(r"(?<![\w./-])" + re.escape(text) + r"(?![\w-])", note) is not None
+
+    return [p for p, n in zip(paths, names)
+            if not named(p) and not (names.count(n) == 1 and named(n))]
 
 
 # second_read

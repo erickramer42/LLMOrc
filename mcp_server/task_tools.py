@@ -1,6 +1,7 @@
 """The task board's worker tools (ADR-0006): list open tasks, claim one,
-and send its answer. Submitters use the CLI (python -m tasks); the board
-and its checks are the core's tasks package, which never imports mcp.
+send its answer, and list the rules that cover a project's paths.
+Submitters use the CLI (python -m tasks); the board and its checks are the
+core's tasks package, which never imports mcp.
 """
 
 from typing import Any, Literal
@@ -14,6 +15,10 @@ from pydantic import BaseModel, Field
 from mcp_server.guard import current_caller
 from tasks.board import Board, TaskError
 from tasks.kinds import MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES, VERDICTS
+from tasks.projects import ProjectError
+from tasks.projects import rules_for_paths as select_rules
+
+MAX_PATHS = 500
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False,
                         idempotent_hint=True, open_world_hint=False)
@@ -45,7 +50,7 @@ class AnswerItem(BaseModel):
 async def _run(fn, *args):
     try:
         return await anyio.to_thread.run_sync(fn, *args)
-    except TaskError as exc:
+    except (TaskError, ProjectError) as exc:
         raise ToolError(str(exc)) from None
 
 
@@ -54,8 +59,10 @@ def register(server: MCPServer, board: Board) -> None:
     @server.tool(annotations=READS)
     async def list_tasks(state: str = "open", limit: int = 20) -> dict[str, Any]:
         """Tasks on the board, newest first: id, kind, project, commit, state
-        (open, claimed, done or failed). Claim an open one with claim_task."""
-        rows = await _run(board.list, state or None, max(1, min(int(limit), 200)))
+        (open, claimed, done, failed or withdrawn). Claim an open one with claim_task.
+        Tasks held for other workers are not listed."""
+        rows = await _run(board.list, state or None, max(1, min(int(limit), 200)),
+                          current_caller.get())
         return {"tasks": rows}
 
     @server.tool(annotations=WRITES)
@@ -74,13 +81,25 @@ def register(server: MCPServer, board: Board) -> None:
         one item per finding. Each quote is checked against the file it
         names; a failing item comes back once with the reason (status retry:
         resend those items only), then is reported as unverified. A
-        large_diff_read answer with nothing found is no items and a note."""
+        large_diff_read answer carries a note naming each changed file read;
+        with nothing found it is no items and the note."""
         if len(items) > MAX_FINDINGS:
             raise ToolError(f"{len(items)} items, over the {MAX_FINDINGS} limit")
         if len(note) > MAX_NOTE:
             raise ToolError(f"the note is over {MAX_NOTE} characters")
         return await _run(board.submit_result, task_id, current_caller.get(),
                           [_fields(i) for i in items], note)
+
+
+    @server.tool(annotations=READS)
+    async def rules_for_paths(project: str, paths: list[str]) -> dict[str, Any]:
+        """The project's rule files whose paths: globs match any of the given
+        paths (relative to the project's root), each with the paths it
+        matched and the path to read it from, and the paths no rule covers.
+        Read the rules before changing those files."""
+        if len(paths) > MAX_PATHS:
+            raise ToolError(f"{len(paths)} paths, over the {MAX_PATHS} limit")
+        return await _run(select_rules, project, paths, board.projects_file)
 
 
 def _fields(item: AnswerItem) -> dict:

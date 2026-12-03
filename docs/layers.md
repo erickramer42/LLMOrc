@@ -146,7 +146,9 @@ side spent. The audit log traces every tool call, and its request id is
 stamped in the record of the review that call submitted. Over HTTP,
 `/metrics` serves the totals: reviews by verdict, model attempts by
 failure class, tokens and latency by role and provider, the queue
-(ADR-0010). Every change that can
+(ADR-0010); with the tracing extra, each review is one OpenTelemetry trace
+of its rounds and agent calls. `/healthz` and `/readyz` serve an
+orchestrator's probes (ADR-0014). Every change that can
 move a result is measured against a prediction and ship rule written
 before its first sample (ADR-0002), so a wrong answer traces to its
 prompt, grounding, guardrail or worker.
