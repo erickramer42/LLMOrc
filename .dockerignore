@@ -16,3 +16,5 @@ repo_context_cache.json
 gold_tests/run_*.json
 diff.log
 *.bak*
+web/node_modules
+web/dist

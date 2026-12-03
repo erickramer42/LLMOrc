@@ -1,6 +1,12 @@
+FROM node:24.5.0-slim AS dashboard
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
 FROM python:3.13.18-slim
 
-ARG REQUIREMENTS=requirements-otel.txt
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     LLMORCH_RECORDS_DIR=/data/records \
@@ -9,9 +15,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN apt-get update && apt-get install -y --no-install-recommends git     && rm -rf /var/lib/apt/lists/*     && useradd --create-home --uid 10001 llmorch && mkdir -p /data && chown llmorch /data
 WORKDIR /app
-COPY requirements.txt requirements-mcp.txt requirements-otel.txt ./
-RUN pip install --no-cache-dir -r "$REQUIREMENTS"
+COPY requirements.txt requirements-mcp.txt requirements-otel.txt requirements-web.txt ./
+RUN pip install --no-cache-dir -r requirements-otel.txt -r requirements-web.txt
 COPY --chown=llmorch . .
+COPY --from=dashboard --chown=llmorch /web/dist web/dist
 
 USER llmorch
 VOLUME ["/data"]

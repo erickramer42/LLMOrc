@@ -45,11 +45,14 @@ A separate package on top of the core ([ADR-0003](decisions/0003-mcp-server.md),
 | `mcp_server/metrics.py` | Counters and histograms in the Prometheus text format, and the `/metrics` endpoint for a read token ([ADR-0010](decisions/0010-request-ids-and-metrics.md)). |
 | `mcp_server/guard.py` | The middleware around every tool call and resource read: the caller, its scopes, the per-caller limits and the audit line; and the wrapper that audits HTTP requests refused before MCP. |
 | `mcp_server/tokens.py` | The token file (ids, scopes, SHA-256 hashes), minting and revoking, and the SDK token verifier over it. |
+| `mcp_server/web.py` | The optional web API under `/api`, its event stream, and the built dashboard under `/ui` ([ADR-0015](decisions/0015-web-api-and-dashboard.md)). |
 | `mcp_server/health.py` | The `/healthz` and `/readyz` probes ([ADR-0014](decisions/0014-containers.md)). |
 | `mcp_server/http_server.py` | Streamable HTTP: the startup checks (loopback or TLS, tokens present), Host and Origin checks, the app served by `uvicorn`. |
 | `requirements-mcp.txt` | `requirements.txt` plus the pinned SDK, `mcp==2.3.0`. |
+| `requirements-web.txt` | `requirements-mcp.txt` plus the pinned FastAPI, for the web API. |
 | `requirements-otel.txt` | `requirements-mcp.txt` plus the pinned OpenTelemetry API, SDK and OTLP/HTTP exporter, for the optional traces. |
 | `tests_mcp/test_server.py` | The server's tests: an in-process MCP client against the fake model, and a stdio launch from another directory. |
+| `tests_mcp/test_web.py` | The web API: tokens, scopes and tenants on every answer, the event stream to a review's end, the dashboard's files, and the Host check. |
 | `tests_mcp/test_tracing.py` | The traces: a faked job's span tree and attributes, and no setting or no extra meaning no tracing. |
 | `tests_mcp/test_durable.py` | Durable jobs (a crash after round 1 resumes at round 2 with one record, recovery by stored state, idempotency, cancel) and the metrics. |
 | `tests_mcp/test_tenancy.py` | Tenancy: another tenant's review refused and audited on every read path, a tenant quota, the queue taking tenants in turn, tenant tokens and the quota table. |
@@ -153,9 +156,10 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_tasks_large_diff.py` | The `large_diff_read` kind: the diff written at submit, its cap, the changed files listed, the checks on findings (quote, hedge, linkage), the note and the files it names. |
 | `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, against a fake `gh`. |
 | `Dockerfile`, `.dockerignore` | The server's image: pinned Python, git, the tracing extra, an unprivileged user, `/data` as the volume. |
+| `web/` | The dashboard: React and TypeScript built by Vite (`package.json` pins every package; `src/api.ts` the API client and the event stream reader, `src/App.tsx` the pages). |
 | `compose.yaml` | The server, Ollama with the GPU, and Jaeger under the `tracing` profile. |
 | `deploy/k8s/llmorch.yaml` | An example Kubernetes deployment: one replica, a read-only root, the token file from a Secret, the probes. |
-| `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-otel.txt`; the image built, the MCP tests run inside it, and its probes checked. |
+| `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-otel.txt`; the image built, the MCP tests run inside it, and its probes checked; the dashboard type-checked and built. |
 | `requirements.txt` | The core's one dependency, `requests`. |
 | `.gitignore` | Keeps out caches, virtual environments, model weights, golden-suite run files (`gold_tests/run_*.json`), the summary cache (`repo_context_cache.json`), the MCP server's records, indexes and token file (`mcp_records/`, `mcp_indexes/`, `mcp_tokens.json`), the task board's `projects.json` and local notes. |
 | `README.md` | The project in two minutes. |
@@ -169,4 +173,4 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `docs/file-map.md` | This file. |
 | `docs/portability_guide.md` | Adapting the tribunal to another codebase. |
 | `docs/history.md` | The dated engineering log. |
-| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools), ADR-0008 (the provider adapter), ADR-0009 (durable review jobs), ADR-0010 (request ids and metrics), ADR-0011 (prompt-injection cases), ADR-0012 (tenancy), ADR-0013 (pull request reviews) and ADR-0014 (containers and probes). |
+| `docs/decisions/` | ADR-0001 (model selection), ADR-0002 (adjudication and every measurement, predictions included), ADR-0003 (the MCP server), ADR-0004 (its HTTP transport, tokens, audit log and limits), ADR-0005 (checking other reviewers' findings), ADR-0006 (the task board), ADR-0007 (the agent tools), ADR-0008 (the provider adapter), ADR-0009 (durable review jobs), ADR-0010 (request ids and metrics), ADR-0011 (prompt-injection cases), ADR-0012 (tenancy), ADR-0013 (pull request reviews), ADR-0014 (containers and probes) and ADR-0015 (the web API and dashboard). |

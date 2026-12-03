@@ -54,7 +54,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install deps
-        run: pip install -r requirements-otel.txt
+        run: pip install -r requirements-otel.txt -r requirements-web.txt
       - name: Syntax check
         run: python -m py_compile $(ls mcp_server/*.py) $(ls tests_mcp/*.py)
       - name: Regression tests
@@ -79,3 +79,15 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/readyz)" = 503
           curl -s http://127.0.0.1:8765/readyz | grep -q "unreachable"
           docker logs llmorch
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.5.0'
+      - name: Type-check and build
+        working-directory: web
+        run: |
+          npm ci
+          npm run build

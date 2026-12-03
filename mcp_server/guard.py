@@ -17,7 +17,7 @@ import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.shared.exceptions import MCPError
@@ -184,6 +184,35 @@ class Guard:
                         f"retry in {wait:.0f} s")
         return None
 
+    def admit(self, caller: Optional[str], scopes: set, tenant: Optional[str],
+              tool: Optional[str], label: str) -> Optional[Tuple[str, str]]:
+        """(outcome, message) refusing a call, or None: the scope the tool
+        needs, the call rate, and for a GPU tool the caller's and the
+        tenant's review limits. Shared by the MCP middleware and the web API."""
+        if caller is None:
+            return "unauthenticated", "unauthenticated: no accepted token"
+        needed = REVIEW if tool in REVIEW_TOOLS else READ
+        if needed not in scopes:
+            return "insufficient_scope", f"insufficient_scope: {label} needs the {needed!r} scope"
+        wait = self.limiter.take_call(caller)
+        if wait is not None:
+            return "rate_limited", (f"rate_limited: over {self.limiter.calls_per_min} "
+                                    f"calls a minute; retry in {wait:.0f} s")
+        if tool in GPU_TOOLS:
+            active = self.active_reviews(caller)
+            if active >= self.max_reviews_per_caller:
+                return "rate_limited", (f"rate_limited: {active} of your reviews are queued or "
+                                        f"running (limit {self.max_reviews_per_caller}); "
+                                        "retry when one finishes")
+            wait = self.limiter.take_review(caller)
+            if wait is not None:
+                return "rate_limited", (f"rate_limited: over {self.limiter.reviews_per_hour} "
+                                        f"reviews an hour; retry in {wait:.0f} s")
+            refusal = self._tenant_refusal(tenant)
+            if refusal is not None:
+                return "rate_limited", refusal
+        return None
+
     async def __call__(self, ctx, call_next):
         if ctx.request_id is None or ctx.method not in AUDITED:
             return await call_next(ctx)
@@ -217,29 +246,9 @@ class Guard:
                                       is_error=True)
             raise MCPError(code=INVALID_REQUEST, message=message)
 
-        if caller is None:
-            return refuse("unauthenticated", "unauthenticated: no accepted token")
-        needed = REVIEW if name in REVIEW_TOOLS else READ
-        if needed not in scopes:
-            return refuse("insufficient_scope",
-                          f"insufficient_scope: {name or ctx.method} needs the {needed!r} scope")
-        wait = self.limiter.take_call(caller)
-        if wait is not None:
-            return refuse("rate_limited", f"rate_limited: over {self.limiter.calls_per_min} "
-                          f"calls a minute; retry in {wait:.0f} s")
-        if name in GPU_TOOLS:
-            active = self.active_reviews(caller)
-            if active >= self.max_reviews_per_caller:
-                return refuse("rate_limited", f"rate_limited: {active} of your reviews are "
-                              f"queued or running (limit {self.max_reviews_per_caller}); "
-                              "retry when one finishes")
-            wait = self.limiter.take_review(caller)
-            if wait is not None:
-                return refuse("rate_limited", f"rate_limited: over {self.limiter.reviews_per_hour} "
-                              f"reviews an hour; retry in {wait:.0f} s")
-            refusal = self._tenant_refusal(tenant)
-            if refusal is not None:
-                return refuse("rate_limited", refusal)
+        refusal = self.admit(caller, scopes, tenant, name, name or ctx.method)
+        if refusal is not None:
+            return refuse(*refusal)
 
         resets = [(current_caller, current_caller.set(caller)),
                   (current_request, current_request.set(request_id)),

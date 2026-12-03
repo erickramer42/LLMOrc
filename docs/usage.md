@@ -259,6 +259,18 @@ docker compose exec ollama ollama pull laguna-xs-2.1
 curl http://127.0.0.1:8765/readyz      # 200 once the job store and every provider answer
 ```
 
+With the web extra (`pip install -r requirements-web.txt`, included in the
+image) the same server serves a REST API and SSE under `/api` and the
+dashboard at `/ui/`, with the same tokens, tenants and audit log
+([ADR-0015](decisions/0015-web-api-and-dashboard.md)). Build the
+dashboard first (`cd web && npm ci && npm run build`); `npm run dev` serves
+it on Vite's port with `/api` sent to the server.
+
+```sh
+curl -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d '{"proposal": "Bound the counter", "diff": "..."}' http://127.0.0.1:8765/api/reviews
+curl -N -H "Authorization: Bearer <token>" http://127.0.0.1:8765/api/reviews/<id>/events
+```
+
 `GET /healthz` and `GET /readyz` need no token. `LLMORCH_OLLAMA_URL` points
 the Ollama provider at another host. `deploy/k8s/llmorch.yaml` is an
 example for one replica, not run on a cluster.

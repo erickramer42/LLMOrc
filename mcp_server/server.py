@@ -349,6 +349,44 @@ class Tribunal:
         raise ToolError(f"unknown review {record_id}: no queued, running or recorded "
                         "review on this server")
 
+    def submit(self, proposal: str, diff: str, context: str, header: bool,
+               index_name: Optional[str], idempotency_key: Optional[str], caller: str,
+               tenant: str, admin: bool, request_id: Optional[str]) -> dict:
+        """Queue a review for the caller's tenant and describe it; input the
+        check refuses is recorded at once, without a model call or the queue.
+        ToolError for bad input or a full queue. Blocks: run it off the event loop."""
+        for name, value in (("proposal", proposal), ("diff", diff), ("context", context)):
+            _check_text(name, value)
+        index_path = self.index_path(index_name)
+        if idempotency_key is not None and not IDEMPOTENCY_KEY.fullmatch(idempotency_key):
+            raise ToolError("idempotency_key: 1-128 letters, digits, dots, underscores "
+                            "or hyphens")
+        check = debate.check_input(proposal, diff, context, header, index_path)
+        if check["verdict"] is not None:
+            result = debate.run_debate(
+                proposal, diff, context, header_artifact=header, index_path=index_path,
+                records_dir=tenant_dir(self.settings.records_dir, tenant),
+                interface={**self.interface, "caller": caller, "tenant": tenant,
+                           "request_id": request_id})
+            self.metrics.review(DONE, result.get("decision_record_path"))
+            return self.describe(result["debate_id"], tenant=tenant, admin=admin)
+        try:
+            record_id = self.queue.submit(proposal, diff, context, header, index_path,
+                                          caller=caller, request_id=request_id,
+                                          idempotency_key=idempotency_key, tenant=tenant)
+        except QueueFull as exc:
+            raise ToolError(f"busy: {exc}; try again after a review finishes") from None
+        notes = []
+        if check.get("index_base_mismatch"):
+            notes.append("index_base_mismatch: the repo context index holds another version "
+                         f"of {', '.join(check['index_base_mismatch'])}; pass index_name "
+                         "with an index built from the diff's base")
+        if check.get("retrieval_error"):
+            notes.append(f"retrieval_error: {check['retrieval_error']}")
+        state = self.describe(record_id, tenant=tenant, admin=admin)
+        state["notes"] = notes + [n for n in state.get("notes", []) if n not in notes]
+        return state
+
     @staticmethod
     def _failed(record_id: str, error: Optional[str]) -> dict:
         return {"record_id": record_id, "status": FAILED, "final_verdict": None,
@@ -480,41 +518,10 @@ def _register_reviews(server: MCPServer, tribunal: Tribunal) -> None:
         A review takes minutes to tens of minutes: follow it with
         get_decision(record_id, wait_seconds=55) until status is done,
         failed or lost."""
-        for name, value in (("proposal", proposal), ("diff", diff), ("context", context)):
-            _check_text(name, value)
-        index_path = tribunal.index_path(index_name)
-        caller, tenant, admin = current_caller.get(), current_tenant.get(), current_admin.get()
-        request_id = current_request.get() or None
-        if idempotency_key is not None and not IDEMPOTENCY_KEY.fullmatch(idempotency_key):
-            raise ToolError("idempotency_key: 1-128 letters, digits, dots, underscores "
-                            "or hyphens")
-        check = await anyio.to_thread.run_sync(
-            debate.check_input, proposal, diff, context, header, index_path)
-        if check["verdict"] is not None:
-            # Refused without a model call; record it now, not after the queue.
-            result = await anyio.to_thread.run_sync(lambda: debate.run_debate(
-                proposal, diff, context, header_artifact=header, index_path=index_path,
-                records_dir=tenant_dir(tribunal.settings.records_dir, tenant),
-                interface={**tribunal.interface, "caller": caller, "tenant": tenant,
-                           "request_id": request_id}))
-            tribunal.metrics.review(DONE, result.get("decision_record_path"))
-            return tribunal.describe(result["debate_id"], tenant=tenant, admin=admin)
-        try:
-            record_id = tribunal.queue.submit(proposal, diff, context, header, index_path,
-                                              caller=caller, request_id=request_id,
-                                              idempotency_key=idempotency_key, tenant=tenant)
-        except QueueFull as exc:
-            raise ToolError(f"busy: {exc}; try again after a review finishes") from None
-        notes = []
-        if check.get("index_base_mismatch"):
-            notes.append("index_base_mismatch: the repo context index holds another version "
-                         f"of {', '.join(check['index_base_mismatch'])}; pass index_name "
-                         "with an index built from the diff's base")
-        if check.get("retrieval_error"):
-            notes.append(f"retrieval_error: {check['retrieval_error']}")
-        state = tribunal.describe(record_id, tenant=tenant, admin=admin)
-        state["notes"] = notes + [n for n in state.get("notes", []) if n not in notes]
-        return state
+        return await anyio.to_thread.run_sync(lambda: tribunal.submit(
+            proposal, diff, context, header, index_name, idempotency_key,
+            current_caller.get(), current_tenant.get(), current_admin.get(),
+            current_request.get() or None))
 
     @server.tool(annotations=SUBMITS)
     async def cancel_review(record_id: str) -> dict[str, Any]:
