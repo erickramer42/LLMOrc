@@ -33,7 +33,7 @@ class WatchTests(PullTestCase):
         self.assertEqual(self.watch(), [f"#5 waiting: read {task_id} is open"])
         self.answer(task_id, [blocker(severity="concern")])
         with mock.patch.dict(self.fake.status, statuses=PENDING):
-            self.assertEqual(self.watch(), ["#5 waiting on checks for the approval: ci=pending"])
+            self.assertEqual(self.watch(), ["#5 waiting on checks for the approval: 1 pending"])
         self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
         self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {self.head[:12]}"])
 

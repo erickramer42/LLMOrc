@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
@@ -32,9 +33,16 @@ class Checks(NamedTuple):
     def green(self) -> bool:
         return bool(self.passed) and not self.pending and not self.failed
 
+    def waiting(self) -> str:
+        """The pending checks as a count per state, such as "24 queued, 2 in progress"."""
+        states = Counter(p.rpartition("=")[2].replace("_", " ") for p in self.pending)
+        return ", ".join(f"{n} {state}" for state, n in states.most_common())
+
     def why(self, commit: str) -> str:
+        parts = [f"failed {', '.join(self.failed)}"] if self.failed else []
+        parts += [self.waiting()] if self.pending else []
         return (f"the checks at {commit[:12]} have not all passed: "
-                f"{', '.join(self.failed + self.pending) or 'none ran'}")
+                f"{'; '.join(parts) or 'none ran'}")
 
 
 class NotGreen(TaskError):

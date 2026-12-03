@@ -221,8 +221,8 @@ class FlowTests(PullTestCase):
         self.assertEqual(self.fake.posted, [])
 
     def test_require_checks_holds_an_approval_until_every_check_passed(self):
-        ci = [("none ran", []), ("ci=pending", [{"context": "ci", "state": "pending"}]),
-              ("ci=failure", [{"context": "ci", "state": "failure"}])]
+        ci = [("none ran", []), ("passed: 1 pending$", [{"context": "ci", "state": "pending"}]),
+              ("failed ci=failure$", [{"context": "ci", "state": "failure"}])]
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(rec["task_id"], [blocker(severity="concern")])
         for message, statuses in ci:
@@ -287,9 +287,10 @@ class FlowTests(PullTestCase):
         pr_review.review(self.board, "demo", 5, self.gh)
         fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
         self.fake.pull["head"]["sha"] = fix
-        pending = {"name": "build", "status": "in_progress", "conclusion": None}
+        pending = [{"name": n, "status": s, "conclusion": None}
+                   for n, s in (("build", "queued"), ("test", "in_progress"), ("lint", "queued"))]
         refusals = [("labels", [{"name": "safety"}], "labeled safety"),
-                    ("check_runs", [pending], "build=in_progress")]
+                    ("check_runs", pending, "passed: 2 queued, 1 in progress$")]
         for key, value, message in refusals:
             with self.subTest(message), \
                     mock.patch.dict(self.fake.runs if key == "check_runs" else self.fake.pull,

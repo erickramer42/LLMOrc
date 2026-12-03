@@ -104,7 +104,7 @@ def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -
 def _not_green(what: str, exc: NotGreen) -> str:
     if exc.checks.failed:
         return f"checks failed, {what} is not posted: {', '.join(exc.checks.failed)}"
-    return f"waiting on checks for {what}: {', '.join(exc.checks.pending) or 'none ran yet'}"
+    return f"waiting on checks for {what}: {exc.checks.waiting() or 'none ran yet'}"
 
 
 def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) -> List[str]:
