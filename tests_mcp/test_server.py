@@ -1,6 +1,8 @@
 """MCP server tests (ADR-0003): an in-process client calls every tool and resource on a fake model."""
 
+import _imp
 import contextlib
+import importlib
 import io
 import json
 import logging
@@ -27,6 +29,7 @@ import adjudication  # noqa: E402
 import agent_client  # noqa: E402
 import debate  # noqa: E402
 from mcp_server import __version__  # noqa: E402
+from mcp_server.board_code import load_fresh  # noqa: E402
 from mcp_server.jobs import ReviewQueue, marker_path  # noqa: E402
 from mcp_server.server import MAX_FIELD_CHARS, Settings, build_server  # noqa: E402
 from tasks.board import Board  # noqa: E402
@@ -608,6 +611,17 @@ class BoardReloadTests(TaskToolTests):
         self.assertIs(sys.modules["tasks"].board, started)
         self.assertIs(sys.modules["adjudication"], adjudication)
         self.assertIsNot(fresh.adjudication, adjudication)
+
+    def test_the_fresh_copy_loads_under_the_import_lock(self):
+        held = []
+        real = importlib.import_module
+
+        def spy(name):
+            held.append(_imp.lock_held())
+            return real(name)
+        with mock.patch("mcp_server.board_code.importlib.import_module", spy):
+            load_fresh()
+        self.assertEqual((held, _imp.lock_held()), ([True], False))
 
     def test_a_reload_that_fails_keeps_refusing_claims(self):
         started = self.mcp.board_code.loaded.board_module

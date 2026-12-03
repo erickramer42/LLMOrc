@@ -1,5 +1,6 @@
 """The server's copy of the task board's code, loaded afresh between calls when the disk's differs (ADR-0006)."""
 
+import _imp
 import importlib
 import sys
 import threading
@@ -23,6 +24,15 @@ class Loaded(NamedTuple):
 def load_fresh() -> dict:
     """A new copy of each module in MODULES, by name; sys.modules and the
     tasks package keep the copies the rest of the process uses."""
+    # trap: another thread's import during the swap would bind the fresh or a half-built copy
+    _imp.acquire_lock()
+    try:
+        return _swap_and_import()
+    finally:
+        _imp.release_lock()
+
+
+def _swap_and_import() -> dict:
     saved = {name: sys.modules.pop(name, None) for name in MODULES}
     attrs = {name: vars(tasks).pop(name.split(".")[1], None)
              for name in MODULES if name.startswith("tasks.")}
