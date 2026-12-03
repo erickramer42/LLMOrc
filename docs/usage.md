@@ -502,15 +502,15 @@ python scripts/main_pull.py
 It fetches `origin/dev` and refuses, with one `refused: <why>` line and
 exit 1, unless the checkout is on `dev`, `origin/dev` is a fast-forward of
 it, and that commit's latest push run of `ci.yml` passed. When the pull
-changes a file under `mcp_server/` (the tool schemas live there) or a file
-in the board's code hash (`tasks/board.py`, `kinds.py`, `projects.py`,
-`adjudication.py`, `diff_reader.py`), it lists the claimed tasks and
-refuses while any exists, naming each with its worker: an answer to a
-claim made under older board code is refused, and a server restart cuts
-off its worker. Otherwise it fast-forwards and prints one line: the
-range, the CI run, the `mcp_server/` files that need each MCP server
-restarted, and any board-code change, which the servers reload on their
-next call.
+changes a file the MCP server imports and does not reload (`RESTART_FILES`:
+`mcp_server/`, where the tool schemas live, and the core modules it
+imports) or a file in the board's code hash (`tasks/board.py`, `kinds.py`,
+`projects.py`, `adjudication.py`, `diff_reader.py`), it lists the claimed
+tasks and refuses while any exists, naming each with its worker: an answer
+to a claim made under older board code is refused, and a server restart
+cuts off its worker. Otherwise it fast-forwards and prints one line: the
+range, the CI run, the files that need each MCP server restarted, and any
+board-code change, which the servers reload for board calls.
 
 The merge runs with `LLMORC_MAIN_PULL=1` set. A local
 `reference-transaction` hook in `.git/hooks` that refuses moves of `dev`,

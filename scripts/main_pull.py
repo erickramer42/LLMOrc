@@ -13,7 +13,13 @@ BRANCH = "dev"
 WORKFLOW = "ci.yml"
 BOARD_CODE = ("tasks/board.py", "tasks/kinds.py", "tasks/projects.py",
               "adjudication.py", "diff_reader.py")
-RESTART_PREFIX = "mcp_server/"
+RESTART_FILES = ("adjudication.py", "agent_client.py", "config.py", "debate.py", "diff_reader.py",
+                 "mcp_server/__init__.py", "mcp_server/__main__.py", "mcp_server/board_code.py",
+                 "mcp_server/guard.py", "mcp_server/health.py", "mcp_server/http_server.py",
+                 "mcp_server/job_store.py", "mcp_server/jobs.py", "mcp_server/metrics.py",
+                 "mcp_server/server.py", "mcp_server/task_tools.py", "mcp_server/tokens.py",
+                 "mcp_server/tracing.py", "mcp_server/web.py", "profiles.py", "retrieval.py",
+                 "reviewer_prompt.py", "tasks/__init__.py")
 Run = Callable[[List[str], Optional[dict]], subprocess.CompletedProcess]
 
 
@@ -106,12 +112,12 @@ def pull(run: Run = _run) -> str:
         raise Refused(f"git merge-base failed: exit {ancestor.returncode}")
     run_id = ci_run(run, target)
     changed = _out(run, ["git", "diff", "--no-renames", "--name-only", head, target]).splitlines()
-    restart = [p for p in changed if p.startswith(RESTART_PREFIX)]
+    restart = [p for p in changed if p in RESTART_FILES]
     board = [p for p in changed if p in BOARD_CODE]
     if restart or board:
         held = claimed(run)
         if held:
-            raise Refused(f"{', '.join(restart + board)} change while tasks are claimed: "
+            raise Refused(f"{', '.join(sorted(set(restart + board)))} change while tasks are claimed: "
                           f"{', '.join(held)}")
     _out(run, ["git", "merge", "--ff-only", target], dict(os.environ, LLMORC_MAIN_PULL="1"))
     return _summary(head, target, run_id, changed, restart, board)

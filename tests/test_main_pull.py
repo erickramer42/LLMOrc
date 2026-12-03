@@ -15,6 +15,15 @@ _spec.loader.exec_module(main_pull)
 
 HEAD, TARGET = "a" * 40, "b" * 40
 GREEN = [{"databaseId": 7, "status": "completed", "conclusion": "success", "headSha": TARGET}]
+SERVER_IMPORTS = """
+import pathlib, sys
+import mcp_server.__main__, mcp_server.http_server, mcp_server.server, mcp_server.web
+root = pathlib.Path.cwd().resolve()
+for module in list(sys.modules.values()):
+    path = getattr(module, "__file__", None)
+    if path and pathlib.Path(path).resolve().is_relative_to(root):
+        print(pathlib.Path(path).resolve().relative_to(root).as_posix())
+"""
 CLAIM = {"tasks": [{"task_id": "task_20261203_000000_abcdef", "worker": "stdio"}]}
 
 
@@ -49,14 +58,14 @@ class FakeRun:
 
 class MainPullTests(unittest.TestCase):
     def test_pulls_only_when_safe(self):
-        mcp_change = (0, "mcp_server/task_tools.py\nREADME.md")
+        mcp_change = (0, "mcp_server/task_tools.py\ndebate.py\nREADME.md")
         board_change = (0, "tasks/board.py")
         claimed = (0, json.dumps(CLAIM))
         cases = [
             ("plain pull", {}, "pulled aaaaaaaaaaaa..bbbbbbbbbbbb (2 files, CI run 7 passed); "
                                "no server restart"),
             ("restart named", {("git", "diff"): mcp_change},
-             "restart the MCP servers for mcp_server/task_tools.py"),
+             "restart the MCP servers for mcp_server/task_tools.py, debate.py"),
             ("board reloads", {("git", "diff"): board_change},
              "board code changed (tasks/board.py): servers reload it"),
             ("claims ignored for other files", {("tasks", "list"): claimed}, "no server restart"),
@@ -78,7 +87,7 @@ class MainPullTests(unittest.TestCase):
             ("refused: gh missing", {("gh", "run"): (OSError("no gh"), "")}, "gh run list could not run"),
             ("refused: gh garbage", {("gh", "run"): (0, "not json")}, "printed no JSON"),
             ("refused: server claimed", {("git", "diff"): mcp_change, ("tasks", "list"): claimed},
-             "mcp_server/task_tools.py change while tasks are claimed: "
+             "debate.py, mcp_server/task_tools.py change while tasks are claimed: "
              "task_20261203_000000_abcdef (stdio)"),
             ("refused: board claimed", {("git", "diff"): board_change, ("tasks", "list"): claimed},
              "tasks/board.py change while"),
@@ -116,6 +125,16 @@ class MainPullTests(unittest.TestCase):
         with mock.patch.object(Path, "read_bytes", record):
             board._code_hash()
         self.assertEqual(sorted(read), sorted(main_pull.BOARD_CODE))
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp"), "the MCP SDK is not installed")
+    def test_restart_files_are_what_the_server_imports_and_does_not_reload(self):
+        done = subprocess.run([sys.executable, "-c", SERVER_IMPORTS], cwd=ROOT, capture_output=True,
+                              text=True, encoding="utf-8", check=True)
+        from mcp_server import board_code
+        reloaded = {name.replace(".", "/") + ".py" for name in board_code.MODULES
+                    if name.startswith("tasks.")}
+        self.assertEqual(sorted(set(done.stdout.split()) - reloaded),
+                         sorted(main_pull.RESTART_FILES))
 
 
 if __name__ == "__main__":
