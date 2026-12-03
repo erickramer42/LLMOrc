@@ -54,6 +54,7 @@ class Project:
     pair: Optional[PairRule] = None
     profile: Optional[Path] = None
     claim_minutes: int = CLAIM_MINUTES
+    refuse_pr_text: Tuple[str, ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
@@ -261,7 +262,14 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    pair=_pair_rule(entry.get("pair"), name),
                    profile=(path.parent / entry["profile"]).resolve()
                    if entry.get("profile") else None,
-                   claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name))
+                   claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
+                   refuse_pr_text=_texts(entry.get("refuse_pr_text", []), "refuse_pr_text", name))
+
+
+def _texts(value, key: str, name: str) -> Tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(t, str) and t.strip() for t in value):
+        raise ProjectError(f"project {name!r}: {key} takes a list of non-empty strings")
+    return tuple(value)
 
 
 def _claim_minutes(value, name: str) -> int:

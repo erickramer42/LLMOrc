@@ -48,7 +48,9 @@ class FakeGh:
 
     def __init__(self, head, base, state="open"):
         self.pull = {"number": 5, "state": state, "draft": False, "head": {"sha": head},
-                     "base": {"sha": base}, "labels": []}
+                     "base": {"sha": base}, "labels": [], "title": "Count ticks",
+                     "body": "Counts ticks up to ten."}
+        self.commits = [{"sha": head, "commit": {"message": "Count ticks"}}]
         self.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
         self.runs = {"check_runs": []}
         self.jobs = {}
@@ -65,6 +67,7 @@ class FakeGh:
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         answer = (self.status if path.endswith("/status") else
                   self.runs if "/check-runs" in path else
+                  self.commits if "/commits?" in path else
                   [self.pull] if "pulls?state=open" in path else self.pull)
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
 

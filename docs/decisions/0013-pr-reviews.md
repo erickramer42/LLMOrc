@@ -273,3 +273,25 @@ After two, a failed read posts its COMMENT as before and a withdrawn one
 stays stopped. A read whose claim expired with no answer reopens on the
 board (ADR-0006, board b9) rather than failing, and the waiting line
 names the expired claim.
+
+## Amendment (2026-12-03): no approval while a pull request carries attribution
+
+A project can refuse attribution text in its pull requests (tool
+footers, co-author trailers, session links), and an approval said
+nothing about it. A project now lists the text it refuses in
+`projects.json` as `refuse_pr_text`, a list of strings matched in any
+case (Havne's name a tool footer, a co-author trailer, a session link, a
+session trailer and the robot emoji; `projects.example.json` shows them). Before `pr-review` posts an
+APPROVE and before `pr-reapprove` approves, the pull request's title,
+body and every commit message on it are read through gh; any line that
+holds a refused string stops the approval, and nothing is posted or
+recorded for that head. A blocker or a COMMENT is still posted, since
+neither approves. When GitHub lists fewer commits than the pull request
+has, the approval stops too.
+
+`pr-watch` then posts one COMMENT naming each matching line and where it
+is (title, body line, or commit and line), and keeps a digest of the
+lines in `<records>/pr_attribution.json`; while the matching lines stay
+the same, later passes post nothing more and say the comment is posted.
+Every pass checks again, so a title or body edited clean, which is no
+new push, is approved on the next pass from the read already done.

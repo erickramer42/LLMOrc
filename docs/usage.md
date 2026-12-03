@@ -367,6 +367,11 @@ The review names the worker that read the change; a `workers` list in
 `projects.json` limits which workers' reads are posted. An `unrun_cancels`
 list of check name prefixes excuses a GitHub Actions job of that name
 canceled before any runner took it.
+A `refuse_pr_text` list of strings, such as `["Generated with",
+"Co-Authored-By"]`, stops any approval while the pull request's title, body
+or a commit message holds one in any case; `pr-watch` posts one COMMENT
+naming each such line, and approves on a later pass once the text is gone
+(ADR-0013, amendment of 2026-12-03).
 
 `pr-watch` takes the next safe step for every open pull request: it
 withdraws reads at older heads, submits a read of a new head or

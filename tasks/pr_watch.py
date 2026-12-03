@@ -1,12 +1,13 @@
 """The next safe step for each open pull request (ADR-0013); GitHub only through pr_review's gh."""
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from tasks import pr_review
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
-from tasks.pr_review import GitHub, NotEligible, NotGreen
+from tasks.pr_review import Attributed, GitHub, NotEligible, NotGreen
 from tasks.projects import Project, ProjectError
 
 
@@ -64,33 +65,54 @@ def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, s
         return f"held: {held[number]}{after}"
     if pull["draft"] and not drafts:
         return f"skipped: a draft{after}"
+    try:
+        return _next(board, proj, gh, number, head) + after
+    except Attributed as exc:
+        return _attributed(board, proj, gh, number, head, exc.matches) + after
+
+
+def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
     path = pr_review.record_path(board, proj.github, number, head)
     if not path.is_file():
         try:
             proj.resolve(head)
         except ProjectError:
             return (f"fetch: {head[:12]} is not in the clone "
-                    f"(git fetch origin pull/{number}/head){after}")
-        return _new_head(board, proj, gh, number, head) + after
+                    f"(git fetch origin pull/{number}/head)")
+        return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
     if record["review"]:
-        return f"reviewed: {record['review']['event']} at {head[:12]}{after}"
+        return f"reviewed: {record['review']['event']} at {head[:12]}"
     view = board.peek(record["task_id"])
     if view["state"] in (OPEN, CLAIMED):
         by = f" by {view['worker']}" if view.get("worker") else ""
-        return f"waiting: read {record['task_id']} is {view['state']}{by}{_reopened(view)}{after}"
+        return f"waiting: read {record['task_id']} is {view['state']}{by}{_reopened(view)}"
     if (view["state"] in (FAILED, WITHDRAWN)
             and len(record.get("earlier_reads") or []) < pr_review.FRESH_READS):
         out = pr_review.submit(board, proj.name, number, gh, fresh=True)
-        return (_submitted(out, head) + f", replacing {record['task_id']} ({view['state']})"
-                + after)
+        return _submitted(out, head) + f", replacing {record['task_id']} ({view['state']})"
     if view["state"] == WITHDRAWN:
-        return f"stopped: the read at {head[:12]} was withdrawn; nothing to post{after}"
+        return f"stopped: the read at {head[:12]} was withdrawn; nothing to post"
     try:
         out = pr_review.review(board, proj.name, number, gh, require_checks=True)
     except NotGreen as exc:
-        return _not_green("the approval", exc) + after
-    return f"posted: {out['review']['event']} at {head[:12]}{after}"
+        return _not_green("the approval", exc)
+    return f"posted: {out['review']['event']} at {head[:12]}"
+
+
+def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
+                matches: list) -> str:
+    """Posts the COMMENT naming the refused lines, unless the same lines were named last time."""
+    where = ", ".join(w for w, _ in matches)
+    digest = hashlib.sha256(json.dumps(matches).encode("utf-8")).hexdigest()
+    path = board.dir.parent / "pr_attribution.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if data.get(proj.name, {}).get(str(number)) == digest:
+        return f"blocked: refused text in {where}; the comment naming it is posted"
+    pr_review.post_attribution(gh, proj, number, head, matches)
+    data.setdefault(proj.name, {})[str(number)] = digest
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return f"blocked: refused text in {where}; posted COMMENT at {head[:12]}"
 
 
 def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:

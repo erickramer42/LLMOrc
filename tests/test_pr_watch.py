@@ -13,11 +13,13 @@ for p in (TESTS.parent, TESTS):
 
 from tasks import pr_review, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
+from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
 from test_tasks import at, stamp  # noqa: E402
 
 TASK = r"task_\d{8}_\d{6}_[0-9a-f]{6}"
 PENDING = [{"context": "ci", "state": "pending"}]
+REFUSED = ["Generated with", "Robot-Session", "\U0001f916"]
 
 
 class WatchTests(PullTestCase):
@@ -137,6 +139,45 @@ class WatchTests(PullTestCase):
         with self.assertRaisesRegex(TaskError, "already had 2 fresh reads"):
             pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
         self.assertEqual(self.fake.posted, [])
+
+    def test_refused_text_blocks_an_approval_until_it_is_edited_out(self):
+        for bad in ("Generated with", ["ok", ""], [3]):
+            self.configure(refuse_pr_text=bad)
+            with self.subTest(bad=bad), self.assertRaisesRegex(ProjectError, "refuse_pr_text"):
+                load_project("demo", self.projects)
+        self.configure(refuse_pr_text=REFUSED)
+        self.fake.pull["title"] = "Count ticks \U0001f916"
+        self.fake.pull["body"] = "Counts ticks.\n\nGenerated WITH `a tool`"
+        first, = self.watch()
+        self.answer(first.split()[3], [])
+        where = "refused text in title, body line 3"
+        self.assertEqual(self.watch(), [f"#5 blocked: {where}; posted COMMENT at {self.head[:12]}"])
+        self.assertEqual(self.watch(), [f"#5 blocked: {where}; the comment naming it is posted"])
+        posted, = self.fake.posted
+        self.assertEqual(posted["event"], "COMMENT")
+        self.assertIn("- title: ` Count ticks \U0001f916 `\n"
+                      "- body line 3: `` Generated WITH `a tool` ``", posted["body"])
+        self.fake.pull["title"] = "Count ticks"
+        self.fake.pull["body"] = "Counts ticks, generated from the spec."
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.assertEqual(len(self.board.list()), 1)
+
+    def test_a_refused_commit_message_blocks_a_reapproval(self):
+        self.configure(refuse_pr_text=REFUSED)
+        first, = self.watch()
+        self.answer(first.split()[3], [blocker(severity="concern")])
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
+        self.push(fix)
+        self.fake.commits.append({"sha": fix, "commit": {
+            "message": "Fix the count\n\nrobot-session: someone@example.com"}})
+        with self.assertRaisesRegex(pr_review.Attributed, f"commit {fix[:12]} line 3: robot-sess"):
+            pr_review.reapprove(self.board, "demo", 5, self.gh)
+        self.assertEqual(self.watch(), [f"#5 blocked: refused text in commit {fix[:12]} line 3; "
+                                        f"posted COMMENT at {fix[:12]}"])
+        self.assertIn("someone&#64;example.com", self.fake.posted[-1]["body"])
+        self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE", "COMMENT"])
+        self.assertEqual(len(self.board.list()), 1)
 
     def answer_as(self, task_id, worker, items, note="Read core/a.cpp."):
         self.board.claim(task_id, worker)

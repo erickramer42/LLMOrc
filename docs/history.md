@@ -354,6 +354,11 @@ changed.
   pytest runs, and `tests` reads a test log without ctest. The MCP
   server's description and the command line's help no longer name a
   codebase. Tests 373.
+- No approval while a pull request carries attribution (ADR-0013
+  amendment): a project's `refuse_pr_text` stops `pr-review` and
+  `pr-reapprove` from approving while the title, body or a commit message
+  holds a refused string; `pr-watch` posts one COMMENT naming each line
+  and approves from the same read once the text is gone. Tests 375.
 
 ## Features and measurements, in detail
 
