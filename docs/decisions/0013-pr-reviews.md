@@ -119,3 +119,14 @@ The review says what it rests on: the commits are taken to address the
 concerns, which is a file-level check, not a read of the fix. A record
 for the new head keeps the concern files, so a later fix push chains
 from it on the same terms.
+
+## Amendment (2026-12-03): a merge of main after an approval
+
+Merging main into an approved pull request, to resolve a conflict with
+another merge, dismisses the approval too. `pr-reapprove` also takes a
+head that descends from the approved head when the pull request's diff
+against its new merge base with main is byte-identical to the approved
+head's diff against its merge base, apart from files main deleted, and
+every check at the head passed. The safety and abi exclusion stands:
+code merged from main can interact with the change, and CI is the only
+check of that. The review says it is not a full read of the merged tree.

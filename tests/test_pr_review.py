@@ -203,6 +203,38 @@ class FlowTests(BoardTestCase):
             pr_review.reapprove(self.board, "demo", 5, self.gh)
         self.assertEqual(len(self.fake.posted), 2)
 
+    def test_a_merge_of_main_alone_is_reapproved(self):
+        root = self.tmp / "proj"
+        pr_head = self.commit_on(self.head, "README.md", "pr line\n")
+        self.fake.pull["head"]["sha"] = pr_head
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker(severity="concern")],
+                    note="Read core/a.cpp and README.md.")
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
+                         APPROVE)
+        _git(root, "checkout", "-q", "-B", "main2", self.base)
+        _git(root, "rm", "-q", "README.md")
+        _git(root, "commit", "-qm", "main drops the readme")
+        main2 = _git(root, "rev-parse", "HEAD")
+        _git(root, "checkout", "-q", "fix")
+        _git(root, "rm", "-q", "README.md")
+        merged = _git(root, "commit-tree", _git(root, "write-tree"), "-p", pr_head, "-p", main2,
+                      "-m", "merge main")
+        target = root / "core" / "a.cpp"
+        target.write_text(target.read_text(encoding="utf-8") + "int more = 2;\n", encoding="utf-8")
+        _git(root, "add", "core/a.cpp")
+        changed = _git(root, "commit-tree", _git(root, "write-tree"), "-p", pr_head, "-p", main2,
+                       "-m", "merge main and change more")
+        self.fake.pull["base"]["sha"] = main2
+        self.fake.pull["head"]["sha"] = changed
+        with self.assertRaisesRegex(TaskError, "differs from the approved one"):
+            pr_review.reapprove(self.board, "demo", 5, self.gh)
+        self.fake.pull["head"]["sha"] = merged
+        out = pr_review.reapprove(self.board, "demo", 5, self.gh)
+        self.assertEqual((out["review"]["event"], out["base"]), (APPROVE, main2))
+        self.assertIn("byte-identical to the approved one apart from files main deleted "
+                      "(README.md)", self.fake.posted[-1]["body"])
+
     def test_a_new_push_needs_its_own_read(self):
         pr_review.submit(self.board, "demo", 5, self.gh)
         self.fake.pull["head"]["sha"] = self.base

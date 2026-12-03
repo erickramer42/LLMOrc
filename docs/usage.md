@@ -333,8 +333,10 @@ amendment of 2026-12-03):
 python -m tasks pr-review --project <name> --pr <n> --confirmed "3=line 133 scans the raw header text"
 ```
 
-A push that only fixes an approval's concerns is approved without a read
-when its commits change only the files those concerns name, it descends
+A push that only fixes an approval's concerns, or only merges main in, is
+approved without a read when its commits change only the files those
+concerns name (or its change against main is byte-identical to the
+approved one, apart from files main deleted), it descends
 from the approved head, every check at the head passed, and the pull
 request has no `safety` or `abi` label; otherwise run `pr-submit`
 (ADR-0013, amendment of 2026-12-03):

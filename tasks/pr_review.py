@@ -288,10 +288,24 @@ def _fix_base(proj: Project, approvals: List[dict], head: str) -> dict:
     raise TaskError("no approval at an earlier head that the new head descends from: run pr-submit")
 
 
+def _same_change(proj: Project, prior: dict, head: str, main: str) -> Tuple[str, List[str]]:
+    """The head's merge base with main and the paths main deleted, when the change
+    against that base is byte for byte the approved one apart from those paths."""
+    base = proj.git("merge-base", main, head).strip()
+    gone = [n for n in proj.git("diff", "-z", "--name-only", "--diff-filter=D", prior["base"], base)
+            .split("\0") if n]
+    spec = ["--", "."] + [f":(exclude,literal){n}" for n in gone]
+    old = proj.git("diff", "--no-color", "--no-ext-diff", prior["base"], prior["head"], *spec)
+    new = proj.git("diff", "--no-color", "--no-ext-diff", base, head, *spec)
+    if not old or old != new:
+        raise TaskError("the change against main differs from the approved one")
+    return base, gone
+
+
 def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = None) -> dict:
     """Approves a new head whose commits since an approved head change only the
-    files that approval's concerns name, with every check at the head passed
-    (ADR-0013); anything else needs a full read from pr-submit."""
+    files that approval's concerns name, or only merge main in, with every check
+    at the head passed (ADR-0013); anything else needs a full read from pr-submit."""
     proj = _project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -311,18 +325,30 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
         raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None
     files = _concern_files(board, prior)
     outside = [n for n in changed if n not in files]
+    base, gone = prior["base"], None
     if not commits or outside:
-        raise TaskError(f"the commits since {prior['head'][:12]} change files no concern names: "
-                        f"{', '.join(outside) or 'none changed'}; run pr-submit")
+        try:
+            base, gone = _same_change(proj, prior, head, proj.resolve(pull["base"]))
+        except (TaskError, ProjectError) as exc:
+            raise TaskError(f"the commits since {prior['head'][:12]} change files no concern names: "
+                            f"{', '.join(outside) or 'none changed'}, and {exc}; "
+                            "run pr-submit") from None
     passed, other = gh.checks(head)
     if other or not passed:
         raise TaskError(f"the checks at {head[:12]} have not all passed: "
                         f"{', '.join(other) or 'none ran'}")
-    body = (f"Re-approved {head[:12]}: the {commits} commits since the approval at "
-            f"{prior['head'][:12]} change only {', '.join(changed)}, files that approval's "
-            f"concerns name, and every check at this head passed ({', '.join(passed)}). "
-            "This is not a full read: the commits are taken to address those concerns.")
-    record = {"repo": proj.github, "pr": number, "head": head, "base": prior["base"],
+    checks = f"every check at this head passed ({', '.join(passed)})"
+    if gone is None:
+        body = (f"Re-approved {head[:12]}: the {commits} commits since the approval at "
+                f"{prior['head'][:12]} change only {', '.join(changed)}, files that approval's "
+                f"concerns name, and {checks}. This is not a full read: the commits are "
+                "taken to address those concerns.")
+    else:
+        body = (f"Re-approved {head[:12]}: it merges main into the approval at "
+                f"{prior['head'][:12]}, its change against main is byte-identical to the "
+                f"approved one apart from files main deleted ({', '.join(gone) or 'none'}), "
+                f"and {checks}. This is not a full read of the merged tree.")
+    record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "created_utc": _now(), "task_id": None, "reapproved_from": prior["head"],
               "concern_files": files, "review": _post(gh, proj, number, head, APPROVE, body)}
     _save(path, record)
