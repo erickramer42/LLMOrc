@@ -78,3 +78,24 @@ name every changed file it read, so an approval now also needs the worker
 to say it read each one; that is still a claim, not a proof, and the
 empty-reply risk above stands. A reviewed head's earlier review is not
 changed.
+
+## Amendment (2026-12-03): an unverified concern checked by hand
+
+The board's checks reject some true findings: linkage cannot place a
+claim about code that is missing, such as a `chmod` that was never
+added (STATUS backlog #24). Each one left a pull request at COMMENT with
+no blocker. `pr-review --confirmed N=HOW` now lets an unverified finding
+count as checked when someone has checked it by hand at the head and
+says how:
+
+- Only a finding the worker sent as a concern. An unverified blocker
+  still blocks an approval, whatever a hand check says.
+- The finding must be unverified in this read, and `HOW` must be given.
+- The review lists each such finding with its claim and `HOW` under its
+  own heading, so the approval says which part rests on a hand check.
+- It replaces a COMMENT already posted at that head (the record keeps
+  the earlier review); it never replaces an APPROVE or REQUEST_CHANGES,
+  and it posts nothing if the confirmations still leave a COMMENT.
+
+The decision still comes from checked items alone: a hand check stands
+in for the board's quote check on that finding, and is recorded as one.

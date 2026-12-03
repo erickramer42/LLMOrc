@@ -10,7 +10,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks claim <task_id> [--worker name]
     python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
     python -m tasks pr-submit --project havne --pr <n>
-    python -m tasks pr-review --project havne --pr <n> [--wait 600]
+    python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -74,7 +74,19 @@ def _parser() -> argparse.ArgumentParser:
         p.add_argument("--project", required=True)
         p.add_argument("--pr", type=int, required=True)
     pv.add_argument("--wait", type=float, default=0, help="seconds to wait for the answer")
+    pv.add_argument("--confirmed", action="append", default=[], metavar="N=HOW",
+                    help="an unverified concern checked by hand at the head, and how (ADR-0013)")
     return parser
+
+
+def _confirmed(pairs: list) -> dict:
+    out = {}
+    for pair in pairs:
+        finding, sep, how = pair.partition("=")
+        if not sep or not finding.strip().isdigit():
+            raise TaskError(f"--confirmed takes N=HOW, not {pair!r}")
+        out[int(finding)] = how
+    return out
 
 
 def main(argv=None) -> int:
@@ -101,7 +113,8 @@ def main(argv=None) -> int:
         elif args.command == "pr-submit":
             out = pr_review.submit(board, args.project, args.pr)
         elif args.command == "pr-review":
-            out = pr_review.review(board, args.project, args.pr, wait=args.wait)
+            out = pr_review.review(board, args.project, args.pr, wait=args.wait,
+                                   confirmed=_confirmed(args.confirmed))
         else:
             out = board.submit_result(args.task_id, args.worker, _load(args.items), args.note)
     except (TaskError, OSError, json.JSONDecodeError) as exc:

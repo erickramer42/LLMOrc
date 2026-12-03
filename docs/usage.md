@@ -325,7 +325,13 @@ python -m tasks pr-review --project <name> --pr <n> [--wait 600]   # once answer
 ```
 
 A new push needs its own `pr-submit`; a head already reviewed is not
-posted again.
+posted again, except that `--confirmed N=HOW` replaces a COMMENT left by
+an unverified concern once it is checked by hand at the head (ADR-0013,
+amendment of 2026-12-03):
+
+```sh
+python -m tasks pr-review --project <name> --pr <n> --confirmed "3=line 133 scans the raw header text"
+```
 
 ## Agent tools
 

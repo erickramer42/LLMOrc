@@ -155,6 +155,13 @@ class Board:
             self._write(task)
         return view
 
+    def sent_item(self, task_id: str, finding: int) -> Optional[dict]:
+        """The last item a worker sent for a finding, as sent, checked or not."""
+        task = self._read(task_id)
+        items = [o["item"] for a in task["attempts"] for o in a["outcomes"]
+                 if o["finding"] == finding and o.get("item")]
+        return items[-1] if items else None
+
     def wait(self, task_id: str, seconds: float) -> None:
         """Returns once the task is done or failed, or the time is up."""
         deadline = time.monotonic() + max(0.0, seconds)

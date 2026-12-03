@@ -70,10 +70,13 @@ class DecideTests(unittest.TestCase):
             ("concerns only", view(concerns=[blocker(severity="concern")]), APPROVE),
             ("no items with a note", view(note="Read the whole diff."), APPROVE),
             ("a changed file left unnamed", view(note="Read it.", unread=["core/a.cpp"]), COMMENT),
+            ("an unverified item confirmed", view(note="Read it.", unverified=unverified), APPROVE,
+             [1]),
+            ("another item confirmed", view(note="Read it.", unverified=unverified), COMMENT, [2]),
         ]
-        for name, v, event in cases:
+        for name, v, event, *confirmed in cases:
             with self.subTest(name):
-                self.assertEqual(pr_review.decide(v)[0], event)
+                self.assertEqual(pr_review.decide(v, *confirmed)[0], event)
 
     def test_the_body_cites_each_blocker_with_its_line_and_quote(self):
         text = "int count = 0;\n" + NEW_LINE + "\n"
@@ -129,6 +132,35 @@ class FlowTests(BoardTestCase):
         self.assertIn("core/a.cpp:2", self.fake.posted[0]["body"])
         pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(len(self.fake.posted), 1)
+
+    def test_a_hand_check_turns_an_unverified_concern_into_an_approval(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        missing = blocker(severity="concern", quote="tick(42);", claim="tick() is never called.")
+        self.answer(rec["task_id"], [missing])
+        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp.")
+        first = pr_review.review(self.board, "demo", 5, self.gh)["review"]
+        self.assertEqual(first["event"], COMMENT)
+        refusals = [({0: ""}, "say how it was checked"), ({3: "read it"}, "not unverified")]
+        for confirmed, message in refusals:
+            with self.subTest(message), self.assertRaisesRegex(TaskError, message):
+                pr_review.review(self.board, "demo", 5, self.gh, confirmed=confirmed)
+        out = pr_review.review(self.board, "demo", 5, self.gh,
+                               confirmed={0: "grep finds no caller at the head"})
+        self.assertEqual((out["review"]["event"], out["earlier"]), (APPROVE, [first]))
+        self.assertIn("checked by hand at this head:\n\n- `core/a.cpp`: tick() is never called."
+                      " Checked: grep finds no caller at the head", out["review"]["body"])
+        with self.assertRaisesRegex(TaskError, "already has a APPROVE review"):
+            pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "again"})
+        self.assertEqual(len(self.fake.posted), 2)
+
+    def test_an_unverified_blocker_cannot_be_confirmed_by_hand(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        missing = blocker(quote="tick(42);")
+        self.answer(rec["task_id"], [missing])
+        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp.")
+        with self.assertRaisesRegex(TaskError, "sent as a blocker"):
+            pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "read it"})
+        self.assertEqual(self.fake.posted, [])
 
     def test_a_new_push_needs_its_own_read(self):
         pr_review.submit(self.board, "demo", 5, self.gh)

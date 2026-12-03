@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from tasks import kinds
 from tasks.board import DONE, FAILED, Board, TaskError, _now
@@ -53,8 +53,9 @@ class GitHub:
         return (data or {}).get("id")
 
 
-def decide(view: dict) -> Tuple[Optional[str], str]:
-    """The review event for a task's view and why, or (None, "") while it is unanswered."""
+def decide(view: dict, confirmed: Iterable[int] = ()) -> Tuple[Optional[str], str]:
+    """The review event for a task's view and why, or (None, "") while it is
+    unanswered. A confirmed finding is an unverified concern checked by hand."""
     if view["state"] == FAILED:
         return COMMENT, f"The read failed: {view.get('failure') or 'no reason given'}."
     if view["state"] != DONE:
@@ -62,7 +63,7 @@ def decide(view: dict) -> Tuple[Optional[str], str]:
     result = view["result"]
     if result["blockers"]:
         return REQUEST_CHANGES, ""
-    if result["unverified"]:
+    if {u["finding"] for u in result["unverified"]} - set(confirmed):
         return COMMENT, ("Not every quote could be checked against the code, "
                          "so this is not an approval.")
     if result.get("unread"):
@@ -100,8 +101,10 @@ def _item(item: dict, show: Callable[[str], Optional[str]], with_quote: bool) ->
     return out + "\n\n" + _fenced(item["quote"]) if with_quote else out
 
 
-def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]]) -> str:
-    """The review's body: what was read, why, the blockers with their quotes, the concerns."""
+def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]],
+           confirmed: Iterable[Tuple[dict, str]] = ()) -> str:
+    """The review's body: what was read, why, the blockers with their quotes,
+    the concerns, and each unverified concern checked by hand with how."""
     diff = view.get("diff") or {}
     out = [f"Reviewed {view['commit'][:12]} against {str(diff.get('base', ''))[:12]}: "
            f"{diff.get('changed_lines')} changed lines in {diff.get('changed_files')} files."]
@@ -112,7 +115,11 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
         out += ["", "Blockers:", ""] + [_item(i, show, True) for i in result["blockers"]]
     if result.get("concerns"):
         out += ["", "Concerns:", ""] + [_item(i, show, False) for i in result["concerns"]]
-    if event == APPROVE and not result.get("concerns"):
+    confirmed = list(confirmed)
+    if confirmed:
+        out += ["", "Concerns the board could not check, checked by hand at this head:", ""]
+        out += [_item(i, show, False) + f" Checked: {how}" for i, how in confirmed]
+    if event == APPROVE and not result.get("concerns") and not confirmed:
         out += ["", "No defects found."]
     return MENTION.sub("&#64;", "\n".join(out))
 
@@ -182,10 +189,27 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None)
     return record
 
 
+def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[Tuple[dict, str]]:
+    unverified = {u["finding"] for u in (view.get("result") or {}).get("unverified", [])}
+    out = []
+    for finding, how in sorted(confirmed.items()):
+        item = board.sent_item(view["task_id"], finding) if finding in unverified else None
+        if item is None:
+            raise TaskError(f"finding {finding} is not unverified in this read")
+        if item.get("severity") != "concern":
+            raise TaskError(f"finding {finding} was sent as a {item.get('severity')}; "
+                            "only an unverified concern can be confirmed by hand")
+        if not how.strip():
+            raise TaskError(f"finding {finding}: say how it was checked")
+        out.append((item, how.strip()))
+    return out
+
+
 def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
-           wait: float = 0) -> dict:
+           wait: float = 0, confirmed: Optional[Dict[int, str]] = None) -> dict:
     """Posts the review of the pull request's head once its task is answered;
-    before that, returns the task's state."""
+    before that, returns the task's state. Confirmed findings replace a
+    COMMENT posted for them."""
     proj = _project(board, project)
     gh = gh or GitHub(proj.github)
     head = _open_pull(gh, number)["head"]
@@ -193,20 +217,27 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if not path.is_file():
         raise TaskError(f"no read of #{number} at its head {head[:12]}: run pr-submit")
     record = json.loads(path.read_text(encoding="utf-8"))
-    if record["review"]:
+    if record["review"] and not confirmed:
         return record
+    if record["review"] and record["review"]["event"] != COMMENT:
+        raise TaskError(f"#{number} at {head[:12]} already has a {record['review']['event']} review")
     if wait:
         board.wait(record["task_id"], wait)
     view = board.get(record["task_id"])
-    event, why = decide(view)
+    checked = _confirmations(board, view, confirmed or {})
+    event, why = decide(view, (confirmed or {}).keys())
     if event is None:
         return {**record, "state": view["state"]}
+    if checked and event != APPROVE:
+        raise TaskError(f"the confirmations leave this review a {event}: {why}")
 
     def show(file: str) -> Optional[str]:
         try:
             return proj.show(head, file)
         except ProjectError:
             return None
-    record["review"] = _post(gh, proj, number, head, event, render(view, event, why, show))
+    if record["review"]:
+        record.setdefault("earlier", []).append(record["review"])
+    record["review"] = _post(gh, proj, number, head, event, render(view, event, why, show, checked))
     _save(path, record)
     return record
