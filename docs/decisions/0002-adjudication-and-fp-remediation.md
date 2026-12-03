@@ -6712,6 +6712,17 @@ copy posts the review; the next qualifying read takes its place. Since the
 31st pairs every core and safety read, the 40 now lean to reads outside
 those areas, and the write-up says so beside each precision.
 
+### Amendment (2026-12-03): precision by judge version
+
+Judge j9 (this ADR, "Board Linkage j9") changes which items the board
+passes: an item j8 left unverified for linkage alone can pass under j9.
+The 40 reads span the change, and each task records the judge version
+that checked it. Each precision and its Wilson interval is therefore
+reported three times: for the units of reads checked by j8, for those
+checked by j9, and pooled. The result names how many units, blockers
+and concerns apart, each version contributed. The ship rules read the
+pooled numbers, as registered.
+
 ## Thirty-First Measurement: Havne's Sessions and Lumo on the Same Reads
 
 **Status (2026-12-03): registered, not run. No paired task has been
