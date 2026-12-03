@@ -38,14 +38,16 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
 
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
-               drafts: bool = False) -> List[str]:
+               drafts: bool = False, fetch: bool = False) -> List[str]:
     """One pass over the open pull requests: one line per pull request saying
-    what was done or what it waits on, then one per worktree pruned."""
+    what was done or what it waits on, then one per worktree pruned. With
+    fetch, the heads and bases the clone lacks are fetched first."""
     proj = pr_review.github_project(board, project)
     gh = gh or GitHub(proj.github)
     held = holds(board, project)
-    lines = []
-    for pull in gh.pulls():
+    pulls = gh.pulls()
+    lines = pr_review.fetch(proj, pulls) if fetch else []
+    for pull in pulls:
         try:
             lines.append(f"#{pull['number']} {_step(board, proj, gh, pull, held, drafts)}")
         except (TaskError, ProjectError) as exc:

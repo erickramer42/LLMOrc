@@ -67,14 +67,17 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tasks/board.py` | The store (one JSON record per task, a lock file per change), claims, the quote check on an answer, the one retry, the denylist check, the submitter's view and its cost counts. |
 | `tasks/projects.py` | `projects.json`: a project's root, rules, always-listed files, denylist, never-listed paths, worktree folder, workers and excused check prefixes; the checkout at a commit, the worktrees `pr-submit` adds and removes, the rules whose globs match, working-tree reads with their hashes. Runs git with `--no-optional-locks`. |
 | `tasks/kinds.py` | The task kinds, `second_read` and `large_diff_read`: each one's payload, item shape, what the board checks, the submitter's result and the worker's instructions (model-facing, versioned). |
-| `tasks/pr_review.py` | A pull request to a `large_diff_read` at its head, and the checked answer to a GitHub review whose event follows rules ([ADR-0013](decisions/0013-pr-reviews.md)). The one `tasks` module with network access, through `gh` with the token in `LLMORC_GH_TOKEN`. |
+| `tasks/pr_review.py` | A pull request to a `large_diff_read` at its head, and the checked answer to a GitHub review whose event follows rules ([ADR-0013](decisions/0013-pr-reviews.md)). The one `tasks` module with network access: `gh` with the token in `LLMORC_GH_TOKEN`, and `git fetch` over https with none. |
 | `tasks/pr_watch.py` | `pr-watch`: one pass over a project's open pull requests, taking each one's next safe step through `pr_review`; the holds file. |
-| `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `withdraw`, `claim`, `submit-result`, `pr-submit`, `pr-review`, `pr-reapprove`, `pr-watch`, `pr-hold`, `rules`. |
+| `tasks/pr_service.py` | `pr-watch` for a scheduler: one pass under a lock, its rotating log, the health file and the thresholds `pr-watch-health` checks; the token from the environment, redacted from every line written. |
+| `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `withdraw`, `claim`, `submit-result`, `pr-submit`, `pr-review`, `pr-reapprove`, `pr-watch`, `pr-hold`, `pr-watch-service`, `pr-watch-health`, `rules`. |
+| `scripts/run_tasks.py` | `python -m tasks` from any working directory, for a scheduled task. |
 | `projects.example.json` | The shape of the git-ignored `projects.json`. |
 | `tests/test_tasks.py` | The board's tests on a temporary repository with a worktree. |
 | `tests/test_tasks_large_diff.py` | `large_diff_read`'s tests on the same repository. |
 | `tests/test_pr_review.py` | Pull request reviews against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch` against the same fake. |
+| `tests/test_pr_service.py` | The scheduled pass against the same fake. |
 
 ## Agent tools
 
@@ -158,6 +161,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_tasks_large_diff.py` | The `large_diff_read` kind: the diff written at submit, its cap, the changed files listed, the checks on findings (quote, hedge, linkage), the note and the files it names. |
 | `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, checks before an approval, the worker list, the worktree `pr-submit` makes, and re-approvals, against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch`: each push's next step in turn, withdrawals, holds, drafts and an unfetched head. |
+| `tests/test_pr_service.py` | The scheduled pass: one at a time, its health file and thresholds, the token kept out of what it writes, log rotation and the fetch of missing commits. |
 | `Dockerfile`, `.dockerignore` | The server's image: pinned Python, git, the tracing extra, an unprivileged user, `/data` as the volume. |
 | `web/` | The dashboard: React and TypeScript built by Vite (`package.json` pins every package; `src/api.ts` the API client and the event stream reader, `src/App.tsx` the pages). |
 | `compose.yaml` | The server, Ollama with the GPU, and Jaeger under the `tracing` profile. |

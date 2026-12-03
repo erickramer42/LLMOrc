@@ -205,3 +205,42 @@ steps. An excused check counts neither as passed nor as failed, and at
 least one other check must have passed. The approval names each excused
 check. A cancel after a runner took the job still fails, as does every
 cancel when the project lists no prefix.
+
+## Amendment (2026-12-03): pr-watch as a scheduled task
+
+Havne's code owners file names this reviewing account for every path (Havne
+#85), so a Havne merge needs its approval. `pr-watch` ran as a loop inside
+an agent session, and when the session ended no pull request could merge.
+The reviewer now runs from the operating system's scheduler:
+
+- **`pr-watch-service --project <name>`** runs one pass and exits, for a
+  scheduled task every five minutes. A pass fetches the open pull
+  requests' heads and bases the clone lacks, by commit id over https with
+  no credentials, then runs `pr-watch`, which itself still never fetches.
+  The fetch needs a public repository; a private one fails each pass, and
+  the health check reports it.
+- **One pass at a time.** A pass holds an operating-system lock on
+  `<records>/pr_watch/<name>.lock`; a pass that finds it held does nothing
+  and exits 0. The system frees the lock when the process ends, so a
+  crashed pass never blocks the next one; a hung pass stops the passes,
+  and the health check reports them as stale.
+- **A log and a health file.** Each pass appends its lines to
+  `<records>/pr_watch/<name>.log`, rotated at 1 MB with five old files
+  kept, and rewrites `<name>.health.json`: the last pass's times, result
+  (`ok`, `error`, `token_missing` or `token_rejected`), actions and errors,
+  the last good pass, the failed passes in a row, and the token's expiry
+  from GitHub's `github-authentication-token-expiration` header.
+- **The token.** It is read from `LLMORC_GH_TOKEN` in the environment
+  and, on Windows, from the stored user or machine environment, so a
+  scheduled task needs no copy of it. Every line written replaces it, and
+  anything shaped like a GitHub token, with `[token]`.
+- **`pr-watch-health --project <name>`** exits 1 and names each problem:
+  no pass has succeeded, the last good pass is older than 20 minutes,
+  three passes in a row failed, the last pass found the token missing or
+  rejected (HTTP 401, or 403 other than a rate limit), or the token
+  expires within seven days. Each threshold is a flag.
+
+Havne's merges now depend on the reviewing machine being on, awake and
+holding a valid token. The health check reports these problems; it does
+not notify anyone by itself, and Havne's documented break-glass path
+remains the way around an outage.

@@ -378,6 +378,53 @@ request has no `safety` or `abi` label; otherwise run `pr-submit`
 python -m tasks pr-reapprove --project <name> --pr <n>
 ```
 
+### pr-watch as a scheduled task
+
+`pr-watch-service` runs one `pr-watch` pass for a scheduler, and
+`pr-watch-health` says whether those passes are keeping up (ADR-0013,
+amendment of 2026-12-03):
+
+```sh
+python -m tasks pr-watch-service --project <name> [--drafts]   # exit 0 when the pass succeeded or another pass was running
+python -m tasks pr-watch-health --project <name> [--stale-minutes 20] [--errors 3] [--expiry-days 7]
+```
+
+Each pass fetches the open pull requests' heads and bases the clone lacks,
+by commit id from `https://github.com/<github>.git` with no credentials (a
+public repository), then runs `pr-watch`. It appends its lines to
+`<records>/pr_watch/<name>.log` (moved to `.log.1` at 1 MB, five old files
+kept) and rewrites `<records>/pr_watch/<name>.health.json`: the last pass's
+times, result, actions and errors, the last good pass, the failed passes in
+a row and the token's expiry as GitHub reports it. A lock on
+`<records>/pr_watch/<name>.lock` lets one pass run at a time; the system
+frees it when a pass's process ends. The token comes from `LLMORC_GH_TOKEN`
+in the environment (on Windows, also the stored user or machine
+environment) and is replaced by `[token]` in every line written.
+
+`pr-watch-health` exits 1 and lists each problem when no pass has
+succeeded, the last good pass is older than `--stale-minutes`, `--errors`
+passes in a row failed, the last pass found the token missing or rejected
+(HTTP 401, or 403 other than a rate limit), or the token expires within
+`--expiry-days`.
+
+On Windows, register a pass every five minutes from `cmd.exe` in the
+checkout whose `mcp_records` the board uses (the path to `run_tasks.py`
+sets the working directory, which Task Scheduler does not):
+
+```bat
+schtasks /Create /TN "llmorch pr-watch <name>" /SC MINUTE /MO 5 /RU %USERNAME% /RP * /F ^
+  /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" pr-watch-service --project <name> --drafts"
+schtasks /Run /TN "llmorch pr-watch <name>"
+python -m tasks pr-watch-health --project <name>
+```
+
+`/RP *` asks for the account's password, so the task runs whether or not
+the account is logged on, with its user environment, where
+`LLMORC_GH_TOKEN` is set. New tasks start only on AC power: on
+a laptop, clear that condition in Task Scheduler. A sleeping machine runs
+no passes, which `pr-watch-health` reports as stale. Remove the task with
+`schtasks /Delete /TN "llmorch pr-watch <name>" /F`.
+
 ## Agent tools
 
 Short answers about builds, tests, findings and mutants, with no model

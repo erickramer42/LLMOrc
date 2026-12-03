@@ -16,6 +16,9 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks pr-reapprove --project havne --pr <n>
     python -m tasks pr-watch --project havne [--once] [--every 120] [--drafts]
     python -m tasks pr-hold --project havne --pr <n> (--reason "..." | --release)
+    python -m tasks pr-watch-service --project havne [--drafts]
+    python -m tasks pr-watch-health --project havne [--stale-minutes 20] [--errors 3]
+        [--expiry-days 7]
     python -m tasks rules --project havne <path> [<path> ...]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
@@ -29,6 +32,9 @@ pr-submit posts a large_diff_read of a pull request's change; pr-review
 posts its checked answer as a review, as the account whose token is in
 LLMORC_GH_TOKEN (ADR-0013). pr-watch takes the next safe step for each open
 pull request and prints one line per pull request; pr-hold keeps one out of it.
+pr-watch-service runs one fetched, locked, logged pr-watch pass for a
+scheduled task and rewrites its health file; pr-watch-health exits 1 and
+says why when that file shows a stale, failing or token problem.
 rules lists the project's rule files whose paths: globs match the given paths.
 """
 
@@ -36,9 +42,10 @@ import argparse
 import json
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
-from tasks import pr_review, pr_watch
+from tasks import pr_review, pr_service, pr_watch
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
@@ -110,6 +117,18 @@ def _parser() -> argparse.ArgumentParser:
     held = ph.add_mutually_exclusive_group(required=True)
     held.add_argument("--reason", help="why it is held")
     held.add_argument("--release", action="store_true")
+    sv = sub.add_parser("pr-watch-service",
+                        help="One fetched, locked, logged pr-watch pass for a scheduled task")
+    sv.add_argument("--project", required=True)
+    sv.add_argument("--drafts", action="store_true", help="also act on draft pull requests")
+    hc = sub.add_parser("pr-watch-health", help="Exit 1 and say why when the service needs attention")
+    hc.add_argument("--project", required=True)
+    hc.add_argument("--stale-minutes", type=float, default=pr_service.STALE_MINUTES,
+                    help="alert when the last good pass is older than this")
+    hc.add_argument("--errors", type=int, default=pr_service.ERRORS_IN_A_ROW,
+                    help="alert after this many failed passes in a row")
+    hc.add_argument("--expiry-days", type=float, default=pr_service.EXPIRY_DAYS,
+                    help="alert when the token expires within this many days")
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
@@ -130,6 +149,28 @@ def _watch(board: Board, args) -> int:
             time.sleep(max(1.0, args.every))
         except KeyboardInterrupt:
             return 0
+
+
+def _service(board: Board, args) -> int:
+    try:
+        health = pr_service.run_pass(board, args.project, drafts=args.drafts)
+    except pr_service.Busy as exc:
+        print(json.dumps({"skipped": str(exc)}))
+        return 0
+    except OSError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps(health, indent=2, ensure_ascii=False))
+    return 0 if health["last_pass"]["result"] == pr_service.OK else 1
+
+
+def _health(board: Board, args) -> int:
+    health = pr_service.read_health(pr_service.paths(board, args.project).health)
+    found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
+                                args.errors, args.expiry_days)
+    print(json.dumps({"healthy": not found, "problems": found, "health": health},
+                     indent=2, ensure_ascii=False))
+    return 1 if found else 0
 
 
 def _confirmed(pairs: list) -> dict:
@@ -158,6 +199,10 @@ def main(argv=None) -> int:
     board = Board()
     if args.command == "pr-watch":
         return _watch(board, args)
+    if args.command == "pr-watch-service":
+        return _service(board, args)
+    if args.command == "pr-watch-health":
+        return _health(board, args)
     try:
         if args.command == "submit":
             payload = {"files": args.files, "question": args.question}

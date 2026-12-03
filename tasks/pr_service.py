@@ -1,0 +1,209 @@
+"""pr-watch as a scheduled job (ADR-0013): one locked pass, a rotating log and a health file."""
+
+import json
+import os
+import re
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable, Iterator, List, NamedTuple, Optional
+
+from tasks import pr_review, pr_watch
+from tasks.board import Board, TaskError
+from tasks.pr_review import TOKEN_VAR, GitHub
+from tasks.projects import ProjectError
+
+if os.name == "nt":
+    import msvcrt
+    import winreg
+else:
+    import fcntl
+
+LOG_BYTES = 1_000_000
+LOG_KEEP = 5
+STALE_MINUTES = 20
+ERRORS_IN_A_ROW = 3
+EXPIRY_DAYS = 7
+OK, ERROR, TOKEN_MISSING, TOKEN_REJECTED = "ok", "error", "token_missing", "token_rejected"
+REJECTED = re.compile(r"HTTP 40[13]\b")
+TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
+ACTED = re.compile(r"^(?:#\d+ (?:posted|reapproved|submitted):|removed )|\(withdrew ")
+MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+
+
+class Busy(TaskError):
+    """Another pass holds the project's lock."""
+
+
+class Paths(NamedTuple):
+    lock: Path
+    log: Path
+    health: Path
+
+
+def paths(board: Board, project: str) -> Paths:
+    folder = board.dir.parent / "pr_watch"
+    return Paths(folder / f"{project}.lock", folder / f"{project}.log",
+                 folder / f"{project}.health.json")
+
+
+@contextmanager
+def lock(path: Path) -> Iterator[None]:
+    """Holds an operating-system lock on the file for one pass; the system frees
+    it when the process ends, so a crashed pass never blocks the next."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as handle:
+        try:
+            _lock(handle, True)
+        except OSError:
+            raise Busy(f"another pass holds {path.name}") from None
+        try:
+            yield
+        finally:
+            _lock(handle, False)
+
+
+def _lock(handle, take: bool) -> None:
+    if os.name == "nt":
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK if take else msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB if take else fcntl.LOCK_UN)
+
+
+def token() -> str:
+    """The token from this process's environment; on Windows, else from the
+    stored user environment, then the machine's, where setx puts it."""
+    value = os.environ.get(TOKEN_VAR, "").strip()
+    if value or os.name != "nt":
+        return value
+    for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                      (winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV)):
+        try:
+            with winreg.OpenKey(hive, key) as opened:
+                value = str(winreg.QueryValueEx(opened, TOKEN_VAR)[0]).strip()
+        except OSError:
+            continue
+        if value:
+            return value
+    return ""
+
+
+def redact(text: str, secret: str) -> str:
+    """The text with the token, and anything shaped like a GitHub token, replaced."""
+    if secret:
+        text = text.replace(secret, "[token]")
+    return TOKEN_SHAPES.sub("[token]", text)
+
+
+def append_log(path: Path, lines: List[str], max_bytes: int = LOG_BYTES,
+               keep: int = LOG_KEEP) -> None:
+    """Appends the lines; a log at max_bytes or over first moves to .1, the
+    older ones up by one, and the one past keep is dropped."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file() and path.stat().st_size >= max_bytes:
+        for n in range(keep - 1, 0, -1):
+            older = path.with_name(f"{path.name}.{n}")
+            if older.is_file():
+                os.replace(older, path.with_name(f"{path.name}.{n + 1}"))
+        os.replace(path, path.with_name(f"{path.name}.1"))
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.writelines(f"{line}\n" for line in lines)
+
+
+def read_health(path: Path) -> Optional[dict]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _write_health(path: Path, health: dict) -> None:
+    part = path.with_name(path.name + ".part")
+    part.write_text(json.dumps(health, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(part, path)
+
+
+def _stamp(now: Callable[[], datetime]) -> str:
+    return now().astimezone().isoformat(timespec="seconds")
+
+
+def _watch(board: Board, project: str, gh: Optional[GitHub], secret: str,
+           drafts: bool) -> tuple:
+    """The pass's result, its lines and the token's expiry (None when unread)."""
+    if gh is None and not secret:
+        return TOKEN_MISSING, [f"error: {TOKEN_VAR} is not set"], None
+    expiry = None
+    try:
+        gh = gh or GitHub(pr_review.github_project(board, project).github, token=secret)
+        expiry = gh.token_expiry()
+        lines = pr_watch.watch_once(board, project, gh, drafts=drafts, fetch=True)
+    except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
+        lines = [f"error: {exc}"]
+    errors = [line for line in lines if " error: " in f" {line}"]
+    if any(REJECTED.search(e) and "rate limit" not in e.lower() for e in errors):
+        return TOKEN_REJECTED, lines, expiry
+    return (ERROR if errors else OK), lines, expiry
+
+
+def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitHub] = None,
+             secret: Optional[str] = None, now: Callable[[], datetime] = datetime.now,
+             log_bytes: int = LOG_BYTES, log_keep: int = LOG_KEEP) -> dict:
+    """One pr-watch pass under the project's lock, logged, with the health file
+    rewritten; raises Busy when another pass is running."""
+    where = paths(board, project)
+    secret = token() if secret is None else secret
+    with lock(where.lock):
+        started = _stamp(now)
+        result, lines, expiry = _watch(board, project, gh, secret, drafts)
+        lines = [redact(line, secret) for line in lines]
+        finished = _stamp(now)
+        prior = read_health(where.health) or {}
+        health = {
+            "project": project,
+            "last_pass": {"started": started, "finished": finished, "result": result,
+                          "actions": [line for line in lines if ACTED.search(line)],
+                          "errors": [line for line in lines if " error: " in f" {line}"]},
+            "last_ok": finished if result == OK else prior.get("last_ok"),
+            "errors_in_a_row": 0 if result == OK else int(prior.get("errors_in_a_row", 0)) + 1,
+            "token_expires": expiry or prior.get("token_expires"),
+        }
+        append_log(where.log, [f"{started} {line}" for line in lines]
+                   + [f"{finished} pass {result}"], log_bytes, log_keep)
+        _write_health(where.health, health)
+    return health
+
+
+def _expires_at(text: str) -> Optional[datetime]:
+    try:
+        return datetime.strptime(text.replace(" UTC", ""), "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def problems(health: Optional[dict], now: datetime, stale_minutes: float = STALE_MINUTES,
+             errors_in_a_row: int = ERRORS_IN_A_ROW,
+             expiry_days: float = EXPIRY_DAYS) -> List[str]:
+    """Why the reviewer needs attention, or an empty list; now is timezone-aware."""
+    if not health:
+        return ["no pass has written a health file yet"]
+    out, last = [], health.get("last_pass") or {}
+    if last.get("result") == TOKEN_MISSING:
+        out.append(f"{TOKEN_VAR} is not set in the pass's environment")
+    elif last.get("result") == TOKEN_REJECTED:
+        out.append(f"GitHub rejected the token in {TOKEN_VAR} (401 or 403): replace it")
+    ok = health.get("last_ok")
+    if not ok:
+        out.append("no pass has succeeded yet")
+    elif now - datetime.fromisoformat(ok) > timedelta(minutes=stale_minutes):
+        minutes = int((now - datetime.fromisoformat(ok)).total_seconds() // 60)
+        out.append(f"the last good pass was {minutes} minutes ago, at {ok}")
+    failed = int(health.get("errors_in_a_row", 0))
+    if failed >= errors_in_a_row:
+        out.append(f"{failed} passes in a row failed; the last: "
+                   f"{'; '.join(last.get('errors') or []) or last.get('result')}")
+    expires = _expires_at(health.get("token_expires") or "")
+    if expires and expires - now <= timedelta(days=expiry_days):
+        out.append(f"the token expires at {health['token_expires']}")
+    return out

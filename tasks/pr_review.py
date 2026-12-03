@@ -80,22 +80,37 @@ class GitHub:
             raise TaskError(f"set {TOKEN_VAR} to the reviewing account's token")
         self.repo, self._token, self._run = repo, token, run
 
-    def _api(self, path: str, method: str = "GET", body: Optional[dict] = None):
+    def _gh(self, args: List[str], what: str, data: Optional[bytes] = None) -> bytes:
         env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
         env["GH_TOKEN"] = self._token
-        args = ["gh", "api", "-X", method, f"repos/{self.repo}/{path}"]
-        data = None
-        if body is not None:
-            args += ["--input", "-"]
-            data = json.dumps(body).encode("utf-8")
         try:
-            out = self._run(args, input=data, capture_output=True, env=env, check=False)
+            out = self._run(["gh", "api", *args], input=data, capture_output=True, env=env,
+                            check=False)
         except OSError as exc:
             raise TaskError(f"gh could not run: {exc}") from None
         if out.returncode != 0:
             detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
-            raise TaskError(f"gh api {method} {path} failed: {detail}")
-        return json.loads((out.stdout or b"null").decode("utf-8") or "null")
+            raise TaskError(f"gh api {what} failed: {detail}")
+        return out.stdout or b""
+
+    def _api(self, path: str, method: str = "GET", body: Optional[dict] = None):
+        args = ["-X", method, f"repos/{self.repo}/{path}"]
+        data = None
+        if body is not None:
+            args += ["--input", "-"]
+            data = json.dumps(body).encode("utf-8")
+        out = self._gh(args, f"{method} {path}", data)
+        return json.loads(out.decode("utf-8") or "null")
+
+    def token_expiry(self) -> Optional[str]:
+        """When GitHub says the token expires, such as "2027-03-03 02:46:55 UTC",
+        or None for a token without an expiry; a rejected token raises."""
+        head = self._gh(["-i", "rate_limit"], "GET rate_limit").decode("utf-8", "replace")
+        for line in head.replace("\r", "").split("\n\n", 1)[0].splitlines():
+            name, sep, value = line.partition(":")
+            if sep and name.strip().lower() == "github-authentication-token-expiration":
+                return value.strip()
+        return None
 
     def pull(self, number: int) -> dict:
         return _pull(self._api(f"pulls/{number}"))
@@ -247,6 +262,25 @@ def github_project(board: Board, name: str) -> Project:
     if not proj.github:
         raise TaskError(f"project {name!r} names no github repository in projects.json")
     return proj
+
+
+def fetch(proj: Project, pulls: List[dict]) -> List[str]:
+    """Fetches into the clone each open pull request's head and base it lacks, by
+    commit id over https with no credentials; one line when the fetch failed."""
+    missing = []
+    for sha in dict.fromkeys(s for p in pulls for s in (p["head"], p["base"])):
+        try:
+            proj.resolve(sha)
+        except ProjectError:
+            missing.append(sha)
+    if not missing:
+        return []
+    try:
+        proj.git("fetch", "--quiet", "--no-tags", f"https://github.com/{proj.github}.git",
+                 *missing)
+    except ProjectError as exc:
+        return [f"fetch error: {exc}"]
+    return []
 
 
 def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None) -> dict:
