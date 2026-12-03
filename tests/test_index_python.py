@@ -112,24 +112,27 @@ class PythonIndexTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("git"), "git not installed")
     def test_the_profile_picks_the_language_layers_and_files_git_keeps(self):
         repo = self.tmp / "repo"
-        for rel, text in (("lib/stats.py", '"""Pure math."""\nLIMIT = 3\n'),
-                          ("cli/main.py", "def main(:\n"),
-                          ("core/x.h", "#define GEN 1\n"),
-                          ("venv/lib/site.py", '"""Installed."""\n'),
+        for rel, text in (("proj/lib/stats.py", '"""Pure math."""\nLIMIT = 3\n'),
+                          ("proj/cli/main.py", "def main(:\n"),
+                          ("proj/core/x.h", "#define GEN 1\n"),
+                          ("proj/venv/lib/site.py", '"""Installed."""\n'),
                           (".gitignore", "venv/\n")):
             (repo / rel).parent.mkdir(parents=True, exist_ok=True)
             (repo / rel).write_text(text, encoding="utf-8")
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
         git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
-        subprocess.run(git + ["add", "lib"], check=True)
+        subprocess.run(git + ["add", "proj/lib"], check=True)
         subprocess.run(git + ["commit", "-q", "-m", "c"], check=True)
-        idx = indexer.build_index(str(repo), use_llm=False, profile=python_profile(self.tmp))
+        blob = subprocess.run(git + ["rev-parse", "HEAD:proj/lib/stats.py"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        idx = indexer.build_index(str(repo / "proj"), use_llm=False,
+                                  profile=python_profile(self.tmp))
         self.assertEqual([(f["path"], f["layer"], f["purpose"]) for f in idx["files"]],
                          [("cli/main.py", "cli", ""), ("lib/stats.py", "lib", "Pure math.")])
         self.assertEqual((idx["language"], idx["parse_errors"]), ("python", ["cli/main.py"]))
         self.assertEqual(idx["constants"], [{"name": "LIMIT", "value": "3", "kind": "const",
                                              "file": "lib/stats.py"}])
-        self.assertIsNotNone(idx["files"][1]["blob"])
+        self.assertEqual(idx["files"][1]["blob"], blob)
 
     def test_a_profile_without_an_index_builds_none(self):
         toy = profiles.load(profiles.DEFAULT.parent / "toy")

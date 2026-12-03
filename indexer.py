@@ -487,7 +487,7 @@ def _git_blobs(root: Path, rels: List[str]) -> Dict[str, str]:
     try:
         ids = subprocess.run(
             ["git", "-C", str(root), "hash-object", "--stdin-paths"],
-            input="\n".join(rels) + "\n", capture_output=True, text=True,
+            input="".join(f"{root / rel}\n" for rel in rels), capture_output=True, text=True,
             check=True).stdout.split()
     except (OSError, subprocess.CalledProcessError):
         return {}
