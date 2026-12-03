@@ -93,6 +93,13 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   uninjected controls; 30 runs, about 2 hours of GPU. Its result orders
   backlog #23. Next: build the 8 injected fixtures, then the runs.
 
+- **Thirtieth measurement, registered (ADR-0002), not run:** whether the
+  board's passed findings on pull request reads are right. Every passed
+  blocker and concern of the next 40 reads is labeled blind at the
+  commit; precision is split by worker. Its rules decide whether
+  `pr-watch` posts REQUEST_CHANGES unattended and whether a concern holds
+  every approval. Next: the reads, then the labels.
+
 The shipped prompt is v11.1.
 
 ## Recently closed
