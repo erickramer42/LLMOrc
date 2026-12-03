@@ -11,7 +11,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
     python -m tasks claim <task_id> [--worker name]
     python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
-    python -m tasks pr-submit --project havne --pr <n> [--pair]
+    python -m tasks pr-submit --project havne --pr <n> [--pair] [--fresh]
     python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
         [--comment REASON] [--require-checks]
     python -m tasks pr-reapprove --project havne --pr <n>
@@ -39,7 +39,8 @@ says why when that file shows a stale, failing or token problem.
 rules lists the project's rule files whose paths: globs match the given paths.
 --pair posts a task twice, each copy held for one side's workers (side A
 first); pr-submit pairs when the project's pair rule covers the change, or
-always with --pair, and a review posts side A's answer alone.
+always with --pair, and a review posts side A's answer alone. --fresh
+replaces a read at the head that failed or was withdrawn, twice at most.
 """
 
 import argparse
@@ -107,6 +108,8 @@ def _parser() -> argparse.ArgumentParser:
         p.add_argument("--pr", type=int, required=True)
     ps.add_argument("--pair", action="store_true",
                     help="post a pair even when the project's pair rule does not cover it")
+    ps.add_argument("--fresh", action="store_true",
+                    help="replace a read at the head that failed or was withdrawn")
     pv.add_argument("--wait", type=float, default=0, help="seconds to wait for the answer")
     pv.add_argument("--confirmed", action="append", default=[], metavar="N=HOW",
                     help="an unverified concern checked by hand at the head, and how (ADR-0013)")
@@ -239,7 +242,8 @@ def main(argv=None) -> int:
         elif args.command == "claim":
             out = board.claim(args.task_id, args.worker)
         elif args.command == "pr-submit":
-            out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None)
+            out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None,
+                                   fresh=args.fresh)
         elif args.command == "pr-reapprove":
             out = pr_review.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":

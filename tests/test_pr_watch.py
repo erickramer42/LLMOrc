@@ -1,5 +1,6 @@
 """Tests of pr-watch (ADR-0013): each open pull request's next safe step, against a fake gh."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -13,6 +14,7 @@ for p in (TESTS.parent, TESTS):
 from tasks import pr_review, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
+from test_tasks import at, stamp  # noqa: E402
 
 TASK = r"task_\d{8}_\d{6}_[0-9a-f]{6}"
 PENDING = [{"context": "ci", "state": "pending"}]
@@ -108,6 +110,33 @@ class WatchTests(PullTestCase):
         self.answer_as(a, "havne-sub-1", [], note)
         self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {third[:12]}"])
         self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE"])
+
+    def test_a_lapsed_claim_is_named_and_a_stopped_read_is_read_again_twice(self):
+        first, = self.watch()
+        task_id = first.split()[3]
+        with at(0):
+            self.board.claim(task_id, "stdio")
+        with at(60):
+            self.assertEqual(self.watch(), [f"#5 waiting: read {task_id} is open; reopened, "
+                                            f"after stdio's claim expired at {stamp(60)}"])
+        self.board.claim(task_id, "stdio")
+        for answer in ("nope", [{"verdict": "maybe"}]):
+            self.board.submit_result(task_id, "stdio", answer)
+        reads = [task_id]
+        for state in ("failed", "withdrawn"):
+            line, = self.watch()
+            self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}, "
+                                   rf"replacing {reads[-1]} \({state}\)$")
+            reads.append(line.split()[3])
+            self.board.withdraw(reads[-1], "the worker stopped")
+        self.assertEqual(self.watch(), [f"#5 stopped: the read at {self.head[:12]} was "
+                                        "withdrawn; nothing to post"])
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual([r["task_id"] for r in record["earlier_reads"]], reads[:2])
+        with self.assertRaisesRegex(TaskError, "already had 2 fresh reads"):
+            pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
+        self.assertEqual(self.fake.posted, [])
 
     def answer_as(self, task_id, worker, items, note="Read core/a.cpp."):
         self.board.claim(task_id, worker)

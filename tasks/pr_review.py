@@ -22,6 +22,7 @@ FAILED_CHECKS = {"failure", "cancelled", "timed_out", "action_required", "stale"
 CHECKS_POLL_S = 30.0
 STDIO = "stdio"
 WORKTREE = "board-pr{n}-{head}"
+FRESH_READS = 2
 
 
 class Checks(NamedTuple):
@@ -284,18 +285,24 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
 
 
 def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
-           pair: Optional[bool] = None) -> dict:
+           pair: Optional[bool] = None, fresh: bool = False) -> dict:
     """Posts a large_diff_read of the pull request's change at its head, or a
     COMMENT when the change is over the kind's cap. With pair None, the read is
     posted as a pair when the project's pair rule covers the change; True
     always pairs, False never. Side A's copy is the record's task, whose
-    answer a review posts; side B's is pair_task, measured only."""
+    answer a review posts; side B's is pair_task, measured only. With fresh,
+    a read at the head that failed or was withdrawn before any review is
+    replaced, at most FRESH_READS times, and kept in earlier_reads."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
     path = record_path(board, proj.github, number, pull["head"])
+    old = None
     if path.is_file():
-        raise TaskError(f"#{number} at {pull['head'][:12]} already has a read: {path.name}")
+        if not fresh:
+            raise TaskError(f"#{number} at {pull['head'][:12]} already has a read: {path.name}")
+        old = json.loads(path.read_text(encoding="utf-8"))
+        earlier = _earlier_reads(board, old)
     try:
         head = proj.resolve(pull["head"])
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
@@ -331,8 +338,43 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         record["task_id"] = out["task_id"]
         if made:
             record["worktree"] = str(made)
+    if old is not None:
+        _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _earlier_reads(board: Board, record: dict) -> List[dict]:
+    """The record's earlier reads with its own added, when its read failed or
+    was withdrawn before any review and the head has fresh reads left."""
+    at = f"#{record['pr']} at {record['head'][:12]}"
+    if record.get("review") or not record.get("task_id"):
+        raise TaskError(f"{at} already has a review")
+    view = board.peek(record["task_id"])
+    if view["state"] not in (FAILED, WITHDRAWN):
+        raise TaskError(f"{at}: read {record['task_id']} is {view['state']}; only a failed "
+                        "or withdrawn read is replaced")
+    earlier = list(record.get("earlier_reads") or [])
+    if len(earlier) >= FRESH_READS:
+        raise TaskError(f"{at} already had {FRESH_READS} fresh reads")
+    why = view.get("failure") or (view.get("withdrawn") or {}).get("reason") or ""
+    entry = {"task_id": record["task_id"], "state": view["state"], "why": why,
+             "created_utc": record["created_utc"], "replaced_utc": _now()}
+    if record.get("pair_task"):
+        entry["pair_task"] = record["pair_task"]
+    return earlier + [entry]
+
+
+def _replaced(board: Board, old: dict, record: dict, earlier: List[dict]) -> None:
+    """Carries the old read into the new record: its history, its worktree when
+    the new read made none, and its side B withdrawn while open."""
+    record["earlier_reads"] = earlier
+    if old.get("worktree") and not old.get("worktree_removed_utc") and "worktree" not in record:
+        record["worktree"] = old["worktree"]
+    other = old.get("pair_task")
+    if other and board.peek(other)["state"] in (OPEN, CLAIMED):
+        board.withdraw(other, f"read {old['task_id']} was {earlier[-1]['state']}; "
+                              f"{record['task_id']} replaces it")
 
 
 def _checkout(proj: Project, number: int, head: str) -> Optional[Path]:
