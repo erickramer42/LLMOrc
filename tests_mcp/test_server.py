@@ -546,6 +546,20 @@ class TaskToolTests(ServerTestCase):
         row = named.structured_content["tasks"][0]
         self.assertEqual((row["task_id"], row["workers"]), (self.task_id, ["havne-sub-*"]))
 
+    def test_list_tasks_names_finished_tasks_for_their_poster_whoever_may_claim_them(self):
+        self.board.reserve(self.task_id, ["havne-sub-*"])
+        self.board.withdraw(self.task_id, "the branch moved on")
+        since, other, bad = self.calls(
+            ("list_tasks", {"finished_since": "2000-01-01T00:00:00Z", "poster": "c*"}),
+            ("list_tasks", {"finished_since": "2000-01-01T00:00:00Z", "poster": "pr-*"}),
+            ("list_tasks", {"finished_since": "yesterday"}))
+        row = since.structured_content["tasks"][0]
+        self.assertEqual((row["task_id"], row["state"], row["poster"]),
+                         (self.task_id, "withdrawn", "cli"))
+        self.assertEqual(row["finished_utc"], self.board.peek(self.task_id)["finished_utc"])
+        self.assertEqual(other.structured_content["tasks"], [])
+        self.assertIn("not UTC as YYYY-MM-DDTHH:MM:SSZ", bad.content[0].text)
+
     def test_rules_for_paths_names_the_rules_that_cover_them(self):
         found, bad = self.calls(
             ("rules_for_paths", {"project": "demo", "paths": ["core/a.cpp", "README.md"]}),

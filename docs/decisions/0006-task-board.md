@@ -402,3 +402,45 @@ server restarts. Until then the old server's tool still lists for the
 caller, and its board calls already run the b11 code and show the holds.
 `BOARD_VERSION` becomes `b11` and the server's version 0.14.0; kinds,
 items, checks and claims are unchanged.
+
+## Amendment (2026-12-03): finished tasks reach their poster, board b12
+
+A posting session learned that its task finished by calling `get` on each
+id, or from another session that passed the result on by hand, as one
+read's result was on 2026-12-03. Nothing on the board said when a task
+finished, and no list showed the tasks finished since a time.
+
+**A finish time.** A task that is done or failed records `finished_utc`;
+a withdrawn task finishes at its `withdrawn_utc`. A record from before
+b12 has no `finished_utc`, so the lapse it finished on (its claim's
+`expired_utc`) or its last answer stands in. A finished task's view
+carries `finished_utc`.
+
+**Lists since a time, by poster.** A list row carries `poster`, the name
+its submit gave as `--caller` (pr-watch posts as `pr-<n>`), and a
+finished task's row its `finished_utc`. The CLI's `list --finished-since
+UTC` lists the tasks finished at or after that time, and `--poster
+PATTERN` keeps those whose poster matches the shell glob. The MCP tool
+`list_tasks` takes `finished_since` and `poster`; with `finished_since`
+it lists finished tasks whoever may claim them and ignores `state`, since
+a finished task takes no claim and its poster is rarely its worker. A
+time not written `YYYY-MM-DDTHH:MM:SSZ` is refused. A list reads each
+claimed task first, so a task whose lease ran out after an answer lists
+as finished at that list.
+
+**pr-watch names them.** Each pass writes one line per task of its
+project finished at or after the previous pass's cursor (`finished: <id>
+<state>, posted by <poster>`, and a pair copy's side) to its log and to
+the health file's `last_pass.finished_tasks`. It keeps the board's time
+from just before that listing as `finished_cursor` for the next pass, so
+a task finishing in that same second can be named twice and none is
+skipped. When the listing fails, the pass is an error and the cursor
+stays, so the next pass names those tasks. The first pass after this
+change has no cursor and names none.
+
+**A restart.** `list_tasks` gains two parameters and its description
+changes, so a client sees them after its server restarts (b10's "Not
+reloaded"); until then the old server's board calls run the b12 code and
+already show `poster` and `finished_utc`. `BOARD_VERSION` becomes `b12`
+and the server's version 0.15.0; kinds, items, checks and claims are
+unchanged.

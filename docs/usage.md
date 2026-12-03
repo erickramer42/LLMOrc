@@ -302,6 +302,7 @@ python -m tasks get <task_id> --wait 600 --caller-tokens <n>
 python -m tasks list --state open
 # Only what one worker may claim; each row shows a held task's workers patterns and a pair's side
 python -m tasks list --state open --claimable-by havne-sub-3
+python -m tasks list --finished-since 2026-12-03T23:00:00Z --poster 'pr-*'
 # A task whose branch moved on: withdrawn tasks take no claim; the record keeps the reason
 python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
 # Hold an open task for workers whose names match a pattern; others neither see nor claim it
@@ -329,6 +330,12 @@ again and send the whole answer (board b10).
 The MCP tool `list_tasks` lists what the caller may claim, or with
 `claimable_by` what the worker it names may claim (board b11; a client
 sees the parameter after its server restarts).
+
+`list --finished-since UTC` lists the tasks done, failed or withdrawn at
+or after that time, each with its `finished_utc`, and `--poster PATTERN`
+keeps those posted under a matching `--caller`; `list_tasks` takes
+`finished_since` and `poster` the same way, whoever may claim the tasks
+(board b12).
 
 A `large_diff_read` refuses a diff over 6,000 changed lines or 80 files.
 Its answer carries a `--note` naming each changed file read; with nothing
@@ -440,7 +447,10 @@ public repository), then runs `pr-watch`. It appends its lines to
 `<records>/pr_watch/<name>.log` (moved to `.log.1` at 1 MB, five old files
 kept) and rewrites `<records>/pr_watch/<name>.health.json`: the last pass's
 times, result, actions and errors, the last good pass, the failed passes in
-a row and the token's expiry as GitHub reports it. A lock on
+a row and the token's expiry as GitHub reports it. Each pass also logs a
+`finished: <id> <state>, posted by <poster>` line for each task of the
+project finished since the pass before, kept in `last_pass.finished_tasks`
+(board b12). A lock on
 `<records>/pr_watch/<name>.lock` lets one pass run at a time; the system
 frees it when a pass's process ends. The token comes from `LLMORC_GH_TOKEN`
 in the environment (on Windows, also the stored user or machine

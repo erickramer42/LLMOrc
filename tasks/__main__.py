@@ -7,6 +7,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks submit --project havne --kind large_diff_read --commit <sha> \\
         --base <sha> [--files path ...] [--question "..."]
     python -m tasks list [--state open] [--limit 20] [--claimable-by WORKER]
+        [--finished-since YYYY-MM-DDTHH:MM:SSZ] [--poster PATTERN]
     python -m tasks get <task_id> [--wait 600] [--caller-tokens N]
     python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
     python -m tasks claim <task_id> [--worker name]
@@ -36,7 +37,9 @@ pull request and prints one line per pull request; pr-hold keeps one out of it.
 pr-watch-service runs one fetched, locked, logged pr-watch pass for a
 scheduled task and rewrites its health file; pr-watch-health exits 1 and
 says why when that file shows a stale, failing or token problem.
-rules lists the project's rule files whose paths: globs match the given paths.
+list --finished-since lists the tasks done, failed or withdrawn at or after
+that UTC time; --poster keeps those whose submit --caller matches the
+pattern (pr-watch posts as pr-<n>). rules lists the project's rule files whose paths: globs match the given paths.
 --pair posts a task twice, each copy held for one side's workers (side A
 first); pr-submit pairs when the project's pair rule covers the change, or
 always with --pair, and a review posts side A's answer alone. --fresh
@@ -87,6 +90,10 @@ def _parser() -> argparse.ArgumentParser:
     ls.add_argument("--limit", type=int, default=20)
     ls.add_argument("--claimable-by", metavar="WORKER",
                     help="only the tasks this worker may claim")
+    ls.add_argument("--finished-since", metavar="UTC",
+                    help="only the tasks finished at or after this time, YYYY-MM-DDTHH:MM:SSZ")
+    ls.add_argument("--poster", metavar="PATTERN",
+                    help="only the tasks whose submit --caller matches this pattern")
     g = sub.add_parser("get", help="A task's state and, once done, its checked result")
     g.add_argument("task_id")
     g.add_argument("--wait", type=float, default=0, help="seconds to wait for it to finish")
@@ -232,7 +239,8 @@ def main(argv=None) -> int:
                 out = board.submit(args.kind, args.project, args.commit, payload,
                                    caller=args.caller, workers=args.workers)
         elif args.command == "list":
-            out = {"tasks": board.list(args.state, max(1, args.limit), args.claimable_by)}
+            out = {"tasks": board.list(args.state, max(1, args.limit), args.claimable_by,
+                                       args.finished_since, args.poster)}
         elif args.command == "get":
             if args.wait:
                 board.wait(args.task_id, args.wait)

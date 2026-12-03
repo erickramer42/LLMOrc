@@ -60,16 +60,22 @@ async def _run(code: BoardCode, step):
 def register(server: MCPServer, code: BoardCode) -> None:
 
     @server.tool(annotations=READS)
-    async def list_tasks(state: str = "open", limit: int = 20,
-                         claimable_by: str = "") -> dict[str, Any]:
+    async def list_tasks(state: str = "open", limit: int = 20, claimable_by: str = "",
+                         finished_since: str = "", poster: str = "") -> dict[str, Any]:
         """Tasks on the board, newest first: id, kind, project, commit, state
-        (open, claimed, done, failed or withdrawn), the worker patterns a held
-        task is held for, and a paired task's side. Claim an open one with
-        claim_task. Only the tasks you may claim are listed; claimable_by
-        names another worker to list the tasks that worker may claim."""
-        worker = claimable_by.strip() or current_caller.get()
+        (open, claimed, done, failed or withdrawn), poster, the worker
+        patterns a held task is held for, and a paired task's side. Claim an
+        open one with claim_task. Only the tasks you may claim are listed;
+        claimable_by names another worker to list the tasks that worker may
+        claim. finished_since (UTC, YYYY-MM-DDTHH:MM:SSZ) lists instead the
+        tasks done, failed or withdrawn at or after it, each with its
+        finished_utc, whoever may claim them; state is then ignored. poster
+        keeps only the tasks whose poster matches it (a shell glob)."""
+        since = finished_since.strip() or None
+        worker = claimable_by.strip() or (None if since else current_caller.get())
         limit = max(1, min(int(limit), 200))
-        rows = await _run(code, lambda b: b.board.list(state or None, limit, worker))
+        rows = await _run(code, lambda b: b.board.list(
+            None if since else state or None, limit, worker, since, poster.strip() or None))
         return {"tasks": rows}
 
     @server.tool(annotations=WRITES)

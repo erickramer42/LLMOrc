@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -71,6 +72,25 @@ class ServiceTests(PullTestCase):
         log = self.where.log.read_text(encoding="utf-8").splitlines()
         self.assertEqual([line.split(" ", 1)[1] for line in log if " pass " in line],
                          ["pass ok", "pass error", "pass error", "pass ok"])
+
+    def test_each_pass_names_the_tasks_finished_since_the_last_and_a_failed_listing_waits(self):
+        def board_at(minutes):
+            return mock.patch("tasks.board._utc", return_value=NOW + timedelta(minutes=minutes))
+        with board_at(0):
+            task_id = re.search(r"task_\w+",self.run_pass()["last_pass"]["actions"][0])[0]
+        with board_at(1):
+            self.board.withdraw(task_id, "the branch moved on")
+        with board_at(2), mock.patch.object(self.board, "list", side_effect=OSError("disk")):
+            failed = self.run_pass()
+        self.assertEqual((failed["last_pass"]["result"], failed["last_pass"]["errors"]),
+                         ("error", ["error: finished tasks: disk"]))
+        with board_at(3):
+            named = self.run_pass()["last_pass"]["finished_tasks"]
+        with board_at(4):
+            self.assertEqual(self.run_pass()["last_pass"]["finished_tasks"], [])
+        self.assertEqual(named, [f"finished: {task_id} withdrawn, posted by pr-5"])
+        self.assertIn(f"finished: {task_id} withdrawn, posted by pr-5",
+                      self.where.log.read_text(encoding="utf-8"))
 
     def test_the_token_never_reaches_the_log_or_the_health_file(self):
         leak = [f"#5 error: gh said {TOKEN} and ghp_{'a' * 36}"]

@@ -10,6 +10,7 @@ from typing import Callable, Iterator, List, NamedTuple, Optional
 
 from tasks import pr_review, pr_watch
 from tasks.board import Board, TaskError
+from tasks.board import _now as board_now
 from tasks.pr_review import TOKEN_VAR, GitHub
 from tasks.projects import ProjectError
 
@@ -146,30 +147,52 @@ def _watch(board: Board, project: str, gh: Optional[GitHub], secret: str,
     return (ERROR if errors else OK), lines, expiry
 
 
+def finished(board: Board, project: str, since: Optional[str]) -> List[str]:
+    """One line per task of the project finished at or after since, oldest posted first."""
+    if not since:
+        return []
+    try:
+        rows = board.list(limit=1_000_000, finished_since=since)
+    except (TaskError, OSError, json.JSONDecodeError) as exc:
+        return [f"error: finished tasks: {exc}"]
+    return [f"finished: {r['task_id']} {r['state']}, posted by {r['poster']}"
+            + (f", side {r['side']}" if "side" in r else "")
+            for r in reversed(rows) if r["project"] == project]
+
+
 def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitHub] = None,
              secret: Optional[str] = None, now: Callable[[], datetime] = datetime.now,
              log_bytes: int = LOG_BYTES, log_keep: int = LOG_KEEP) -> dict:
     """One pr-watch pass under the project's lock, logged, with the health file
-    rewritten; raises Busy when another pass is running."""
+    rewritten; raises Busy when another pass is running. The log names
+    each task of the project finished since the last pass's cursor."""
     where = paths(board, project)
     secret = token() if secret is None else secret
     with lock(where.lock):
         started = _stamp(now)
-        result, lines, expiry = _watch(board, project, gh, secret, drafts)
-        lines = [redact(line, secret) for line in lines]
-        finished = _stamp(now)
         prior = read_health(where.health) or {}
+        cursor = board_now()
+        done = finished(board, project, prior.get("finished_cursor"))
+        if any(line.startswith("error: ") for line in done):
+            cursor = prior["finished_cursor"]
+        result, lines, expiry = _watch(board, project, gh, secret, drafts)
+        lines = [redact(line, secret) for line in done + lines]
+        errors = [line for line in lines if " error: " in f" {line}"]
+        result = ERROR if result == OK and errors else result
+        ended = _stamp(now)
         health = {
             "project": project,
-            "last_pass": {"started": started, "finished": finished, "result": result,
+            "last_pass": {"started": started, "finished": ended, "result": result,
                           "actions": [line for line in lines if ACTED.search(line)],
-                          "errors": [line for line in lines if " error: " in f" {line}"]},
-            "last_ok": finished if result == OK else prior.get("last_ok"),
+                          "errors": errors,
+                          "finished_tasks": [line for line in done if line not in errors]},
+            "last_ok": ended if result == OK else prior.get("last_ok"),
             "errors_in_a_row": 0 if result == OK else int(prior.get("errors_in_a_row", 0)) + 1,
             "token_expires": expiry or prior.get("token_expires"),
+            "finished_cursor": cursor,
         }
         append_log(where.log, [f"{started} {line}" for line in lines]
-                   + [f"{finished} pass {result}"], log_bytes, log_keep)
+                   + [f"{ended} pass {result}"], log_bytes, log_keep)
         _write_health(where.health, health)
     return health
 

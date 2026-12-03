@@ -376,6 +376,11 @@ changed.
   show the worker patterns it is held for, and a list row a pair's side;
   `list --claimable-by` and `list_tasks`'s `claimable_by` list what a
   named worker may claim. Server 0.14.0.
+- Finished tasks reach their poster, board b12 (ADR-0006): a finished
+  task records when it finished; `list --finished-since` and `--poster`,
+  and `list_tasks`'s `finished_since` and `poster`, list the tasks
+  finished since a time; each pr-watch pass logs the tasks finished since
+  the one before. Server 0.15.0. Tests 389.
 
 ## Features and measurements, in detail
 

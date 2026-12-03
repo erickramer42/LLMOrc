@@ -32,7 +32,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b11"
+BOARD_VERSION = "b12"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -274,8 +274,12 @@ class Board:
             time.sleep(1.0)
 
     def list(self, state: Optional[str] = None, limit: int = 20,
-             worker: Optional[str] = None) -> List[dict]:
-        """worker: only the tasks that worker may claim."""
+             worker: Optional[str] = None, finished_since: Optional[str] = None,
+             poster: Optional[str] = None) -> List[dict]:
+        """worker: only the tasks that worker may claim; finished_since: only
+        the tasks finished at or after it; poster: a pattern the task's
+        caller matches."""
+        since = _since(finished_since)
         rows = []
         for path in sorted(self.dir.glob("task_*.json"), reverse=True) if self.dir.is_dir() else []:
             task = json.loads(path.read_text(encoding="utf-8"))
@@ -288,9 +292,16 @@ class Board:
                 continue
             if worker is not None and not _may_claim(task, worker):
                 continue
+            finished = _finished_utc(task)
+            if since and not (finished and finished >= since):
+                continue
+            if poster and not fnmatch.fnmatchcase(task["caller"], poster):
+                continue
             rows.append({"task_id": task["task_id"], "kind": task["kind"],
                          "project": task["project"], "commit": task["commit"][:12],
                          "state": task["state"], "created_utc": task["created_utc"],
+                         "poster": task["caller"],
+                         **({"finished_utc": finished} if finished else {}),
                          **_holds_row(task), **_claims_row(task), **kinds.KINDS[task["kind"]]["row"](task)})
             if len(rows) >= limit:
                 break
@@ -454,6 +465,7 @@ class Board:
         unverified = [{"finding": f, "why": why} for f, why in sorted(last.items())
                       if f not in passed]
         task["result"] = spec["result"](passed, unverified, task["payload"], note)
+        task["finished_utc"] = _now()
         if spec["note"]:
             task["result"]["unread"] = self._unread(task, note)
         task["state"] = DONE
@@ -494,6 +506,27 @@ def _release(task: dict, history: str) -> None:
         claim["attempts"], task["attempts"] = task["attempts"], []
     task.setdefault(history, []).append(claim)
     task["claim"], task["state"] = None, OPEN
+
+
+def _since(stamp: Optional[str]) -> Optional[str]:
+    if not stamp:
+        return None
+    try:
+        return datetime.strptime(stamp.strip(), STAMP).strftime(STAMP)
+    except ValueError:
+        raise TaskError(f"finished_since {stamp!r} is not UTC as YYYY-MM-DDTHH:MM:SSZ") from None
+
+
+def _finished_utc(task: dict) -> Optional[str]:
+    """When the task finished; a record from before b12 has no finished_utc,
+    so its withdrawal, lapse or last answer stands in."""
+    if task["state"] not in FINISHED:
+        return None
+    if task.get("withdrawn"):
+        return task["withdrawn"]["withdrawn_utc"]
+    claim = task["claim"] or {}
+    last = task["attempts"][-1]["submitted_utc"] if task["attempts"] else None
+    return task.get("finished_utc") or claim.get("expired_utc") or last or task["created_utc"]
 
 
 def _holds_row(task: dict) -> dict:
@@ -643,6 +676,8 @@ def _view(task: dict) -> dict:
                                      for c in task["superseded_claims"]]
     if task["state"] == DONE:
         view["result"] = task["result"]
+    if task["state"] in FINISHED:
+        view["finished_utc"] = _finished_utc(task)
     if task["failure"]:
         view["failure"] = task["failure"]
     if task.get("withdrawn"):
