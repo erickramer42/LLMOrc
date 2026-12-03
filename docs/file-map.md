@@ -81,6 +81,7 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `scripts/run_tasks.py` | `python -m tasks` from any working directory, for a scheduled task. |
 | `scripts/pr_watch_alert.ps1` | A Windows notification when `pr-watch-health` exits 1, for a scheduled task. |
 | `scripts/main_pull.py` | Fast-forwards the checkout that serves the board to `origin/dev` once that commit's push CI run passed; names the files the MCP server imports and does not reload, which need a restart, and refuses those or a board-code change while a task is claimed. |
+| `scripts/token_burn.py` | An agent project's main-session calls, context per call and tool traffic between two times, from its transcripts (ADR-0002, thirty-second measurement). |
 | `projects.example.json` | The shape of the git-ignored `projects.json`. |
 | `tests/test_tasks.py` | The board's tests on a temporary repository with a worktree. |
 | `tests/test_tasks_large_diff.py` | `large_diff_read`'s tests on the same repository. |
@@ -88,6 +89,7 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tests/test_pr_watch.py` | `pr-watch` against the same fake. |
 | `tests/test_pr_service.py` | The scheduled pass against the same fake. |
 | `tests/test_main_pull.py` | `scripts/main_pull.py` against a fake `git`, `gh` and board list; its file lists pinned against the board hash and the server's imports. |
+| `tests/test_token_burn.py` | `scripts/token_burn.py` on a synthetic transcript. |
 
 ## Agent tools
 

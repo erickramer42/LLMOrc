@@ -381,6 +381,11 @@ changed.
   and `list_tasks`'s `finished_since` and `poster`, list the tasks
   finished since a time; each pr-watch pass logs the tasks finished since
   the one before. Server 0.15.0. Tests 389.
+- The thirty-second measurement registered (ADR-0002): Havne's context
+  per call after two levers, with its baseline from
+  `scripts/token_burn.py`, which counts an agent project's
+  main-session calls, context per call and tool traffic between two
+  times. Tests 393.
 
 ## Features and measurements, in detail
 

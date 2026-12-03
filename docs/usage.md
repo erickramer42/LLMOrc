@@ -517,6 +517,26 @@ The merge runs with `LLMORC_MAIN_PULL=1` set. A local
 `main` or the checkout's `HEAD` unless that variable is 1 lets this pull
 through while still refusing a stray merge or reset from another session.
 
+### Counting a project's session traffic
+
+`scripts/token_burn.py` reads an agent project's main-session
+transcripts (the `*.jsonl` files directly in its transcript folder;
+helper sessions' transcripts are not counted) and counts what happened between two times,
+for the thirty-second measurement (ADR-0002):
+
+```sh
+python scripts/token_burn.py <transcript folder> 2026-12-01T00:00:00-06:00 [2026-12-03T17:00:00-06:00]
+```
+
+A time without an offset is local; with no end time it counts to now.
+It prints the model calls, counted once per message id, with the median
+and p90 context per call (input plus cache read and cache write tokens)
+and the total; the calls by what came before them (a tool result, a peer
+message, a task notification, a user or other entry); the tool calls
+that read files (Read, and Bash running `sed -n`, `grep` or `cat`) and
+`agent_tools where` calls; and the file-reading share of tool result
+text.
+
 ## Agent tools
 
 Short answers about builds, tests, findings, mutants and symbols, with no model
