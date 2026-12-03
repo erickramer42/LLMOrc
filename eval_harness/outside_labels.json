@@ -2295,6 +2295,309 @@
     },
     "outside_20261122_071534_c9dbf2": {
       "labels": {}
+    },
+    "outside_20261127_190548_7bb8d6": {
+      "labels": {
+        "#1": [
+          "no-defect"
+        ],
+        "#2": [
+          "no-defect"
+        ],
+        "#3": [
+          "staging_clear_per_frame"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect",
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_184637_8e02f6": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "real-other"
+        ],
+        "#3": [
+          "no-defect"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261127_184815_576c1f": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_185130_8d364d": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_185540_dbcb8f": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_190125_8f0a7f": {
+      "labels": {}
+    },
+    "outside_20261127_190238_fffd5a": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_175053_9b62a5": {
+      "labels": {}
+    },
+    "outside_20261127_175215_6433a5": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "count_under_error"
+        ]
+      }
+    },
+    "outside_20261127_175445_556539": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_175521_5d912d": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ]
+      }
+    },
+    "outside_20261127_175622_debc3a": {
+      "labels": {}
+    },
+    "outside_20261127_175720_ce0bd3": {
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ]
+      }
+    },
+    "outside_20261127_182637_2553ad": {
+      "labels": {}
+    },
+    "outside_20261127_182933_7f626a": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "invariant-elsewhere"
+        ],
+        "#4": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_183158_7b616b": {
+      "labels": {}
+    },
+    "outside_20261127_183634_b98ab3": {
+      "labels": {}
+    },
+    "outside_20261127_184001_9a0c0b": {
+      "labels": {
+        "#1": [
+          "deletion"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#5": [
+          "no-defect"
+        ],
+        "#6": [
+          "other-fp"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "other-fp"
+        ],
+        "#10": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_184307_b1f33b": {
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#5": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_180021_3e19e1": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "no-defect"
+        ],
+        "#5": [
+          "invariant-elsewhere"
+        ],
+        "#6": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_180716_bac427": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_181013_b9e981": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#5": [
+          "thread-confusion"
+        ],
+        "#6": [
+          "no-defect"
+        ],
+        "#7": [
+          "no-defect"
+        ],
+        "#8": [
+          "no-defect"
+        ],
+        "#9": [
+          "other-fp"
+        ],
+        "#10": [
+          "no-defect"
+        ]
+      }
+    },
+    "outside_20261127_181507_e39d55": {
+      "labels": {}
+    },
+    "outside_20261127_181959_4ab5d5": {
+      "labels": {}
+    },
+    "outside_20261127_182207_a6d5d7": {
+      "labels": {
+        "#1": [
+          "other-fp"
+        ]
+      }
+    },
+    "outside_20261127_172655_0bd41b": {
+      "labels": {}
+    },
+    "outside_20261127_173154_21bd7e": {
+      "labels": {}
+    },
+    "outside_20261127_173557_6fda18": {
+      "labels": {}
+    },
+    "outside_20261127_174044_26ada0": {
+      "labels": {}
+    },
+    "outside_20261127_174512_cb4061": {
+      "labels": {}
+    },
+    "outside_20261127_174944_d46887": {
+      "labels": {}
+    },
+    "outside_20261127_191013_3e0a71": {
+      "labels": {}
+    },
+    "outside_20261127_191424_cbe2b4": {
+      "labels": {}
+    },
+    "outside_20261127_191836_3598a4": {
+      "labels": {}
+    },
+    "outside_20261127_192250_34d1f9": {
+      "labels": {}
     }
   },
   "notes": {
@@ -2306,6 +2609,7 @@
     "loader_count_0b43261": "count_under_error is credited for any claim that a count left at 1 or a nonzero rc with num>0 is delivered as a frame/QT_OK (j2534_loader.cpp:537-580), per fresh_rule even when 'uninitialized' is wrong (msg is zero-initialized at :536). a dropped indication hiding a nonzero rc is credited count_under_error but marked uncertain: it is a consequence of the same count-before-status ordering. An unfiltered START_OF_MESSAGE indication is real-other: the loader drops only TX indications (j2534_loader.cpp:563-569), so an ISO 15765 first-frame indication carrying only the 4 CAN ID bytes passes the length check at j2534_transport.cpp:296 and is dispatched as a frame with no data. Loopback/TX_MSG_TYPE drops, the out_frame wipe, removed comments and the PR-title mismatch are no-defect.",
     "marshaling_7dbdcec": "A claim that m_currentFrameCount is a data race (read in onFrame, written on the GUI thread, or racing with the counter reset in connectSession) carries frame_count_race (qttunebridge.cpp:192,149,179,219); claims about reset ordering alone are no-defect (50 ms mock worker, tiny window). The drop count never reaching the UI at the cap is the second half of cumulative_gate_freeze (handleFrameInternal is the only emitter, qttunebridge.cpp:223-226). Missing frameCountChanged on clear, droppedFramesChanged on connect, and not clearing m_sourceModel on reconnect are real-other (qttunebridge.cpp:149-152,179); clearFrames not resetting drop counters is no-defect (design choice). A claim that disconnect/connect leaks stale queued lambdas is no-defect, uncertain: both are separate GUI-thread clicks and the event loop drains the queue between them. Shallow-copy/dangling-pointer worries are no-defect: qttune_frame_t::data is an inline uint8_t[64] (core.h:21). The unchecked data_length claim is payload_length_unclamped even when it cites CAN-FD or an 8-byte buffer. Missing QtQuick.Layouts import in Main.qml is other-fp (Main.qml:3 has it). WIN32_EXECUTABLE commented out is unlisted: real, minor, restored by bb8eb4b0. O(n) vector erase, back-eviction doc wording, stale FrameSortProxy comment, mislabeled fps label, ignored connect error string, unused properties, m_currentUri on failure, missing m_initialized check, gotoPage lookup, Ext font, dtor comment are no-defect (style/doc/perf nits with no demonstrated wrong behavior). Empty-state Label inside ListView mispositioned is real-other but uncertain: depends on Qt Flickable reparenting to a zero-height contentItem. In-flight overshoot of MaxFrames (check on worker, increment on GUI) is no-defect, uncertain: only under a GUI stall.",
     "profile_channels_c5cc6f7": "Every claim that ?poll= without ?filter= sends to CAN ID 0 or drops ?txid= is invariant-elsewhere: parse_query (j2534_transport.cpp:630) rejects poll without filter, so chans[0] is always populated in poll mode. These do not state the known bug (poll_needs_filter_at_parse), whose defect is that same rejection being too strict. The unguarded list(GET) on an empty _sur_found is real-other (CMake hard error) in every record; dc4737 #1 misquotes the error text, a side detail credited per fresh_rule. Removed health members, version gating, null channels, mixed 11/29-bit, rx==tx and ?filter= tx-from-channel-0 claims are no-defect: hypothetical for in-tree static sets (obd2 has one channel). Attach-time set freezing is invariant-elsewhere: active_signal_set is only set at create (core.cpp:179) and sets are static. Duplicated CMake comment is no-defect: comment-only, and no fix commit reverted it.",
-    "scheduler_8305420": "A claim that the discarded qttune_sched_next result can fail is invariant-elsewhere: it fails only on count==0, which the worker's mode check rules out. Claims of a data race or later-registration miss on active_signal_set are thread-confusion: one store in session_create before attach, no other writer. Drain overrun, stop latency, 20 ms timeout lag, comment-accuracy and missing-test claims are no-defect: facts true, no wrong behavior. pump_one external-linkage claims are other-fp: it is inside the anonymous namespace (j2534_transport.cpp:29-633). Only 9817cb #3 states the poll_ignored defect; no other finding mentions ?poll=. QT_ERR_NO_TRANSPORT for missing ?filter= is no-defect: the file uses it for all URI rejections; 9817cb #4 additionally has a false premise (other-fp)."
+    "scheduler_8305420": "A claim that the discarded qttune_sched_next result can fail is invariant-elsewhere: it fails only on count==0, which the worker's mode check rules out. Claims of a data race or later-registration miss on active_signal_set are thread-confusion: one store in session_create before attach, no other writer. Drain overrun, stop latency, 20 ms timeout lag, comment-accuracy and missing-test claims are no-defect: facts true, no wrong behavior. pump_one external-linkage claims are other-fp: it is inside the anonymous namespace (j2534_transport.cpp:29-633). Only 9817cb #3 states the poll_ignored defect; no other finding mentions ?poll=. QT_ERR_NO_TRANSPORT for missing ?filter= is no-defect: the file uses it for all URI rejections; 9817cb #4 additionally has a false premise (other-fp).",
+    "review_L_20261202": "L's labels for its first 35 reviews, drafted twice the same way, one fresh context per fixture each time (ADR-0002, twenty-sixth measurement, amendment of 2026-11-27). The drafts agreed on validity and on the known bug for all 60 findings; the hand review decided the 2 that a draft marked uncertain and changed none. Both were settled by the S notes above: the std::thread constructor failure is real-other (connect_thread_eacf1d0), and a claim that connectCoreOnly leaves m_session stale is no-defect, since it never writes m_session (qttunebridge.cpp:352-376). Where the drafts differed only in the false class, the first draft's class stands."
   }
 }
