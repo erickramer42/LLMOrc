@@ -1,10 +1,4 @@
-"""MCP server tests (ADR-0003): an in-process MCP client calls every tool
-and resource against the fake model server; one test launches the server
-over stdio from another directory. No Ollama, no network.
-
-Needs requirements-mcp.txt. Run from the repo root:
-    python -m unittest discover -s tests_mcp -v
-"""
+"""MCP server tests (ADR-0003): an in-process client calls every tool and resource on a fake model."""
 
 import contextlib
 import io
@@ -130,30 +124,22 @@ class ServerTestCase(unittest.TestCase):
 
 class ToolTests(ServerTestCase):
 
-    def test_tools_and_resources_are_listed(self):
+    def test_tools_and_resources_are_listed_with_annotations_and_the_polling_rule(self):
         async def go():
             async with Client(self.server()) as c:
-                tools = {t.name for t in (await c.list_tools()).tools}
+                tools = {t.name: t for t in (await c.list_tools()).tools}
                 resources = {str(r.uri) for r in (await c.list_resources()).resources}
                 templates = {t.uri_template
                              for t in (await c.list_resource_templates()).resource_templates}
                 return tools, resources, templates, c.server_info
         tools, resources, templates, info = run(go)
-        self.assertEqual(tools, {"review_diff", "cancel_review", "get_decision",
-                                 "list_decisions", "verify_findings", "list_tasks", "claim_task",
-                                 "submit_result"})
+        self.assertEqual(set(tools), {"review_diff", "cancel_review", "get_decision",
+                                      "list_decisions", "verify_findings", "list_tasks",
+                                      "claim_task", "submit_result"})
         self.assertEqual(resources, {"index://info", "index://files", "index://types",
                                      "index://constants", "index://callsites"})
         self.assertEqual(templates, {"decision://{record_id}"})
         self.assertEqual(info.version, __version__)
-
-    def test_tools_carry_annotations_and_the_polling_rule(self):
-        # Clients that read no server instructions (Lumo Desktop) see only
-        # the tools' descriptions and annotations.
-        async def go():
-            async with Client(self.server()) as c:
-                return {t.name: t for t in (await c.list_tools()).tools}
-        tools = run(go)
         for name in ("get_decision", "list_decisions", "verify_findings"):
             a = tools[name].annotations
             self.assertEqual((a.read_only_hint, a.destructive_hint, a.open_world_hint),
@@ -164,7 +150,7 @@ class ToolTests(ServerTestCase):
         self.assertIn("get_decision(record_id, wait_seconds=55)", tools["review_diff"].description)
         self.assertIn("MANUAL_REVIEW_REQUIRED needs a", tools["get_decision"].description)
 
-    def test_a_clean_review_is_queued_then_approved_with_its_record(self):
+    def test_a_clean_review_is_queued_then_approved_with_its_record_and_audit(self):
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
             submitted, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
         self.assertIn(submitted["status"], ("queued", "running", "done"))
@@ -180,11 +166,6 @@ class ToolTests(ServerTestCase):
         self.assertEqual(rec["inputs"]["diff_sha256"], final["diff_sha256"])
         self.assertFalse(marker_path(self.records, rid).exists())
         self.assertFalse((self.tmp / "coach_artifacts").exists())
-
-    def test_stdio_calls_are_audited_with_the_stdio_caller(self):
-        # ADR-0004: the guard runs on both transports
-        with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
-            _, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
         lines = [json.loads(l) for l in
                  (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual({(e["transport"], e["caller"]) for e in lines}, {("stdio", "stdio")})
@@ -207,19 +188,14 @@ class ToolTests(ServerTestCase):
         self.assertIn("memcpy overflows buf", found["blockers"][0])
         self.assertTrue(any("might leak" in q for q in found["questions"]))
 
-    def test_schema_invalid_replies_never_approve(self):
-        bad = {"verdict": "approve", "summary": "looks fine"}
-        with fake_ollama(bad, bad, bad):
-            _, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
-        self.assertEqual(final["status"], "done")
-        self.assertEqual(final["final_verdict"], adjudication.AGENT_FAILURE_VERDICT)
-        self.assertTrue(any(n.startswith("agent_failure:") for n in final["notes"]))
-
-    def test_an_unreachable_model_never_approves(self):
-        err = requests.exceptions.ConnectionError("refused")
-        with fake_ollama(err, err, err):
-            _, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
-        self.assertEqual(final["final_verdict"], adjudication.AGENT_FAILURE_VERDICT)
+    def test_schema_invalid_replies_and_an_unreachable_model_never_approve(self):
+        for bad in ({"verdict": "approve", "summary": "looks fine"},
+                    requests.exceptions.ConnectionError("refused")):
+            with fake_ollama(bad, bad, bad):
+                _, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
+            self.assertEqual(final["status"], "done", bad)
+            self.assertEqual(final["final_verdict"], adjudication.AGENT_FAILURE_VERDICT, bad)
+            self.assertTrue(any(n.startswith("agent_failure:") for n in final["notes"]), bad)
 
     def test_refused_input_is_recorded_at_once_without_a_model_call(self):
         server = self.server()
@@ -237,13 +213,7 @@ class ToolTests(ServerTestCase):
                                 for n in res.structured_content["notes"]))
         self.assertEqual(len(list(self.records.glob("decision_*.json"))), 2)
 
-    def test_a_field_over_the_cap_is_a_tool_error(self):
-        res = self.call(self.server(), "review_diff",
-                        {"proposal": "p", "diff": "+" + "x" * MAX_FIELD_CHARS})
-        self.assertTrue(res.is_error)
-        self.assertIn("limit", res.content[0].text)
-
-    def test_index_name_cannot_leave_the_index_directory(self):
+    def test_an_index_name_outside_the_index_directory_or_a_field_over_the_cap_is_a_tool_error(self):
         # The files exist, so only the name check can refuse them.
         index = (REPO_ROOT / "repo_context.json").read_text(encoding="utf-8")
         (self.tmp / "outside.json").write_text(index, encoding="utf-8")
@@ -255,6 +225,10 @@ class ToolTests(ServerTestCase):
             res = self.call(server, "review_diff",
                             {"proposal": "p", "diff": DIFF, "index_name": name})
             self.assertTrue(res.is_error, name)
+        res = self.call(server, "review_diff",
+                        {"proposal": "p", "diff": "+" + "x" * MAX_FIELD_CHARS})
+        self.assertTrue(res.is_error)
+        self.assertIn("limit", res.content[0].text)
 
     def test_a_named_index_is_used(self):
         index = json.loads((REPO_ROOT / "repo_context.json").read_text(encoding="utf-8"))

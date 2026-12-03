@@ -1,8 +1,4 @@
-"""Tests of the repo context pack's indexing, the corpus runner and scorer, and the CLI.
-
-Run from the repo root:
-    python -m unittest discover -s tests -v
-"""
+"""Tests of the repo context pack's indexing, the corpus runner and scorer, and the CLI."""
 
 import contextlib
 import io
@@ -74,14 +70,14 @@ class RepoContextTests(unittest.TestCase):
         self.assertEqual(t["qttune_status_t"]["values"],
                          {"QT_OK": "0", "QT_ERR_NULL_ARGUMENT": "1"})
 
-    def test_consecutive_members_are_all_found(self):
-        t = self.types("typedef struct { int a; int b; int c; int d; } t;")
-        self.assertEqual(t["t"]["members"], ["a", "b", "c", "d"])
-
-    def test_nested_aggregate_keeps_outer_name(self):
-        t = self.types("typedef struct { union { int i; float f; } u; int n; } outer_t;")
-        self.assertEqual(list(t), ["outer_t"])
-        self.assertEqual(t["outer_t"]["members"], ["u", "n"])
+    def test_consecutive_and_nested_members(self):
+        for src, name, members in (
+                ("typedef struct { int a; int b; int c; int d; } t;", "t", ["a", "b", "c", "d"]),
+                ("typedef struct { union { int i; float f; } u; int n; } outer_t;", "outer_t",
+                 ["u", "n"])):
+            t = self.types(src)
+            self.assertEqual(list(t), [name])
+            self.assertEqual(t[name]["members"], members)
 
     def test_constants_defines_hex_and_no_locals(self):
         src = ("#define MAX_DLC 64\n"
@@ -381,100 +377,49 @@ class CorpusTests(NoSleep):
         self.assertIn("######## auto_engineer ########", text)
         self.assertRegex(text, r"records span 2 auto_engineer models \(eng:20b, gemma4:12b\)")
 
-    def test_committed_labels_cover_the_committed_baseline_records(self):
-        # The fourteenth measurement's labels must match its records item
-        # for item, so a relabel or a lost record shows up here.
-        records = sorted(Path(REPO_ROOT, "coach_artifacts").glob(
-            "measurement_round1_20261024_0[12]*.json"))
-        if not records:
-            self.skipTest("baseline records not present")
-        scores = corpus.score_records(common.load_records([str(p) for p in records]),
-                                      self.manifest)
-        labels = json.loads(corpus.LABELS_PATH.read_text(encoding="utf-8"))
-        s = corpus.labeled_summary(scores, labels)
-        self.assertEqual(s["unlabeled"], [])
-        self.assertEqual(s["pooled"]["runs"], 33)
-        self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (42, 24))
-        # the sixteenth measurement's fresh sample, labeled before replay
-        fresh = sorted(Path(REPO_ROOT, "coach_artifacts").glob(
-            "measurement_round1_20261024_0[34]*.json"))
-        if fresh:
-            s = corpus.labeled_summary(corpus.score_records(
-                common.load_records([str(p) for p in fresh]), self.manifest), labels)
-            self.assertEqual(s["unlabeled"], [])
-            self.assertEqual(s["pooled"]["runs"], 33)
-            self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (37, 24))
-        # the nineteenth measurement's v14 sample, labeled before scoring;
-        # the globs leave out its pilot (011519, 011610)
-        v14 = sorted(p for g in ("measurement_round1_20261026_01[45]*.json",
-                                 "measurement_round1_20261026_0[234]*.json")
-                     for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
-        if v14:
-            s = corpus.labeled_summary(corpus.score_records(
-                common.load_records([str(p) for p in v14]), self.manifest), labels)
-            self.assertEqual(s["unlabeled"], [])
-            self.assertEqual(s["pooled"]["runs"], 69)
-            self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (80, 56))
-        # the twentieth measurement's v15 sample, labeled before scoring; the
-        # globs leave out its pilot (151439, 151617) and the bridge records
-        # (not a corpus diff) are dropped by score_records
-        v15 = sorted(p for g in ("measurement_round1_20261026_15[2-9]*.json",
-                                 "measurement_round1_20261026_1[67]*.json")
-                     for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
-        if v15:
-            s = corpus.labeled_summary(corpus.score_records(
-                common.load_records([str(p) for p in v15]), self.manifest), labels)
-            self.assertEqual(s["unlabeled"], [])
-            self.assertEqual(s["pooled"]["runs"], 74)
-            self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (103, 61))
-        # the twenty-first measurement's v16 sample (three fixtures), labeled
-        # before scoring; the globs leave out its pilot (200203, 200452)
-        v16 = sorted(p for g in ("measurement_round1_20261026_200[6-9]*.json",
-                                 "measurement_round1_20261026_20[1-9]*.json",
-                                 "measurement_round1_20261026_21[01]*.json")
-                     for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
-        if v16:
-            s = corpus.labeled_summary(corpus.score_records(
-                common.load_records([str(p) for p in v16]), self.manifest), labels)
-            self.assertEqual(s["unlabeled"], [])
-            self.assertEqual(s["pooled"]["runs"], 38)
-            self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (31, 6))
-        # v11.1 poll_override runs from the runaway diagnostic (#19); the
-        # retried 17a355 and 6cb4e4 are excluded by score_records
-        poll = sorted(p for g in ("measurement_round1_20261026_22[5-9]*.json",
-                                  "measurement_round1_20261026_23*.json")
-                      for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
-        if poll:
-            s = corpus.labeled_summary(corpus.score_records(
-                common.load_records([str(p) for p in poll]), self.manifest), labels)
-            self.assertEqual(s["unlabeled"], [])
-            self.assertEqual(s["pooled"]["runs"], 18)
-            self.assertEqual((s["pooled"]["stored"], s["pooled"]["valid"]), (28, 7))
-
-    def test_committed_labels_cover_the_bake_off_records(self):
-        # Stage 1 of the twenty-second (reviewer) and twenty-third (engineer)
-        # bake-offs and of the twenty-fourth (gpt-oss:20b as the reviewer),
-        # labeled before scoring, one pin per arm; the globs leave out
-        # Stage 0 (03*, 04*, 155605 to 160114), and score_records drops the
-        # retried 120882, 8a757b and e6fef5.
+    def test_committed_labels_cover_every_labeled_sample(self):
         arms = [
-            (("measurement_round1_20261027_13*.json",
+            ("fourteenth", ("measurement_round1_20261024_0[12]*.json",),
+             "reviewer", (33, 42, 24)),
+            ("sixteenth", ("measurement_round1_20261024_0[34]*.json",),
+             "reviewer", (33, 37, 24)),
+            ("nineteenth v14, pilot 011519 and 011610 left out",
+             ("measurement_round1_20261026_01[45]*.json",
+              "measurement_round1_20261026_0[234]*.json"), "reviewer", (69, 80, 56)),
+            ("twentieth v15, pilot 151439 and 151617 left out",
+             ("measurement_round1_20261026_15[2-9]*.json",
+              "measurement_round1_20261026_1[67]*.json"), "reviewer", (74, 103, 61)),
+            ("twenty-first v16, pilot 200203 and 200452 left out",
+             ("measurement_round1_20261026_200[6-9]*.json",
+              "measurement_round1_20261026_20[1-9]*.json",
+              "measurement_round1_20261026_21[01]*.json"), "reviewer", (38, 31, 6)),
+            ("v11.1 poll_override, retried 17a355 and 6cb4e4 excluded",
+             ("measurement_round1_20261026_22[5-9]*.json",
+              "measurement_round1_20261026_23*.json"), "reviewer", (18, 28, 7)),
+            ("twenty-second stage 1",
+             ("measurement_round1_20261027_13*.json",
               "measurement_round1_20261027_14[01]*.json",
               "measurement_round1_20261027_142[0-8]*.json"), "reviewer", (34, 37, 24)),
-            (("measurement_round1_20261027_1429*.json",
+            ("twenty-second stage 1, second arm",
+             ("measurement_round1_20261027_1429*.json",
               "measurement_round1_20261027_143*.json"), "reviewer", (35, 7, 7)),
-            (("measurement_engineer_20261027_14[34]*.json",
+            ("twenty-third stage 1",
+             ("measurement_engineer_20261027_14[34]*.json",
               "measurement_engineer_20261027_145[0-8]*.json",
               "measurement_engineer_20261027_14590*.json"), "auto_engineer", (35, 6, 5)),
-            (("measurement_engineer_20261027_14592*.json",
+            ("twenty-third stage 1, second arm",
+             ("measurement_engineer_20261027_14592*.json",
               "measurement_engineer_20261027_15*.json"), "auto_engineer", (33, 29, 21)),
-            (("measurement_round1_20261027_160[4-9]*.json",
+            ("twenty-fourth gpt-oss:20b",
+             ("measurement_round1_20261027_160[4-9]*.json",
               "measurement_round1_20261027_16[1-4]*.json",
               "measurement_round1_20261027_165[0-4]*.json"), "reviewer", (35, 44, 29)),
-            (("measurement_round1_20261027_165[5-9]*.json",
+            ("twenty-fourth gpt-oss:20b, second arm",
+             ("measurement_round1_20261027_165[5-9]*.json",
               "measurement_round1_20261027_17*.json"), "reviewer", (35, 27, 16)),
         ]
-        for globs, role, expected in arms:
+        checked = 0
+        for name, globs, role, expected in arms:
             records = sorted(p for g in globs
                              for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
             if not records:
@@ -483,9 +428,12 @@ class CorpusTests(NoSleep):
             labels = json.loads(path.read_text(encoding="utf-8"))
             s = corpus.labeled_summary(corpus.score_records(
                 common.load_records([str(p) for p in records]), self.manifest, role), labels)
-            self.assertEqual(s["unlabeled"], [], globs)
+            self.assertEqual(s["unlabeled"], [], name)
             self.assertEqual((s["pooled"]["runs"], s["pooled"]["stored"], s["pooled"]["valid"]),
-                             expected, globs)
+                             expected, name)
+            checked += 1
+        if not checked:
+            self.skipTest("labeled records not present")
 
     def test_fingerprint_warning_is_per_fixture(self):
         fixtures = corpus.select(self.manifest, ["all"])[:2]
@@ -544,27 +492,18 @@ class CliTests(unittest.TestCase):
                               cwd=REPO_ROOT, capture_output=True, text=True,
                               timeout=60)
 
-    def test_modes_are_mutually_exclusive(self):
-        r = self.run_cli("--golden", "--proposal", "x")
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("not allowed with", r.stderr)
-
-    def test_diff_requires_proposal(self):
-        r = self.run_cli("--golden", "--diff", "x.diff")
-        self.assertEqual(r.returncode, 2)
-
-    def test_proposal_requires_code(self):
-        r = self.run_cli("--proposal", "x")
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("no code to review", r.stderr)
-
-    def test_index_options_need_their_mode(self):
-        r = self.run_cli("--golden", "--index-out", "x.json")
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("--index-out applies only to --index", r.stderr)
-        r = self.run_cli("--golden", "--index-file", "x.json")
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("--index-file applies only to --proposal", r.stderr)
+    def test_usage_errors_exit_2(self):
+        for args, message in (
+                (("--golden", "--proposal", "x"), "not allowed with"),
+                (("--golden", "--diff", "x.diff"), ""),
+                (("--proposal", "x"), "no code to review"),
+                (("--golden", "--index-out", "x.json"), "--index-out applies only to --index"),
+                (("--golden", "--index-file", "x.json"),
+                 "--index-file applies only to --proposal"),
+                (("--proposal", "x", "--diff", "no/such.diff"), "--diff path not found")):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 2, args)
+            self.assertIn(message, r.stderr, args)
 
     def test_index_out_writes_there_not_to_the_default(self):
         before = retrieval.CONTEXT_PATH.read_bytes()
@@ -581,8 +520,6 @@ class CliTests(unittest.TestCase):
         self.assertEqual(retrieval.CONTEXT_PATH.read_bytes(), before)
 
     def test_exit_status_follows_the_verdict(self):
-        # Every review exited 0
-        import orchestrator
         cases = {adjudication.APPROVED_FOR_MERGE: 0,
                  adjudication.APPROVED_WITH_OPEN_QUESTIONS: 0,
                  adjudication.MAX_ROUNDS_VERDICT: 1,
@@ -599,7 +536,6 @@ class CliTests(unittest.TestCase):
                     ["--proposal", "x", "--diff", str(REPO_ROOT / "README.md")]), status)
 
     def test_golden_exits_1_when_a_test_fails(self):
-        import orchestrator
         for failed, status in ((0, 0), (1, 1)):
             with mock.patch.object(orchestrator, "run_golden_tests",
                                    return_value={"failed": failed}), \
@@ -618,11 +554,6 @@ class CliTests(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout)["final_verdict"],
                          adjudication.NO_INPUT_VERDICT)
 
-    def test_a_missing_input_file_is_a_usage_error(self):
-        r = self.run_cli("--proposal", "x", "--diff", "no/such.diff")
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("--diff path not found", r.stderr)
-
     def test_score_needs_repo_and_rev_together(self):
         for module in ("eval_harness.round1", "eval_harness.round2"):
             r = subprocess.run([sys.executable, "-m", module, "score",
@@ -631,22 +562,15 @@ class CliTests(unittest.TestCase):
             self.assertEqual(r.returncode, 2, module)
             self.assertIn("--repo and --rev go together", r.stderr)
 
-    def test_a_debate_does_not_load_the_indexer(self):
-        # One module held the indexer and retrieval,
-        # so every debate loaded the indexer and its summary prompt.
-        r = subprocess.run([sys.executable, "-c",
-                            "import sys, debate; print('indexer' in sys.modules)"],
-                           cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.stdout.strip(), "False", r.stderr)
-
-    def test_the_core_never_loads_the_mcp_server_or_its_sdk(self):
-        # ADR-0003: the core runs with requirements.txt alone.
-        r = subprocess.run([sys.executable, "-c",
-                            "import sys, debate, orchestrator, golden_tests; "
-                            "print(sorted(m for m in sys.modules "
-                            "if m.split('.')[0] in ('mcp', 'mcp_server', 'mcp_types')))"],
-                           cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.stdout.strip(), "[]", r.stderr)
+    def test_loaded_modules_keep_their_boundaries(self):
+        for code, want in (
+                ("import sys, debate; print('indexer' in sys.modules)", "False"),
+                ("import sys, debate, orchestrator, golden_tests; "
+                 "print(sorted(m for m in sys.modules "
+                 "if m.split('.')[0] in ('mcp', 'mcp_server', 'mcp_types')))", "[]")):
+            r = subprocess.run([sys.executable, "-c", code],
+                               cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.stdout.strip(), want, r.stderr)
 
     def test_no_core_module_imports_the_mcp_server_or_its_sdk(self):
         import ast

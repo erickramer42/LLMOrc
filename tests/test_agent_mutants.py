@@ -1,8 +1,4 @@
-"""The mutant runner on a temporary git worktree whose "build" and "test"
-are small Python commands: outcomes, refusals, the restore and its
-checksum, recovery after a dead run, and the lock path. No model, no
-network, no compiler.
-"""
+"""The mutant runner on a temporary git worktree with Python build and test commands."""
 
 import contextlib
 import io

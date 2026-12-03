@@ -1,5 +1,4 @@
-"""Deterministic tests for retrieval (build_context_pack) and the
-indexer's queued-connection call-site harvester. No network, no Ollama."""
+"""Tests of retrieval's context pack and the indexer's queued call-site harvester."""
 
 import json
 import unittest
@@ -26,17 +25,12 @@ void Worker::setup() {
         self.assertEqual(sites[0]["line"], 4)
         self.assertEqual(sites[0]["doc"], "hand off to GUI thread")
 
-    def test_blocking_variant_detected(self):
-        src = "invokeMethod(obj, SLOT(run()), Qt::BlockingQueuedConnection);"
-        self.assertEqual(len(indexer.harvest_callsites(src, "a.cpp")), 1)
-
-    def test_direct_connection_ignored(self):
-        src = "connect(a, SIGNAL(x()), b, SLOT(y()));"
-        self.assertEqual(len(indexer.harvest_callsites(src, "a.cpp")), 0)
-
-    def test_commented_out_call_ignored(self):
-        src = "// connect(this, s1, this, s2, Qt::QueuedConnection);\nint x;"
-        self.assertEqual(len(indexer.harvest_callsites(src, "a.cpp")), 0)
+    def test_blocking_counts_direct_and_commented_out_do_not(self):
+        for src, found in (
+                ("invokeMethod(obj, SLOT(run()), Qt::BlockingQueuedConnection);", 1),
+                ("connect(a, SIGNAL(x()), b, SLOT(y()));", 0),
+                ("// connect(this, s1, this, s2, Qt::QueuedConnection);\nint x;", 0)):
+            self.assertEqual(len(indexer.harvest_callsites(src, "a.cpp")), found, src)
 
     def test_long_multiline_lambda_connect(self):
         body = "\n".join(f"        auto tmp{i} = compute_something({i});"
@@ -100,11 +94,9 @@ class BuildContextPack(unittest.TestCase):
         self.assertIsNone(report["error"])
         self.assertEqual(report["sections"]["modified_files"], 1)
         self.assertEqual(report["sections"]["call_sites"], 1)
-
-    def test_referenced_type_pulled_in(self):
-        text, report = rc.build_context_pack(self.DIFF, self.INDEX)
         self.assertIn("qttune_frame_t", text)
         self.assertEqual(report["sections"]["types"], 1)
+        self.assertEqual(report["used"], len(text))
 
     def test_budget_enforced(self):
         text, report = rc.build_context_pack(self.DIFF, self.INDEX,
@@ -246,11 +238,9 @@ class TypeAndPurposeRendering(unittest.TestCase):
 
     def test_purpose_cut_mid_word_is_clipped_at_a_word_boundary(self):
         purpose = ("Implements frame marshalling " * 10)[:200]
-        self.assertTrue(purpose.endswith("marshalli"))  # cut mid-word, as stored
+        self.assertTrue(purpose.endswith("marshalli"))
         clipped = rc.clip(purpose, rc.PURPOSE_LIMIT)
         self.assertTrue(clipped.endswith("frame…"), clipped[-20:])
-
-    def test_complete_sentence_is_left_alone(self):
         self.assertEqual(rc.clip("A short purpose.", rc.PURPOSE_LIMIT),
                          "A short purpose.")
 
@@ -271,11 +261,6 @@ class PackAccountingAndSections(unittest.TestCase):
     INDEX = BuildContextPack.INDEX
     DIFF = BuildContextPack.DIFF
 
-    def test_used_is_the_length_the_model_sees(self):
-        text, report = rc.build_context_pack(self.DIFF, self.INDEX)
-        self.assertTrue(text)
-        self.assertEqual(report["used"], len(text))
-
     def test_truncation_is_decided_on_the_real_length(self):
         # A budget between the old per-section undercount and the real
         # length used to slip through untruncated.
@@ -285,13 +270,11 @@ class PackAccountingAndSections(unittest.TestCase):
         self.assertIn("[... context truncated ...]", text)
         self.assertEqual(report["used"], len(full) - 1)
 
-    def test_types_without_constants_have_no_empty_constants_header(self):
+    def test_an_empty_section_has_no_header(self):
         text, report = rc.build_context_pack(self.DIFF, self.INDEX)
         self.assertEqual(report["sections"]["constants"], 0)
         self.assertIn("--- KNOWN TYPES ---", text)
         self.assertNotIn("CONSTANTS", text)
-
-    def test_constants_without_types_have_no_empty_types_header(self):
         text, _ = rc.build_context_pack(
             "+++ b/core/src/codec.c\n+if (n > MAX_FRAMES) return;", self.INDEX)
         self.assertIn("--- CONSTANTS ---\nMAX_FRAMES = 512", text)
@@ -394,11 +377,6 @@ diff --git a/app/qttunebridge.cpp b/app/qttunebridge.cpp
         self.assertIn("MaxInFlightFrames (constant, app/qttunebridge.h)", text)
         self.assertEqual(report["sections"]["constants"], 2)
         self.assertEqual(report["sections"]["omitted"], 2)
-
-    def test_constant_outside_the_modified_files_is_kept(self):
-        # Only removed lines use MAX_RETRIES, but its definition is in a
-        # file the diff does not touch, so it still exists.
-        text, _ = self.pack()
         self.assertIn("MAX_RETRIES = 3 (define)", text)
 
     def test_call_site_using_a_removed_member_is_omitted(self):

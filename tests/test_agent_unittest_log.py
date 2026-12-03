@@ -1,7 +1,4 @@
-"""The agent tools' Python unittest digest, and the GitHub Actions log
-prefixes it reads through: on a synthetic log shaped like `gh run view
---log-failed` output of this repo's CI. No model, no network.
-"""
+"""The agent tools' unittest digest on a synthetic `gh run view --log-failed` log."""
 
 import contextlib
 import io

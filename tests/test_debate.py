@@ -1,8 +1,4 @@
-"""Tests of the debate protocol, end to end against the fake HTTP layer.
-
-Run from the repo root:
-    python -m unittest discover -s tests -v
-"""
+"""Tests of the debate protocol, end to end against the fake HTTP layer."""
 
 import contextlib
 import io
@@ -73,28 +69,33 @@ class DebateTests(NoSleep):
         self.assertIn("\n- line: 4; rule: buffer", transcripts(post)[2])
         self.assertIn("Engineer concerns: (none)\n", transcripts(post)[2])
 
-    def test_schema_invalid_agents_never_approve(self):
+    def test_failing_agents_never_approve(self):
         bad = {"verdict": "approve", "summary": "looks fine"}
-        with fake_ollama(bad, bad, bad) as post:
-            result = debate.run_debate("p", QUOTED_DIFF, "")
-        self.assertEqual(result["final_verdict"], debate.AGENT_FAILURE_VERDICT)
-        self.assertEqual(result["rounds_completed"], 1)
-        self.assertEqual(post.call_count, 3)  # engineer skipped once reviewer failed
-        self.assertIn("schema violation", result["agent_failures"][0])
-
-    def test_server_down_is_reported_as_agent_failure(self):
-        err = requests.exceptions.ConnectionError("refused")
-        with fake_ollama(err, err, err):
-            result = debate.run_debate("p", QUOTED_DIFF, "")
-        self.assertEqual(result["final_verdict"], debate.AGENT_FAILURE_VERDICT)
-        self.assertIn("request failed", result["agent_failures"][0])
+        down = requests.exceptions.ConnectionError("refused")
+        for run, reply, why in ((debate.run_debate, bad, "schema violation"),
+                                (debate.run_debate, down, "request failed"),
+                                (debate.run_round1_review, bad, "schema violation"),
+                                (debate.run_round2_pair, bad, "schema violation")):
+            with fake_ollama(reply, reply, reply) as post:
+                result = run("p", QUOTED_DIFF, "")
+            self.assertEqual(result["final_verdict"], debate.AGENT_FAILURE_VERDICT, why)
+            self.assertEqual(post.call_count, 3, why)
+            self.assertIn(why, result["agent_failures"][0])
+            if run is debate.run_debate:
+                self.assertEqual(result["rounds_completed"], 1)
+                telemetry = self.record(result)["outputs"]["round_history"][0]["telemetry"]
+                self.assertEqual((len(telemetry["reviewer"]), telemetry["auto_engineer"]),
+                                 (3, []))
 
     def test_clean_round_approves_and_record_has_provenance(self):
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
             result = debate.run_debate("orig", "+++ b/core/src/x.cpp\n", "",
                                        header_artifact=False)
         self.assertEqual(result["final_verdict"], "APPROVED_FOR_MERGE")
+        self.assertEqual(Path(result["decision_record_path"]).parent, Path("coach_artifacts"))
+        self.assertTrue(debate.DEBATE_ID_PATTERN.fullmatch(result["debate_id"]))
         rec = self.record(result)
+        self.assertEqual(rec["metadata"]["interface"], {"name": "cli"})
         self.assertEqual(rec["inputs"]["original_proposal"], "orig")
         self.assertEqual(rec["inputs"]["layer"], "core")
         self.assertEqual(len(rec["inputs"]["diff_sha256"]), 64)
@@ -104,14 +105,6 @@ class DebateTests(NoSleep):
         self.assertEqual(rec["outputs"]["agent_failures"], [])
 
     # ---- caller options (ADR-0003): none may change what agents see ----
-
-    def test_a_cli_debate_writes_to_coach_artifacts_stamped_cli(self):
-        with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
-            result = debate.run_debate("p", QUOTED_DIFF, "")
-        path = Path(result["decision_record_path"])
-        self.assertEqual(path.parent, Path("coach_artifacts"))
-        self.assertTrue(debate.DEBATE_ID_PATTERN.fullmatch(result["debate_id"]))
-        self.assertEqual(self.record(result)["metadata"]["interface"], {"name": "cli"})
 
     def test_records_dir_debate_id_and_interface_are_honored(self):
         rid = debate.new_debate_id()
@@ -452,24 +445,16 @@ class DebateTests(NoSleep):
             rec = json.loads(Path(result["record_path"]).read_text(encoding="utf-8"))
             self.assertEqual(rec["metadata"]["repo_context_pack"]["index_file"], str(path))
 
-    def test_default_index_is_the_checked_in_one_and_is_recorded(self):
-        with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
-            result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "")
-        pack = self.record(result)["metadata"]["repo_context_pack"]
-        self.assertEqual(pack["index_file"], "repo_context.json")
-
-    def test_an_index_inside_the_repo_is_recorded_repo_relative(self):
-        # Committed records carry no local path: an in-repo index, given
-        # by absolute path, is stored relative to the repo root.
-        index = Path(debate.__file__).resolve().parent / "docs" / "fixtures" / "corpus" \
-            / "poll_override_90020bd" / "repo_context.json"
-        with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN), \
-                contextlib.redirect_stderr(io.StringIO()):
-            result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "",
-                                       index_path=str(index))
-        pack = self.record(result)["metadata"]["repo_context_pack"]
-        self.assertEqual(pack["index_file"],
-                         "docs/fixtures/corpus/poll_override_90020bd/repo_context.json")
+    def test_in_repo_indexes_are_recorded_repo_relative(self):
+        fixture = "docs/fixtures/corpus/poll_override_90020bd/repo_context.json"
+        for given, recorded in (({}, "repo_context.json"),
+                                ({"index_path": str(Path(debate.__file__).resolve().parent
+                                                    / fixture)}, fixture)):
+            with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "", **given)
+            pack = self.record(result)["metadata"]["repo_context_pack"]
+            self.assertEqual(pack["index_file"], recorded)
 
     def test_missing_index_path_degrades_to_no_retrieval_and_names_the_file(self):
         missing = str(Path(self._tmp.name) / "absent.json")
@@ -500,18 +485,6 @@ class DebateTests(NoSleep):
             common.collect(measure, lambda r: "", "m", "p", "d", "", False, 1)
         self.assertEqual(seen, [{"index_path": str(path)}, {}])
 
-    def test_pack_reaches_the_transcript_and_the_record(self):
-        path = self.write_index([{"path": "app/x.cpp", "layer": "bridge",
-                                  "purpose": "Sentinel purpose for retrieval."}])
-        with mock.patch.object(debate, "CONTEXT_PATH", path), \
-                fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
-            result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "")
-        transcript = post.call_args_list[0].kwargs["json"]["messages"][1]["content"]
-        self.assertIn("REPO CONTEXT", transcript)
-        self.assertIn("Sentinel purpose for retrieval.", transcript)
-        self.assertNotIn("retrieval_error", result)
-        self.assertIsNone(self.record(result)["metadata"]["repo_context_pack"]["error"])
-
     def test_an_index_of_another_base_warns_and_keeps_the_pack(self):
         # Nothing checked that the
         # index describes the version the diff starts from.
@@ -531,17 +504,21 @@ class DebateTests(NoSleep):
                              ["base_check"], {"checked": 1, "mismatched": mismatch})
             self.assertIn("Sentinel purpose for retrieval.", transcripts(post)[0])
 
-    def test_missing_index_warns_and_is_reported(self):
-        missing = Path(self._tmp.name) / "nope.json"
-        stderr = io.StringIO()
-        with mock.patch.object(debate, "CONTEXT_PATH", missing), \
-                contextlib.redirect_stderr(stderr), \
-                fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
-            result = debate.run_debate("p", "+++ b/app/x.cpp\n", "")
-        self.assertIn("FileNotFoundError", result["retrieval_error"])
-        self.assertIn("WARNING: repo context retrieval unavailable", stderr.getvalue())
-        transcript = post.call_args_list[0].kwargs["json"]["messages"][1]["content"]
-        self.assertNotIn("REPO CONTEXT", transcript)
+    def test_a_missing_or_malformed_index_degrades_and_warns(self):
+        bad = Path(self._tmp.name) / "bad.json"
+        bad.write_text(json.dumps({"files": [{"path": "app/x.cpp"}],
+                                   "types": [{"kind": "struct"}]}), encoding="utf-8")
+        for path, error in ((Path(self._tmp.name) / "nope.json", "FileNotFoundError"),
+                            (bad, "malformed index: KeyError")):
+            stderr = io.StringIO()
+            with mock.patch.object(debate, "CONTEXT_PATH", path), \
+                    contextlib.redirect_stderr(stderr), \
+                    fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
+                result = debate.run_debate("p", "+++ b/app/x.cpp\n", "")
+            self.assertEqual(result["final_verdict"], "APPROVED_FOR_MERGE")
+            self.assertIn(error, result["retrieval_error"])
+            self.assertIn("WARNING: repo context retrieval unavailable", stderr.getvalue())
+            self.assertNotIn("REPO CONTEXT", transcripts(post)[0])
 
     # ---- record provenance and degradation ----
 
@@ -552,11 +529,15 @@ class DebateTests(NoSleep):
                 fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
             result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "")
         transcript = post.call_args_list[0].kwargs["json"]["messages"][1]["content"]
+        self.assertNotIn("retrieval_error", result)
         return self.record(result), transcript
 
     def test_record_keeps_the_exact_pack_the_agents_saw(self):
         rec, transcript = self.debate_with_purpose("Sentinel purpose for retrieval.")
         pack = rec["metadata"]["repo_context_pack"]
+        self.assertIn("REPO CONTEXT", transcript)
+        self.assertIn("Sentinel purpose for retrieval.", transcript)
+        self.assertIsNone(pack["error"])
         self.assertIn(pack["text"], transcript)
         self.assertEqual(pack["sha256"], debate.text_sha256(pack["text"]))
         self.assertEqual(pack["used"], len(pack["text"]))
@@ -571,20 +552,6 @@ class DebateTests(NoSleep):
                             b["repo_context_pack"]["sha256"])
         self.assertEqual(a["prompt_fingerprint"], b["prompt_fingerprint"])
 
-    def test_malformed_index_degrades_instead_of_crashing(self):
-        path = Path(self._tmp.name) / "bad.json"
-        path.write_text(json.dumps({"files": [{"path": "app/x.cpp"}],
-                                    "types": [{"kind": "struct"}]}),  # no "name"
-                        encoding="utf-8")
-        with mock.patch.object(debate, "CONTEXT_PATH", path), \
-                contextlib.redirect_stderr(io.StringIO()), \
-                fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
-            result = debate.run_debate("p", "+++ b/app/x.cpp\n", "")
-        self.assertEqual(result["final_verdict"], "APPROVED_FOR_MERGE")
-        self.assertIn("malformed index: KeyError", result["retrieval_error"])
-        transcript = post.call_args_list[0].kwargs["json"]["messages"][1]["content"]
-        self.assertNotIn("REPO CONTEXT", transcript)
-
     def test_rounds_record_per_attempt_telemetry(self):
         with fake_ollama(FakeResp(REVIEWER_CLEAN, prompt_eval_count=900, eval_count=40),
                          FakeResp(ENGINEER_CLEAN, prompt_eval_count=800, eval_count=20)):
@@ -594,14 +561,6 @@ class DebateTests(NoSleep):
         telemetry = rec["outputs"]["round_history"][0]["telemetry"]
         self.assertEqual(telemetry["reviewer"][0]["prompt_eval_count"], 900)
         self.assertEqual(telemetry["auto_engineer"][0]["eval_count"], 20)
-
-    def test_skipped_engineer_has_no_telemetry(self):
-        bad = {"verdict": "approve", "summary": "looks fine"}
-        with fake_ollama(bad, bad, bad):
-            result = debate.run_debate("p", QUOTED_DIFF, "")
-        telemetry = self.record(result)["outputs"]["round_history"][0]["telemetry"]
-        self.assertEqual(len(telemetry["reviewer"]), 3)
-        self.assertEqual(telemetry["auto_engineer"], [])
 
     # ---- transcript protocol (v10; ADR-0002, eleventh measurement) ----
 
@@ -727,11 +686,6 @@ class DebateTests(NoSleep):
             result = debate.run_round2_pair("p", QUOTED_DIFF, "")
         self.assertEqual(post.call_count, 2)  # round 1 converged
         self.assertEqual(self.pair_record(result)["outputs"]["round2_arms"], {})
-        bad = {"verdict": "approve", "summary": "looks fine"}
-        with fake_ollama(bad, bad, bad) as post:
-            result = debate.run_round2_pair("p", QUOTED_DIFF, "")
-        self.assertEqual(post.call_count, 3)
-        self.assertEqual(result["final_verdict"], debate.AGENT_FAILURE_VERDICT)
 
     def test_feedback_keeps_v9s_text(self):
         # The pair measurement's v9 arm is the format debates sent before
@@ -779,14 +733,6 @@ class DebateTests(NoSleep):
         self.assertEqual(only_round["evidence_demotions"], {"reviewer_demoted": 0})
         self.assertEqual(len(only_round["reviewer"]["questions"]), 1)
         self.assertIn("x might race", only_round["reviewer"]["questions"][0])
-
-    def test_round1_measurement_fails_closed(self):
-        bad = {"verdict": "approve", "summary": "looks fine"}
-        with fake_ollama(bad, bad, bad) as post:
-            result = debate.run_round1_review("p", QUOTED_DIFF, "")
-        self.assertEqual(post.call_count, 3)
-        self.assertEqual(result["final_verdict"], debate.AGENT_FAILURE_VERDICT)
-        self.assertIn("schema violation", result["agent_failures"][0])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,4 @@
-"""The large_diff_read kind (ADR-0006, amendment of 2026-12-01): the diff
-written at submit, its cap, the changed files listed, the checks on a
-worker's findings and the answer with nothing found. Same temporary
-repository as test_tasks. No model, no network.
-"""
+"""Tests of the large_diff_read kind (ADR-0006, amendment of 2026-12-01) on test_tasks' repository."""
 
 import contextlib
 import io
@@ -130,8 +126,10 @@ class AnswerTests(LargeDiffTestCase):
         self.assertEqual([r["why"][:12] for r in retry["rejected"]],
                          ["severity mus", "a finding ne", "severity mus"])
 
-    def test_nothing_found_needs_a_note(self):
+    def test_nothing_found_needs_a_note_within_its_limit(self):
         task_id, _ = self.claimed()
+        with self.assertRaisesRegex(TaskError, "the note must be text"):
+            self.board.submit_result(task_id, "lumo", [], note="x" * (kinds.MAX_NOTE + 1))
         retry = self.board.submit_result(task_id, "lumo", [])
         self.assertIn("no items and a note", retry["rejected"][0]["why"])
         out = self.board.submit_result(task_id, "lumo", [], note="Read the whole diff; nothing.")
@@ -150,11 +148,6 @@ class AnswerTests(LargeDiffTestCase):
         retry = self.board.submit_result(task_id, "lumo", [], note="nothing")
         self.assertEqual(retry["status"], "retry")
         self.assertNotIn("note", retry["rejected"][0]["why"])
-
-    def test_a_note_over_its_limit_is_refused(self):
-        task_id, _ = self.claimed()
-        with self.assertRaisesRegex(TaskError, "the note must be text"):
-            self.board.submit_result(task_id, "lumo", [], note="x" * (kinds.MAX_NOTE + 1))
 
 
 class LargeDiffCliTests(LargeDiffTestCase):

@@ -1,7 +1,4 @@
-"""The task board (ADR-0006): projects, claims, the quote check on a
-worker's answer, the retry, the denylist and the CLI, on a temporary git
-repository with a worktree. No model, no network.
-"""
+"""Tests of the task board (ADR-0006) on a temporary git repository with a worktree."""
 
 import contextlib
 import io
@@ -107,12 +104,10 @@ class ProjectTests(BoardTestCase):
         self.assertEqual(_frontmatter_paths(RULE), ["core/**"])
         self.assertEqual(_frontmatter_paths("# no frontmatter\n"), [])
 
-    def test_a_task_lists_the_cited_files_the_always_files_and_the_matching_rules(self):
+    def test_a_task_lists_cited_always_submitted_and_matching_rule_files(self):
         out = self.board.submit("second_read", "demo", self.head, {"findings": [FINDING]})
         self.assertEqual(out["files"], ["core/a.cpp", "README.md", "rules/core.md"])
         self.assertEqual(self.record(out["task_id"])["commit"], self.head)
-
-    def test_a_submitter_lists_more_files_under_the_same_checks(self):
         out = self.board.submit("second_read", "demo", self.head,
                                 {"findings": [FINDING], "files": ["core/a_test.cpp"]})
         self.assertEqual(out["files"], ["core/a.cpp", "core/a_test.cpp", "README.md",
@@ -139,14 +134,12 @@ class ProjectTests(BoardTestCase):
             self.board.submit("second_read", "nope", self.head, {"findings": [FINDING]})
         self.assertEqual(self.board.list(), [])
 
-    def test_a_missing_denylist_refuses_every_task(self):
+    def test_a_missing_denylist_or_projects_file_is_named(self):
+        with self.assertRaisesRegex(ProjectError, "no projects.json"):
+            load_project("demo", self.tmp / "projects.json.absent")
         (self.tmp / "proj" / "local" / "deny.txt").unlink()
         with self.assertRaisesRegex(TaskError, "denylist is missing"):
             self.post()
-
-    def test_load_project_names_what_is_missing(self):
-        with self.assertRaisesRegex(ProjectError, "no projects.json"):
-            load_project("demo", self.tmp / "projects.json.absent")
 
 
 class ClaimTests(BoardTestCase):
@@ -227,12 +220,12 @@ class AnswerTests(BoardTestCase):
         self.assertEqual([i["finding"] for i in out["result"]["unclear"]], [1])
         self.assertEqual(out["result"]["unverified"], [])
 
-    def test_an_unclear_item_without_a_reason_comes_back(self):
-        # Lumo's answer on the twenty-seventh measurement's first sample: bare verdicts.
-        task_id = self.claimed()
-        retry = self.board.submit_result(task_id, "lumo", [{"finding": 0, "verdict": "unclear"}])
-        self.assertEqual(retry["status"], "retry")
-        self.assertIn("unclear item needs a reason", retry["rejected"][0]["why"])
+    def test_a_bare_unclear_item_or_a_quote_from_an_unlisted_file_comes_back(self):
+        for answer, why in (([{"finding": 0, "verdict": "unclear"}], "unclear item needs a reason"),
+                            ([item(file="core/b.cpp")], "not one of the task's files")):
+            retry = self.board.submit_result(self.claimed(), "lumo", answer)
+            self.assertEqual(retry["status"], "retry", why)
+            self.assertIn(why, retry["rejected"][0]["why"])
 
     def test_a_quote_of_the_old_code_comes_back_once_then_is_unverified(self):
         # The base's line is not in the file at the task's commit.
@@ -259,11 +252,6 @@ class AnswerTests(BoardTestCase):
                  reason="count is set to 0 only where it is declared.")])
         self.assertEqual([i["finding"] for i in out["result"]["refuted"]], [0])
         self.assertEqual([i["finding"] for i in out["result"]["supported"]], [1])
-
-    def test_quotes_must_come_from_a_listed_file(self):
-        task_id = self.claimed()
-        retry = self.board.submit_result(task_id, "lumo", [item(file="core/b.cpp")])
-        self.assertIn("not one of the task's files", retry["rejected"][0]["why"])
 
     def test_a_quote_from_an_ignored_rule_passes_until_the_rule_changes(self):
         task_id = self.claimed([FINDING, dict(FINDING, claim="the rule allows unbounded counters")])

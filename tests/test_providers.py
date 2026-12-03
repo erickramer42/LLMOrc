@@ -1,6 +1,4 @@
-"""The provider contract (ADR-0008): every backend gives the same results,
-the same failure reasons and the same telemetry shape for the same replies,
-and Ollama's request stays byte for byte what the committed records sent."""
+"""The provider contract (ADR-0008): same results, failures and telemetry from every backend."""
 
 import json
 import os
@@ -167,6 +165,7 @@ class OllamaRequestPinned(NoSleep):
             "options": {"temperature": 0.7, "num_ctx": NUM_CTX,
                         "num_predict": NUM_PREDICT},
         }))
+        self.assertLess(NUM_PREDICT, NUM_CTX)
 
 
 class OpenAIRequest(NoSleep):
@@ -179,19 +178,15 @@ class OpenAIRequest(NoSleep):
             out = call_agent("m", "sys", "t", 0.7, provider="openai")
         return out, post
 
-    def test_payload_caps_output_and_asks_for_json(self):
-        _, post = self.post_once(FakeOpenAIResp({"blockers": []}))
-        payload = post.call_args.kwargs["json"]
-        self.assertEqual(payload["max_tokens"], NUM_PREDICT)
-        self.assertEqual(payload["response_format"], {"type": "json_object"})
-        self.assertNotIn("options", payload)
-        self.assertEqual(post.call_args.kwargs["headers"], {})
-
-    def test_api_key_comes_from_the_environment(self):
-        _, post = self.post_once(FakeOpenAIResp({"blockers": []}),
-                                 {"LLMORCH_OPENAI_API_KEY": "k"})
-        self.assertEqual(post.call_args.kwargs["headers"],
-                         {"Authorization": "Bearer k"})
+    def test_payload_caps_output_asks_for_json_and_reads_the_key_from_the_environment(self):
+        for env, headers in ((None, {}),
+                             ({"LLMORCH_OPENAI_API_KEY": "k"}, {"Authorization": "Bearer k"})):
+            _, post = self.post_once(FakeOpenAIResp({"blockers": []}), env)
+            payload = post.call_args.kwargs["json"]
+            self.assertEqual(payload["max_tokens"], NUM_PREDICT)
+            self.assertEqual(payload["response_format"], {"type": "json_object"})
+            self.assertNotIn("options", payload)
+            self.assertEqual(post.call_args.kwargs["headers"], headers, env)
 
     def test_null_content_at_the_cap_is_a_truncated_reply(self):
         cut = FakeOpenAIResp(None, finish_reason="length", reasoning="loop",
@@ -212,6 +207,7 @@ class ProviderSelection(NoSleep):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.addCleanup(os.chdir, cwd)
+        os.chdir(tmp.name)
 
     def test_a_role_model_takes_its_role_provider(self):
         with mock.patch.dict(agent_client.ROLE_PROVIDERS, {"code_reviewer": "openai"}):

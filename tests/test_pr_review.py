@@ -1,6 +1,4 @@
-"""Pull request reviews from the board (ADR-0013): the event rules, the body,
-and the submit and review steps against a fake gh. No model, no network.
-"""
+"""Tests of pull request reviews from the board (ADR-0013) against a fake gh."""
 
 import json
 import sys

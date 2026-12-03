@@ -1,11 +1,4 @@
-"""The server over Streamable HTTP (ADR-0004): tokens and scopes, the audit
-log, the limits, Host and Origin checks, and the startup refusals. A real
-uvicorn server on a free loopback port, with the model faked at the HTTP
-layer as in test_server. No Ollama, no network beyond loopback.
-
-Run from the repo root:
-    python -m unittest discover -s tests_mcp -v
-"""
+"""The server over Streamable HTTP (ADR-0004) on a loopback uvicorn server with a fake model."""
 
 import json
 import os
@@ -147,26 +140,22 @@ class RefusalOrderTests(unittest.TestCase):
 
 class AuthTests(HttpTestCase):
 
-    def test_no_token_a_wrong_token_and_a_revoked_token_get_401_and_audit_lines(self):
+    def test_no_token_a_wrong_token_and_tokens_revoked_while_running_get_401_and_audit_lines(self):
         self.start()
+        self.assertFalse(self.calls(self.read_token, ("list_decisions", {}))[0].is_error)
+        self.assertTrue(self.store.revoke("reader"))
         revoked = self.store.add("gone", ["review"])
         self.assertTrue(self.store.revoke("gone"))
         with fake_ollama() as post:
             statuses = [self.raw_post(h).status_code for h in (
-                {}, {"Authorization": "Bearer wrong"}, {"Authorization": f"Bearer {revoked}"})]
-        self.assertEqual(statuses, [401, 401, 401])
+                {}, {"Authorization": "Bearer wrong"}, {"Authorization": f"Bearer {revoked}"},
+                {"Authorization": f"Bearer {self.read_token}"})]
+        self.assertEqual(statuses, [401, 401, 401, 401])
         self.assertEqual(post.call_count, 0)
         refused = [e for e in self.audit() if e.get("event") == "http_refused"]
-        self.assertEqual([e["status"] for e in refused], [401, 401, 401])
+        self.assertEqual([e["status"] for e in refused], [401, 401, 401, 401])
         self.assertTrue(all(e["caller"] is None for e in refused))
         self.assertFalse(self.records.exists() and any(self.records.glob("decision_*")))
-
-    def test_revoking_a_token_takes_effect_without_a_restart(self):
-        self.start()
-        self.assertFalse(self.calls(self.read_token, ("list_decisions", {}))[0].is_error)
-        self.store.revoke("reader")
-        self.assertEqual(self.raw_post({"Authorization": f"Bearer {self.read_token}"}).status_code,
-                         401)
 
     def test_a_read_token_reads_but_cannot_review(self):
         self.start()
@@ -238,11 +227,6 @@ class VerifyScopeTests(HttpTestCase):
         logged = [e for e in self.audit() if e.get("tool") == "submit_result"][0]
         self.assertEqual(set(logged["arguments"]["items"]), {"sha256", "items"})
 
-    def test_redact_hashes_a_findings_list(self):
-        out = redact({"findings": [{"claim": "c", "quote": "q"}]})
-        self.assertEqual(set(out["findings"]), {"sha256", "items"})
-        self.assertEqual(out["findings"]["items"], 1)
-
 
 class AuditContentTests(HttpTestCase):
 
@@ -261,8 +245,11 @@ class AuditContentTests(HttpTestCase):
         self.assertEqual(submit["arguments"]["diff"],
                          {"sha256": debate.text_sha256(MARKED_DIFF), "chars": len(MARKED_DIFF)})
 
-    def test_redact_keeps_other_arguments(self):
-        out = redact({"diff": "x", "proposal": 3, "record_id": "debate_x", "limit": 5})
+    def test_redact_hashes_text_and_findings_and_keeps_other_arguments(self):
+        out = redact({"diff": "x", "proposal": 3, "record_id": "debate_x", "limit": 5,
+                      "findings": [{"claim": "c", "quote": "q"}]})
+        self.assertEqual(set(out["findings"]), {"sha256", "items"})
+        self.assertEqual(out["findings"]["items"], 1)
         self.assertEqual(out["diff"]["chars"], 1)
         self.assertEqual(out["proposal"], {"type": "int"})
         self.assertEqual((out["record_id"], out["limit"]), ("debate_x", 5))
@@ -307,7 +294,7 @@ class LimitTests(HttpTestCase):
             release.set()
             queue.join()
 
-    def test_the_limiter_window_slides(self):
+    def test_the_limiter_window_slides_and_a_limit_of_zero_refuses(self):
         now = [0.0]
         limiter = RateLimiter(2, 1, clock=lambda: now[0])
         self.assertIsNone(limiter.take_call("a"))
@@ -317,8 +304,6 @@ class LimitTests(HttpTestCase):
         self.assertIsNone(limiter.take_call("a"))
         self.assertIsNone(limiter.take_review("a"))
         self.assertIsNotNone(limiter.take_review("a"))
-
-    def test_a_limit_of_zero_refuses_instead_of_failing(self):
         limiter = RateLimiter(0, 0, clock=lambda: 0.0)
         self.assertEqual((limiter.take_call("a"), limiter.take_review("a")), (60.0, 3600.0))
 
@@ -341,7 +326,7 @@ class StartupTests(HttpTestCase):
         return Settings(records_dir=self.records, index_dir=self.tmp,
                         tokens_file=self.store.path if tokens else self.tmp / "none.json")
 
-    def test_a_non_loopback_host_needs_tls_or_an_explicit_opt_out(self):
+    def test_a_non_loopback_host_needs_tls_or_an_opt_out_and_any_host_needs_tokens(self):
         with self.assertRaisesRegex(ValueError, "not a loopback"):
             check_options(HttpOptions(host="0.0.0.0"), self.settings())
         with self.assertRaisesRegex(ValueError, "go together"):
@@ -351,8 +336,6 @@ class StartupTests(HttpTestCase):
                       self.settings())
         for host in ("127.0.0.1", "localhost", "::1"):
             check_options(HttpOptions(host=host), self.settings())
-
-    def test_the_http_server_refuses_to_start_without_tokens(self):
         with self.assertRaisesRegex(ValueError, "no tokens"):
             check_options(HttpOptions(), self.settings(tokens=False))
 
