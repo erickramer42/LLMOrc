@@ -26,7 +26,7 @@ from diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # also demotes a blocker whose claim names code identifiers, none of
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
-JUDGE_VERSION = "j8-claim-quote-linkage"
+JUDGE_VERSION = "j9-board-linkage-in-file"
 
 
 # Verdicts
@@ -559,14 +559,19 @@ def judge_file_finding(finding: dict, sources: Dict[str, List[str]],
     as the task board's are: the quote and hedge checks as there, and
     claim-quote linkage against the hunks the quote overlaps (spans, from
     file_hunk_spans). A quote outside every hunk is not linked, as a
-    supplied context's is not."""
+    supplied context's is not. Since j9 the whole file is known, so only
+    the claim's names that occur in it count (a name of something missing,
+    a product or another file's code is no sign of another hunk), and a
+    name in capitals only links when one of those hunks holds it."""
     outcome, evidence = judge_finding(finding, sources, {}, symbols), _evidence(finding)
     where = quote_location(evidence, sources) if outcome in (KEPT, HEDGE) else None
     if where is None:
         return outcome
     path, positions = where
     near = [s for s in spans.get(path, []) if any(s[0] <= i < s[1] for i in positions)]
-    names = claim_identifiers(evidence["assertion"], symbols)
-    if near and names and not names & set().union(*(s[2] for s in near)):
+    in_file = set(IDENT.findall("\n".join(sources[path])))
+    names = claim_identifiers(evidence["assertion"], symbols) & in_file
+    held = set().union(*(s[2] for s in near)) if near else set()
+    if near and names and not claim_identifiers(evidence["assertion"]) & held:
         return LINK
     return outcome

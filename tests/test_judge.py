@@ -408,9 +408,9 @@ class LinkageTests(unittest.TestCase):
             self.assertEqual(n, 0, claim)
 
     def test_a_whole_file_quote_is_linked_to_the_hunks_it_overlaps(self):
-        text = "int count = 0;\nvoid tick() { if (count < 10) count++; }\nint other_total = 3;\n"
+        text = "int count = 0;\nvoid tick() { if (count < LIMIT) count++; }\nint m_lastReported = 3;\n"
         diff = ("--- a/a.cpp\n+++ b/a.cpp\n@@ -1,2 +1,2 @@ void setup()\n int count = 0;\n"
-                "-void tick() { m_inFlight++; }\n+void tick() { if (count < 10) count++; }\n")
+                "-void tick() { m_inFlight++; }\n+void tick() { if (count < LIMIT) count++; }\n")
         sources = adjudication.file_sources({"a.cpp": text})
         spans = adjudication.file_hunk_spans(diff, {"a.cpp": text})
         self.assertEqual([s[:2] for s in spans["a.cpp"]], [(0, 2)])
@@ -418,10 +418,12 @@ class LinkageTests(unittest.TestCase):
                 ("m_lastReported races", "int count = 0;", "link"),
                 ("m_inFlight is gone", "int count = 0;", "kept"),
                 ("setup() runs twice", "int count = 0;", "kept"),
-                ("m_lastReported races", "int other_total = 3;", "kept"),
+                ("m_lastReported races", "int m_lastReported = 3;", "kept"),
                 ("SCONFIG is wrong", "int count = 0;", "kept"),
                 ("m_lastReported might race", "int count = 0;", "link"),
-                ("m_lastReported races", "int missing = 1;", "quote")):
+                ("m_lastReported races", "int missing = 1;", "quote"),
+                ("m_resetPending is never cleared", "int count = 0;", "kept"),
+                ("LIMIT lets m_lastReported race", "int count = 0;", "kept")):
             finding = {"claim": claim, "file": "a.cpp", "quote": quote}
             self.assertEqual(adjudication.judge_file_finding(finding, sources, spans),
                              outcome, (claim, quote))
@@ -436,7 +438,7 @@ class LinkageTests(unittest.TestCase):
             self.assertEqual(adjudication.quote_location(ev, sources) is not None,
                              adjudication._quote_verified(ev, sources), quote)
 
-    def test_debates_stamp_j8_and_demote_unlinked_blockers(self):
+    def test_debates_stamp_j9_and_demote_unlinked_blockers(self):
         cwd, tmp = os.getcwd(), tempfile.TemporaryDirectory()
         os.chdir(tmp.name)
         try:
@@ -449,7 +451,7 @@ class LinkageTests(unittest.TestCase):
         finally:
             os.chdir(cwd)
             tmp.cleanup()
-        self.assertEqual(rec["metadata"]["judge_version"], "j8-claim-quote-linkage")
+        self.assertEqual(rec["metadata"]["judge_version"], "j9-board-linkage-in-file")
         first = rec["outputs"]["round_history"][0]
         self.assertEqual(first["reviewer"]["blockers"], [])
         self.assertEqual(first["evidence_demotions"]["reviewer_demoted"], 1)
@@ -559,7 +561,7 @@ class VerifyFindingsTests(unittest.TestCase):
             rec = json.loads(path.read_text(encoding="utf-8"))
             meta, inputs = rec["metadata"], rec["inputs"]
             diff_path = fixtures.get(inputs.get("diff_sha256"))
-            if (meta.get("judge_version") != JUDGE_VERSION or diff_path is None
+            if (replay.current_judge(rec) != "flinked" or diff_path is None
                     or inputs.get("context_sha256") or not rec["outputs"]["round_history"]):
                 continue
             index_file = meta["repo_context_pack"].get("index_file")

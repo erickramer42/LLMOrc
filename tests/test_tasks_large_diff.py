@@ -111,15 +111,13 @@ class AnswerTests(LargeDiffTestCase):
         task_id, _ = self.claimed()
         hedged = finding(claim="tick() might drop ticks past 10.")
         removed = finding(finding=1, severity="concern", quote="void tick() { count++; }")
-        unlinked = finding(finding=2, claim="m_lastReported is read off-thread.")
-        retry = self.board.submit_result(task_id, "lumo", [hedged, removed, unlinked], note=READ)
+        missing = finding(finding=2, claim="tick() never sets m_dropCount, which nothing declares.")
+        retry = self.board.submit_result(task_id, "lumo", [hedged, removed, missing], note=READ)
         self.assertEqual(retry["status"], "retry")
         self.assertEqual([r["why"] for r in retry["rejected"]],
                          ["the claim hedges", "the quote is not in core/a.cpp at "
-                          + self.head[:12], "the claim names only code outside the changed "
-                          "part the quote is from"])
-        out = self.board.submit_result(task_id, "lumo", [dict(hedged, severity="concern"),
-                                                         dict(unlinked, claim="count races.")])
+                          + self.head[:12]])
+        out = self.board.submit_result(task_id, "lumo", [dict(hedged, severity="concern")])
         self.assertEqual([f["finding"] for f in out["result"]["concerns"]], [0])
         self.assertEqual([f["finding"] for f in out["result"]["blockers"]], [2])
         self.assertEqual([u["finding"] for u in out["result"]["unverified"]], [1])
