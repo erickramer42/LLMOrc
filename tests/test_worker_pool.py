@@ -127,7 +127,7 @@ class PoolTests(PullTestCase):
         self.assertEqual(sorted(json.loads(x)["side"] for x in spent.splitlines()), ["A", "B"])
 
     def test_the_model_follows_the_paths_and_labels(self):
-        spec = worker_pool.pool_spec(self.board, "demo")
+        spec = pool_budget.pool_spec(self.board, "demo")
         for changed, labels, model in ((["core/a.cpp"], [], STRONG),
                                        (["app/Main.qml"], ["safety"], STRONG),
                                        (["app/Main.qml"], ["abi"], STRONG),
@@ -155,7 +155,7 @@ class PoolTests(PullTestCase):
             with self.subTest(name):
                 self.configure(pool=pool)
                 with self.assertRaisesRegex(ProjectError, why):
-                    worker_pool.pool_spec(self.board, "demo")
+                    pool_budget.pool_spec(self.board, "demo")
         self.post(6)
         health = self.run_pool(FakeCli())
         self.assertEqual(health["last_pass"]["errors"], ["error: project 'demo': pool.strong_paths "

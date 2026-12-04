@@ -1,15 +1,16 @@
-"""The worker pool's cost ledger and the stage of a local day's spend (ADR-0006); files only, no network."""
+"""The worker pool's entry in projects.json, its cost ledger and the stage of a local day's spend (ADR-0006); files only, no network."""
 
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import List, NamedTuple, Optional
+from typing import List, NamedTuple, Optional, Tuple
 
 from tasks.board import Board, TaskError
-from tasks.projects import ProjectError
+from tasks.projects import ProjectError, projects_path
 
 OPEN, WARNING, LIGHT_ONLY, REACHED = "open", "warning", "light only", "budget reached"
 WARN_SHARE = 0.8
+MODEL_SLOT = "{model}"
 
 
 class Limits(NamedTuple):
@@ -25,6 +26,44 @@ def limits(project: str, entry: dict) -> Limits:
         raise ProjectError(f"project {project!r}: pool takes daily_usd, a positive number of "
                            "dollars, and light_overflow_usd, zero or more")
     return Limits(float(daily), float(overflow))
+
+
+class PoolSpec(NamedTuple):
+    """A project's pool from projects.json: the command, with MODEL_SLOT
+    where the model goes; the strong and light models; the paths that take
+    the strong one; the prefix of each worker's name; and the day's limits."""
+    command: Tuple[str, ...]
+    strong: str
+    light: str
+    strong_paths: Tuple[str, ...]
+    prefix: str
+    limits: Limits
+
+
+def pool_spec(board: Board, project: str) -> PoolSpec:
+    """The project's pool entry, checked; raises ProjectError."""
+    path = Path(board.projects_file or projects_path())
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8"))["projects"][project]["pool"]
+    except (OSError, ValueError, KeyError, TypeError):
+        entry = None
+    if entry is None:
+        raise ProjectError(f"project {project!r} has no pool in {path.name}")
+    command = entry.get("command") if isinstance(entry, dict) else None
+    if (not isinstance(command, list) or not command
+            or not all(isinstance(a, str) for a in command)
+            or sum(a.count(MODEL_SLOT) for a in command) != 1):
+        raise ProjectError(f"project {project!r}: pool.command takes a list of strings "
+                           f"with {MODEL_SLOT} once")
+    texts = [entry.get(k) for k in ("strong_model", "light_model", "workers")]
+    if not all(isinstance(t, str) and t.strip() for t in texts):
+        raise ProjectError(f"project {project!r}: pool takes strong_model, light_model and "
+                           "workers, each a non-empty string")
+    strong_paths = entry.get("strong_paths", [])
+    if not isinstance(strong_paths, list) or not all(isinstance(p, str) for p in strong_paths):
+        raise ProjectError(f"project {project!r}: pool.strong_paths takes a list of paths")
+    return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
+                    limits(project, entry))
 
 
 def configured(projects_file: Path, project: str) -> Optional[Limits]:
