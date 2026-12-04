@@ -85,6 +85,12 @@ def _pull(data: dict) -> dict:
             "labels": [label["name"] for label in data.get("labels") or []]}
 
 
+def _started(run: dict) -> Tuple[bool, str, int]:
+    """A check run's order among runs of its name: a run not yet started is
+    the newest, then the latest started_at, then the highest id."""
+    return run.get("started_at") is None, run.get("started_at") or "", run.get("id") or 0
+
+
 class GitHub:
     """One repository's pull requests, as the account whose token is in TOKEN_VAR."""
 
@@ -142,8 +148,7 @@ class GitHub:
         for st in (self._api(f"commits/{commit}/status") or {}).get("statuses", []):
             kind = {"success": out.passed, "pending": out.pending}.get(st["state"], out.failed)
             kind.append(f"{st['context']}={st['state']}")
-        runs = (self._api(f"commits/{commit}/check-runs?per_page=100") or {}).get("check_runs", [])
-        for run in runs:
+        for run in self._check_runs(commit):
             kind = (out.pending if run["status"] != "completed" else
                     out.failed if run["conclusion"] in FAILED_CHECKS else out.passed)
             if kind is out.failed and self._never_ran(run, tuple(unrun_cancels)):
@@ -151,6 +156,30 @@ class GitHub:
                 continue
             kind.append(f"{run['name']}={run['conclusion'] or run['status']}")
         return out
+
+    def _check_runs(self, commit: str) -> List[dict]:
+        """The newest check run of each app and name at the commit, in GitHub's
+        order, from every page; raises when GitHub lists fewer than it counts.
+        A rerun supersedes the run before it, so an older failure no longer
+        counts and a newer failure or pending run does."""
+        runs, page, total = [], 1, None
+        while True:
+            data = self._api(f"commits/{commit}/check-runs?per_page=100&page={page}") or {}
+            got, total = data.get("check_runs", []), data.get("total_count")
+            runs += got
+            if len(got) < 100 or (isinstance(total, int) and len(runs) >= total):
+                break
+            page += 1
+        if isinstance(total, int) and len(runs) < total:
+            raise TaskError(f"GitHub lists {len(runs)} of the {total} check runs at "
+                            f"{commit[:12]}, so they cannot all be checked")
+        newest = {}
+        for run in runs:
+            key = ((run.get("app") or {}).get("slug"), run["name"])
+            if key not in newest or _started(run) > _started(newest[key]):
+                newest[key] = run
+        kept = {id(run) for run in newest.values()}
+        return [run for run in runs if id(run) in kept]
 
     def _never_ran(self, run: dict, prefixes: Tuple[str, ...]) -> bool:
         if (not prefixes or run["conclusion"] != "cancelled"

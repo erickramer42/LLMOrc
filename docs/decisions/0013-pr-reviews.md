@@ -323,3 +323,15 @@ cannot see those fields, commit messages are checked as before. The
 record keeps the reason as `attribution_note`, and the `pr-watch` line
 for the approval or re-approval ends with it when commit messages went
 unchecked or the settings could not be read.
+
+## Amendment (2026-12-03): the newest check run of each name
+
+A head can carry more than one workflow run, such as a failed run and a
+later one that passed, and every check run at the commit was counted, so
+the old failure held the approval. Only the newest check run of each app
+and name counts now: the latest `started_at`, then the highest id, and a
+run not yet started is the newest. A newer failure or pending run still
+holds the approval. Check runs are read page by page until a page holds
+fewer than 100 or `total_count` is reached; when GitHub lists fewer than
+it counts, the check fails with an error. Two workflows with a job of the
+same name count as one name, the newest of either.

@@ -72,8 +72,13 @@ class FakeGh:
         if "/actions/jobs/" in path:
             answer = self.jobs[int(path.rpartition("/")[2])]
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
+        if "/check-runs" in path:
+            page = int(path.rpartition("page=")[2])
+            listed = self.runs["check_runs"]
+            answer = {"total_count": self.runs.get("total_count", len(listed)),
+                      "check_runs": listed[(page - 1) * 100:page * 100]}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         answer = (self.status if path.endswith("/status") else
-                  self.runs if "/check-runs" in path else
                   self.commits if "/commits?" in path else
                   [self.pull] if "pulls?state=open" in path else self.pull)
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
@@ -281,6 +286,38 @@ class FlowTests(PullTestCase):
         self.assertIn("Every check at this head passed (CI-result=success), apart from "
                       "ios-build / build, canceled before a runner took it.",
                       out["review"]["body"])
+
+    def test_the_newest_run_of_each_name_decides(self):
+        def run(id_, started, conclusion, status="completed", name="ci-result"):
+            return {"id": id_, "name": name, "status": status, "conclusion": conclusion,
+                    "started_at": started, "app": {"slug": "github-actions"}}
+        old, new = "2026-12-03T10:00:00Z", "2026-12-03T11:00:00Z"
+        cases = [("an old failure, rerun green", [run(1, old, "failure"), run(2, new, "success")],
+                  ([], [], ["ci-result=success"])),
+                 ("an old success, rerun red", [run(2, new, "failure"), run(1, old, "success")],
+                  (["ci-result=failure"], [], [])),
+                 ("a newer pending run", [run(1, old, "success"), run(2, None, None, "queued")],
+                  ([], ["ci-result=queued"], [])),
+                 ("the same start, the higher id", [run(3, old, "success"), run(9, old, "failure")],
+                  (["ci-result=failure"], [], [])),
+                 ("other names stay", [run(1, old, "failure", name="lint"), run(2, new, "success")],
+                  (["lint=failure"], [], ["ci-result=success"]))]
+        self.fake.status["statuses"] = []
+        for name, runs, (failed, pending, passed) in cases:
+            with self.subTest(name), mock.patch.dict(self.fake.runs, check_runs=runs):
+                got = self.gh.checks(self.head)
+                self.assertEqual((got.failed, got.pending, got.passed), (failed, pending, passed))
+
+    def test_check_runs_are_read_past_the_first_page(self):
+        runs = [{"id": i, "name": f"job {i}", "status": "completed", "conclusion": "success"}
+                for i in range(1, 251)]
+        runs[230]["conclusion"] = "failure"
+        self.fake.status["statuses"] = []
+        with mock.patch.dict(self.fake.runs, check_runs=runs):
+            got = self.gh.checks(self.head)
+        self.assertEqual((got.failed, len(got.passed)), (["job 231=failure"], 249))
+        with mock.patch.dict(self.fake.runs, check_runs=runs[:200], total_count=250),                 self.assertRaisesRegex(TaskError, "lists 200 of the 250 check runs"):
+            self.gh.checks(self.head)
 
     def test_a_read_by_a_worker_off_the_list_posts_nothing(self):
         self.configure(workers=["havne-sub-1"])
