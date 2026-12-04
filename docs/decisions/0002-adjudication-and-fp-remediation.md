@@ -7167,6 +7167,14 @@ come from #72. Labels are written by a session that saw the reviews, not
 blind. The verifier is one model, so a false blocker both models share
 holds. Nothing here measures what Lumo misses.
 
+**Amendment (2026-12-04): a line in Lumo's skill.** Before any live
+sample, Lumo's task-board-worker skill gains one line: a finding is a
+blocker only if the worker can quote the line that executes the failure,
+and a failure that depends on code it did not open whole is a concern.
+The live sample (B) runs with that line, so its result cannot separate
+the line from ld6 and the verifier; the baseline predates it. The
+replay (A) is not affected.
+
 ## Board Linkage j9 (2026-12-03)
 
 The task board checks a finding against whole files
