@@ -7010,6 +7010,17 @@ missed because it read the delta alone; the full read every third round
 is the guard on that, and its findings are counted apart in the
 write-up.
 
+### Amendment (2026-12-04): delta reads before the pool fix
+
+The worker pool's prompt left out a delta read's earlier findings
+until `cdb2f7e` (pool prompt `wp4`), so a delta read before it judged
+none of them and each earlier finding stood unjudged. Those reads are
+reported apart and are not in the sample: the count of re-reads to
+convergence for #72, #86 and #89 starts at each one's first read after
+`cdb2f7e`. Follow-up rows posted before it still count toward the
+follow-up rule, since the quote-location and unverified rules ran as
+registered. The prediction and the ship rules are unchanged.
+
 ## Thirty-Fourth Measurement: Are a Re-read's Refutations Right?
 
 **Status (2026-12-04): registered, not run. No re-read has been posted.**
