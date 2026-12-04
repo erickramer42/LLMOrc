@@ -411,6 +411,10 @@ repository's settings, read through gh, allow squash merges only, titled
 `PR_TITLE` with a `PR_BODY` or `BLANK` message, so no commit message
 reaches the base branch; the approval's line in `pr-watch` says so, and
 says when the settings could not be read and commit messages were checked.
+A `refuse_pr_headings` list, such as `["owner"]`, refuses those strings in
+the body's Markdown heading lines alone. Both are checked again on each
+pass after an APPROVE: refused text found then gets one REQUEST_CHANGES,
+and the approval is posted again from the same read once the text is gone.
 
 `pr-watch` takes the next safe step for every open pull request: it
 withdraws reads at older heads, submits a read of a new head or

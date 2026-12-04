@@ -338,3 +338,24 @@ listing of the head's workflow runs maps each check suite to its
 workflow, so a job in one workflow never hides a failure of a
 same-named job in another. A run whose suite no workflow run names is
 never merged with another, so its failure counts.
+
+## Amendment (2026-12-03): refused text after an approval, and refused headings
+
+The refused text was checked only before a review was posted, so text
+added to the title or body after an APPROVE, or a string added to
+`refuse_pr_text` later, was never seen: a pull request was approved with
+a section addressed to the owner added to its body. Each `pr-watch` pass
+now checks the text again for a head whose review is an APPROVE. On a
+match it posts one REQUEST_CHANGES naming each line, which blocks the
+merge under the code-owner rule; the same lines are not named twice (the
+digest of the matches, as for the COMMENT before an approval). Once the
+text is clean and every check at the head passed, it posts the approval
+again from the same read, with no new read. The record keeps the first
+approval as its review, each later review in `attribution_reviews`, and
+the open match as `attribution_hold`.
+
+`refuse_pr_headings` in `projects.json` is a list of strings matched in
+any case only against the body's Markdown heading lines (a line that
+starts with `#`, after any indent), in the same checks before and after
+an approval. A word such as "owner" is refused as a heading, where a
+plain match would also refuse CODEOWNERS or "the file owner".

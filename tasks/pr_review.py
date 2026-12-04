@@ -1,5 +1,6 @@
 """Pull requests to board reads, and back as GitHub reviews, through gh only (ADR-0013)."""
 
+import hashlib
 import json
 import os
 import re
@@ -277,6 +278,15 @@ def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[
     return out
 
 
+def refused_headings(texts: List[Tuple[str, str]], refused: Iterable[str]
+                     ) -> List[Tuple[str, str]]:
+    """(where, line) for each Markdown heading line of the body holding a
+    refused string, in any case."""
+    return [(where, line) for where, line in
+            refused_lines([(w, t) for w, t in texts if w == "body"], refused)
+            if line.startswith("#")]
+
+
 def commit_waiver(gh: GitHub) -> Tuple[bool, str]:
     """Whether commit messages may go unchecked, because no merge the
     repository allows carries them to the base branch, and the note to log."""
@@ -297,24 +307,66 @@ def commit_waiver(gh: GitHub) -> Tuple[bool, str]:
 def check_attribution(gh: GitHub, proj: Project, number: int) -> str:
     """Raises Attributed when the pull request's text holds a string the
     project refuses; returns the commit waiver's note, or ""."""
-    if not proj.refuse_pr_text:
+    if not proj.refuse_pr_text and not proj.refuse_pr_headings:
         return ""
     waived, note = commit_waiver(gh)
-    matches = refused_lines(gh.pull_text(number, commits=not waived), proj.refuse_pr_text)
+    texts = gh.pull_text(number, commits=not waived)
+    matches = refused_lines(texts, proj.refuse_pr_text)
+    matches += [m for m in refused_headings(texts, proj.refuse_pr_headings) if m not in matches]
     if matches:
         raise Attributed(number, matches)
     return note
 
 
 def post_attribution(gh: GitHub, proj: Project, number: int, head: str,
-                     matches: List[Tuple[str, str]]) -> dict:
-    """Posts the COMMENT that names each refused line and where it is."""
+                     matches: List[Tuple[str, str]], event: str = COMMENT) -> dict:
+    """Posts the review, a COMMENT by default, that names each refused line
+    and where it is."""
     lines = [f"Not approved: this pull request carries text that {proj.name} refuses in a "
              "pull request (attribution). Remove each line below; the title and body can be "
              "edited without a push, a commit message needs a new commit. The approval is "
              "checked again on the next pass, with no new read.", ""]
     lines += [f"- {where}: {_code(line)}" for where, line in matches]
-    return _post(gh, proj, number, head, COMMENT, MENTION.sub("&#64;", "\n".join(lines)))
+    return _post(gh, proj, number, head, event, MENTION.sub("&#64;", "\n".join(lines)))
+
+def attribution_digest(matches: List[Tuple[str, str]]) -> str:
+    return hashlib.sha256(json.dumps(matches).encode("utf-8")).hexdigest()
+
+
+def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
+            record: dict) -> Optional[str]:
+    """For a head with an APPROVE: refused text found since posts one
+    REQUEST_CHANGES naming it, and once the text is gone the approval is
+    posted again from the same read, with every check passed. The line for
+    what was done or still holds, or None when the text stays clean."""
+    hold = record.get("attribution_hold")
+    try:
+        check_attribution(gh, proj, number)
+        matches = []
+    except Attributed as exc:
+        matches = exc.matches
+    if matches:
+        where = ", ".join(w for w, _ in matches)
+        digest = attribution_digest(matches)
+        if hold and hold["digest"] == digest:
+            return f"blocked: refused text in {where}; the REQUEST_CHANGES naming it is posted"
+        posted = post_attribution(gh, proj, number, head, matches, REQUEST_CHANGES)
+        record["attribution_hold"] = {"digest": digest, "matches": [list(m) for m in matches]}
+        record.setdefault("attribution_reviews", []).append(posted)
+        _save(path, record)
+        return f"posted: REQUEST_CHANGES at {head[:12]}, refused text in {where} after the approval"
+    if not hold:
+        return None
+    got = gh.checks(head, proj.unrun_cancels)
+    if not got.green:
+        raise NotGreen(head, got)
+    body = ("The refused text is gone, so the approval of this head from the same read "
+            "stands again.\n\n" + record["review"]["body"])
+    posted = _post(gh, proj, number, head, APPROVE, body)
+    del record["attribution_hold"]
+    record["attribution_reviews"].append(posted)
+    _save(path, record)
+    return f"reapproved: {head[:12]} again, the refused text is gone"
 
 
 def _code(text: str) -> str:

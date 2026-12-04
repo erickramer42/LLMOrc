@@ -55,6 +55,7 @@ class Project:
     profile: Optional[Path] = None
     claim_minutes: int = CLAIM_MINUTES
     refuse_pr_text: Tuple[str, ...] = ()
+    refuse_pr_headings: Tuple[str, ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
@@ -263,7 +264,9 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    profile=(path.parent / entry["profile"]).resolve()
                    if entry.get("profile") else None,
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
-                   refuse_pr_text=_texts(entry.get("refuse_pr_text", []), "refuse_pr_text", name))
+                   refuse_pr_text=_texts(entry.get("refuse_pr_text", []), "refuse_pr_text", name),
+                   refuse_pr_headings=_texts(entry.get("refuse_pr_headings", []),
+                                             "refuse_pr_headings", name))
 
 
 def _texts(value, key: str, name: str) -> Tuple[str, ...]:

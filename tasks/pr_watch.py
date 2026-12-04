@@ -1,6 +1,5 @@
 """The next safe step for each open pull request (ADR-0013); GitHub only through pr_review's gh."""
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -82,6 +81,13 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
     if record["review"]:
+        if record["review"]["event"] == pr_review.APPROVE:
+            try:
+                acted = pr_review.recheck(gh, proj, number, head, path, record)
+            except NotGreen as exc:
+                return _not_green("the approval again", exc)
+            if acted:
+                return acted
         return f"reviewed: {record['review']['event']} at {head[:12]}"
     view = board.peek(record["task_id"])
     if view["state"] in (OPEN, CLAIMED):
@@ -104,7 +110,7 @@ def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
                 matches: list) -> str:
     """Posts the COMMENT naming the refused lines, unless the same lines were named last time."""
     where = ", ".join(w for w, _ in matches)
-    digest = hashlib.sha256(json.dumps(matches).encode("utf-8")).hexdigest()
+    digest = pr_review.attribution_digest(matches)
     path = board.dir.parent / "pr_attribution.json"
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if data.get(proj.name, {}).get(str(number)) == digest:

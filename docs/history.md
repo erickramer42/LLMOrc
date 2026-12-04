@@ -403,6 +403,10 @@ changed.
   requests. An optional budget bounds a whole call
   (`LLMORCH_CALL_TIMEOUT_S`), and request failures back off with jitter.
   At the default, every request is the same as before. Tests 403.
+- pr-watch checks the refused text again after an APPROVE: a match posts
+  one REQUEST_CHANGES, and the approval is posted again from the same read
+  once the text is gone. `refuse_pr_headings` refuses strings in the body's
+  Markdown headings alone (ADR-0013 amendment). Tests 405.
 
 ## Features and measurements, in detail
 

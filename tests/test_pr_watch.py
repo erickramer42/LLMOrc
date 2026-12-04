@@ -163,6 +163,53 @@ class WatchTests(PullTestCase):
         self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
         self.assertEqual(len(self.board.list()), 1)
 
+    def test_refused_text_after_an_approval_requests_changes_until_it_is_gone(self):
+        self.configure(refuse_pr_text=REFUSED)
+        first, = self.watch()
+        self.answer(first.split()[3], [])
+        at_head = self.head[:12]
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {at_head}"])
+        self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {at_head}"])
+        approval = self.fake.posted[0]["body"]
+        self.fake.pull["body"] = "Counts ticks.\n\nGenerated with a tool"
+        self.assertEqual(self.watch(), [f"#5 posted: REQUEST_CHANGES at {at_head}, refused text "
+                                        "in body line 3 after the approval"])
+        self.assertEqual(self.watch(), ["#5 blocked: refused text in body line 3; "
+                                        "the REQUEST_CHANGES naming it is posted"])
+        self.fake.pull["body"] = "Counts ticks."
+        with mock.patch.dict(self.fake.status, statuses=PENDING):
+            self.assertEqual(self.watch(), ["#5 waiting on checks for the approval again: "
+                                            "1 pending"])
+        self.assertEqual(self.watch(), [f"#5 reapproved: {at_head} again, the refused text is gone"])
+        self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {at_head}"])
+        self.configure(refuse_pr_text=REFUSED + ["Counts ticks"])
+        self.assertEqual(self.watch(), [f"#5 posted: REQUEST_CHANGES at {at_head}, refused text "
+                                        "in body line 1 after the approval"])
+        self.assertEqual([p["event"] for p in self.fake.posted],
+                         ["APPROVE", "REQUEST_CHANGES", "APPROVE", "REQUEST_CHANGES"])
+        self.assertTrue(self.fake.posted[2]["body"].startswith("The refused text is gone"))
+        self.assertTrue(self.fake.posted[2]["body"].endswith(approval))
+        _, record = pr_review.pr_records(self.board, "owner/demo", 5)[0]
+        self.assertEqual(record["review"]["body"], approval)
+        self.assertEqual([r["event"] for r in record["attribution_reviews"]],
+                         ["REQUEST_CHANGES", "APPROVE", "REQUEST_CHANGES"])
+        self.assertEqual(len(self.board.list()), 1)
+
+    def test_refused_headings_match_heading_lines_of_the_body_alone(self):
+        self.configure(refuse_pr_headings=[""])
+        with self.assertRaisesRegex(ProjectError, "refuse_pr_headings"):
+            load_project("demo", self.projects)
+        self.configure(refuse_pr_headings=["owner"])
+        proj = load_project("demo", self.projects)
+        self.fake.pull["title"] = "# Owner notes"
+        self.fake.commits[0]["commit"]["message"] = "Count ticks\n\n## Owner"
+        self.fake.pull["body"] = "CODEOWNERS names the file owner.\n\n  ### Open OWNER calls\n"
+        with self.assertRaisesRegex(pr_review.Attributed, r"refused text: body line 3: ### Open "
+                                    r"OWNER calls$"):
+            pr_review.check_attribution(self.gh, proj, 5)
+        self.fake.pull["body"] = "CODEOWNERS names the file owner."
+        self.assertEqual(pr_review.check_attribution(self.gh, proj, 5), "")
+
     def test_a_refused_commit_message_blocks_a_reapproval(self):
         self.configure(refuse_pr_text=REFUSED)
         first, = self.watch()
