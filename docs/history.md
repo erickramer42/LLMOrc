@@ -416,6 +416,11 @@ changed.
   no tools, the strong model for `core/`, `safety` or `abi` and the light
   one otherwise; the model is kept with the attempt. The 31st's side A
   may come from the pool (ADR-0002 amendment). Tests 411.
+- The thirty-first measurement ends early at 10 pairs (ADR-0002
+  amendment): Lumo's 3 blockers cannot reach rule R1's 60% lower bound,
+  so core and safety stay with Havne's sessions; no more pairs are
+  posted. Concurrent agent calls are not measured on one 12 GB GPU
+  (ADR-0017 amendment); the default stays one call at a time.
 
 ## Features and measurements, in detail
 

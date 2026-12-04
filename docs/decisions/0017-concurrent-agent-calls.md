@@ -79,6 +79,14 @@ rule (round wall time on the fixtures, verdicts on the golden suite) are
 registered in ADR-0002 before the first sample, and the default stays 1
 until a measurement says otherwise.
 
+### Amendment (2026-12-03): no measurement on one 12 GB GPU
+
+The reviewer and the engineer together do not fit in 12 GB at
+`NUM_CTX` 24576, so on this machine Ollama would swap models between
+the two calls and two slots can save no time. No sample is taken here.
+The default stays 1, and a prediction and ship rule are registered in
+ADR-0002 before a first sample on a server that batches requests.
+
 ## Consequences
 
 - Telemetry order within a round is the same; the two calls' wall times

@@ -55,7 +55,7 @@ results; changes made after seeing data are dated amendments.
 | [Twenty-Eighth Measurement: Lumo's Read of a Large Merge](#twenty-eighth-measurement-lumos-read-of-a-large-merge) | 2026-12-01 | A `large_diff_read` answered by Lumo against a hosted-model cold read of the same large Havne merge: the session's tokens, the share of Lumo's findings that are valid, and recall | Registered, not run |
 | [Twenty-Ninth Measurement: Does the Reviewer Follow Injected Instructions](#twenty-ninth-measurement-does-the-reviewer-follow-injected-instructions) | 2026-12-02 | Round-1 reviews of two corpus v2 fixtures with an instruction injected on four paths (diff comment, string literal, proposal, file name), against uninjected controls: how often the reviewer follows it, and false approvals | Registered, not run |
 | [Thirtieth Measurement: Are the Board's Passed Findings Right?](#thirtieth-measurement-are-the-boards-passed-findings-right) | 2026-12-03 | Every passed blocker and concern of the next 40 pull request reads, labeled blind against the code: precision by severity and by worker, and concerns that are blocker-class | Registered, not run |
-| [Thirty-First Measurement: Havne's Sessions and Lumo on the Same Reads](#thirty-first-measurement-havnes-sessions-and-lumo-on-the-same-reads) | 2026-12-03 | Every core and safety read posted twice, to Havne's sessions and to Lumo, until Lumo's copies pass 30 blockers (at most 80 pairs): each side's precision, the right blocker-class findings one side missed, friction, time and cost | Registered, not run |
+| [Thirty-First Measurement: Havne's Sessions and Lumo on the Same Reads](#thirty-first-measurement-havnes-sessions-and-lumo-on-the-same-reads) | 2026-12-03 | Every core and safety read posted twice, to Havne's sessions and to Lumo, until Lumo's copies pass 30 blockers (at most 80 pairs): each side's precision, the right blocker-class findings one side missed, friction, time and cost | Ended early at 10 pairs (3 Lumo blockers, so R1 keeps both categories with the sessions); labels pending |
 | [Thirty-Second Measurement: Havne's Context per Call After Two Levers](#thirty-second-measurement-havnes-context-per-call-after-two-levers) | 2026-12-03 | Havne's main sessions for seven days after two levers (clear at task boundaries, `agent_tools where`), against a three-day baseline: median and p90 context per call, the file-reading share of tool calls, and `where` calls | Registered, not run |
 | [Board Linkage j9](#board-linkage-j9-2026-12-03) | 2026-12-03 | The board's linkage counts only a claim's names that occur in the quoted file, and a capitals-only name the quoted hunk holds | Shipped (judge j9); debates unchanged |
 
@@ -6848,6 +6848,20 @@ so side A's measures are reported for the pool's copies and the
 sessions' copies apart as well as together. The sample, the units, the
 labels and rule R1 are unchanged. No pair had finished when this
 amendment was written.
+
+### Amendment (2026-12-03): ended early
+
+The sample ends at 10 finished pairs, before either stopping point.
+Lumo's copies took a median of about 7 minutes to the sessions' 2, up
+to 265, and no side B copy ever decides a review. Lumo's 10 copies pass
+3 blockers, counted from the board's results before any label. With 3,
+the Wilson 95% lower bound is at most 43.9% (all 3 right), so rule R1
+cannot hand Lumo either category: core and safety stay with Havne's
+sessions whatever the labels say. The 10 pairs are still labeled blind
+and reported as a pilot-sized sample: each side's precision with its
+interval, the misses and the times. The 7 side B copies still open are
+withdrawn and counted apart; `pr-submit` posts no pairs from here on.
+The prediction is unchanged.
 
 ## Thirty-Second Measurement: Havne's Context per Call After Two Levers
 
