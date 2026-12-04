@@ -106,9 +106,20 @@ def _late(until_utc: str) -> bool:
     return boards._utc() >= datetime.strptime(until_utc, STAMP).replace(tzinfo=timezone.utc)
 
 
+def pool(board: Board, proj: Project) -> Optional[pool_budget.PoolSpec]:
+    """The project's pool, or None when it has none or it does not parse."""
+    try:
+        return pool_budget.pool_spec(board, proj.name)
+    except ProjectError:
+        return None
+
+
 def _post_due(board: Board, proj: Project, record: dict, view: dict,
-              spec: pool_budget.PoolSpec) -> Optional[dict]:
-    blockers = due(board, proj, record, view)
+              spec: pool_budget.PoolSpec, entry: Optional[dict]) -> Optional[dict]:
+    """The record's checks with one posted for each blocker due and not yet
+    checked, the wait counted from now; None when none is due."""
+    checked = {c["finding"] for c in (entry or {}).get("items", [])}
+    blockers = [b for b in due(board, proj, record, view) if b["finding"] not in checked]
     if not blockers:
         return None
     wait = proj.pair.wait_minutes if proj.pair else PAIR_WAIT_MINUTES
@@ -123,29 +134,31 @@ def _post_due(board: Board, proj: Project, record: dict, view: dict,
             items.append({"finding": b["finding"], "task_id": None, "why": str(exc)})
     until = (boards._utc() + timedelta(minutes=wait)).strftime(STAMP)
     return {"check_version": CHECK_VERSION, "wait_minutes": wait, "until_utc": until,
-            "items": items}
+            "items": (entry or {}).get("items", []) + items, "posted": items}
 
 
 def step(board: Board, proj: Project, record: dict, view: dict,
          spec: Optional[pool_budget.PoolSpec], save: Callable[[], None]) -> Optional[str]:
-    """pr-watch's step for a done read before its review, when the pool
-    checks blockers: post a check of each blocker the read holds, then
-    wait for them up to the first readers' wait, and past it withdraw
-    those not answered. None when the review may post."""
+    """pr-watch's step for a done read before its review, the full read's
+    merged in, when the pool checks blockers: post a check of each blocker
+    the read holds that has none, then wait for them up to the first
+    readers' wait, and past it withdraw those not answered. None when the
+    review may post."""
     if view["state"] != DONE or spec is None or not spec.check_blockers:
         return None
-    entry = record.get("checks")
-    if entry is None:
-        entry = _post_due(board, proj, record, view, spec)
-        if entry is None:
-            return None
-        record["checks"] = entry
+    added = _post_due(board, proj, record, view, spec, record.get("checks"))
+    if added is not None:
+        new = added.pop("posted")
+        record["checks"] = added
         save()
-        posted = [c["task_id"] for c in entry["items"] if c["task_id"]]
-        failed = [f"finding {c['finding']}: {c['why']}" for c in entry["items"] if not c["task_id"]]
+        posted = [c["task_id"] for c in new if c["task_id"]]
+        failed = [f"finding {c['finding']}: {c['why']}" for c in new if not c["task_id"]]
         return (f"submitted: {len(posted)} checks of blockers at {record['head'][:12]}"
                 + (f" ({', '.join(posted)})" if posted else "")
                 + (f"; error: not posted: {'; '.join(failed)}" if failed else ""))
+    entry = record.get("checks")
+    if entry is None:
+        return None
     pending = [c for c in entry["items"]
                if c["task_id"] and board.peek(c["task_id"])["state"] in PENDING]
     if not pending:

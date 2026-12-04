@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import List, Optional
 
-from tasks import kinds, pr_github, pr_pair, pr_review
+from tasks import kinds, pr_github, pr_pair, pr_review, pr_verify
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.projects import Project
 
@@ -52,8 +52,9 @@ def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
 def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: Path,
          record: dict) -> Optional[str]:
     """pr-watch's step for a reviewed head: post one full read of the files
-    a safety or abi read had in part, wait for it, then post the review
-    again with its answer merged in (pr_pair.view); None once it settled,
+    a safety or abi read had in part, wait for it and the checks of its
+    blockers (pr_verify), then post the review again with its answer
+    merged in (pr_pair.view); None once it settled,
     or when none is due. A full read the review no longer needs is
     withdrawn; NotGreen passes up while an approval waits on checks."""
     entry = record.get("full_read")
@@ -73,6 +74,11 @@ def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: P
     elif view["state"] in (FAILED, WITHDRAWN):
         entry["settled"] = view["state"]
     else:
+        checking = pr_verify.step(board, proj, record, pr_pair.view(board, proj, record),
+                                  pr_verify.pool(board, proj),
+                                  lambda: pr_review._save(path, record))
+        if checking:
+            return checking
         out = pr_review.review(board, proj.name, number, gh, require_checks=True,
                                full_read=True)
         out["full_read"]["settled"] = "posted"

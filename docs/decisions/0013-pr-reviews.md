@@ -989,7 +989,9 @@ for the one decision that blocks a merge.
 
 **The check.** With `"check_blockers": true` in the project's `pool`
 entry, `pr-watch` posts, once a read is done and before its review, one
-`second_read` for each new blocker that holds under the review rules:
+`second_read` for each new blocker that holds under the review rules,
+and again for each blocker a scoped full read adds, before the review is
+posted again with it:
 the claim, the file and the quote, the read's other changed files the
 claim names, and a question saying a reviewer raised it as a blocker.
 The task is held for the pool's workers (`workers` plus `*`) at the
@@ -1019,7 +1021,7 @@ up to the pair rule's `wait_minutes`, 60 without one, from when they are
 posted. `pr-review` meanwhile returns the read as claimed and posts
 nothing. Past the wait, `pr-watch` withdraws each check still open or
 claimed ("no answer within the 60-minute wait") and posts. A push
-withdraws the checks of an unreviewed read at the older head.
+withdraws the checks still open at the older head.
 
 **The replay.** `python -m tasks verify --project <name> <task_id> ...
 [--caller verify]` posts the check of each blocker stored in the given
@@ -1043,8 +1045,7 @@ board b17, `sr3`, `ld5` and `JUDGE_VERSION` stay. The pool's prompt
 the wait asks, but is never a ground for an approval, so a budget or an
 outage that stops checks cannot approve a pull request a blocker held.
 Only new blockers are checked: an earlier finding carried into a delta
-read was checked, or predates the check, at its own head. A blocker the
-scoped full read adds after the first review is not checked and holds.
+read was checked, or predates the check, at its own head.
 The check sees one finding and the files its claim names, not the whole
 diff, so it costs one small read; a blocker whose failure lies in code
 its claim does not name is judged without that code.

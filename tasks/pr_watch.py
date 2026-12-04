@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import (pool_budget, pr_dismiss, pr_full_read, pr_pair, pr_reapprove, pr_reread,
-                   pr_review, pr_verify)
+from tasks import (pr_dismiss, pr_full_read, pr_pair, pr_reapprove, pr_reread, pr_review,
+                   pr_verify)
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_reapprove import NotEligible
@@ -103,7 +103,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return _submitted(out, head) + f", replacing {record['task_id']} ({view['state']})"
     if view["state"] == WITHDRAWN:
         return f"stopped: the read at {head[:12]} was withdrawn; nothing to post"
-    checking = pr_verify.step(board, proj, record, view, _pool(board, proj),
+    checking = pr_verify.step(board, proj, record, view, pr_verify.pool(board, proj),
                               lambda: pr_review._save(path, record))
     if checking:
         return checking
@@ -134,13 +134,6 @@ def _reviewed(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
         if acted:
             return acted
     return f"reviewed: {record['review']['event']} at {head[:12]}"
-
-
-def _pool(board: Board, proj: Project) -> Optional[pool_budget.PoolSpec]:
-    try:
-        return pool_budget.pool_spec(board, proj.name)
-    except ProjectError:
-        return None
 
 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
@@ -202,14 +195,13 @@ def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) ->
     """Withdraws this pull request's open reads at older heads: side B of a
     measured pair only with side A, either of two first readers alone, a
     full read of the files a reviewed read had in part, and the checks of
-    an unreviewed read's blockers."""
+    its blockers."""
     out = []
     for _, record in pr_review.pr_records(board, proj.github, number):
         if record["head"] == head or not record.get("task_id"):
             continue
         ids = [(record.get("full_read") or {}).get("task_id")]
-        ids += [] if record.get("review") else [c["task_id"] for c in
-                                               (record.get("checks") or {}).get("items", [])]
+        ids += [c["task_id"] for c in (record.get("checks") or {}).get("items", [])]
         if not record.get("review") and (pr_pair.is_union(record) or board.peek(
                 record["task_id"])["state"] in (OPEN, CLAIMED)):
             ids += [record["task_id"], record.get("pair_task")]

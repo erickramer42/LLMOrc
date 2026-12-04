@@ -105,6 +105,17 @@ class CheckTests(PullTestCase):
         self.fake.threads["issues/5/comments"] += [reply(1)]
         self.assertIn("submitted: re-read ", self.watch())
 
+    def test_a_later_blocker_s_check_joins_the_checks_already_posted(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker()])
+        record = {**self.record(), "checks": {"items": [{"finding": 7, "task_id": None,
+                                                          "why": "earlier"}]}}
+        line = pr_verify.step(self.board, pr_review.github_project(self.board, "demo"), record,
+                              self.board.peek(rec["task_id"]),
+                              pool_budget.pool_spec(self.board, "demo"), lambda: None)
+        self.assertTrue(line.startswith("submitted: 1 checks of blockers at "), line)
+        self.assertEqual([c["finding"] for c in record["checks"]["items"]], [7, 0])
+
     def test_a_push_withdraws_the_checks_at_the_old_head(self):
         _, check = self.lumo_blocker()
         self.fake.pull["head"]["sha"] = self.unchecked_out(self.head)
@@ -161,6 +172,50 @@ class CheckTests(PullTestCase):
         health = self.pool(verdict("supported"), verdict("refuted"))
         self.assertEqual(sorted((r["poster"], r["model"]) for r in health["last_pass"]["reads"]),
                          [("m36-verify", LIGHT)] * 2)
+
+
+class FullReadCheckTests(PullTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.configure(pool={**POOL, "check_blockers": True})
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        self.path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+
+    def watch(self):
+        return pr_watch.watch_once(self.board, "demo", self.gh)[0]
+
+    def checks(self):
+        return json.loads(self.path.read_text(encoding="utf-8"))["checks"]
+
+    def full_read_blocker(self):
+        read = self.watch().split()[3]
+        self.answer(read, [], "Read core/a.cpp (part).")
+        self.assertEqual(self.watch(), f"#5 posted: {COMMENT} at {self.head[:12]}")
+        full = self.watch().split()[4]
+        self.answer(full, [blocker()])
+        line = self.watch()
+        self.assertTrue(line.startswith("#5 submitted: 1 checks of blockers at "), line)
+        return full, self.checks()["items"][0]
+
+    def test_a_blocker_the_scoped_full_read_adds_is_checked_before_the_review_posts(self):
+        full, check = self.full_read_blocker()
+        row = pr_verify.ledger(self.board, "demo")[check["task_id"]]
+        self.assertEqual((check["finding"], row["of"]), (pr_rules.SCOPED, full))
+        self.assertEqual(self.watch(), f"#5 waiting: checks {check['task_id']} until "
+                                       f"{self.checks()['until_utc']}")
+        worker_pool.run_pass(self.board, "demo", run=FakeCli(verdict("refuted")))
+        self.assertEqual(self.watch(), f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]} "
+                                       f"after full read {full}")
+        body = self.fake.posted[-1]["body"]
+        self.assertNotIn("Blockers:", body)
+        self.assertIn(f"kept as a concern: check {check['task_id']} answered refuted", body)
+
+    def test_a_push_withdraws_the_checks_of_a_reviewed_read_s_full_read(self):
+        _, check = self.full_read_blocker()
+        self.fake.pull["head"]["sha"] = self.unchecked_out(self.head)
+        self.watch()
+        self.assertEqual(self.board.peek(check["task_id"])["state"], "withdrawn")
 
 
 class DecideTests(PullTestCase):

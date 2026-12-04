@@ -514,7 +514,7 @@ changed.
   check supports it; otherwise it is a concern, and a check with no
   verdict within the wait keeps the review from approving. `verify`
   posts the checks of stored blockers for a replay (ADR-0013 amendment;
-  ADR-0002, Thirty-Sixth Measurement). Tests 487.
+  ADR-0002, Thirty-Sixth Measurement). Tests 490.
 
 ## Features and measurements, in detail
 
