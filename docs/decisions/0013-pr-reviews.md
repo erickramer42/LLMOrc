@@ -451,3 +451,15 @@ closed. A malformed `notify` entry is one. Each sent item logs a
 IPC, so `tasks/pr_notify.py` is not a network exception. The protocol is
 undocumented past the auth line; the format was checked against the agent
 CLI's version 2.1.332, and a test pins it byte for byte.
+
+## Amendment (2026-12-03): a safety or abi approval needs every file read in full
+
+A `safety` or `abi` pull request is approved only from a read of every
+changed file in full. When its read would approve and the result's
+`partial` (ADR-0006, amendment "large_diff_read ld3") names any changed
+file, or the result predates `partial`, the review is a COMMENT naming
+those files, and the review record keeps them as `read_in_part`. The
+concern hold comes first: a read with a concern still gets
+REQUEST_CHANGES. The action list gives such a COMMENT to the reviewer,
+not the author, since only another read settles it. Other pull requests
+still approve from a read in part.

@@ -32,7 +32,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b13"
+BOARD_VERSION = "b14"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -411,11 +411,8 @@ class Board:
                 outcomes = []
             else:
                 outcomes = self._check(task, items)
-            unread = self._unread(task, _notes(task, note)) if spec["note"] else []
-            if unread and (items or note.strip()):
-                outcomes.append({"finding": None, "outcome": "rejected", "item": None,
-                                 "why": "the note does not name these changed files: "
-                                        + ", ".join(unread) + "; name each file you read"})
+            if spec["note"] and (items or note.strip()):
+                outcomes += self._note_rejections(task, _notes(task, note))
             task["attempts"].append({"submitted_utc": _now(), "items": items,
                                      "outcomes": outcomes, "note": note,
                                      **({"model": model} if model else {})})
@@ -470,7 +467,9 @@ class Board:
         task["result"] = spec["result"](passed, unverified, task["payload"], note)
         task["finished_utc"] = _now()
         if spec["note"]:
-            task["result"]["unread"] = self._unread(task, note)
+            changed = self._changed(task)
+            task["result"]["unread"] = kinds.unnamed(note, changed)
+            task["result"]["partial"] = kinds.partial(note, changed)
         task["state"] = DONE
         if not passed and not last and not note:
             task["state"], task["failure"] = FAILED, "no item had the answer's shape"
@@ -484,11 +483,23 @@ class Board:
             return ""
         return (self.dir / task["diff"]["path"]).read_text(encoding="utf-8")
 
-    def _unread(self, task: dict, notes: str) -> List[str]:
-        """The changed files that no note of the answer names."""
+    def _changed(self, task: dict) -> List[str]:
+        """The changed files the claim listed."""
         listed = {f["path"] for f in task["claim"]["files"]}
-        changed = [p for p in diff_paths(self._diff_text(task)) if p in listed]
-        return kinds.unnamed(notes, changed)
+        return [p for p in diff_paths(self._diff_text(task)) if p in listed]
+
+    def _note_rejections(self, task: dict, notes: str) -> List[dict]:
+        """The note's rejections: changed files it does not name, then those
+        it names with no (full) or (part)."""
+        changed, out = self._changed(task), []
+        for paths, why in ((kinds.unnamed(notes, changed), "does not name these changed files: "
+                            "{}; name each file you read"),
+                           (kinds.unmarked(notes, changed), "names these changed files with "
+                            "neither (full) nor (part): {}; mark each file you name")):
+            if paths:
+                out.append({"finding": None, "outcome": "rejected", "item": None,
+                            "why": "the note " + why.format(", ".join(paths))})
+        return out
 
 
 def _expired_claim(task: dict, worker: str) -> Optional[dict]:

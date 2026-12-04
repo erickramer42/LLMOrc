@@ -6745,6 +6745,18 @@ checked by j9, and pooled. The result names how many units, blockers
 and concerns apart, each version contributed. The ship rules read the
 pooled numbers, as registered.
 
+### Amendment (2026-12-03): reads under ld2 and ld3
+
+The kind's instructions change to `ld3` (ADR-0006, amendment
+"large_diff_read ld3"): the note marks each changed file read in full
+or in part, and the board sends back a note that names a file with no
+mark. Which items pass is checked as before. A read claimed after the
+change gets `ld3`'s instructions whatever its task's `kind_version`, so
+the write-up names each read's instructions by when it was claimed, and
+counts the reads under each. The sample, the labels and the ship rules
+are unchanged. The ship rules are judged on all reads together; the
+split by instruction version is reported for description only.
+
 ## Thirty-First Measurement: Havne's Sessions and Lumo on the Same Reads
 
 **Status (2026-12-03): registered, not run. No paired task has been

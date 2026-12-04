@@ -11,7 +11,7 @@ takes a diff, and an answer of no items with a note.
 """
 
 import re
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 MAX_FINDINGS = 100
 MAX_FILES = 50  # files a submitter adds beyond the findings' own
@@ -49,7 +49,7 @@ item needs no quote, but needs its reason.
 """
 
 LARGE_DIFF_READ = "large_diff_read"
-LARGE_DIFF_READ_VERSION = "ld2"
+LARGE_DIFF_READ_VERSION = "ld3"
 LARGE_DIFF_READ_INSTRUCTIONS = """\
 Large diff read. Review the change from this task's base commit to its
 commit. Read the diff first, at the read_from path under diff. Then read the
@@ -77,8 +77,10 @@ whose claim hedges, comes back once with the reason; resend it with the same
 number, fixed, or drop it. After that it is reported as unverified.
 
 Every answer carries a note: one line on what you read that names each
-changed file you read, by its path or its file name. If you read the whole
-diff and found nothing, send no items and the note.
+changed file you read, by its path or its file name, each followed by
+(full) when you read the whole file at this task's commit or (part) when
+you read only some of it. If you read the whole diff and found nothing,
+send no items and the note.
 """
 
 
@@ -112,16 +114,34 @@ def note(value) -> str:
     return value
 
 
-def unnamed(note: str, paths: List[str]) -> List[str]:
-    """The paths a note does not name, by the path or by its file name when
-    no other path shares that name."""
+def _mentions(note: str, paths: List[str]) -> Dict[str, List[str]]:
+    """Each path's mentions in the note, by the path or by its file name
+    when no other path shares that name: the mark after each, full, part or
+    an empty string."""
     names = [p.rsplit("/", 1)[-1] for p in paths]
+    out = {}
+    for path, name in zip(paths, names):
+        texts = [path] + ([name] if names.count(name) == 1 and name != path else [])
+        out[path] = [m[1] or "" for text in texts for m in re.finditer(
+            r"(?<![\w./-])" + re.escape(text) + r"(?![\w-])(?:\s*\((full|part)\))?", note)]
+    return out
 
-    def named(text: str) -> bool:
-        return re.search(r"(?<![\w./-])" + re.escape(text) + r"(?![\w-])", note) is not None
 
-    return [p for p, n in zip(paths, names)
-            if not named(p) and not (names.count(n) == 1 and named(n))]
+def unnamed(note: str, paths: List[str]) -> List[str]:
+    """The paths a note does not name."""
+    return [p for p, marks in _mentions(note, paths).items() if not marks]
+
+
+def unmarked(note: str, paths: List[str]) -> List[str]:
+    """The paths a note names with neither (full) nor (part) after any mention."""
+    return [p for p, marks in _mentions(note, paths).items() if marks and not any(marks)]
+
+
+def partial(note: str, paths: List[str]) -> List[str]:
+    """The paths a note does not show read in full: unnamed, unmarked, or
+    marked (part) at any mention."""
+    return [p for p, marks in _mentions(note, paths).items()
+            if "full" not in marks or "part" in marks]
 
 
 # second_read

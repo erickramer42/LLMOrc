@@ -427,6 +427,14 @@ changed.
   run holds an older green one; a newest run that is unfinished or did not
   pass, with no check run showing it, holds the approval (ADR-0013
   amendment). Tests 419.
+- pr-watch sends the author's agent session each pull request newly at
+  the author's move, once, over the session's local messaging pipe named
+  by `notify.inbox_file`; `pr-notify-inbox` saves the socket from a
+  session start hook (ADR-0013 amendment). Tests 423.
+- `large_diff_read` `ld3` (board b14): the note marks each changed file
+  `(full)` or `(part)`, and a `safety` or `abi` pull request is approved
+  only when every changed file was read in full, else a COMMENT naming
+  the files read in part (ADR-0006 and ADR-0013 amendments). Tests 424.
 
 ## Features and measurements, in detail
 

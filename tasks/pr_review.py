@@ -305,6 +305,15 @@ def decide(view: dict, confirmed: Iterable[int] = ()) -> Tuple[Optional[str], st
     return APPROVE, ""
 
 
+def _read_in_part(view: dict) -> List[str]:
+    """The changed files a done read does not show read in full; every
+    changed file when the result predates the marks."""
+    result = view.get("result") or {}
+    if "partial" in result:
+        return list(result["partial"])
+    return ["every changed file (the read does not mark how each was read)"]
+
+
 def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[Tuple[str, str]]:
     """(where, line) for each line of the texts holding a refused string, in any case."""
     folded = [r.casefold() for r in refused]
@@ -713,6 +722,12 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if event == APPROVE and labels and ((view.get("result") or {}).get("concerns") or checked):
         event, why = REQUEST_CHANGES, (f"This pull request is labeled {', '.join(labels)}, so its "
                                        "concerns are fixed before it is approved.")
+    in_part = _read_in_part(view) if event == APPROVE and labels else []
+    if in_part:
+        event, why = COMMENT, (f"This pull request is labeled {', '.join(labels)}, so it is "
+                               "approved only from a read of every changed file in full; "
+                               f"the read shows {', '.join(in_part)} in part. "
+                               "This is not an approval.")
     if comment is not None:
         event = COMMENT if event == APPROVE else event
         why = f"{why} Not an approval: {comment.strip()}".strip()
@@ -734,6 +749,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = worker
     record["review"] = _post(gh, proj, number, head, event, render(view, event, why, show, checked))
+    if in_part:
+        record["review"]["read_in_part"] = in_part
     _note(record, note)
     _save(path, record)
     return record

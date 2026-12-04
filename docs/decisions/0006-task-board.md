@@ -540,3 +540,23 @@ read, stage and limits.
 past `open`, the pass's `last_pass.pool_budget` names it, and the log
 gets one line each time the day or stage changes. `pr-actions` prints
 the same line, so a session sees it at its start.
+
+## Amendment (2026-12-03): large_diff_read ld3, how each file was read, board b14
+
+A read that named a changed file counted it read, though the reader may
+have seen only its hunks: one 2026-12-03 read of a safety pull request
+read eight files in part and five small ones by hunk alone. `ld3`'s
+instructions ask the note to follow each changed file it names with
+`(full)`, read whole at the task's commit, or `(part)`, read in part.
+The board sends an answer back once, beside the changed files the note
+does not name, with those it names with neither mark. The result's
+`partial` lists each changed file the answer's notes, all attempts
+together, do not show read in full: unnamed, unmarked, or marked
+`(part)` at any mention, so a later `(full)` does not undo an earlier
+`(part)`. A mark counts right after the path or, when no other changed
+file shares it, the file name. The instructions come with each claim,
+so a read posted under `ld2` and claimed after the change is told the
+marks; its task keeps the `kind_version` it was posted under. The
+answer tools' descriptions are unchanged, so the server needs no restart
+for them. `BOARD_VERSION` is `b14`; `board.py` and `kinds.py` change, so
+the board-hash rules of b10 apply to a pull.

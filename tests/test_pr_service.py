@@ -267,6 +267,8 @@ class HealthTests(unittest.TestCase):
         for step, failed, move in cases:
             with self.subTest(step):
                 self.assertEqual(pr_actions.classify(step, failed)[0], move)
+        self.assertEqual(pr_actions.classify("reviewed: COMMENT at abc", in_part=True)[0],
+                         "reviewer")
 
     def test_each_threshold_alerts_with_its_reason(self):
         cases = [

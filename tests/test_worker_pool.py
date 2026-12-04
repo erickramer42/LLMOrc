@@ -19,7 +19,7 @@ from tasks import kinds, pool_budget, pr_review, pr_service, worker_pool  # noqa
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
 
-NOTE = "Read core/a.cpp."
+NOTE = "Read core/a.cpp (full)."
 STRONG, LIGHT = "strong-model-1", "light-model-1"
 POOL = {"command": ["model-cli", "--print", "--no-tools", "--model", "{model}"],
         "strong_model": STRONG, "light_model": LIGHT, "strong_paths": ["core/"],

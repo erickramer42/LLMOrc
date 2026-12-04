@@ -21,7 +21,7 @@ from test_tasks import BoardTestCase, _git  # noqa: E402
 
 LD = kinds.LARGE_DIFF_READ
 NEW_LINE = "void tick() { if (count < 10) count++; }"
-READ = "Read core/a.cpp and its rule."
+READ = "Read core/a.cpp (full) and its rule."
 
 
 def finding(**kw):
@@ -135,24 +135,43 @@ class AnswerTests(LargeDiffTestCase):
             self.board.submit_result(task_id, "lumo", [], note="x" * (kinds.MAX_NOTE + 1))
         retry = self.board.submit_result(task_id, "lumo", [])
         self.assertIn("no items and a note", retry["rejected"][0]["why"])
-        out = self.board.submit_result(task_id, "lumo", [], note="Read a.cpp; nothing.")
+        out = self.board.submit_result(task_id, "lumo", [], note="Read a.cpp (full); nothing.")
         self.assertEqual(out["state"], "done")
         self.assertEqual(out["result"], {"blockers": [], "concerns": [], "unverified": [],
-                                         "note": "Read a.cpp; nothing.", "unread": []})
+                                         "note": "Read a.cpp (full); nothing.", "unread": [],
+                                         "partial": []})
 
-    def test_a_note_must_name_each_changed_file_or_the_result_says_which_it_left_out(self):
+    def test_a_note_must_name_and_mark_each_changed_file_or_the_result_says_which(self):
         unnamed = "the note does not name these changed files: core/a.cpp; name each file you read"
-        for second, unread in (("Read core/a.cpp; nothing.", []),
-                               ("Read the whole diff; nothing.", ["core/a.cpp"])):
-            with self.subTest(second):
+        unmarked = ("the note names these changed files with neither (full) nor (part): "
+                    "core/a.cpp; mark each file you name")
+        a = ["core/a.cpp"]
+        cases = [("Read the whole diff.", unnamed, "Read core/a.cpp (full); nothing.", [], []),
+                 ("Read the whole diff.", unnamed, "Read the whole diff; nothing.", a, a),
+                 ("Read core/a.cpp.", unmarked, "Read a.cpp (part); nothing.", [], a),
+                 ("Read core/a.cpp.", unmarked, "Still core/a.cpp.", [], a),
+                 ("Read core/a.cpp (part).", None, "Then core/a.cpp (full).", [], a)]
+        for first, why, second, unread, partial in cases:
+            with self.subTest(f"{first} {second}"):
                 task_id, _ = self.claimed()
-                retry = self.board.submit_result(task_id, "lumo", [finding()],
-                                                 note="Read the whole diff.")
-                self.assertEqual([(r["finding"], r["why"]) for r in retry["rejected"]],
-                                 [(None, unnamed)])
-                out = self.board.submit_result(task_id, "lumo", [], note=second)
-                self.assertEqual(([f["finding"] for f in out["result"]["blockers"]],
-                                  out["result"]["unread"]), ([0], unread))
+                retry = self.board.submit_result(task_id, "lumo", [finding()], note=first)
+                if why:
+                    self.assertEqual([(r["finding"], r["why"]) for r in retry["rejected"]],
+                                     [(None, why)])
+                    retry = self.board.submit_result(task_id, "lumo", [], note=second)
+                self.assertEqual(([f["finding"] for f in retry["result"]["blockers"]],
+                                  retry["result"]["unread"], retry["result"]["partial"]),
+                                 ([0], unread, partial if why else a))
+
+    def test_a_file_reads_in_full_only_when_a_mention_says_full_and_none_says_part(self):
+        cases = [("core/a.cpp (full)", ["core/a.cpp"], []), ("a.cpp(full)", ["core/a.cpp"], []),
+                 ("core/a.cpp (fully)", ["core/a.cpp"], ["core/a.cpp"]),
+                 ("core/a.cpp (full), later a.cpp (part)", ["core/a.cpp"], ["core/a.cpp"]),
+                 ("a.cpp (full)", ["x/a.cpp", "y/a.cpp"], ["x/a.cpp", "y/a.cpp"]),
+                 ("x/a.cpp (full), y/a.cpp (part)", ["x/a.cpp", "y/a.cpp"], ["y/a.cpp"])]
+        for note, paths, partial in cases:
+            with self.subTest(note):
+                self.assertEqual(kinds.partial(note, paths), partial)
 
     def test_a_retry_note_keeps_the_files_an_earlier_note_named(self):
         task_id, _ = self.claimed()
@@ -195,7 +214,7 @@ class LargeDiffCliTests(LargeDiffTestCase):
         tid = sub["task_id"]
         self.assertEqual(self.run_cli("claim", tid, "--worker", "w")[0], 0)
         code, out = self.run_cli("submit-result", tid, str(empty), "--worker", "w",
-                                 "--note", "Read core/a.cpp; nothing found.")
+                                 "--note", "Read core/a.cpp (full); nothing found.")
         self.assertEqual((code, out["state"]), (0, "done"))
 
     def test_a_second_read_without_findings_is_refused(self):
