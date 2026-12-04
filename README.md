@@ -11,21 +11,21 @@ tool. I built it without an agent framework, on one 12 GB GPU.
 
 ## Highlights
 
-- It is Havne's required reviewer: each pull request is read through the
-  task board, and the GitHub review follows fixed rules, approving only
-  after CI passed ([ADR-0013](docs/decisions/0013-pr-reviews.md)).
+- It is Havne's required reviewer: 57 pull requests and 153 posted
+  reviews in two days, approving only by fixed rules after green CI
+  ([ADR-0013](docs/decisions/0013-pr-reviews.md)).
+- Readers are treated as faulty parts: the board checks every quote, a
+  safety approval needs every file read in full, and hosted reads run
+  under a budget cap ([ADR-0006](docs/decisions/0006-task-board.md)).
 - The model never decides. In the review tribunal two local models
   review a diff, and a blocker stands only with a verbatim quote and no hedge
   ([adjudication.py](adjudication.py)).
 - On the first real diff, valid blockers rose from 2 of 12 (17%) to 30
   of 32 (94%, 19 samples), and the reviewer found two bugs Havne had
   shipped ([results](docs/results.md#two-real-bugs-found-from-a-diff-alone)).
-- 31 measurements registered so far, each with its prediction and ship
-  rule written before the first sample
+- 36 measurements registered so far, each with its prediction and ship
+  rule written before the first sample, misses published with wins
   ([ADR-0002](docs/decisions/0002-adjudication-and-fp-remediation.md)).
-- The task board hands reads to a second model and checks every quote;
-  a second read of one diff cost 14% of a hosted cold read's tokens
-  ([measurement](docs/decisions/0002-adjudication-and-fp-remediation.md#twenty-seventh-measurement-the-task-boards-saving)).
 - An MCP server runs reviews on Ollama or any OpenAI-compatible endpoint,
   with scoped tokens, audit logs, metrics and jobs that resume after a
   restart ([ADR-0009](docs/decisions/0009-durable-review-jobs.md)).
@@ -39,10 +39,10 @@ tool. I built it without an agent framework, on one 12 GB GPU.
   agent_tools     task board  <---post------  pr-watch (every 5 min)
   no model:       post, get   ----result--->  GitHub review by fixed
   logs, stale,      |    ^                    rules, after green CI
-  findings,   claim |    | answer
-  mutants           v    |
-                Lumo or another worker: quotes each item;
-                the board checks each quote at the commit
+  findings,   claim |    | answer           ci-watch: CI result -->
+  mutants           v    |                    the waiting session
+                Lumo, or the worker pool (hosted, budget-capped):
+                quotes each item; the board checks each quote
       |
   review tribunal (CLI or MCP server):
   diff --> reviewer + engineer (local LLMs) --> schema check
@@ -110,8 +110,8 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
   diffs above about 30K characters are refused.
 - A quote proves that code exists, not that it supports the claim, and a
   fooled reviewer that reports nothing is approved.
-- The board's saving rests on one diff; whether its checked answers are
-  right is still being measured.
+- A checked quote can carry a wrong claim: 12 of one cloud worker's 18
+  blockers were false.
 
 ## Links
 
