@@ -490,3 +490,13 @@ one read can take that long. The tests fake the command and `gh`.
 
 **A pull.** `board.py` changes, so the board-hash rules of b10 apply; the
 server's tools are unchanged.
+
+## Amendment (2026-12-03): the pool reads for any poster
+
+A `large_diff_read` a session posted outside `pr-watch` waited for a
+session to claim it. The pool now claims the project's open
+`large_diff_read` tasks from any poster, still unpaired or side A. A
+read with no pull request has no labels, so its changed paths choose
+the model; a diff with no changed path found goes to `strong_model`, as
+labels not known do. A read's log line names its poster when no pull
+request does. The board is unchanged.

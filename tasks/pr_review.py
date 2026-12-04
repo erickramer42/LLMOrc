@@ -671,8 +671,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         raise TaskError(f"the confirmations leave this review a {event}: {why}")
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     if event == APPROVE and labels and ((view.get("result") or {}).get("concerns") or checked):
-        event, why = COMMENT, (f"This pull request is labeled {', '.join(labels)}, so its "
-                               "concerns are fixed before it is approved.")
+        event, why = REQUEST_CHANGES, (f"This pull request is labeled {', '.join(labels)}, so its "
+                                       "concerns are fixed before it is approved.")
     if comment is not None:
         event = COMMENT if event == APPROVE else event
         why = f"{why} Not an approval: {comment.strip()}".strip()

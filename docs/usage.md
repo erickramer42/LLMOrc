@@ -464,6 +464,7 @@ amendment of 2026-12-03):
 ```sh
 python -m tasks pr-watch-service --project <name> [--drafts]   # exit 0 when the pass succeeded or another pass was running
 python -m tasks pr-watch-health --project <name> [--stale-minutes 20] [--errors 3] [--expiry-days 7]
+python -m tasks pr-actions --project <name> [--move author ...] [--red]
 ```
 
 Each pass fetches the open pull requests' heads and bases the clone lacks,
@@ -488,8 +489,18 @@ environment) and is replaced by `[token]` in every line written.
 `pr-watch-health` exits 1 and lists each problem when no pass has
 succeeded, the last good pass is older than `--stale-minutes`, `--errors`
 passes in a row failed, the last pass found the token missing or rejected
-(HTTP 401, or 403 other than a rate limit), or the token expires within
-`--expiry-days`.
+(HTTP 401, or 403 other than a rate limit), the token expires within
+`--expiry-days`, or an action is red.
+
+Each pass also rewrites `<records>/pr_watch/<name>.actions.json`, whose
+move each open pull request and open read waits on and since when
+(ADR-0013, amendment "an action list"): `author`, `worker`, `reviewer`,
+`owner` or `checks`. An author's move turns red after 60 minutes, a read
+unclaimed after 10; the pass that sees it logs one `red: ` line, kept in
+`last_pass.turned_red`. `pr-actions` prints the list with no network
+call, only the given moves with `--move` and only red items with
+`--red`; a session start hook runs `pr-actions --project <name> --move
+author`.
 
 On Windows, register a pass every five minutes from `cmd.exe` in the
 checkout whose `mcp_records` the board uses (the path to `run_tasks.py`
@@ -521,8 +532,8 @@ schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
 
 ### The headless worker pool
 
-`worker-pool` claims the open pull request reads `pr-watch` posted, side
-A or unpaired, and answers each with the model command in the project's
+`worker-pool` claims the open large diff reads, side A or unpaired,
+whether `pr-watch` or a session posted them, and answers each with the model command in the project's
 `pool` entry, the diff and files piped in
 ([ADR-0006](decisions/0006-task-board.md), amendment of 2026-12-03). One
 pass per run, for a scheduler:
@@ -537,8 +548,8 @@ once), `strong_model`, `light_model`, `strong_paths` and the `workers`
 name prefix (`projects.example.json` shows its shape). The command must
 run the model with no tools and print one JSON object with `result`,
 `is_error` and `modelUsage`. A read with a changed path under
-`strong_paths`, or labeled `safety` or `abi`, goes to the strong model,
-any other to the light one; the model is kept with the board attempt. A
+`strong_paths`, labeled `safety` or `abi`, or with no changed path found
+goes to the strong model, any other to the light one; the model is kept with the board attempt. A
 worker that fails or times out sends nothing, and its claim lapses. The
 log and health file are under `<records>/worker_pool/`. Register it like
 `pr-watch-service`, every two minutes, with `worker-pool --project

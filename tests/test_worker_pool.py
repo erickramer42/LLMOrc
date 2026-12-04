@@ -80,18 +80,20 @@ class PoolTests(PullTestCase):
     def run_pool(self, cli, max_reads=2):
         return worker_pool.run_pass(self.board, "demo", max_reads=max_reads, run=cli)
 
-    def test_a_pass_answers_unpaired_and_side_a_reads_alone_even_where_b_would_let_it(self):
+    def test_a_pass_answers_unpaired_side_a_and_other_posters_reads_never_side_b(self):
         pair = pr_review.submit(self.board, "demo", 5, self.gh)
         unpaired = self.post(6)
         held = self.post(7, claim_as="lumo")
-        self.board.submit(kinds.LARGE_DIFF_READ, "demo", self.head, {"base": self.base})
-        cli = FakeCli({"items": [blocker()], "note": NOTE}, {"items": [], "note": NOTE})
+        other = self.board.submit(kinds.LARGE_DIFF_READ, "demo", self.head, {"base": self.base},
+                                  caller="havne6")["task_id"]
+        cli = FakeCli({"items": [blocker()], "note": NOTE}, {"items": [], "note": NOTE},
+                      {"items": [], "note": NOTE})
         with mock.patch.dict(os.environ, {pr_review.TOKEN_VAR: "ghp_secret", "GH_TOKEN": "x"}):
             health = self.run_pool(cli, max_reads=4)
         self.assertEqual(health["last_pass"]["result"], pr_service.OK, health)
         self.assertEqual({(r["task_id"], r["outcome"]) for r in health["last_pass"]["reads"]},
-                         {(pair["task_id"], "done"), (unpaired, "done")})
-        for task_id in (pair["task_id"], unpaired):
+                         {(pair["task_id"], "done"), (unpaired, "done"), (other, "done")})
+        for task_id in (pair["task_id"], unpaired, other):
             task = self.record(task_id)
             self.assertTrue(task["claim"]["worker"].startswith("havne-sub-pool-"))
             self.assertEqual(task["attempts"][0]["model"], STRONG)
@@ -109,6 +111,7 @@ class PoolTests(PullTestCase):
         log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
         self.assertIn(f"#5 {pair['task_id']}, side A as havne-sub-pool-", log)
         self.assertIn(f"on {STRONG}: done, 1 blockers, 0 concerns, 0 unverified", log)
+        self.assertIn(f"{other} posted by havne6 as havne-sub-pool-", log)
         self.assertEqual(self.run_pool(FakeCli())["last_pass"]["reads"], [])
 
     def test_the_model_follows_the_paths_and_labels(self):
@@ -117,6 +120,7 @@ class PoolTests(PullTestCase):
                                        (["app/Main.qml"], ["safety"], STRONG),
                                        (["app/Main.qml"], ["abi"], STRONG),
                                        (["app/Main.qml", "docs/x.md"], None, STRONG),
+                                       ([], [], STRONG),
                                        ([".github/workflows/ci.yml"], ["docs"], LIGHT)):
             with self.subTest(changed=changed, labels=labels):
                 self.assertEqual(worker_pool.choose_model(changed, labels, spec), model)

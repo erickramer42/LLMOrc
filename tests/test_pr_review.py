@@ -220,9 +220,9 @@ class FlowTests(PullTestCase):
                               out["review"]["body"])
         self.assertEqual(len(self.fake.posted), 2)
 
-    def test_a_safety_or_abi_pull_request_with_a_concern_is_not_approved(self):
+    def test_a_safety_or_abi_pull_request_with_a_concern_gets_changes_requested(self):
         concern = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
-        cases = [("safety", [concern], COMMENT), ("abi", [concern], COMMENT),
+        cases = [("safety", [concern], REQUEST_CHANGES), ("abi", [concern], REQUEST_CHANGES),
                  ("docs", [concern], APPROVE)]
         for number, (label, items, event) in enumerate(cases, start=5):
             with self.subTest(label):

@@ -1,4 +1,4 @@
-"""The headless worker pool (ADR-0006): claims pull request reads and answers each through the project's model command, reached by subprocess."""
+"""The headless worker pool (ADR-0006): claims large diff reads and answers each through the project's model command, reached by subprocess."""
 
 import json
 import os
@@ -86,12 +86,11 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
 
 
 def eligible(board: Board, project: str, spec: PoolSpec) -> List[dict]:
-    """The project's open pull request reads a pool worker may claim, oldest
-    first: unpaired or side A, never side B."""
+    """The project's open large diff reads a pool worker may claim, oldest
+    first, from pr-watch or any other poster: unpaired or side A, never side B."""
     rows = board.list(OPEN, limit=1_000_000, worker=spec.prefix + "0")
     return [r for r in reversed(rows)
-            if r["project"] == project and r["kind"] == LARGE_DIFF_READ and r.get("side") != "B"
-            and pr_service.POSTED_BY_PR.fullmatch(r["poster"])]
+            if r["project"] == project and r["kind"] == LARGE_DIFF_READ and r.get("side") != "B"]
 
 
 def worker_id(prefix: str, task_id: str) -> str:
@@ -100,8 +99,8 @@ def worker_id(prefix: str, task_id: str) -> str:
 
 def choose_model(changed: List[str], labels: Optional[List[str]], spec: PoolSpec) -> str:
     """The strong model for a change under the strong paths, a safety or abi
-    label, or labels not known; the light one otherwise."""
-    if labels is None or pr_review.FULL_READ_LABELS & set(labels):
+    label, labels not known, or no changed paths found; the light one otherwise."""
+    if labels is None or pr_review.FULL_READ_LABELS & set(labels) or not changed:
         return spec.strong
     if any(path.startswith(spec.strong_paths) for path in changed if spec.strong_paths):
         return spec.strong
@@ -196,8 +195,10 @@ def read_one(board: Board, project: str, spec: PoolSpec, row: dict,
     once more on a retry. On a failure nothing more is sent and the claim
     lapses; the outcome says why."""
     worker = worker_id(spec.prefix, row["task_id"])
-    number = int(pr_service.POSTED_BY_PR.fullmatch(row["poster"])[1])
-    out = {"task_id": row["task_id"], "pr": number, "worker": worker, "side": row.get("side")}
+    pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
+    number = int(pr[1]) if pr else None
+    out = {"task_id": row["task_id"], "pr": number, "poster": row["poster"], "worker": worker,
+           "side": row.get("side")}
     started = time.monotonic()
     try:
         bundle = board.claim(row["task_id"], worker)
@@ -205,8 +206,8 @@ def read_one(board: Board, project: str, spec: PoolSpec, row: dict,
         return {**out, "outcome": "skipped", "why": str(exc)}
     try:
         diff = _read(bundle["diff"]["read_from"])
-        model = choose_model(diff_paths(diff), labels_of(board, project, number,
-                                                         bundle["commit"]), spec)
+        labels = [] if number is None else labels_of(board, project, number, bundle["commit"])
+        model = choose_model(diff_paths(diff), labels, spec)
         out["model"] = model
         first = prompt(bundle, diff)
         reply, usage = ask(spec, model, first, run, timeout)
@@ -231,7 +232,9 @@ def _counts(view: dict) -> dict:
 
 
 def line(read: dict) -> str:
-    head = f"#{read['pr']} {read['task_id']}" + (f", side {read['side']}" if read["side"] else "")
+    head = (f"#{read['pr']} {read['task_id']}" if read["pr"] is not None
+            else f"{read['task_id']} posted by {read['poster']}")
+    head += f", side {read['side']}" if read["side"] else ""
     if read["outcome"] == "skipped":
         return f"skipped: {head}: {read['why']}"
     who = f"as {read['worker']}" + (f" on {read['model']}" if "model" in read else "")

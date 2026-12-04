@@ -359,3 +359,43 @@ any case only against the body's Markdown heading lines (a line that
 starts with `#`, after any indent), in the same checks before and after
 an approval. A word such as "owner" is refused as a heading, where a
 plain match would also refuse CODEOWNERS or "the file owner".
+
+## Amendment (2026-12-03): an action list, and changes requested for a labeled concern
+
+A COMMENT review shows on GitHub as a review still required, and each
+pass logs the same line for it, so pull requests sat with COMMENT
+reviews no session acted on. Each `pr-watch-service` pass now rewrites
+`<records>/pr_watch/<name>.actions.json`: one item per open pull request
+with its head, whose move it is, what that move needs, the pass's line
+for it and since when, then one item per open task of the project, a
+pull request read or any other, unclaimed since it was posted or its
+last claim lapsed. The moves:
+
+- `author`: answer a COMMENT or REQUEST_CHANGES, fix failed checks,
+  remove refused text, or mark a draft ready.
+- `worker`: claim and answer a read.
+- `reviewer`: a hold, a read that failed, an unfetched head, or a line
+  the list does not know.
+- `owner`: merge an approved head.
+- `checks`: checks still running.
+
+A pull request's since is when its head and move were first seen
+together, or when the review it answers was posted. A pass that reaches
+no pull request, or a pull request's error line, keeps the earlier item,
+so a failed call does not restart the clock.
+
+An item turns red at an author's move 60 minutes old, a draft's
+included, or a read unclaimed 10 minutes. The pass that sees an item
+turn red logs one `red: ` line for it, kept in `last_pass.turned_red`,
+and no pass logs it again for the same item and since.
+`pr-watch-health` lists each red item as a problem, so it exits 1 while
+one is red. `python -m tasks pr-actions --project <name> [--move author
+...] [--red]` prints the list as text with no network call, for a
+session's start, and says when the list is over 20 minutes old.
+
+A safety or abi pull request whose read would approve with a concern
+(the amendment "concerns hold a safety or abi approval") now gets
+REQUEST_CHANGES in place of COMMENT, so the hold blocks the merge under
+the code-owner rule as a blocker does. The next full read's APPROVE
+replaces it. Concerns confirmed by hand are refused on that record, as
+on any REQUEST_CHANGES.

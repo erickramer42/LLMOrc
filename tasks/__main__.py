@@ -21,6 +21,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks pr-watch-service --project havne [--drafts]
     python -m tasks pr-watch-health --project havne [--stale-minutes 20] [--errors 3]
         [--expiry-days 7]
+    python -m tasks pr-actions --project havne [--move author ...] [--red]
     python -m tasks rules --project havne <path> [<path> ...]
     python -m tasks worker-pool --project havne [--max 2] [--timeout 1800]
     python -m tasks worker-pool-health --project havne [--stale-minutes 60] [--errors 3]
@@ -38,7 +39,9 @@ LLMORC_GH_TOKEN (ADR-0013). pr-watch takes the next safe step for each open
 pull request and prints one line per pull request; pr-hold keeps one out of it.
 pr-watch-service runs one fetched, locked, logged pr-watch pass for a
 scheduled task and rewrites its health file; pr-watch-health exits 1 and
-says why when that file shows a stale, failing or token problem.
+says why when that file shows a stale, failing or token problem, or an
+action gone red: an author's move waiting an hour, or a read unclaimed ten
+minutes. pr-actions prints the action list the last pass wrote, as text.
 list --finished-since lists the tasks done, failed or withdrawn at or after
 that UTC time; --poster keeps those whose submit --caller matches the
 pattern (pr-watch posts as pr-<n>). rules lists the project's rule files whose paths: globs match the given paths.
@@ -46,8 +49,8 @@ pattern (pr-watch posts as pr-<n>). rules lists the project's rule files whose p
 first); pr-submit pairs when the project's pair rule covers the change, or
 always with --pair, and a review posts side A's answer alone. --fresh
 replaces a read at the head that failed or was withdrawn, twice at most.
-worker-pool runs one locked, logged pass that claims open pull request reads
-(unpaired or side A) and answers each with the project's model command;
+worker-pool runs one locked, logged pass that claims open large diff reads
+(unpaired or side A, any poster) and answers each with the project's model command;
 worker-pool-health exits 1 and says why when its health file shows a problem.
 """
 
@@ -58,7 +61,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import pr_review, pr_service, pr_watch, worker_pool
+from tasks import pr_actions, pr_review, pr_service, pr_watch, worker_pool
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
@@ -154,6 +157,11 @@ def _parser() -> argparse.ArgumentParser:
                     help="alert after this many failed passes in a row")
     hc.add_argument("--expiry-days", type=float, default=pr_service.EXPIRY_DAYS,
                     help="alert when the token expires within this many days")
+    ac = sub.add_parser("pr-actions", help="Whose move each open pull request and read waits on")
+    ac.add_argument("--project", required=True)
+    ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
+                    help="only these moves")
+    ac.add_argument("--red", action="store_true", help="only the actions past their limit")
     wp = sub.add_parser("worker-pool", help="One pass of the headless worker pool")
     wp.add_argument("--project", required=True)
     wp.add_argument("--max", type=int, default=worker_pool.MAX_READS,
@@ -219,8 +227,10 @@ def _health(board: Board, args) -> int:
     pool = args.command == "worker-pool-health"
     where = (worker_pool if pool else pr_service).paths(board, args.project).health
     health = pr_service.read_health(where)
+    actions = None if pool else pr_actions.read(pr_actions.path(board, args.project))
     found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
-                                args.errors, getattr(args, "expiry_days", pr_service.EXPIRY_DAYS))
+                                args.errors, getattr(args, "expiry_days", pr_service.EXPIRY_DAYS),
+                                actions)
     print(json.dumps({"healthy": not found, "problems": found, "health": health},
                      indent=2, ensure_ascii=False))
     return 1 if found else 0
@@ -258,6 +268,11 @@ def main(argv=None) -> int:
         return _health(board, args)
     if args.command == "worker-pool":
         return _pool(board, args)
+    if args.command == "pr-actions":
+        actions = pr_actions.read(pr_actions.path(board, args.project))
+        print("\n".join(pr_actions.show(actions, datetime.now().astimezone(), args.move,
+                                        args.red, pr_service.STALE_MINUTES)))
+        return 0 if actions else 1
     try:
         if args.command == "submit":
             payload = {"files": args.files, "question": args.question}

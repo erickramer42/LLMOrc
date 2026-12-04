@@ -38,10 +38,12 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
 
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
-               drafts: bool = False, fetch: bool = False) -> List[str]:
+               drafts: bool = False, fetch: bool = False,
+               steps: Optional[Dict[int, dict]] = None) -> List[str]:
     """One pass over the open pull requests: one line per pull request saying
     what was done or what it waits on, then one per worktree pruned. With
-    fetch, the heads and bases the clone lacks are fetched first."""
+    fetch, the heads and bases the clone lacks are fetched first. steps, when
+    given, gets each pull request's head, draft flag and step text."""
     proj = pr_review.github_project(board, project)
     gh = gh or GitHub(proj.github)
     held = holds(board, project)
@@ -49,9 +51,12 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     lines = pr_review.fetch(proj, pulls) if fetch else []
     for pull in pulls:
         try:
-            lines.append(f"#{pull['number']} {_step(board, proj, gh, pull, held, drafts)}")
+            step = _step(board, proj, gh, pull, held, drafts)
         except (TaskError, ProjectError) as exc:
-            lines.append(f"#{pull['number']} error: {exc}")
+            step = f"error: {exc}"
+        lines.append(f"#{pull['number']} {step}")
+        if steps is not None:
+            steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
     return lines + pr_review.prune_worktrees(board, proj)
 
 
