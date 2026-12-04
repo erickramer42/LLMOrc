@@ -453,6 +453,9 @@ changed.
   logged for the Thirty-Fourth Measurement's hand check (`second_read`
   `sr3`, board b16, pool prompt `wp3`; ADR-0013 and ADR-0006
   amendments). Tests 433.
+- The worker pool's prompt lists a delta read's earlier findings, which
+  it had left out, so each stood unjudged (pool prompt `wp4`; ADR-0006
+  amendment). Tests 434.
 
 ## Features and measurements, in detail
 

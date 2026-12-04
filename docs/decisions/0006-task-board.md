@@ -587,3 +587,12 @@ unchanged. The worker pool claims `pr-watch`'s second reads as well as
 its large diff reads, with the findings and the fenced replies in its
 prompt in place of a diff (`POOL_PROMPT_VERSION` `wp3`).
 `BOARD_VERSION` is `b16`.
+
+## Amendment (2026-12-04): the pool shows a delta read its earlier findings
+
+The worker pool's prompt carried a delta read's diff and files but not
+its earlier findings, so the model had nothing to judge and every earlier
+finding stood. The prompt now lists them under their own header, each
+with its index, severity, file, quote and claim, after the diff
+(`POOL_PROMPT_VERSION` `wp4`). A read without earlier findings gets the
+same prompt as before.
