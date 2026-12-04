@@ -304,6 +304,50 @@ class FlowTests(PullTestCase):
         self.assertEqual((out["review"]["event"], out["review"]["read_in_part"]),
                          (COMMENT, ["core/a.cpp"]))
 
+    def part_read(self, items=()):
+        """A safety pull request changing core/a.cpp and README.md, read with both in part."""
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "README.md", "pr line\n")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], list(items), "Read core/a.cpp (part), README.md (part).")
+        return rec
+
+    def test_a_full_read_by_hand_of_every_file_read_in_part_lifts_the_comment_until_a_push(self):
+        self.part_read()
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
+                         COMMENT)
+        out = pr_review.review(self.board, "demo", 5, self.gh,
+                               read_by_hand=(["all"], "read both files whole at the head"))
+        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual(out["review"]["read_by_hand"],
+                         {"files": ["README.md", "core/a.cpp"],
+                          "how": "read both files whole at the head"})
+        self.assertIn("Read in full by hand at this head, with nothing found: README.md, "
+                      "core/a.cpp. How: read both files whole at the head", out["review"]["body"])
+        self.fake.pull["head"]["sha"] = self.commit_on("fix", "README.md", "a push\n")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [], "Read core/a.cpp (part), README.md (part).")
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual((out["review"]["event"], out["review"].get("read_by_hand")),
+                         (COMMENT, None))
+
+    def test_a_full_read_by_hand_of_some_files_read_in_part_lifts_nothing(self):
+        self.part_read()
+        refusals = [(["core/a.cpp"], "whole file", "the read shows README.md, core/a.cpp in part"),
+                    (["NOTES.md"], "whole file", "outside the read's diff: NOTES.md"),
+                    (["all"], " ", "needs --how")]
+        for files, how, why in refusals:
+            with self.subTest(why), self.assertRaisesRegex(TaskError, why):
+                pr_review.review(self.board, "demo", 5, self.gh, read_by_hand=(files, how))
+        self.assertEqual(self.fake.posted, [])
+
+    def test_a_full_read_by_hand_leaves_a_standing_concern_holding(self):
+        self.part_read([blocker(severity="concern", claim="tick() drops a tick at 10.")])
+        with self.assertRaisesRegex(TaskError, "leaves this review a REQUEST_CHANGES"):
+            pr_review.review(self.board, "demo", 5, self.gh,
+                             read_by_hand=(["all"], "read both files whole"))
+        self.assertEqual(self.fake.posted, [])
+
     def test_an_unverified_blocker_cannot_be_confirmed_by_hand(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         missing = blocker(quote="tick(42);")

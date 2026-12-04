@@ -290,12 +290,15 @@ def _where(item: dict, line_of) -> str:
 
 
 def keep_refuted(record: dict, in_part: List[str], gone: List[Tuple[dict, str]],
-                 reread: Optional[Tuple[str, List[Tuple[dict, dict]]]]) -> None:
-    """Keeps on the posted review the files read in part and each refuted
-    concern with how, a re-read's with its task, quote and reason; marks
-    the re-read posted."""
+                 reread: Optional[Tuple[str, List[Tuple[dict, dict]]]],
+                 hand: Optional[dict] = None) -> None:
+    """Keeps on the posted review the files read in part, the full read by
+    hand, and each refuted concern with how, a re-read's with its task,
+    quote and reason; marks the re-read posted."""
     if in_part:
         record["review"]["read_in_part"] = in_part
+    if hand:
+        record["review"]["read_by_hand"] = hand
     rows = [{"finding": i["finding"], "how": how} for i, how in gone]
     if reread:
         rows += [{"finding": c["finding"], "how": f"re-read {reread[0]}: {r['reason']}",
@@ -304,6 +307,57 @@ def keep_refuted(record: dict, in_part: List[str], gone: List[Tuple[dict, str]],
             row["settled"] = "posted" if row["task_id"] == reread[0] else row.get("settled")
     if rows:
         record["review"]["refuted"] = rows
+
+
+def hand_read(proj: Project, record: dict, view: dict,
+              given: Optional[Tuple[List[str], str]]) -> Tuple[Optional[dict], List[str]]:
+    """The full read by hand at this head with nothing found, given now or
+    kept on the posted review, as its files and how, and the files the read
+    had in part that it does not name; `all` names every file of the read's diff."""
+    if given is None:
+        kept = (record.get("review") or {}).get("read_by_hand")
+        if not kept:
+            return None, []
+        files, how = kept["files"], kept["how"]
+    else:
+        files, how = given
+        if not how.strip():
+            raise TaskError("--read-in-full needs --how: say how the files were read")
+    try:
+        changed = proj.diff(record.get("delta_from", record["base"]), record["head"])[1]
+    except ProjectError as exc:
+        raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None
+    named = list(changed) if list(files) == ["all"] else sorted(set(files))
+    outside = [f for f in named if f not in changed]
+    if outside:
+        raise TaskError(f"--read-in-full names files outside the read's diff: {', '.join(outside)}")
+    result = view.get("result") or {}
+    part = result["partial"] if "partial" in result else changed
+    return {"files": named, "how": how.strip()}, [f for f in part if f not in named]
+
+
+def refuse_hand_read(labeled: bool, view: dict, approves: bool, event: str, why: str) -> None:
+    """Refuses a full read by hand that lifts no hold: on a pull request
+    without the safety or abi label, on a read with no file in part, and
+    one after which the review is not an approval (a file read in part left
+    unnamed, a concern, one of two first readers)."""
+    result = view.get("result") or {}
+    if not labeled:
+        raise TaskError("a full read by hand lifts only a safety or abi hold, and this pull "
+                        "request has neither label; nothing was posted")
+    if "partial" in result and not result["partial"]:
+        raise TaskError("the read had no file in part, so a full read by hand lifts nothing; "
+                        "nothing was posted")
+    if not approves:
+        raise TaskError(f"the full read by hand leaves this review a {event}: {why} "
+                        "Nothing was posted.")
+
+
+def hand_lines(hand: Optional[dict]) -> List[str]:
+    if not hand:
+        return []
+    return ["", "Read in full by hand at this head, with nothing found: "
+                f"{', '.join(hand['files'])}. How: {hand['how']}"]
 
 
 def followups_path(board: Board, repo: str) -> Path:

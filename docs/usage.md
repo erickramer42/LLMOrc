@@ -487,6 +487,17 @@ delta read is 100 plus its index:
 python -m tasks pr-review --project <name> --pr <n> --refuted "2=reset() runs at each drive start, core/drive.cpp line 40"
 ```
 
+`--read-in-full FILES|all --how TEXT` records that someone read, in full and
+at the head, the files a `safety` or `abi` read had in part, and found
+nothing; FILES is a comma-separated list, `all` every file of the read's
+diff. It lifts the COMMENT only when it names every file the read had in
+part; a concern still holds, as does a first read that rests on one of two
+readers, and a push clears it (ADR-0013, amendment "a full read by hand"):
+
+```sh
+python -m tasks pr-review --project <name> --pr <n> --read-in-full all --how "read each file whole at the head"
+```
+
 When a concern shows the change is wrong, `--comment REASON` posts the read
 as a COMMENT stating the reason; it never raises an event (ADR-0013,
 amendment of 2026-12-03).

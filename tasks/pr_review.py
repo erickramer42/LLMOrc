@@ -732,11 +732,11 @@ def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[
 
 
 def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: bool,
-                 gone: List[Tuple[dict, str]]) -> Tuple[str, str, List[str]]:
+                 gone: List[Tuple[dict, str]], by_hand: bool = False) -> Tuple[str, str, List[str]]:
     """A safety or abi approval held: REQUEST_CHANGES while a concern stands
     or was confirmed by hand, else COMMENT while one of two first readers
-    did not answer or a changed file was read in part. Returns the event,
-    why, and the files read in part."""
+    did not answer or a changed file was read in part and not read in
+    full by hand (by_hand). Returns the event, why, and the files read in part."""
     if event != APPROVE or not labels:
         return event, why, []
     if _standing((view.get("result") or {}).get("concerns") or [], gone) or checked:
@@ -746,7 +746,7 @@ def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: b
         return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so it is approved "
                          "only when both first readers answered. This is not an approval."), []
     in_part = _read_in_part(view)
-    if in_part:
+    if in_part and not by_hand:
         return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so it is approved "
                          "only from a read of every changed file in full; the read shows "
                          f"{', '.join(in_part)} in part. This is not an approval."), in_part
@@ -757,14 +757,17 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            wait: float = 0, confirmed: Optional[Dict[int, str]] = None,
            comment: Optional[str] = None, require_checks: bool = False,
            refuted: Optional[Dict[int, str]] = None,
-           reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None) -> dict:
+           reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
+           read_by_hand: Optional[Tuple[List[str], str]] = None) -> dict:
     """Posts the review of the pull request's head once its task is answered;
     before that, returns the task's state. Confirmed findings replace a
     COMMENT posted for them; refuted findings replace a COMMENT or a
     REQUEST_CHANGES, and those refuted earlier at the head stay refuted;
     a REQUEST_CHANGES stays posted unless a blocker was refuted. A re-read, its task and
     each (concern, refuting item), replaces either whatever the outcome
-    (pr_reread). A comment reason turns an APPROVE into a
+    (pr_reread). A full read by hand, (files or ["all"], how), replaces the
+    COMMENT of a safety or abi read in part, kept at the head (pr_rules.hand_read).
+    A comment reason turns an APPROVE into a
     COMMENT that states it, and never raises an event. With require_checks,
     an APPROVE waits within `wait` for every check at the head to pass, and
     raises NotGreen instead of posting when one fails, is pending or none ran."""
@@ -780,7 +783,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         raise TaskError(f"no read of #{number} at its head {head[:12]}: run pr-submit")
     record = json.loads(path.read_text(encoding="utf-8"))
     confirmed, refuted = confirmed or {}, refuted or {}
-    if record["review"] and not confirmed and not refuted and not reread:
+    if record["review"] and not (confirmed or refuted or reread or read_by_hand):
         return record
     replaces = (COMMENT, REQUEST_CHANGES) if refuted or reread else (COMMENT,)
     if record["review"] and record["review"]["event"] not in replaces:
@@ -792,13 +795,17 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     view, rows = pr_rules.apply(board, proj, record, raw, bool(labels), set(confirmed))
     view, gone = pr_rules.refutations(board, view, record, refuted, confirmed)
     checked = _confirmations(board, raw, confirmed)
+    hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
     dropped = [(c, f"re-read {reread[0]}: {r['reason']}") for c, r in reread[1]] if reread else []
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
     if event is None:
         return {**record, "state": view["state"]}
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
-    event, why, in_part = _label_holds(view, labels, event, why, bool(checked), gone + dropped)
+    event, why, in_part = _label_holds(view, labels, event, why, bool(checked), gone + dropped,
+                                       bool(hand) and not missing)
+    if read_by_hand is not None:
+        pr_rules.refuse_hand_read(bool(labels), view, event == APPROVE, event, why)
     lifted = any(i["severity"] == "blocker" and i["finding"] in refuted for i, _ in gone)
     if (gone and not reread and not lifted and event == REQUEST_CHANGES
             and (record["review"] or {}).get("event") == event):
@@ -812,24 +819,28 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if event == APPROVE and require_checks:
         passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
         why = passed[0].upper() + passed[1:] + "."
-
-    def show(file: str) -> Optional[str]:
-        try:
-            return proj.show(head, file)
-        except ProjectError:
-            return None
+    show = _shower(proj, head)
     if record["review"]:
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = view.get("worker")
-    extra = pr_rules.body_lines(rows, lambda f, q: line_of(show(f), q))
+    extra = pr_rules.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
     record["review"] = _post(gh, proj, number, head, event,
                              render(view, event, why, show, checked, gone, extra, reread))
-    pr_rules.keep_refuted(record, in_part, gone, reread)
+    pr_rules.keep_refuted(record, in_part, gone, reread, hand)
     pr_rules.keep(board, record, view, rows, gone + dropped)
     pr_pair.settle(board, record, view)
     _note(record, note)
     _save(path, record)
     return record
+
+
+def _shower(proj: Project, head: str) -> Callable[[str], Optional[str]]:
+    def show(file: str) -> Optional[str]:
+        try:
+            return proj.show(head, file)
+        except ProjectError:
+            return None
+    return show
 
 
 def _known_readers(proj: Project, number: int, view: dict) -> None:

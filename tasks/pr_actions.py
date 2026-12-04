@@ -55,7 +55,8 @@ def classify(step: str, failed_read: bool = False, in_part: bool = False) -> Tup
     if event and failed_read:
         return REVIEWER, "the read failed: post a fresh read or review it by hand"
     if event and in_part:
-        return REVIEWER, "the read was in part: read the files it names in full"
+        return REVIEWER, ("the read was in part: read the files it names in full, then "
+                          "pr-review --read-in-full")
     if event:
         return AUTHOR, f"answer the {event[1]}: fix what it names and push"
     for prefix, move, need in STEPS:

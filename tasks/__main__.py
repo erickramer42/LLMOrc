@@ -15,6 +15,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks pr-submit --project havne --pr <n> [--pair] [--fresh]
     python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
         [--comment REASON] [--require-checks] [--refuted N=HOW]
+        [--read-in-full FILE,...|all --how TEXT]
     python -m tasks pr-reapprove --project havne --pr <n>
     python -m tasks pr-watch --project havne [--once] [--every 120] [--drafts]
     python -m tasks pr-hold --project havne --pr <n> (--reason "..." | --release)
@@ -143,6 +144,9 @@ def _parser() -> argparse.ArgumentParser:
                     help="post an approval as a COMMENT giving this reason (ADR-0013)")
     pv.add_argument("--require-checks", action="store_true",
                     help="post an APPROVE only once every check at the head passed")
+    pv.add_argument("--read-in-full", metavar="FILE,...|all",
+                    help="files read in full by hand at the head with nothing found (ADR-0013)")
+    pv.add_argument("--how", metavar="TEXT", help="how --read-in-full read them")
     pw = sub.add_parser("pr-watch", help="Take the next safe step for each open pull request")
     pw.add_argument("--project", required=True)
     pw.add_argument("--once", action="store_true", help="one pass, then exit")
@@ -258,6 +262,17 @@ def _confirmed(pairs: list, flag: str = "--confirmed") -> dict:
     return out
 
 
+def _read_in_full(files, how):
+    if files is None:
+        if how is not None:
+            raise TaskError("--how goes with --read-in-full")
+        return None
+    names = [f.strip() for f in files.split(",") if f.strip()]
+    if not names:
+        raise TaskError("--read-in-full takes FILE,... or all")
+    return names, how or ""
+
+
 def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
     out = {"withdrawn": [], "refused": []}
     for task_id in task_ids:
@@ -340,7 +355,8 @@ def main(argv=None) -> int:
             out = pr_review.review(board, args.project, args.pr, wait=args.wait,
                                    confirmed=_confirmed(args.confirmed), comment=args.comment,
                                    require_checks=args.require_checks,
-                                   refuted=_confirmed(args.refuted, "--refuted"))
+                                   refuted=_confirmed(args.refuted, "--refuted"),
+                                   read_by_hand=_read_in_full(args.read_in_full, args.how))
             out = {**out, "worktrees": pr_review.prune_worktrees(
                 board, pr_review.github_project(board, args.project))}
         elif args.command == "rules":

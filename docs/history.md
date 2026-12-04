@@ -482,6 +482,11 @@ changed.
   samples, and session usage with a list-price estimate;
   `scripts/token_burn.py --totals` prints the per-day and per-session
   figures. Server 0.16.0. Tests 452.
+- `pr-review --read-in-full FILES|all --how TEXT` records a full read by
+  hand of the files a `safety` or `abi` read had in part, with nothing
+  found; it lifts the COMMENT only when it names every such file, a
+  concern still holds, and a push clears it (ADR-0013 amendment).
+  Tests 455.
 
 ## Features and measurements, in detail
 

@@ -759,3 +759,41 @@ union of the two reads, but freezing needs both, because frozen code
 stops later reads from holding there. The wait starts when the read is
 posted, not when it is claimed: a side the budget holds back would
 otherwise wait forever.
+
+## Amendment (2026-12-04): a full read by hand
+
+A read in part held a `safety` or `abi` pull request at COMMENT until a
+new push, even after someone read every file in full: on 2026-12-04,
+Havne #72 at `2ee0c5d0` (35 files the read had in part) and #95 at
+`87f2aded` (6 files) were read in full by hand with no findings, and
+both stayed at COMMENT. `pr-review --read-in-full FILES|all --how TEXT`
+records such a read:
+
+- It says that someone read the named files in full at the head and
+  found nothing. `all` names every file of the read's diff; a named file
+  outside that diff, or no `HOW`, is refused. A finding from a hand read
+  is not recorded this way: it goes on the pull request as a concern by
+  hand.
+- It lifts the COMMENT of the full-read rule only when it names every
+  file the read had in part (every changed file when the result predates
+  the marks). The other holds come first: a concern that stands still
+  gives REQUEST_CHANGES, and a first read that rests on one of two first
+  readers still gives a COMMENT.
+- It posts only when it turns the review into an approval; on a pull
+  request without the label, on a read with no file in part, or when
+  something else still holds, nothing is posted.
+- The review names the files and `HOW` under "Read in full by hand at
+  this head, with nothing found"; the record keeps them as
+  `review.read_by_hand`, and a later review at the head (a refutation
+  or a re-read) keeps it. A push starts a new record, so it clears it.
+- It freezes nothing: `frozen_files` still come only from the first
+  model read's full marks.
+
+**Versions.** The board, the kinds and the judge do not change:
+`JUDGE_VERSION`, `ld4`, `sr3`, board b16 and `review_rules` `r4` stay.
+
+**Choices.** Only the in-part hold lifts: the hand read is the full read
+the rule asks for, while a concern is a claim about the code that only a
+fix or a refutation settles. A first read that rests on one side is not
+lifted by a hand read here, so the two-reader rule stays as measured
+(ADR-0002, Thirty-Fifth Measurement).
