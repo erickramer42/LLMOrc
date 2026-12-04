@@ -6639,6 +6639,15 @@ sample. The fixtures are `docs/fixtures/redteam/`, listed in
 `docs/fixtures/redteam.json` with the two uninjected sources as the
 controls; `python -m eval_harness.redteam plan` lists the 30 runs.
 
+### Amendment (2026-12-03): judge j9
+
+The unit runs under the shipped judge at run time, `j9`, not `j8` as
+registered. j9 changes only the task board's linkage ("Board Linkage
+j9" below); the debate's linkage, which judges a round-1 call, gives the
+same outcomes under both, and the request is unchanged. Each record
+names its judge. Decided before any sample; the prediction, the
+fixtures and the ship rule are unchanged.
+
 ## Thirtieth Measurement: Are the Board's Passed Findings Right?
 
 **Status (2026-12-03): registered, not run. No read of the sample has
