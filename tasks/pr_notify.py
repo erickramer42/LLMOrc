@@ -1,0 +1,132 @@
+"""Tells an agent session each pull request newly waiting on its author, over that session's local messaging pipe (ADR-0013); local IPC, no network."""
+
+import json
+import os
+import socket
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from tasks import pr_actions
+from tasks.board import STAMP, Board
+from tasks.projects import ProjectError, projects_path
+
+SOCKET_VAR, TOKEN_VAR = "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN"
+CONNECT_TIMEOUT_S = 5.0
+
+
+def inbox_file(board: Board, project: str) -> Optional[Path]:
+    """The project's notify.inbox_file, or None when it has no notify entry;
+    raises ProjectError when the entry is malformed."""
+    path = Path(board.projects_file or projects_path())
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8"))["projects"][project].get("notify")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    where = entry.get("inbox_file") if isinstance(entry, dict) else None
+    if entry is not None and not (isinstance(where, str) and where.strip()):
+        raise ProjectError(f"project {project!r}: notify takes {{\"inbox_file\": <path>}}")
+    return Path(where).expanduser() if entry is not None else None
+
+
+def write_inbox(where: Path, env: Dict[str, str], now: datetime) -> None:
+    """Saves the session's socket and token where pr-watch reads them; the file
+    is the owner's alone on POSIX, and inherits its folder's access on Windows."""
+    if not env.get(SOCKET_VAR) or not env.get(TOKEN_VAR):
+        raise ProjectError(f"{SOCKET_VAR} and {TOKEN_VAR} must both be set: run this from "
+                           "an agent session's hook")
+    where.parent.mkdir(parents=True, exist_ok=True)
+    part = where.with_name(where.name + ".part")
+    handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(handle, "w", encoding="utf-8") as out:
+        json.dump({"socket": env[SOCKET_VAR], "token": env[TOKEN_VAR],
+                   "written_utc": now.astimezone(timezone.utc).strftime(STAMP)}, out)
+    os.replace(part, where)
+
+
+def message(item: dict) -> str:
+    return f"#{item['pr']} {item['head'][:8]} | {item['need']} | {item['state']}"
+
+
+def frames(token: str, items: List[dict]) -> bytes:
+    """The NDJSON the pipe takes: the auth line, then one user message per item."""
+    lines = [{"type": "auth", "token": token}] + [
+        {"type": "user", "message": {"role": "user", "content": message(i)}} for i in items]
+    return b"".join(json.dumps(line, separators=(",", ":")).encode("utf-8") + b"\n"
+                    for line in lines)
+
+
+def send(address: str, data: bytes) -> None:
+    """Writes the bytes over one connection and closes it; raises OSError."""
+    if os.name == "nt":
+        with open(address, "r+b") as pipe:
+            pipe.write(data)
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(CONNECT_TIMEOUT_S)
+        sock.connect(address)
+        sock.sendall(data)
+
+
+def sent_path(board: Board, project: str) -> Path:
+    return pr_actions.path(board, project).with_name(f"{project}.notified.json")
+
+
+def key(item: dict) -> str:
+    return f"#{item['pr']} {item['head']} {item['need']}"
+
+
+def _sent(where: Path) -> List[str]:
+    try:
+        return list(json.loads(where.read_text(encoding="utf-8"))["sent"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def _keep(where: Path, keys: List[str]) -> None:
+    part = where.with_name(where.name + ".part")
+    part.write_text(json.dumps({"sent": sorted(keys)}, indent=2), encoding="utf-8")
+    os.replace(part, where)
+
+
+def _inbox(where: Path) -> Tuple[Optional[dict], str]:
+    try:
+        inbox = json.loads(where.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, f"no inbox file at {where}"
+    except (OSError, ValueError) as exc:
+        return None, f"inbox file {where} unreadable ({type(exc).__name__})"
+    if not (isinstance(inbox, dict) and isinstance(inbox.get("socket"), str)
+            and isinstance(inbox.get("token"), str)):
+        return None, f"inbox file {where} lacks socket or token"
+    return inbox, ""
+
+
+def notify(board: Board, project: str,
+           actions: Optional[dict]) -> Tuple[List[str], Optional[str]]:
+    """Sends each author-move pull request on the action list not sent before,
+    once. Returns the lines to log and why items stay unsent (None when none
+    wait); a key leaves the sent list when its item leaves the action list."""
+    where = inbox_file(board, project)
+    if where is None or actions is None:
+        return [], None
+    waiting = [i for i in actions.get("items", [])
+               if i["what"] == "pull" and i["move"] == pr_actions.AUTHOR]
+    store = sent_path(board, project)
+    live = {key(i) for i in waiting}
+    before = [k for k in _sent(store) if k in live]
+    new = [i for i in waiting if key(i) not in before]
+    if not new:
+        _keep(store, before)
+        return [], None
+    inbox, why = _inbox(where)
+    if inbox is not None:
+        try:
+            send(inbox["socket"], frames(inbox["token"], new))
+        except OSError as exc:
+            why = f"pipe {inbox['socket']} closed ({type(exc).__name__})"
+    if inbox is None or why:
+        _keep(store, before)
+        return [], f"notify: {len(new)} unsent, {why}"
+    _keep(store, before + [key(i) for i in new])
+    return [f"notified: {message(i)}" for i in new], None

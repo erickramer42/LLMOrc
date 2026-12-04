@@ -419,3 +419,35 @@ yet or a `startup_failure`, one check named `workflow <name> run <id>`
 stands for it, pending or failed. A check run passes only with the
 conclusion `success`, `neutral` or `skipped`; any other conclusion fails.
 No check run is excused by its name.
+
+## Amendment (2026-12-03): pull requests pushed to the author's session
+
+The action list names whose move each pull request waits on, but the
+author's session saw it only when it ran `pr-actions`. A project's
+`projects.json` entry may now name `"notify": {"inbox_file": <path>}`.
+The session's SessionStart hook runs `python -m tasks pr-notify-inbox
+--project <name>`, which saves its `CLAUDE_CODE_MESSAGING_SOCKET` and
+`CLAUDE_CODE_MESSAGING_TOKEN` to that file (mode 600 on POSIX; on
+Windows the file takes its folder's access, so the path goes under the
+owner's profile). After each pass rewrites the action list,
+`pr-watch-service` sends every pull request item at move `author` not
+sent before over one connection to that socket (a named pipe on
+Windows, a Unix socket elsewhere): the line `{"type":"auth","token":...}`,
+then one `{"type":"user","message":{"role":"user","content":...}}` per
+item, whose content is `#<n> <head8> | <need> | <pass line>`. The
+session receives it as a message from another session, not as its
+user's input.
+
+An item's key is its pull request, head and need, not its pass line:
+the line changes from `posted:` to `reviewed:` on the next pass with
+nothing new for the author. A sent key is kept in
+`<records>/pr_watch/<name>.notified.json` while its item stays on the
+list, so each item goes once. A missing inbox file or a closed pipe
+sends nothing, keeps the items for the next pass and logs one `notify: `
+line each time the reason changes, kept in the health file's
+`notify_unsent`; it is not a pass error, since the session is often
+closed. A malformed `notify` entry is one. Each sent item logs a
+`notified: ` line, kept in `last_pass.notified`. The socket is local
+IPC, so `tasks/pr_notify.py` is not a network exception. The protocol is
+undocumented past the auth line; the format was checked against the agent
+CLI's version 2.1.332, and a test pins it byte for byte.

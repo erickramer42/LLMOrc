@@ -502,6 +502,20 @@ call, only the given moves with `--move` and only red items with
 `--red`; a session start hook runs `pr-actions --project <name> --move
 author`.
 
+With `"notify": {"inbox_file": "<path under your home folder>"}` in the
+project's entry, each pass also sends the author's agent session
+every pull request newly waiting on its author, once, as
+`#<n> <head8> | <need> | <pass line>` (ADR-0013, amendment "pull
+requests pushed to the author's session"). That session's SessionStart
+hook saves its messaging socket and token for the pass:
+
+```sh
+cd <this checkout> && python -m tasks pr-notify-inbox --project <name>
+```
+
+A closed session sends nothing and logs one `notify: ` line until the
+reason changes; the items go at the first pass after the session starts.
+
 On Windows, register a pass every five minutes from `cmd.exe` in the
 checkout whose `mcp_records` the board uses (the path to `run_tasks.py`
 sets the working directory, which Task Scheduler does not):
