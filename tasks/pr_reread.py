@@ -15,15 +15,15 @@ QUESTION = ("The pull request's author replied to these findings after the revie
 
 def concerns(board: Board, proj: Project, record: dict, view: dict) -> Optional[List[dict]]:
     """The concerns that hold the review at the head under review rules r2,
-    less those refuted since, in finding order; None when a blocker holds it
-    or the read is not done."""
+    less those refuted since, in finding order; None when a blocker not
+    refuted by hand holds it or the read is not done."""
     if view["state"] != DONE:
         return None
     labeled = bool(pr_review.FULL_READ_LABELS.intersection(record.get("labels") or []))
     result = pr_rules.apply(board, proj, record, view, labeled, set())[0]["result"]
-    if result.get("blockers"):
-        return None
     gone = {r["finding"] for r in (record["review"] or {}).get("refuted") or []}
+    if any(b["finding"] not in gone for b in result.get("blockers") or []):
+        return None
     return sorted((c for c in result.get("concerns") or [] if c["finding"] not in gone),
                   key=lambda c: c["finding"])
 

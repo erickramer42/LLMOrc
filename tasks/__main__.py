@@ -138,7 +138,7 @@ def _parser() -> argparse.ArgumentParser:
     pv.add_argument("--confirmed", action="append", default=[], metavar="N=HOW",
                     help="an unverified concern checked by hand at the head, and how (ADR-0013)")
     pv.add_argument("--refuted", action="append", default=[], metavar="N=HOW",
-                    help="a concern refuted by hand at the head, and how (ADR-0013)")
+                    help="a blocker or concern refuted by hand at the head, and how (ADR-0013)")
     pv.add_argument("--comment", metavar="REASON",
                     help="post an approval as a COMMENT giving this reason (ADR-0013)")
     pv.add_argument("--require-checks", action="store_true",

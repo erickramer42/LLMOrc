@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from diff_reader import IDENT, code_like
 from tasks import kinds
-from tasks.board import DONE, Board
+from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 
 REVIEW_RULES = "r2"
@@ -172,6 +172,36 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     kept = [u for u in result.get("unverified") or [] if u["finding"] in confirmed]
     return ({**view, "result": {**result, **held, "unverified": kept}},
             {"followups": followups, "dropped": dropped})
+
+
+def refutations(board: Board, view: dict, record: dict, refuted: Dict[int, str],
+                confirmed) -> Tuple[dict, List[Tuple[dict, str]]]:
+    """The view less the blockers refuted by hand, and each blocker or concern
+    that holds it refuted by hand at the head with how: those given, and
+    those the posted review kept by hand (a re-read's never). A blocker
+    drops only this way or as fixed."""
+    kept = {r["finding"]: r["how"] for r in (record.get("review") or {}).get("refuted") or []
+            if "by" not in r}
+    refuted = {**kept, **refuted}
+    if refuted and view["state"] != DONE:
+        raise TaskError(f"the read is {view['state']}, not done: there is nothing to refute")
+    result = view.get("result") or {}
+    held = {i["finding"]: i for k in ("blockers", "concerns") for i in result.get(k) or []}
+    out = []
+    for finding, how in sorted(refuted.items()):
+        if finding in confirmed:
+            raise TaskError(f"finding {finding} cannot be both confirmed and refuted")
+        if finding not in held:
+            raise TaskError(f"finding {finding} is not a blocker or a concern that holds this "
+                            "read; only those can be refuted by hand")
+        if not how.strip():
+            raise TaskError(f"finding {finding}: say how it was refuted")
+        out.append((held[finding], how.strip()))
+    gone = {i["finding"] for i, _ in out}
+    if any(b["finding"] in gone for b in result.get("blockers") or []):
+        blockers = [b for b in result["blockers"] if b["finding"] not in gone]
+        view = {**view, "result": {**result, "blockers": blockers}}
+    return view, out
 
 
 def body_lines(rows: dict, line_of) -> List[str]:

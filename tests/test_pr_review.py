@@ -253,7 +253,7 @@ class FlowTests(PullTestCase):
         refusals = [({0: "the cap is the spec, see docs/limits.md"}, {}, "leave a concern holding"),
                     ({0: "x"}, {0: "y"}, "both confirmed and refuted"),
                     ({0: " "}, {}, "say how it was refuted"),
-                    ({7: "x"}, {}, "finding 7 is not a concern")]
+                    ({7: "x"}, {}, "finding 7 is not a blocker or a concern")]
         for refuted, confirmed, why in refusals:
             with self.subTest(why), self.assertRaisesRegex(TaskError, why):
                 pr_review.review(self.board, "demo", 5, self.gh, refuted=refuted,
@@ -269,6 +269,30 @@ class FlowTests(PullTestCase):
         self.assertIn("Concerns refuted by hand at this head:", body)
         self.assertIn("tick() never resets count. Refuted: reset() runs per drive", body)
         self.assertNotIn("Concerns:", body)
+
+    def test_a_blocker_refuted_by_hand_lifts_the_request_changes_and_stays_refuted(self):
+        items = [blocker(), blocker(finding=1, claim="tick() skips the reset."),
+                 blocker(finding=2, severity="concern", claim="tick() drops a tick at 10.")]
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], items)
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
+                         REQUEST_CHANGES)
+        with self.assertRaisesRegex(TaskError, "leave this review a REQUEST_CHANGES"):
+            pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "the cap is the spec"})
+        out = pr_review.review(self.board, "demo", 5, self.gh,
+                               refuted={0: "the cap is the spec", 1: "reset() runs per drive"})
+        self.assertEqual(out["review"]["event"], REQUEST_CHANGES)
+        self.assertEqual([f["claim"] for f in out["standing"]], [items[2]["claim"]])
+        self.assertIn("Blockers refuted by hand at this head:\n\n- `core/a.cpp:2`: tick() stops "
+                      "at 10 and nothing reports the dropped ticks. Refuted: the cap is the spec",
+                      out["review"]["body"])
+        self.assertNotIn("Blockers:", out["review"]["body"])
+        out = pr_review.review(self.board, "demo", 5, self.gh, refuted={2: "ten is the limit"})
+        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual([(r["finding"], r["how"]) for r in out["review"]["refuted"]],
+                         [(0, "the cap is the spec"), (1, "reset() runs per drive"),
+                          (2, "ten is the limit")])
 
     def test_the_full_read_rule_holds_after_a_refutation(self):
         self.fake.pull["labels"] = [{"name": "abi"}]

@@ -476,7 +476,7 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
            reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None) -> str:
     """The review's body: what was read, why, the blockers with their quotes,
     the concerns that stand, each unverified concern checked by hand with
-    how, each concern refuted by hand with how, each concern a re-read
+    how, each blocker and concern refuted by hand with how, each concern a re-read
     refuted with its reason and quote, then the extra lines."""
     diff = view.get("diff") or {}
     out = [f"Reviewed {view['commit'][:12]} against {str(diff.get('base', ''))[:12]}: "
@@ -496,9 +496,11 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
     if confirmed:
         out += ["", "Concerns the board could not check, checked by hand at this head:", ""]
         out += [_item(i, show, False) + f" Checked: {how}" for i, how in confirmed]
-    if refuted:
-        out += ["", "Concerns refuted by hand at this head:", ""]
-        out += [_item(i, show, False) + f" Refuted: {how}" for i, how in refuted]
+    for severity, title in (("blocker", "Blockers"), ("concern", "Concerns")):
+        rows = [(i, how) for i, how in refuted if i["severity"] == severity]
+        if rows:
+            out += ["", f"{title} refuted by hand at this head:", ""]
+            out += [_item(i, show, False) + f" Refuted: {how}" for i, how in rows]
     if dropped:
         out += ["", f"Concerns the re-read {reread[0]} refuted after the author's reply:", ""]
         out += [_item(c, show, False) + f" Refuted from `{r['file']}`: {r['reason']}\n\n"
@@ -729,29 +731,6 @@ def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[
     return out
 
 
-def _refutations(board: Board, view: dict, refuted: Dict[int, str],
-                 confirmed: Dict[int, str]) -> List[Tuple[dict, str]]:
-    """Each concern refuted by hand at the head, passed or unverified, with how."""
-    if refuted and view["state"] != DONE:
-        raise TaskError(f"the read is {view['state']}, not done: there is no concern to refute")
-    result = view.get("result") or {}
-    passed = {c["finding"]: c for c in result.get("concerns", [])}
-    unverified = {u["finding"] for u in result.get("unverified", [])}
-    out = []
-    for finding, how in sorted(refuted.items()):
-        if finding in confirmed:
-            raise TaskError(f"finding {finding} cannot be both confirmed and refuted")
-        item = passed.get(finding) or (board.sent_item(view["task_id"], finding)
-                                       if finding in unverified else None)
-        if item is None or item.get("severity") != "concern":
-            raise TaskError(f"finding {finding} is not a concern in this read; "
-                            "only a concern can be refuted by hand")
-        if not how.strip():
-            raise TaskError(f"finding {finding}: say how it was refuted")
-        out.append((item, how.strip()))
-    return out
-
-
 def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: bool,
                  gone: List[Tuple[dict, str]]) -> Tuple[str, str, List[str]]:
     """A safety or abi approval held: REQUEST_CHANGES while a concern stands
@@ -777,8 +756,9 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None) -> dict:
     """Posts the review of the pull request's head once its task is answered;
     before that, returns the task's state. Confirmed findings replace a
-    COMMENT posted for them; refuted concerns replace a COMMENT or a
-    REQUEST_CHANGES that the concerns alone held. A re-read, its task and
+    COMMENT posted for them; refuted findings replace a COMMENT or a
+    REQUEST_CHANGES, and those refuted earlier at the head stay refuted;
+    a REQUEST_CHANGES stays posted unless a blocker was refuted. A re-read, its task and
     each (concern, refuting item), replaces either whatever the outcome
     (pr_reread). A comment reason turns an APPROVE into a
     COMMENT that states it, and never raises an event. With require_checks,
@@ -806,7 +786,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     raw = board.get(record["task_id"])
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     view, rows = pr_rules.apply(board, proj, record, raw, bool(labels), set(confirmed))
-    gone = _refutations(board, view, refuted, confirmed)
+    view, gone = pr_rules.refutations(board, view, record, refuted, confirmed)
     checked = _confirmations(board, raw, confirmed)
     dropped = [(c, f"re-read {reread[0]}: {r['reason']}") for c, r in reread[1]] if reread else []
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
@@ -815,7 +795,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
     event, why, in_part = _label_holds(view, labels, event, why, bool(checked), gone + dropped)
-    if (gone and not reread and event == REQUEST_CHANGES
+    lifted = any(i["severity"] == "blocker" and i["finding"] in refuted for i, _ in gone)
+    if (gone and not reread and not lifted and event == REQUEST_CHANGES
             and (record["review"] or {}).get("event") == event):
         raise TaskError("the refutations leave a concern holding this review a "
                         "REQUEST_CHANGES; nothing was posted")

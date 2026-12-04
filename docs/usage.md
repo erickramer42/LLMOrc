@@ -459,10 +459,12 @@ amendment of 2026-12-03):
 python -m tasks pr-review --project <name> --pr <n> --confirmed "3=line 133 scans the raw header text"
 ```
 
-`--refuted N=HOW` records a concern shown wrong by hand at the head: it
-no longer holds a `safety` or `abi` approval, and the review replaces the
-COMMENT or concern-held REQUEST_CHANGES at that head (ADR-0013, amendment
-"a concern refuted by hand"):
+`--refuted N=HOW` records a blocker or concern shown wrong by hand at the
+head: it no longer holds the review, and the review replaces the COMMENT or
+REQUEST_CHANGES at that head; refutations stay for later reviews at the
+same head (ADR-0013, amendments "a concern refuted by hand" and "a blocker
+refuted by hand"). Finding numbers are 0-based; an earlier finding of a
+delta read is 100 plus its index:
 
 ```sh
 python -m tasks pr-review --project <name> --pr <n> --refuted "2=reset() runs at each drive start, core/drive.cpp line 40"

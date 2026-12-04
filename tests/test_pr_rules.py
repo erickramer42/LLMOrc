@@ -73,6 +73,10 @@ class DeltaTests(PullTestCase):
                 self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
                                  [(NEW_LINE, "outside the change since the last read")])
                 self.assertEqual(len(out["standing"]), 0 if event == APPROVE else 1)
+                if severity == "blocker" and verdict == "refuted":
+                    out = pr_review.review(self.board, "demo", number, self.gh,
+                                           refuted={pr_rules.kinds.MAX_FINDINGS: "no such line"})
+                    self.assertEqual((out["review"]["event"], out["standing"]), (APPROVE, []))
         self.assertIn("Earlier findings this push fixed or refuted:\n\n- `core/a.cpp:2`: "
                       "tick() stops at 10 and nothing reports the dropped ticks. Fixed: alpha "
                       "bounds every tick.", self.fake.posted[1]["body"])

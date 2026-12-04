@@ -611,3 +611,44 @@ answered. It also costs a fraction of a full read. The reply never
 decides anything: only a quote the board checked does. The
 thirtieth measurement's sample takes `large_diff_read` tasks alone, so
 re-reads are not in it.
+
+## Amendment (2026-12-04): a blocker refuted by hand
+
+A blocker that a hand check shows wrong at the head held the pull
+request until a new push: on 2026-12-04, Havne #72 at `9c0f12b2` was
+held by one blocker claiming a field change, while neither main nor the
+merge base has the line it names. `pr-review --refuted N=HOW` now takes
+a blocker as well as a concern:
+
+- Only by hand. A blocker still never drops on a model's answer: a delta
+  read's `refuted` verdict on an earlier blocker keeps it (it drops only
+  as `fixed`), and no blocker is sent to a re-read.
+- Only a blocker or concern that holds the review under the review
+  rules: a new finding of a full or delta read, or an earlier finding
+  that stands (numbered from 100, in the order of the record's
+  `earlier_findings`). A follow-up row holds nothing and cannot be
+  refuted, nor can an unverified item.
+- A refuted blocker no longer holds the review and leaves the record's
+  `standing`, so the next delta read does not carry it. The concern hold
+  of a `safety` or `abi` pull request, the full-read rule and the
+  attribution check apply to what remains.
+- A refutation that lifts a blocker posts even when a concern keeps the
+  review a REQUEST_CHANGES: the review then names only what still holds,
+  and an author's reply can get a re-read of those concerns (amendment
+  "a re-read on the author's reply"), which a holding blocker rules out.
+  Refuted concerns alone still post nothing while the REQUEST_CHANGES
+  already posted stays.
+- Refutations by hand at a head carry to each later review at that head,
+  a re-read's included; before, a later review dropped them. A
+  re-read's drops do not carry yet (STATUS backlog #29).
+- The review lists each refuted blocker with its claim and `HOW` under
+  "Blockers refuted by hand at this head:"; `review.refuted` keeps each
+  `N` and `HOW`.
+
+**Versions.** The board's checks, the read's instructions and the rules
+for a model's findings do not change: `JUDGE_VERSION`, `ld4`, `sr3` and
+`review_rules` `r2` stay.
+
+**Choices.** By hand only: a model refuting a blocker is the failure the
+blocker rule guards against, while a hand check quotes the code at the
+head and is named in the review.

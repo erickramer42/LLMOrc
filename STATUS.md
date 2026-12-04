@@ -269,6 +269,11 @@ than being measured alone.
   its spend never reaches the cost ledger and the daily cap undercounts
   (ADR-0006, amendment "a cost ledger and a daily cap"). Record such a
   call as unknown cost, counted at a fixed price.
+- **#29 Re-read drops at a later review.** A concern a re-read dropped
+  (`review.refuted` with `by`) stands again when a later review posts at
+  the same head, by hand or from a second re-read, and leaves
+  `review.refuted`; refutations by hand carry (ADR-0013, amendment "a
+  blocker refuted by hand"). Carry the drops with their re-read.
 
 ## Conventions
 

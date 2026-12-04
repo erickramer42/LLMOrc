@@ -456,6 +456,10 @@ changed.
 - The worker pool's prompt lists a delta read's earlier findings, which
   it had left out, so each stood unjudged (pool prompt `wp4`; ADR-0006
   amendment). Tests 434.
+- `pr-review --refuted` takes a blocker shown wrong by hand at the head,
+  never one a model refuted; a lifted blocker posts even while a concern
+  keeps the REQUEST_CHANGES, and refutations by hand carry to later
+  reviews at the head (ADR-0013 amendment). Tests 437.
 
 ## Features and measurements, in detail
 
