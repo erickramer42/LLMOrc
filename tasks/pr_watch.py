@@ -1,12 +1,14 @@
-"""The next safe step for each open pull request (ADR-0013); GitHub only through pr_review's gh."""
+"""The next safe step for each open pull request (ADR-0013); GitHub only through pr_github's client."""
 
 import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import pr_full_read, pr_pair, pr_reread, pr_review
+from tasks import pr_full_read, pr_pair, pr_reapprove, pr_reread, pr_review
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
-from tasks.pr_review import Attributed, GitHub, NotEligible, NotGreen
+from tasks.pr_github import GitHub, NotGreen
+from tasks.pr_reapprove import NotEligible
+from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
 
 
@@ -140,7 +142,7 @@ def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
 
 def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
     try:
-        out = pr_review.reapprove(board, proj.name, number, gh)
+        out = pr_reapprove.reapprove(board, proj.name, number, gh)
         return (f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}"
                 + _noted(out))
     except NotGreen as exc:

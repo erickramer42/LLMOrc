@@ -11,7 +11,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_review, pr_watch  # noqa: E402
+from tasks import pr_reapprove, pr_review, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
@@ -220,7 +220,7 @@ class WatchTests(PullTestCase):
         self.fake.commits.append({"sha": fix, "commit": {
             "message": "Fix the count\n\nrobot-session: someone@example.com"}})
         with self.assertRaisesRegex(pr_review.Attributed, f"commit {fix[:12]} line 3: robot-sess"):
-            pr_review.reapprove(self.board, "demo", 5, self.gh)
+            pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
         self.assertEqual(self.watch(), [f"#5 blocked: refused text in commit {fix[:12]} line 3; "
                                         f"posted COMMENT at {fix[:12]}"])
         self.assertIn("someone&#64;example.com", self.fake.posted[-1]["body"])

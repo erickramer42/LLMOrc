@@ -13,7 +13,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pr_review, pr_rules  # noqa: E402
+from tasks import kinds, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_tasks import BoardTestCase, _git  # noqa: E402
@@ -140,7 +140,7 @@ class PullTestCase(BoardTestCase):
         _git(root, "commit", "-q", "-m", "main moves on")
         self.main_tip = _git(root, "rev-parse", "HEAD")
         self.fake = FakeGh(self.head, self.main_tip)
-        self.gh = pr_review.GitHub("owner/demo", token=TOKEN, run=self.fake)
+        self.gh = pr_github.GitHub("owner/demo", token=TOKEN, run=self.fake)
 
     def answer(self, task_id, items, note="Read core/a.cpp (full)."):
         self.board.claim(task_id, "lumo")
@@ -364,7 +364,7 @@ class FlowTests(PullTestCase):
         self.answer(rec["task_id"], [blocker(severity="concern")])
         for message, statuses in ci:
             with self.subTest(message), mock.patch.dict(self.fake.status, statuses=statuses), \
-                    self.assertRaisesRegex(pr_review.NotGreen, message):
+                    self.assertRaisesRegex(pr_github.NotGreen, message):
                 pr_review.review(self.board, "demo", 5, self.gh, require_checks=True)
         rec = pr_review.submit(self.board, "demo", 6, self.gh)
         self.answer(rec["task_id"], [blocker()])
@@ -549,8 +549,8 @@ class FlowTests(PullTestCase):
         self.answer(rec["task_id"], [blocker(quote="int alpha = 1;", claim="alpha is never read.")])
         pr_review.review(self.board, "demo", 5, self.gh)
         self.fake.pull["head"]["sha"] = self.commit_on("fix", "core/a.cpp", "int b = 2;\n")
-        with self.assertRaisesRegex(pr_review.NotEligible, "is a REQUEST_CHANGES: run pr-submit"):
-            pr_review.reapprove(self.board, "demo", 5, self.gh)
+        with self.assertRaisesRegex(pr_reapprove.NotEligible, "is a REQUEST_CHANGES: run pr-submit"):
+            pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
 
     def test_fix_commits_on_concern_files_alone_are_reapproved(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
@@ -566,19 +566,19 @@ class FlowTests(PullTestCase):
             with self.subTest(message), \
                     mock.patch.dict(self.fake.runs if key == "check_runs" else self.fake.pull,
                                     {key: value}), self.assertRaisesRegex(TaskError, message):
-                pr_review.reapprove(self.board, "demo", 5, self.gh)
-        out = pr_review.reapprove(self.board, "demo", 5, self.gh)
+                pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
+        out = pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
         self.assertEqual((out["review"]["event"], out["reapproved_from"]), (APPROVE, self.head))
         self.assertIn("the 1 commits since the approval at " + self.head[:12]
                       + " change only core/a.cpp", self.fake.posted[-1]["body"])
         with self.assertRaisesRegex(TaskError, "already has a record"):
-            pr_review.reapprove(self.board, "demo", 5, self.gh)
+            pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
         self.fake.pull["head"]["sha"] = self.commit_on(fix, "README.md", "more\n")
         with self.assertRaisesRegex(TaskError, "change files no concern names: README.md"):
-            pr_review.reapprove(self.board, "demo", 5, self.gh)
+            pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
         self.fake.pull["head"]["sha"] = self.main_tip
         with self.assertRaisesRegex(TaskError, "no approval at an earlier head"):
-            pr_review.reapprove(self.board, "demo", 5, self.gh)
+            pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
         self.assertEqual(len(self.fake.posted), 2)
 
     def test_a_merge_of_main_alone_is_reapproved(self):
@@ -606,9 +606,9 @@ class FlowTests(PullTestCase):
         self.fake.pull["base"]["sha"] = main2
         self.fake.pull["head"]["sha"] = changed
         with self.assertRaisesRegex(TaskError, "differs from the approved one"):
-            pr_review.reapprove(self.board, "demo", 5, self.gh)
+            pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
         self.fake.pull["head"]["sha"] = merged
-        out = pr_review.reapprove(self.board, "demo", 5, self.gh)
+        out = pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
         self.assertEqual((out["review"]["event"], out["base"]), (APPROVE, main2))
         self.assertIn("byte-identical to the approved one apart from files main deleted "
                       "(README.md)", self.fake.posted[-1]["body"])
@@ -645,9 +645,9 @@ class FlowTests(PullTestCase):
         self.assertEqual(env["GH_TOKEN"], TOKEN)
         self.assertNotIn("GITHUB_TOKEN", env)
         self.assertNotIn(TOKEN, json.dumps(rec))
-        with mock.patch.dict("os.environ", {pr_review.TOKEN_VAR: ""}), \
-                self.assertRaisesRegex(TaskError, pr_review.TOKEN_VAR):
-            pr_review.GitHub("owner/demo")
+        with mock.patch.dict("os.environ", {pr_github.TOKEN_VAR: ""}), \
+                self.assertRaisesRegex(TaskError, pr_github.TOKEN_VAR):
+            pr_github.GitHub("owner/demo")
 
 
 if __name__ == "__main__":

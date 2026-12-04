@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from diff_reader import diff_paths
-from tasks import pool_budget, pr_review, pr_service
+from tasks import pool_budget, pr_github, pr_review, pr_service
 from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, SECOND_READ
 from tasks.projects import ProjectError, projects_path
@@ -22,7 +22,7 @@ MAX_READS = 2
 CALL_TIMEOUT_S = 1800
 STALE_MINUTES = 60
 MODEL_SLOT = "{model}"
-SECRET_VARS = ("GH_TOKEN", "GITHUB_TOKEN", pr_review.TOKEN_VAR)
+SECRET_VARS = ("GH_TOKEN", "GITHUB_TOKEN", pr_github.TOKEN_VAR)
 FENCE = re.compile(r"^```(?:json)?\s*\n(.*)\n```\s*$", re.S)
 
 NO_TOOLS = """\

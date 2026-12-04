@@ -15,7 +15,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pool_budget, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
+from tasks import kinds, pool_budget, pr_github, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 
@@ -89,7 +89,7 @@ class PoolTests(PullTestCase):
                                   caller="havne6")["task_id"]
         cli = FakeCli({"items": [blocker()], "note": NOTE}, {"items": [], "note": NOTE},
                       {"items": [], "note": NOTE})
-        with mock.patch.dict(os.environ, {pr_review.TOKEN_VAR: "ghp_secret", "GH_TOKEN": "x"}):
+        with mock.patch.dict(os.environ, {pr_github.TOKEN_VAR: "ghp_secret", "GH_TOKEN": "x"}):
             health = self.run_pool(cli, max_reads=4)
         self.assertEqual(health["last_pass"]["result"], pr_service.OK, health)
         self.assertEqual({(r["task_id"], r["outcome"]) for r in health["last_pass"]["reads"]},
@@ -105,7 +105,7 @@ class PoolTests(PullTestCase):
         for call in cli.calls:
             self.assertEqual(call["args"], ["model-cli", "--print", "--no-tools", "--model", STRONG])
             self.assertTrue(call["empty"])
-            self.assertFalse({pr_review.TOKEN_VAR, "GH_TOKEN"} & set(call["env"]))
+            self.assertFalse({pr_github.TOKEN_VAR, "GH_TOKEN"} & set(call["env"]))
             self.assertIn("=== FILE core/a.cpp ===", call["input"])
             self.assertIn("+void tick() { if (count < 10) count++; }", call["input"])
             self.assertNotIn(str(self.tmp), call["input"])

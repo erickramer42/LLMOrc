@@ -11,7 +11,7 @@ from typing import Callable, Iterator, List, NamedTuple, Optional
 from tasks import pool_budget, pr_actions, pr_notify, pr_review, pr_watch
 from tasks.board import OPEN, Board, TaskError
 from tasks.board import _now as board_now
-from tasks.pr_review import TOKEN_VAR, GitHub
+from tasks.pr_github import TOKEN_VAR, GitHub
 from tasks.projects import ProjectError
 
 if os.name == "nt":

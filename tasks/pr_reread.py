@@ -1,10 +1,10 @@
-"""A re-read of a review's concerns when the pull request's author replies (ADR-0013); reaches GitHub through pr_review's client."""
+"""A re-read of a review's concerns when the pull request's author replies (ADR-0013); reaches GitHub through pr_github's client."""
 
 import json
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from tasks import kinds, pr_pair, pr_review, pr_rules
+from tasks import kinds, pr_github, pr_pair, pr_review, pr_rules
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.projects import Project
 
@@ -48,7 +48,7 @@ def _audit(board: Board, repo: str, number: int, record: dict, entry: dict,
                 "posted_utc": record["review"]["posted_utc"]}, ensure_ascii=False) + "\n")
 
 
-def _settle(board: Board, proj: Project, gh: pr_review.GitHub, number: int, record: dict,
+def _settle(board: Board, proj: Project, gh: pr_github.GitHub, number: int, record: dict,
             entry: dict) -> Optional[str]:
     """The step for the latest re-read while it is unsettled, or None once
     it failed or was withdrawn (marked so in the record)."""
@@ -68,7 +68,7 @@ def _settle(board: Board, proj: Project, gh: pr_review.GitHub, number: int, reco
             f"{entry['task_id']}, {len(dropped)} of {len(sent)} concerns dropped")
 
 
-def _new_replies(gh: pr_review.GitHub, number: int, record: dict) -> List[dict]:
+def _new_replies(gh: pr_github.GitHub, number: int, record: dict) -> List[dict]:
     """The author's replies since the first review at the head that no
     re-read took, so a reply sent while a re-read ran still counts."""
     author = gh.pull(number).get("author")
@@ -80,7 +80,7 @@ def _new_replies(gh: pr_review.GitHub, number: int, record: dict) -> List[dict]:
             if r["created_utc"] > since and r["id"] not in taken]
 
 
-def step(board: Board, proj: Project, gh: pr_review.GitHub, number: int, path: Path,
+def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: Path,
          record: dict) -> Optional[str]:
     """pr-watch's step for a head whose review is not an approval: settle the
     latest re-read, or post one for the author's new replies, or None when

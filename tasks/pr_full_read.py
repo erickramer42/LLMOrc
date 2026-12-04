@@ -1,9 +1,9 @@
-"""The full read a safety or abi read in part queues of the files it had in part (ADR-0013); reaches GitHub through pr_review's client."""
+"""The full read a safety or abi read in part queues of the files it had in part (ADR-0013); reaches GitHub through pr_github's client."""
 
 from pathlib import Path
 from typing import List, Optional
 
-from tasks import kinds, pr_pair, pr_review
+from tasks import kinds, pr_github, pr_pair, pr_review
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.projects import Project
 
@@ -49,7 +49,7 @@ def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
             "read in part")
 
 
-def step(board: Board, proj: Project, gh: pr_review.GitHub, number: int, path: Path,
+def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: Path,
          record: dict) -> Optional[str]:
     """pr-watch's step for a reviewed head: post one full read of the files
     a safety or abi read had in part, wait for it, then post the review

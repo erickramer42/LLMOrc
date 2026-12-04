@@ -68,8 +68,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (pool_budget, pr_actions, pr_notify, pr_review, pr_service, pr_watch,
-                   worker_pool)
+from tasks import (pool_budget, pr_actions, pr_notify, pr_reapprove, pr_review, pr_service,
+                   pr_watch, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
@@ -350,7 +350,7 @@ def main(argv=None) -> int:
             out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None,
                                    fresh=args.fresh)
         elif args.command == "pr-reapprove":
-            out = pr_review.reapprove(board, args.project, args.pr)
+            out = pr_reapprove.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":
             out = pr_review.review(board, args.project, args.pr, wait=args.wait,
                                    confirmed=_confirmed(args.confirmed), comment=args.comment,

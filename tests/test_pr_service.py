@@ -17,7 +17,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pool_budget, pr_actions, pr_review, pr_service  # noqa: E402
+from tasks import pool_budget, pr_actions, pr_github, pr_review, pr_service  # noqa: E402
 from tasks.__main__ import main  # noqa: E402
 from tasks.projects import Project, ProjectError  # noqa: E402
 from test_pr_review import TOKEN, PullTestCase, blocker  # noqa: E402
@@ -50,7 +50,7 @@ class ServiceTests(PullTestCase):
                     f"HTTP/2.0 200 OK\r\nGithub-Authentication-Token-Expiration: {EXPIRY}\r\n"
                     "\r\n{}").encode())
             return fake(args, **kw)
-        self.gh = pr_review.GitHub("owner/demo", token=TOKEN, run=run)
+        self.gh = pr_github.GitHub("owner/demo", token=TOKEN, run=run)
 
     def run_pass(self, gh=None, **kw):
         return pr_service.run_pass(self.board, "demo", gh=gh or self.gh, secret=TOKEN,
@@ -198,7 +198,7 @@ class ServiceTests(PullTestCase):
     def test_a_missing_or_rejected_token_is_its_own_result(self):
         missing = pr_service.run_pass(self.board, "demo", secret="", now=lambda: NOW)
         self.assertEqual(missing["last_pass"]["result"], "token_missing")
-        rejected = pr_review.GitHub("owner/demo", token=TOKEN, run=lambda args, **kw:
+        rejected = pr_github.GitHub("owner/demo", token=TOKEN, run=lambda args, **kw:
                                     SimpleNamespace(returncode=1, stdout=b"",
                                                     stderr=b"gh: Bad credentials (HTTP 401)"))
         out = self.run_pass(gh=rejected)
