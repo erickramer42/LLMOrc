@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r2 (ADR-0013): delta reads, earlier findings and follow-up rows; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r2 (ADR-0013): delta reads, earlier findings, follow-up rows and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -188,6 +188,23 @@ def body_lines(rows: dict, line_of) -> List[str]:
 def _where(item: dict, line_of) -> str:
     line = line_of(item["file"], item["quote"])
     return f"{item['file']}:{line}" if line else item["file"]
+
+
+def keep_refuted(record: dict, in_part: List[str], gone: List[Tuple[dict, str]],
+                 reread: Optional[Tuple[str, List[Tuple[dict, dict]]]]) -> None:
+    """Keeps on the posted review the files read in part and each refuted
+    concern with how, a re-read's with its task, quote and reason; marks
+    the re-read posted."""
+    if in_part:
+        record["review"]["read_in_part"] = in_part
+    rows = [{"finding": i["finding"], "how": how} for i, how in gone]
+    if reread:
+        rows += [{"finding": c["finding"], "how": f"re-read {reread[0]}: {r['reason']}",
+                  "by": reread[0], "file": r["file"], "quote": r["quote"]} for c, r in reread[1]]
+        for row in record.get("rereads") or []:
+            row["settled"] = "posted" if row["task_id"] == reread[0] else row.get("settled")
+    if rows:
+        record["review"]["refuted"] = rows
 
 
 def followups_path(board: Board, repo: str) -> Path:

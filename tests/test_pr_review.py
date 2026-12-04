@@ -59,6 +59,7 @@ class FakeGh:
                      "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
                      "squash_merge_commit_message": "COMMIT_MESSAGES"}
         self.posted, self.envs = [], []
+        self.threads = {"issues/5/comments": [], "pulls/5/comments": [], "pulls/5/reviews": []}
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
         self.envs.append(env)
@@ -79,6 +80,11 @@ class FakeGh:
             listed = self.runs["check_runs"] if key == "check_runs" else self.workflow_runs
             answer = {"total_count": self.runs.get("total_count", len(listed)),
                       key: listed[(page - 1) * 100:page * 100]}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
+        thread = path.partition("?")[0].partition("/demo/")[2]
+        if thread in self.threads:
+            page = int(path.rpartition("page=")[2])
+            answer = self.threads[thread][(page - 1) * 100:page * 100]
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         answer = (self.status if path.endswith("/status") else
                   self.commits if "/commits?" in path else

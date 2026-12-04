@@ -427,6 +427,15 @@ leaving them out gives `docs/**`, `**/*.md`, `CHANGELOG*`, `tests/**`,
 `test/**` and `tests/**`, `test/**`. Follow-up rows are appended to
 `<records>/pr_reviews/<repo>.followups.jsonl`.
 
+When the pull request's author replies (a comment, review comment or
+review body) to a COMMENT or REQUEST_CHANGES held by concerns alone,
+`pr-watch` posts one re-read of those concerns with the replies fenced
+as data, at most two per head, and posts the review again from it: a
+concern drops only on a checked `refuted` item (ADR-0013, amendment "a
+re-read on the author's reply"). Each dropped concern is appended to
+`<records>/pr_reviews/<repo>.refutations.jsonl` for the hand check.
+After two re-reads, a reply waits for `pr-review --refuted`.
+
 `pr-watch` takes the next safe step for every open pull request: it
 withdraws reads at older heads, submits a read of a new head or
 re-approves it, posts a finished read with `--require-checks`, and

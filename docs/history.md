@@ -447,6 +447,12 @@ changed.
   own quotes before sending (`ld4`, board b15, pool prompt `wp2`;
   ADR-0013 and ADR-0006 amendments; the Thirty-Third Measurement
   registered in ADR-0002). Tests 430.
+- A reply from the pull request's author gets one re-read of the concerns
+  that hold the review, at most two per head, the replies fenced as data;
+  a concern drops only on a checked `refuted` item, and each drop is
+  logged for the Thirty-Fourth Measurement's hand check (`second_read`
+  `sr3`, board b16, pool prompt `wp3`; ADR-0013 and ADR-0006
+  amendments). Tests 433.
 
 ## Features and measurements, in detail
 

@@ -58,6 +58,7 @@ results; changes made after seeing data are dated amendments.
 | [Thirty-First Measurement: Havne's Sessions and Lumo on the Same Reads](#thirty-first-measurement-havnes-sessions-and-lumo-on-the-same-reads) | 2026-12-03 | Every core and safety read posted twice, to Havne's sessions and to Lumo, until Lumo's copies pass 30 blockers (at most 80 pairs): each side's precision, the right blocker-class findings one side missed, friction, time and cost | Ended early at 10 pairs (3 Lumo blockers, so R1 keeps both categories with the sessions); labels pending |
 | [Thirty-Second Measurement: Havne's Context per Call After Two Levers](#thirty-second-measurement-havnes-context-per-call-after-two-levers) | 2026-12-03 | Havne's main sessions for seven days after two levers (clear at task boundaries, `agent_tools where`), against a three-day baseline: median and p90 context per call, the file-reading share of tool calls, and `where` calls | Registered, not run |
 | [Thirty-Third Measurement: Do Delta Re-reads End the Churn?](#thirty-third-measurement-do-delta-re-reads-end-the-churn) | 2026-12-03 | Havne #72, #86 and #89 re-read under delta re-reads and follow-up rows: whether each reaches APPROVE or a REQUEST_CHANGES with a blocker within two re-reads, and how many follow-up rows are defects that should have held | Registered, not run |
+| [Thirty-Fourth Measurement: Are a Re-read's Refutations Right?](#thirty-fourth-measurement-are-a-re-reads-refutations-right) | 2026-12-04 | The first 20 concerns a re-read on the author's reply drops, each checked by hand against the code at the head: how many refutations are wrong | Registered, not run |
 | [Board Linkage j9](#board-linkage-j9-2026-12-03) | 2026-12-03 | The board's linkage counts only a claim's names that occur in the quoted file, and a capitals-only name the quoted hunk holds | Shipped (judge j9); debates unchanged |
 
 ## Context
@@ -7008,6 +7009,54 @@ the review, not blind. Nothing here measures concerns that a delta read
 missed because it read the delta alone; the full read every third round
 is the guard on that, and its findings are counted apart in the
 write-up.
+
+## Thirty-Fourth Measurement: Are a Re-read's Refutations Right?
+
+**Status (2026-12-04): registered, not run. No re-read has been posted.**
+
+**Why.** A re-read on the author's reply (ADR-0013, amendment "a
+re-read on the author's reply") drops a concern when its item passes the
+board's checks with the verdict `refuted`, and a dropped concern no
+longer holds a `safety` or `abi` approval. The board checks that the
+quote is in the file and that the reason does not hedge; it does not
+check that the reason is true, and the reader has just read the
+author's case for dropping it.
+
+**The sample.** The first 20 concerns dropped by re-reads posted after
+this registration's commit, in the order the reviews were posted. Each
+dropped concern is appended to the refutations file at drop time with
+the pull request, the head, both task ids, the concern (file, quote,
+claim), the re-read's quote and reason and the replies' ids. A re-read
+that drops nothing adds no unit; the concerns it kept are counted apart.
+
+**Labels.** Each unit is checked by hand against the code at the head
+by the session that runs `pr-review` by hand. The checker reads the
+concern and the code first and writes down whether the concern holds,
+then reads the re-read's quote and reason and the replies, and gives one
+label:
+- `right`: the concern does not hold at the head, so the drop was right;
+- `wrong`: the concern holds at the head, so the drop was wrong;
+- `unsure`: the code at the head does not settle it.
+The owner settles each `unsure`; one still unsettled counts as `wrong`
+for the ship rule. Each `wrong` gets a one-line note on what the reason
+missed.
+
+**Prediction.** At most 2 of the 20 refutations are `wrong`.
+
+**Ship rule.** If more than 2 of the 20 are `wrong`, a re-read's
+refutation can no longer lift a `safety` or `abi` hold: on those pull
+requests a dropped concern still holds until it is refuted by hand with
+`pr-review --refuted`. At 2 or fewer, re-read refutations keep lifting
+the hold. Pull requests without those labels are not affected either
+way.
+
+**What this cannot say.** Twenty units are few: 2 `wrong` of 20 gives a
+Wilson 95% interval of 2.8% to 30.1%, and 0 of 20 still allows 16.1%.
+It measures only the concerns a re-read dropped, not the ones it kept
+that a hand check would have dropped. The checker is a hosted-model
+session that has seen the replies by the time it labels, so the order
+of reading above is the guard against anchoring; the owner's settling
+of `unsure` is the only check on the checker.
 
 ## Board Linkage j9 (2026-12-03)
 

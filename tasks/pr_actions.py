@@ -26,6 +26,9 @@ STEPS = (
     ("waiting on checks", CHECKS, "wait for its checks"),
     ("submitted: read", WORKER, "claim and answer the read"),
     ("waiting: read", WORKER, "claim and answer the read"),
+    ("submitted: re-read", WORKER, "claim and answer the re-read of the author's reply"),
+    ("waiting: re-read", WORKER, "claim and answer the re-read of the author's reply"),
+    ("replied:", REVIEWER, "check the author's reply by hand (pr-review --refuted)"),
     ("stopped:", REVIEWER, "decide what follows the withdrawn read"),
 )
 

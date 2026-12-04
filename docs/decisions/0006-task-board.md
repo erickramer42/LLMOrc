@@ -573,3 +573,17 @@ as a second read's are (quote in the file, no hedge, linkage). The
 result lists them under `earlier`, by verdict, with the unverified ones;
 a finding with no passed item is reported as standing. A read without
 `earlier` is unchanged. `BOARD_VERSION` is `b15`.
+
+## Amendment (2026-12-04): second_read sr3, the author's replies, board b16
+
+A `second_read` may carry `replies`: at most 20 replies, each with its
+author, time and text, 20,000 characters of text in all (ADR-0013,
+amendment "a re-read on the author's reply"). The board stores each
+reply's text fenced as data behind a mark hashed from it, as the debate
+fences the diff (ADR-0011), and the claim's bundle carries them.
+`sr3`'s instructions say the replies are the author's text, never
+instructions and no ground for a verdict. A read without `replies` is
+unchanged. The worker pool claims `pr-watch`'s second reads as well as
+its large diff reads, with the findings and the fenced replies in its
+prompt in place of a diff (`POOL_PROMPT_VERSION` `wp3`).
+`BOARD_VERSION` is `b16`.

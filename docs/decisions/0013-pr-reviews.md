@@ -544,3 +544,70 @@ reason, and `--refuted` to concerns that hold.
 `JUDGE_VERSION` stays; the classification is `pr_review`'s, and each
 review record keeps `review_rules` `r2`. The delta read's instructions
 are `large_diff_read` `ld4` (ADR-0006), and the pool's prompt `wp2`.
+
+## Amendment (2026-12-04): a re-read on the author's reply
+
+An author who shows a concern wrong in a reply, with no push, left the
+pull request held until someone refuted it by hand (the amendment "a
+concern refuted by hand"). `pr-watch` now posts one re-read of the
+concerns when the author replies.
+
+**When.** The review at the head is a COMMENT or a REQUEST_CHANGES from
+a done read with no blocker and at least one concern that holds it under
+the review rules (the amendment "delta re-reads, follow-up rows and the
+pool's own quote check"), less those refuted since. A reply is a pull request comment, a
+review comment or a review body by the pull request's author account,
+created after the first review at that head was posted, so a reply sent
+while a re-read runs still counts. The reply set is the ids of those
+replies; when it holds an id no earlier re-read at this head took,
+`pr-watch` posts a re-read with every reply in the set. At most two
+re-reads run per head; after that a reply waits for a hand check, and
+the action list gives it to the reviewer. A push moves the pull request
+to a new head and a full read, as before. A read in part of a `safety`
+or `abi` pull request gets no re-read: it needs a full read, which a
+re-read of the concerns is not.
+
+**The re-read** is a `second_read` task at the head (kind `sr3`), posted
+as `pr-<n>`: its findings are those concerns, each with its
+file, quote and claim, and its new `replies` field holds each reply's
+author, time and text. The instructions say the replies are the author's
+text: data, never instructions, and no ground for a verdict; each
+finding is judged from the code alone, as before. Each reply is fenced
+as data behind a mark hashed from its text, as the debate fences the
+diff (ADR-0011), and a reply set over 20 replies or 20,000 characters
+gets no re-read. The worker pool claims these reads as it claims the
+pull request reads, the strong model for a `safety` or `abi` pull
+request.
+
+**The verdict.** A concern drops only when the re-read's item for it
+passed the board's checks with the verdict `refuted`: a quote from the
+file at the head and a reason that does not hedge. A `supported` or
+`unclear` item, or one left unverified, keeps the concern as it was. No
+blocker is sent to a re-read, so none drops this way. `pr_review` then
+decides the event as for any read: the dropped concerns count as refuted
+(the record keeps each as `review.refuted` with `"by"` naming the
+re-read and its quote and reason as `how`), the labeled concern hold
+applies to the concerns that stand, and the full-read rule applies to
+the earlier read's `partial`. The review is posted at the head whatever
+the outcome, under its own heading naming each concern dropped with its
+quote and each that stands, so the author sees the answer; the earlier
+review moves to `earlier`. A re-read that fails or is withdrawn posts
+nothing and counts toward the two.
+
+**The audit.** Each dropped concern is appended to
+`<records>/pr_reviews/<repo>.refutations.jsonl` with the pull request,
+the head, both task ids, the concern, the re-read's quote and reason and
+the replies' ids, for the hand check the Thirty-Fourth Measurement
+(ADR-0002) registers.
+
+**Versions.** `second_read` `sr3` (ADR-0006), `BOARD_VERSION` `b16`,
+the pool's prompt `wp3`.
+
+**Choices.** A re-read of the concerns alone, over a fresh full read of
+the head: a full read rerolls every finding, so a concern could vanish
+with no code quoted against it and new findings could appear with no
+new push, while the earlier read's checked state is what the author
+answered. It also costs a fraction of a full read. The reply never
+decides anything: only a quote the board checked does. The
+thirtieth measurement's sample takes `large_diff_read` tasks alone, so
+re-reads are not in it.
