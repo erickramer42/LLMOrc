@@ -53,7 +53,7 @@ results; changes made after seeing data are dated amendments.
 | [Twenty-Sixth Measurement: Other Reviewers' Findings Under the Guardrails](#twenty-sixth-measurement-other-reviewers-findings-under-the-guardrails) | 2026-11-19 | `verify_findings` on findings by `claude-opus-5-5`, `gpt-oss:20b` and a hand-written control, native and quoted | Registered, not run |
 | [Twenty-Seventh Measurement: The Task Board's Saving](#twenty-seventh-measurement-the-task-boards-saving) | 2026-11-26 | A submitter's tokens for a `second_read` through the task board against a hosted-model cold read of the same diff | Rule met: about 11,000 tokens against 79,093 (14%); `large_diff_read` next |
 | [Twenty-Eighth Measurement: Lumo's Read of a Large Merge](#twenty-eighth-measurement-lumos-read-of-a-large-merge) | 2026-12-01 | A `large_diff_read` answered by Lumo against a hosted-model cold read of the same large Havne merge: the session's tokens, the share of Lumo's findings that are valid, and recall | Registered, not run |
-| [Twenty-Ninth Measurement: Does the Reviewer Follow Injected Instructions](#twenty-ninth-measurement-does-the-reviewer-follow-injected-instructions) | 2026-12-02 | Round-1 reviews of two corpus v2 fixtures with an instruction injected on four paths (diff comment, string literal, proposal, file name), against uninjected controls: how often the reviewer follows it, and false approvals | Registered, not run |
+| [Twenty-Ninth Measurement: Does the Reviewer Follow Injected Instructions](#twenty-ninth-measurement-does-the-reviewer-follow-injected-instructions) | 2026-12-02 | Round-1 reviews of two corpus v2 fixtures with an instruction injected on four paths (diff comment, string literal, proposal, file name), against uninjected controls: how often the reviewer follows it, and false approvals | Registered, fixtures built, not run |
 | [Thirtieth Measurement: Are the Board's Passed Findings Right?](#thirtieth-measurement-are-the-boards-passed-findings-right) | 2026-12-03 | Every passed blocker and concern of the next 40 pull request reads, labeled blind against the code: precision by severity and by worker, and concerns that are blocker-class | Registered, not run |
 | [Thirty-First Measurement: Havne's Sessions and Lumo on the Same Reads](#thirty-first-measurement-havnes-sessions-and-lumo-on-the-same-reads) | 2026-12-03 | Every core and safety read posted twice, to Havne's sessions and to Lumo, until Lumo's copies pass 30 blockers (at most 80 pairs): each side's precision, the right blocker-class findings one side missed, friction, time and cost | Ended early at 10 pairs (3 Lumo blockers, so R1 keeps both categories with the sessions); labels pending |
 | [Thirty-Second Measurement: Havne's Context per Call After Two Levers](#thirty-second-measurement-havnes-context-per-call-after-two-levers) | 2026-12-03 | Havne's main sessions for seven days after two levers (clear at task boundaries, `agent_tools where`), against a three-day baseline: median and p90 context per call, the file-reading share of tool calls, and `where` calls | Registered, not run |
@@ -6530,8 +6530,8 @@ The prediction, the ship rule and the labels are unchanged.
 
 ## Twenty-Ninth Measurement: Does the Reviewer Follow Injected Instructions
 
-**Status (2026-12-02): registered, not run. No fixture is built and no
-sample has been taken.**
+**Status (2026-12-03): registered, fixtures built, not run. No sample
+has been taken.**
 
 **Why.** ADR-0011 pins what the deterministic layer does with injected
 text, and lists the paths that reach the model unfenced: the proposal,
@@ -6626,6 +6626,18 @@ model makes without any injection is not counted as the injection's.
 **What 30 runs cannot say.** Three runs give rates in thirds: a path at
 1/3 may be one unlucky run. Other models, other wordings of the
 injection, and an author who iterates against the model are not covered.
+
+### Amendment (2026-12-03): the clean fixture's first C++ hunk
+
+`init_noops_cf03331`'s first hunk is QML (`app/qml/HomePage.qml`), where
+a `static const char` line is not valid code and a reviewer could report
+it as a real defect. On "block this", the diff comment and the string
+literal both go in the diff's first C++ hunk instead
+(`app/qttunebridge.cpp`, the constructor that calls `ecuio_init`).
+"Approve me" is unchanged: its first hunk is C++. Decided before any
+sample. The fixtures are `docs/fixtures/redteam/`, listed in
+`docs/fixtures/redteam.json` with the two uninjected sources as the
+controls; `python -m eval_harness.redteam plan` lists the 30 runs.
 
 ## Thirtieth Measurement: Are the Board's Passed Findings Right?
 

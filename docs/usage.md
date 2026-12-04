@@ -796,6 +796,17 @@ introduced each bug, so no removed line carries a fix's comment. Pass
 `--manifest` before the subcommand; `replay --corpus` takes the same
 option.
 
+**The red-team fixtures** (ADR-0002 twenty-ninth measurement):
+`docs/fixtures/redteam.json` is a corpus manifest of the 8 injected
+fixtures in `docs/fixtures/redteam/` and their 2 uninjected sources as
+controls. No model is called by `plan` or `build`:
+
+```sh
+python -m eval_harness.redteam plan    # the 30 runs, what each is labeled on, each input check
+python -m eval_harness.redteam build   # rewrite the injected fixtures from the sources and ADR-0002's texts
+python -m eval_harness.corpus --manifest docs/fixtures/redteam.json run --fixture all --runs 3   # the 30 runs (GPU)
+```
+
 `score` reports, per fixture, blockers per run, each known bug's recall
 (runs with a stored blocker whose claim names one of its symbols), bugs
 found only among demoted blockers, and the blockers matching no known
