@@ -1,5 +1,6 @@
 """Pull requests to board reads, and back as GitHub reviews, through gh only (ADR-0013)."""
 
+import hashlib
 import json
 import os
 import re
@@ -18,11 +19,14 @@ APPROVE, REQUEST_CHANGES, COMMENT = "APPROVE", "REQUEST_CHANGES", "COMMENT"
 QUESTION = "Pull request #{n}. Report the defects this change brings in."
 MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 FULL_READ_LABELS = frozenset({"safety", "abi"})
-FAILED_CHECKS = {"failure", "cancelled", "timed_out", "action_required", "stale"}
+PASSED_CHECKS = {"success", "neutral", "skipped"}
 CHECKS_POLL_S = 30.0
 STDIO = "stdio"
 WORKTREE = "board-pr{n}-{head}"
 FRESH_READS = 2
+MERGE_FIELDS = ("allow_merge_commit", "allow_rebase_merge", "squash_merge_commit_title",
+                "squash_merge_commit_message")
+SQUASH_MESSAGES_WITHOUT_COMMITS = ("PR_BODY", "BLANK")
 
 
 class Checks(NamedTuple):
@@ -82,6 +86,53 @@ def _pull(data: dict) -> dict:
             "labels": [label["name"] for label in data.get("labels") or []]}
 
 
+def _started(run: dict) -> Tuple[bool, str, int]:
+    """A check run's order among runs of its name: a run not yet started is
+    the newest, then the latest started_at, then the highest id."""
+    return run.get("started_at") is None, run.get("started_at") or "", run.get("id") or 0
+
+
+def _origin(run: dict, workflows: dict) -> Tuple[str, object]:
+    """What a check run reruns within: its workflow, else its suite, else itself."""
+    suite = (run.get("check_suite") or {}).get("id")
+    if suite is not None and workflows.get(suite) is not None:
+        return "workflow", workflows[suite]
+    return ("suite", suite) if suite is not None else ("run", id(run))
+
+
+def _created(workflow_run: dict) -> Tuple[bool, str, int, int]:
+    """A workflow run's order among its workflow's runs: one with no created_at
+    is the newest, then the latest created_at, the highest attempt, the highest id."""
+    created = workflow_run.get("created_at")
+    return (created is None, created or "", workflow_run.get("run_attempt") or 0,
+            workflow_run.get("id") or 0)
+
+
+def _newest_workflow_runs(workflow_runs: List[dict]) -> Dict[object, dict]:
+    newest = {}
+    for wr in workflow_runs:
+        flow = wr.get("workflow_id")
+        if flow is not None and (flow not in newest or _created(wr) > _created(newest[flow])):
+            newest[flow] = wr
+    return newest
+
+
+def _unsettled(newest: Dict[object, dict], kept: List[dict]) -> List[dict]:
+    """A check run standing for each newest workflow run that is unfinished or
+    did not pass while none of its kept check runs shows that."""
+    shown = {(run.get("check_suite") or {}).get("id") for run in kept
+             if run["status"] != "completed" or run["conclusion"] not in PASSED_CHECKS}
+    out = []
+    for wr in newest.values():
+        done = wr.get("status") == "completed"
+        if (done and wr.get("conclusion") in PASSED_CHECKS) or wr.get("check_suite_id") in shown:
+            continue
+        out.append({"name": f"workflow {wr.get('name') or wr['workflow_id']} run {wr.get('id')}",
+                    "status": wr.get("status") or "unknown",
+                    "conclusion": wr.get("conclusion") if done else None, "app": {}})
+    return out
+
+
 class GitHub:
     """One repository's pull requests, as the account whose token is in TOKEN_VAR."""
 
@@ -139,15 +190,58 @@ class GitHub:
         for st in (self._api(f"commits/{commit}/status") or {}).get("statuses", []):
             kind = {"success": out.passed, "pending": out.pending}.get(st["state"], out.failed)
             kind.append(f"{st['context']}={st['state']}")
-        runs = (self._api(f"commits/{commit}/check-runs?per_page=100") or {}).get("check_runs", [])
-        for run in runs:
+        for run in self._check_runs(commit):
             kind = (out.pending if run["status"] != "completed" else
-                    out.failed if run["conclusion"] in FAILED_CHECKS else out.passed)
+                    out.passed if run["conclusion"] in PASSED_CHECKS else out.failed)
             if kind is out.failed and self._never_ran(run, tuple(unrun_cancels)):
                 out.excused.append(run["name"])
                 continue
             kind.append(f"{run['name']}={run['conclusion'] or run['status']}")
         return out
+
+    def _listed(self, path: str, key: str, what: str) -> List[dict]:
+        """Every item of a paged listing, path ending in "?" or "&"; raises
+        when GitHub lists fewer than it counts."""
+        items, page, total = [], 1, None
+        while True:
+            data = self._api(f"{path}per_page=100&page={page}") or {}
+            got, total = data.get(key, []), data.get("total_count")
+            items += got
+            if len(got) < 100 or (isinstance(total, int) and len(items) >= total):
+                break
+            page += 1
+        if isinstance(total, int) and len(items) < total:
+            raise TaskError(f"GitHub lists {len(items)} of the {total} {what}, "
+                            "so they cannot all be checked")
+        return items
+
+    def _check_runs(self, commit: str) -> List[dict]:
+        """The check runs that decide the commit, in GitHub's order. Only the
+        check runs of each workflow's newest run count, so a run that
+        concurrency canceled, its matrix names never expanded, is superseded
+        by the next run, and a newer canceled run supersedes an older green
+        one. Within those, the newest check run of each app, origin and name
+        counts. A run whose suite no workflow run names stands alone. A newest
+        workflow run that is unfinished or did not pass, with no check run
+        showing it, adds one standing for it."""
+        runs = self._listed(f"commits/{commit}/check-runs?", "check_runs",
+                            f"check runs at {commit[:12]}")
+        workflow_runs = self._listed(f"actions/runs?head_sha={commit}&", "workflow_runs",
+                                     f"workflow runs at {commit[:12]}")
+        workflows = {r.get("check_suite_id"): r.get("workflow_id") for r in workflow_runs}
+        latest = _newest_workflow_runs(workflow_runs)
+        current = {wr.get("check_suite_id") for wr in latest.values()}
+        newest = {}
+        for run in runs:
+            suite = (run.get("check_suite") or {}).get("id")
+            if workflows.get(suite) is not None and suite not in current:
+                continue
+            key = ((run.get("app") or {}).get("slug"), _origin(run, workflows), run["name"])
+            if key not in newest or _started(run) > _started(newest[key]):
+                newest[key] = run
+        kept = {id(run) for run in newest.values()}
+        kept_runs = [run for run in runs if id(run) in kept]
+        return kept_runs + _unsettled(latest, kept_runs)
 
     def _never_ran(self, run: dict, prefixes: Tuple[str, ...]) -> bool:
         if (not prefixes or run["conclusion"] != "cancelled"
@@ -157,11 +251,20 @@ class GitHub:
         job = self._api(f"actions/jobs/{int(run['id'])}") or {}
         return not job.get("runner_name") and not job.get("steps")
 
-    def pull_text(self, number: int) -> List[Tuple[str, str]]:
-        """(where, text) for the pull request's title, its body and each commit's
-        message; raises when GitHub lists fewer commits than the pull request has."""
+    def merge_settings(self) -> dict:
+        """The repository's settings as GitHub returns them; the merge fields
+        are missing when the token may not read them."""
+        out = self._gh(["-X", "GET", f"repos/{self.repo}"], "GET the repository")
+        return json.loads(out.decode("utf-8") or "null") or {}
+
+    def pull_text(self, number: int, commits: bool = True) -> List[Tuple[str, str]]:
+        """(where, text) for the pull request's title, its body and, with
+        commits, each commit's message; raises when GitHub lists fewer commits
+        than the pull request has."""
         data = self._api(f"pulls/{number}") or {}
         out = [("title", data.get("title") or ""), ("body", data.get("body") or "")]
+        if not commits:
+            return out
         commits, page = [], 1
         while True:
             got = self._api(f"pulls/{number}/commits?per_page=100&page={page}") or []
@@ -215,23 +318,95 @@ def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[
     return out
 
 
-def check_attribution(gh: GitHub, proj: Project, number: int) -> None:
-    """Raises Attributed when the pull request's text holds a string the project refuses."""
-    if proj.refuse_pr_text:
-        matches = refused_lines(gh.pull_text(number), proj.refuse_pr_text)
-        if matches:
-            raise Attributed(number, matches)
+def refused_headings(texts: List[Tuple[str, str]], refused: Iterable[str]
+                     ) -> List[Tuple[str, str]]:
+    """(where, line) for each Markdown heading line of the body holding a
+    refused string, in any case."""
+    return [(where, line) for where, line in
+            refused_lines([(w, t) for w, t in texts if w == "body"], refused)
+            if line.startswith("#")]
+
+
+def commit_waiver(gh: GitHub) -> Tuple[bool, str]:
+    """Whether commit messages may go unchecked, because no merge the
+    repository allows carries them to the base branch, and the note to log."""
+    try:
+        got = gh.merge_settings()
+    except (TaskError, ValueError) as exc:
+        return False, f"commit messages checked: the merge settings could not be read ({exc})"
+    if not isinstance(got, dict) or any(got.get(f) is None for f in MERGE_FIELDS):
+        return False, "commit messages checked: the token cannot read the merge settings"
+    if (got["allow_merge_commit"] is False and got["allow_rebase_merge"] is False
+            and got["squash_merge_commit_title"] == "PR_TITLE"
+            and got["squash_merge_commit_message"] in SQUASH_MESSAGES_WITHOUT_COMMITS):
+        return True, ("commit messages not checked: only squash merges, titled PR_TITLE "
+                      f"with message {got['squash_merge_commit_message']}")
+    return False, ""
+
+
+def check_attribution(gh: GitHub, proj: Project, number: int) -> str:
+    """Raises Attributed when the pull request's text holds a string the
+    project refuses; returns the commit waiver's note, or ""."""
+    if not proj.refuse_pr_text and not proj.refuse_pr_headings:
+        return ""
+    waived, note = commit_waiver(gh)
+    texts = gh.pull_text(number, commits=not waived)
+    matches = refused_lines(texts, proj.refuse_pr_text)
+    matches += [m for m in refused_headings(texts, proj.refuse_pr_headings) if m not in matches]
+    if matches:
+        raise Attributed(number, matches)
+    return note
 
 
 def post_attribution(gh: GitHub, proj: Project, number: int, head: str,
-                     matches: List[Tuple[str, str]]) -> dict:
-    """Posts the COMMENT that names each refused line and where it is."""
+                     matches: List[Tuple[str, str]], event: str = COMMENT) -> dict:
+    """Posts the review, a COMMENT by default, that names each refused line
+    and where it is."""
     lines = [f"Not approved: this pull request carries text that {proj.name} refuses in a "
              "pull request (attribution). Remove each line below; the title and body can be "
              "edited without a push, a commit message needs a new commit. The approval is "
              "checked again on the next pass, with no new read.", ""]
     lines += [f"- {where}: {_code(line)}" for where, line in matches]
-    return _post(gh, proj, number, head, COMMENT, MENTION.sub("&#64;", "\n".join(lines)))
+    return _post(gh, proj, number, head, event, MENTION.sub("&#64;", "\n".join(lines)))
+
+def attribution_digest(matches: List[Tuple[str, str]]) -> str:
+    return hashlib.sha256(json.dumps(matches).encode("utf-8")).hexdigest()
+
+
+def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
+            record: dict) -> Optional[str]:
+    """For a head with an APPROVE: refused text found since posts one
+    REQUEST_CHANGES naming it, and once the text is gone the approval is
+    posted again from the same read, with every check passed. The line for
+    what was done or still holds, or None when the text stays clean."""
+    hold = record.get("attribution_hold")
+    try:
+        check_attribution(gh, proj, number)
+        matches = []
+    except Attributed as exc:
+        matches = exc.matches
+    if matches:
+        where = ", ".join(w for w, _ in matches)
+        digest = attribution_digest(matches)
+        if hold and hold["digest"] == digest:
+            return f"blocked: refused text in {where}; the REQUEST_CHANGES naming it is posted"
+        posted = post_attribution(gh, proj, number, head, matches, REQUEST_CHANGES)
+        record["attribution_hold"] = {"digest": digest, "matches": [list(m) for m in matches]}
+        record.setdefault("attribution_reviews", []).append(posted)
+        _save(path, record)
+        return f"posted: REQUEST_CHANGES at {head[:12]}, refused text in {where} after the approval"
+    if not hold:
+        return None
+    got = gh.checks(head, proj.unrun_cancels)
+    if not got.green:
+        raise NotGreen(head, got)
+    body = ("The refused text is gone, so the approval of this head from the same read "
+            "stands again.\n\n" + record["review"]["body"])
+    posted = _post(gh, proj, number, head, APPROVE, body)
+    del record["attribution_hold"]
+    record["attribution_reviews"].append(posted)
+    _save(path, record)
+    return f"reapproved: {head[:12]} again, the refused text is gone"
 
 
 def _code(text: str) -> str:
@@ -379,7 +554,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     sides = (proj.pair.sides if proj.pair and (pair or (
         pair is None and proj.pair.covers(changed, pull["labels"]))) else None)
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
-              "created_utc": _now(), "task_id": None, "review": None}
+              "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None}
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "
@@ -536,8 +711,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         raise TaskError(f"the confirmations leave this review a {event}: {why}")
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     if event == APPROVE and labels and ((view.get("result") or {}).get("concerns") or checked):
-        event, why = COMMENT, (f"This pull request is labeled {', '.join(labels)}, so its "
-                               "concerns are fixed before it is approved.")
+        event, why = REQUEST_CHANGES, (f"This pull request is labeled {', '.join(labels)}, so its "
+                                       "concerns are fixed before it is approved.")
     if comment is not None:
         event = COMMENT if event == APPROVE else event
         why = f"{why} Not an approval: {comment.strip()}".strip()
@@ -545,8 +720,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if proj.workers and worker not in proj.workers:
         raise TaskError(f"#{number} was read by {worker or 'no worker'}, not one of "
                         f"{proj.name}'s workers in projects.json; nothing was posted")
-    if event == APPROVE:
-        check_attribution(gh, proj, number)
+    note = check_attribution(gh, proj, number) if event == APPROVE else ""
     if event == APPROVE and require_checks:
         passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
         why = passed[0].upper() + passed[1:] + "."
@@ -560,8 +734,16 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = worker
     record["review"] = _post(gh, proj, number, head, event, render(view, event, why, show, checked))
+    _note(record, note)
     _save(path, record)
     return record
+
+
+def _note(record: dict, note: str) -> None:
+    if note:
+        record["attribution_note"] = note
+    else:
+        record.pop("attribution_note", None)
 
 
 def _green(gh: GitHub, head: str, until: float, unrun_cancels: Tuple[str, ...]) -> Checks:
@@ -670,7 +852,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
             raise NotEligible(f"the commits since {prior['head'][:12]} change files no concern "
                               f"names: {', '.join(outside) or 'none changed'}, and {exc}; "
                               "run pr-submit") from None
-    check_attribution(gh, proj, number)
+    note = check_attribution(gh, proj, number)
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
         raise NotGreen(head, got)
@@ -688,5 +870,6 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "created_utc": _now(), "task_id": None, "reapproved_from": prior["head"],
               "concern_files": files, "review": _post(gh, proj, number, head, APPROVE, body)}
+    _note(record, note)
     _save(path, record)
     return record

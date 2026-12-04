@@ -308,7 +308,9 @@ class AnswerTests(BoardTestCase):
         self.assertEqual(out["pair"], a)
         self.assertEqual(self.board.peek(b)["pair"], {"id": a, "side": "B", "other": a})
         self.assertEqual(self.record(a)["pair"], {"id": a, "side": "A", "other": b})
-        self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")], [b])
+        self.assertEqual([(r["task_id"], r["workers"], r["side"])
+                          for r in self.board.list("open", worker="stdio")], [(b, ["stdio"], "B")])
+        self.assertEqual(self.board.peek(a)["workers"], ["havne-sub-*"])
         with self.assertRaisesRegex(TaskError, "held for workers matching havne-sub-"):
             self.board.claim(a, "stdio")
         self.assertNotIn(a, json.dumps(self.board.claim(b, "stdio")))
@@ -395,6 +397,37 @@ def stamp(minutes):
 
 
 class LeaseTests(BoardTestCase):
+
+    def test_finished_tasks_list_by_when_they_finished_and_who_posted_them(self):
+        ids = {}
+        with at(0):
+            for name in ("done", "withdrawn", "open", "old"):
+                ids[name] = self.board.submit("second_read", "demo", self.head,
+                                              {"findings": [FINDING]}, caller=f"pr-{name}")["task_id"]
+            self.board.claim(ids["done"], "lumo")
+            self.board.claim(ids["old"], "lumo")
+            self.board.submit_result(ids["done"], "lumo", [item()])
+        with at(10):
+            self.board.withdraw(ids["withdrawn"], "the branch moved on")
+        with at(20):
+            self.board.submit_result(ids["old"], "lumo", [item()])
+        old = self.record(ids["old"])
+        del old["finished_utc"]
+        (self.board.dir / f"{ids['old']}.json").write_text(json.dumps(old), encoding="utf-8")
+        with at(30):
+            def since(minutes, poster=None):
+                return {r["task_id"]: (r["state"], r["poster"], r["finished_utc"])
+                        for r in self.board.list(finished_since=stamp(minutes), poster=poster)}
+            self.assertEqual(since(10), {
+                ids["withdrawn"]: ("withdrawn", "pr-withdrawn", stamp(10)),
+                ids["old"]: ("done", "pr-old", stamp(20))})
+            self.assertEqual(set(since(0)), {ids["done"], ids["withdrawn"], ids["old"]})
+            self.assertEqual(set(since(0, "pr-[do]*")), {ids["done"], ids["old"]})
+            self.assertEqual(since(21), {})
+            self.assertEqual(self.board.peek(ids["done"])["finished_utc"], stamp(0))
+            self.assertNotIn("finished_utc", self.board.peek(ids["open"]))
+            with self.assertRaisesRegex(TaskError, "not UTC"):
+                self.board.list(finished_since="2026-12-03")
 
     def test_a_claim_with_no_answer_in_its_lease_reopens_with_its_hold_and_pair(self):
         out = self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},
@@ -493,14 +526,20 @@ class CliTests(BoardTestCase):
         answer = self.tmp / "items.json"
         answer.write_text(json.dumps([item()]), encoding="utf-8")
         code, sub = self.run_cli("submit", "--project", "demo", "--commit", self.head,
-                                 "--findings", str(findings))
+                                 "--findings", str(findings), "--workers", "w*")
         self.assertEqual(code, 0)
         tid = sub["task_id"]
-        self.assertEqual(self.run_cli("list", "--state", "open")[1]["tasks"][0]["task_id"], tid)
+        self.assertEqual(self.run_cli("list", "--state", "open")[1]["tasks"][0]["workers"], ["w*"])
+        self.assertEqual(self.run_cli("list", "--claimable-by", "lumo")[1]["tasks"], [])
+        self.assertEqual(self.run_cli("list", "--claimable-by", "w")[1]["tasks"][0]["task_id"], tid)
         self.assertEqual(self.run_cli("claim", tid, "--worker", "w")[0], 0)
         self.assertEqual(self.run_cli("submit-result", tid, str(answer), "--worker", "w")[0], 0)
         code, got = self.run_cli("get", tid, "--caller-tokens", "900")
         self.assertEqual((code, got["state"]), (0, "done"))
+        since = ("list", "--finished-since", got["finished_utc"])
+        self.assertEqual([t["task_id"] for t in self.run_cli(*since, "--poster", "cli")[1]["tasks"]],
+                         [tid])
+        self.assertEqual(self.run_cli(*since, "--poster", "pr-*")[1]["tasks"], [])
 
     def test_withdraw_takes_each_task_it_can_and_exits_1_naming_the_rest(self):
         tid = self.post()

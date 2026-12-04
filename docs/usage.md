@@ -35,6 +35,23 @@ python orchestrator.py --proposal "Describe the change" --diff path/to/change.di
 Records name each role's provider (`metadata.providers_used`) and each
 attempt's. ADR-0002's results were measured on Ollama only.
 
+### Concurrent calls and call timeouts
+
+A process sends one model request at a time by default. With more, a
+round's reviewer and engineer calls run at once; the requests are the
+same ([ADR-0017](decisions/0017-concurrent-agent-calls.md)):
+
+```sh
+export LLMORCH_MAX_INFLIGHT_CALLS=2     # requests in flight at once, default 1
+export LLMORCH_CALL_TIMEOUT_S=1800     # one call's whole budget, retries included; default none
+```
+
+A call that runs out of its budget fails closed. Whether two at once
+save time depends on the server: Ollama runs two models together only
+when both fit in memory and `OLLAMA_MAX_LOADED_MODELS` allows it. No
+measurement has run yet. Records carry `max_inflight_calls`,
+`call_timeout_s`, each round's `wall_s` and each attempt's `slot_wait_s`.
+
 ## Tests (no model needed)
 
 ```sh
@@ -300,6 +317,9 @@ python -m tasks submit --project <name> --kind second_read --commit <sha> --find
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--question "..."]
 python -m tasks get <task_id> --wait 600 --caller-tokens <n>
 python -m tasks list --state open
+# Only what one worker may claim; each row shows a held task's workers patterns and a pair's side
+python -m tasks list --state open --claimable-by havne-sub-3
+python -m tasks list --finished-since 2026-12-03T23:00:00Z --poster 'pr-*'
 # A task whose branch moved on: withdrawn tasks take no claim; the record keeps the reason
 python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
 # Hold an open task for workers whose names match a pattern; others neither see nor claim it
@@ -323,6 +343,16 @@ The MCP server loads the board's code again before a call when a pull
 changed it; the audit line of that call carries `board_reload`. An
 answer to a claim made under the earlier code is refused: claim the task
 again and send the whole answer (board b10).
+
+The MCP tool `list_tasks` lists what the caller may claim, or with
+`claimable_by` what the worker it names may claim (board b11; a client
+sees the parameter after its server restarts).
+
+`list --finished-since UTC` lists the tasks done, failed or withdrawn at
+or after that time, each with its `finished_utc`, and `--poster PATTERN`
+keeps those posted under a matching `--caller`; `list_tasks` takes
+`finished_since` and `poster` the same way, whoever may claim the tasks
+(board b12).
 
 A `large_diff_read` refuses a diff over 6,000 changed lines or 80 files.
 Its answer carries a `--note` naming each changed file read; with nothing
@@ -376,7 +406,15 @@ A `refuse_pr_text` list of strings, such as `["Generated with",
 "Co-Authored-By"]`, stops any approval while the pull request's title, body
 or a commit message holds one in any case; `pr-watch` posts one COMMENT
 naming each such line, and approves on a later pass once the text is gone
-(ADR-0013, amendment of 2026-12-03).
+(ADR-0013, amendment of 2026-12-03). Commit messages go unchecked when the
+repository's settings, read through gh, allow squash merges only, titled
+`PR_TITLE` with a `PR_BODY` or `BLANK` message, so no commit message
+reaches the base branch; the approval's line in `pr-watch` says so, and
+says when the settings could not be read and commit messages were checked.
+A `refuse_pr_headings` list, such as `["owner"]`, refuses those strings in
+the body's Markdown heading lines alone. Both are checked again on each
+pass after an APPROVE: refused text found then gets one REQUEST_CHANGES,
+and the approval is posted again from the same read once the text is gone.
 
 `pr-watch` takes the next safe step for every open pull request: it
 withdraws reads at older heads, submits a read of a new head or
@@ -426,6 +464,7 @@ amendment of 2026-12-03):
 ```sh
 python -m tasks pr-watch-service --project <name> [--drafts]   # exit 0 when the pass succeeded or another pass was running
 python -m tasks pr-watch-health --project <name> [--stale-minutes 20] [--errors 3] [--expiry-days 7]
+python -m tasks pr-actions --project <name> [--move author ...] [--red]
 ```
 
 Each pass fetches the open pull requests' heads and bases the clone lacks,
@@ -434,7 +473,14 @@ public repository), then runs `pr-watch`. It appends its lines to
 `<records>/pr_watch/<name>.log` (moved to `.log.1` at 1 MB, five old files
 kept) and rewrites `<records>/pr_watch/<name>.health.json`: the last pass's
 times, result, actions and errors, the last good pass, the failed passes in
-a row and the token's expiry as GitHub reports it. A lock on
+a row and the token's expiry as GitHub reports it. Each pass also logs a
+`finished: <id> <state>, posted by <poster>` line for each task of the
+project finished since the pass before, kept in `last_pass.finished_tasks`
+(board b12), then a `waiting: <id> #<n> at <head>[, side <A|B>], held for
+<patterns>` line (or `any worker`) for each of the project's open tasks,
+oldest first, kept in `last_pass.waiting_reads` with the task, pull
+request, poster, head, side, workers and creation time. A worker reads
+that list from `pr-watch-health`'s output instead of being sent each read. A lock on
 `<records>/pr_watch/<name>.lock` lets one pass run at a time; the system
 frees it when a pass's process ends. The token comes from `LLMORC_GH_TOKEN`
 in the environment (on Windows, also the stored user or machine
@@ -443,8 +489,18 @@ environment) and is replaced by `[token]` in every line written.
 `pr-watch-health` exits 1 and lists each problem when no pass has
 succeeded, the last good pass is older than `--stale-minutes`, `--errors`
 passes in a row failed, the last pass found the token missing or rejected
-(HTTP 401, or 403 other than a rate limit), or the token expires within
-`--expiry-days`.
+(HTTP 401, or 403 other than a rate limit), the token expires within
+`--expiry-days`, or an action is red.
+
+Each pass also rewrites `<records>/pr_watch/<name>.actions.json`, whose
+move each open pull request and open read waits on and since when
+(ADR-0013, amendment "an action list"): `author`, `worker`, `reviewer`,
+`owner` or `checks`. An author's move turns red after 60 minutes, a read
+unclaimed after 10; the pass that sees it logs one `red: ` line, kept in
+`last_pass.turned_red`. `pr-actions` prints the list with no network
+call, only the given moves with `--move` and only red items with
+`--red`; a session start hook runs `pr-actions --project <name> --move
+author`.
 
 On Windows, register a pass every five minutes from `cmd.exe` in the
 checkout whose `mcp_records` the board uses (the path to `run_tasks.py`
@@ -473,6 +529,88 @@ logged on:
 schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
   /TR "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"<repo>\scripts\pr_watch_alert.ps1\" -Project <name> -Python \"<python.exe>\""
 ```
+
+### The headless worker pool
+
+`worker-pool` claims the open large diff reads, side A or unpaired,
+whether `pr-watch` or a session posted them, and answers each with the model command in the project's
+`pool` entry, the diff and files piped in
+([ADR-0006](decisions/0006-task-board.md), amendment of 2026-12-03). One
+pass per run, for a scheduler:
+
+```sh
+python -m tasks worker-pool --project <name> [--max 2] [--timeout 1800]
+python -m tasks worker-pool-health --project <name> [--stale-minutes 60] [--errors 3]
+```
+
+The `pool` entry names the command (a list of arguments with `{model}`
+once), `strong_model`, `light_model`, `strong_paths` and the `workers`
+name prefix (`projects.example.json` shows its shape). The command must
+run the model with no tools and print one JSON object with `result`,
+`is_error` and `modelUsage`. A read with a changed path under
+`strong_paths`, labeled `safety` or `abi`, or with no changed path found
+goes to the strong model, any other to the light one; the model is kept with the board attempt. A
+worker that fails or times out sends nothing, and its claim lapses. The
+log and health file are under `<records>/worker_pool/`.
+
+Each read's cost goes to `<records>/worker_pool/<name>.costs.jsonl`, and
+`daily_usd` and `light_overflow_usd` in the `pool` entry cap a local
+day's spend (ADR-0006, amendment "a cost ledger and a daily cap"): from
+80% of `daily_usd` one warning line, from `daily_usd` light-model reads
+only, from both together no claims. The health file's `budget` shows
+the day's spend, reads, dollars per read and stage; `pr-watch-service`
+logs the stage when it changes past `open`, and `pr-actions` prints it. Register it like
+`pr-watch-service`, every two minutes, with `worker-pool --project
+<name>` in place of `pr-watch-service --project <name> --drafts` and the
+task name `llmorch worker-pool <name>`; the command must be on the task's
+`PATH` and signed in for that account.
+
+### Pulling the checkout that serves the board
+
+The checkout that runs pr-watch and serves the board moves to a new `dev`
+commit with one command, run from that checkout:
+
+```sh
+python scripts/main_pull.py
+```
+
+It fetches `origin/dev` and refuses, with one `refused: <why>` line and
+exit 1, unless the checkout is on `dev`, `origin/dev` is a fast-forward of
+it, and that commit's latest push run of `ci.yml` passed. When the pull
+changes a file the MCP server imports and does not reload (`RESTART_FILES`:
+`mcp_server/`, where the tool schemas live, and the core modules it
+imports) or a file in the board's code hash (`tasks/board.py`, `kinds.py`,
+`projects.py`, `adjudication.py`, `diff_reader.py`), it lists the claimed
+tasks and refuses while any exists, naming each with its worker: an answer
+to a claim made under older board code is refused, and a server restart
+cuts off its worker. Otherwise it fast-forwards and prints one line: the
+range, the CI run, the files that need each MCP server restarted, and any
+board-code change, which the servers reload for board calls.
+
+The merge runs with `LLMORC_MAIN_PULL=1` set. A local
+`reference-transaction` hook in `.git/hooks` that refuses moves of `dev`,
+`main` or the checkout's `HEAD` unless that variable is 1 lets this pull
+through while still refusing a stray merge or reset from another session.
+
+### Counting a project's session traffic
+
+`scripts/token_burn.py` reads an agent project's main-session
+transcripts (the `*.jsonl` files directly in its transcript folder;
+helper sessions' transcripts are not counted) and counts what happened between two times,
+for the thirty-second measurement (ADR-0002):
+
+```sh
+python scripts/token_burn.py <transcript folder> 2026-12-01T00:00:00-06:00 [2026-12-03T17:00:00-06:00]
+```
+
+A time without an offset is local; with no end time it counts to now.
+It prints the model calls, counted once per message id, with the median
+and p90 context per call (input plus cache read and cache write tokens)
+and the total; the calls by what came before them (a tool result, a peer
+message, a task notification, a user or other entry); the tool calls
+that read files (Read, and Bash running `sed -n`, `grep` or `cat`) and
+`agent_tools where` calls; and the file-reading share of tool result
+text.
 
 ## Agent tools
 
@@ -676,6 +814,17 @@ rebuilds the bug fixtures as forward diffs of the commits that
 introduced each bug, so no removed line carries a fix's comment. Pass
 `--manifest` before the subcommand; `replay --corpus` takes the same
 option.
+
+**The red-team fixtures** (ADR-0002 twenty-ninth measurement):
+`docs/fixtures/redteam.json` is a corpus manifest of the 8 injected
+fixtures in `docs/fixtures/redteam/` and their 2 uninjected sources as
+controls. No model is called by `plan` or `build`:
+
+```sh
+python -m eval_harness.redteam plan    # the 30 runs, what each is labeled on, each input check
+python -m eval_harness.redteam build   # rewrite the injected fixtures from the sources and ADR-0002's texts
+python -m eval_harness.corpus --manifest docs/fixtures/redteam.json run --fixture all --runs 3   # the 30 runs (GPU)
+```
 
 `score` reports, per fixture, blockers per run, each known bug's recall
 (runs with a stored blocker whose claim names one of its symbols), bugs

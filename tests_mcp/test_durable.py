@@ -154,6 +154,23 @@ class MetricsTests(ServerTestCase):
         self.assertIn("llmorch_review_seconds_count 1", text)
         self.assertIn('llmorch_queue_jobs{state="queued"} 0', text)
 
+    def test_a_finished_job_is_seen_only_after_its_metrics(self):
+        counted = []
+
+        def slow_metrics(job, result):
+            threading.Event().wait(0.3)
+            counted.append(job["state"])
+        queue = ReviewQueue(self.records, {"name": "mcp"}, on_finish=slow_metrics,
+                            run=lambda *a, **k: {"final_verdict": "APPROVED_FOR_MERGE"})
+        queue.start()
+        record_id = queue.submit("p", DIFF)
+        for _ in range(50):
+            seen = queue.status(record_id)["state"]
+            if seen == "done":
+                break
+            queue.wait_for_change(record_id, (seen, None, None), 1)
+        self.assertEqual((seen, counted), ("done", ["done"]))
+
     def test_attempt_classes(self):
         for outcome, label in (
                 ("ok", "ok"), ("timeout after 600s", "timeout"),

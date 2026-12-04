@@ -53,6 +53,23 @@ REQUEST_TIMEOUT_S = 600    # Kept at 600s per probe latency discussion
 TEMPERATURE_EXPLORATION = 0.7
 TEMPERATURE_RETRY = 0.05
 
+
+def _env_number(name: str, cast, default, minimum):
+    raw = os.environ.get(name, "")
+    if not raw:
+        return default
+    try:
+        value = cast(raw)
+    except ValueError:
+        raise ValueError(f"{name}={raw!r}: not a number") from None
+    if not value >= minimum:
+        raise ValueError(f"{name}={raw!r}: below {minimum}")
+    return value
+
+
+MAX_INFLIGHT_CALLS = _env_number("LLMORCH_MAX_INFLIGHT_CALLS", int, 1, 1)
+CALL_TIMEOUT_S = _env_number("LLMORCH_CALL_TIMEOUT_S", float, None, 1)
+
 # Prompt composition
 REVIEWER_IMPL_PROMPT = REVIEWER_SYSTEM + IMPL_SCOPE_CLAUSE
 REVIEWER_HEADER_PROMPT = REVIEWER_SYSTEM + HEADER_SCOPE_CLAUSE

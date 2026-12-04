@@ -3,6 +3,8 @@
 import contextlib
 import io
 import json
+import os
+import re
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -15,10 +17,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_review, pr_service  # noqa: E402
+from tasks import pool_budget, pr_actions, pr_review, pr_service  # noqa: E402
 from tasks.__main__ import main  # noqa: E402
 from tasks.projects import Project, ProjectError  # noqa: E402
-from test_pr_review import TOKEN, PullTestCase  # noqa: E402
+from test_pr_review import TOKEN, PullTestCase, blocker  # noqa: E402
 
 EXPIRY = "2027-03-03 02:46:55 UTC"
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
@@ -71,6 +73,118 @@ class ServiceTests(PullTestCase):
         log = self.where.log.read_text(encoding="utf-8").splitlines()
         self.assertEqual([line.split(" ", 1)[1] for line in log if " pass " in line],
                          ["pass ok", "pass error", "pass error", "pass ok"])
+
+    def test_each_pass_names_the_tasks_finished_since_the_last_and_a_failed_listing_waits(self):
+        def board_at(minutes):
+            return mock.patch("tasks.board._utc", return_value=NOW + timedelta(minutes=minutes))
+        with board_at(0):
+            task_id = re.search(r"task_\w+",self.run_pass()["last_pass"]["actions"][0])[0]
+        with board_at(1):
+            self.board.withdraw(task_id, "the branch moved on")
+        with board_at(2), mock.patch.object(self.board, "list", side_effect=OSError("disk")):
+            failed = self.run_pass()
+        self.assertEqual((failed["last_pass"]["result"], failed["last_pass"]["errors"]),
+                         ("error", ["error: finished tasks: disk", "error: waiting reads: disk"]))
+        with board_at(3):
+            named = self.run_pass()["last_pass"]["finished_tasks"]
+        with board_at(4):
+            self.assertEqual(self.run_pass()["last_pass"]["finished_tasks"], [])
+        self.assertEqual(named, [f"finished: {task_id} withdrawn, posted by pr-5"])
+        self.assertIn(f"finished: {task_id} withdrawn, posted by pr-5",
+                      self.where.log.read_text(encoding="utf-8"))
+
+    def test_each_pass_lists_the_open_reads_waiting_for_a_claim(self):
+        read = self.run_pass()["last_pass"]["waiting_reads"]
+        task_id = read[0]["task_id"]
+        self.assertEqual([{**r, "created_utc": None} for r in read],
+                         [{"task_id": task_id, "pr": 5, "poster": "pr-5", "head": self.head[:12],
+                           "side": None, "workers": [], "created_utc": None}])
+        self.board.reserve(task_id, ["havne-sub-*"])
+        self.assertEqual(self.run_pass()["last_pass"]["waiting_reads"][0]["workers"], ["havne-sub-*"])
+        self.board.claim(task_id, "havne-sub-1")
+        self.assertEqual(self.run_pass()["last_pass"]["waiting_reads"], [])
+        log = self.where.log.read_text(encoding="utf-8")
+        self.assertIn(f"waiting: {task_id} #5 at {self.head[:12]}, any worker", log)
+        self.assertIn(f"waiting: {task_id} #5 at {self.head[:12]}, held for havne-sub-*", log)
+        rows = [{"task_id": "t3", "project": "demo", "poster": "cli", "commit": "c3",
+                 "created_utc": "u3"},
+                {"task_id": "t2", "project": "other", "poster": "pr-9", "commit": "c2",
+                 "created_utc": "u2"},
+                {"task_id": "t1", "project": "demo", "poster": "pr-7", "commit": "c1",
+                 "created_utc": "u1", "side": "B", "workers": ["lumo", "stdio"]}]
+        with mock.patch.object(self.board, "list", return_value=rows):
+            self.assertEqual(pr_service.waiting(self.board, "demo")[1],
+                             ["waiting: t1 #7 at c1, side B, held for lumo, stdio",
+                              "waiting: t3 posted by cli at c3, any worker"])
+
+    def pass_at(self, minute, **kw):
+        when = NOW + timedelta(minutes=minute)
+        with mock.patch("tasks.board._utc", return_value=when):
+            return pr_service.run_pass(self.board, "demo", gh=self.gh, secret=TOKEN,
+                                       now=lambda: when, **kw)
+
+    def test_the_action_list_names_each_move_and_logs_it_once_when_it_turns_red(self):
+        actions = lambda: pr_actions.read(pr_actions.path(self.board, "demo"))
+        task_id = self.pass_at(0)["last_pass"]["waiting_reads"][0]["task_id"]
+        self.assertEqual([(i["key"], i["move"]) for i in actions()["items"]],
+                         [("#5", "worker"), (task_id, "worker")])
+        self.assertEqual(self.pass_at(9)["last_pass"]["turned_red"], [])
+        red = self.pass_at(10)["last_pass"]["turned_red"]
+        self.assertEqual(len(red), 1)
+        self.assertTrue(red[0].startswith(f"red: read {task_id} (#5) waits on the worker "
+                                          "for 10 min"), red)
+        self.assertEqual(self.pass_at(11)["last_pass"]["turned_red"], [])
+        with mock.patch("tasks.board._utc", return_value=NOW + timedelta(minutes=12)):
+            self.answer(task_id, [blocker()])
+        self.pass_at(12)
+        posted = NOW + timedelta(minutes=12)
+        self.assertEqual([(i["key"], i["move"], i["since"]) for i in actions()["items"]],
+                         [("#5", "author", posted.strftime("%Y-%m-%dT%H:%M:%SZ"))])
+        with mock.patch.object(pr_service.pr_watch, "watch_once", return_value=["error: down"]):
+            self.pass_at(13)
+        self.assertEqual(actions()["items"][0]["move"], "author")
+        self.assertEqual(self.pass_at(71)["last_pass"]["turned_red"], [])
+        red = self.pass_at(72)["last_pass"]["turned_red"]
+        self.assertEqual(len(red), 1)
+        self.assertTrue(red[0].startswith("red: #5 waits on the author for 1 h 0 min"), red)
+        later = NOW + timedelta(minutes=73)
+        health = self.pass_at(73)
+        self.assertEqual(health["last_pass"]["turned_red"], [])
+        self.assertEqual(pr_service.problems(health, later, actions=actions())[-1:],
+                         [pr_actions.describe(actions()["items"][0], later)])
+        self.assertEqual(self.where.log.read_text(encoding="utf-8").count(" red: #5 "), 1)
+        env = {"LLMORCH_RECORDS_DIR": str(self.board.dir.parent),
+               "LLMORCH_PROJECTS_FILE": str(self.projects)}
+        for moves, shown in ((["author"], "red: #5 waits on the author"),
+                             (["owner", "worker"], "nothing waits on owner or worker")):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+                self.assertEqual(main(["pr-actions", "--project", "demo", "--move", *moves]), 0)
+            self.assertIn(shown, out.getvalue())
+
+    def test_the_pool_budget_past_its_warning_share_is_logged_once_per_stage(self):
+        where = pool_budget.health_path(self.board, "demo")
+        where.parent.mkdir(parents=True, exist_ok=True)
+        day = pool_budget.day_of(NOW)
+        budget = {"day": day, "spent_usd": 61.0, "reads": 20, "usd_per_read": 3.05,
+                  "stage": "warning", "daily_usd": 75.0, "light_overflow_usd": 25.0}
+        for stage in ("open", "warning", "warning", "light only"):
+            where.write_text(json.dumps({"budget": {**budget, "stage": stage}}), encoding="utf-8")
+            last = self.pass_at(0)["last_pass"]
+        self.assertEqual(last["pool_budget"], pool_budget.describe({**budget, "stage": "light only"}))
+        log = self.where.log.read_text(encoding="utf-8")
+        self.assertEqual((log.count("pool budget warning: $61.00 of $75 spent"),
+                          log.count("pool budget light only"), log.count("pool budget open")),
+                         (1, 1, 0))
+        env = {"LLMORCH_RECORDS_DIR": str(self.board.dir.parent),
+               "LLMORCH_PROJECTS_FILE": str(self.projects)}
+        today = pool_budget.day_of(datetime.now())
+        where.write_text(json.dumps({"budget": {**budget, "day": today, "stage": "light only"}}),
+                         encoding="utf-8")
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+            main(["pr-actions", "--project", "demo"])
+        self.assertIn("pool budget light only: $61.00 of $75", out.getvalue())
 
     def test_the_token_never_reaches_the_log_or_the_health_file(self):
         leak = [f"#5 error: gh said {TOKEN} and ghp_{'a' * 36}"]
@@ -133,6 +247,26 @@ class ServiceTests(PullTestCase):
 
 
 class HealthTests(unittest.TestCase):
+
+    def test_each_pr_watch_step_names_whose_move_it_is(self):
+        cases = [("reviewed: APPROVE at abc", False, "owner"),
+                 ("reapproved: abc from the approval at def", False, "owner"),
+                 ("reviewed: COMMENT at abc", False, "author"),
+                 ("reviewed: COMMENT at abc", True, "reviewer"),
+                 ("posted: REQUEST_CHANGES at abc, refused text in title after the approval",
+                  False, "author"),
+                 ("blocked: refused text in title; the comment naming it is posted", False,
+                  "author"),
+                 ("checks failed, the approval is not posted: build", False, "author"),
+                 ("skipped: a draft", False, "author"),
+                 ("waiting: read task_1 is open (withdrew task_0)", False, "worker"),
+                 ("submitted: read task_1 at abc", False, "worker"),
+                 ("waiting on checks for the approval: build", False, "checks"),
+                 ("held: waits on the owner", False, "reviewer"),
+                 ("a line pr-watch does not write yet", False, "reviewer")]
+        for step, failed, move in cases:
+            with self.subTest(step):
+                self.assertEqual(pr_actions.classify(step, failed)[0], move)
 
     def test_each_threshold_alerts_with_its_reason(self):
         cases = [

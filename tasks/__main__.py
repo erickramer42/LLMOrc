@@ -6,7 +6,8 @@ done, 1 refused or failed, 2 usage error.
         [--workers PATTERN ...] [--pair PATTERN PATTERN]
     python -m tasks submit --project havne --kind large_diff_read --commit <sha> \\
         --base <sha> [--files path ...] [--question "..."]
-    python -m tasks list [--state open] [--limit 20]
+    python -m tasks list [--state open] [--limit 20] [--claimable-by WORKER]
+        [--finished-since YYYY-MM-DDTHH:MM:SSZ] [--poster PATTERN]
     python -m tasks get <task_id> [--wait 600] [--caller-tokens N]
     python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
     python -m tasks claim <task_id> [--worker name]
@@ -20,7 +21,10 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks pr-watch-service --project havne [--drafts]
     python -m tasks pr-watch-health --project havne [--stale-minutes 20] [--errors 3]
         [--expiry-days 7]
+    python -m tasks pr-actions --project havne [--move author ...] [--red]
     python -m tasks rules --project havne <path> [<path> ...]
+    python -m tasks worker-pool --project havne [--max 2] [--timeout 1800]
+    python -m tasks worker-pool-health --project havne [--stale-minutes 60] [--errors 3]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -35,12 +39,19 @@ LLMORC_GH_TOKEN (ADR-0013). pr-watch takes the next safe step for each open
 pull request and prints one line per pull request; pr-hold keeps one out of it.
 pr-watch-service runs one fetched, locked, logged pr-watch pass for a
 scheduled task and rewrites its health file; pr-watch-health exits 1 and
-says why when that file shows a stale, failing or token problem.
-rules lists the project's rule files whose paths: globs match the given paths.
+says why when that file shows a stale, failing or token problem, or an
+action gone red: an author's move waiting an hour, or a read unclaimed ten
+minutes. pr-actions prints the action list the last pass wrote, as text.
+list --finished-since lists the tasks done, failed or withdrawn at or after
+that UTC time; --poster keeps those whose submit --caller matches the
+pattern (pr-watch posts as pr-<n>). rules lists the project's rule files whose paths: globs match the given paths.
 --pair posts a task twice, each copy held for one side's workers (side A
 first); pr-submit pairs when the project's pair rule covers the change, or
 always with --pair, and a review posts side A's answer alone. --fresh
 replaces a read at the head that failed or was withdrawn, twice at most.
+worker-pool runs one locked, logged pass that claims open large diff reads
+(unpaired or side A, any poster) and answers each with the project's model command;
+worker-pool-health exits 1 and says why when its health file shows a problem.
 """
 
 import argparse
@@ -50,7 +61,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import pr_review, pr_service, pr_watch
+from tasks import pool_budget, pr_actions, pr_review, pr_service, pr_watch, worker_pool
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
@@ -85,6 +96,12 @@ def _parser() -> argparse.ArgumentParser:
     ls = sub.add_parser("list", help="List tasks, newest first")
     ls.add_argument("--state")
     ls.add_argument("--limit", type=int, default=20)
+    ls.add_argument("--claimable-by", metavar="WORKER",
+                    help="only the tasks this worker may claim")
+    ls.add_argument("--finished-since", metavar="UTC",
+                    help="only the tasks finished at or after this time, YYYY-MM-DDTHH:MM:SSZ")
+    ls.add_argument("--poster", metavar="PATTERN",
+                    help="only the tasks whose submit --caller matches this pattern")
     g = sub.add_parser("get", help="A task's state and, once done, its checked result")
     g.add_argument("task_id")
     g.add_argument("--wait", type=float, default=0, help="seconds to wait for it to finish")
@@ -140,6 +157,23 @@ def _parser() -> argparse.ArgumentParser:
                     help="alert after this many failed passes in a row")
     hc.add_argument("--expiry-days", type=float, default=pr_service.EXPIRY_DAYS,
                     help="alert when the token expires within this many days")
+    ac = sub.add_parser("pr-actions", help="Whose move each open pull request and read waits on")
+    ac.add_argument("--project", required=True)
+    ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
+                    help="only these moves")
+    ac.add_argument("--red", action="store_true", help="only the actions past their limit")
+    wp = sub.add_parser("worker-pool", help="One pass of the headless worker pool")
+    wp.add_argument("--project", required=True)
+    wp.add_argument("--max", type=int, default=worker_pool.MAX_READS,
+                    help="reads answered at once")
+    wp.add_argument("--timeout", type=float, default=worker_pool.CALL_TIMEOUT_S,
+                    help="seconds one model call may take")
+    wh = sub.add_parser("worker-pool-health", help="Exit 1 and say why when the pool needs attention")
+    wh.add_argument("--project", required=True)
+    wh.add_argument("--stale-minutes", type=float, default=worker_pool.STALE_MINUTES,
+                    help="alert when the last good pass is older than this")
+    wh.add_argument("--errors", type=int, default=pr_service.ERRORS_IN_A_ROW,
+                    help="alert after this many failed passes in a row")
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
@@ -175,10 +209,28 @@ def _service(board: Board, args) -> int:
     return 0 if health["last_pass"]["result"] == pr_service.OK else 1
 
 
+def _pool(board: Board, args) -> int:
+    try:
+        health = worker_pool.run_pass(board, args.project, max_reads=args.max,
+                                      timeout=args.timeout)
+    except pr_service.Busy as exc:
+        print(json.dumps({"skipped": str(exc)}))
+        return 0
+    except OSError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps(health, indent=2, ensure_ascii=False))
+    return 0 if health["last_pass"]["result"] == pr_service.OK else 1
+
+
 def _health(board: Board, args) -> int:
-    health = pr_service.read_health(pr_service.paths(board, args.project).health)
+    pool = args.command == "worker-pool-health"
+    where = (worker_pool if pool else pr_service).paths(board, args.project).health
+    health = pr_service.read_health(where)
+    actions = None if pool else pr_actions.read(pr_actions.path(board, args.project))
     found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
-                                args.errors, args.expiry_days)
+                                args.errors, getattr(args, "expiry_days", pr_service.EXPIRY_DAYS),
+                                actions)
     print(json.dumps({"healthy": not found, "problems": found, "health": health},
                      indent=2, ensure_ascii=False))
     return 1 if found else 0
@@ -212,8 +264,18 @@ def main(argv=None) -> int:
         return _watch(board, args)
     if args.command == "pr-watch-service":
         return _service(board, args)
-    if args.command == "pr-watch-health":
+    if args.command in ("pr-watch-health", "worker-pool-health"):
         return _health(board, args)
+    if args.command == "worker-pool":
+        return _pool(board, args)
+    if args.command == "pr-actions":
+        actions = pr_actions.read(pr_actions.path(board, args.project))
+        now = datetime.now().astimezone()
+        pool = pool_budget.current(board, args.project, now)
+        print("\n".join(pr_actions.show(actions, now, args.move, args.red,
+                                        pr_service.STALE_MINUTES)
+                        + ([pool_budget.describe(pool)] if pool else [])))
+        return 0 if actions else 1
     try:
         if args.command == "submit":
             payload = {"files": args.files, "question": args.question}
@@ -230,7 +292,8 @@ def main(argv=None) -> int:
                 out = board.submit(args.kind, args.project, args.commit, payload,
                                    caller=args.caller, workers=args.workers)
         elif args.command == "list":
-            out = {"tasks": board.list(args.state, max(1, args.limit))}
+            out = {"tasks": board.list(args.state, max(1, args.limit), args.claimable_by,
+                                       args.finished_since, args.poster)}
         elif args.command == "get":
             if args.wait:
                 board.wait(args.task_id, args.wait)

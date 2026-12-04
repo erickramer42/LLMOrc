@@ -372,3 +372,171 @@ can leave the copy named for newer code than it read; the window is the
 import, a fraction of a second, as at any process start.
 `BOARD_VERSION` becomes `b10` and the server's version 0.13.0; kinds,
 items and checks are unchanged.
+
+## Amendment (2026-12-03): holds are visible, board b11
+
+A hold (`workers`, from `--workers`, `reserve` or a pair's side) kept a
+task from other workers, but nothing showed it: the view and list rows
+left out `workers`, and a worker's list showed only the tasks it may
+claim, with no way to ask what another worker may claim. So a session
+coordinating workers learned which reads were held for which worker
+from a refused claim, or told each worker its task ids and sides by
+hand.
+
+**The view and list rows show holds.** A held task's view carries
+`workers`, its patterns; a list row carries `workers` and, for a pair's
+copy, `side` (A or B). The view already carried `pair`.
+
+**A list for a named worker.** The CLI's `list --claimable-by WORKER`
+lists only the tasks that worker may claim; without it, `list` lists
+every task, as before. The MCP tool `list_tasks` takes `claimable_by`:
+empty, it lists for the caller, as before; given, it lists for the
+worker it names, so a coordinator connected under its own name sees
+another worker's queue. It shows a hold and claims nothing; claims stay
+checked against the caller.
+
+**A restart.** `list_tasks` gains a parameter and its description
+changes. The server loads a tool's schema and description once (b10's
+"Not reloaded"), so an MCP client sees `claimable_by` only after its
+server restarts. Until then the old server's tool still lists for the
+caller, and its board calls already run the b11 code and show the holds.
+`BOARD_VERSION` becomes `b11` and the server's version 0.14.0; kinds,
+items, checks and claims are unchanged.
+
+## Amendment (2026-12-03): finished tasks reach their poster, board b12
+
+A posting session learned that its task finished by calling `get` on each
+id, or from another session that passed the result on by hand, as one
+read's result was on 2026-12-03. Nothing on the board said when a task
+finished, and no list showed the tasks finished since a time.
+
+**A finish time.** A task that is done or failed records `finished_utc`;
+a withdrawn task finishes at its `withdrawn_utc`. A record from before
+b12 has no `finished_utc`, so the lapse it finished on (its claim's
+`expired_utc`) or its last answer stands in. A finished task's view
+carries `finished_utc`.
+
+**Lists since a time, by poster.** A list row carries `poster`, the name
+its submit gave as `--caller` (pr-watch posts as `pr-<n>`), and a
+finished task's row its `finished_utc`. The CLI's `list --finished-since
+UTC` lists the tasks finished at or after that time, and `--poster
+PATTERN` keeps those whose poster matches the shell glob. The MCP tool
+`list_tasks` takes `finished_since` and `poster`; with `finished_since`
+it lists finished tasks whoever may claim them and ignores `state`, since
+a finished task takes no claim and its poster is rarely its worker. A
+time not written `YYYY-MM-DDTHH:MM:SSZ` is refused. A list reads each
+claimed task first, so a task whose lease ran out after an answer lists
+as finished at that list.
+
+**pr-watch names them.** Each pass writes one line per task of its
+project finished at or after the previous pass's cursor (`finished: <id>
+<state>, posted by <poster>`, and a pair copy's side) to its log and to
+the health file's `last_pass.finished_tasks`. It keeps the board's time
+from just before that listing as `finished_cursor` for the next pass, so
+a task finishing in that same second can be named twice and none is
+skipped. When the listing fails, the pass is an error and the cursor
+stays, so the next pass names those tasks. The first pass after this
+change has no cursor and names none.
+
+**A restart.** `list_tasks` gains two parameters and its description
+changes, so a client sees them after its server restarts (b10's "Not
+reloaded"); until then the old server's board calls run the b12 code and
+already show `poster` and `finished_utc`. `BOARD_VERSION` becomes `b12`
+and the server's version 0.15.0; kinds, items, checks and claims are
+unchanged.
+
+## Amendment (2026-12-03): a headless worker pool, board b13
+
+A pull request read waited for a session to notice it. `python -m tasks
+worker-pool --project <name>` runs one pass for a scheduler, every two
+minutes: it lists the project's open `large_diff_read` tasks posted by
+`pr-watch` (poster `pr-<n>`) that a pool worker may claim, oldest first,
+skips every side B copy whatever its hold, and claims at most `--max`
+(default 2) at once. Each read gets a fresh worker name, the pool's
+`workers` prefix and the task id's last six characters; for Havne the
+prefix is `havne-sub-pool-`, which side A's `havne-sub-*` hold admits.
+
+**The worker** is a headless model command named in the project's `pool`
+entry of `projects.json`, with `{model}` where the model id goes. The
+command must give the model no tools, no MCP servers, no settings and
+no saved session, and print one JSON object: `result` (the reply),
+`is_error` and `modelUsage`. The pool runs it in an empty folder, with
+the GitHub tokens removed from its environment, and pipes in the kind's
+instructions, a note on answering as one JSON object, the diff and each
+file at the task's commit (`POOL_PROMPT_VERSION` `wp1`). The model sees
+file paths, the task's question and the code: never the repository, the
+pull request's title, body or author, or a commit message. The pool
+parses the reply and sends it with `submit_result`; the items the board
+rejects go back to the model once, with the board's reasons, and the
+reply is sent once more.
+
+**The model.** The pool's `strong_model` when a changed path is under
+one of its `strong_paths`, the pull request carries the `safety` or
+`abi` label, or its labels are not known; its `light_model` otherwise.
+The labels are the ones `pr-submit` saw, now kept in the pull request's
+record. `submit_result` takes an optional `model`, kept with the attempt
+(`BOARD_VERSION` `b13`), and a call whose `modelUsage` does not name the
+model asked for fails.
+
+**Failures.** A call that exits non-zero, times out (`--timeout`,
+default 1800 s), reports an error or gives no JSON object sends nothing:
+the claim lapses after the project's lease and the read reopens. A claim
+the board refuses (another worker took it) is skipped. Each pass holds
+`<records>/worker_pool/<name>.lock`, appends its lines to `<name>.log`
+and rewrites `<name>.health.json` (each read's worker, model, outcome,
+counts, calls and seconds); `worker-pool-health` reports a stale or
+failing pool as `pr-watch-health` does, stale after 60 minutes, since
+one read can take that long. The tests fake the command and `gh`.
+
+**A pull.** `board.py` changes, so the board-hash rules of b10 apply; the
+server's tools are unchanged.
+
+## Amendment (2026-12-03): the pool reads for any poster
+
+A `large_diff_read` a session posted outside `pr-watch` waited for a
+session to claim it. The pool now claims the project's open
+`large_diff_read` tasks from any poster, still unpaired or side A. A
+read with no pull request has no labels, so its changed paths choose
+the model; a diff with no changed path found goes to `strong_model`, as
+labels not known do. A read's log line names its poster when no pull
+request does. The board is unchanged.
+
+## Amendment (2026-12-03): a cost ledger and a daily cap for the pool
+
+The pool is the main token spend, about $3.35 for a strong-model read,
+and a day's cost lived only in the last pass's health file, overwritten
+each pass. Each read with a call now adds one line to
+`<records>/worker_pool/<name>.costs.jsonl`, an append-only ledger: the
+local time and day, the task, pull request, poster, worker, model,
+outcome, calls, turns, dollars and model time, summed over the read's
+calls. Its log line ends with the turns, dollars and model time. A call
+whose JSON has no numeric `total_cost_usd` fails, so no spend goes
+uncounted.
+
+The pool entry takes `daily_usd`, a positive number of dollars, and
+`light_overflow_usd`, zero or more (zero when left out); without a
+valid `daily_usd` a pass claims nothing. Before claiming, a pass sums
+the ledger's lines for the local day, which starts at local midnight,
+and finds a stage:
+
+- `open` below 80% of `daily_usd`.
+- `warning` from 80%: the first pass of the day to see it logs one
+  line, and the health file keeps the day in `warned_day`.
+- `light only` from `daily_usd`: only reads the light model takes are
+  claimed, and a line counts the strong-model reads left waiting.
+- `budget reached` from `daily_usd` plus `light_overflow_usd`: nothing
+  is claimed, and a line says so with the reads waiting.
+
+A read's model is now chosen before the claim, from the task's diff on
+the board and the pull request's labels, as before; a diff the pool
+cannot read takes the strong model, so it waits in `light only`. A
+running read finishes whatever the stage, so a day can end a read past
+a limit. Reads past a limit stay open for any other worker. A ledger
+line that is not an entry fails the pass, which claims nothing. The
+health file's `budget` holds the day, dollars spent, reads, dollars per
+read, stage and limits.
+
+`pr-watch-service` reads the pool's health file: while today's stage is
+past `open`, the pass's `last_pass.pool_budget` names it, and the log
+gets one line each time the day or stage changes. `pr-actions` prints
+the same line, so a session sees it at its start.

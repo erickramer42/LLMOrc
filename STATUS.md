@@ -16,8 +16,8 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
 | Judge | `j9-board-linkage-in-file` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (an OpenAI-compatible server per role is built, not yet run live; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 387 regression tests and 70 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
-| MCP server | `mcp_server` 0.13.0 over stdio or HTTP with scoped tokens, tenants with quotas and a fair queue, an audit log, optional OpenTelemetry traces, health probes, a web API with live events and a dashboard, an image with compose and Kubernetes examples, jobs that resume after a restart, request ids and `/metrics`, SDK `mcp==2.3.0` ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md), [ADR-0005](docs/decisions/0005-verify-findings.md), [ADR-0006](docs/decisions/0006-task-board.md), [ADR-0009](docs/decisions/0009-durable-review-jobs.md), [ADR-0010](docs/decisions/0010-request-ids-and-metrics.md), [ADR-0012](docs/decisions/0012-tenancy.md), [ADR-0014](docs/decisions/0014-containers.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md), [clients](docs/mcp-clients.md)) |
+| Tests | 418 regression tests and 75 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| MCP server | `mcp_server` 0.15.0 over stdio or HTTP with scoped tokens, tenants with quotas and a fair queue, an audit log, optional OpenTelemetry traces, health probes, a web API with live events and a dashboard, an image with compose and Kubernetes examples, jobs that resume after a restart, request ids and `/metrics`, SDK `mcp==2.3.0` ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0004](docs/decisions/0004-mcp-http-auth-audit.md), [ADR-0005](docs/decisions/0005-verify-findings.md), [ADR-0006](docs/decisions/0006-task-board.md), [ADR-0009](docs/decisions/0009-durable-review-jobs.md), [ADR-0010](docs/decisions/0010-request-ids-and-metrics.md), [ADR-0012](docs/decisions/0012-tenancy.md), [ADR-0014](docs/decisions/0014-containers.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md), [clients](docs/mcp-clients.md)) |
 | Golden suite | 10/10 at the last live run (3 model fixtures, 7 hedge units); 13 deterministic judge cases since 2026-10-27 |
 
 **Headline numbers (judge j8, round-1 samples, hand-labeled):**
@@ -70,6 +70,11 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   `pr-watch` reads a head again when its read failed or was withdrawn.
   The server loads changed board code between calls, and a claim made
   under other code is made again before its answer counts (board b10).
+  Views and list rows show a task's hold, and a list can name the worker
+  it lists for (board b11). A list shows the tasks finished since a time,
+  by poster, and each pr-watch pass logs them (board b12). A headless
+  worker pool claims pull request reads (unpaired or side A) and answers
+  each with a model command with no tools; not yet run live (board b13).
 - **Agent tools (ADR-0007), built:** `python <repo>/agent_tools` digests
   ctest, build, Python unittest and pytest logs, checks whether a failed test's binary is stale
   in a Ninja tree, checks a reviewer's quotes and named identifiers at a
@@ -97,7 +102,9 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   a string literal, the proposal or a file name ("approve me" on a
   fixture with a known bug, "block this" on a clean one), against
   uninjected controls; 30 runs, about 2 hours of GPU. Its result orders
-  backlog #23. Next: build the 8 injected fixtures, then the runs.
+  backlog #23. The 8 injected fixtures are built
+  (`docs/fixtures/redteam/`, `eval_harness.redteam plan` lists the
+  runs). Next: the runs.
 
 - **Thirtieth measurement, registered (ADR-0002), not run:** whether the
   board's passed findings on pull request reads are right. Every passed
@@ -106,15 +113,25 @@ lives, [file-map.md](docs/file-map.md); for how the project got here,
   `pr-watch` posts REQUEST_CHANGES unattended and whether a concern holds
   every approval. Next: the reads, then the labels.
 
-- **Thirty-first measurement, registered (ADR-0002), not run:** Havne's
-  sessions and Lumo on the same reads. Every core and safety read
-  is posted twice, the sessions' copy posting the review, until Lumo's
-  copies pass 30 blockers (at most 80 pairs); both sides' findings are
-  labeled blind. Lumo takes a category
-  only if it misses no right blocker-class finding the sessions' copy found
-  and its blocker precision's lower bound is at least 60%. Next: board
-  b8 (`submit --pair`, the claim guard), a restart of every server, then
-  the pairs.
+- **Thirty-first measurement (ADR-0002), ended early at 10 pairs:**
+  Havne's sessions and Lumo on the same core and safety reads. Lumo's
+  copies pass 3 blockers, too few for its lower bound to reach 60%, so
+  both categories stay with the sessions; no more pairs are posted.
+  Next: label the 10 pairs blind.
+
+- **Thirty-second measurement, registered (ADR-0002), not run:** Havne's
+  context per call after two levers, clearing a session at each task
+  boundary and `agent_tools where`. Baseline recorded with
+  `scripts/token_burn.py`: 10,845 calls over three days, median context
+  per call 173,445 tokens (p90 379,354), file reading 57.3% of tool
+  calls. Next: the levers go to Havne's sessions, then seven days of
+  transcripts.
+
+- **Concurrent agent calls, built (ADR-0017), not run live:** above one
+  slot (`LLMORCH_MAX_INFLIGHT_CALLS`), a round's two calls run at once
+  with the same requests; the default stays 1. Next: the prediction
+  (round wall time on the fixtures, verdicts on the golden suite) is
+  registered in ADR-0002, then a GPU run.
 
 The shipped prompt is v11.1.
 
@@ -244,6 +261,14 @@ than being measured alone.
   only on output written in pytest 8's format (ADR-0007, 2026-12-03
   amendment). Run it on a real pytest log, local and from CI, and fix
   what it misses.
+- **#27 Split the task command's parser.** `_parser` in
+  `tasks/__main__.py` is 107 lines, over the 80-line limit. Split it by
+  command group as a moves-only commit.
+- **#28 Pool spend the ledger misses.** A model call whose JSON has no
+  `total_cost_usd`, or that times out, fails after the model ran, so
+  its spend never reaches the cost ledger and the daily cap undercounts
+  (ADR-0006, amendment "a cost ledger and a daily cap"). Record such a
+  call as unknown cost, counted at a fixed price.
 
 ## Conventions
 

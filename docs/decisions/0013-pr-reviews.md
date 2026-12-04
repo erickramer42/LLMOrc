@@ -295,3 +295,127 @@ lines in `<records>/pr_attribution.json`; while the matching lines stay
 the same, later passes post nothing more and say the comment is posted.
 Every pass checks again, so a title or body edited clean, which is no
 new push, is approved on the next pass from the read already done.
+
+## Amendment (2026-12-03): reads waiting for a claim
+
+Workers learned of new reads from messages, so a read nobody was told
+about sat open. Each pass now lists the project's open tasks after its
+own steps, oldest first: one `waiting:` log line each, and
+`last_pass.waiting_reads` in the health file with the task, its pull
+request (from a `pr-<n>` poster), poster, head, pair side and the worker
+patterns it is held for. `pr-watch-health` prints the health file, so a
+worker polls one place. A failed listing makes the pass an error. The
+board is unchanged.
+
+## Amendment (2026-12-03): commit messages a squash merge drops
+
+The attribution check exists to keep refused text off the base branch.
+A commit message reaches it only through a merge commit, a rebase, or a
+squash merge whose message lists the commits; a pull request whose
+commits carry a footer can be clean where it lands. Before an approval,
+the repository's settings are read through gh. Commit messages are not
+checked when `allow_merge_commit` and `allow_rebase_merge` are both false,
+`squash_merge_commit_title` is `PR_TITLE` (`COMMIT_OR_PR_TITLE` takes a
+lone commit's subject) and `squash_merge_commit_message` is `PR_BODY` or
+`BLANK` (`COMMIT_MESSAGES` puts them in the squash). The title and body
+are always checked. When the settings cannot be read, or the token
+cannot see those fields, commit messages are checked as before. The
+record keeps the reason as `attribution_note`, and the `pr-watch` line
+for the approval or re-approval ends with it when commit messages went
+unchecked or the settings could not be read.
+
+## Amendment (2026-12-03): the newest check run of each workflow and name
+
+A head can carry more than one workflow run, such as a failed run and a
+later one that passed, and every check run at the commit was counted, so
+the old failure held the approval. Only the newest check run of each app,
+workflow and name counts now: the latest `started_at`, then the highest
+id, and a run not yet started is the newest. A newer failure or pending run still
+holds the approval. Check runs are read page by page until a page holds
+fewer than 100 or `total_count` is reached; when GitHub lists fewer than
+it counts, the check fails with an error. When a name repeats, one
+listing of the head's workflow runs maps each check suite to its
+workflow, so a job in one workflow never hides a failure of a
+same-named job in another. A run whose suite no workflow run names is
+never merged with another, so its failure counts.
+
+## Amendment (2026-12-03): refused text after an approval, and refused headings
+
+The refused text was checked only before a review was posted, so text
+added to the title or body after an APPROVE, or a string added to
+`refuse_pr_text` later, was never seen: a pull request was approved with
+a section addressed to the owner added to its body. Each `pr-watch` pass
+now checks the text again for a head whose review is an APPROVE. On a
+match it posts one REQUEST_CHANGES naming each line, which blocks the
+merge under the code-owner rule; the same lines are not named twice (the
+digest of the matches, as for the COMMENT before an approval). Once the
+text is clean and every check at the head passed, it posts the approval
+again from the same read, with no new read. The record keeps the first
+approval as its review, each later review in `attribution_reviews`, and
+the open match as `attribution_hold`.
+
+`refuse_pr_headings` in `projects.json` is a list of strings matched in
+any case only against the body's Markdown heading lines (a line that
+starts with `#`, after any indent), in the same checks before and after
+an approval. A word such as "owner" is refused as a heading, where a
+plain match would also refuse CODEOWNERS or "the file owner".
+
+## Amendment (2026-12-03): an action list, and changes requested for a labeled concern
+
+A COMMENT review shows on GitHub as a review still required, and each
+pass logs the same line for it, so pull requests sat with COMMENT
+reviews no session acted on. Each `pr-watch-service` pass now rewrites
+`<records>/pr_watch/<name>.actions.json`: one item per open pull request
+with its head, whose move it is, what that move needs, the pass's line
+for it and since when, then one item per open task of the project, a
+pull request read or any other, unclaimed since it was posted or its
+last claim lapsed. The moves:
+
+- `author`: answer a COMMENT or REQUEST_CHANGES, fix failed checks,
+  remove refused text, or mark a draft ready.
+- `worker`: claim and answer a read.
+- `reviewer`: a hold, a read that failed, an unfetched head, or a line
+  the list does not know.
+- `owner`: merge an approved head.
+- `checks`: checks still running.
+
+A pull request's since is when its head and move were first seen
+together, or when the review it answers was posted. A pass that reaches
+no pull request, or a pull request's error line, keeps the earlier item,
+so a failed call does not restart the clock.
+
+An item turns red at an author's move 60 minutes old, a draft's
+included, or a read unclaimed 10 minutes. The pass that sees an item
+turn red logs one `red: ` line for it, kept in `last_pass.turned_red`,
+and no pass logs it again for the same item and since.
+`pr-watch-health` lists each red item as a problem, so it exits 1 while
+one is red. `python -m tasks pr-actions --project <name> [--move author
+...] [--red]` prints the list as text with no network call, for a
+session's start, and says when the list is over 20 minutes old.
+
+A safety or abi pull request whose read would approve with a concern
+(the amendment "concerns hold a safety or abi approval") now gets
+REQUEST_CHANGES in place of COMMENT, so the hold blocks the merge under
+the code-owner rule as a blocker does. The next full read's APPROVE
+replaces it. Concerns confirmed by hand are refused on that record, as
+on any REQUEST_CHANGES.
+
+## Amendment (2026-12-03): only each workflow's newest run counts
+
+A push and a pull_request event can start two runs of one workflow at
+the same head a second apart, and the project's concurrency group
+cancels one. The canceled run keeps check runs for matrix jobs whose
+names were never expanded, such as `linux-build (${{ matrix.shard }}/2)`,
+while the green run's names are expanded, so no key of app, workflow and
+name matched them and the canceled check runs held the approval. The
+head's workflow runs are now always listed, and within each workflow
+only the check runs of its newest run count: the latest `created_at`,
+then the highest `run_attempt`, then the highest id, and a run with no
+`created_at` is the newest. The newest check run of each app, workflow
+and name still decides among those. A newer canceled run therefore holds
+an older green one. When the newest run is unfinished or did not pass
+and none of its check runs shows that, such as a queued run with no jobs
+yet or a `startup_failure`, one check named `workflow <name> run <id>`
+stands for it, pending or failed. A check run passes only with the
+conclusion `success`, `neutral` or `skipped`; any other conclusion fails.
+No check run is excused by its name.

@@ -1,0 +1,234 @@
+"""Tests of the headless worker pool (ADR-0006) with the model command and gh faked."""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import kinds, pool_budget, pr_review, pr_service, worker_pool  # noqa: E402
+from tasks.projects import ProjectError  # noqa: E402
+from test_pr_review import PullTestCase, blocker  # noqa: E402
+
+NOTE = "Read core/a.cpp."
+STRONG, LIGHT = "strong-model-1", "light-model-1"
+POOL = {"command": ["model-cli", "--print", "--no-tools", "--model", "{model}"],
+        "strong_model": STRONG, "light_model": LIGHT, "strong_paths": ["core/"],
+        "workers": "havne-sub-pool-", "daily_usd": 75, "light_overflow_usd": 25}
+
+
+class FakeCli:
+    """Stands in for subprocess.run of the model command: answers in order,
+    each answer an {items, note} dict, a raw reply string, a result dict or an
+    exception. With hold, each call waits up to 5 s for a second one."""
+
+    def __init__(self, *answers, hold=False):
+        self.answers, self.calls, self.hold = list(answers), [], hold
+        self.lock, self.in_flight, self.peak = threading.Lock(), 0, 0
+        self.pair = threading.Event()
+
+    def __call__(self, args, input=None, capture_output=True, cwd=None, env=None,
+                 timeout=None, check=False):
+        with self.lock:
+            self.calls.append({"args": args, "input": input.decode("utf-8"), "cwd": cwd,
+                               "env": env, "empty": not any(Path(cwd).iterdir())})
+            answer = self.answers.pop(0)
+            self.in_flight += 1
+            self.peak = max(self.peak, self.in_flight)
+            if self.in_flight > 1:
+                self.pair.set()
+        if self.hold:
+            self.pair.wait(5)
+        with self.lock:
+            self.in_flight -= 1
+        if isinstance(answer, Exception):
+            raise answer
+        model = args[-1]
+        if isinstance(answer, dict) and "is_error" in answer:
+            result = answer
+        else:
+            reply = answer if isinstance(answer, str) else json.dumps(answer)
+            result = {"is_error": False, "result": reply, "num_turns": 1,
+                      "total_cost_usd": 0.5, "modelUsage": {model: {}, "title-model": {}}}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(result).encode(), stderr=b"")
+
+
+class PoolTests(PullTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.configure(pair={"sides": [["havne-sub-*"], ["stdio", "havne-*"]], "paths": ["core/"]},
+                       pool=POOL)
+
+    def post(self, number, claim_as=None):
+        task_id = self.board.submit(kinds.LARGE_DIFF_READ, "demo", self.head,
+                                    {"base": self.base, "files": [],
+                                     "question": pr_review.QUESTION.format(n=number)},
+                                    caller=f"pr-{number}")["task_id"]
+        if claim_as:
+            self.board.claim(task_id, claim_as)
+        return task_id
+
+    def run_pool(self, cli, max_reads=2):
+        return worker_pool.run_pass(self.board, "demo", max_reads=max_reads, run=cli)
+
+    def test_a_pass_answers_unpaired_side_a_and_other_posters_reads_never_side_b(self):
+        pair = pr_review.submit(self.board, "demo", 5, self.gh)
+        unpaired = self.post(6)
+        held = self.post(7, claim_as="lumo")
+        other = self.board.submit(kinds.LARGE_DIFF_READ, "demo", self.head, {"base": self.base},
+                                  caller="havne6")["task_id"]
+        cli = FakeCli({"items": [blocker()], "note": NOTE}, {"items": [], "note": NOTE},
+                      {"items": [], "note": NOTE})
+        with mock.patch.dict(os.environ, {pr_review.TOKEN_VAR: "ghp_secret", "GH_TOKEN": "x"}):
+            health = self.run_pool(cli, max_reads=4)
+        self.assertEqual(health["last_pass"]["result"], pr_service.OK, health)
+        self.assertEqual({(r["task_id"], r["outcome"]) for r in health["last_pass"]["reads"]},
+                         {(pair["task_id"], "done"), (unpaired, "done"), (other, "done")})
+        for task_id in (pair["task_id"], unpaired, other):
+            task = self.record(task_id)
+            self.assertTrue(task["claim"]["worker"].startswith("havne-sub-pool-"))
+            self.assertEqual(task["attempts"][0]["model"], STRONG)
+        self.assertNotEqual(*(self.record(t)["claim"]["worker"] for t in (pair["task_id"],
+                                                                          unpaired)))
+        self.assertEqual(self.board.peek(pair["pair_task"])["state"], "open")
+        self.assertEqual(self.record(held)["claim"]["worker"], "lumo")
+        for call in cli.calls:
+            self.assertEqual(call["args"], ["model-cli", "--print", "--no-tools", "--model", STRONG])
+            self.assertTrue(call["empty"])
+            self.assertFalse({pr_review.TOKEN_VAR, "GH_TOKEN"} & set(call["env"]))
+            self.assertIn("=== FILE core/a.cpp ===", call["input"])
+            self.assertIn("+void tick() { if (count < 10) count++; }", call["input"])
+            self.assertNotIn(str(self.tmp), call["input"])
+        log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+        self.assertIn(f"#5 {pair['task_id']}, side A as havne-sub-pool-", log)
+        self.assertIn(f"on {STRONG}: done, 1 blockers, 0 concerns, 0 unverified", log)
+        self.assertIn(f"{other} posted by havne6 as havne-sub-pool-", log)
+        self.assertEqual(self.run_pool(FakeCli())["last_pass"]["reads"], [])
+
+    def test_the_model_follows_the_paths_and_labels(self):
+        spec = worker_pool.pool_spec(self.board, "demo")
+        for changed, labels, model in ((["core/a.cpp"], [], STRONG),
+                                       (["app/Main.qml"], ["safety"], STRONG),
+                                       (["app/Main.qml"], ["abi"], STRONG),
+                                       (["app/Main.qml", "docs/x.md"], None, STRONG),
+                                       ([], [], STRONG),
+                                       ([".github/workflows/ci.yml"], ["docs"], LIGHT)):
+            with self.subTest(changed=changed, labels=labels):
+                self.assertEqual(worker_pool.choose_model(changed, labels, spec), model)
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertEqual(worker_pool.labels_of(self.board, "demo", 5, self.head), [])
+        self.assertIsNone(worker_pool.labels_of(self.board, "demo", 6, self.head))
+        self.assertEqual(rec["labels"], [])
+
+    def test_a_pool_entry_is_checked(self):
+        for name, pool, why in (
+                ("missing", None, "has no pool"),
+                ("no model slot", {**POOL, "command": ["model-cli", "--model", "x"]}, "once"),
+                ("two model slots", {**POOL, "command": ["{model}", "{model}"]}, "once"),
+                ("blank model", {**POOL, "light_model": " "}, "non-empty"),
+                ("no workers", {k: v for k, v in POOL.items() if k != "workers"}, "workers"),
+                ("no cap", {k: v for k, v in POOL.items() if k != "daily_usd"}, "daily_usd"),
+                ("cap as text", {**POOL, "daily_usd": "75"}, "daily_usd"),
+                ("negative overflow", {**POOL, "light_overflow_usd": -1}, "light_overflow_usd"),
+                ("bad paths", {**POOL, "strong_paths": "core/"}, "strong_paths")):
+            with self.subTest(name):
+                self.configure(pool=pool)
+                with self.assertRaisesRegex(ProjectError, why):
+                    worker_pool.pool_spec(self.board, "demo")
+        self.post(6)
+        health = self.run_pool(FakeCli())
+        self.assertEqual(health["last_pass"]["errors"], ["error: project 'demo': pool.strong_paths "
+                                                         "takes a list of paths"])
+
+    def test_rejected_items_go_back_once(self):
+        task_id = self.post(6)
+        bad = blocker(quote="void tock() {}")
+        cli = FakeCli({"items": [bad], "note": NOTE},
+                      "```json\n" + json.dumps({"items": [blocker()], "note": NOTE}) + "\n```")
+        read = self.run_pool(cli)["last_pass"]["reads"][0]
+        self.assertEqual((read["outcome"], read["blockers"], len(read["calls"])), ("done", 1, 2))
+        retry = cli.calls[1]["input"]
+        self.assertTrue(retry.startswith(cli.calls[0]["input"]))
+        self.assertIn("=== THE BOARD SENT BACK ===", retry)
+        self.assertIn("is not in core/a.cpp", retry)
+        self.assertEqual([a["model"] for a in self.record(task_id)["attempts"]], [STRONG] * 2)
+
+    def test_a_failed_worker_sends_nothing_and_leaves_the_claim(self):
+        wrong = {"is_error": False, "result": "{}", "modelUsage": {LIGHT: {}}}
+        for name, answer, why in (
+                ("timeout", subprocess.TimeoutExpired("model-cli", 1800), "timed out"),
+                ("error", {"is_error": True, "result": "overloaded"}, "gave no reply"),
+                ("prose", "The change looks fine.", "not one JSON object"),
+                ("no items", {"note": NOTE}, "no items list"),
+                ("model", wrong, f"did not answer with {STRONG}"),
+                ("no cost", {**wrong, "modelUsage": {STRONG: {}}}, "no total_cost_usd")):
+            with self.subTest(name):
+                task_id = self.post(6)
+                health = self.run_pool(FakeCli(answer))
+                self.assertEqual(health["last_pass"]["result"], pr_service.ERROR)
+                self.assertIn(why, health["last_pass"]["errors"][0])
+                self.assertIn("the claim is left to lapse", health["last_pass"]["errors"][0])
+                task = self.record(task_id)
+                self.assertEqual((task["state"], task["attempts"]), ("claimed", []))
+                self.board.withdraw(task_id, "next case")
+        self.assertEqual(health["errors_in_a_row"], 6)
+
+    def test_the_day_budget_warns_once_then_holds_strong_reads_then_claims_nothing(self):
+        self.configure(pool={**POOL, "strong_paths": ["app/"], "daily_usd": 10,
+                             "light_overflow_usd": 2})
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        first = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]
+        light = self.board.submit(kinds.LARGE_DIFF_READ, "demo", self.head, {"base": self.base},
+                                  caller="havne6")["task_id"]
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        today = pool_budget.day_of(datetime.now())
+        pool_budget.append(ledger, [{"day": "2000-01-01", "cost_usd": 50.0},
+                                    {"day": today, "cost_usd": 7.0}])
+        answer = {"items": [], "note": NOTE}
+        health = self.run_pool(FakeCli(answer, answer))
+        self.assertEqual({k: health["budget"][k] for k in ("spent_usd", "reads", "usd_per_read",
+                                                            "stage")},
+                         {"spent_usd": 8.0, "reads": 3, "usd_per_read": 2.67, "stage": "warning"})
+        strong = pr_review.submit(self.board, "demo", 7, self.gh)["task_id"]
+        light = self.board.submit(kinds.LARGE_DIFF_READ, "demo", self.head, {"base": self.base},
+                                  caller="havne6")["task_id"]
+        pool_budget.append(ledger, [{"day": today, "cost_usd": 2.0}])
+        health = self.run_pool(FakeCli(answer))
+        self.assertEqual([(r["task_id"], r["model"]) for r in health["last_pass"]["reads"]],
+                         [(light, LIGHT)])
+        self.assertEqual(health["budget"]["stage"], "light only")
+        pool_budget.append(ledger, [{"day": today, "cost_usd": 1.5}])
+        self.assertEqual(self.run_pool(FakeCli())["budget"]["stage"], "budget reached")
+        self.assertEqual(self.board.peek(strong)["state"], "open")
+        log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+        self.assertEqual(log.count("pool budget warning: $8.00 of $10 spent"), 1)
+        self.assertIn("budget light only: 1 strong-model reads wait", log)
+        self.assertIn("budget reached: no read claimed, 1 wait", log)
+        self.assertIn(f"on {STRONG}: done, 0 blockers, 0 concerns, 0 unverified; 1 turns, $0.50", log)
+        spent = [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(sorted((e["model"], e["cost_usd"]) for e in spent if e.get("task_id")),
+                         [(LIGHT, 0.5), (LIGHT, 0.5), (STRONG, 0.5)])
+        self.assertIn((first, STRONG), [(e.get("task_id"), e.get("model")) for e in spent])
+        with open(ledger, "a", encoding="utf-8") as f:
+            f.write("not a ledger entry\n")
+        health = self.run_pool(FakeCli(answer))
+        self.assertEqual(health["last_pass"]["errors"],
+                         [f"error: {ledger.name} line 8 is not a ledger entry"])
+        self.assertEqual(self.board.peek(strong)["state"], "open")
+
+    def test_at_most_max_reads_run_at_once(self):
+        tasks = [self.post(n) for n in (6, 7, 8)]
+        cli = FakeCli(*[{"items": [], "note": NOTE}] * 2, hold=True)
+        reads = self.run_pool(cli)["last_pass"]["reads"]
+        self.assertEqual((len(reads), cli.peak), (2, 2))
+        self.assertEqual(sorted(self.record(t)["state"] for t in tasks), ["done", "done", "open"])

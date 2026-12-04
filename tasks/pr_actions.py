@@ -1,0 +1,203 @@
+"""Whose move each open pull request and read waits on, and how long (ADR-0013); reads the board and pr-watch's records, no network."""
+
+import json
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from tasks import pr_review
+from tasks.board import FAILED, STAMP, Board, TaskError
+
+AUTHOR, WORKER, REVIEWER, OWNER, CHECKS = "author", "worker", "reviewer", "owner", "checks"
+MOVES = (AUTHOR, WORKER, REVIEWER, OWNER, CHECKS)
+AUTHOR_MINUTES = 60
+UNCLAIMED_MINUTES = 10
+EVENT = re.compile(r"^(?:reviewed|posted): (APPROVE|COMMENT|REQUEST_CHANGES) at ")
+WITHDREW = re.compile(r" \(withdrew [^)]*\)$")
+STEPS = (
+    ("held:", REVIEWER, "release the hold or act on its reason"),
+    ("skipped: a draft", AUTHOR, "mark it ready for review"),
+    ("fetch:", REVIEWER, "fetch its head into the clone"),
+    ("reapproved:", OWNER, "merge it"),
+    ("blocked: refused text", AUTHOR, "remove the refused text the review names"),
+    ("checks failed", AUTHOR, "fix the failed checks and push"),
+    ("waiting on checks", CHECKS, "wait for its checks"),
+    ("submitted: read", WORKER, "claim and answer the read"),
+    ("waiting: read", WORKER, "claim and answer the read"),
+    ("stopped:", REVIEWER, "decide what follows the withdrawn read"),
+)
+
+
+def path(board: Board, project: str) -> Path:
+    return board.dir.parent / "pr_watch" / f"{project}.actions.json"
+
+
+def read(where: Path) -> Optional[dict]:
+    try:
+        return json.loads(where.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def classify(step: str, failed_read: bool = False) -> Tuple[str, str]:
+    """(whose move, what it needs) for a pr-watch step; failed_read when the
+    review at the head is the COMMENT for a read that failed."""
+    step = WITHDREW.sub("", step)
+    event = EVENT.match(step)
+    if event and event[1] == pr_review.APPROVE:
+        return OWNER, "merge it"
+    if event and failed_read:
+        return REVIEWER, "the read failed: post a fresh read or review it by hand"
+    if event:
+        return AUTHOR, f"answer the {event[1]}: fix what it names and push"
+    for prefix, move, need in STEPS:
+        if step.startswith(prefix):
+            return move, need
+    return REVIEWER, "look at pr-watch's line"
+
+
+def _utc(stamp: str) -> datetime:
+    return datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc)
+
+
+def _record(board: Board, repo: str, number: int, head: str) -> Optional[dict]:
+    try:
+        return json.loads(pr_review.record_path(board, repo, number, head)
+                          .read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _failed_read(board: Board, record: Optional[dict]) -> bool:
+    if not record or not record.get("task_id"):
+        return False
+    try:
+        return board.peek(record["task_id"])["state"] == FAILED
+    except TaskError:
+        return False
+
+
+def _posted(record: Optional[dict], step: str) -> Optional[str]:
+    """When the review the step names was posted, if the record holds it."""
+    event = EVENT.match(step)
+    review = (record or {}).get("review") or {}
+    return review.get("posted_utc") if event and review.get("event") == event[1] else None
+
+
+def _unclaimed_since(board: Board, row: dict) -> str:
+    try:
+        lapsed = board.peek(row["task_id"]).get("expired_claims") or []
+    except TaskError:
+        lapsed = []
+    return max([row["created_utc"]] + [c["expired_utc"] for c in lapsed])
+
+
+def _pull_items(board: Board, repo: str, steps: Dict[int, dict], before: Dict[str, dict],
+                stamp: str) -> List[dict]:
+    items = []
+    for number, step in sorted(steps.items()):
+        key = f"#{number}"
+        if step["step"].startswith("error:") and key in before:
+            items.append(before[key])
+            continue
+        record = _record(board, repo, number, step["head"])
+        move, need = classify(step["step"], _failed_read(board, record))
+        old = before.get(key)
+        since = (old["since"] if old and (old["head"], old["move"]) == (step["head"], move)
+                 else _posted(record, step["step"]) or stamp)
+        items.append({"key": key, "what": "pull", "pr": number, "head": step["head"],
+                      "draft": step["draft"], "move": move, "need": need,
+                      "state": step["step"], "since": since})
+    return items
+
+
+def build(board: Board, project: str, steps: Optional[Dict[int, dict]], reads: List[dict],
+          prior: Optional[dict], now: datetime) -> dict:
+    """The action list: one item per open pull request, from the pass's steps
+    (the prior list's when steps is None, as when the pass reached no pull
+    request), then one per open read. An item's since is when its head and
+    move were first seen together, or when the review it answers was posted;
+    a read's is when it was posted or its last claim lapsed."""
+    stamp = now.astimezone(timezone.utc).strftime(STAMP)
+    before = {i["key"]: i for i in (prior or {}).get("items", [])}
+    if steps is None:
+        pulls = [i for i in before.values() if i["what"] == "pull"]
+    else:
+        pulls = _pull_items(board, pr_review.github_project(board, project).github, steps,
+                            before, stamp)
+    reads_out = [{"key": r["task_id"], "what": "read", "pr": r["pr"], "head": r["head"],
+                  "move": WORKER, "need": "claim and answer the read",
+                  "state": f"open, posted by {r['poster']}"
+                  + (f", side {r['side']}" if r.get("side") else ""),
+                  "since": _unclaimed_since(board, r)} for r in reads]
+    return {"project": project, "written_utc": stamp, "items": pulls + reads_out}
+
+
+def is_red(item: dict, now: datetime, author_minutes: float = AUTHOR_MINUTES,
+           unclaimed_minutes: float = UNCLAIMED_MINUTES) -> bool:
+    """An author's move waiting author_minutes or more, or a read unclaimed
+    unclaimed_minutes or more; now is timezone-aware."""
+    if item["what"] == "read":
+        limit = unclaimed_minutes
+    elif item["move"] == AUTHOR:
+        limit = author_minutes
+    else:
+        return False
+    return now - _utc(item["since"]) >= timedelta(minutes=limit)
+
+
+def _age(item: dict, now: datetime) -> str:
+    minutes = max(0, int((now - _utc(item["since"])).total_seconds() // 60))
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min" if hours else f"{minutes} min"
+
+
+def describe(item: dict, now: datetime) -> str:
+    name = (f"read {item['key']}" + (f" (#{item['pr']})" if item["pr"] is not None else "")
+            if item["what"] == "read" else item["key"])
+    since = _utc(item["since"]).astimezone().strftime("%Y-%m-%d %H:%M")
+    red = "red: " if is_red(item, now) else ""
+    return (f"{red}{name} waits on the {item['move']} for {_age(item, now)} (since {since}): "
+            f"{item['need']}; {item['state']}")
+
+
+def red_lines(actions: Optional[dict], now: datetime) -> List[str]:
+    return [describe(i, now) for i in (actions or {}).get("items", []) if is_red(i, now)]
+
+
+def update(board: Board, project: str, steps: Optional[Dict[int, dict]], reads: List[dict],
+           now: datetime) -> List[str]:
+    """Rewrites the project's action list; returns one line per item that
+    turned red since the last list was written."""
+    where = path(board, project)
+    prior = read(where)
+    actions = build(board, project, steps, reads, prior, now)
+    red = [f"{i['key']} {i['since']}" for i in actions["items"] if is_red(i, now)]
+    actions["red"] = red
+    where.parent.mkdir(parents=True, exist_ok=True)
+    part = where.with_name(where.name + ".part")
+    part.write_text(json.dumps(actions, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(part, where)
+    was = set((prior or {}).get("red") or [])
+    return [describe(i, now) for i in actions["items"]
+            if is_red(i, now) and f"{i['key']} {i['since']}" not in was]
+
+
+def show(actions: Optional[dict], now: datetime, moves: Optional[List[str]] = None,
+         red_only: bool = False, stale_minutes: float = 20) -> List[str]:
+    """The lines pr-actions prints: when the list was written, then each item
+    with one of the moves (every move when None), red ones only with red_only."""
+    if not actions:
+        return ["no action list yet: no pr-watch-service pass has written one"]
+    written = _utc(actions["written_utc"])
+    head = f"{actions['project']} actions as of {written.astimezone():%Y-%m-%d %H:%M}"
+    if now - written > timedelta(minutes=stale_minutes):
+        head += f", over {int(stale_minutes)} minutes old: pr-watch-service may be stopped"
+    items = [i for i in actions["items"] if (moves is None or i["move"] in moves)
+             and (not red_only or is_red(i, now))]
+    if not items:
+        return [head, f"nothing waits on {' or '.join(moves or MOVES)}"
+                + (" past its limit" if red_only else "")]
+    return [head] + [describe(i, now) for i in items]

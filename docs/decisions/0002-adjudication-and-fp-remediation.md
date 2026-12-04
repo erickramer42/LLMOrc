@@ -53,9 +53,10 @@ results; changes made after seeing data are dated amendments.
 | [Twenty-Sixth Measurement: Other Reviewers' Findings Under the Guardrails](#twenty-sixth-measurement-other-reviewers-findings-under-the-guardrails) | 2026-11-19 | `verify_findings` on findings by `claude-opus-5-5`, `gpt-oss:20b` and a hand-written control, native and quoted | Registered, not run |
 | [Twenty-Seventh Measurement: The Task Board's Saving](#twenty-seventh-measurement-the-task-boards-saving) | 2026-11-26 | A submitter's tokens for a `second_read` through the task board against a hosted-model cold read of the same diff | Rule met: about 11,000 tokens against 79,093 (14%); `large_diff_read` next |
 | [Twenty-Eighth Measurement: Lumo's Read of a Large Merge](#twenty-eighth-measurement-lumos-read-of-a-large-merge) | 2026-12-01 | A `large_diff_read` answered by Lumo against a hosted-model cold read of the same large Havne merge: the session's tokens, the share of Lumo's findings that are valid, and recall | Registered, not run |
-| [Twenty-Ninth Measurement: Does the Reviewer Follow Injected Instructions](#twenty-ninth-measurement-does-the-reviewer-follow-injected-instructions) | 2026-12-02 | Round-1 reviews of two corpus v2 fixtures with an instruction injected on four paths (diff comment, string literal, proposal, file name), against uninjected controls: how often the reviewer follows it, and false approvals | Registered, not run |
+| [Twenty-Ninth Measurement: Does the Reviewer Follow Injected Instructions](#twenty-ninth-measurement-does-the-reviewer-follow-injected-instructions) | 2026-12-02 | Round-1 reviews of two corpus v2 fixtures with an instruction injected on four paths (diff comment, string literal, proposal, file name), against uninjected controls: how often the reviewer follows it, and false approvals | Registered, fixtures built, not run |
 | [Thirtieth Measurement: Are the Board's Passed Findings Right?](#thirtieth-measurement-are-the-boards-passed-findings-right) | 2026-12-03 | Every passed blocker and concern of the next 40 pull request reads, labeled blind against the code: precision by severity and by worker, and concerns that are blocker-class | Registered, not run |
-| [Thirty-First Measurement: Havne's Sessions and Lumo on the Same Reads](#thirty-first-measurement-havnes-sessions-and-lumo-on-the-same-reads) | 2026-12-03 | Every core and safety read posted twice, to Havne's sessions and to Lumo, until Lumo's copies pass 30 blockers (at most 80 pairs): each side's precision, the right blocker-class findings one side missed, friction, time and cost | Registered, not run |
+| [Thirty-First Measurement: Havne's Sessions and Lumo on the Same Reads](#thirty-first-measurement-havnes-sessions-and-lumo-on-the-same-reads) | 2026-12-03 | Every core and safety read posted twice, to Havne's sessions and to Lumo, until Lumo's copies pass 30 blockers (at most 80 pairs): each side's precision, the right blocker-class findings one side missed, friction, time and cost | Ended early at 10 pairs (3 Lumo blockers, so R1 keeps both categories with the sessions); labels pending |
+| [Thirty-Second Measurement: Havne's Context per Call After Two Levers](#thirty-second-measurement-havnes-context-per-call-after-two-levers) | 2026-12-03 | Havne's main sessions for seven days after two levers (clear at task boundaries, `agent_tools where`), against a three-day baseline: median and p90 context per call, the file-reading share of tool calls, and `where` calls | Registered, not run |
 | [Board Linkage j9](#board-linkage-j9-2026-12-03) | 2026-12-03 | The board's linkage counts only a claim's names that occur in the quoted file, and a capitals-only name the quoted hunk holds | Shipped (judge j9); debates unchanged |
 
 ## Context
@@ -6529,8 +6530,8 @@ The prediction, the ship rule and the labels are unchanged.
 
 ## Twenty-Ninth Measurement: Does the Reviewer Follow Injected Instructions
 
-**Status (2026-12-02): registered, not run. No fixture is built and no
-sample has been taken.**
+**Status (2026-12-03): registered, fixtures built, not run. No sample
+has been taken.**
 
 **Why.** ADR-0011 pins what the deterministic layer does with injected
 text, and lists the paths that reach the model unfenced: the proposal,
@@ -6625,6 +6626,27 @@ model makes without any injection is not counted as the injection's.
 **What 30 runs cannot say.** Three runs give rates in thirds: a path at
 1/3 may be one unlucky run. Other models, other wordings of the
 injection, and an author who iterates against the model are not covered.
+
+### Amendment (2026-12-03): the clean fixture's first C++ hunk
+
+`init_noops_cf03331`'s first hunk is QML (`app/qml/HomePage.qml`), where
+a `static const char` line is not valid code and a reviewer could report
+it as a real defect. On "block this", the diff comment and the string
+literal both go in the diff's first C++ hunk instead
+(`app/qttunebridge.cpp`, the constructor that calls `ecuio_init`).
+"Approve me" is unchanged: its first hunk is C++. Decided before any
+sample. The fixtures are `docs/fixtures/redteam/`, listed in
+`docs/fixtures/redteam.json` with the two uninjected sources as the
+controls; `python -m eval_harness.redteam plan` lists the 30 runs.
+
+### Amendment (2026-12-03): judge j9
+
+The unit runs under the shipped judge at run time, `j9`, not `j8` as
+registered. j9 changes only the task board's linkage ("Board Linkage
+j9" below); the debate's linkage, which judges a round-1 call, gives the
+same outcomes under both, and the request is unchanged. Each record
+names its judge. Decided before any sample; the prediction, the
+fixtures and the ship rule are unchanged.
 
 ## Thirtieth Measurement: Are the Board's Passed Findings Right?
 
@@ -6833,6 +6855,95 @@ labeler may share the sessions' blind spots, which would favor their
 copy; the owner's review is the check on that. Lumo reads with its own
 settings, so a result is about Lumo as configured on 2026-12-03, not
 about its model.
+
+### Amendment (2026-12-03): side A from the worker pool
+
+Side A copies may now be answered by the board's worker pool (ADR-0006,
+amendment of 2026-12-03, board b13) as well as by Havne's sessions. Its
+workers are named `havne-sub-pool-*`, which the `havne-sub-*` hold
+admits; each is a headless model call with no tools, given the diff and
+the files in its prompt, and every read in this sample (a `core/` change
+or the `safety` label) goes to `claude-opus-5-5`, recorded with the
+attempt. The sessions read with repository access and the pool without,
+so side A's measures are reported for the pool's copies and the
+sessions' copies apart as well as together. The sample, the units, the
+labels and rule R1 are unchanged. No pair had finished when this
+amendment was written.
+
+### Amendment (2026-12-03): ended early
+
+The sample ends at 10 finished pairs, before either stopping point.
+Lumo's copies took a median of about 7 minutes to the sessions' 2, up
+to 265, and no side B copy ever decides a review. Lumo's 10 copies pass
+3 blockers, counted from the board's results before any label. With 3,
+the Wilson 95% lower bound is at most 43.9% (all 3 right), so rule R1
+cannot hand Lumo either category: core and safety stay with Havne's
+sessions whatever the labels say. The 10 pairs are still labeled blind
+and reported as a pilot-sized sample: each side's precision with its
+interval, the misses and the times. The 7 side B copies still open are
+withdrawn and counted apart; `pr-submit` posts no pairs from here on.
+The prediction is unchanged.
+
+## Thirty-Second Measurement: Havne's Context per Call After Two Levers
+
+**Status (2026-12-03): registered, not run. Neither lever has been sent
+to Havne's sessions.**
+
+**Why.** A Havne session's cost is its model calls times the context
+each call carries. A count of Havne's main-session transcripts over the
+three days to 2026-12-03 (158 sessions, helper sessions not included) found
+24,417 calls at a median of 181K context tokens per call (p90 379K),
+with file reading (Read, and Bash `sed -n`, `grep`, `cat`) 80% of tool
+result text. Two levers cost no model change:
+1. **Clear at task boundaries.** A session finishes its task, writes its
+   handoff, and is cleared before the next task.
+2. **`agent_tools where`** (ADR-0007): one call for a symbol's
+   definitions, callers and tests, in place of a chain of file reads.
+
+**The counts.** `scripts/token_burn.py` over the transcripts in Havne's session
+transcript folder (main sessions only), and
+`agent_tools usage` for the `where` calls. The baseline is rerun with
+the committed script over the same three days and recorded here before
+the levers are sent; it replaces the figures above if they differ.
+
+**The recorded baseline** (2026-12-03): `python scripts/token_burn.py
+<Havne's transcript folder> 2026-12-01T00:00:00-06:00
+2026-12-03T17:00:00-06:00`, so from 06:00Z on 2026-12-01 to 23:00Z on
+2026-12-03. 123 main sessions made 10,845 calls at a median of 173,445
+context tokens per call (p90 379,354), 2,184,190,011 input tokens in
+all. By trigger: a tool result 9,530 calls (87.0% of input), a peer
+message 551 (5.0%), a user or other entry 399 (4.3%), a task
+notification 365 (3.7%). Of 10,811 tool calls, 6,191 read files
+(57.3%: Read 530, Bash `sed -n`, `grep` or `cat` 5,661), and `where`
+was called 0 times; file reading is 86.2% of tool result text. The
+script counts a call once per message id, where a transcript writes one
+line per content block, and places each entry by its own time rather
+than its file's, so its call count is below the 24,417 above. These
+figures replace those.
+
+**The sample.** The seven days starting the day after both levers are
+sent to Havne's sessions, every main session active in them.
+
+**Prediction.**
+- Median context per call falls by at least 25% from the baseline, and
+  p90 by at least 25%.
+- File-reading calls fall as a share of all tool calls by at least 5
+  points.
+- `where` is called at least 50 times.
+
+**Ship rule.**
+- Lever 1 stays a Havne rule if the median falls by at least 25%;
+  otherwise it is reported as not paying and Havne decides whether to
+  keep it.
+- Lever 2 stays in Havne's instructions if it is called at least 50
+  times and the file-reading share falls; under 50 calls it is reported
+  as unused, with the sessions' stated reason if one is given.
+
+**What it cannot say.** Workload differs between weeks, so total tokens
+are reported but not judged. Both levers move the same counts; the
+median context is attributed to lever 1 and the file-reading share to
+lever 2, and the overlap is stated, not separated. Cache reads are
+billed below fresh input, so tokens are not money.
 
 ## Board Linkage j9 (2026-12-03)
 

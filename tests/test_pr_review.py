@@ -53,7 +53,11 @@ class FakeGh:
         self.commits = [{"sha": head, "commit": {"message": "Count ticks"}}]
         self.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
         self.runs = {"check_runs": []}
+        self.workflow_runs = []
         self.jobs = {}
+        self.repo = {"allow_merge_commit": True, "allow_rebase_merge": True,
+                     "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
+                     "squash_merge_commit_message": "COMMIT_MESSAGES"}
         self.posted, self.envs = [], []
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
@@ -62,11 +66,21 @@ class FakeGh:
             self.posted.append(json.loads(input.decode("utf-8")))
             return SimpleNamespace(returncode=0, stdout=b'{"id": 7}', stderr=b"")
         path = args[-1]
+        if path.count("/") == 2:
+            if self.repo is None:
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"HTTP 404: Not Found")
+            return SimpleNamespace(returncode=0, stdout=json.dumps(self.repo).encode(), stderr=b"")
         if "/actions/jobs/" in path:
             answer = self.jobs[int(path.rpartition("/")[2])]
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
+        if "/check-runs" in path or "/actions/runs?" in path:
+            page = int(path.rpartition("page=")[2])
+            key = "check_runs" if "/check-runs" in path else "workflow_runs"
+            listed = self.runs["check_runs"] if key == "check_runs" else self.workflow_runs
+            answer = {"total_count": self.runs.get("total_count", len(listed)),
+                      key: listed[(page - 1) * 100:page * 100]}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         answer = (self.status if path.endswith("/status") else
-                  self.runs if "/check-runs" in path else
                   self.commits if "/commits?" in path else
                   [self.pull] if "pulls?state=open" in path else self.pull)
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
@@ -206,9 +220,9 @@ class FlowTests(PullTestCase):
                               out["review"]["body"])
         self.assertEqual(len(self.fake.posted), 2)
 
-    def test_a_safety_or_abi_pull_request_with_a_concern_is_not_approved(self):
+    def test_a_safety_or_abi_pull_request_with_a_concern_gets_changes_requested(self):
         concern = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
-        cases = [("safety", [concern], COMMENT), ("abi", [concern], COMMENT),
+        cases = [("safety", [concern], REQUEST_CHANGES), ("abi", [concern], REQUEST_CHANGES),
                  ("docs", [concern], APPROVE)]
         for number, (label, items, event) in enumerate(cases, start=5):
             with self.subTest(label):
@@ -274,6 +288,88 @@ class FlowTests(PullTestCase):
         self.assertIn("Every check at this head passed (CI-result=success), apart from "
                       "ios-build / build, canceled before a runner took it.",
                       out["review"]["body"])
+
+    def test_the_newest_run_of_each_workflow_and_name_decides(self):
+        def run(id_, started, conclusion, status="completed", name="ci-result", suite=None):
+            return {"id": id_, "name": name, "status": status, "conclusion": conclusion,
+                    "started_at": started, "app": {"slug": "github-actions"},
+                    "check_suite": {"id": suite or 10}}
+        self.fake.workflow_runs = [{"id": 1, "check_suite_id": 10, "workflow_id": 1,
+                                    "status": "completed", "conclusion": "success"},
+                                   {"id": 2, "check_suite_id": 21, "workflow_id": 2,
+                                    "status": "completed", "conclusion": "success"}]
+        old, new = "2026-12-03T10:00:00Z", "2026-12-03T11:00:00Z"
+        cases = [("an old failure, rerun green", [run(1, old, "failure"), run(2, new, "success")],
+                  ([], [], ["ci-result=success"])),
+                 ("an old success, rerun red", [run(2, new, "failure"), run(1, old, "success")],
+                  (["ci-result=failure"], [], [])),
+                 ("a newer pending run", [run(1, old, "success"), run(2, None, None, "queued")],
+                  ([], ["ci-result=queued"], [])),
+                 ("the same start, the higher id", [run(3, old, "success"), run(9, old, "failure")],
+                  (["ci-result=failure"], [], [])),
+                 ("other names stay", [run(1, old, "failure", name="lint"), run(2, new, "success")],
+                  (["lint=failure"], [], ["ci-result=success"])),
+                 ("the same name in another workflow",
+                  [run(1, old, "failure", suite=21), run(2, new, "success")],
+                  (["ci-result=failure"], [], ["ci-result=success"])),
+                 ("suites no workflow run names",
+                  [run(1, old, "failure", suite=98), run(2, new, "success", suite=99)],
+                  (["ci-result=failure"], [], ["ci-result=success"]))]
+        self.fake.status["statuses"] = []
+        for name, runs, (failed, pending, passed) in cases:
+            with self.subTest(name), mock.patch.dict(self.fake.runs, check_runs=runs):
+                got = self.gh.checks(self.head)
+                self.assertEqual((got.failed, got.pending, got.passed), (failed, pending, passed))
+
+    def test_only_the_newest_run_of_each_workflow_counts(self):
+        def check(name, suite, conclusion):
+            return {"id": len(name) + suite, "name": name, "status": "completed",
+                    "conclusion": conclusion, "started_at": "2026-12-03T10:00:05Z",
+                    "app": {"slug": "github-actions"}, "check_suite": {"id": suite}}
+
+        def flow(id_, suite, created, conclusion, status="completed", attempt=1):
+            return {"id": id_, "check_suite_id": suite, "workflow_id": 1, "name": "CI",
+                    "created_at": created, "run_attempt": attempt, "status": status,
+                    "conclusion": conclusion}
+        first, second = "2026-12-03T10:00:00Z", "2026-12-03T10:00:01Z"
+        placeholder = [check("linux-build (${{ matrix.shard }}/2)", 31, "cancelled"),
+                       check("lint", 31, "cancelled")]
+        expanded = [check("linux-build (1/2)", 32, "success"),
+                    check("linux-build (2/2)", 32, "success"), check("lint", 32, "success")]
+        green = ["linux-build (1/2)=success", "linux-build (2/2)=success", "lint=success"]
+        cases = [("a canceled run then a newer green one", placeholder + expanded,
+                  [flow(49, 31, first, "cancelled"), flow(82, 32, second, "success")],
+                  ([], [], green)),
+                 ("a green run then a newer canceled one", placeholder + expanded,
+                  [flow(49, 31, second, "cancelled"), flow(82, 32, first, "success")],
+                  (["linux-build (${{ matrix.shard }}/2)=cancelled", "lint=cancelled"], [], [])),
+                 ("the same start, the later attempt", placeholder + expanded,
+                  [flow(49, 31, first, "cancelled", attempt=2), flow(82, 32, first, "success")],
+                  (["linux-build (${{ matrix.shard }}/2)=cancelled", "lint=cancelled"], [], [])),
+                 ("a newer run with no check runs yet", expanded,
+                  [flow(82, 32, first, "success"), flow(90, 33, second, None, "queued")],
+                  ([], ["workflow CI run 90=queued"], [])),
+                 ("a newer run that failed before any job", expanded,
+                  [flow(82, 32, first, "success"), flow(90, 33, second, "startup_failure")],
+                  (["workflow CI run 90=startup_failure"], [], []))]
+        self.fake.status["statuses"] = []
+        for name, runs, flows, (failed, pending, passed) in cases:
+            with self.subTest(name), mock.patch.dict(self.fake.runs, check_runs=runs), \
+                    mock.patch.object(self.fake, "workflow_runs", flows):
+                got = self.gh.checks(self.head)
+                self.assertEqual((got.failed, got.pending, got.passed), (failed, pending, passed))
+                self.assertEqual(got.green, not failed and not pending)
+
+    def test_check_runs_are_read_past_the_first_page(self):
+        runs = [{"id": i, "name": f"job {i}", "status": "completed", "conclusion": "success"}
+                for i in range(1, 251)]
+        runs[230]["conclusion"] = "failure"
+        self.fake.status["statuses"] = []
+        with mock.patch.dict(self.fake.runs, check_runs=runs):
+            got = self.gh.checks(self.head)
+        self.assertEqual((got.failed, len(got.passed)), (["job 231=failure"], 249))
+        with mock.patch.dict(self.fake.runs, check_runs=runs[:200], total_count=250),                 self.assertRaisesRegex(TaskError, "lists 200 of the 250 check runs"):
+            self.gh.checks(self.head)
 
     def test_a_read_by_a_worker_off_the_list_posts_nothing(self):
         self.configure(workers=["havne-sub-1"])

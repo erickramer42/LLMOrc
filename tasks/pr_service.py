@@ -8,8 +8,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterator, List, NamedTuple, Optional
 
-from tasks import pr_review, pr_watch
-from tasks.board import Board, TaskError
+from tasks import pool_budget, pr_actions, pr_review, pr_watch
+from tasks.board import OPEN, Board, TaskError
+from tasks.board import _now as board_now
 from tasks.pr_review import TOKEN_VAR, GitHub
 from tasks.projects import ProjectError
 
@@ -28,6 +29,7 @@ OK, ERROR, TOKEN_MISSING, TOKEN_REJECTED = "ok", "error", "token_missing", "toke
 REJECTED = re.compile(r"HTTP 40[13]\b")
 TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
 ACTED = re.compile(r"^(?:#\d+ (?:posted|reapproved|submitted):|removed )|\(withdrew ")
+POSTED_BY_PR = re.compile(r"pr-(\d+)")
 MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 
 
@@ -129,15 +131,17 @@ def _stamp(now: Callable[[], datetime]) -> str:
 
 
 def _watch(board: Board, project: str, gh: Optional[GitHub], secret: str,
-           drafts: bool) -> tuple:
-    """The pass's result, its lines and the token's expiry (None when unread)."""
+           drafts: bool, steps: dict) -> tuple:
+    """The pass's result, its lines and the token's expiry (None when unread);
+    steps gets each pull request's step."""
     if gh is None and not secret:
         return TOKEN_MISSING, [f"error: {TOKEN_VAR} is not set"], None
     expiry = None
     try:
         gh = gh or GitHub(pr_review.github_project(board, project).github, token=secret)
         expiry = gh.token_expiry()
-        lines = pr_watch.watch_once(board, project, gh, drafts=drafts, fetch=True)
+        lines = pr_watch.watch_once(board, project, gh, drafts=drafts, fetch=True,
+                                     steps=steps)
     except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
         lines = [f"error: {exc}"]
     errors = [line for line in lines if " error: " in f" {line}"]
@@ -146,30 +150,110 @@ def _watch(board: Board, project: str, gh: Optional[GitHub], secret: str,
     return (ERROR if errors else OK), lines, expiry
 
 
+def finished(board: Board, project: str, since: Optional[str]) -> List[str]:
+    """One line per task of the project finished at or after since, oldest posted first."""
+    if not since:
+        return []
+    try:
+        rows = board.list(limit=1_000_000, finished_since=since)
+    except (TaskError, OSError, json.JSONDecodeError) as exc:
+        return [f"error: finished tasks: {exc}"]
+    return [f"finished: {r['task_id']} {r['state']}, posted by {r['poster']}"
+            + (f", side {r['side']}" if "side" in r else "")
+            for r in reversed(rows) if r["project"] == project]
+
+
+def _waiting_line(read: dict) -> str:
+    who = f"#{read['pr']}" if read["pr"] is not None else f"posted by {read['poster']}"
+    side = f", side {read['side']}" if read["side"] else ""
+    held = f"held for {', '.join(read['workers'])}" if read["workers"] else "any worker"
+    return f"waiting: {read['task_id']} {who} at {read['head']}{side}, {held}"
+
+
+def waiting(board: Board, project: str) -> tuple:
+    """The project's open tasks, oldest first, as rows for the health file
+    and one log line each; an error line instead when the listing fails."""
+    try:
+        rows = board.list(OPEN, limit=1_000_000)
+    except (TaskError, OSError, json.JSONDecodeError) as exc:
+        return [], [f"error: waiting reads: {exc}"]
+    reads = []
+    for r in reversed(rows):
+        if r["project"] != project:
+            continue
+        pr = POSTED_BY_PR.fullmatch(r["poster"])
+        read = {"task_id": r["task_id"], "pr": int(pr[1]) if pr else None, "poster": r["poster"],
+                "head": r["commit"], "side": r.get("side"), "workers": r.get("workers") or [],
+                "created_utc": r["created_utc"]}
+        reads.append(read)
+    return reads, [_waiting_line(read) for read in reads]
+
+
+def _actions(board: Board, project: str, steps: Optional[dict], reads: List[dict],
+             now: Callable[[], datetime]) -> List[str]:
+    """Rewrites the action list; one line per item turned red, or an error line."""
+    try:
+        return pr_actions.update(board, project, steps, reads, now().astimezone())
+    except (TaskError, ProjectError, OSError, ValueError, KeyError) as exc:
+        return [f"error: action list: {exc}"]
+
+
+def _stage_key(pool: Optional[dict]) -> Optional[str]:
+    return f"{pool['day']} {pool['stage']}" if pool else None
+
+
+def _pool_budget(board: Board, project: str, prior: dict,
+                 now: Callable[[], datetime]) -> tuple:
+    """The pool's budget when today's spend is past the warning share, and
+    its line, logged only when the day or stage differs from the last pass's."""
+    pool = pool_budget.current(board, project, now())
+    changed = pool and _stage_key(pool) != prior.get("pool_budget")
+    return pool, [pool_budget.describe(pool)] if changed else []
+
+
 def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitHub] = None,
              secret: Optional[str] = None, now: Callable[[], datetime] = datetime.now,
              log_bytes: int = LOG_BYTES, log_keep: int = LOG_KEEP) -> dict:
     """One pr-watch pass under the project's lock, logged, with the health file
-    rewritten; raises Busy when another pass is running."""
+    rewritten; raises Busy when another pass is running. The log names
+    each task of the project finished since the last pass's cursor, then
+    each open one waiting for a claim, the pool's budget once its stage
+    changes past the warning share, then each action turned red (pr_actions)."""
     where = paths(board, project)
     secret = token() if secret is None else secret
     with lock(where.lock):
         started = _stamp(now)
-        result, lines, expiry = _watch(board, project, gh, secret, drafts)
-        lines = [redact(line, secret) for line in lines]
-        finished = _stamp(now)
         prior = read_health(where.health) or {}
+        cursor = board_now()
+        done = finished(board, project, prior.get("finished_cursor"))
+        if any(line.startswith("error: ") for line in done):
+            cursor = prior["finished_cursor"]
+        steps: dict = {}
+        result, lines, expiry = _watch(board, project, gh, secret, drafts, steps)
+        reads, open_lines = waiting(board, project)
+        turned = _actions(board, project, steps if steps or result == OK else None, reads, now)
+        pool, pool_lines = _pool_budget(board, project, prior, now)
+        lines = [redact(line, secret) for line in done + lines + open_lines + pool_lines + turned]
+        errors = [line for line in lines if " error: " in f" {line}"]
+        result = ERROR if result == OK and errors else result
+        ended = _stamp(now)
         health = {
             "project": project,
-            "last_pass": {"started": started, "finished": finished, "result": result,
+            "last_pass": {"started": started, "finished": ended, "result": result,
                           "actions": [line for line in lines if ACTED.search(line)],
-                          "errors": [line for line in lines if " error: " in f" {line}"]},
-            "last_ok": finished if result == OK else prior.get("last_ok"),
+                          "errors": errors,
+                          "finished_tasks": [line for line in done if line not in errors],
+                          "waiting_reads": reads,
+                          "turned_red": [line for line in lines if line.startswith("red: ")],
+                          "pool_budget": pool_budget.describe(pool) if pool else None},
+            "last_ok": ended if result == OK else prior.get("last_ok"),
             "errors_in_a_row": 0 if result == OK else int(prior.get("errors_in_a_row", 0)) + 1,
             "token_expires": expiry or prior.get("token_expires"),
+            "finished_cursor": cursor,
+            "pool_budget": _stage_key(pool),
         }
         append_log(where.log, [f"{started} {line}" for line in lines]
-                   + [f"{finished} pass {result}"], log_bytes, log_keep)
+                   + [f"{ended} pass {result}"], log_bytes, log_keep)
         _write_health(where.health, health)
     return health
 
@@ -184,8 +268,9 @@ def _expires_at(text: str) -> Optional[datetime]:
 
 def problems(health: Optional[dict], now: datetime, stale_minutes: float = STALE_MINUTES,
              errors_in_a_row: int = ERRORS_IN_A_ROW,
-             expiry_days: float = EXPIRY_DAYS) -> List[str]:
-    """Why the reviewer needs attention, or an empty list; now is timezone-aware."""
+             expiry_days: float = EXPIRY_DAYS, actions: Optional[dict] = None) -> List[str]:
+    """Why the reviewer needs attention, or an empty list, red actions last;
+    now is timezone-aware."""
     if not health:
         return ["no pass has written a health file yet"]
     out, last = [], health.get("last_pass") or {}
@@ -206,4 +291,4 @@ def problems(health: Optional[dict], now: datetime, stale_minutes: float = STALE
     expires = _expires_at(health.get("token_expires") or "")
     if expires and expires - now <= timedelta(days=expiry_days):
         out.append(f"the token expires at {health['token_expires']}")
-    return out
+    return out + pr_actions.red_lines(actions, now)

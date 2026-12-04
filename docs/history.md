@@ -372,6 +372,61 @@ changed.
   when the disk's differs, and audits it; a claim records the code that
   made it, and an answer under other code is refused until the worker
   claims again. Server 0.13.0. Tests 387.
+- Holds are visible, board b11 (ADR-0006): a task's view and list row
+  show the worker patterns it is held for, and a list row a pair's side;
+  `list --claimable-by` and `list_tasks`'s `claimable_by` list what a
+  named worker may claim. Server 0.14.0.
+- Finished tasks reach their poster, board b12 (ADR-0006): a finished
+  task records when it finished; `list --finished-since` and `--poster`,
+  and `list_tasks`'s `finished_since` and `poster`, list the tasks
+  finished since a time; each pr-watch pass logs the tasks finished since
+  the one before. Server 0.15.0. Tests 389.
+- The thirty-second measurement registered (ADR-0002): Havne's context
+  per call after two levers, with its baseline from
+  `scripts/token_burn.py`, which counts an agent project's
+  main-session calls, context per call and tool traffic between two
+  times. Tests 393.
+- Each pr-watch pass lists the reads waiting for a claim (ADR-0013
+  amendment): a `waiting:` log line per open task of the project, and
+  `last_pass.waiting_reads` in the health file with its pull request,
+  head, side and the workers it is held for. Tests 394.
+- The attribution check skips commit messages when no merge the
+  repository allows carries them to the base branch: squash merges only,
+  titled by the pull request with its body or no message (ADR-0013
+  amendment); unreadable settings check them. Tests 395.
+- The checks before an approval count only the newest check run of each
+  workflow and name, so a rerun that passed supersedes an older failure,
+  and read every page of check runs (ADR-0013 amendment). Tests 397.
+- Concurrent agent calls (ADR-0017): a semaphore caps the model requests
+  a process has in flight (`LLMORCH_MAX_INFLIGHT_CALLS`, default 1); above
+  one, a round's reviewer and engineer calls run at once with the same
+  requests. An optional budget bounds a whole call
+  (`LLMORCH_CALL_TIMEOUT_S`), and request failures back off with jitter.
+  At the default, every request is the same as before. Tests 403.
+- pr-watch checks the refused text again after an APPROVE: a match posts
+  one REQUEST_CHANGES, and the approval is posted again from the same read
+  once the text is gone. `refuse_pr_headings` refuses strings in the body's
+  Markdown headings alone (ADR-0013 amendment). Tests 405.
+- The review queue runs a finished job's metrics before the job shows as
+  finished, so a caller that saw it finish also sees it counted. MCP
+  tests 75.
+- A headless worker pool (ADR-0006 amendment, board b13): `worker-pool`
+  claims pull request reads, unpaired or side A, as `havne-sub-pool-*`
+  and answers each with the model command in the project's `pool` entry,
+  no tools, the strong model for `core/`, `safety` or `abi` and the light
+  one otherwise; the model is kept with the attempt. The 31st's side A
+  may come from the pool (ADR-0002 amendment). Tests 411.
+- The thirty-first measurement ends early at 10 pairs (ADR-0002
+  amendment): Lumo's 3 blockers cannot reach rule R1's 60% lower bound,
+  so core and safety stay with Havne's sessions; no more pairs are
+  posted. Concurrent agent calls are not measured on one 12 GB GPU
+  (ADR-0017 amendment); the default stays one call at a time.
+- The checks before an approval count only the check runs of each
+  workflow's newest run, so a run canceled by concurrency, its matrix
+  names never expanded, no longer holds a green head, and a newer canceled
+  run holds an older green one; a newest run that is unfinished or did not
+  pass, with no check run showing it, holds the approval (ADR-0013
+  amendment). Tests 419.
 
 ## Features and measurements, in detail
 

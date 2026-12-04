@@ -1,6 +1,5 @@
 """The next safe step for each open pull request (ADR-0013); GitHub only through pr_review's gh."""
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -39,10 +38,12 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
 
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
-               drafts: bool = False, fetch: bool = False) -> List[str]:
+               drafts: bool = False, fetch: bool = False,
+               steps: Optional[Dict[int, dict]] = None) -> List[str]:
     """One pass over the open pull requests: one line per pull request saying
     what was done or what it waits on, then one per worktree pruned. With
-    fetch, the heads and bases the clone lacks are fetched first."""
+    fetch, the heads and bases the clone lacks are fetched first. steps, when
+    given, gets each pull request's head, draft flag and step text."""
     proj = pr_review.github_project(board, project)
     gh = gh or GitHub(proj.github)
     held = holds(board, project)
@@ -50,9 +51,12 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     lines = pr_review.fetch(proj, pulls) if fetch else []
     for pull in pulls:
         try:
-            lines.append(f"#{pull['number']} {_step(board, proj, gh, pull, held, drafts)}")
+            step = _step(board, proj, gh, pull, held, drafts)
         except (TaskError, ProjectError) as exc:
-            lines.append(f"#{pull['number']} error: {exc}")
+            step = f"error: {exc}"
+        lines.append(f"#{pull['number']} {step}")
+        if steps is not None:
+            steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
     return lines + pr_review.prune_worktrees(board, proj)
 
 
@@ -82,6 +86,13 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
     if record["review"]:
+        if record["review"]["event"] == pr_review.APPROVE:
+            try:
+                acted = pr_review.recheck(gh, proj, number, head, path, record)
+            except NotGreen as exc:
+                return _not_green("the approval again", exc)
+            if acted:
+                return acted
         return f"reviewed: {record['review']['event']} at {head[:12]}"
     view = board.peek(record["task_id"])
     if view["state"] in (OPEN, CLAIMED):
@@ -97,14 +108,14 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         out = pr_review.review(board, proj.name, number, gh, require_checks=True)
     except NotGreen as exc:
         return _not_green("the approval", exc)
-    return f"posted: {out['review']['event']} at {head[:12]}"
+    return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
 
 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
                 matches: list) -> str:
     """Posts the COMMENT naming the refused lines, unless the same lines were named last time."""
     where = ", ".join(w for w, _ in matches)
-    digest = hashlib.sha256(json.dumps(matches).encode("utf-8")).hexdigest()
+    digest = pr_review.attribution_digest(matches)
     path = board.dir.parent / "pr_attribution.json"
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if data.get(proj.name, {}).get(str(number)) == digest:
@@ -118,13 +129,18 @@ def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
 def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
     try:
         out = pr_review.reapprove(board, proj.name, number, gh)
-        return f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}"
+        return (f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}"
+                + _noted(out))
     except NotGreen as exc:
         return _not_green("a re-approval", exc)
     except NotEligible:
         pass
     return _submitted(pr_review.submit(board, proj.name, number, gh), head)
 
+
+
+def _noted(record: dict) -> str:
+    return f"; {record['attribution_note']}" if record.get("attribution_note") else ""
 
 def _submitted(out: dict, head: str) -> str:
     if out["task_id"] is None:
