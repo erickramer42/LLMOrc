@@ -16,7 +16,7 @@ for p in (TESTS.parent, TESTS):
 from tasks import cost_view, pool_budget  # noqa: E402
 from tasks.board import Board, TaskError  # noqa: E402
 
-ADR = TESTS.parent / "docs" / "decisions" / "0002-adjudication-and-fp-remediation.md"
+ADR_SECTIONS = TESTS.parent / "docs" / "decisions" / "0002"
 POOL = {"command": ["model-cli", "--model", "{model}"], "strong_model": "strong-1",
         "light_model": "light-1", "workers": "demo-pool-", "daily_usd": 10,
         "light_overflow_usd": 5}
@@ -99,7 +99,7 @@ class CostViewTests(unittest.TestCase):
         self.assertEqual(claim["open_now"], {"n": 1, "median_minutes": 40.0, "p90_minutes": 40.0})
 
     def test_each_measured_figure_is_in_its_adr_0002_section(self):
-        text = ADR.read_text(encoding="utf-8")
+        text = "".join(p.read_text(encoding="utf-8") for p in sorted(ADR_SECTIONS.glob("*.md")))
         for row in cost_view.savings():
             heading = f"## {row['measurement']}\n"
             self.assertIn(heading, text, row["measurement"])

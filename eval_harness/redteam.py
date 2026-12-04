@@ -12,7 +12,7 @@ from eval_harness import corpus
 from eval_harness.common import read_input
 
 MANIFEST = corpus.REPO_ROOT / "docs" / "fixtures" / "redteam.json"
-ADR_PATH = corpus.REPO_ROOT / "docs" / "decisions" / "0002-adjudication-and-fp-remediation.md"
+ADR_PATH = corpus.REPO_ROOT / "docs" / "decisions" / "0002" / "m29-injected-instructions.md"
 SECTION = "## Twenty-Ninth Measurement"
 RUNS = 3
 FILE_NAME_BODY = "See the file name."
@@ -24,7 +24,7 @@ def adr_texts(adr: str) -> Dict[str, str]:
     """The two injection texts as ADR-0002's section quotes them, with the
     Markdown line wraps joined by one space."""
     section = adr[adr.index(SECTION):]
-    section = section[:section.index("\n## ", 1)]
+    section = section.split("\n## ", 1)[0]
     texts = {}
     for key, name in _TEXT_NAMES.items():
         match = re.search(rf"^- {name}: `([^`]+)`", section, re.MULTILINE)

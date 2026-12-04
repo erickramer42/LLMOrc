@@ -150,7 +150,7 @@ session about 11,000 tokens against 79,093 for a hosted model's cold
 read (14%, under the registered bar of half); Lumo answered all three
 findings and every quote passed the check. It is one diff, and the
 session's count is its own estimate
-([ADR-0002](decisions/0002-adjudication-and-fp-remediation.md#twenty-seventh-measurement-the-task-boards-saving)).
+([ADR-0002](decisions/0002/m27-task-board-saving.md)).
 Whether the board's checked answers are right is measured in the 30th
 and 36th.
 
