@@ -1,0 +1,7 @@
+{
+  "source": "<where the list prices come from, and the date read>",
+  "prices": {
+    "<model id prefix>": {"input": 4.0, "output": 20.0, "cache_read": 0.4},
+    "<another model id prefix>": {"input": 1.0, "output": 5.0, "cache_read": 0.1}
+  }
+}

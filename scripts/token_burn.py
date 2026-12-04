@@ -1,7 +1,8 @@
-"""Counts an agent project's model calls, context and tool traffic from its main-session transcripts; reads files only."""
+"""Counts an agent project's model calls, context, tool traffic and list-price cost estimate from its main-session transcripts; reads files only."""
 
 import argparse
 import json
+import os
 import re
 import sys
 from collections import Counter
@@ -12,6 +13,8 @@ from typing import Iterator, List, Optional
 READ_BASH = re.compile(r"(?:^|[\s;&|(])(?:sed\s+-n|grep|cat)\b")
 WHERE = re.compile(r"agent_tools\S*\s+where\b")
 TOOL_RESULT, PEER, NOTICE, OTHER = "tool result", "peer message", "task notification", "user or other"
+BUCKETS = ("input", "cache_write_5m", "cache_write_1h", "cache_read", "output")
+WRITE_5M, WRITE_1H, FAST = 1.25, 2.0, 2.0
 
 
 def parse_time(text: str) -> datetime:
@@ -67,11 +70,61 @@ def _blocks(content, kind: str) -> List[dict]:
         if isinstance(content, list) else []
 
 
+def prices_path() -> Path:
+    return Path(os.environ.get("LLMORCH_PRICES_FILE")
+                or Path(__file__).resolve().parent.parent / "prices.json")
+
+
+def load_prices(path: Path) -> dict:
+    """{model id prefix: (input, output, cache read)} list dollars per million
+    tokens from the prices file (prices.example.json shows the shape); raises
+    ValueError on a file that does not hold them."""
+    try:
+        given = json.loads(path.read_text(encoding="utf-8"))["prices"]
+        return {name: tuple(float(row[k]) for k in ("input", "output", "cache_read"))
+                for name, row in given.items()}
+    except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{path.name} holds no prices: {type(exc).__name__} {exc}") from None
+
+
+def price_of(prices: dict, model: Optional[str]) -> Optional[tuple]:
+    """The model's prices by its longest listed id prefix; None for a model not listed."""
+    names = [name for name in prices if (model or "").startswith(name)]
+    return prices[max(names, key=len)] if names else None
+
+
+def buckets(usage: dict) -> dict:
+    """A call's tokens by billing bucket; cache writes without a TTL split count as 5-minute."""
+    split = usage.get("cache_creation") or {}
+    hour = split.get("ephemeral_1h_input_tokens") or 0
+    five = split.get("ephemeral_5m_input_tokens")
+    if five is None:
+        five = (usage.get("cache_creation_input_tokens") or 0) - hour
+    return {"input": usage.get("input_tokens") or 0, "cache_write_5m": five,
+            "cache_write_1h": hour, "cache_read": usage.get("cache_read_input_tokens") or 0,
+            "output": usage.get("output_tokens") or 0}
+
+
+def estimate_usd(prices: dict, model: Optional[str], tokens: dict,
+                 fast: bool = False) -> Optional[float]:
+    """The call's cost at list prices, an estimate: no discounts, batch or
+    regional pricing; fast mode at twice the standard rates."""
+    price = price_of(prices, model)
+    if price is None:
+        return None
+    given, output, read = price
+    per_million = (tokens["input"] * given + tokens["cache_write_5m"] * given * WRITE_5M
+                   + tokens["cache_write_1h"] * given * WRITE_1H
+                   + tokens["cache_read"] * read + tokens["output"] * output)
+    return per_million / 1e6 * (FAST if fast else 1.0)
+
+
 class Tally:
     def __init__(self, since: datetime, until: Optional[datetime]):
         self.since, self.until = since, until
         self.calls, self.tools, self.result_chars = {}, {}, Counter()
         self.sessions = set()
+        self.usage = {}
 
     def inside(self, entry: dict) -> bool:
         try:
@@ -98,6 +151,9 @@ class Tally:
                     "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                 key = message.get("id") or f"{path.name}:{n}"
                 self.calls[key] = (context, self.calls.get(key, (0, trigger))[1])
+                day = parse_time(entry["timestamp"]).astimezone().date().isoformat()
+                self.usage[key] = (day, path.stem, message.get("model"), buckets(usage),
+                                   usage.get("speed") == "fast")
                 self.sessions.add(path.stem)
                 for block in _blocks(content, "tool_use"):
                     self.tools[block.get("id")] = _tool_kind(block)
@@ -134,6 +190,45 @@ def report(tally: Tally) -> List[str]:
             f"tool result text {chars} chars; file reading {_pct(read_chars, chars)}"]
 
 
+def totals(tally: Tally, by: str, prices: dict) -> List[dict]:
+    """Calls, tokens by bucket and the list-price estimate per local day
+    (by "day") or per session (by "session"), oldest first; a model with no
+    listed price adds its tokens and its calls to unpriced_calls, not dollars."""
+    rows = {}
+    for day, session, model, tokens, fast in tally.usage.values():
+        key = day if by == "day" else session
+        row = rows.setdefault(key, {by: key, "first_day": day, "calls": 0,
+                                    **{b: 0 for b in BUCKETS},
+                                    "estimate_usd": 0.0, "unpriced_calls": 0})
+        row["first_day"] = min(row["first_day"], day)
+        row["calls"] += 1
+        for b in BUCKETS:
+            row[b] += tokens[b]
+        dollars = estimate_usd(prices, model, tokens, fast)
+        if dollars is None:
+            row["unpriced_calls"] += 1
+        else:
+            row["estimate_usd"] += dollars
+    ordered = sorted(rows.values(), key=lambda r: (r["first_day"], r[by]))
+    for row in ordered:
+        row["estimate_usd"] = round(row["estimate_usd"], 2)
+        if by == "day":
+            del row["first_day"]
+    return ordered
+
+
+def totals_report(tally: Tally, prices: dict) -> List[str]:
+    lines = ["list-price estimate (USD; not a bill: no discounts or plan pricing)"]
+    for by in ("day", "session"):
+        lines.append(f"per {by}: calls, input, cache write 5m, cache write 1h, cache read, "
+                     "output, estimate")
+        for row in totals(tally, by, prices):
+            unpriced = f" ({row['unpriced_calls']} calls unpriced)" if row["unpriced_calls"] else ""
+            lines.append(f"  {row[by]} {row['calls']} " + " ".join(str(row[b]) for b in BUCKETS)
+                         + f" ${row['estimate_usd']:.2f}{unpriced}")
+    return lines
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Count main-session model calls and tool traffic in an agent "
@@ -141,17 +236,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("transcripts", type=Path, help="the folder of one project's session transcripts")
     parser.add_argument("since")
     parser.add_argument("until", nargs="?")
+    parser.add_argument("--totals", action="store_true",
+                        help="also print per-day and per-session tokens and a list-price estimate")
+    parser.add_argument("--prices", type=Path, default=None,
+                        help="the prices file for --totals (default: LLMORCH_PRICES_FILE, "
+                             "else prices.json at the repo root)")
     args = parser.parse_args(argv)
     try:
         tally = Tally(parse_time(args.since), parse_time(args.until) if args.until else None)
-    except ValueError as exc:
+        prices = load_prices(args.prices or prices_path()) if args.totals else {}
+    except (ValueError, OSError) as exc:
         parser.error(str(exc))
     if not args.transcripts.is_dir():
         parser.error(f"{args.transcripts} is not a folder")
     for path in sorted(args.transcripts.glob("*.jsonl")):
         if datetime.fromtimestamp(path.stat().st_mtime).astimezone() >= tally.since:
             tally.session(path)
-    print("\n".join(report(tally)))
+    print("\n".join(report(tally) + (totals_report(tally, prices) if args.totals else [])))
     return 0
 
 

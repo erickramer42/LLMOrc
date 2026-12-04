@@ -52,14 +52,14 @@ A separate package on top of the core ([ADR-0003](decisions/0003-mcp-server.md),
 | `mcp_server/metrics.py` | Counters and histograms in the Prometheus text format, and the `/metrics` endpoint for a read token ([ADR-0010](decisions/0010-request-ids-and-metrics.md)). |
 | `mcp_server/guard.py` | The middleware around every tool call and resource read: the caller, its scopes, the per-caller limits and the audit line; and the wrapper that audits HTTP requests refused before MCP. |
 | `mcp_server/tokens.py` | The token file (ids, scopes, SHA-256 hashes), minting and revoking, and the SDK token verifier over it. |
-| `mcp_server/web.py` | The optional web API under `/api`, its event stream, and the built dashboard under `/ui` ([ADR-0015](decisions/0015-web-api-and-dashboard.md)). |
+| `mcp_server/web.py` | The optional web API under `/api`, its event stream, the admin-only cost view, and the built dashboard under `/ui` ([ADR-0015](decisions/0015-web-api-and-dashboard.md)). |
 | `mcp_server/health.py` | The `/healthz` and `/readyz` probes ([ADR-0014](decisions/0014-containers.md)). |
 | `mcp_server/http_server.py` | Streamable HTTP: the startup checks (loopback or TLS, tokens present), Host and Origin checks, the app served by `uvicorn`. |
 | `requirements-mcp.txt` | `requirements.txt` plus the pinned SDK, `mcp==2.3.0`. |
 | `requirements-web.txt` | `requirements-mcp.txt` plus the pinned FastAPI, for the web API. |
 | `requirements-otel.txt` | `requirements-mcp.txt` plus the pinned OpenTelemetry API, SDK and OTLP/HTTP exporter, for the optional traces. |
 | `tests_mcp/test_server.py` | The server's tests: an in-process MCP client against the fake model, and a stdio launch from another directory. |
-| `tests_mcp/test_web.py` | The web API: tokens, scopes and tenants on every answer, the event stream to a review's end, the dashboard's files, and the Host check. |
+| `tests_mcp/test_web.py` | The web API: tokens, scopes and tenants on every answer, the event stream to a review's end, the cost view's admin rule and damaged-ledger answer, the dashboard's files, and the Host check. |
 | `tests_mcp/test_tracing.py` | The traces: a faked job's span tree and attributes, and no setting or no extra meaning no tracing. |
 | `tests_mcp/test_durable.py` | Durable jobs (a crash after round 1 resumes at round 2 with one record, recovery by stored state, idempotency, cancel) and the metrics. |
 | `tests_mcp/test_tenancy.py` | Tenancy: another tenant's review refused and audited on every read path, a tenant quota, the queue taking tenants in turn, tenant tokens and the quota table. |
@@ -82,14 +82,17 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tasks/pr_actions.py` | The action list `pr-watch-service` rewrites: whose move each open pull request and read waits on, since when, and which are red ([ADR-0013](decisions/0013-pr-reviews.md)); what `pr-actions` prints. |
 | `tasks/pr_notify.py` | Sends the author's agent session each pull request newly at the author's move, once, over its local messaging pipe, and saves that session's socket for `pr-notify-inbox` ([ADR-0013](decisions/0013-pr-reviews.md)). |
 | `tasks/worker_pool.py` | `worker-pool`: one locked, logged pass that claims a project's open large diff reads from any poster (unpaired or side A) and answers each with the headless model command in its `pool` entry, the model chosen by paths and labels ([ADR-0006](decisions/0006-task-board.md)). |
+| `tasks/cost_view.py` | The cost view's figures, files only: pool spend per day against the cap by pair side, dollars per read by model, reads by worker and time to first claim from the task records, the measured savings file, and session usage from transcripts ([ADR-0015](decisions/0015-web-api-and-dashboard.md)). |
 | `tasks/pool_budget.py` | The worker pool's cost ledger (`<records>/worker_pool/<name>.costs.jsonl`), a local day's spend and its stage against `daily_usd` and `light_overflow_usd` ([ADR-0006](decisions/0006-task-board.md)). |
 | `tasks/pr_service.py` | `pr-watch` for a scheduler: one pass under a lock, its rotating log, the health file and the thresholds `pr-watch-health` checks; the token from the environment, redacted from every line written. |
 | `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `withdraw`, `claim`, `submit-result`, `pr-submit`, `pr-review`, `pr-reapprove`, `pr-watch`, `pr-hold`, `pr-watch-service`, `pr-watch-health`, `pr-actions`, `pr-notify-inbox`, `worker-pool`, `worker-pool-health`, `rules`. |
 | `scripts/run_tasks.py` | `python -m tasks` from any working directory, for a scheduled task. |
 | `scripts/pr_watch_alert.ps1` | A Windows notification when `pr-watch-health` exits 1, for a scheduled task. |
 | `scripts/main_pull.py` | Fast-forwards the checkout that serves the board to `origin/dev` once that commit's push CI run passed; names the files the MCP server imports and does not reload, which need a restart, and refuses those or a board-code change while a task is claimed. |
-| `scripts/token_burn.py` | An agent project's main-session calls, context per call and tool traffic between two times, from its transcripts (ADR-0002, thirty-second measurement). |
+| `scripts/token_burn.py` | An agent project's main-session calls, context per call and tool traffic between two times, from its transcripts (ADR-0002, thirty-second measurement); with `--totals`, per-day and per-session tokens and a list-price estimate. |
 | `projects.example.json` | The shape of the git-ignored `projects.json`. |
+| `prices.example.json` | The shape of the git-ignored `prices.json`, the list prices behind the session cost estimate. |
+| `docs/measured_savings.json` | The measured savings and baselines the cost view shows, each with its sample and ADR-0002 section. |
 | `tests/test_tasks.py` | The board's tests on a temporary repository with a worktree. |
 | `tests/test_tasks_large_diff.py` | `large_diff_read`'s tests on the same repository. |
 | `tests/test_pr_review.py` | Pull request reviews against a fake `gh`. |
@@ -101,7 +104,8 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tests/test_pr_notify.py` | The push to the author's session: its wire format, a real pipe or socket, each item once. |
 | `tests/test_worker_pool.py` | The worker pool with the model command and `gh` faked: which reads it claims, the model, the pool entry's checks, the retry, failures that send nothing, the cap on reads at once, and the day budget's ledger and stages. |
 | `tests/test_main_pull.py` | `scripts/main_pull.py` against a fake `git`, `gh` and board list; its file lists pinned against the board hash and the server's imports. |
-| `tests/test_token_burn.py` | `scripts/token_burn.py` on a synthetic transcript. |
+| `tests/test_token_burn.py` | `scripts/token_burn.py` on a synthetic transcript, and its totals' pricing. |
+| `tests/test_cost_view.py` | The cost view's figures over a ledger and task records, and each measured figure against its ADR-0002 section. |
 
 ## Agent tools
 
@@ -205,7 +209,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_pr_notify.py` | The push to the author's session: the frames pinned byte for byte, every byte over one real pipe or socket, the hook command, each item sent once and kept while the session is closed. |
 | `tests/test_profiles.py` | Project profiles: Havne's composed prompts, layer notes, path-to-layer table, transcripts and fingerprints pinned byte for byte; the toy profile's review of its fixture; `--project` selection ([ADR-0016](decisions/0016-project-profiles.md)). |
 | `Dockerfile`, `.dockerignore` | The server's image: pinned Python, git, the tracing extra, an unprivileged user, `/data` as the volume. |
-| `web/` | The dashboard: React and TypeScript built by Vite (`package.json` pins every package; `src/api.ts` the API client and the event stream reader, `src/App.tsx` the pages). |
+| `web/` | The dashboard: React and TypeScript built by Vite (`package.json` pins every package; `src/api.ts` the API client and the event stream reader, `src/App.tsx` the pages, `src/Costs.tsx` the Costs page). |
 | `compose.yaml` | The server, Ollama with the GPU, and Jaeger under the `tracing` profile. |
 | `deploy/k8s/llmorch.yaml` | An example Kubernetes deployment: one replica, a read-only root, the token file from a Secret, the probes. |
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no Ollama: the compile check and the regression suite with `requirements.txt` alone, then both suites with `requirements-otel.txt`; the image built, the MCP tests run inside it, and its probes checked; the dashboard type-checked and built. |

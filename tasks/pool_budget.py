@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import List, NamedTuple, Optional
 
 from tasks.board import Board, TaskError
+from tasks.projects import ProjectError
 
 OPEN, WARNING, LIGHT_ONLY, REACHED = "open", "warning", "light only", "budget reached"
 WARN_SHARE = 0.8
@@ -14,6 +15,26 @@ WARN_SHARE = 0.8
 class Limits(NamedTuple):
     daily_usd: float
     light_overflow_usd: float
+
+
+def limits(project: str, entry: dict) -> Limits:
+    """The pool entry's day cap and light overflow; raises ProjectError."""
+    daily, overflow = entry.get("daily_usd"), entry.get("light_overflow_usd", 0)
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (daily, overflow)
+               ) or daily <= 0 or overflow < 0:
+        raise ProjectError(f"project {project!r}: pool takes daily_usd, a positive number of "
+                           "dollars, and light_overflow_usd, zero or more")
+    return Limits(float(daily), float(overflow))
+
+
+def configured(projects_file: Path, project: str) -> Optional[Limits]:
+    """The project's pool limits in the projects file; None when it has no
+    pool; raises ProjectError on a pool whose limits are not numbers."""
+    try:
+        entry = json.loads(projects_file.read_text(encoding="utf-8"))["projects"][project]["pool"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return limits(project, entry) if isinstance(entry, dict) else None
 
 
 def folder(board: Board) -> Path:
@@ -53,22 +74,28 @@ def append(path: Path, entries: List[dict]) -> None:
         f.writelines(json.dumps(e, ensure_ascii=False) + "\n" for e in entries)
 
 
-def spent(path: Path, day: str) -> tuple:
-    """(dollars, reads) the ledger holds for the day; raises TaskError on a
-    line that is not a ledger entry, so an unreadable ledger claims nothing."""
-    total, reads = 0.0, 0
+def entries(path: Path) -> List[dict]:
+    """Every ledger entry, cost as a float; raises TaskError on a line that
+    is not a ledger entry, so an unreadable ledger claims nothing."""
+    rows = []
     if not path.is_file():
-        return total, reads
+        return rows
     for n, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         try:
             item = json.loads(text)
-            cost = float(item["cost_usd"])
-            same_day = item["day"] == day
+            item["cost_usd"] = float(item["cost_usd"])
+            if not isinstance(item["day"], str):
+                raise TypeError
         except (ValueError, KeyError, TypeError):
             raise TaskError(f"{path.name} line {n} is not a ledger entry") from None
-        if same_day:
-            total, reads = total + cost, reads + 1
-    return round(total, 4), reads
+        rows.append(item)
+    return rows
+
+
+def spent(path: Path, day: str) -> tuple:
+    """(dollars, reads) the ledger holds for the day."""
+    costs = [e["cost_usd"] for e in entries(path) if e["day"] == day]
+    return round(sum(costs), 4), len(costs)
 
 
 def stage(dollars: float, limits: Limits) -> str:

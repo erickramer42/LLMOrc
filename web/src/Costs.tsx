@@ -1,0 +1,343 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  ApiError,
+  CostView,
+  SessionView,
+  Spread,
+  getCosts,
+  getSessionCosts,
+} from "./api";
+
+const SIDES: { key: string; label: string }[] = [
+  { key: "single", label: "One reader" },
+  { key: "A", label: "Side A" },
+  { key: "B", label: "Side B" },
+];
+const RANGES = [7, 14, 30];
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+const tokens = (n: number) =>
+  n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
+    : n >= 1e3 ? `${(n / 1e3).toFixed(0)}K` : `${n}`;
+const minutes = (n: number | null) => (n === null ? "none" : `${n} min`);
+
+interface Segment {
+  key: string;
+  label: string;
+  value: number;
+}
+
+interface Column {
+  label: string;
+  title: string;
+  segments: Segment[];
+}
+
+interface Rule {
+  value: number;
+  label: string;
+}
+
+function niceMax(top: number): number {
+  if (top <= 0) return 1;
+  const step = 10 ** Math.floor(Math.log10(top));
+  return Math.ceil(top / step) * step;
+}
+
+function StackedBars({ columns, rules = [], format, name }: {
+  columns: Column[];
+  rules?: Rule[];
+  format: (n: number) => string;
+  name: string;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const width = 640;
+  const height = 220;
+  const pad = { left: 52, right: 96, top: 10, bottom: 26 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const totals = columns.map((c) => c.segments.reduce((s, g) => s + g.value, 0));
+  const top = niceMax(Math.max(...totals, ...rules.map((r) => r.value), 0) * 1.05);
+  const y = (v: number) => pad.top + plotH - (v / top) * plotH;
+  const slot = plotW / Math.max(columns.length, 1);
+  const barW = Math.max(4, Math.min(32, slot - 6));
+  const every = Math.ceil(columns.length / 10);
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => t * top);
+  const shown = hover === null ? null : columns[hover];
+  return (
+    <div className="chart" onPointerLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={name}>
+        {ticks.map((t) => (
+          <g key={t}>
+            <line className="grid" x1={pad.left} x2={pad.left + plotW} y1={y(t)} y2={y(t)} />
+            <text className="tick" x={pad.left - 6} y={y(t) + 4} textAnchor="end">{format(t)}</text>
+          </g>
+        ))}
+        {columns.map((c, i) => {
+          const x = pad.left + i * slot + (slot - barW) / 2;
+          let base = 0;
+          const filled = c.segments.filter((g) => g.value > 0);
+          return (
+            <g key={c.title} className={hover === i ? "lifted" : ""}>
+              {filled.map((g, j) => {
+                const y0 = y(base);
+                base += g.value;
+                const h = Math.max(0, y0 - y(base) - (j < filled.length - 1 ? 2 : 0));
+                const r = j === filled.length - 1 ? Math.min(4, h, barW / 2) : 0;
+                const yt = y0 - h;
+                return (
+                  <path key={g.key} className={`fill-${g.key}`}
+                        d={`M${x},${y0} V${yt + r} Q${x},${yt} ${x + r},${yt} H${x + barW - r}
+                            Q${x + barW},${yt} ${x + barW},${yt + r} V${y0} Z`} />
+                );
+              })}
+              {i % every === 0 && (
+                <text className="tick" x={x + barW / 2} y={height - 8} textAnchor="middle">{c.label}</text>
+              )}
+              <rect className="hit" x={pad.left + i * slot} y={pad.top} width={slot} height={plotH}
+                    tabIndex={0} aria-label={`${c.title}: ${format(totals[i])}`}
+                    onPointerMove={() => setHover(i)} onFocus={() => setHover(i)}
+                    onBlur={() => setHover(null)} />
+            </g>
+          );
+        })}
+        {rules.map((r) => (
+          <g key={r.label}>
+            <line className="rule" x1={pad.left} x2={pad.left + plotW} y1={y(r.value)} y2={y(r.value)} />
+            <text className="tick" x={pad.left + plotW + 4} y={y(r.value) + 4}>{r.label}</text>
+          </g>
+        ))}
+        <line className="axis" x1={pad.left} x2={pad.left + plotW} y1={y(0)} y2={y(0)} />
+      </svg>
+      {shown && hover !== null && (
+        <div className="tooltip" style={{ left: `${((pad.left + (hover + 0.5) * slot) / width) * 100}%` }}>
+          <div className="tip-title">{shown.title}</div>
+          <div><strong>{format(totals[hover])}</strong> total</div>
+          {shown.segments.length > 1 && shown.segments.map((g) => (
+            <div key={g.key}><span className={`key key-${g.key}`} /> <strong>{format(g.value)}</strong> {g.label}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Legend({ keys }: { keys: { key: string; label: string }[] }) {
+  return (
+    <p className="legend">
+      {keys.map((k) => (
+        <span key={k.key}><span className={`swatch fill-${k.key}`} />{k.label}</span>
+      ))}
+    </p>
+  );
+}
+
+function SpreadCells({ spread }: { spread: Spread }) {
+  return (
+    <>
+      <td className="num">{spread.n}</td>
+      <td className="num">{minutes(spread.median_minutes)}</td>
+      <td className="num">{minutes(spread.p90_minutes)}</td>
+    </>
+  );
+}
+
+function Pool({ view }: { view: CostView }) {
+  const { pool, board } = view;
+  const cap = pool.cap;
+  const sides = SIDES.filter((s) => pool.days.some((d) => d.by_side[s.key]));
+  const columns: Column[] = pool.days.map((d) => ({
+    label: d.day.slice(5),
+    title: `${d.day}: ${d.reads} reads${d.stage ? `, ${d.stage}` : ""}`,
+    segments: sides.map((s) => ({ key: s.key, label: s.label, value: d.by_side[s.key] ?? 0 })),
+  }));
+  const rules: Rule[] = cap
+    ? [{ value: cap.daily_usd, label: `cap ${usd(cap.daily_usd)}` },
+       ...(cap.light_overflow_usd
+         ? [{ value: cap.daily_usd + cap.light_overflow_usd,
+              label: `light to ${usd(cap.daily_usd + cap.light_overflow_usd)}` }]
+         : [])]
+    : [];
+  const today = pool.days[pool.days.length - 1];
+  const topPerRead = Math.max(...pool.by_model.map((m) => m.usd_per_read), 0.01);
+  const topDone = Math.max(...board.reads_by_worker.map((w) => w.done), 1);
+  return (
+    <>
+      <div className="tiles">
+        <div className="tile"><span className="tile-value">{usd(today?.spent_usd ?? 0)}</span>
+          spent today{cap ? ` of ${usd(cap.daily_usd)}` : ""}{today?.stage ? `, ${today.stage}` : ""}</div>
+        <div className="tile"><span className="tile-value">{usd(pool.spent_usd)}</span>
+          over {view.days} days, {pool.reads} reads</div>
+        <div className="tile"><span className="tile-value">
+          {pool.reads ? usd(pool.spent_usd / pool.reads) : "none"}</span> per read</div>
+        <div className="tile"><span className="tile-value">
+          {minutes(board.time_to_claim.all.median_minutes)}</span> median time to claim</div>
+      </div>
+
+      <h2 id="spend">Pool spend per day</h2>
+      {sides.length > 1 && <Legend keys={sides} />}
+      <StackedBars name="Pool spend per day against the cap" columns={columns} rules={rules}
+                   format={(n) => `$${Math.round(n)}`} />
+      {!cap && <p className="note">No pool in projects.json for {view.project}: no cap shown.</p>}
+
+      <h2 id="per-read">Dollars per read by model</h2>
+      <table>
+        <thead><tr><th>Model</th><th>Reader</th><th className="num">Reads</th>
+          <th className="num">Not done</th><th className="num">Spent</th><th>Per read</th></tr></thead>
+        <tbody>
+          {pool.by_model.map((m) => (
+            <tr key={`${m.model}-${m.side}`}>
+              <td>{m.model}</td>
+              <td>{SIDES.find((s) => s.key === m.side)?.label ?? m.side}</td>
+              <td className="num">{m.reads}</td><td className="num">{m.not_done}</td>
+              <td className="num">{usd(m.cost_usd)}</td>
+              <td><span className="inline-bar fill-single"
+                        style={{ width: `${(m.usd_per_read / topPerRead) * 8}rem` }} /> {usd(m.usd_per_read)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h2 id="workers">Reads by worker</h2>
+      <table>
+        <thead><tr><th>Worker</th><th>Done</th><th className="num">Failed</th>
+          <th className="num">Withdrawn</th><th className="num">Other</th></tr></thead>
+        <tbody>
+          {board.reads_by_worker.map((w) => (
+            <tr key={w.worker}>
+              <td>{w.worker}</td>
+              <td><span className="inline-bar fill-single" style={{ width: `${(w.done / topDone) * 8}rem` }} /> {w.done}</td>
+              <td className="num">{w.failed}</td><td className="num">{w.withdrawn}</td>
+              <td className="num">{w.other}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h2 id="claim">Time to first claim</h2>
+      <table>
+        <thead><tr><th>First claimed by</th><th className="num">Tasks</th>
+          <th className="num">Median</th><th className="num">p90</th></tr></thead>
+        <tbody>
+          {Object.entries(board.time_to_claim.by_worker).map(([worker, spread]) => (
+            <tr key={worker}><td>{worker}</td><SpreadCells spread={spread} /></tr>
+          ))}
+          <tr className="total"><td>All</td><SpreadCells spread={board.time_to_claim.all} /></tr>
+          <tr><td>Open now, waiting so far</td><SpreadCells spread={board.time_to_claim.open_now} /></tr>
+        </tbody>
+      </table>
+
+      <h2 id="savings">Measured savings and baselines (ADR-0002)</h2>
+      <table>
+        <thead><tr><th>Figure</th><th className="num">Value</th><th>Against</th><th>Sample</th>
+          <th>Result</th></tr></thead>
+        <tbody>
+          {view.savings.map((s) => (
+            <tr key={s.measure} title={s.measurement}>
+              <td>{s.measure} <span className="note">({s.kind})</span></td>
+              <td className="num">{s.value.toLocaleString()} {s.unit}</td>
+              <td>{s.against === null ? "" : `${s.against.toLocaleString()} ${s.unit}, ${s.against_label}`}</td>
+              <td>{s.sample}</td><td>{s.result}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+function Sessions({ token, days }: { token: string; days: number }) {
+  const [view, setView] = useState<SessionView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setError(null);
+    getSessionCosts(token, days).then(setView).catch((e: ApiError) => setError(`${e.status}: ${e.message}`));
+  }, [token, days]);
+  if (error) return <p className="note">Session usage: {error}</p>;
+  if (!view) return <p className="note">Loading session usage</p>;
+  const columns: Column[] = view.per_day.map((d) => ({
+    label: (d.day ?? "").slice(5),
+    title: `${d.day}: ${d.calls} calls`,
+    segments: [{ key: "single", label: "estimate", value: d.estimate_usd }],
+  }));
+  const unpriced = view.per_day.reduce((s, d) => s + d.unpriced_calls, 0);
+  return (
+    <>
+      <p className="note">{view.label}: list prices per token, no plan or discount. {view.sessions} sessions.
+        {unpriced ? ` ${unpriced} calls of an unlisted model are not priced.` : ""}</p>
+      <StackedBars name="Session usage per day, list-price estimate" columns={columns}
+                   format={(n) => `$${Math.round(n)}`} />
+      <table>
+        <thead><tr><th>Day</th><th className="num">Calls</th><th className="num">Cache read</th>
+          <th className="num">Cache write</th><th className="num">Output</th><th className="num">Estimate</th></tr></thead>
+        <tbody>
+          {view.per_day.map((d) => (
+            <tr key={d.day}><td>{d.day}</td><td className="num">{d.calls}</td>
+              <td className="num">{tokens(d.cache_read)}</td>
+              <td className="num">{tokens(d.cache_write_5m + d.cache_write_1h)}</td>
+              <td className="num">{tokens(d.output)}</td><td className="num">{usd(d.estimate_usd)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <h3>Costliest sessions</h3>
+      <table>
+        <thead><tr><th>Session</th><th>First day</th><th className="num">Calls</th>
+          <th className="num">Estimate</th></tr></thead>
+        <tbody>
+          {view.top_sessions.map((s) => (
+            <tr key={s.session}><td title={s.session}>{s.session?.slice(0, 8)}</td><td>{s.first_day}</td>
+              <td className="num">{s.calls}</td><td className="num">{usd(s.estimate_usd)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+export function Costs({ token }: { token: string }) {
+  const [project, setProject] = useState(() => sessionStorage.getItem("llmorch-project") ?? "");
+  const [days, setDays] = useState(14);
+  const [view, setView] = useState<CostView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(() => {
+    if (!token || !project) return;
+    getCosts(token, project, days)
+      .then((v) => {
+        setView(v);
+        setError(null);
+      })
+      .catch((e: ApiError) => setError(`${e.status}: ${e.message}`));
+  }, [token, project, days]);
+
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  return (
+    <section className={`costs ${view && view.project !== project ? "stale" : ""}`}>
+      <div className="filters">
+        <input placeholder="Project" value={project}
+               onChange={(e) => {
+                 sessionStorage.setItem("llmorch-project", e.target.value.trim());
+                 setProject(e.target.value.trim());
+               }} />
+        {RANGES.map((r) => (
+          <button key={r} className={r === days ? "chosen" : ""} onClick={() => setDays(r)}>
+            Last {r} days</button>
+        ))}
+        {view && <span className="note">as of {view.as_of.slice(0, 16).replace("T", " ")}</span>}
+      </div>
+      {error && <p className="error">{error}</p>}
+      {view && <Pool view={view} />}
+      {token && (
+        <>
+          <h2 id="sessions">Session usage (estimate)</h2>
+          <Sessions token={token} days={Math.min(days, 14)} />
+        </>
+      )}
+    </section>
+  );
+}

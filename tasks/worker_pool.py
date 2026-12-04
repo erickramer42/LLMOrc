@@ -91,16 +91,7 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
     if not isinstance(strong_paths, list) or not all(isinstance(p, str) for p in strong_paths):
         raise ProjectError(f"project {project!r}: pool.strong_paths takes a list of paths")
     return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
-                    _limits(project, entry))
-
-
-def _limits(project: str, entry: dict) -> pool_budget.Limits:
-    daily, overflow = entry.get("daily_usd"), entry.get("light_overflow_usd", 0)
-    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (daily, overflow)
-               ) or daily <= 0 or overflow < 0:
-        raise ProjectError(f"project {project!r}: pool takes daily_usd, a positive number of "
-                           "dollars, and light_overflow_usd, zero or more")
-    return pool_budget.Limits(float(daily), float(overflow))
+                    pool_budget.limits(project, entry))
 
 
 def eligible(board: Board, project: str, spec: PoolSpec) -> List[dict]:

@@ -55,3 +55,133 @@ pre {
 .note {
   font-family: monospace;
 }
+.costs, .chart {
+  --surface-1: #ffffff;
+  --text-secondary: #666666;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+}
+@media (prefers-color-scheme: dark) {
+  .costs, .chart {
+    --surface-1: #191919;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+  }
+}
+nav button, .filters button {
+  margin-right: 0.25rem;
+}
+button.chosen {
+  font-weight: 700;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.5rem 0 1rem;
+}
+.filters input {
+  width: 12rem;
+}
+.costs.stale > :not(.filters) {
+  opacity: 0.5;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+}
+.tile {
+  color: var(--text-secondary);
+}
+.tile-value {
+  display: block;
+  font-size: 1.6rem;
+  font-weight: 600;
+  color: CanvasText;
+}
+.chart {
+  position: relative;
+}
+.chart svg {
+  width: 100%;
+  height: auto;
+}
+.chart .grid {
+  stroke: #8883;
+}
+.chart .axis {
+  stroke: #888;
+}
+.chart .rule {
+  stroke: var(--text-secondary);
+  stroke-dasharray: 4 3;
+}
+.chart .tick {
+  font-size: 11px;
+  fill: var(--text-secondary);
+}
+.chart .hit {
+  fill: transparent;
+  outline: none;
+}
+.chart .lifted path {
+  filter: brightness(1.15);
+}
+.fill-single { fill: var(--series-1); background: var(--series-1); }
+.fill-A { fill: var(--series-2); background: var(--series-2); }
+.fill-B { fill: var(--series-3); background: var(--series-3); }
+.tooltip {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  background: Canvas;
+  border: 1px solid #8886;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.85rem;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.tip-title {
+  color: var(--text-secondary);
+}
+.key {
+  display: inline-block;
+  width: 0.8rem;
+  height: 2px;
+  vertical-align: middle;
+}
+.key-single { background: var(--series-1); }
+.key-A { background: var(--series-2); }
+.key-B { background: var(--series-3); }
+.legend span {
+  margin-right: 1rem;
+}
+.swatch {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 2px;
+  margin-right: 0.3rem;
+  vertical-align: middle;
+}
+.inline-bar {
+  display: inline-block;
+  height: 0.6rem;
+  border-radius: 0 2px 2px 0;
+  vertical-align: middle;
+}
+td.num, th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+tr.total td {
+  font-weight: 600;
+}
+.costs tbody tr:hover {
+  cursor: default;
+}

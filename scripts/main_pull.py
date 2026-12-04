@@ -19,7 +19,8 @@ RESTART_FILES = ("adjudication.py", "agent_client.py", "config.py", "debate.py",
                  "mcp_server/job_store.py", "mcp_server/jobs.py", "mcp_server/metrics.py",
                  "mcp_server/server.py", "mcp_server/task_tools.py", "mcp_server/tokens.py",
                  "mcp_server/tracing.py", "mcp_server/web.py", "profiles.py", "retrieval.py",
-                 "reviewer_prompt.py", "tasks/__init__.py")
+                 "reviewer_prompt.py", "scripts/token_burn.py", "tasks/__init__.py",
+                 "tasks/cost_view.py", "tasks/pool_budget.py")
 Run = Callable[[List[str], Optional[dict]], subprocess.CompletedProcess]
 
 

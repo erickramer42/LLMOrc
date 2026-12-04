@@ -475,6 +475,13 @@ changed.
   second; one side alone never approves a safety or abi pull request,
   and a file freezes only when both read it in full (ADR-0013 and
   ADR-0006 amendments; ADR-0002, Thirty-Fifth Measurement). Tests 447.
+- The cost view (ADR-0015 amendment): admin-only `/api/costs` and
+  `/api/costs/sessions` and the dashboard's Costs page show the pool's
+  spend per day against its cap by pair side, dollars per read by model,
+  reads by worker, time to first claim, the measured savings with their
+  samples, and session usage with a list-price estimate;
+  `scripts/token_burn.py --totals` prints the per-day and per-session
+  figures. Server 0.16.0. Tests 452.
 
 ## Features and measurements, in detail
 

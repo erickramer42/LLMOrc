@@ -94,3 +94,93 @@ export async function followReview(
     }
   }
 }
+
+export interface PoolDay {
+  day: string;
+  spent_usd: number;
+  reads: number;
+  by_side: Record<string, number>;
+  stage: string | null;
+}
+
+export interface ModelRow {
+  model: string;
+  side: string;
+  reads: number;
+  not_done: number;
+  cost_usd: number;
+  usd_per_read: number;
+}
+
+export interface WorkerRow {
+  worker: string;
+  done: number;
+  failed: number;
+  withdrawn: number;
+  other: number;
+}
+
+export interface Spread {
+  n: number;
+  median_minutes: number | null;
+  p90_minutes: number | null;
+}
+
+export interface Saving {
+  measure: string;
+  kind: string;
+  value: number;
+  unit: string;
+  against: number | null;
+  against_label: string | null;
+  sample: string;
+  result: string;
+  measurement: string;
+}
+
+export interface CostView {
+  project: string;
+  days: number;
+  as_of: string;
+  pool: {
+    cap: { daily_usd: number; light_overflow_usd: number } | null;
+    days: PoolDay[];
+    by_model: ModelRow[];
+    spent_usd: number;
+    reads: number;
+  };
+  board: {
+    reads_by_worker: WorkerRow[];
+    time_to_claim: { all: Spread; by_worker: Record<string, Spread>; open_now: Spread };
+  };
+  savings: Saving[];
+}
+
+export interface UsageRow {
+  day?: string;
+  session?: string;
+  first_day?: string;
+  calls: number;
+  input: number;
+  cache_write_5m: number;
+  cache_write_1h: number;
+  cache_read: number;
+  output: number;
+  estimate_usd: number;
+  unpriced_calls: number;
+}
+
+export interface SessionView {
+  days: number;
+  as_of: string;
+  label: string;
+  per_day: UsageRow[];
+  top_sessions: UsageRow[];
+  sessions: number;
+}
+
+export const getCosts = (token: string, project: string, days: number) =>
+  call<CostView>(token, `/costs?project=${encodeURIComponent(project)}&days=${days}`);
+
+export const getSessionCosts = (token: string, days: number) =>
+  call<SessionView>(token, `/costs/sessions?days=${days}`);

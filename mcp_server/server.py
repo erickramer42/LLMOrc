@@ -107,6 +107,7 @@ class Settings:
     audit_log: Optional[Path] = None    # default: audit.jsonl in records_dir
     tokens_file: Optional[Path] = None  # default: mcp_tokens.json at the repo root
     projects_file: Optional[Path] = None  # default: projects.json at the repo root
+    transcripts_dir: Optional[Path] = None
     calls_per_min: int = 120
     reviews_per_hour: int = 20
     max_reviews_per_caller: int = 2
@@ -132,6 +133,8 @@ class Settings:
             tokens_file=Path(env("LLMORCH_TOKENS_FILE")) if env("LLMORCH_TOKENS_FILE") else None,
             projects_file=(Path(env("LLMORCH_PROJECTS_FILE"))
                            if env("LLMORCH_PROJECTS_FILE") else None),
+            transcripts_dir=(Path(env("LLMORCH_TRANSCRIPTS_DIR"))
+                             if env("LLMORCH_TRANSCRIPTS_DIR") else None),
             calls_per_min=int(env("LLMORCH_RATE_PER_MIN") or 120),
             reviews_per_hour=int(env("LLMORCH_REVIEWS_PER_HOUR") or 20),
             max_reviews_per_caller=int(env("LLMORCH_MAX_REVIEWS_PER_CALLER") or 2))

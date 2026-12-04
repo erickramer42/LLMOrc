@@ -298,6 +298,16 @@ curl -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d '
 curl -N -H "Authorization: Bearer <token>" http://127.0.0.1:8765/api/reviews/<id>/events
 ```
 
+An `admin` token also reads the cost view, the dashboard's Costs page:
+`GET /api/costs?project=<name>&days=14` (the pool's spend per day
+against its cap, dollars per read by model and pair side, reads by
+worker, time to first claim, and the measured savings in
+`docs/measured_savings.json`) and `GET /api/costs/sessions?days=7`
+(session usage per day with a list-price estimate, from the transcript
+folder in `LLMORCH_TRANSCRIPTS_DIR` and the prices in the git-ignored
+`prices.json` or `LLMORCH_PRICES_FILE`; `prices.example.json` shows the
+shape).
+
 `GET /healthz` and `GET /readyz` need no token. `LLMORCH_OLLAMA_URL` points
 the Ollama provider at another host. `deploy/k8s/llmorch.yaml` is an
 example for one replica, not run on a cluster.
@@ -663,7 +673,12 @@ and the total; the calls by what came before them (a tool result, a peer
 message, a task notification, a user or other entry); the tool calls
 that read files (Read, and Bash running `sed -n`, `grep` or `cat`) and
 `agent_tools where` calls; and the file-reading share of tool result
-text.
+text. With `--totals` it adds each local day's and each session's calls,
+tokens by billing bucket (input, cache writes for five minutes and for
+an hour, cache reads, output) and a list-price estimate in dollars from
+the prices file (`--prices`, else `LLMORCH_PRICES_FILE`, else
+`prices.json` at the repo root); a model the file does not list is
+counted as unpriced. The estimate is not a bill.
 
 ## Agent tools
 
