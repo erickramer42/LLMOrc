@@ -60,6 +60,7 @@ results; changes made after seeing data are dated amendments.
 | [Thirty-Third Measurement: Do Delta Re-reads End the Churn?](#thirty-third-measurement-do-delta-re-reads-end-the-churn) | 2026-12-03 | Havne #72, #86 and #89 re-read under delta re-reads and follow-up rows: whether each reaches APPROVE or a REQUEST_CHANGES with a blocker within two re-reads, and how many follow-up rows are defects that should have held | Registered, not run |
 | [Thirty-Fourth Measurement: Are a Re-read's Refutations Right?](#thirty-fourth-measurement-are-a-re-reads-refutations-right) | 2026-12-04 | The first 20 concerns a re-read on the author's reply drops, each checked by hand against the code at the head: how many refutations are wrong | Registered, not run |
 | [Thirty-Fifth Measurement: Do Two First Readers and Frozen Code End the Churn?](#thirty-fifth-measurement-do-two-first-readers-and-frozen-code-end-the-churn) | 2026-12-04 | The next 20 Havne pull requests after two first readers and frozen code: reads per pull request against the baseline's 3.6, follow-up rows that should have held, and pool spend per merged pull request | Registered, not run |
+| [Thirty-Sixth Measurement: Do Two Quotes and a Second Model Stop Lumo's False Blockers?](#thirty-sixth-measurement-do-two-quotes-and-a-second-model-stop-lumos-false-blockers) | 2026-12-04 | Lumo's 18 blockers replayed through a second model's check, then the next 20 under two-quote blockers and that check: false blockers that still hold | Registered, not run |
 | [Board Linkage j9](#board-linkage-j9-2026-12-03) | 2026-12-03 | The board's linkage counts only a claim's names that occur in the quoted file, and a capitals-only name the quoted hunk holds | Shipped (judge j9); debates unchanged |
 
 ## Context
@@ -7120,6 +7121,51 @@ rows are labeled by a session that sees the review, not blind, and
 nothing counts a defect that both first readers missed and frozen code
 then kept from holding; a blocker still holds in frozen code, which is
 the guard on that.
+
+## Thirty-Sixth Measurement: Do Two Quotes and a Second Model Stop Lumo's False Blockers?
+
+**Status (2026-12-04): registered, not run. Neither change is built.**
+
+**Why.** Lumo answered 47 large_diff_reads on the board by 2026-12-04 and
+stored 18 blockers. At least 7 are false, checked by hand at their heads:
+#72's 5 and #114's 2. Each passed the board's checks: its quote is exact
+and its claim names the quoted code, but the claim rests on code Lumo
+did not read. Two changes target that class: a blocker quotes both ends,
+the line that is wrong and the code that makes it wrong, each checked
+like `quote` (ld6, judge j10); and a blocker holds only when a worker of
+a different model, given that finding alone, supports it with its own
+quote, and is otherwise kept as a concern.
+
+**The sample.** (A) Replay, before either change ships: the 18 baseline
+blockers, each sent as a second_read to the pool's light model, the
+verifier as it would run. (B) Live: the next 20 Lumo blockers that pass
+the board's checks under ld6 with the verifier on, or 30 local days from
+the start, whichever comes first.
+
+**Labels.** Every baseline and live blocker is labeled `valid` or `false`
+by hand against the code at its head, before any verifier answer is read.
+The owner settles each one marked unsure; one still unsettled counts as
+`false`.
+
+**Prediction.** (1) Replay: the verifier supports at least 80% of the
+valid baseline blockers and does not support at least 2 of 3 false ones.
+(2) Live: at most 2 of the blockers that hold (both quotes passed, the
+verifier supported) are false. (3) Under ld6, the share of Lumo's reads
+with a blocker sent back is reported, with no bar.
+
+**Ship rule.** (1) If the replay prediction fails, the verifier is not
+built and the result is reported; ld6 goes on alone to (B). (2) If more
+than 2 held blockers are false, the change that let them through is
+named per blocker and reverted, unless the owner decides otherwise. With
+fewer than 10 live blockers, the count is reported and the rule waits for
+10. (3) Valid blockers that ld6 sent back or the verifier turned into
+concerns are counted; more than 3 such valid blockers is reported to the
+owner as a recall cost, who decides.
+
+**What this cannot say.** Eighteen baseline blockers are few, and most
+come from #72. Labels are written by a session that saw the reviews, not
+blind. The verifier is one model, so a false blocker both models share
+holds. Nothing here measures what Lumo misses.
 
 ## Board Linkage j9 (2026-12-03)
 
