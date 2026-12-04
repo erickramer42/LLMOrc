@@ -399,3 +399,23 @@ REQUEST_CHANGES in place of COMMENT, so the hold blocks the merge under
 the code-owner rule as a blocker does. The next full read's APPROVE
 replaces it. Concerns confirmed by hand are refused on that record, as
 on any REQUEST_CHANGES.
+
+## Amendment (2026-12-03): only each workflow's newest run counts
+
+A push and a pull_request event can start two runs of one workflow at
+the same head a second apart, and the project's concurrency group
+cancels one. The canceled run keeps check runs for matrix jobs whose
+names were never expanded, such as `linux-build (${{ matrix.shard }}/2)`,
+while the green run's names are expanded, so no key of app, workflow and
+name matched them and the canceled check runs held the approval. The
+head's workflow runs are now always listed, and within each workflow
+only the check runs of its newest run count: the latest `created_at`,
+then the highest `run_attempt`, then the highest id, and a run with no
+`created_at` is the newest. The newest check run of each app, workflow
+and name still decides among those. A newer canceled run therefore holds
+an older green one. When the newest run is unfinished or did not pass
+and none of its check runs shows that, such as a queued run with no jobs
+yet or a `startup_failure`, one check named `workflow <name> run <id>`
+stands for it, pending or failed. A check run passes only with the
+conclusion `success`, `neutral` or `skipped`; any other conclusion fails.
+No check run is excused by its name.

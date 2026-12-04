@@ -19,7 +19,7 @@ APPROVE, REQUEST_CHANGES, COMMENT = "APPROVE", "REQUEST_CHANGES", "COMMENT"
 QUESTION = "Pull request #{n}. Report the defects this change brings in."
 MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 FULL_READ_LABELS = frozenset({"safety", "abi"})
-FAILED_CHECKS = {"failure", "cancelled", "timed_out", "action_required", "stale"}
+PASSED_CHECKS = {"success", "neutral", "skipped"}
 CHECKS_POLL_S = 30.0
 STDIO = "stdio"
 WORKTREE = "board-pr{n}-{head}"
@@ -100,6 +100,39 @@ def _origin(run: dict, workflows: dict) -> Tuple[str, object]:
     return ("suite", suite) if suite is not None else ("run", id(run))
 
 
+def _created(workflow_run: dict) -> Tuple[bool, str, int, int]:
+    """A workflow run's order among its workflow's runs: one with no created_at
+    is the newest, then the latest created_at, the highest attempt, the highest id."""
+    created = workflow_run.get("created_at")
+    return (created is None, created or "", workflow_run.get("run_attempt") or 0,
+            workflow_run.get("id") or 0)
+
+
+def _newest_workflow_runs(workflow_runs: List[dict]) -> Dict[object, dict]:
+    newest = {}
+    for wr in workflow_runs:
+        flow = wr.get("workflow_id")
+        if flow is not None and (flow not in newest or _created(wr) > _created(newest[flow])):
+            newest[flow] = wr
+    return newest
+
+
+def _unsettled(newest: Dict[object, dict], kept: List[dict]) -> List[dict]:
+    """A check run standing for each newest workflow run that is unfinished or
+    did not pass while none of its kept check runs shows that."""
+    shown = {(run.get("check_suite") or {}).get("id") for run in kept
+             if run["status"] != "completed" or run["conclusion"] not in PASSED_CHECKS}
+    out = []
+    for wr in newest.values():
+        done = wr.get("status") == "completed"
+        if (done and wr.get("conclusion") in PASSED_CHECKS) or wr.get("check_suite_id") in shown:
+            continue
+        out.append({"name": f"workflow {wr.get('name') or wr['workflow_id']} run {wr.get('id')}",
+                    "status": wr.get("status") or "unknown",
+                    "conclusion": wr.get("conclusion") if done else None, "app": {}})
+    return out
+
+
 class GitHub:
     """One repository's pull requests, as the account whose token is in TOKEN_VAR."""
 
@@ -159,7 +192,7 @@ class GitHub:
             kind.append(f"{st['context']}={st['state']}")
         for run in self._check_runs(commit):
             kind = (out.pending if run["status"] != "completed" else
-                    out.failed if run["conclusion"] in FAILED_CHECKS else out.passed)
+                    out.passed if run["conclusion"] in PASSED_CHECKS else out.failed)
             if kind is out.failed and self._never_ran(run, tuple(unrun_cancels)):
                 out.excused.append(run["name"])
                 continue
@@ -183,25 +216,32 @@ class GitHub:
         return items
 
     def _check_runs(self, commit: str) -> List[dict]:
-        """The newest check run of each app, workflow and name at the commit,
-        in GitHub's order. A rerun supersedes the run before it, so an older
-        failure no longer counts and a newer failure or pending run does. A
-        run whose suite no workflow run names stands alone."""
+        """The check runs that decide the commit, in GitHub's order. Only the
+        check runs of each workflow's newest run count, so a run that
+        concurrency canceled, its matrix names never expanded, is superseded
+        by the next run, and a newer canceled run supersedes an older green
+        one. Within those, the newest check run of each app, origin and name
+        counts. A run whose suite no workflow run names stands alone. A newest
+        workflow run that is unfinished or did not pass, with no check run
+        showing it, adds one standing for it."""
         runs = self._listed(f"commits/{commit}/check-runs?", "check_runs",
                             f"check runs at {commit[:12]}")
-        names = Counter(((run.get("app") or {}).get("slug"), run["name"]) for run in runs)
-        workflows = {}
-        if any(count > 1 for count in names.values()):
-            workflows = {r.get("check_suite_id"): r.get("workflow_id") for r in self._listed(
-                f"actions/runs?head_sha={commit}&", "workflow_runs",
-                f"workflow runs at {commit[:12]}")}
+        workflow_runs = self._listed(f"actions/runs?head_sha={commit}&", "workflow_runs",
+                                     f"workflow runs at {commit[:12]}")
+        workflows = {r.get("check_suite_id"): r.get("workflow_id") for r in workflow_runs}
+        latest = _newest_workflow_runs(workflow_runs)
+        current = {wr.get("check_suite_id") for wr in latest.values()}
         newest = {}
         for run in runs:
+            suite = (run.get("check_suite") or {}).get("id")
+            if workflows.get(suite) is not None and suite not in current:
+                continue
             key = ((run.get("app") or {}).get("slug"), _origin(run, workflows), run["name"])
             if key not in newest or _started(run) > _started(newest[key]):
                 newest[key] = run
         kept = {id(run) for run in newest.values()}
-        return [run for run in runs if id(run) in kept]
+        kept_runs = [run for run in runs if id(run) in kept]
+        return kept_runs + _unsettled(latest, kept_runs)
 
     def _never_ran(self, run: dict, prefixes: Tuple[str, ...]) -> bool:
         if (not prefixes or run["conclusion"] != "cancelled"

@@ -421,6 +421,12 @@ changed.
   so core and safety stay with Havne's sessions; no more pairs are
   posted. Concurrent agent calls are not measured on one 12 GB GPU
   (ADR-0017 amendment); the default stays one call at a time.
+- The checks before an approval count only the check runs of each
+  workflow's newest run, so a run canceled by concurrency, its matrix
+  names never expanded, no longer holds a green head, and a newer canceled
+  run holds an older green one; a newest run that is unfinished or did not
+  pass, with no check run showing it, holds the approval (ADR-0013
+  amendment). Tests 419.
 
 ## Features and measurements, in detail
 
