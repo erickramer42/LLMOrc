@@ -902,3 +902,79 @@ one pass of delay; it runs before the full-read step, so a pull request
 waiting on its full read still loses a stale block. GitHub may refuse a
 dismissal on a protected branch to an account not allowed to dismiss
 reviews; the refusal stays on the pass's line until that changes.
+
+## Amendment (2026-12-04): CI results pushed to the session that waits on them
+
+A session that pushes a commit waits on its CI by watching it, which
+costs its tokens and misses reds, or sits idle until someone looks. The
+CI result now comes to the session as a message, from one pass that asks
+GitHub nothing while no one waits.
+
+- **The waiter file.** `<records>/pr_watch/<name>.ci_waiters.jsonl`
+  holds one JSON object per line: `{"session": <path>, "branch": <name>,
+  "sha": <commit>, "run_id": <id>?, "registered_utc": <time>}`.
+  `session` is the absolute path of the waiting session's inbox file,
+  which `pr-notify-inbox --project <name> --to <path>` writes from that
+  session's SessionStart hook (the socket and token of the amendment
+  "pull requests pushed to the author's session"); `sha` is the full
+  lowercase commit; `run_id`, when given, narrows the wait to that
+  workflow run. `python -m tasks ci-wait` checks the fields, stamps
+  `registered_utc` and appends the line under the CI lock; the pusher
+  runs it right after the push.
+- **The pass.** `python -m tasks ci-watch --project <name>`, run every
+  minute by a scheduled task, is one pass under `<name>.ci.lock`. With no
+  waiter it asks GitHub nothing. Otherwise it asks, for each waited
+  branch, `GET actions/runs?branch=<branch>&per_page=100` through `gh`
+  with `If-None-Match` set to the ETag of the last answer, kept with
+  that answer's runs in `<name>.ci_runs.json`; a 304 reuses the kept
+  runs.
+- **A result.** A waiter's runs are the newest run of each workflow at
+  its commit, the rule the checks use, or its `run_id` alone. Once each
+  has completed, the session gets `CI <run ids> <branch>@<sha12>: green`
+  when each passed (`success`, `neutral`, `skipped`), else `CI <run ids>
+  <branch>@<sha12>: red: <failed jobs>`, naming each finished job of a
+  failed run that did not pass, or `run <id> <conclusion>` for a failed
+  run with no such job. The waiter then leaves the file, so each result
+  goes once.
+- **Superseded.** A later line for the same branch at another commit
+  drops the earlier one, and so does a run at another commit created
+  after every run at the waiter's commit and after it registered;
+  neither sends anything. A waiter whose commit has no run yet is not
+  dropped by GitHub's runs, since the older commit's run can start after
+  the newer push. After 12 hours with no finished run the session gets
+  `CI <run ids> <branch>@<sha12>: no finished run in 12 h; no longer
+  waited on`, and the waiter is dropped.
+- **Routing.** The result goes to the waiter's session unless its inbox
+  file is missing (`gone`), was rewritten after the waiter registered
+  (`cleared`: the hook rewrites it at every session start, `/clear`
+  included), or its pipe is closed (`gone`). Then it goes to the
+  project's `notify.inbox_file`, as `for <inbox file name> (<why>):
+  <result>`. When that pipe is closed too, the waiter stays for the next
+  pass, and one `ci: N unsent, <why>` line is logged each time the
+  reason changes.
+- **The log.** Each pass appends its lines to `<name>.ci.log`: `sent: `,
+  `dropped: `, and `error: ci: ` for a `gh` failure, which keeps the
+  waiter and makes the command exit 1.
+- **Merge-ready.** `pr-watch-service`'s push to `notify.inbox_file` also
+  sends each pull request at the owner's move (approved or re-approved,
+  each only with every check at the head green) once, as `#<n> <head8> |
+  merge-ready: approved and green | <pass line>`, so the session that
+  relays merges needs no sweep of the action list.
+
+`tasks/pr_ci.py` reaches GitHub only through `pr_github.GitHub`
+(`branch_runs`, `failed_jobs`) and sessions only through `pr_notify`'s
+pipe.
+
+**Versions.** None change: no prompt, kind, judge or review rule is
+touched.
+
+**Choices.** The poller is its own command, not a step of
+`pr-watch-service`: that pass runs every five minutes, fetches heads and
+asks GitHub about every open pull request, so a one-minute cadence would
+multiply those calls and hold its lock longer, while `ci-watch` asks
+nothing when no one waits and one conditional request per waited branch
+otherwise. A session is named by its inbox file, not its socket, since the
+hook's rewrite of that file is what tells a new or cleared session from
+the one that registered. `ci-wait` appends under the pass's lock, waiting
+up to 30 seconds for a running pass, and a pass keeps any line appended
+while it ran.

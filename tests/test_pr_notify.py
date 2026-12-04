@@ -159,3 +159,18 @@ class NotifyTests(PullTestCase):
         self.assertIsNone(health["notify_unsent"])
         self.pass_at(5)
         self.assertEqual(len(self.sent), 1)
+
+    def test_a_pull_request_ready_to_merge_goes_once_as_merge_ready(self):
+        self.inbox.parent.mkdir(parents=True)
+        self.inbox.write_text(json.dumps({"socket": "pipe", "token": "tok"}), encoding="utf-8")
+        pr_notify.sent_path(self.board, "demo").parent.mkdir(parents=True)
+        item = dict(ITEM, what="pull", move="owner", need="merge it",
+                    state="posted: APPROVE at 0123456789ab")
+        actions = {"items": [item, dict(item, pr=6, move="checks", need="wait for its checks")]}
+        with mock.patch.object(pr_notify, "send",
+                               side_effect=lambda a, d: self.sent.append(d)):
+            sent, _ = pr_notify.notify(self.board, "demo", actions)
+            self.assertEqual(pr_notify.notify(self.board, "demo", actions), ([], None))
+        self.assertEqual(sent, ["notified: #5 01234567 | merge-ready: approved and green | "
+                                "posted: APPROVE at 0123456789ab"])
+        self.assertEqual(len(self.sent), 1)

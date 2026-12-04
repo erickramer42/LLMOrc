@@ -1,4 +1,4 @@
-"""Tells an agent session each pull request newly waiting on its author, over that session's local messaging pipe (ADR-0013); local IPC, no network."""
+"""Tells an agent session each pull request newly waiting on its author or ready to merge, over that session's local messaging pipe (ADR-0013); local IPC, no network."""
 
 import json
 import os
@@ -44,14 +44,24 @@ def write_inbox(where: Path, env: Dict[str, str], now: datetime) -> None:
     os.replace(part, where)
 
 
+MERGE_READY = "merge-ready: approved and green"
+SENT_MOVES = (pr_actions.AUTHOR, pr_actions.OWNER)
+
+
 def message(item: dict) -> str:
-    return f"#{item['pr']} {item['head'][:8]} | {item['need']} | {item['state']}"
+    need = MERGE_READY if item.get("move") == pr_actions.OWNER else item["need"]
+    return f"#{item['pr']} {item['head'][:8]} | {need} | {item['state']}"
 
 
 def frames(token: str, items: List[dict]) -> bytes:
     """The NDJSON the pipe takes: the auth line, then one user message per item."""
+    return texts(token, [message(i) for i in items])
+
+
+def texts(token: str, contents: List[str]) -> bytes:
+    """The auth line, then one user message per text."""
     lines = [{"type": "auth", "token": token}] + [
-        {"type": "user", "message": {"role": "user", "content": message(i)}} for i in items]
+        {"type": "user", "message": {"role": "user", "content": c}} for c in contents]
     return b"".join(json.dumps(line, separators=(",", ":")).encode("utf-8") + b"\n"
                     for line in lines)
 
@@ -89,7 +99,7 @@ def _keep(where: Path, keys: List[str]) -> None:
     os.replace(part, where)
 
 
-def _inbox(where: Path) -> Tuple[Optional[dict], str]:
+def read_inbox(where: Path) -> Tuple[Optional[dict], str]:
     try:
         inbox = json.loads(where.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -104,14 +114,14 @@ def _inbox(where: Path) -> Tuple[Optional[dict], str]:
 
 def notify(board: Board, project: str,
            actions: Optional[dict]) -> Tuple[List[str], Optional[str]]:
-    """Sends each author-move pull request on the action list not sent before,
-    once. Returns the lines to log and why items stay unsent (None when none
+    """Sends each pull request on the action list at the author's or the
+    owner's move (merge-ready) not sent before, once. Returns the lines to log and why items stay unsent (None when none
     wait); a key leaves the sent list when its item leaves the action list."""
     where = inbox_file(board, project)
     if where is None or actions is None:
         return [], None
     waiting = [i for i in actions.get("items", [])
-               if i["what"] == "pull" and i["move"] == pr_actions.AUTHOR]
+               if i["what"] == "pull" and i["move"] in SENT_MOVES]
     store = sent_path(board, project)
     live = {key(i) for i in waiting}
     before = [k for k in _sent(store) if k in live]
@@ -119,7 +129,7 @@ def notify(board: Board, project: str,
     if not new:
         _keep(store, before)
         return [], None
-    inbox, why = _inbox(where)
+    inbox, why = read_inbox(where)
     if inbox is not None:
         try:
             send(inbox["socket"], frames(inbox["token"], new))

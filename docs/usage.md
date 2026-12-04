@@ -528,6 +528,33 @@ request has no `safety` or `abi` label; otherwise run `pr-submit`
 python -m tasks pr-reapprove --project <name> --pr <n>
 ```
 
+### CI results for a waiting session
+
+A session that pushes can be told its CI result instead of watching it
+(ADR-0013, amendment "CI results pushed to the session that waits on
+them"). Its SessionStart hook saves its messaging socket to its own inbox
+file, and the push registers a waiter right after it:
+
+```sh
+cd <this checkout> && python -m tasks pr-notify-inbox --project <name> --to <inbox file>
+python <this checkout>/scripts/run_tasks.py ci-wait --project <name> \
+    --session <inbox file> --branch <branch> --sha <full commit> [--run-id <id>]
+```
+
+The paths are absolute Windows paths on Windows (`cygpath -w` in Git
+Bash). `ci-watch` sends `CI <run ids> <branch>@<sha12>: green` or `...:
+red: <failed jobs>` once the newest run of each workflow at the commit
+finished; a later push to the branch drops the older waiter unsent, and a
+session gone or cleared since it registered gets its result through
+`notify.inbox_file`. The same inbox gets each pull request ready to merge,
+once, from `pr-watch-service`. Register the pass every minute, without a
+password, so it runs while the account is logged on:
+
+```bat
+schtasks /Create /TN "llmorch ci-watch <name>" /SC MINUTE /MO 1 /F ^
+  /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" ci-watch --project <name>"
+```
+
 ### pr-watch as a scheduled task
 
 `pr-watch-service` runs one `pr-watch` pass for a scheduler, and

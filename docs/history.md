@@ -501,6 +501,13 @@ changed.
   read, a re-approval and a read with a file unnamed dismiss nothing.
   `tasks/pr_review.py` splits into `pr_github` (the `gh` client) and
   `pr_reapprove` (ADR-0013 amendment). Tests 465.
+- CI results come to the session that waits on them: `ci-wait` adds a
+  waiter for a pushed commit, and `ci-watch`, every minute, asks GitHub
+  for each waited branch's runs with an ETag and sends `green` or `red`
+  with the failed jobs once; a later push drops the older waiter, and a
+  session gone or cleared gets its result through the project's notify
+  inbox, which also gets each pull request ready to merge (ADR-0013
+  amendment). Tests 477.
 
 ## Features and measurements, in detail
 

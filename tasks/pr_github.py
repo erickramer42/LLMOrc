@@ -1,10 +1,11 @@
-"""GitHub through gh with the reviewing account's token: pull requests, checks and reviews (ADR-0013)."""
+"""GitHub through gh with the reviewing account's token: pull requests, checks, reviews and workflow runs (ADR-0013)."""
 
 import json
 import os
 import subprocess
 from collections import Counter
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
+from urllib.parse import quote
 
 from tasks.board import TaskError
 
@@ -78,7 +79,7 @@ def _created(workflow_run: dict) -> Tuple[bool, str, int, int]:
             workflow_run.get("id") or 0)
 
 
-def _newest_workflow_runs(workflow_runs: List[dict]) -> Dict[object, dict]:
+def newest_workflow_runs(workflow_runs: List[dict]) -> Dict[object, dict]:
     newest = {}
     for wr in workflow_runs:
         flow = wr.get("workflow_id")
@@ -112,14 +113,17 @@ class GitHub:
             raise TaskError(f"set {TOKEN_VAR} to the reviewing account's token")
         self.repo, self._token, self._run = repo, token, run
 
-    def _gh(self, args: List[str], what: str, data: Optional[bytes] = None) -> bytes:
+    def _call(self, args: List[str], data: Optional[bytes] = None):
         env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
         env["GH_TOKEN"] = self._token
         try:
-            out = self._run(["gh", "api", *args], input=data, capture_output=True, env=env,
-                            check=False)
+            return self._run(["gh", "api", *args], input=data, capture_output=True, env=env,
+                             check=False)
         except OSError as exc:
             raise TaskError(f"gh could not run: {exc}") from None
+
+    def _gh(self, args: List[str], what: str, data: Optional[bytes] = None) -> bytes:
+        out = self._call(args, data)
         if out.returncode != 0:
             detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
             raise TaskError(f"gh api {what} failed: {detail}")
@@ -143,6 +147,32 @@ class GitHub:
             if sep and name.strip().lower() == "github-authentication-token-expiration":
                 return value.strip()
         return None
+
+    def branch_runs(self, branch: str,
+                    etag: Optional[str]) -> Tuple[Optional[str], Optional[List[dict]]]:
+        """The branch's newest hundred workflow runs and the answer's ETag, or
+        (etag, None) when GitHub answers 304 to If-None-Match: nothing changed."""
+        path = f"actions/runs?branch={quote(branch, safe='')}&per_page=100"
+        args = ["-i", "-X", "GET", f"repos/{self.repo}/{path}"]
+        out = self._call((["-H", f"If-None-Match: {etag}"] if etag else []) + args)
+        text = (out.stdout or b"").decode("utf-8", "replace").replace("\r\n", "\n")
+        head, _, body = text.partition("\n\n")
+        status = head.split(" ", 2)[1] if head.startswith("HTTP/") and " " in head else ""
+        if status == "304":
+            return etag, None
+        if out.returncode != 0 or status != "200":
+            detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
+            raise TaskError(f"gh api GET {path} failed: {detail or status or 'no status'}")
+        tags = [line.partition(":")[2].strip() for line in head.splitlines()
+                if line.partition(":")[0].strip().lower() == "etag"]
+        return (tags[0] if tags else None), (json.loads(body or "null") or {}).get(
+            "workflow_runs", [])
+
+    def failed_jobs(self, run_id: int) -> List[str]:
+        """The names of the run's finished jobs that did not pass, in GitHub's order."""
+        jobs = self._listed(f"actions/runs/{int(run_id)}/jobs?", "jobs", f"jobs of run {run_id}")
+        return [j["name"] for j in jobs
+                if j.get("status") == "completed" and j.get("conclusion") not in PASSED_CHECKS]
 
     def pull(self, number: int) -> dict:
         return _pull(self._api(f"pulls/{number}"))
@@ -218,7 +248,7 @@ class GitHub:
         workflow_runs = self._listed(f"actions/runs?head_sha={commit}&", "workflow_runs",
                                      f"workflow runs at {commit[:12]}")
         workflows = {r.get("check_suite_id"): r.get("workflow_id") for r in workflow_runs}
-        latest = _newest_workflow_runs(workflow_runs)
+        latest = newest_workflow_runs(workflow_runs)
         current = {wr.get("check_suite_id") for wr in latest.values()}
         newest = {}
         for run in runs:

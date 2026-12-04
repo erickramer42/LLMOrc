@@ -23,7 +23,10 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks pr-watch-health --project havne [--stale-minutes 20] [--errors 3]
         [--expiry-days 7]
     python -m tasks pr-actions --project havne [--move author ...] [--red]
-    python -m tasks pr-notify-inbox --project havne
+    python -m tasks pr-notify-inbox --project havne [--to INBOX_FILE]
+    python -m tasks ci-wait --project havne --session INBOX_FILE --branch B --sha SHA
+        [--run-id N]
+    python -m tasks ci-watch --project havne
     python -m tasks rules --project havne <path> [<path> ...]
     python -m tasks worker-pool --project havne [--max 2] [--timeout 1800]
     python -m tasks worker-pool-health --project havne [--stale-minutes 60] [--errors 3]
@@ -47,7 +50,10 @@ minutes. pr-actions prints the action list the last pass wrote, as text.
 pr-notify-inbox, run from an agent session's SessionStart hook, saves that
 session's messaging socket and token to the project's notify.inbox_file;
 each pr-watch-service pass then sends the session every pull request
-newly waiting on its author, once.
+newly waiting on its author or ready to merge, once; with --to, it saves
+them to that file instead, for ci-wait. ci-wait adds a waiter for the CI of
+a pushed commit; ci-watch, run every minute, sends each waiter its result
+once, or to the notify inbox when its session is gone or was cleared.
 list --finished-since lists the tasks done, failed or withdrawn at or after
 that UTC time; --poster keeps those whose submit --caller matches the
 pattern (pr-watch posts as pr-<n>). rules lists the project's rule files whose paths: globs match the given paths.
@@ -68,9 +74,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (pool_budget, pr_actions, pr_notify, pr_reapprove, pr_review, pr_service,
-                   pr_watch, worker_pool)
+from tasks import (pool_budget, pr_actions, pr_ci, pr_notify, pr_reapprove, pr_review,
+                   pr_service, pr_watch, worker_pool)
 from tasks.board import Board, TaskError
+from tasks.pr_github import GitHub
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
 
@@ -175,9 +182,7 @@ def _parser() -> argparse.ArgumentParser:
     ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
                     help="only these moves")
     ac.add_argument("--red", action="store_true", help="only the actions past their limit")
-    ni = sub.add_parser("pr-notify-inbox",
-                        help="Save this agent session's messaging socket for pr-watch")
-    ni.add_argument("--project", required=True)
+    _session_parsers(sub)
     wp = sub.add_parser("worker-pool", help="One pass of the headless worker pool")
     wp.add_argument("--project", required=True)
     wp.add_argument("--max", type=int, default=worker_pool.MAX_READS,
@@ -194,6 +199,23 @@ def _parser() -> argparse.ArgumentParser:
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
     return parser
+
+
+def _session_parsers(sub) -> None:
+    ni = sub.add_parser("pr-notify-inbox",
+                        help="Save this agent session's messaging socket for pr-watch")
+    ni.add_argument("--project", required=True)
+    ni.add_argument("--to", metavar="INBOX_FILE",
+                    help="save it to this absolute path instead of notify.inbox_file")
+    cw = sub.add_parser("ci-wait", help="Wait on the CI of a pushed commit (ADR-0013)")
+    cw.add_argument("--project", required=True)
+    cw.add_argument("--session", required=True, metavar="INBOX_FILE",
+                    help="the waiting session's inbox file, as pr-notify-inbox --to saved it")
+    cw.add_argument("--branch", required=True)
+    cw.add_argument("--sha", required=True, help="the full commit pushed")
+    cw.add_argument("--run-id", type=int, help="wait on this workflow run alone")
+    cv = sub.add_parser("ci-watch", help="One pass sending finished CI to its waiters")
+    cv.add_argument("--project", required=True)
 
 
 def _watch(board: Board, args) -> int:
@@ -283,9 +305,47 @@ def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
     return out
 
 
-def _inbox(board: Board, project: str) -> int:
+def _ci_watch(board: Board, project: str) -> int:
+    secret = pr_service.token()
+
+    def github() -> GitHub:
+        return GitHub(pr_review.github_project(board, project).github, secret)
     try:
-        where = pr_notify.inbox_file(board, project)
+        lines = [pr_service.redact(line, secret) for line in pr_ci.poll(board, project, github)]
+    except pr_service.Busy as exc:
+        print(json.dumps({"skipped": str(exc)}))
+        return 0
+    except OSError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    if lines:
+        stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        pr_service.append_log(pr_ci.log_path(board, project), [f"{stamp} {x}" for x in lines])
+    print(json.dumps({"lines": lines}, indent=2, ensure_ascii=False))
+    return 1 if any(x.startswith("error: ") for x in lines) else 0
+
+
+def _ci(board: Board, args) -> int:
+    if args.command == "ci-watch":
+        return _ci_watch(board, args.project)
+    try:
+        line = pr_ci.waiter(args.session, args.branch, args.sha, args.run_id, datetime.now())
+        where = pr_ci.register(board, args.project, line)
+    except (TaskError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    found, _ = pr_notify.read_inbox(Path(args.session))
+    print(json.dumps({"waiting": line, "file": str(where),
+                      **({} if found else {"session_file": "unreadable; the result goes to "
+                                                           "the project's notify inbox"})}))
+    return 0
+
+
+def _inbox(board: Board, project: str, to=None) -> int:
+    try:
+        if to is not None and not Path(to).is_absolute():
+            raise ProjectError(f"--to takes an absolute path, not {to!r}")
+        where = Path(to) if to is not None else pr_notify.inbox_file(board, project)
         if where is None:
             raise ProjectError(f"project {project!r} has no notify.inbox_file")
         pr_notify.write_inbox(where, dict(os.environ), datetime.now())
@@ -309,7 +369,9 @@ def main(argv=None) -> int:
     if args.command == "worker-pool":
         return _pool(board, args)
     if args.command == "pr-notify-inbox":
-        return _inbox(board, args.project)
+        return _inbox(board, args.project, args.to)
+    if args.command in ("ci-wait", "ci-watch"):
+        return _ci(board, args)
     if args.command == "pr-actions":
         actions = pr_actions.read(pr_actions.path(board, args.project))
         now = datetime.now().astimezone()

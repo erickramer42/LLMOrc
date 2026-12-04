@@ -1,0 +1,271 @@
+"""Tests of CI results pushed to waiting sessions (ADR-0013): the waiter line, conditional asks, results once, supersession and routing."""
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import pr_ci, pr_notify  # noqa: E402
+from tasks.__main__ import main  # noqa: E402
+from tasks.board import Board  # noqa: E402
+from tasks.pr_github import GitHub  # noqa: E402
+
+SHA, NEXT = "a" * 40, "b" * 40
+T0 = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+
+
+def run(rid, flow, sha=SHA, status="completed", conclusion="success",
+        created="2026-12-04T12:01:00Z"):
+    return {"id": rid, "workflow_id": flow, "name": f"wf{flow}", "head_sha": sha,
+            "status": status, "conclusion": conclusion if status == "completed" else None,
+            "created_at": created, "run_attempt": 1}
+
+
+class FakeRuns:
+    """Stands in for subprocess.run of gh: a branch's workflow runs with an
+    ETag that answers 304 while they are unchanged, and each run's jobs."""
+
+    def __init__(self):
+        self.runs, self.jobs, self.calls, self.status = [], {}, [], None
+
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+        self.calls.append(list(args))
+        path = args[-1]
+        if "/jobs?" in path:
+            jobs = self.jobs[int(path.split("/runs/")[1].split("/")[0])]
+            out = json.dumps({"total_count": len(jobs), "jobs": jobs}).encode()
+            return SimpleNamespace(returncode=0, stdout=out, stderr=b"")
+        if self.status:
+            return SimpleNamespace(returncode=1, stdout=f"HTTP/2.0 {self.status}\r\n\r\n".encode(),
+                                   stderr=f"gh: HTTP {self.status}".encode())
+        body = json.dumps({"total_count": len(self.runs), "workflow_runs": self.runs})
+        etag = self.etag()
+        if f"If-None-Match: {etag}" in args:
+            return SimpleNamespace(returncode=1, stdout=b"HTTP/2.0 304 Not Modified\r\n\r\n",
+                                   stderr=b"gh: HTTP 304")
+        out = f"HTTP/2.0 200 OK\r\nContent-Type: application/json\r\nEtag: {etag}\r\n\r\n{body}"
+        return SimpleNamespace(returncode=0, stdout=out.encode(), stderr=b"")
+
+    def etag(self):
+        body = json.dumps({"total_count": len(self.runs), "workflow_runs": self.runs})
+        return f'W/"{hashlib.sha1(body.encode()).hexdigest()}"'
+
+    def asks(self):
+        return [c for c in self.calls if "/jobs?" not in c[-1]]
+
+
+class CiTestCase(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.own, self.fallback = self.tmp / "lane.inbox.json", self.tmp / "havne1.inbox.json"
+        self.projects = self.tmp / "projects.json"
+        self.projects.write_text(json.dumps({"projects": {"demo": {
+            "github": "o/demo", "notify": {"inbox_file": str(self.fallback)}}}}),
+            encoding="utf-8")
+        self.board = Board(self.tmp / "records" / "tasks", self.projects)
+        self.save(self.own, "pipe-own", T0 - timedelta(hours=1))
+        self.save(self.fallback, "pipe-havne1", T0 - timedelta(hours=1))
+        self.gh, self.sent, self.closed = FakeRuns(), [], set()
+
+    def save(self, where, socket, when):
+        pr_notify.write_inbox(where, {pr_notify.SOCKET_VAR: socket, pr_notify.TOKEN_VAR: "tok"},
+                              when)
+
+    def wait(self, sha=SHA, branch="dev", **kw):
+        pr_ci.register(self.board, "demo",
+                       pr_ci.waiter(str(self.own), branch, sha, kw.get("run_id"), T0))
+
+    def poll(self, minutes=1):
+        def send(address, data):
+            if address in self.closed:
+                raise FileNotFoundError(2, "gone")
+            self.sent.append((address, [json.loads(x)["message"]["content"]
+                                        for x in data.decode("utf-8").splitlines()[1:]]))
+        with mock.patch.object(pr_notify, "send", side_effect=send):
+            return pr_ci.poll(self.board, "demo", lambda: GitHub("o/demo", "tok", run=self.gh),
+                              now=lambda: T0 + timedelta(minutes=minutes))
+
+    def waiting(self):
+        where = pr_ci.waiters_path(self.board, "demo")
+        return [json.loads(x) for x in where.read_text(encoding="utf-8").splitlines()]
+
+
+class WaiterTests(CiTestCase):
+
+    def cli(self, *args):
+        env = {"LLMORCH_RECORDS_DIR": str(self.tmp / "records"),
+               "LLMORCH_PROJECTS_FILE": str(self.projects)}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+            code = main(list(args))
+        return code, json.loads(out.getvalue())
+
+    def test_the_waiter_line_and_the_fields_it_refuses(self):
+        code, out = self.cli("ci-wait", "--project", "demo", "--session", str(self.own),
+                             "--branch", "feat/x", "--sha", SHA, "--run-id", "42")
+        self.assertEqual(code, 0, out)
+        line = self.waiting()[0]
+        self.assertEqual(sorted(line), ["branch", "registered_utc", "run_id", "session", "sha"])
+        self.assertEqual((line["session"], line["branch"], line["sha"], line["run_id"]),
+                         (str(self.own), "feat/x", SHA, 42))
+        for name, session, sha in (("a short sha", str(self.own), SHA[:12]),
+                                   ("an upper-case sha", str(self.own), SHA.upper()),
+                                   ("a relative session", "lane.inbox.json", SHA)):
+            with self.subTest(name):
+                code, out = self.cli("ci-wait", "--project", "demo", "--session", session,
+                                     "--branch", "dev", "--sha", sha)
+                self.assertEqual(code, 1)
+                self.assertEqual(len(self.waiting()), 1)
+
+    def test_the_hook_saves_a_session_to_its_own_inbox_file(self):
+        with mock.patch.dict(os.environ, {pr_notify.SOCKET_VAR: "pipe-x",
+                                          pr_notify.TOKEN_VAR: "tok"}):
+            code, _ = self.cli("pr-notify-inbox", "--project", "demo", "--to",
+                               str(self.tmp / "x.inbox.json"))
+            self.assertEqual(code, 0)
+            self.assertEqual(self.cli("pr-notify-inbox", "--project", "demo", "--to",
+                                      "x.inbox.json")[0], 1)
+        self.assertEqual(pr_notify.read_inbox(self.tmp / "x.inbox.json")[0]["socket"], "pipe-x")
+        self.assertEqual(pr_notify.read_inbox(self.fallback)[0]["socket"], "pipe-havne1")
+
+
+class ResultTests(CiTestCase):
+
+    def test_nothing_waiting_asks_github_nothing(self):
+        def github():
+            raise AssertionError("asked GitHub")
+        self.assertEqual(pr_ci.poll(self.board, "demo", github), [])
+
+    def test_a_finished_commit_sends_its_result_once(self):
+        older_red = run(9, 1, conclusion="failure", created="2026-12-04T12:00:30Z")
+        cases = [
+            ("green", [older_red, run(11, 1), run(12, 2, conclusion="skipped")], {},
+             f"CI 11,12 dev@{SHA[:12]}: green"),
+            ("red", [run(11, 1, conclusion="failure"), run(12, 2)],
+             {11: [{"name": "build (linux)", "status": "completed", "conclusion": "failure"},
+                   {"name": "lint", "status": "completed", "conclusion": "success"}]},
+             f"CI 11,12 dev@{SHA[:12]}: red: build (linux)"),
+            ("red with no failed job", [run(11, 1, conclusion="startup_failure")], {11: []},
+             f"CI 11 dev@{SHA[:12]}: red: run 11 startup_failure"),
+        ]
+        for name, runs, jobs, said in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.gh.runs, self.gh.jobs = runs, jobs
+                self.wait()
+                self.assertEqual(self.poll(), [f"sent: {said}"])
+                self.assertEqual(self.sent, [("pipe-own", [said])])
+                self.assertEqual(self.waiting(), [])
+                asked = len(self.gh.calls)
+                self.assertEqual(self.poll(2), [])
+                self.assertEqual((len(self.sent), len(self.gh.calls)), (1, asked))
+
+    def test_an_unfinished_commit_waits_and_asks_again_with_its_etag(self):
+        self.gh.runs = [run(11, 1, status="in_progress"), run(12, 2)]
+        self.wait()
+        self.assertEqual(self.poll(1), [])
+        self.assertEqual(self.poll(2), [])
+        self.assertNotIn("-H", self.gh.asks()[0])
+        self.assertIn(f"If-None-Match: {self.gh.etag()}", self.gh.asks()[1])
+        self.assertEqual((self.sent, len(self.waiting())), ([], 1))
+        self.gh.status = "502 Bad Gateway"
+        self.assertTrue(self.poll(3)[0].startswith("error: ci: runs of dev: gh api GET "))
+        self.assertEqual(len(self.waiting()), 1)
+        self.gh.status, self.gh.runs = None, [run(11, 1), run(12, 2)]
+        self.assertEqual(self.poll(4), [f"sent: CI 11,12 dev@{SHA[:12]}: green"])
+
+    def test_a_named_run_is_waited_on_alone(self):
+        self.gh.runs = [run(11, 1), run(12, 2, status="queued")]
+        self.wait(run_id=11)
+        self.assertEqual(self.poll(), [f"sent: CI 11 dev@{SHA[:12]}: green"])
+
+    def test_a_superseded_commit_is_dropped_unsent(self):
+        self.gh.runs = [run(11, 1, status="in_progress")]
+        self.wait()
+        self.wait(sha=NEXT)
+        self.assertEqual(self.poll(), [f"dropped: dev@{SHA[:12]}, superseded by {NEXT[:12]}"])
+        self.assertEqual([w["sha"] for w in self.waiting()], [NEXT])
+        self.setUp()
+        self.gh.runs = [run(11, 1), run(12, 1, sha=NEXT, status="queued",
+                                       created="2026-12-04T12:05:00Z")]
+        self.wait()
+        self.assertEqual(self.poll(), [f"dropped: dev@{SHA[:12]}, a later commit's run started "
+                                       "on dev"])
+        self.assertEqual((self.sent, self.waiting()), ([], []))
+
+    def test_a_commit_with_no_finished_run_stops_being_waited_on(self):
+        self.gh.runs = [run(11, 1, status="queued")]
+        self.wait()
+        self.assertEqual(self.poll(pr_ci.WAIT_HOURS * 60 - 1), [])
+        self.assertEqual(self.poll(pr_ci.WAIT_HOURS * 60), [
+            f"sent: CI 11 dev@{SHA[:12]}: no finished run in {pr_ci.WAIT_HOURS} h; "
+            "no longer waited on"])
+
+
+class RouteTests(CiTestCase):
+
+    def test_a_session_gone_or_cleared_gets_its_result_through_the_notify_inbox(self):
+        said = f"CI 11 dev@{SHA[:12]}: green"
+        cases = [
+            ("the session is there", lambda: None, "pipe-own", said),
+            ("the session was cleared", lambda: self.save(self.own, "pipe-own",
+                                                          T0 + timedelta(seconds=30)),
+             "pipe-havne1", f"for lane.inbox.json (cleared): {said}"),
+            ("the inbox file is gone", lambda: self.own.unlink(), "pipe-havne1",
+             f"for lane.inbox.json (gone): {said}"),
+            ("the pipe is closed", lambda: self.closed.add("pipe-own"), "pipe-havne1",
+             f"for lane.inbox.json (gone): {said}"),
+        ]
+        for name, change, pipe, content in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.gh.runs = [run(11, 1)]
+                self.wait()
+                change()
+                self.poll()
+                self.assertEqual(self.sent, [(pipe, [content])])
+                self.assertEqual(self.waiting(), [])
+
+    def test_a_result_no_session_takes_is_kept_and_logged_once(self):
+        self.gh.runs = [run(11, 1)]
+        self.wait()
+        self.closed |= {"pipe-own", "pipe-havne1"}
+        self.assertEqual(self.poll(1), ["ci: 1 unsent, pipe pipe-havne1 closed "
+                                        "(FileNotFoundError)"])
+        self.assertEqual(self.poll(2), [])
+        self.assertEqual(len(self.waiting()), 1)
+        self.closed.clear()
+        self.assertEqual(self.poll(3), [f"sent: CI 11 dev@{SHA[:12]}: green"])
+
+    def test_a_line_added_during_a_pass_is_kept(self):
+        self.gh.runs = [run(11, 1)]
+        self.wait()
+        line = pr_ci.waiter(str(self.own), "feat/y", NEXT, None, T0)
+
+        def send(address, data):
+            with open(pr_ci.waiters_path(self.board, "demo"), "a", encoding="utf-8") as out:
+                out.write(json.dumps(line) + "\n")
+        with mock.patch.object(pr_notify, "send", side_effect=send):
+            pr_ci.poll(self.board, "demo", lambda: GitHub("o/demo", "tok", run=self.gh),
+                       now=lambda: T0 + timedelta(minutes=1))
+        self.assertEqual(self.waiting(), [line])
+
+
+if __name__ == "__main__":
+    unittest.main()

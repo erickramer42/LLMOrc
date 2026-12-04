@@ -1,0 +1,274 @@
+"""CI results pushed to the agent sessions waiting on them (ADR-0013); GitHub only through pr_github's client, sessions only through pr_notify's pipe."""
+
+import json
+import os
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
+
+from tasks import pr_notify, pr_service
+from tasks.board import STAMP, Board, TaskError
+from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
+from tasks.projects import ProjectError
+
+SHA = re.compile(r"^[0-9a-f]{40}$")
+WAIT_HOURS = 12
+REGISTER_WAIT_S = 30.0
+WAITING, SUPERSEDED, GREEN, RED, STALE = "waiting", "superseded", "green", "red", "stale"
+KEPT = ("id", "workflow_id", "name", "head_sha", "status", "conclusion", "created_at",
+        "run_attempt")
+
+
+def _file(board: Board, project: str, suffix: str) -> Path:
+    return board.dir.parent / "pr_watch" / f"{project}.{suffix}"
+
+
+def waiters_path(board: Board, project: str) -> Path:
+    return _file(board, project, "ci_waiters.jsonl")
+
+
+def log_path(board: Board, project: str) -> Path:
+    return _file(board, project, "ci.log")
+
+
+def _stamp(now: datetime) -> str:
+    return now.astimezone(timezone.utc).strftime(STAMP)
+
+
+def waiter(session: str, branch: str, sha: str, run_id: Optional[int], now: datetime) -> dict:
+    """The line one waiter adds; raises TaskError on a field pr-ci could not use."""
+    if not session or not Path(session).is_absolute():
+        raise TaskError(f"--session takes the absolute path of the session's inbox file, "
+                        f"not {session!r}")
+    if not branch.strip():
+        raise TaskError("--branch is empty")
+    if not SHA.match(sha):
+        raise TaskError(f"--sha takes the full 40-character lowercase commit, not {sha!r}")
+    if run_id is not None and run_id <= 0:
+        raise TaskError(f"--run-id takes a workflow run id, not {run_id}")
+    line = {"session": session, "branch": branch, "sha": sha}
+    return {**line, **({"run_id": run_id} if run_id is not None else {}),
+            "registered_utc": _stamp(now)}
+
+
+def register(board: Board, project: str, line: dict, wait_s: float = REGISTER_WAIT_S) -> Path:
+    """Appends the waiter under the pass's lock, waiting up to wait_s for a
+    running pass; raises pr_service.Busy past that."""
+    where = waiters_path(board, project)
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            with pr_service.lock(_file(board, project, "ci.lock")):
+                with open(where, "a", encoding="utf-8", newline="\n") as out:
+                    out.write(json.dumps(line, separators=(",", ":")) + "\n")
+                return where
+        except pr_service.Busy:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.5)
+
+
+def _parse(raw: str) -> Tuple[List[dict], List[str]]:
+    waiters, errors = [], []
+    for number, text in enumerate(raw.splitlines(), 1):
+        if not text.strip():
+            continue
+        try:
+            got = json.loads(text)
+            datetime.strptime(str(got["registered_utc"]), STAMP)
+            waiters.append(dict(waiter(got["session"], got["branch"], got["sha"],
+                                       got.get("run_id"), datetime.now(timezone.utc)),
+                                registered_utc=str(got["registered_utc"])))
+        except (ValueError, KeyError, TypeError, AttributeError, TaskError) as exc:
+            errors.append(f"error: ci: waiter line {number} dropped ({type(exc).__name__}: "
+                          f"{str(exc)[:120]})")
+    return waiters, errors
+
+
+def latest(waiters: List[dict]) -> Tuple[List[dict], List[str]]:
+    """The waiters left once a later line for the same branch at another commit
+    drops the earlier ones, and repeats of a line drop."""
+    newest = {w["branch"]: w["sha"] for w in waiters}
+    out, seen, lines = [], set(), []
+    for w in waiters:
+        same = (w["session"], w["branch"], w["sha"], w.get("run_id"))
+        if w["sha"] != newest[w["branch"]]:
+            lines.append(f"dropped: {_name(w)}, superseded by {newest[w['branch']][:12]}")
+        elif same not in seen:
+            seen.add(same)
+            out.append(w)
+    return out, lines
+
+
+def judge(w: dict, runs: List[dict], now: datetime) -> Tuple[str, List[dict]]:
+    """What the branch's runs say of the waiter: superseded when its commit
+    has runs and a run at another commit was created after them all and
+    after it registered; green or red once the newest run of each workflow
+    at its commit (only its run_id when given) finished; stale after
+    WAIT_HOURS without that."""
+    ours = [r.get("created_at") or "" for r in runs if r.get("head_sha") == w["sha"]]
+    if ours and any(r.get("head_sha") != w["sha"]
+                    and (r.get("created_at") or "") > max(ours + [w["registered_utc"]])
+                    for r in runs):
+        return SUPERSEDED, []
+    mine = [r for r in runs if r.get("head_sha") == w["sha"]
+            and ("run_id" not in w or r.get("id") == w["run_id"])]
+    newest = sorted(newest_workflow_runs(mine).values(), key=lambda r: r.get("id") or 0)
+    if newest and all(r.get("status") == "completed" for r in newest):
+        red = any(r.get("conclusion") not in PASSED_CHECKS for r in newest)
+        return (RED if red else GREEN), newest
+    since = datetime.strptime(w["registered_utc"], STAMP).replace(tzinfo=timezone.utc)
+    if now - since >= timedelta(hours=WAIT_HOURS):
+        return STALE, newest
+    return WAITING, newest
+
+
+def _name(w: dict) -> str:
+    return f"{w['branch']}@{w['sha'][:12]}"
+
+
+def text(w: dict, verdict: str, runs: List[dict], failed: Dict[int, List[str]]) -> str:
+    ids = ",".join(str(r["id"]) for r in runs) or "none"
+    if verdict == GREEN:
+        return f"CI {ids} {_name(w)}: green"
+    if verdict == STALE:
+        return f"CI {ids} {_name(w)}: no finished run in {WAIT_HOURS} h; no longer waited on"
+    jobs = [j for r in runs if r["id"] in failed
+            for j in (failed[r["id"]] or [f"run {r['id']} {r['conclusion']}"])]
+    return f"CI {ids} {_name(w)}: red: {', '.join(jobs)}"
+
+
+def _runs(gh: GitHub, branch: str, cache: dict) -> List[dict]:
+    """The branch's runs, asked with the cached ETag; a 304 keeps the cache."""
+    old = cache.get(branch) or {}
+    etag, runs = gh.branch_runs(branch, old.get("etag"))
+    if runs is None:
+        return old.get("runs") or []
+    cache[branch] = {"etag": etag, "runs": [{k: r.get(k) for k in KEPT} for r in runs]}
+    return cache[branch]["runs"]
+
+
+def _read_json(where: Path) -> dict:
+    try:
+        got = json.loads(where.read_text(encoding="utf-8"))
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(where: Path, data: str) -> None:
+    part = where.with_name(where.name + ".part")
+    part.write_text(data, encoding="utf-8", newline="\n")
+    os.replace(part, where)
+
+
+def _send(where: Path, contents: List[str]) -> str:
+    """Sends the texts to the inbox file's session; returns why not, or ""."""
+    inbox, why = pr_notify.read_inbox(where)
+    if inbox is None:
+        return why
+    try:
+        pr_notify.send(inbox["socket"], pr_notify.texts(inbox["token"], contents))
+    except OSError as exc:
+        return f"pipe {inbox['socket']} closed ({type(exc).__name__})"
+    return ""
+
+
+def _gone(w: dict) -> Optional[str]:
+    """Why the waiter's own session cannot take it, or None: no inbox file, or
+    one rewritten since it registered (the session was cleared or replaced)."""
+    inbox, _ = pr_notify.read_inbox(Path(w["session"]))
+    if inbox is None:
+        return "gone"
+    return "cleared" if str(inbox.get("written_utc") or "") > w["registered_utc"] else None
+
+
+def deliver(outbox: List[Tuple[dict, str]],
+            fallback: Optional[Path]) -> Tuple[List[str], List[dict], str]:
+    """Sends each text to its waiter's session, else to fallback with the
+    session named. Returns the lines to log, the waiters left unsent and why."""
+    lines, spill = [], []
+    own: Dict[str, List[Tuple[dict, str]]] = {}
+    for w, said in outbox:
+        why = _gone(w)
+        if why:
+            spill.append((w, f"for {Path(w['session']).name} ({why}): {said}"))
+        else:
+            own.setdefault(w["session"], []).append((w, said))
+    for session, group in own.items():
+        if _send(Path(session), [t for _, t in group]):
+            spill += [(w, f"for {Path(session).name} (gone): {t}") for w, t in group]
+        else:
+            lines += [f"sent: {t}" for _, t in group]
+    if not spill:
+        return lines, [], ""
+    why = _send(fallback, [t for _, t in spill]) if fallback else "no notify.inbox_file"
+    if why:
+        return lines, [w for w, _ in spill], f"ci: {len(spill)} unsent, {why}"
+    return lines + [f"sent: {t}" for _, t in spill], [], ""
+
+
+def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]],
+            now: datetime) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
+    keep, outbox, lines = [], [], []
+    for w in waiters:
+        runs = branches.get(w["branch"])
+        verdict, chosen = (WAITING, []) if runs is None else judge(w, runs, now)
+        if verdict == SUPERSEDED:
+            lines.append(f"dropped: {_name(w)}, a later commit's run started on {w['branch']}")
+            continue
+        if verdict == WAITING:
+            keep.append(w)
+            continue
+        try:
+            failed = {r["id"]: gh.failed_jobs(r["id"]) for r in chosen
+                      if verdict == RED and r.get("conclusion") not in PASSED_CHECKS}
+        except TaskError as exc:
+            keep.append(w)
+            lines.append(f"error: ci: jobs of {_name(w)}: {exc}")
+            continue
+        outbox.append((w, text(w, verdict, chosen, failed)))
+    return keep, outbox, lines
+
+
+def poll(board: Board, project: str, github: Callable[[], GitHub],
+         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> List[str]:
+    """One pass under the project's CI lock: asks for each waited branch's runs
+    (one conditional request each, none when nothing waits), sends each
+    finished waiter its result once and keeps the rest; raises
+    pr_service.Busy when another pass runs."""
+    where = waiters_path(board, project)
+    with pr_service.lock(_file(board, project, "ci.lock")):
+        raw = where.read_text(encoding="utf-8") if where.is_file() else ""
+        waiters, lines = _parse(raw)
+        waiters, dropped = latest(waiters)
+        lines += dropped
+        if not waiters:
+            if raw:
+                _write(where, "")
+            return lines
+        state_file = _file(board, project, "ci_runs.json")
+        state = _read_json(state_file)
+        waited = sorted({w["branch"] for w in waiters})
+        cache = {b: v for b, v in (state.get("branches") or {}).items() if b in waited}
+        try:
+            gh, fallback = github(), pr_notify.inbox_file(board, project)
+        except (TaskError, ProjectError) as exc:
+            return lines + [f"error: ci: {exc}"]
+        branches = {}
+        for branch in waited:
+            try:
+                branches[branch] = _runs(gh, branch, cache)
+            except TaskError as exc:
+                lines.append(f"error: ci: runs of {branch}: {exc}")
+        keep, outbox, settled = _settle(gh, waiters, branches, now())
+        sent, unsent, why = deliver(outbox, fallback)
+        lines += settled + sent + ([why] if why and why != state.get("unsent") else [])
+        left = {id(w) for w in keep + unsent}
+        kept = [w for w in waiters if id(w) in left]
+        tail = where.read_text(encoding="utf-8")[len(raw):]
+        _write(where, "".join(json.dumps(w, separators=(",", ":")) + "\n" for w in kept) + tail)
+        _write(state_file, json.dumps({"branches": cache, "unsent": why or None}, indent=2))
+    return lines
