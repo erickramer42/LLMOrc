@@ -390,6 +390,10 @@ changed.
   amendment): a `waiting:` log line per open task of the project, and
   `last_pass.waiting_reads` in the health file with its pull request,
   head, side and the workers it is held for. Tests 394.
+- The attribution check skips commit messages when no merge the
+  repository allows carries them to the base branch: squash merges only,
+  titled by the pull request with its body or no message (ADR-0013
+  amendment); unreadable settings check them. Tests 395.
 
 ## Features and measurements, in detail
 

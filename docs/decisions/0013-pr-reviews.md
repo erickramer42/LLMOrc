@@ -306,3 +306,20 @@ request (from a `pr-<n>` poster), poster, head, pair side and the worker
 patterns it is held for. `pr-watch-health` prints the health file, so a
 worker polls one place. A failed listing makes the pass an error. The
 board is unchanged.
+
+## Amendment (2026-12-03): commit messages a squash merge drops
+
+The attribution check exists to keep refused text off the base branch.
+A commit message reaches it only through a merge commit, a rebase, or a
+squash merge whose message lists the commits; a pull request whose
+commits carry a footer can be clean where it lands. Before an approval,
+the repository's settings are read through gh. Commit messages are not
+checked when `allow_merge_commit` and `allow_rebase_merge` are both false,
+`squash_merge_commit_title` is `PR_TITLE` (`COMMIT_OR_PR_TITLE` takes a
+lone commit's subject) and `squash_merge_commit_message` is `PR_BODY` or
+`BLANK` (`COMMIT_MESSAGES` puts them in the squash). The title and body
+are always checked. When the settings cannot be read, or the token
+cannot see those fields, commit messages are checked as before. The
+record keeps the reason as `attribution_note`, and the `pr-watch` line
+for the approval or re-approval ends with it when commit messages went
+unchecked or the settings could not be read.

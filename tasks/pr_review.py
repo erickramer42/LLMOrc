@@ -23,6 +23,9 @@ CHECKS_POLL_S = 30.0
 STDIO = "stdio"
 WORKTREE = "board-pr{n}-{head}"
 FRESH_READS = 2
+MERGE_FIELDS = ("allow_merge_commit", "allow_rebase_merge", "squash_merge_commit_title",
+                "squash_merge_commit_message")
+SQUASH_MESSAGES_WITHOUT_COMMITS = ("PR_BODY", "BLANK")
 
 
 class Checks(NamedTuple):
@@ -157,11 +160,20 @@ class GitHub:
         job = self._api(f"actions/jobs/{int(run['id'])}") or {}
         return not job.get("runner_name") and not job.get("steps")
 
-    def pull_text(self, number: int) -> List[Tuple[str, str]]:
-        """(where, text) for the pull request's title, its body and each commit's
-        message; raises when GitHub lists fewer commits than the pull request has."""
+    def merge_settings(self) -> dict:
+        """The repository's settings as GitHub returns them; the merge fields
+        are missing when the token may not read them."""
+        out = self._gh(["-X", "GET", f"repos/{self.repo}"], "GET the repository")
+        return json.loads(out.decode("utf-8") or "null") or {}
+
+    def pull_text(self, number: int, commits: bool = True) -> List[Tuple[str, str]]:
+        """(where, text) for the pull request's title, its body and, with
+        commits, each commit's message; raises when GitHub lists fewer commits
+        than the pull request has."""
         data = self._api(f"pulls/{number}") or {}
         out = [("title", data.get("title") or ""), ("body", data.get("body") or "")]
+        if not commits:
+            return out
         commits, page = [], 1
         while True:
             got = self._api(f"pulls/{number}/commits?per_page=100&page={page}") or []
@@ -215,12 +227,33 @@ def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[
     return out
 
 
-def check_attribution(gh: GitHub, proj: Project, number: int) -> None:
-    """Raises Attributed when the pull request's text holds a string the project refuses."""
-    if proj.refuse_pr_text:
-        matches = refused_lines(gh.pull_text(number), proj.refuse_pr_text)
-        if matches:
-            raise Attributed(number, matches)
+def commit_waiver(gh: GitHub) -> Tuple[bool, str]:
+    """Whether commit messages may go unchecked, because no merge the
+    repository allows carries them to the base branch, and the note to log."""
+    try:
+        got = gh.merge_settings()
+    except (TaskError, ValueError) as exc:
+        return False, f"commit messages checked: the merge settings could not be read ({exc})"
+    if not isinstance(got, dict) or any(got.get(f) is None for f in MERGE_FIELDS):
+        return False, "commit messages checked: the token cannot read the merge settings"
+    if (got["allow_merge_commit"] is False and got["allow_rebase_merge"] is False
+            and got["squash_merge_commit_title"] == "PR_TITLE"
+            and got["squash_merge_commit_message"] in SQUASH_MESSAGES_WITHOUT_COMMITS):
+        return True, ("commit messages not checked: only squash merges, titled PR_TITLE "
+                      f"with message {got['squash_merge_commit_message']}")
+    return False, ""
+
+
+def check_attribution(gh: GitHub, proj: Project, number: int) -> str:
+    """Raises Attributed when the pull request's text holds a string the
+    project refuses; returns the commit waiver's note, or ""."""
+    if not proj.refuse_pr_text:
+        return ""
+    waived, note = commit_waiver(gh)
+    matches = refused_lines(gh.pull_text(number, commits=not waived), proj.refuse_pr_text)
+    if matches:
+        raise Attributed(number, matches)
+    return note
 
 
 def post_attribution(gh: GitHub, proj: Project, number: int, head: str,
@@ -545,8 +578,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if proj.workers and worker not in proj.workers:
         raise TaskError(f"#{number} was read by {worker or 'no worker'}, not one of "
                         f"{proj.name}'s workers in projects.json; nothing was posted")
-    if event == APPROVE:
-        check_attribution(gh, proj, number)
+    note = check_attribution(gh, proj, number) if event == APPROVE else ""
     if event == APPROVE and require_checks:
         passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
         why = passed[0].upper() + passed[1:] + "."
@@ -560,8 +592,16 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = worker
     record["review"] = _post(gh, proj, number, head, event, render(view, event, why, show, checked))
+    _note(record, note)
     _save(path, record)
     return record
+
+
+def _note(record: dict, note: str) -> None:
+    if note:
+        record["attribution_note"] = note
+    else:
+        record.pop("attribution_note", None)
 
 
 def _green(gh: GitHub, head: str, until: float, unrun_cancels: Tuple[str, ...]) -> Checks:
@@ -670,7 +710,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
             raise NotEligible(f"the commits since {prior['head'][:12]} change files no concern "
                               f"names: {', '.join(outside) or 'none changed'}, and {exc}; "
                               "run pr-submit") from None
-    check_attribution(gh, proj, number)
+    note = check_attribution(gh, proj, number)
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
         raise NotGreen(head, got)
@@ -688,5 +728,6 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "created_utc": _now(), "task_id": None, "reapproved_from": prior["head"],
               "concern_files": files, "review": _post(gh, proj, number, head, APPROVE, body)}
+    _note(record, note)
     _save(path, record)
     return record

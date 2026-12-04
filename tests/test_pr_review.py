@@ -54,6 +54,9 @@ class FakeGh:
         self.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
         self.runs = {"check_runs": []}
         self.jobs = {}
+        self.repo = {"allow_merge_commit": True, "allow_rebase_merge": True,
+                     "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
+                     "squash_merge_commit_message": "COMMIT_MESSAGES"}
         self.posted, self.envs = [], []
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
@@ -62,6 +65,10 @@ class FakeGh:
             self.posted.append(json.loads(input.decode("utf-8")))
             return SimpleNamespace(returncode=0, stdout=b'{"id": 7}', stderr=b"")
         path = args[-1]
+        if path.count("/") == 2:
+            if self.repo is None:
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"HTTP 404: Not Found")
+            return SimpleNamespace(returncode=0, stdout=json.dumps(self.repo).encode(), stderr=b"")
         if "/actions/jobs/" in path:
             answer = self.jobs[int(path.rpartition("/")[2])]
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")

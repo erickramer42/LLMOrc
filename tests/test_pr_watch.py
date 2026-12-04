@@ -20,6 +20,7 @@ from test_tasks import at, stamp  # noqa: E402
 TASK = r"task_\d{8}_\d{6}_[0-9a-f]{6}"
 PENDING = [{"context": "ci", "state": "pending"}]
 REFUSED = ["Generated with", "Robot-Session", "\U0001f916"]
+ATTRIBUTED = "\n\nRobot-Session: abc"
 
 
 class WatchTests(PullTestCase):
@@ -178,6 +179,47 @@ class WatchTests(PullTestCase):
         self.assertIn("someone&#64;example.com", self.fake.posted[-1]["body"])
         self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE", "COMMENT"])
         self.assertEqual(len(self.board.list()), 1)
+
+    def test_commit_messages_go_unchecked_only_when_no_allowed_merge_keeps_them(self):
+        self.configure(refuse_pr_text=REFUSED)
+        proj = load_project("demo", self.projects)
+        self.fake.commits[0]["commit"]["message"] = "Count ticks" + ATTRIBUTED
+        squash = {"allow_merge_commit": False, "allow_rebase_merge": False,
+                  "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY"}
+        waived = "commit messages not checked: only squash merges, titled PR_TITLE with message "
+        cases = [
+            ("squash with the body", squash, waived + "PR_BODY"),
+            ("squash with no message", {**squash, "squash_merge_commit_message": "BLANK"},
+             waived + "BLANK"),
+            ("squash with the commit messages",
+             {**squash, "squash_merge_commit_message": "COMMIT_MESSAGES"}, None),
+            ("squash titled by a lone commit",
+             {**squash, "squash_merge_commit_title": "COMMIT_OR_PR_TITLE"}, None),
+            ("merge commits allowed", {**squash, "allow_merge_commit": True}, None),
+            ("rebase allowed", {**squash, "allow_rebase_merge": True}, None),
+            ("fields the token cannot read", {"allow_squash_merge": True}, None),
+            ("settings unreadable", None, None),
+        ]
+        for name, settings, note in cases:
+            with self.subTest(name):
+                self.fake.repo = settings
+                if note is None:
+                    with self.assertRaisesRegex(pr_review.Attributed, "commit .* line 3"):
+                        pr_review.check_attribution(self.gh, proj, 5)
+                else:
+                    self.assertEqual(pr_review.check_attribution(self.gh, proj, 5), note)
+        self.fake.commits[0]["commit"]["message"] = "Count ticks"
+        self.assertRegex(pr_review.check_attribution(self.gh, proj, 5),
+                         r"^commit messages checked: the merge settings could not be read \(gh api")
+        self.fake.commits[0]["commit"]["message"] = "Count ticks" + ATTRIBUTED
+        self.fake.pull["title"] = "Count ticks \U0001f916"
+        self.fake.repo = squash
+        with self.assertRaisesRegex(pr_review.Attributed, "title"):
+            pr_review.check_attribution(self.gh, proj, 5)
+        self.fake.pull["title"] = "Count ticks"
+        first, = self.watch()
+        self.answer(first.split()[3], [])
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}; {waived}PR_BODY"])
 
     def answer_as(self, task_id, worker, items, note="Read core/a.cpp."):
         self.board.claim(task_id, worker)

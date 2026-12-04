@@ -97,7 +97,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         out = pr_review.review(board, proj.name, number, gh, require_checks=True)
     except NotGreen as exc:
         return _not_green("the approval", exc)
-    return f"posted: {out['review']['event']} at {head[:12]}"
+    return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
 
 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
@@ -118,13 +118,18 @@ def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
 def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
     try:
         out = pr_review.reapprove(board, proj.name, number, gh)
-        return f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}"
+        return (f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}"
+                + _noted(out))
     except NotGreen as exc:
         return _not_green("a re-approval", exc)
     except NotEligible:
         pass
     return _submitted(pr_review.submit(board, proj.name, number, gh), head)
 
+
+
+def _noted(record: dict) -> str:
+    return f"; {record['attribution_note']}" if record.get("attribution_note") else ""
 
 def _submitted(out: dict, head: str) -> str:
     if out["task_id"] is None:

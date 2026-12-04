@@ -389,7 +389,11 @@ A `refuse_pr_text` list of strings, such as `["Generated with",
 "Co-Authored-By"]`, stops any approval while the pull request's title, body
 or a commit message holds one in any case; `pr-watch` posts one COMMENT
 naming each such line, and approves on a later pass once the text is gone
-(ADR-0013, amendment of 2026-12-03).
+(ADR-0013, amendment of 2026-12-03). Commit messages go unchecked when the
+repository's settings, read through gh, allow squash merges only, titled
+`PR_TITLE` with a `PR_BODY` or `BLANK` message, so no commit message
+reaches the base branch; the approval's line in `pr-watch` says so, and
+says when the settings could not be read and commit messages were checked.
 
 `pr-watch` takes the next safe step for every open pull request: it
 withdraws reads at older heads, submits a read of a new head or
