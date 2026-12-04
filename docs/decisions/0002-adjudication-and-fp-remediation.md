@@ -7175,6 +7175,25 @@ The live sample (B) runs with that line, so its result cannot separate
 the line from ld6 and the verifier; the baseline predates it. The
 replay (A) is not affected.
 
+**Amendment (2026-12-04): two Lumo A/Bs on the baseline reads.**
+Before any verifier sample, the 9 baseline reads that stored a blocker
+are posted again as large_diff_reads at the same commit and base, with
+Lumo's skill as amended above (it also gains a line not to flag what a
+project check enforces). (C) Mode: each read is answered once in Lumo's
+fast mode and once in its non-fast mode, switched by hand between runs.
+(D) Consistency: in the mode (C) favors, each read is answered twice
+more, and a blocker is kept when at least 2 of its 3 answers raise a
+blocker whose quote shares a line at the head. Every new blocker is
+labeled `valid` or `false` as above, before the runs are compared.
+Prediction: (C) non-fast mode's blocker precision is at least 15 points
+above fast mode's; (D) the kept blockers' precision is at least 70%,
+and they keep at least 80% of the valid blockers the three answers
+raised. Ship rule: if (C) holds, Lumo answers board reads in non-fast
+mode; if (D) holds, triple reads with the 2-of-3 rule go on the roadmap
+ahead of Lumo as a second first reader; if either fails, its result is
+reported and nothing changes. Nine reads are few: a difference under
+three blockers either way is reported as no difference.
+
 ## Board Linkage j9 (2026-12-03)
 
 The task board checks a finding against whole files
