@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from tasks import kinds, pr_github, pr_pair, pr_review, pr_rules
+from tasks import kinds, pr_github, pr_pair, pr_review, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.projects import Project
 
@@ -20,7 +20,7 @@ def concerns(board: Board, proj: Project, record: dict, view: dict) -> Optional[
     if view["state"] != DONE:
         return None
     labeled = bool(pr_review.FULL_READ_LABELS.intersection(record.get("labels") or []))
-    result = pr_rules.apply(board, proj, record, view, labeled, set())[0]["result"]
+    result = pr_verify.apply(board, proj, record, view, labeled, set())[0]["result"]
     gone = {r["finding"] for r in (record["review"] or {}).get("refuted") or []}
     if any(b["finding"] not in gone for b in result.get("blockers") or []):
         return None

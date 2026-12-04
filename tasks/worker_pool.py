@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from diff_reader import diff_paths
-from tasks import pool_budget, pr_github, pr_review, pr_service
+from tasks import pool_budget, pr_github, pr_review, pr_service, pr_verify
 from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, SECOND_READ
 from tasks.projects import ProjectError
@@ -58,13 +58,15 @@ def paths(board: Board, project: str) -> Paths:
 def eligible(board: Board, project: str, spec: pool_budget.PoolSpec) -> List[dict]:
     """The project's open reads a pool worker may claim, oldest first: large
     diff reads from pr-watch or any other poster, unpaired, side A, or side
-    B of two first readers, never side B of a measured pair; and pr-watch's
-    re-reads of an author's reply."""
+    B of two first readers, never side B of a measured pair; pr-watch's
+    re-reads of an author's reply; and the checks of blockers (pr_verify)."""
     rows = board.list(OPEN, limit=1_000_000, worker=spec.prefix + "0")
+    checks = pr_verify.ledger(board, project)
     return [r for r in reversed(rows) if r["project"] == project
             and (r.get("side") != "B" or second_reader(board, project, r))
             and (r["kind"] == LARGE_DIFF_READ or (
-                r["kind"] == SECOND_READ and pr_service.POSTED_BY_PR.fullmatch(r["poster"])))]
+                r["kind"] == SECOND_READ and (pr_service.POSTED_BY_PR.fullmatch(r["poster"])
+                                               or r["task_id"] in checks)))]
 
 
 def second_reader(board: Board, project: str, row: dict) -> bool:
@@ -78,7 +80,8 @@ def worker_id(prefix: str, task_id: str) -> str:
     return prefix + task_id.rsplit("_", 1)[-1]
 
 
-def choose_model(changed: List[str], labels: Optional[List[str]], spec: pool_budget.PoolSpec) -> str:
+def choose_model(changed: List[str], labels: Optional[List[str]],
+                 spec: pool_budget.PoolSpec) -> str:
     """The strong model for a change under the strong paths, a safety or abi
     label, labels not known, or no changed paths found; the light one otherwise."""
     if labels is None or pr_review.FULL_READ_LABELS & set(labels) or not changed:
@@ -91,7 +94,11 @@ def choose_model(changed: List[str], labels: Optional[List[str]], spec: pool_bud
 def planned_model(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict) -> str:
     """The model for an open read, chosen before the claim from the task's diff
     on the board and the pull request's labels; the strong one when the diff
-    cannot be read. Side B of two first readers takes the other model."""
+    cannot be read. Side B of two first readers takes the other model, and
+    the check of a blocker the model its ledger row names."""
+    check = pr_verify.ledger(board, project).get(row["task_id"])
+    if check:
+        return check["model"]
     pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
     labels = labels_of(board, project, int(pr[1]), row["commit"]) if pr else []
     model = choose_model(_changed(board, row["task_id"]), labels, spec)

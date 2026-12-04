@@ -1,0 +1,270 @@
+"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, and a blocker the check does not support kept as a concern; the board and files only, no network."""
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
+
+from diff_reader import diff_paths
+from tasks import board as boards
+from tasks import kinds, pool_budget, pr_rules
+from tasks.board import CLAIMED, DONE, OPEN, STAMP, Board, TaskError, _now
+from tasks.projects import PAIR_WAIT_MINUTES, Project, ProjectError, load_project
+
+CHECK_VERSION = "bc1"
+QUESTION = ("Another reviewer raised this finding as a blocker: code at this commit that is "
+            "wrong. Support it only with a quote of the code that shows the failure.")
+PENDING = (OPEN, CLAIMED)
+HOLDS = "supported"
+ANSWERED = ("supported", "refuted", "unclear")
+WORKTREE = "board-verify-{head}"
+
+
+def ledger_path(board: Board, project: str) -> Path:
+    return pool_budget.folder(board) / f"{project}.checks.jsonl"
+
+
+def ledger(board: Board, project: str) -> Dict[str, dict]:
+    """The checks posted for the project, by task id; raises TaskError on a
+    line that is not a check, so the pool claims nothing on a model it cannot tell."""
+    path = ledger_path(board, project)
+    rows: Dict[str, dict] = {}
+    if not path.is_file():
+        return rows
+    for n, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        try:
+            row = json.loads(text)
+            if not isinstance(row["task_id"], str) or not isinstance(row["model"], str):
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            raise TaskError(f"{path.name} line {n} is not a check") from None
+        rows[row["task_id"]] = row
+    return rows
+
+
+def _task(board: Board, task_id: str) -> dict:
+    return json.loads((board.dir / f"{task_id}.json").read_text(encoding="utf-8"))
+
+
+def finder(task: dict, finding: int) -> Tuple[Optional[str], Optional[str]]:
+    """The worker and the model whose passed item raised the finding; the
+    model is None when the worker named none (an MCP client)."""
+    worker = (task.get("claim") or {}).get("worker")
+    for attempt in task["attempts"]:
+        if any(o["finding"] == finding and o["outcome"] == "passed" for o in attempt["outcomes"]):
+            return worker, attempt.get("model")
+    return worker, None
+
+
+def verifier(spec: pool_budget.PoolSpec, model: Optional[str]) -> str:
+    """The pool's other model: the strong one for a light-model blocker, the
+    light one for any other, a local client's included."""
+    return spec.strong if model == spec.light else spec.light
+
+
+def _named(board: Board, task: dict, item: dict) -> List[str]:
+    """The read's other changed files the blocker's claim names."""
+    try:
+        changed = diff_paths((board.dir / task["diff"]["path"]).read_text(encoding="utf-8"))
+    except (OSError, KeyError, TypeError):
+        return []
+    unnamed = kinds.unnamed(item["claim"], changed)
+    return [p for p in changed if p not in unnamed and p != item["file"]][:kinds.MAX_FILES]
+
+
+def post(board: Board, project: str, spec: pool_budget.PoolSpec, task_id: str, finding: int,
+         item: dict, caller: str) -> dict:
+    """Posts the check of one blocker, held for the pool's workers, and
+    appends its ledger row, which it returns."""
+    task = _task(board, task_id)
+    worker, model = finder(task, finding)
+    payload = {"findings": [{k: item[k] for k in ("claim", "file", "quote")}],
+               "files": _named(board, task, item), "question": QUESTION}
+    out = board.submit(kinds.SECOND_READ, project, task["commit"], payload, caller=caller,
+                       workers=[spec.prefix + "*"])
+    row = {"task_id": out["task_id"], "of": task_id, "finding": finding,
+           "model": verifier(spec, model), "finder": {"worker": worker, "model": model},
+           "caller": caller, "check_version": CHECK_VERSION, "posted_utc": _now()}
+    pool_budget.append(ledger_path(board, project), [row])
+    return row
+
+
+def _source(record: dict, finding: int) -> Tuple[str, int]:
+    """The task that raised a finding of the read's view, and its number there."""
+    tasks = {0: record["task_id"], 1: record.get("pair_task"),
+             2: (record.get("full_read") or {}).get("task_id")}
+    return tasks[finding // pr_rules.SIDE_B], finding % pr_rules.SIDE_B
+
+
+def due(board: Board, proj: Project, record: dict, view: dict) -> List[dict]:
+    """The new blockers that hold the read under the review rules."""
+    held = pr_rules.apply(board, proj, record, view, False, set())[0]["result"]["blockers"]
+    return [b for b in held if pr_rules.is_new(b["finding"])]
+
+
+def _late(until_utc: str) -> bool:
+    return boards._utc() >= datetime.strptime(until_utc, STAMP).replace(tzinfo=timezone.utc)
+
+
+def _post_due(board: Board, proj: Project, record: dict, view: dict,
+              spec: pool_budget.PoolSpec) -> Optional[dict]:
+    blockers = due(board, proj, record, view)
+    if not blockers:
+        return None
+    wait = proj.pair.wait_minutes if proj.pair else PAIR_WAIT_MINUTES
+    items = []
+    for b in blockers:
+        try:
+            row = post(board, proj.name, spec, *_source(record, b["finding"]), b,
+                       f"pr-{record['pr']}")
+            items.append({"finding": b["finding"], "task_id": row["task_id"],
+                          "model": row["model"]})
+        except (TaskError, OSError, KeyError) as exc:
+            items.append({"finding": b["finding"], "task_id": None, "why": str(exc)})
+    until = (boards._utc() + timedelta(minutes=wait)).strftime(STAMP)
+    return {"check_version": CHECK_VERSION, "wait_minutes": wait, "until_utc": until,
+            "items": items}
+
+
+def step(board: Board, proj: Project, record: dict, view: dict,
+         spec: Optional[pool_budget.PoolSpec], save: Callable[[], None]) -> Optional[str]:
+    """pr-watch's step for a done read before its review, when the pool
+    checks blockers: post a check of each blocker the read holds, then
+    wait for them up to the first readers' wait, and past it withdraw
+    those not answered. None when the review may post."""
+    if view["state"] != DONE or spec is None or not spec.check_blockers:
+        return None
+    entry = record.get("checks")
+    if entry is None:
+        entry = _post_due(board, proj, record, view, spec)
+        if entry is None:
+            return None
+        record["checks"] = entry
+        save()
+        posted = [c["task_id"] for c in entry["items"] if c["task_id"]]
+        failed = [f"finding {c['finding']}: {c['why']}" for c in entry["items"] if not c["task_id"]]
+        return (f"submitted: {len(posted)} checks of blockers at {record['head'][:12]}"
+                + (f" ({', '.join(posted)})" if posted else "")
+                + (f"; error: not posted: {'; '.join(failed)}" if failed else ""))
+    pending = [c for c in entry["items"]
+               if c["task_id"] and board.peek(c["task_id"])["state"] in PENDING]
+    if not pending:
+        return None
+    if not _late(entry["until_utc"]):
+        return (f"waiting: checks {', '.join(c['task_id'] for c in pending)} until "
+                f"{entry['until_utc']}")
+    for c in pending:
+        try:
+            board.withdraw(c["task_id"], f"no answer within the {entry['wait_minutes']}-minute "
+                                         "wait")
+        except TaskError:
+            continue
+    return None
+
+
+def answer(board: Board, check: dict) -> dict:
+    """A check's verdict, with its reason, and its file and quote when it has one."""
+    if not check.get("task_id"):
+        return {"task_id": None, "verdict": "not posted", "reason": check.get("why", "")}
+    view = board.peek(check["task_id"])
+    out = {"task_id": check["task_id"]}
+    if view["state"] in PENDING:
+        return {**out, "verdict": "pending", "reason": ""}
+    if view["state"] != DONE:
+        why = view.get("failure") or (view.get("withdrawn") or {}).get("reason") or ""
+        return {**out, "verdict": view["state"], "reason": why}
+    result = view["result"]
+    for verdict in ANSWERED:
+        if result.get(verdict):
+            item = result[verdict][0]
+            return {**out, "verdict": verdict, "reason": item["reason"],
+                    **({"by_file": item["file"], "by_quote": item["quote"]}
+                       if item.get("quote") else {})}
+    if result.get("unverified"):
+        return {**out, "verdict": "unverified", "reason": result["unverified"][0]["why"]}
+    return {**out, "verdict": "unanswered", "reason": ""}
+
+
+def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
+          confirmed) -> Tuple[dict, dict]:
+    """pr_rules.apply, then each blocker with a check stays a blocker only
+    when its check supports it, and is otherwise a concern; rows gain each
+    check, and the result names in unchecked those whose check gave no
+    verdict. While a check is open or claimed, the view is claimed."""
+    view, rows = pr_rules.apply(board, proj, record, view, labeled, confirmed)
+    items = {c["finding"]: c for c in (record.get("checks") or {}).get("items", [])}
+    if view["state"] != DONE or not items:
+        return view, rows
+    result = view["result"]
+    answers = {f: answer(board, c) for f, c in items.items()}
+    pending = [a["task_id"] for a in answers.values() if a["verdict"] == "pending"]
+    if pending:
+        return {**view, "state": CLAIMED, "checking": pending}, rows
+    blockers, demoted, checks = [], [], []
+    for b in result["blockers"]:
+        got = answers.get(b["finding"])
+        if got is None or got["verdict"] == HOLDS:
+            blockers.append(b)
+        else:
+            demoted.append({**b, "severity": "concern"})
+        if got is not None:
+            checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"], **got})
+    concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
+    unchecked = [c["finding"] for c in checks if c["verdict"] not in ANSWERED]
+    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns,
+                                "unchecked": unchecked}}, {**rows, "checks": checks})
+
+
+def _check_line(check: dict) -> str:
+    task = check["task_id"] or "(not posted)"
+    if check["verdict"] == HOLDS:
+        return f"holds: check {task} supported it: {check['reason']}"
+    if check["verdict"] in ANSWERED:
+        return f"kept as a concern: check {task} answered {check['verdict']}: {check['reason']}"
+    why = f": {check['reason']}" if check["reason"] else ""
+    return f"kept as a concern: check {task} gave no verdict ({check['verdict']}{why})"
+
+
+def body_lines(rows: dict, line_of) -> List[str]:
+    """pr_rules.body_lines, then each blocker's check."""
+    out = pr_rules.body_lines(rows, line_of)
+    if rows.get("checks"):
+        out += ["", "Blockers checked by a second model (a blocker holds only when the check "
+                    "supports it with a quote of its own):", ""]
+        out += [f"- `{pr_rules._where(c, line_of)}`: {_check_line(c)}" for c in rows["checks"]]
+    return out
+
+
+def _checkout(proj: Project, commit: str) -> Optional[Path]:
+    """None when a checkout is at the commit, else the worktree made for it."""
+    try:
+        proj.checkout(commit)
+        return None
+    except ProjectError:
+        return proj.add_worktree(commit, WORKTREE.format(head=commit[:12]))
+
+
+def replay(board: Board, project: str, task_ids: List[str], caller: str) -> dict:
+    """Posts the check of each blocker stored in each done large diff read,
+    as the live check would (ADR-0002, Thirty-Sixth Measurement); a blocker
+    the caller already checked is skipped. The checks posted, the skipped,
+    and the worktrees made."""
+    spec = pool_budget.pool_spec(board, project)
+    proj = load_project(project, board.projects_file)
+    done = {(r["of"], r["finding"]) for r in ledger(board, project).values()
+            if r.get("caller") == caller}
+    out: Dict[str, list] = {"checks": [], "skipped": [], "worktrees": []}
+    for task_id in task_ids:
+        task = _task(board, task_id)
+        if task["kind"] != kinds.LARGE_DIFF_READ or task["state"] != DONE:
+            raise TaskError(f"{task_id} is a {task['state']} {task['kind']}, not a done "
+                            f"{kinds.LARGE_DIFF_READ}")
+        made = _checkout(proj, task["commit"])
+        if made:
+            out["worktrees"].append(str(made))
+        for b in task["result"]["blockers"]:
+            if (task_id, b["finding"]) in done:
+                out["skipped"].append({"of": task_id, "finding": b["finding"]})
+                continue
+            out["checks"].append(post(board, project, spec, task_id, b["finding"], b, caller))
+    return out

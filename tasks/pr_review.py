@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-from tasks import kinds, pr_pair, pr_rules
+from tasks import kinds, pr_pair, pr_rules, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.projects import Project, ProjectError, load_project
@@ -45,6 +45,9 @@ def decide(view: dict, confirmed: Iterable[int] = ()) -> Tuple[Optional[str], st
     result = view["result"]
     if result["blockers"]:
         return REQUEST_CHANGES, ""
+    if set(result.get("unchecked") or []) - set(confirmed):
+        return COMMENT, ("A second model's check of a blocker gave no verdict, so it is kept "
+                         "as a concern and this is not an approval.")
     if {u["finding"] for u in result["unverified"]} - set(confirmed):
         return COMMENT, ("Not every quote could be checked against the code, "
                          "so this is not an approval.")
@@ -523,7 +526,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         pr_pair.wait(board, record, wait)
     raw = pr_pair.view(board, proj, record, board.get)
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
-    view, rows = pr_rules.apply(board, proj, record, raw, bool(labels), set(confirmed))
+    view, rows = pr_verify.apply(board, proj, record, raw, bool(labels), set(confirmed))
     view, gone = pr_rules.refutations(board, view, record, refuted, confirmed)
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
@@ -554,7 +557,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if record["review"]:
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = view.get("worker")
-    extra = pr_rules.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
+    extra = pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
     record["review"] = _post(gh, proj, number, head, event,
                              render(view, event, why, show, checked, gone, extra, reread))
     pr_rules.keep_refuted(record, in_part, gone, reread, hand)

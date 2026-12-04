@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r4 (ADR-0013): delta reads, earlier findings, frozen code, follow-up rows and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r5 (ADR-0013): delta reads, earlier findings, frozen code, follow-up rows and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -10,7 +10,7 @@ from tasks import kinds
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 
-REVIEW_RULES = "r4"
+REVIEW_RULES = "r5"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
@@ -366,10 +366,12 @@ def followups_path(board: Board, repo: str) -> Path:
 
 
 def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[dict, str]]) -> None:
-    """Keeps the rules, the follow-ups and what stands on the posted review's
-    record, and appends each follow-up for the hand labels (ADR-0002,
-    Thirty-Third Measurement)."""
+    """Keeps the rules, the follow-ups, the blockers' checks and what stands
+    on the posted review's record, and appends each follow-up for the hand
+    labels (ADR-0002, Thirty-Third Measurement)."""
     record["review"]["review_rules"] = REVIEW_RULES
+    if rows.get("checks"):
+        record["review"]["checks"] = rows["checks"]
     record["review"]["followups"] = [{k: f.get(k) for k in ("finding", "severity", "file",
                                                             "quote", "claim", "why")}
                                      for f in rows["followups"]]

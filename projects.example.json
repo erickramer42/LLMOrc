@@ -20,7 +20,7 @@
       "pool": {"command": ["<model-cli>", "<no-tools and json-output flags>", "--model", "{model}"],
                "strong_model": "<strong model id>", "light_model": "<light model id>",
                "strong_paths": ["core/"], "workers": "strong-worker-pool-",
-               "daily_usd": 75, "light_overflow_usd": 25},
+               "daily_usd": 75, "light_overflow_usd": 25, "check_blockers": true},
       "pair": {"sides": [["strong-worker-*"], ["other-worker"]], "first_read": true, "wait_minutes": 60}
     }
   }

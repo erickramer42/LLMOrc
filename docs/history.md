@@ -508,6 +508,13 @@ changed.
   session gone or cleared gets its result through the project's notify
   inbox, which also gets each pull request ready to merge (ADR-0013
   amendment). Tests 477.
+- A second model checks each blocker (review rules r5): with the pool's
+  `check_blockers` on, each blocker of a done read goes as a
+  `second_read` to the pool's other model, and holds only when that
+  check supports it; otherwise it is a concern, and a check with no
+  verdict within the wait keeps the review from approving. `verify`
+  posts the checks of stored blockers for a replay (ADR-0013 amendment;
+  ADR-0002, Thirty-Sixth Measurement). Tests 487.
 
 ## Features and measurements, in detail
 

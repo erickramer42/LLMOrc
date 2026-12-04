@@ -31,13 +31,15 @@ def limits(project: str, entry: dict) -> Limits:
 class PoolSpec(NamedTuple):
     """A project's pool from projects.json: the command, with MODEL_SLOT
     where the model goes; the strong and light models; the paths that take
-    the strong one; the prefix of each worker's name; and the day's limits."""
+    the strong one; the prefix of each worker's name; the day's limits; and
+    whether a second model checks each blocker (pr_verify)."""
     command: Tuple[str, ...]
     strong: str
     light: str
     strong_paths: Tuple[str, ...]
     prefix: str
     limits: Limits
+    check_blockers: bool = False
 
 
 def pool_spec(board: Board, project: str) -> PoolSpec:
@@ -62,8 +64,11 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
     strong_paths = entry.get("strong_paths", [])
     if not isinstance(strong_paths, list) or not all(isinstance(p, str) for p in strong_paths):
         raise ProjectError(f"project {project!r}: pool.strong_paths takes a list of paths")
+    check = entry.get("check_blockers", False)
+    if not isinstance(check, bool):
+        raise ProjectError(f"project {project!r}: pool.check_blockers takes true or false")
     return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
-                    limits(project, entry))
+                    limits(project, entry), check)
 
 
 def configured(projects_file: Path, project: str) -> Optional[Limits]:

@@ -30,6 +30,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks rules --project havne <path> [<path> ...]
     python -m tasks worker-pool --project havne [--max 2] [--timeout 1800]
     python -m tasks worker-pool-health --project havne [--stale-minutes 60] [--errors 3]
+    python -m tasks verify --project havne <task_id> [<task_id> ...] [--caller verify]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -64,6 +65,9 @@ replaces a read at the head that failed or was withdrawn, twice at most.
 worker-pool runs one locked, logged pass that claims open large diff reads
 (unpaired or side A, any poster) and answers each with the project's model command;
 worker-pool-health exits 1 and says why when its health file shows a problem.
+verify posts a second model's check of each blocker stored in the given done
+large diff reads, as pr-watch posts one before a review when the pool's
+check_blockers is on; the pool answers it (ADR-0013).
 """
 
 import argparse
@@ -74,7 +78,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (pool_budget, pr_actions, pr_ci, pr_notify, pr_reapprove, pr_review,
+from tasks import (pool_budget, pr_actions, pr_ci, pr_notify, pr_reapprove, pr_review, pr_verify,
                    pr_service, pr_watch, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
@@ -216,6 +220,10 @@ def _session_parsers(sub) -> None:
     cw.add_argument("--run-id", type=int, help="wait on this workflow run alone")
     cv = sub.add_parser("ci-watch", help="One pass sending finished CI to its waiters")
     cv.add_argument("--project", required=True)
+    vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")
+    vf.add_argument("--project", required=True)
+    vf.add_argument("task_ids", nargs="+", help="done large diff reads")
+    vf.add_argument("--caller", default="verify")
 
 
 def _watch(board: Board, args) -> int:
@@ -421,6 +429,8 @@ def main(argv=None) -> int:
                                    read_by_hand=_read_in_full(args.read_in_full, args.how))
             out = {**out, "worktrees": pr_review.prune_worktrees(
                 board, pr_review.github_project(board, args.project))}
+        elif args.command == "verify":
+            out = pr_verify.replay(board, args.project, args.task_ids, args.caller)
         elif args.command == "rules":
             out = rules_for_paths(args.project, args.paths, board.projects_file)
         elif args.command == "pr-hold":

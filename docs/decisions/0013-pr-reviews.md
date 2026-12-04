@@ -978,3 +978,73 @@ hook's rewrite of that file is what tells a new or cleared session from
 the one that registered. `ci-wait` appends under the pass's lock, waiting
 up to 30 seconds for a running pass, and a pass keeps any line appended
 while it ran.
+
+## Amendment (2026-12-04): a second model checks each blocker, review rules r5
+
+Lumo stored 18 blockers in its first 47 board reads, and at least 7 were
+false: each quote passed the board's checks, but each claim rested on
+code Lumo did not read (ADR-0002, Thirty-Sixth Measurement). A second
+reader of another model, given that finding alone, is diverse redundancy
+for the one decision that blocks a merge.
+
+**The check.** With `"check_blockers": true` in the project's `pool`
+entry, `pr-watch` posts, once a read is done and before its review, one
+`second_read` for each new blocker that holds under the review rules:
+the claim, the file and the quote, the read's other changed files the
+claim names, and a question saying a reviewer raised it as a blocker.
+The task is held for the pool's workers (`workers` plus `*`) at the
+read's commit, posted as `pr-<n>`. Its model is the pool's other one: the
+strong model for a blocker from the light model, the light model for any
+other, a local client's (`stdio`, which names no model) included. Each
+check's row goes to `<records>/worker_pool/<name>.checks.jsonl` (task,
+the read and finding it checks, the model, the finder's worker and
+model, `check_version` `bc1`); the pool claims a `second_read` in that
+file whatever its poster, on the model it names, and a line that is not
+a check claims nothing. The record keeps `checks` (`wait_minutes`,
+`until_utc`, and per blocker its finding, task and model).
+
+**What holds.** A blocker holds only when its check answers `supported`,
+whose quote passed the board's checks like any second read's. `refuted`
+or `unclear` keeps it as a concern, never dropped: it stands, is carried
+to later reads, and can be refuted by hand or by a re-read. A check that
+gives no verdict (failed, withdrawn, its item unverified or unanswered,
+or never posted) also keeps it as a concern, and the review is then not
+an approval: a COMMENT saying the check gave no verdict, unless
+`--refuted` or `--confirmed` names that finding. The review body lists
+each check under "Blockers checked by a second model", with its task,
+verdict and reason; the posted review keeps `checks`.
+
+**The wait.** The review waits for the checks as for two first readers:
+up to the pair rule's `wait_minutes`, 60 without one, from when they are
+posted. `pr-review` meanwhile returns the read as claimed and posts
+nothing. Past the wait, `pr-watch` withdraws each check still open or
+claimed ("no answer within the 60-minute wait") and posts. A push
+withdraws the checks of an unreviewed read at the older head.
+
+**The replay.** `python -m tasks verify --project <name> <task_id> ...
+[--caller verify]` posts the check of each blocker stored in the given
+done large diff reads, as the live step would, making a worktree at a
+commit no checkout is at (`board-verify-<sha12>`, listed in its output).
+A blocker the same caller already checked is skipped. The pool answers
+them; the 36th measurement's replay (A) runs the 11 baseline reads this
+way.
+
+**Spend.** The pool claims checks like any read, so each check's cost is
+in the pool's ledger and under its day cap: past `daily_usd` a
+strong-model check waits, and a check the budget holds past the wait
+gives no verdict.
+
+**Versions.** `review_rules` `r5`; the question is versioned as
+`check_version` `bc1`. The board, the kinds and the judge do not change:
+board b17, `sr3`, `ld5` and `JUDGE_VERSION` stay. The pool's prompt
+(`wp4`) does not change.
+
+**Choices.** A check with no verdict keeps the blocker as a concern, as
+the wait asks, but is never a ground for an approval, so a budget or an
+outage that stops checks cannot approve a pull request a blocker held.
+Only new blockers are checked: an earlier finding carried into a delta
+read was checked, or predates the check, at its own head. A blocker the
+scoped full read adds after the first review is not checked and holds.
+The check sees one finding and the files its claim names, not the whole
+diff, so it costs one small read; a blocker whose failure lies in code
+its claim does not name is judged without that code.
