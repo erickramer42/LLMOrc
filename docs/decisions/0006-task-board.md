@@ -560,3 +560,16 @@ marks; its task keeps the `kind_version` it was posted under. The
 answer tools' descriptions are unchanged, so the server needs no restart
 for them. `BOARD_VERSION` is `b14`; `board.py` and `kinds.py` change, so
 the board-hash rules of b10 apply to a pull.
+
+## Amendment (2026-12-03): large_diff_read ld4, the delta read
+
+A `large_diff_read` may carry `earlier`: the findings that stood after
+the pull request's last read, each with its severity, file, quote and
+claim (ADR-0013, amendment "delta re-reads"). `ld4`'s instructions ask
+for one more item kind for each: `earlier` (the finding's index),
+`verdict` (`fixed`, `refuted` or `stands`), and for `fixed` or `refuted`
+a `file`, a `quote` from it at the task's commit and a `reason`, checked
+as a second read's are (quote in the file, no hedge, linkage). The
+result lists them under `earlier`, by verdict, with the unverified ones;
+a finding with no passed item is reported as standing. A read without
+`earlier` is unchanged. `BOARD_VERSION` is `b15`.

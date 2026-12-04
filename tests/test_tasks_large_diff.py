@@ -173,6 +173,27 @@ class AnswerTests(LargeDiffTestCase):
             with self.subTest(note):
                 self.assertEqual(kinds.partial(note, paths), partial)
 
+    def test_an_earlier_finding_drops_only_on_a_checked_fixed_or_refuted_item(self):
+        earlier = [{"severity": "concern", "file": "core/a.cpp", "quote": "int count = 0;",
+                    "claim": "count never resets."}] * 3
+        task_id = self.post_diff(earlier=earlier)["task_id"]
+        bundle = self.board.claim(task_id, "lumo")
+        self.assertEqual([e["index"] for e in bundle["earlier"]], [0, 1, 2])
+        items = [{"earlier": 0, "verdict": "fixed", "file": "core/a.cpp", "quote": NEW_LINE,
+                  "reason": "tick() now checks its limit."},
+                 {"earlier": 1, "verdict": "refuted", "file": "core/a.cpp", "quote": NEW_LINE,
+                  "reason": "tick() might check its limit."},
+                 {"earlier": 2, "verdict": "stands", "reason": "Nothing changed it."},
+                 {"earlier": 3, "verdict": "fixed"}]
+        retry = self.board.submit_result(task_id, "lumo", items, note=READ)
+        self.assertEqual([(r["finding"], r["why"]) for r in retry["rejected"]],
+                         [(101, "the reason hedges"), (None, "earlier must be an index from 0 to 2")])
+        out = self.board.submit_result(task_id, "lumo", [], note=READ)
+        self.assertEqual({v: [i["earlier"] for i in items] for v, items
+                          in out["result"]["earlier"].items()},
+                         {"fixed": [0], "refuted": [], "stands": [2]})
+        self.assertEqual([u["finding"] for u in out["result"]["unverified"]], [101])
+
     def test_a_retry_note_keeps_the_files_an_earlier_note_named(self):
         task_id, _ = self.claimed()
         removed = finding(finding=1, quote="void tick() { count++; }")

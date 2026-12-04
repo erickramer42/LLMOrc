@@ -18,6 +18,8 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
 CLAIM_MINUTES = 60
+FOLLOW_UP_PATHS = ("docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**")
+TEST_PATHS = ("tests/**", "test/**")
 
 
 class ProjectError(ValueError):
@@ -56,6 +58,8 @@ class Project:
     claim_minutes: int = CLAIM_MINUTES
     refuse_pr_text: Tuple[str, ...] = ()
     refuse_pr_headings: Tuple[str, ...] = ()
+    follow_up_paths: Tuple[str, ...] = FOLLOW_UP_PATHS
+    test_paths: Tuple[str, ...] = TEST_PATHS
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
@@ -266,7 +270,11 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
                    refuse_pr_text=_texts(entry.get("refuse_pr_text", []), "refuse_pr_text", name),
                    refuse_pr_headings=_texts(entry.get("refuse_pr_headings", []),
-                                             "refuse_pr_headings", name))
+                                             "refuse_pr_headings", name),
+                   follow_up_paths=_texts(entry.get("follow_up_paths", list(FOLLOW_UP_PATHS)),
+                                          "follow_up_paths", name),
+                   test_paths=_texts(entry.get("test_paths", list(TEST_PATHS)), "test_paths",
+                                     name))
 
 
 def _texts(value, key: str, name: str) -> Tuple[str, ...]:

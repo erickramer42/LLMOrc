@@ -18,6 +18,7 @@ MAX_FILES = 50  # files a submitter adds beyond the findings' own
 MAX_TEXT = 20_000
 MAX_NOTE = 2_000
 VERDICTS = ("supported", "refuted", "unclear")
+EARLIER_VERDICTS = ("fixed", "refuted", "stands")
 CHECKED = ("supported", "refuted")  # verdicts that must quote the code
 SEVERITIES = ("blocker", "concern")
 MAX_DIFF_LINES = 6_000  # added plus removed; a 5K-line merge and its files fit Lumo's window
@@ -49,7 +50,7 @@ item needs no quote, but needs its reason.
 """
 
 LARGE_DIFF_READ = "large_diff_read"
-LARGE_DIFF_READ_VERSION = "ld3"
+LARGE_DIFF_READ_VERSION = "ld4"
 LARGE_DIFF_READ_INSTRUCTIONS = """\
 Large diff read. Review the change from this task's base commit to its
 commit. Read the diff first, at the read_from path under diff. Then read the
@@ -81,6 +82,20 @@ changed file you read, by its path or its file name, each followed by
 (full) when you read the whole file at this task's commit or (part) when
 you read only some of it. If you read the whole diff and found nothing,
 send no items and the note.
+
+If the task lists earlier findings, they stood after this pull request's
+last read, and the diff is the change since that read. Send one more item
+for each earlier finding:
+  earlier   the earlier finding's index
+  verdict   fixed (the code at this task's commit no longer has the
+            defect), refuted (the code shows the finding was wrong) or
+            stands
+  file      for fixed or refuted, the path, as listed under files, of the
+            file your quote is from
+  quote     for fixed or refuted, code copied exactly from that file
+  reason    one plain sentence on what the quoted code shows
+A fixed or refuted item's reason must not hedge. An earlier finding with no
+fixed or refuted item that passes these checks stands.
 """
 
 
@@ -169,6 +184,7 @@ def second_read_payload(payload) -> dict:
 
 def cited_paths(payload: dict) -> List[str]:
     return list(dict.fromkeys([f["file"] for f in payload.get("findings", [])]
+                              + [f["file"] for f in payload.get("earlier", [])]
                               + payload.get("files", [])))
 
 
@@ -220,14 +236,33 @@ def large_diff_payload(payload) -> dict:
     reads the diff."""
     if not isinstance(payload, dict):
         raise PayloadError("the payload must be an object")
-    return {"base": _text(payload.get("base"), "base").strip(), "files": _files(payload),
-            "question": _text(payload.get("question"), "question", required=False)}
+    out = {"base": _text(payload.get("base"), "base").strip(), "files": _files(payload),
+           "question": _text(payload.get("question"), "question", required=False)}
+    if payload.get("earlier"):
+        out["earlier"] = _earlier(payload["earlier"])
+    return out
+
+
+def _earlier(value) -> List[dict]:
+    """The findings that stood after the last read: severity, file, quote, claim."""
+    if not isinstance(value, list) or len(value) > MAX_FINDINGS:
+        raise PayloadError(f"earlier must be a list of at most {MAX_FINDINGS} findings")
+    out = []
+    for i, f in enumerate(value):
+        if not isinstance(f, dict) or f.get("severity") not in SEVERITIES:
+            raise PayloadError(f"earlier finding {i} needs a severity: blocker or concern")
+        out.append({"severity": f["severity"],
+                    **{k: _text(f.get(k), f"earlier finding {i}'s {k}")
+                       for k in ("file", "quote", "claim")}})
+    return out
 
 
 def large_diff_item(item, payload: dict) -> Tuple[Optional[dict], Optional[str]]:
     """(the item normalized, None), or (None, why it has the wrong shape)."""
     if not isinstance(item, dict):
         return None, "an item must be an object"
+    if "earlier" in item:
+        return _earlier_item(item, payload)
     n = item.get("finding")
     if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n < MAX_FINDINGS:
         return None, f"finding must be your number for it, from 0 to {MAX_FINDINGS - 1}"
@@ -243,16 +278,49 @@ def large_diff_item(item, payload: dict) -> Tuple[Optional[dict], Optional[str]]
     return {"finding": n, "severity": severity, **fields}, None
 
 
-def large_diff_checked(item: dict) -> dict:
-    """A blocker's claim must not hedge; a concern's may."""
+def _earlier_item(item: dict, payload: dict) -> Tuple[Optional[dict], Optional[str]]:
+    """An earlier finding's verdict, numbered MAX_FINDINGS plus its index so
+    it never meets a new finding's number."""
+    count = len(payload.get("earlier") or [])
+    k = item.get("earlier")
+    if isinstance(k, bool) or not isinstance(k, int) or not 0 <= k < count:
+        return None, ("this read lists no earlier findings" if not count
+                      else f"earlier must be an index from 0 to {count - 1}")
+    verdict = item.get("verdict")
+    if verdict not in EARLIER_VERDICTS:
+        return None, f"verdict must be one of {', '.join(EARLIER_VERDICTS)}"
+    fields = {}
+    for name in ("file", "quote", "reason"):
+        value = item.get(name, "")
+        if not isinstance(value, str) or len(value) > MAX_TEXT:
+            return None, f"{name} must be text under {MAX_TEXT} characters"
+        fields[name] = value
+    if verdict != "stands" and not all(v.strip() for v in fields.values()):
+        return None, f"a {verdict} item needs a file, a quote and a reason"
+    return {"finding": MAX_FINDINGS + k, "earlier": k, "verdict": verdict, **fields}, None
+
+
+def large_diff_checked(item: dict) -> Optional[dict]:
+    """A blocker's claim must not hedge; a concern's may. An earlier
+    finding's fixed or refuted reason must not hedge; stands is not checked."""
+    if "earlier" in item:
+        if item["verdict"] == "stands":
+            return None
+        return {"file": item["file"], "quote": item["quote"], "claim": item["reason"],
+                "field": "reason", "hedge_ok": False}
     return {"file": item["file"], "quote": item["quote"], "claim": item["claim"],
             "field": "claim", "hedge_ok": item["severity"] == "concern"}
 
 
 def large_diff_result(passed: dict, unverified: list, payload: dict, note: str) -> dict:
     result = {"blockers": [], "concerns": [], "unverified": unverified, "note": note}
+    if payload.get("earlier"):
+        result["earlier"] = {v: [] for v in EARLIER_VERDICTS}
     for f in sorted(passed):
-        result[passed[f]["severity"] + "s"].append(passed[f])
+        if "earlier" in passed[f]:
+            result["earlier"][passed[f]["verdict"]].append(passed[f])
+        else:
+            result[passed[f]["severity"] + "s"].append(passed[f])
     return result
 
 

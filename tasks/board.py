@@ -32,7 +32,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b14"
+BOARD_VERSION = "b15"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -661,6 +661,8 @@ def _bundle(task: dict, directory: Path) -> dict:
     if "findings" in task["payload"]:
         bundle["findings"] = [{"index": i, **f}
                               for i, f in enumerate(task["payload"]["findings"])]
+    if task["payload"].get("earlier"):
+        bundle["earlier"] = [{"index": i, **f} for i, f in enumerate(task["payload"]["earlier"])]
     bundle.update({"question": task["payload"]["question"], "attempt": len(task["attempts"]) + 1,
                    "rejected": [{"finding": o["finding"], "why": o["why"]} for o in last
                                 if o["outcome"] == "rejected"]})

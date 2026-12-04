@@ -416,6 +416,17 @@ the body's Markdown heading lines alone. Both are checked again on each
 pass after an APPROVE: refused text found then gets one REQUEST_CHANGES,
 and the approval is posted again from the same read once the text is gone.
 
+A pull request's first read is full, and so is every third after it; the
+others read the change since the last reviewed read and judge the
+findings that stood after it (ADR-0013, amendment "delta re-reads"). A
+concern quoting only comments or prose, or in a `follow_up_paths` file,
+is posted as a follow-up row that does not hold the review, as is every
+unverified item; on a `safety` or `abi` pull request a `test_paths`
+file's code still holds. Both lists are globs in the project's entry;
+leaving them out gives `docs/**`, `**/*.md`, `CHANGELOG*`, `tests/**`,
+`test/**` and `tests/**`, `test/**`. Follow-up rows are appended to
+`<records>/pr_reviews/<repo>.followups.jsonl`.
+
 `pr-watch` takes the next safe step for every open pull request: it
 withdraws reads at older heads, submits a read of a new head or
 re-approves it, posts a finished read with `--require-checks`, and

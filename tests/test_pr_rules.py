@@ -1,0 +1,88 @@
+"""Tests of review rules r2 (ADR-0013): follow-up rows by where a quote sits, and delta re-reads with earlier findings."""
+
+import sys
+import unittest
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import pr_review, pr_rules  # noqa: E402
+from tasks.projects import Project  # noqa: E402
+from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
+
+APPROVE, COMMENT, REQUEST_CHANGES = pr_review.APPROVE, pr_review.COMMENT, pr_review.REQUEST_CHANGES
+
+
+class FollowUpTests(unittest.TestCase):
+
+    def test_a_concern_is_a_follow_up_by_where_its_quote_sits_and_a_blocker_never_is(self):
+        proj = Project(name="demo", root=Path("."))
+        code, comment = "if (count < limit) count++;", "// count wraps at the limit"
+        cases = [("concern", "core/a.cpp", code, False, None),
+                 ("concern", "core/a.cpp", comment, False, "comments or prose"),
+                 ("concern", "core/a.cpp", " * Counts each tick.\n * Resets per drive.", False,
+                  "comments or prose"),
+                 ("concern", "core/a.cpp", "#include <limits>", False, None),
+                 ("concern", "tools/gen.py", "# the limit is ten", False, "comments or prose"),
+                 ("concern", "docs/limits.md", code, False, "documentation"),
+                 ("concern", "CHANGELOG.md", code, True, "documentation"),
+                 ("concern", "tests/a_test.cpp", code, False, "documentation"),
+                 ("concern", "tests/a_test.cpp", code, True, None),
+                 ("concern", "tests/a_test.cpp", comment, True, "comments or prose"),
+                 ("blocker", "core/a.cpp", comment, False, None),
+                 ("blocker", "docs/limits.md", code, False, None)]
+        for severity, path, quote, labeled, why in cases:
+            with self.subTest(f"{severity} {path} {quote[:12]} labeled={labeled}"):
+                item = {"severity": severity, "file": path, "quote": quote}
+                got = pr_rules._follow_up(item, proj, labeled, None, "head")
+                self.assertTrue(got is None if why is None else why in (got or ""), got)
+
+
+class DeltaTests(PullTestCase):
+
+    def push(self, line: str) -> str:
+        self.fake.pull["head"]["sha"] = self.commit_on(self.fake.pull["head"]["sha"],
+                                                       "core/a.cpp", line)
+        return self.fake.pull["head"]["sha"]
+
+    def test_a_delta_read_judges_earlier_findings_and_files_new_ones_outside_the_fix(self):
+        cases = [("concern", "fixed", APPROVE), ("blocker", "refuted", REQUEST_CHANGES),
+                 ("blocker", "fixed", APPROVE)]
+        for number, (severity, verdict, event) in enumerate(cases, start=5):
+            with self.subTest(f"{severity} {verdict}"):
+                self.fake.pull["head"]["sha"] = self.head
+                self.fake.pull["labels"] = [{"name": "safety"}]
+                first = pr_review.submit(self.board, "demo", number, self.gh)
+                self.assertEqual((first["read"], first["round"]), ("full", 1))
+                self.answer(first["task_id"], [blocker(severity=severity)])
+                pr_review.review(self.board, "demo", number, self.gh)
+                self.push("int alpha = 1;\n")
+                rec = pr_review.submit(self.board, "demo", number, self.gh)
+                self.assertEqual((rec["read"], rec["delta_from"], len(rec["earlier_findings"])),
+                                 ("delta", self.head, 1))
+                answer = [{"earlier": 0, "verdict": verdict, "file": "core/a.cpp",
+                           "quote": "int alpha = 1;", "reason": "alpha bounds every tick."},
+                          blocker(severity="concern", claim="tick() drops a tick at 10.")]
+                self.answer(rec["task_id"], answer)
+                out = pr_review.review(self.board, "demo", number, self.gh)
+                self.assertEqual(out["review"]["event"], event)
+                self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
+                                 [(NEW_LINE, "outside the change since the last read")])
+                self.assertEqual(len(out["standing"]), 0 if event == APPROVE else 1)
+        self.assertIn("Earlier findings this push fixed or refuted:\n\n- `core/a.cpp:2`: "
+                      "tick() stops at 10 and nothing reports the dropped ticks. Fixed: alpha "
+                      "bounds every tick.", self.fake.posted[1]["body"])
+
+    def test_every_third_read_after_the_first_is_full_again(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        reads = [(rec["round"], rec["read"])]
+        for n in range(3):
+            self.answer(rec["task_id"], [])
+            pr_review.review(self.board, "demo", 5, self.gh)
+            self.push(f"int step{n} = {n};\n")
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+            reads.append((rec["round"], rec["read"]))
+        self.assertEqual(reads, [(1, "full"), (2, "delta"), (3, "delta"), (4, "full")])

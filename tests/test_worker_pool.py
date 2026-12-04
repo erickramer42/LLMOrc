@@ -150,18 +150,25 @@ class PoolTests(PullTestCase):
         self.assertEqual(health["last_pass"]["errors"], ["error: project 'demo': pool.strong_paths "
                                                          "takes a list of paths"])
 
-    def test_rejected_items_go_back_once(self):
-        task_id = self.post(6)
-        bad = blocker(quote="void tock() {}")
-        cli = FakeCli({"items": [bad], "note": NOTE},
-                      "```json\n" + json.dumps({"items": [blocker()], "note": NOTE}) + "\n```")
-        read = self.run_pool(cli)["last_pass"]["reads"][0]
-        self.assertEqual((read["outcome"], read["blockers"], len(read["calls"])), ("done", 1, 2))
-        retry = cli.calls[1]["input"]
-        self.assertTrue(retry.startswith(cli.calls[0]["input"]))
-        self.assertIn("=== THE BOARD SENT BACK ===", retry)
-        self.assertIn("is not in core/a.cpp", retry)
-        self.assertEqual([a["model"] for a in self.record(task_id)["attempts"]], [STRONG] * 2)
+    def test_a_missing_quote_goes_back_before_sending_and_a_rejected_item_after(self):
+        cases = [("a quote the pool cannot find", blocker(quote="void tock() {}"),
+                  "=== NOT SENT: QUOTES NOT FOUND ===", "is not in core/a.cpp", 1),
+                 ("a blocker the board finds hedged", blocker(claim="tick() might stop at 10."),
+                  "=== THE BOARD SENT BACK ===", "hedges", 2)]
+        for number, (name, bad, heading, why, attempts) in enumerate(cases, start=6):
+            with self.subTest(name):
+                task_id = self.post(number)
+                cli = FakeCli({"items": [bad], "note": NOTE}, "```json\n"
+                              + json.dumps({"items": [blocker()], "note": NOTE}) + "\n```")
+                read = self.run_pool(cli)["last_pass"]["reads"][0]
+                self.assertEqual((read["outcome"], read["blockers"], len(read["calls"])),
+                                 ("done", 1, 2))
+                retry = cli.calls[1]["input"]
+                self.assertTrue(retry.startswith(cli.calls[0]["input"]))
+                self.assertIn(heading, retry)
+                self.assertIn(why, retry)
+                self.assertEqual([a["model"] for a in self.record(task_id)["attempts"]],
+                                 [STRONG] * attempts)
 
     def test_a_failed_worker_sends_nothing_and_leaves_the_claim(self):
         wrong = {"is_error": False, "result": "{}", "modelUsage": {LIGHT: {}}}

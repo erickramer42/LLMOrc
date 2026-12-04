@@ -487,3 +487,60 @@ hand at the head, and how:
   its own heading, not among the concerns, and the record keeps each
   `N` and `HOW` as `review.refuted`; the earlier review moves to
   `earlier`.
+
+## Amendment (2026-12-03): delta re-reads, follow-up rows and the pool's own quote check
+
+Each push to a `safety` or `abi` pull request got a fresh full read, and
+each full read raised new concerns in code the earlier reads had passed,
+so the hold never ended: on 2026-12-03, 9 open pull requests had 31
+reads and no approval, #72 after 10 rounds, #86 after 7 and #89 after 6.
+Three changes end that churn; the verdict still comes from checked items
+and these rules, never from a model's label.
+
+**Delta re-reads.** A pull request's first read is a full read of its
+change, as before, and so is every third read after it (the 1st, 4th,
+7th, ...). Every other read is a delta read: the diff from the head of
+the pull request's last done read to the new head, and the findings that
+stood after that read. A delta read answers each earlier finding
+`fixed`, `refuted` or `stands`; a `fixed` or `refuted` item needs a
+quote from the file at the new head and a reason that does not hedge,
+and an earlier finding with no passed `fixed` or `refuted` item stands.
+An earlier blocker drops only as `fixed`, never as `refuted`. A new
+finding holds as in a full read when its quote overlaps a line the
+delta added or changed (code the fix touched counts in full); a new
+finding quoted from anywhere else is a follow-up row. A head that does
+not descend from the last read's head, or whose commits since it
+include a merge, gets a full read. A delta read's changed files are the
+delta's, so the full-read rule for `safety` and `abi` applies to them.
+
+**Follow-up rows.** A concern holds as today when its quote sits in
+product code. It is a follow-up row instead when every quoted line is a
+comment or prose (no line holds a name `diff_reader.code_like` accepts
+or code punctuation outside a comment), or its file is documentation,
+a changelog or a test-only file (the project's `follow_up_paths` globs
+in `projects.json`, by default `docs/**`, `**/*.md`, `CHANGELOG*`,
+`tests/**`, `test/**`). On a `safety` or `abi` pull request, a concern
+in a test file (the project's `test_paths`, by default `tests/**` and
+`test/**`) still holds when it quotes code; only its comments or prose
+give a follow-up row there. An unverified item, blocker or concern, is a
+follow-up row and alone never holds an approval; the blocker rule is
+unchanged, since only a checked blocker ever held. Follow-up rows are
+posted with the review under their own heading, never hold it or carry
+into the next read, and are appended to
+`<records>/pr_reviews/<repo>.followups.jsonl` for the hand labels the
+Thirty-Third Measurement (ADR-0002) registers. Blockers are not
+reclassified.
+
+**The pool's own quote check.** Before it sends an answer, the worker
+pool checks each item's quote against the file text it gave the model,
+and sends the items whose quote it cannot find back to the model once,
+naming each; the board's checks then run as before.
+
+Since an unverified item no longer holds a review, `pr-review
+--confirmed` applies only to a review that is a COMMENT for another
+reason, and `--refuted` to concerns that hold.
+
+**Versions.** The board's checks (`adjudication.py`) do not change, so
+`JUDGE_VERSION` stays; the classification is `pr_review`'s, and each
+review record keeps `review_rules` `r2`. The delta read's instructions
+are `large_diff_read` `ld4` (ADR-0006), and the pool's prompt `wp2`.

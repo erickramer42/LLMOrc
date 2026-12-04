@@ -439,6 +439,14 @@ changed.
   head: it lifts a `safety` or `abi` hold, the full-read rule still
   applies, and the review names each refuted concern with how it was
   checked (ADR-0013 amendment). Tests 427.
+- Review rules r2 end review churn on safety pull requests: delta re-reads
+  judge the findings that stood and file new ones outside the fix as
+  follow-up rows, every third read is full; a concern quoting comments or
+  prose, or in a docs, changelog or test file, and every unverified item,
+  is a follow-up row that does not hold the review; the pool checks its
+  own quotes before sending (`ld4`, board b15, pool prompt `wp2`;
+  ADR-0013 and ADR-0006 amendments; the Thirty-Third Measurement
+  registered in ADR-0002). Tests 430.
 
 ## Features and measurements, in detail
 

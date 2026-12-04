@@ -17,7 +17,7 @@ from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ
 from tasks.projects import ProjectError, projects_path
 
-POOL_PROMPT_VERSION = "wp1"
+POOL_PROMPT_VERSION = "wp2"
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
 STALE_MINUTES = 60
@@ -162,6 +162,35 @@ def prompt(bundle: dict, diff: str) -> str:
     return "\n".join(parts) + "\n"
 
 
+def _squashed(text: str) -> List[str]:
+    return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+
+
+def unquoted(bundle: dict, items: list) -> List[dict]:
+    """The items whose quote is not, line for line with whitespace collapsed,
+    in the listed file it names, each with why."""
+    texts = {f["path"]: f["read_from"] for f in bundle["files"]}
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or not str(item.get("quote") or "").strip():
+            continue
+        name = str(item.get("file") or "").strip().replace("\\", "/")
+        path = next((p for p in texts if p == name or p.endswith("/" + name)), None)
+        want = _squashed(item["quote"])
+        have = _squashed(_read(texts[path])) if path else []
+        if not any(have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1)):
+            out.append({"finding": item.get("finding", item.get("earlier")),
+                        "why": f"the quote is not in {name or 'the named file'} at this commit"})
+    return out
+
+
+def recheck_prompt(first: str, reply: str, missing: List[dict]) -> str:
+    return (first + "\n=== YOUR ANSWER ===\n" + reply + "\n=== NOT SENT: QUOTES NOT FOUND ===\n"
+            + json.dumps(missing, indent=2) + "\nCopy each of these quotes exactly from its "
+            "file, or drop the item, and reply with the whole JSON object again, every item "
+            "included.\n")
+
+
 def retry_prompt(first: str, reply: str, answer: dict) -> str:
     return (first + "\n=== YOUR ANSWER ===\n" + reply + "\n=== THE BOARD SENT BACK ===\n"
             + json.dumps(answer["rejected"], indent=2) + "\n" + answer["instructions"]
@@ -242,6 +271,11 @@ def read_one(board: Board, project: str, spec: PoolSpec, row: dict, model: str,
         reply, usage = ask(spec, model, first, run, timeout)
         out["calls"] = [usage]
         items, note = parse(reply)
+        missing = unquoted(bundle, items)
+        if missing:
+            reply, usage = ask(spec, model, recheck_prompt(first, reply, missing), run, timeout)
+            out["calls"].append(usage)
+            items, note = parse(reply)
         answer = board.submit_result(row["task_id"], worker, items, note, model=model)
         if answer.get("status") == "retry":
             reply, usage = ask(spec, model, retry_prompt(first, reply, answer), run, timeout)

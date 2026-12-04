@@ -13,7 +13,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pr_review  # noqa: E402
+from tasks import kinds, pr_review, pr_rules  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_tasks import BoardTestCase, _git  # noqa: E402
@@ -184,25 +184,21 @@ class FlowTests(PullTestCase):
         pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(len(self.fake.posted), 1)
 
-    def test_a_hand_check_turns_an_unverified_concern_into_an_approval(self):
+    def test_an_unverified_item_is_a_follow_up_row_and_alone_never_holds(self):
+        self.fake.pull["labels"] = [{"name": "safety"}]
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        missing = blocker(severity="concern", quote="tick(42);", claim="tick() is never called.")
+        missing = blocker(quote="tick(42);", claim="tick() is never called.")
         self.answer(rec["task_id"], [missing])
         self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
-        first = pr_review.review(self.board, "demo", 5, self.gh)["review"]
-        self.assertEqual(first["event"], COMMENT)
-        refusals = [({0: ""}, "say how it was checked"), ({3: "read it"}, "not unverified")]
-        for confirmed, message in refusals:
-            with self.subTest(message), self.assertRaisesRegex(TaskError, message):
-                pr_review.review(self.board, "demo", 5, self.gh, confirmed=confirmed)
-        out = pr_review.review(self.board, "demo", 5, self.gh,
-                               confirmed={0: "grep finds no caller at the head"})
-        self.assertEqual((out["review"]["event"], out["earlier"]), (APPROVE, [first]))
-        self.assertIn("checked by hand at this head:\n\n- `core/a.cpp`: tick() is never called."
-                      " Checked: grep finds no caller at the head", out["review"]["body"])
-        with self.assertRaisesRegex(TaskError, "already has a APPROVE review"):
-            pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "again"})
-        self.assertEqual(len(self.fake.posted), 2)
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual([(f["finding"], f["why"][:11]) for f in out["review"]["followups"]],
+                         [(0, "unverified:")])
+        self.assertIn("Follow-ups (these do not hold this review):\n\n- `core/a.cpp`: tick() is "
+                      "never called. (unverified: ", out["review"]["body"])
+        rows = pr_rules.followups_path(self.board, "owner/demo").read_text(encoding="utf-8")
+        self.assertEqual([json.loads(r)["claim"] for r in rows.splitlines()],
+                         ["tick() is never called."])
 
     def test_a_comment_reason_lowers_an_approval_and_never_raises_an_event(self):
         clean = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
@@ -474,9 +470,9 @@ class FlowTests(PullTestCase):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(rec["task_id"], [blocker(severity="concern")])
         pr_review.review(self.board, "demo", 5, self.gh)
-        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int a = 1;\n")
+        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int alpha = 1;\n")
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        self.answer(rec["task_id"], [blocker()])
+        self.answer(rec["task_id"], [blocker(quote="int alpha = 1;", claim="alpha is never read.")])
         pr_review.review(self.board, "demo", 5, self.gh)
         self.fake.pull["head"]["sha"] = self.commit_on("fix", "core/a.cpp", "int b = 2;\n")
         with self.assertRaisesRegex(pr_review.NotEligible, "is a REQUEST_CHANGES: run pr-submit"):
@@ -510,19 +506,6 @@ class FlowTests(PullTestCase):
         with self.assertRaisesRegex(TaskError, "no approval at an earlier head"):
             pr_review.reapprove(self.board, "demo", 5, self.gh)
         self.assertEqual(len(self.fake.posted), 2)
-
-    def test_a_refuted_concern_names_no_file_a_reapproval_can_rest_on(self):
-        rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        missing = blocker(severity="concern", quote="tick(42);")
-        self.answer(rec["task_id"], [missing])
-        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
-        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
-                         COMMENT)
-        out = pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "no tick(42) call"})
-        self.assertEqual(out["review"]["event"], APPROVE)
-        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int x = 1;\n")
-        with self.assertRaisesRegex(TaskError, "change files no concern names: core/a.cpp"):
-            pr_review.reapprove(self.board, "demo", 5, self.gh)
 
     def test_a_merge_of_main_alone_is_reapproved(self):
         root = self.tmp / "proj"
