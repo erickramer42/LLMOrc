@@ -519,6 +519,33 @@ schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
   /TR "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"<repo>\scripts\pr_watch_alert.ps1\" -Project <name> -Python \"<python.exe>\""
 ```
 
+### The headless worker pool
+
+`worker-pool` claims the open pull request reads `pr-watch` posted, side
+A or unpaired, and answers each with the model command in the project's
+`pool` entry, the diff and files piped in
+([ADR-0006](decisions/0006-task-board.md), amendment of 2026-12-03). One
+pass per run, for a scheduler:
+
+```sh
+python -m tasks worker-pool --project <name> [--max 2] [--timeout 1800]
+python -m tasks worker-pool-health --project <name> [--stale-minutes 60] [--errors 3]
+```
+
+The `pool` entry names the command (a list of arguments with `{model}`
+once), `strong_model`, `light_model`, `strong_paths` and the `workers`
+name prefix (`projects.example.json` shows its shape). The command must
+run the model with no tools and print one JSON object with `result`,
+`is_error` and `modelUsage`. A read with a changed path under
+`strong_paths`, or labeled `safety` or `abi`, goes to the strong model,
+any other to the light one; the model is kept with the board attempt. A
+worker that fails or times out sends nothing, and its claim lapses. The
+log and health file are under `<records>/worker_pool/`. Register it like
+`pr-watch-service`, every two minutes, with `worker-pool --project
+<name>` in place of `pr-watch-service --project <name> --drafts` and the
+task name `llmorch worker-pool <name>`; the command must be on the task's
+`PATH` and signed in for that account.
+
 ### Pulling the checkout that serves the board
 
 The checkout that runs pr-watch and serves the board moves to a new `dev`

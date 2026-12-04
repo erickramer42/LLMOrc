@@ -444,3 +444,49 @@ reloaded"); until then the old server's board calls run the b12 code and
 already show `poster` and `finished_utc`. `BOARD_VERSION` becomes `b12`
 and the server's version 0.15.0; kinds, items, checks and claims are
 unchanged.
+
+## Amendment (2026-12-03): a headless worker pool, board b13
+
+A pull request read waited for a session to notice it. `python -m tasks
+worker-pool --project <name>` runs one pass for a scheduler, every two
+minutes: it lists the project's open `large_diff_read` tasks posted by
+`pr-watch` (poster `pr-<n>`) that a pool worker may claim, oldest first,
+skips every side B copy whatever its hold, and claims at most `--max`
+(default 2) at once. Each read gets a fresh worker name, the pool's
+`workers` prefix and the task id's last six characters; for Havne the
+prefix is `havne-sub-pool-`, which side A's `havne-sub-*` hold admits.
+
+**The worker** is a headless model command named in the project's `pool`
+entry of `projects.json`, with `{model}` where the model id goes. The
+command must give the model no tools, no MCP servers, no settings and
+no saved session, and print one JSON object: `result` (the reply),
+`is_error` and `modelUsage`. The pool runs it in an empty folder, with
+the GitHub tokens removed from its environment, and pipes in the kind's
+instructions, a note on answering as one JSON object, the diff and each
+file at the task's commit (`POOL_PROMPT_VERSION` `wp1`). The model sees
+file paths, the task's question and the code: never the repository, the
+pull request's title, body or author, or a commit message. The pool
+parses the reply and sends it with `submit_result`; the items the board
+rejects go back to the model once, with the board's reasons, and the
+reply is sent once more.
+
+**The model.** The pool's `strong_model` when a changed path is under
+one of its `strong_paths`, the pull request carries the `safety` or
+`abi` label, or its labels are not known; its `light_model` otherwise.
+The labels are the ones `pr-submit` saw, now kept in the pull request's
+record. `submit_result` takes an optional `model`, kept with the attempt
+(`BOARD_VERSION` `b13`), and a call whose `modelUsage` does not name the
+model asked for fails.
+
+**Failures.** A call that exits non-zero, times out (`--timeout`,
+default 1800 s), reports an error or gives no JSON object sends nothing:
+the claim lapses after the project's lease and the read reopens. A claim
+the board refuses (another worker took it) is skipped. Each pass holds
+`<records>/worker_pool/<name>.lock`, appends its lines to `<name>.log`
+and rewrites `<name>.health.json` (each read's worker, model, outcome,
+counts, calls and seconds); `worker-pool-health` reports a stale or
+failing pool as `pr-watch-health` does, stale after 60 minutes, since
+one read can take that long. The tests fake the command and `gh`.
+
+**A pull.** `board.py` changes, so the board-hash rules of b10 apply; the
+server's tools are unchanged.

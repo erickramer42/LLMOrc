@@ -76,6 +76,7 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tasks/kinds.py` | The task kinds, `second_read` and `large_diff_read`: each one's payload, item shape, what the board checks, the submitter's result and the worker's instructions (model-facing, versioned). |
 | `tasks/pr_review.py` | A pull request to a `large_diff_read` at its head, and the checked answer to a GitHub review whose event follows rules ([ADR-0013](decisions/0013-pr-reviews.md)). The one `tasks` module with network access: `gh` with the token in `LLMORC_GH_TOKEN`, and `git fetch` over https with none. |
 | `tasks/pr_watch.py` | `pr-watch`: one pass over a project's open pull requests, taking each one's next safe step through `pr_review`; the holds file. |
+| `tasks/worker_pool.py` | `worker-pool`: one locked, logged pass that claims a project's open pull request reads (unpaired or side A) and answers each with the headless model command in its `pool` entry, the model chosen by paths and labels ([ADR-0006](decisions/0006-task-board.md)). |
 | `tasks/pr_service.py` | `pr-watch` for a scheduler: one pass under a lock, its rotating log, the health file and the thresholds `pr-watch-health` checks; the token from the environment, redacted from every line written. |
 | `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `withdraw`, `claim`, `submit-result`, `pr-submit`, `pr-review`, `pr-reapprove`, `pr-watch`, `pr-hold`, `pr-watch-service`, `pr-watch-health`, `rules`. |
 | `scripts/run_tasks.py` | `python -m tasks` from any working directory, for a scheduled task. |
@@ -88,6 +89,7 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tests/test_pr_review.py` | Pull request reviews against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch` against the same fake. |
 | `tests/test_pr_service.py` | The scheduled pass against the same fake. |
+| `tests/test_worker_pool.py` | The worker pool with the model command and `gh` faked: which reads it claims, the model, the pool entry's checks, the retry, failures that send nothing, and the cap on reads at once. |
 | `tests/test_main_pull.py` | `scripts/main_pull.py` against a fake `git`, `gh` and board list; its file lists pinned against the board hash and the server's imports. |
 | `tests/test_token_burn.py` | `scripts/token_burn.py` on a synthetic transcript. |
 

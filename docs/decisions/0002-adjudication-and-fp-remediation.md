@@ -6835,6 +6835,20 @@ copy; the owner's review is the check on that. Lumo reads with its own
 settings, so a result is about Lumo as configured on 2026-12-03, not
 about its model.
 
+### Amendment (2026-12-03): side A from the worker pool
+
+Side A copies may now be answered by the board's worker pool (ADR-0006,
+amendment of 2026-12-03, board b13) as well as by Havne's sessions. Its
+workers are named `havne-sub-pool-*`, which the `havne-sub-*` hold
+admits; each is a headless model call with no tools, given the diff and
+the files in its prompt, and every read in this sample (a `core/` change
+or the `safety` label) goes to `claude-opus-5-5`, recorded with the
+attempt. The sessions read with repository access and the pool without,
+so side A's measures are reported for the pool's copies and the
+sessions' copies apart as well as together. The sample, the units, the
+labels and rule R1 are unchanged. No pair had finished when this
+amendment was written.
+
 ## Thirty-Second Measurement: Havne's Context per Call After Two Levers
 
 **Status (2026-12-03): registered, not run. Neither lever has been sent

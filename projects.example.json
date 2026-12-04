@@ -14,6 +14,9 @@
       "claim_minutes": 60,
       "refuse_pr_text": ["Generated with", "Co-Authored-By", "claude.ai/code", "Claude-Session", "\ud83e\udd16"],
       "refuse_pr_headings": ["owner"],
+      "pool": {"command": ["<model-cli>", "<no-tools and json-output flags>", "--model", "{model}"],
+               "strong_model": "<strong model id>", "light_model": "<light model id>",
+               "strong_paths": ["core/"], "workers": "strong-worker-pool-"},
       "pair": {"sides": [["strong-worker-*"], ["other-worker"]], "paths": ["core/"], "labels": ["safety"]}
     }
   }

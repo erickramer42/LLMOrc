@@ -410,6 +410,12 @@ changed.
 - The review queue runs a finished job's metrics before the job shows as
   finished, so a caller that saw it finish also sees it counted. MCP
   tests 75.
+- A headless worker pool (ADR-0006 amendment, board b13): `worker-pool`
+  claims pull request reads, unpaired or side A, as `havne-sub-pool-*`
+  and answers each with the model command in the project's `pool` entry,
+  no tools, the strong model for `core/`, `safety` or `abi` and the light
+  one otherwise; the model is kept with the attempt. The 31st's side A
+  may come from the pool (ADR-0002 amendment). Tests 411.
 
 ## Features and measurements, in detail
 

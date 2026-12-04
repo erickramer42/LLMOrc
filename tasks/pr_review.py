@@ -514,7 +514,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     sides = (proj.pair.sides if proj.pair and (pair or (
         pair is None and proj.pair.covers(changed, pull["labels"]))) else None)
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
-              "created_utc": _now(), "task_id": None, "review": None}
+              "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None}
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "

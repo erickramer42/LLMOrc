@@ -22,6 +22,8 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks pr-watch-health --project havne [--stale-minutes 20] [--errors 3]
         [--expiry-days 7]
     python -m tasks rules --project havne <path> [<path> ...]
+    python -m tasks worker-pool --project havne [--max 2] [--timeout 1800]
+    python -m tasks worker-pool-health --project havne [--stale-minutes 60] [--errors 3]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -44,6 +46,9 @@ pattern (pr-watch posts as pr-<n>). rules lists the project's rule files whose p
 first); pr-submit pairs when the project's pair rule covers the change, or
 always with --pair, and a review posts side A's answer alone. --fresh
 replaces a read at the head that failed or was withdrawn, twice at most.
+worker-pool runs one locked, logged pass that claims open pull request reads
+(unpaired or side A) and answers each with the project's model command;
+worker-pool-health exits 1 and says why when its health file shows a problem.
 """
 
 import argparse
@@ -53,7 +58,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import pr_review, pr_service, pr_watch
+from tasks import pr_review, pr_service, pr_watch, worker_pool
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
@@ -149,6 +154,18 @@ def _parser() -> argparse.ArgumentParser:
                     help="alert after this many failed passes in a row")
     hc.add_argument("--expiry-days", type=float, default=pr_service.EXPIRY_DAYS,
                     help="alert when the token expires within this many days")
+    wp = sub.add_parser("worker-pool", help="One pass of the headless worker pool")
+    wp.add_argument("--project", required=True)
+    wp.add_argument("--max", type=int, default=worker_pool.MAX_READS,
+                    help="reads answered at once")
+    wp.add_argument("--timeout", type=float, default=worker_pool.CALL_TIMEOUT_S,
+                    help="seconds one model call may take")
+    wh = sub.add_parser("worker-pool-health", help="Exit 1 and say why when the pool needs attention")
+    wh.add_argument("--project", required=True)
+    wh.add_argument("--stale-minutes", type=float, default=worker_pool.STALE_MINUTES,
+                    help="alert when the last good pass is older than this")
+    wh.add_argument("--errors", type=int, default=pr_service.ERRORS_IN_A_ROW,
+                    help="alert after this many failed passes in a row")
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
@@ -184,10 +201,26 @@ def _service(board: Board, args) -> int:
     return 0 if health["last_pass"]["result"] == pr_service.OK else 1
 
 
+def _pool(board: Board, args) -> int:
+    try:
+        health = worker_pool.run_pass(board, args.project, max_reads=args.max,
+                                      timeout=args.timeout)
+    except pr_service.Busy as exc:
+        print(json.dumps({"skipped": str(exc)}))
+        return 0
+    except OSError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps(health, indent=2, ensure_ascii=False))
+    return 0 if health["last_pass"]["result"] == pr_service.OK else 1
+
+
 def _health(board: Board, args) -> int:
-    health = pr_service.read_health(pr_service.paths(board, args.project).health)
+    pool = args.command == "worker-pool-health"
+    where = (worker_pool if pool else pr_service).paths(board, args.project).health
+    health = pr_service.read_health(where)
     found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
-                                args.errors, args.expiry_days)
+                                args.errors, getattr(args, "expiry_days", pr_service.EXPIRY_DAYS))
     print(json.dumps({"healthy": not found, "problems": found, "health": health},
                      indent=2, ensure_ascii=False))
     return 1 if found else 0
@@ -221,8 +254,10 @@ def main(argv=None) -> int:
         return _watch(board, args)
     if args.command == "pr-watch-service":
         return _service(board, args)
-    if args.command == "pr-watch-health":
+    if args.command in ("pr-watch-health", "worker-pool-health"):
         return _health(board, args)
+    if args.command == "worker-pool":
+        return _pool(board, args)
     try:
         if args.command == "submit":
             payload = {"files": args.files, "question": args.question}

@@ -32,7 +32,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b12"
+BOARD_VERSION = "b13"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -380,8 +380,10 @@ class Board:
                 "checkout": str(checkout),
                 "files": files, "working_hashes": hashes, "missing": missing}
 
-    def submit_result(self, task_id: str, worker: str, items, note: str = "") -> dict:
-        """note: for a kind that takes one, why an answer has no items."""
+    def submit_result(self, task_id: str, worker: str, items, note: str = "",
+                      model: str = "") -> dict:
+        """note: for a kind that takes one, why an answer has no items; model:
+        the model that wrote the answer, kept with the attempt when given."""
         _check_code()
         with self._locked(task_id) as task:
             if self._lapse(task):
@@ -415,7 +417,8 @@ class Board:
                                  "why": "the note does not name these changed files: "
                                         + ", ".join(unread) + "; name each file you read"})
             task["attempts"].append({"submitted_utc": _now(), "items": items,
-                                     "outcomes": outcomes, "note": note})
+                                     "outcomes": outcomes, "note": note,
+                                     **({"model": model} if model else {})})
             rejected = [o for o in outcomes if o["outcome"] == "rejected"]
             if rejected and len(task["attempts"]) < MAX_ATTEMPTS:
                 self._write(task)
