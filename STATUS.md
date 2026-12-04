@@ -264,6 +264,11 @@ than being measured alone.
 - **#27 Split the task command's parser.** `_parser` in
   `tasks/__main__.py` is 107 lines, over the 80-line limit. Split it by
   command group as a moves-only commit.
+- **#28 Pool spend the ledger misses.** A model call whose JSON has no
+  `total_cost_usd`, or that times out, fails after the model ran, so
+  its spend never reaches the cost ledger and the daily cap undercounts
+  (ADR-0006, amendment "a cost ledger and a daily cap"). Record such a
+  call as unknown cost, counted at a fixed price.
 
 ## Conventions
 
