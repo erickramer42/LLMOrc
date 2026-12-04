@@ -89,7 +89,8 @@ def plan(proj: Project, records: List[dict], head: str) -> dict:
     """A new head's read: full for the pull request's first read and every
     third after it, else a delta from the last reviewed read's head with the
     findings that stood after it; full when that head is not an ancestor,
-    the commits since it hold a merge, or it kept no standing list."""
+    the commits since it hold a merge or change nothing, or it kept no
+    standing list."""
     reads = [r for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
@@ -101,7 +102,8 @@ def plan(proj: Project, records: List[dict], head: str) -> dict:
     last = max(done, key=lambda r: r["review"]["posted_utc"])
     try:
         if (proj.git("merge-base", last["head"], head).strip() != last["head"]
-                or proj.git("rev-list", "--merges", f"{last['head']}..{head}").strip()):
+                or proj.git("rev-list", "--merges", f"{last['head']}..{head}").strip()
+                or not proj.diff(last["head"], head)[0].strip()):
             return full
     except ProjectError:
         return full

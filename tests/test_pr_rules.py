@@ -12,6 +12,7 @@ for p in (TESTS.parent, TESTS):
 from tasks import pr_review, pr_rules  # noqa: E402
 from tasks.projects import Project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
+from test_tasks import _git  # noqa: E402
 
 APPROVE, COMMENT, REQUEST_CHANGES = pr_review.APPROVE, pr_review.COMMENT, pr_review.REQUEST_CHANGES
 
@@ -86,3 +87,14 @@ class DeltaTests(PullTestCase):
             rec = pr_review.submit(self.board, "demo", 5, self.gh)
             reads.append((rec["round"], rec["read"]))
         self.assertEqual(reads, [(1, "full"), (2, "delta"), (3, "delta"), (4, "full")])
+
+    def test_a_push_that_changes_nothing_since_the_last_read_gets_a_full_read(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        root = self.tmp / "proj"
+        _git(root, "checkout", "-q", "-B", "fix", self.head)
+        _git(root, "commit", "-q", "--allow-empty", "-m", "an empty push")
+        self.fake.pull["head"]["sha"] = _git(root, "rev-parse", "HEAD")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertEqual((rec["round"], rec["read"]), (2, "full"))
