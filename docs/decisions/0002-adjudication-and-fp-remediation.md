@@ -7176,7 +7176,7 @@ the line from ld6 and the verifier; the baseline predates it. The
 replay (A) is not affected.
 
 **Amendment (2026-12-04): two Lumo A/Bs on the baseline reads.**
-Before any verifier sample, the 9 baseline reads that stored a blocker
+Before any verifier sample, the 11 baseline reads that stored a blocker
 are posted again as large_diff_reads at the same commit and base, with
 Lumo's skill as amended above (it also gains a line not to flag what a
 project check enforces). (C) Mode: each read is answered once in Lumo's
@@ -7191,7 +7191,7 @@ and they keep at least 80% of the valid blockers the three answers
 raised. Ship rule: if (C) holds, Lumo answers board reads in non-fast
 mode; if (D) holds, triple reads with the 2-of-3 rule go on the roadmap
 ahead of Lumo as a second first reader; if either fails, its result is
-reported and nothing changes. Nine reads are few: a difference under
+reported and nothing changes. Eleven reads are few: a difference under
 three blockers either way is reported as no difference.
 
 ## Board Linkage j9 (2026-12-03)
