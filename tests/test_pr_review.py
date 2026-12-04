@@ -240,6 +240,44 @@ class FlowTests(PullTestCase):
         self.assertIn("labeled safety, so it is approved only from a read of every changed file "
                       "in full; the read shows core/a.cpp in part", self.fake.posted[3]["body"])
 
+    def test_a_refuted_concern_lifts_a_safety_hold_and_an_unrefuted_one_still_holds(self):
+        concerns = [blocker(severity="concern", claim="tick() drops a tick at 10."),
+                    blocker(finding=1, severity="concern", claim="tick() never resets count.")]
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], concerns, "Read core/a.cpp (full).")
+        held = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(held["review"]["event"], REQUEST_CHANGES)
+        refusals = [({0: "the cap is the spec, see docs/limits.md"}, {}, "leave a concern holding"),
+                    ({0: "x"}, {0: "y"}, "both confirmed and refuted"),
+                    ({0: " "}, {}, "say how it was refuted"),
+                    ({7: "x"}, {}, "finding 7 is not a concern")]
+        for refuted, confirmed, why in refusals:
+            with self.subTest(why), self.assertRaisesRegex(TaskError, why):
+                pr_review.review(self.board, "demo", 5, self.gh, refuted=refuted,
+                                 confirmed=confirmed)
+        self.assertEqual(len(self.fake.posted), 1)
+        out = pr_review.review(self.board, "demo", 5, self.gh,
+                               refuted={0: "the cap is the spec", 1: "reset() runs per drive"})
+        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual(out["review"]["refuted"], [{"finding": 0, "how": "the cap is the spec"},
+                                                    {"finding": 1, "how": "reset() runs per drive"}])
+        self.assertEqual([r["event"] for r in out["earlier"]], [REQUEST_CHANGES])
+        body = out["review"]["body"]
+        self.assertIn("Concerns refuted by hand at this head:", body)
+        self.assertIn("tick() never resets count. Refuted: reset() runs per drive", body)
+        self.assertNotIn("Concerns:", body)
+
+    def test_the_full_read_rule_holds_after_a_refutation(self):
+        self.fake.pull["labels"] = [{"name": "abi"}]
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker(severity="concern")], "Read core/a.cpp (part).")
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
+                         REQUEST_CHANGES)
+        out = pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "checked by hand"})
+        self.assertEqual((out["review"]["event"], out["review"]["read_in_part"]),
+                         (COMMENT, ["core/a.cpp"]))
+
     def test_an_unverified_blocker_cannot_be_confirmed_by_hand(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         missing = blocker(quote="tick(42);")
@@ -472,6 +510,19 @@ class FlowTests(PullTestCase):
         with self.assertRaisesRegex(TaskError, "no approval at an earlier head"):
             pr_review.reapprove(self.board, "demo", 5, self.gh)
         self.assertEqual(len(self.fake.posted), 2)
+
+    def test_a_refuted_concern_names_no_file_a_reapproval_can_rest_on(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        missing = blocker(severity="concern", quote="tick(42);")
+        self.answer(rec["task_id"], [missing])
+        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
+                         COMMENT)
+        out = pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "no tick(42) call"})
+        self.assertEqual(out["review"]["event"], APPROVE)
+        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int x = 1;\n")
+        with self.assertRaisesRegex(TaskError, "change files no concern names: core/a.cpp"):
+            pr_review.reapprove(self.board, "demo", 5, self.gh)
 
     def test_a_merge_of_main_alone_is_reapproved(self):
         root = self.tmp / "proj"

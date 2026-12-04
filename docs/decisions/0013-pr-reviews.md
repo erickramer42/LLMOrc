@@ -463,3 +463,27 @@ concern hold comes first: a read with a concern still gets
 REQUEST_CHANGES. The action list gives such a COMMENT to the reviewer,
 not the author, since only another read settles it. Other pull requests
 still approve from a read in part.
+
+## Amendment (2026-12-03): a concern refuted by hand
+
+An author can show a concern wrong, and the hold on a `safety` or `abi`
+pull request then stayed until a new push. `pr-review --refuted N=HOW`
+records that someone checked the author's rebuttal of concern `N` by
+hand at the head, and how:
+
+- Only a concern of this read, passed or unverified, and only once the
+  read is done. A blocker cannot be refuted by hand. `HOW` must be given,
+  and one finding cannot be both confirmed and refuted.
+- A refuted concern no longer holds a `safety` or `abi` approval, does
+  not keep the review at COMMENT when it was unverified, and names no
+  file a later `pr-reapprove` can rest on.
+- The rule that a `safety` or `abi` approval needs every changed file
+  read in full still applies: a read in part gives a COMMENT.
+- It replaces a COMMENT, or a REQUEST_CHANGES that only the concern hold
+  posted; it never replaces an APPROVE. It posts nothing while a blocker
+  or an unverified item still holds the review, or while an unrefuted
+  concern keeps the REQUEST_CHANGES already posted.
+- The review lists each refuted concern with its claim and `HOW` under
+  its own heading, not among the concerns, and the record keeps each
+  `N` and `HOW` as `review.refuted`; the earlier review moves to
+  `earlier`.

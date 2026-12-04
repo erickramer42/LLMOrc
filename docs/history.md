@@ -435,6 +435,10 @@ changed.
   `(full)` or `(part)`, and a `safety` or `abi` pull request is approved
   only when every changed file was read in full, else a COMMENT naming
   the files read in part (ADR-0006 and ADR-0013 amendments). Tests 424.
+- `pr-review --refuted N=HOW` records a concern shown wrong by hand at the
+  head: it lifts a `safety` or `abi` hold, the full-read rule still
+  applies, and the review names each refuted concern with how it was
+  checked (ADR-0013 amendment). Tests 427.
 
 ## Features and measurements, in detail
 
