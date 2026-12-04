@@ -77,10 +77,11 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tasks/pr_review.py` | A pull request to a `large_diff_read` at its head, and the checked answer to a GitHub review whose event follows rules ([ADR-0013](decisions/0013-pr-reviews.md)). The one `tasks` module with network access: `gh` with the token in `LLMORC_GH_TOKEN`, and `git fetch` over https with none. |
 | `tasks/pr_watch.py` | `pr-watch`: one pass over a project's open pull requests, taking each one's next safe step through `pr_review`; the holds file. |
 | `tasks/pr_actions.py` | The action list `pr-watch-service` rewrites: whose move each open pull request and read waits on, since when, and which are red ([ADR-0013](decisions/0013-pr-reviews.md)); what `pr-actions` prints. |
+| `tasks/pr_notify.py` | Sends the author's agent session each pull request newly at the author's move, once, over its local messaging pipe, and saves that session's socket for `pr-notify-inbox` ([ADR-0013](decisions/0013-pr-reviews.md)). |
 | `tasks/worker_pool.py` | `worker-pool`: one locked, logged pass that claims a project's open large diff reads from any poster (unpaired or side A) and answers each with the headless model command in its `pool` entry, the model chosen by paths and labels ([ADR-0006](decisions/0006-task-board.md)). |
 | `tasks/pool_budget.py` | The worker pool's cost ledger (`<records>/worker_pool/<name>.costs.jsonl`), a local day's spend and its stage against `daily_usd` and `light_overflow_usd` ([ADR-0006](decisions/0006-task-board.md)). |
 | `tasks/pr_service.py` | `pr-watch` for a scheduler: one pass under a lock, its rotating log, the health file and the thresholds `pr-watch-health` checks; the token from the environment, redacted from every line written. |
-| `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `withdraw`, `claim`, `submit-result`, `pr-submit`, `pr-review`, `pr-reapprove`, `pr-watch`, `pr-hold`, `pr-watch-service`, `pr-watch-health`, `pr-actions`, `worker-pool`, `worker-pool-health`, `rules`. |
+| `tasks/__main__.py` | The command line: `submit`, `list`, `get`, `withdraw`, `claim`, `submit-result`, `pr-submit`, `pr-review`, `pr-reapprove`, `pr-watch`, `pr-hold`, `pr-watch-service`, `pr-watch-health`, `pr-actions`, `pr-notify-inbox`, `worker-pool`, `worker-pool-health`, `rules`. |
 | `scripts/run_tasks.py` | `python -m tasks` from any working directory, for a scheduled task. |
 | `scripts/pr_watch_alert.ps1` | A Windows notification when `pr-watch-health` exits 1, for a scheduled task. |
 | `scripts/main_pull.py` | Fast-forwards the checkout that serves the board to `origin/dev` once that commit's push CI run passed; names the files the MCP server imports and does not reload, which need a restart, and refuses those or a board-code change while a task is claimed. |
@@ -91,6 +92,7 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tests/test_pr_review.py` | Pull request reviews against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch` against the same fake. |
 | `tests/test_pr_service.py` | The scheduled pass against the same fake. |
+| `tests/test_pr_notify.py` | The push to the author's session: its wire format, a real pipe or socket, each item once. |
 | `tests/test_worker_pool.py` | The worker pool with the model command and `gh` faked: which reads it claims, the model, the pool entry's checks, the retry, failures that send nothing, the cap on reads at once, and the day budget's ledger and stages. |
 | `tests/test_main_pull.py` | `scripts/main_pull.py` against a fake `git`, `gh` and board list; its file lists pinned against the board hash and the server's imports. |
 | `tests/test_token_burn.py` | `scripts/token_burn.py` on a synthetic transcript. |
@@ -191,6 +193,7 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, checks before an approval, the worker list, the worktree `pr-submit` makes, and re-approvals, against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch`: each push's next step in turn, withdrawals, holds, drafts and an unfetched head. |
 | `tests/test_pr_service.py` | The scheduled pass: one at a time, its health file and thresholds, the action list and when an item turns red, the token kept out of what it writes, log rotation and the fetch of missing commits. |
+| `tests/test_pr_notify.py` | The push to the author's session: the frames pinned byte for byte, every byte over one real pipe or socket, the hook command, each item sent once and kept while the session is closed. |
 | `tests/test_profiles.py` | Project profiles: Havne's composed prompts, layer notes, path-to-layer table, transcripts and fingerprints pinned byte for byte; the toy profile's review of its fixture; `--project` selection ([ADR-0016](decisions/0016-project-profiles.md)). |
 | `Dockerfile`, `.dockerignore` | The server's image: pinned Python, git, the tracing extra, an unprivileged user, `/data` as the volume. |
 | `web/` | The dashboard: React and TypeScript built by Vite (`package.json` pins every package; `src/api.ts` the API client and the event stream reader, `src/App.tsx` the pages). |

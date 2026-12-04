@@ -22,6 +22,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks pr-watch-health --project havne [--stale-minutes 20] [--errors 3]
         [--expiry-days 7]
     python -m tasks pr-actions --project havne [--move author ...] [--red]
+    python -m tasks pr-notify-inbox --project havne
     python -m tasks rules --project havne <path> [<path> ...]
     python -m tasks worker-pool --project havne [--max 2] [--timeout 1800]
     python -m tasks worker-pool-health --project havne [--stale-minutes 60] [--errors 3]
@@ -42,6 +43,10 @@ scheduled task and rewrites its health file; pr-watch-health exits 1 and
 says why when that file shows a stale, failing or token problem, or an
 action gone red: an author's move waiting an hour, or a read unclaimed ten
 minutes. pr-actions prints the action list the last pass wrote, as text.
+pr-notify-inbox, run from an agent session's SessionStart hook, saves that
+session's messaging socket and token to the project's notify.inbox_file;
+each pr-watch-service pass then sends the session every pull request
+newly waiting on its author, once.
 list --finished-since lists the tasks done, failed or withdrawn at or after
 that UTC time; --poster keeps those whose submit --caller matches the
 pattern (pr-watch posts as pr-<n>). rules lists the project's rule files whose paths: globs match the given paths.
@@ -56,12 +61,14 @@ worker-pool-health exits 1 and says why when its health file shows a problem.
 
 import argparse
 import json
+import os
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import pool_budget, pr_actions, pr_review, pr_service, pr_watch, worker_pool
+from tasks import (pool_budget, pr_actions, pr_notify, pr_review, pr_service, pr_watch,
+                   worker_pool)
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
@@ -162,6 +169,9 @@ def _parser() -> argparse.ArgumentParser:
     ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
                     help="only these moves")
     ac.add_argument("--red", action="store_true", help="only the actions past their limit")
+    ni = sub.add_parser("pr-notify-inbox",
+                        help="Save this agent session's messaging socket for pr-watch")
+    ni.add_argument("--project", required=True)
     wp = sub.add_parser("worker-pool", help="One pass of the headless worker pool")
     wp.add_argument("--project", required=True)
     wp.add_argument("--max", type=int, default=worker_pool.MAX_READS,
@@ -256,6 +266,19 @@ def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
     return out
 
 
+def _inbox(board: Board, project: str) -> int:
+    try:
+        where = pr_notify.inbox_file(board, project)
+        if where is None:
+            raise ProjectError(f"project {project!r} has no notify.inbox_file")
+        pr_notify.write_inbox(where, dict(os.environ), datetime.now())
+    except (ProjectError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps({"inbox_file": str(where)}))
+    return 0
+
+
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
 
@@ -268,6 +291,8 @@ def main(argv=None) -> int:
         return _health(board, args)
     if args.command == "worker-pool":
         return _pool(board, args)
+    if args.command == "pr-notify-inbox":
+        return _inbox(board, args.project)
     if args.command == "pr-actions":
         actions = pr_actions.read(pr_actions.path(board, args.project))
         now = datetime.now().astimezone()
