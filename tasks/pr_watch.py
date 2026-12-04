@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import pr_pair, pr_reread, pr_review
+from tasks import pr_full_read, pr_pair, pr_reread, pr_review
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_review import Attributed, GitHub, NotEligible, NotGreen
 from tasks.projects import Project, ProjectError
@@ -86,6 +86,12 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
     if record["review"]:
+        try:
+            acted = pr_full_read.step(board, proj, gh, number, path, record)
+        except NotGreen as exc:
+            return _not_green("the approval after the full read", exc)
+        if acted:
+            return acted
         if record["review"]["event"] == pr_review.APPROVE:
             try:
                 acted = pr_review.recheck(gh, proj, number, head, path, record)
@@ -174,15 +180,17 @@ def _not_green(what: str, exc: NotGreen) -> str:
 
 def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) -> List[str]:
     """Withdraws this pull request's open reads at older heads: side B of a
-    measured pair only with side A, either of two first readers alone."""
+    measured pair only with side A, either of two first readers alone, and
+    a full read of the files a reviewed read had in part."""
     out = []
     for _, record in pr_review.pr_records(board, proj.github, number):
-        if record["head"] == head or not record.get("task_id") or record.get("review"):
+        if record["head"] == head or not record.get("task_id"):
             continue
-        if (not pr_pair.is_union(record)
-                and board.peek(record["task_id"])["state"] not in (OPEN, CLAIMED)):
-            continue
-        for task_id in filter(None, (record["task_id"], record.get("pair_task"))):
+        ids = [(record.get("full_read") or {}).get("task_id")]
+        if not record.get("review") and (pr_pair.is_union(record) or board.peek(
+                record["task_id"])["state"] in (OPEN, CLAIMED)):
+            ids += [record["task_id"], record.get("pair_task")]
+        for task_id in filter(None, ids):
             if board.peek(task_id)["state"] in (OPEN, CLAIMED):
                 board.withdraw(task_id, f"pull request #{number} moved on to {head[:12]}")
                 out.append(task_id)

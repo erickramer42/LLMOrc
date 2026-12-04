@@ -797,3 +797,58 @@ the rule asks for, while a concern is a claim about the code that only a
 fix or a refutation settles. A first read that rests on one side is not
 lifted by a hand read here, so the two-reader rule stays as measured
 (ADR-0002, Thirty-Fifth Measurement).
+
+## Amendment (2026-12-04): a read in part queues its own full read
+
+On 2026-12-04, Havne #89, #95 and #98 waited 1 to 4 hours on the
+reviewer after their reads came back in part, with no read open: the
+full-read rule held each at COMMENT, and only a full read by hand moved
+them. `pr-watch` now posts that full read itself:
+
+- When the review at a head is the COMMENT of the full-read rule and the
+  read marks how each file was read, the next pass posts one
+  `large_diff_read` at that head whose diff is the change to the files
+  read in part alone, from the read's own base (the delta base for a
+  delta read), listed as `whole` (ADR-0006, amendment "large_diff_read
+  ld5"). Its question and instructions say each file is read whole and
+  marked `(full)`. The record keeps it as `full_read`: its task, its
+  files and when it was posted. One per head: a failed or withdrawn full
+  read is not posted again, and a result that predates the marks gets
+  none.
+- While it is open or claimed, the step is `waiting: full read <task>`
+  and the action list gives the move to the worker. The worker pool
+  claims it as any `large_diff_read` from `pr-watch`, on the strong model
+  for a safety or abi pull request, and its cost counts toward the day's
+  budget.
+- Once it is answered, `pr-watch` posts the review at the head again with
+  the full read's answer merged into the read, as a second first
+  reader's is: its findings, numbered from 400, join the read's and hold
+  as any finding does under review rules r4, and a file counts as read in
+  full when either read it in full. The review's first line names the
+  full read and its worker. With every file read in full and nothing else
+  holding, the review is an APPROVE once every check at the head passes,
+  as after a full read by hand. A file the full read also marks `(part)`
+  leaves the COMMENT, now naming only such files, and the move goes to
+  the reviewer for `pr-review --read-in-full`.
+- A push withdraws a full read still open at the older head, and so does
+  a review at the head that no longer holds for files read in part, such
+  as a full read by hand posted first.
+- It freezes nothing: `frozen_files` still come from the first read's
+  own full marks, since the merged read's `partial_any` keeps every file
+  that read had in part.
+
+The action list also turns red a reviewer's move 60 minutes old while no
+read of that pull request is open, so a pull request parked on the
+reviewer shows in `pr-watch-health` and `pr-actions --red`.
+
+**Versions.** `large_diff_read` `ld5` and board b17 (ADR-0006).
+`JUDGE_VERSION`, `sr3` and `review_rules` `r4` stay.
+
+**Choices.** The full read is a model's read, so its findings hold as
+findings, where a hand read records only that nothing was found; a
+concern from it gives the REQUEST_CHANGES a first read would have.
+Scoping the diff to the files read in part keeps the read small and
+makes the note's marks about those files alone. The reviewer's red waits
+for no read to be open, so it never fires while a read is on its way; a
+held pull request is the reviewer's move too, so a hold older than an
+hour shows red.

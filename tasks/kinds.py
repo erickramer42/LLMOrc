@@ -58,7 +58,7 @@ and refute it only with code that shows it is wrong.
 """
 
 LARGE_DIFF_READ = "large_diff_read"
-LARGE_DIFF_READ_VERSION = "ld4"
+LARGE_DIFF_READ_VERSION = "ld5"
 LARGE_DIFF_READ_INSTRUCTIONS = """\
 Large diff read. Review the change from this task's base commit to its
 commit. Read the diff first, at the read_from path under diff. Then read the
@@ -104,6 +104,11 @@ for each earlier finding:
   reason    one plain sentence on what the quoted code shows
 A fixed or refuted item's reason must not hedge. An earlier finding with no
 fixed or refuted item that passes these checks stands.
+
+If the task lists whole files, an earlier read of this change read them
+only in part, and the diff is their change alone. Read each of them whole
+at this task's commit and mark it (full); a file marked (part) leaves this
+read in part.
 """
 
 
@@ -267,15 +272,24 @@ def second_read_result(passed: dict, unverified: list, payload: dict, note: str)
 # large_diff_read
 
 def large_diff_payload(payload) -> dict:
-    """{base, files?, question?}, normalized; the board resolves base and
-    reads the diff."""
+    """{base, files?, question?, earlier?, whole?}, normalized; the board
+    resolves base and reads the diff, to the whole files alone when given."""
     if not isinstance(payload, dict):
         raise PayloadError("the payload must be an object")
     out = {"base": _text(payload.get("base"), "base").strip(), "files": _files(payload),
            "question": _text(payload.get("question"), "question", required=False)}
     if payload.get("earlier"):
         out["earlier"] = _earlier(payload["earlier"])
+    if payload.get("whole") is not None:
+        out["whole"] = _whole(payload["whole"])
     return out
+
+
+def _whole(value) -> List[str]:
+    """The changed files a scoped read reads whole, and its diff is to."""
+    if not isinstance(value, list) or not value or len(value) > MAX_DIFF_FILES:
+        raise PayloadError(f"whole must be a list of 1 to {MAX_DIFF_FILES} paths")
+    return list(dict.fromkeys(_text(f, f"whole[{i}]") for i, f in enumerate(value)))
 
 
 def _earlier(value) -> List[dict]:

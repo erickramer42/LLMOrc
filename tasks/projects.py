@@ -124,10 +124,13 @@ class Project:
     def show(self, commit: str, path: str) -> str:
         return self.git("show", f"{commit}:{path}")
 
-    def diff(self, base: str, head: str) -> Tuple[str, List[str], int, int]:
-        """The change from base to head, paths tasks never list left out:
-        (the diff, the changed paths present at head, changed lines, files)."""
-        spec = ["--", "."] + [f":(exclude){n.rstrip('/')}" for n in self.never]
+    def diff(self, base: str, head: str, paths: Optional[List[str]] = None
+             ) -> Tuple[str, List[str], int, int]:
+        """The change from base to head, to the paths when given, paths tasks
+        never list left out: (the diff, the changed paths present at head,
+        changed lines, files)."""
+        spec = (["--"] + ([f":(literal){p}" for p in paths] if paths is not None else ["."])
+                + [f":(exclude){n.rstrip('/')}" for n in self.never])
         stat = self.git("diff", "-M", "--shortstat", base, head, *spec)
         files, lines = (sum(int(n) for n in re.findall(rf"(\d+) {word}", stat))
                         for word in ("files? changed", "(?:insertion|deletion)"))

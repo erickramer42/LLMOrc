@@ -758,19 +758,19 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            comment: Optional[str] = None, require_checks: bool = False,
            refuted: Optional[Dict[int, str]] = None,
            reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
-           read_by_hand: Optional[Tuple[List[str], str]] = None) -> dict:
+           read_by_hand: Optional[Tuple[List[str], str]] = None, full_read: bool = False) -> dict:
     """Posts the review of the pull request's head once its task is answered;
     before that, returns the task's state. Confirmed findings replace a
     COMMENT posted for them; refuted findings replace a COMMENT or a
-    REQUEST_CHANGES, and those refuted earlier at the head stay refuted;
-    a REQUEST_CHANGES stays posted unless a blocker was refuted. A re-read, its task and
-    each (concern, refuting item), replaces either whatever the outcome
-    (pr_reread). A full read by hand, (files or ["all"], how), replaces the
-    COMMENT of a safety or abi read in part, kept at the head (pr_rules.hand_read).
-    A comment reason turns an APPROVE into a
-    COMMENT that states it, and never raises an event. With require_checks,
-    an APPROVE waits within `wait` for every check at the head to pass, and
-    raises NotGreen instead of posting when one fails, is pending or none ran."""
+    REQUEST_CHANGES, and those refuted earlier at the head stay refuted; a
+    REQUEST_CHANGES stays posted unless a blocker was refuted. A re-read, its
+    task and each (concern, refuting item), replaces either whatever the
+    outcome (pr_reread). A full read by hand, (files or ["all"], how), kept at
+    the head (pr_rules.hand_read), or with full_read the answer of the full
+    read (pr_full_read), replaces the COMMENT of a safety or abi read in part.
+    A comment reason turns an APPROVE into a COMMENT that states it, and never
+    raises an event. With require_checks, an APPROVE waits within `wait` for
+    every check to pass, raising NotGreen instead when one fails, is pending or none ran."""
     if comment is not None and not comment.strip():
         raise TaskError("--comment needs the reason this is not an approval")
     until = time.monotonic() + wait
@@ -783,7 +783,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         raise TaskError(f"no read of #{number} at its head {head[:12]}: run pr-submit")
     record = json.loads(path.read_text(encoding="utf-8"))
     confirmed, refuted = confirmed or {}, refuted or {}
-    if record["review"] and not (confirmed or refuted or reread or read_by_hand):
+    if record["review"] and not (confirmed or refuted or reread or read_by_hand or full_read):
         return record
     replaces = (COMMENT, REQUEST_CHANGES) if refuted or reread else (COMMENT,)
     if record["review"] and record["review"]["event"] not in replaces:

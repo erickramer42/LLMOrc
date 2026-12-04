@@ -498,6 +498,13 @@ readers, and a push clears it (ADR-0013, amendment "a full read by hand"):
 python -m tasks pr-review --project <name> --pr <n> --read-in-full all --how "read each file whole at the head"
 ```
 
+Before that, `pr-watch` posts one full read of the files a `safety` or
+`abi` read had in part: a `large_diff_read` at the head whose diff is
+those files alone, each to be read whole. Its answer is merged into the
+read and the review posted again; a file it also reads in part leaves the
+COMMENT for `--read-in-full` (ADR-0013, amendment "a read in part queues
+its own full read").
+
 When a concern shows the change is wrong, `--comment REASON` posts the read
 as a COMMENT stating the reason; it never raises an event (ADR-0013,
 amendment of 2026-12-03).
@@ -554,7 +561,8 @@ passes in a row failed, the last pass found the token missing or rejected
 Each pass also rewrites `<records>/pr_watch/<name>.actions.json`, whose
 move each open pull request and open read waits on and since when
 (ADR-0013, amendment "an action list"): `author`, `worker`, `reviewer`,
-`owner` or `checks`. An author's move turns red after 60 minutes, a read
+`owner` or `checks`. An author's move turns red after 60 minutes, a
+reviewer's after 60 while no read of the pull request is open, a read
 unclaimed after 10; the pass that sees it logs one `red: ` line, kept in
 `last_pass.turned_red`. `pr-actions` prints the list with no network
 call, only the given moves with `--move` and only red items with

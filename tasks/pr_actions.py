@@ -13,6 +13,7 @@ from tasks.board import FAILED, STAMP, Board, TaskError
 AUTHOR, WORKER, REVIEWER, OWNER, CHECKS = "author", "worker", "reviewer", "owner", "checks"
 MOVES = (AUTHOR, WORKER, REVIEWER, OWNER, CHECKS)
 AUTHOR_MINUTES = 60
+REVIEWER_MINUTES = 60
 UNCLAIMED_MINUTES = 10
 EVENT = re.compile(r"^(?:reviewed|posted): (APPROVE|COMMENT|REQUEST_CHANGES) at ")
 WITHDREW = re.compile(r" \(withdrew [^)]*\)$")
@@ -28,6 +29,8 @@ STEPS = (
     ("waiting: read", WORKER, "claim and answer the read"),
     ("submitted: re-read", WORKER, "claim and answer the re-read of the author's reply"),
     ("waiting: re-read", WORKER, "claim and answer the re-read of the author's reply"),
+    ("submitted: full read", WORKER, "claim and answer the full read of the files read in part"),
+    ("waiting: full read", WORKER, "claim and answer the full read of the files read in part"),
     ("replied:", REVIEWER, "check the author's reply by hand (pr-review --refuted)"),
     ("stopped:", REVIEWER, "decide what follows the withdrawn read"),
 )
@@ -127,7 +130,8 @@ def build(board: Board, project: str, steps: Optional[Dict[int, dict]], reads: L
     (the prior list's when steps is None, as when the pass reached no pull
     request), then one per open read. An item's since is when its head and
     move were first seen together, or when the review it answers was posted;
-    a read's is when it was posted or its last claim lapsed."""
+    a read's is when it was posted or its last claim lapsed. A pull request's
+    open_read says whether one of its reads is open."""
     stamp = now.astimezone(timezone.utc).strftime(STAMP)
     before = {i["key"]: i for i in (prior or {}).get("items", [])}
     if steps is None:
@@ -135,6 +139,7 @@ def build(board: Board, project: str, steps: Optional[Dict[int, dict]], reads: L
     else:
         pulls = _pull_items(board, pr_review.github_project(board, project).github, steps,
                             before, stamp)
+    pulls = [{**i, "open_read": any(r["pr"] == i["pr"] for r in reads)} for i in pulls]
     reads_out = [{"key": r["task_id"], "what": "read", "pr": r["pr"], "head": r["head"],
                   "move": WORKER, "need": "claim and answer the read",
                   "state": f"open, posted by {r['poster']}"
@@ -144,13 +149,17 @@ def build(board: Board, project: str, steps: Optional[Dict[int, dict]], reads: L
 
 
 def is_red(item: dict, now: datetime, author_minutes: float = AUTHOR_MINUTES,
-           unclaimed_minutes: float = UNCLAIMED_MINUTES) -> bool:
-    """An author's move waiting author_minutes or more, or a read unclaimed
-    unclaimed_minutes or more; now is timezone-aware."""
+           unclaimed_minutes: float = UNCLAIMED_MINUTES,
+           reviewer_minutes: float = REVIEWER_MINUTES) -> bool:
+    """An author's move waiting author_minutes or more, a reviewer's move
+    reviewer_minutes or more with no read of the pull request open, or a
+    read unclaimed unclaimed_minutes or more; now is timezone-aware."""
     if item["what"] == "read":
         limit = unclaimed_minutes
     elif item["move"] == AUTHOR:
         limit = author_minutes
+    elif item["move"] == REVIEWER and not item.get("open_read"):
+        limit = reviewer_minutes
     else:
         return False
     return now - _utc(item["since"]) >= timedelta(minutes=limit)

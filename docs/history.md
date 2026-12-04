@@ -487,6 +487,13 @@ changed.
   found; it lifts the COMMENT only when it names every such file, a
   concern still holds, and a push clears it (ADR-0013 amendment).
   Tests 455.
+- A `safety` or `abi` read in part queues its own full read: `pr-watch`
+  posts one `large_diff_read` per head scoped to the files read in part,
+  each to be read whole (`ld5`, board b17), merges its answer into the
+  read and posts the review again; a file still in part goes to the
+  reviewer for `--read-in-full`. A reviewer's move turns red after 60
+  minutes with no read open (ADR-0013 and ADR-0006 amendments).
+  Tests 461.
 
 ## Features and measurements, in detail
 

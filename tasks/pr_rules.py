@@ -12,6 +12,7 @@ from tasks.projects import Project, ProjectError, _glob
 
 REVIEW_RULES = "r4"
 SIDE_B = 2 * kinds.MAX_FINDINGS
+SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
 FULL_EVERY = 3
 C_LIKE = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".cs", ".java", ".js",

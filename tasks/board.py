@@ -32,7 +32,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b16"
+BOARD_VERSION = "b17"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -197,7 +197,8 @@ class Board:
             proj.checkout(full)
             cited = [proj.check_path(p) for p in spec["cited"](payload)]
             if spec["diff"]:
-                diff, text, changed = _read_diff(proj, payload["base"], full)
+                diff, text, changed = _read_diff(proj, payload["base"], full,
+                                                 payload.get("whole"))
                 cited = list(dict.fromkeys(changed + cited))
             files = list(dict.fromkeys(cited + list(proj.always) + proj.matching_rules(cited)))
             _deny(proj, payload, "the task")
@@ -629,13 +630,18 @@ def _deny(proj: Project, value, what: str) -> None:
             raise TaskError(f"{what} matches {proj.name}'s denylist; nothing was sent")
 
 
-def _read_diff(proj: Project, base: str, head: str):
-    """(the diff's record fields, its text, the changed paths at head), or
-    ProjectError when the change is empty or over the kind's cap."""
+def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] = None):
+    """(the diff's record fields, its text, the changed paths at head), the
+    change to the whole files alone when given, or ProjectError when the
+    change is empty, over the kind's cap, or misses a whole file."""
     full = proj.resolve(base)
-    text, changed, lines, files = proj.diff(full, head)
+    text, changed, lines, files = proj.diff(full, head, whole)
     if not text.strip():
         raise ProjectError(f"no change from {full[:12]} to {head[:12]}")
+    unchanged = [p for p in whole or [] if p not in changed]
+    if unchanged:
+        raise ProjectError(f"whole names files the change does not have at {head[:12]}: "
+                           + ", ".join(unchanged))
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
         raise ProjectError(f"the diff has {lines} changed lines in {files} files, over the "
                            f"cap of {kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} "
@@ -661,6 +667,8 @@ def _bundle(task: dict, directory: Path) -> dict:
     if "findings" in task["payload"]:
         bundle["findings"] = [{"index": i, **f}
                               for i, f in enumerate(task["payload"]["findings"])]
+    if task["payload"].get("whole"):
+        bundle["whole"] = task["payload"]["whole"]
     if task["payload"].get("earlier"):
         bundle["earlier"] = [{"index": i, **f} for i, f in enumerate(task["payload"]["earlier"])]
     if task["payload"].get("replies"):
