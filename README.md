@@ -85,7 +85,7 @@ false-positive class has resisted every lever tried. Details:
 | Measuring the system: replay, corpus, scorers | [eval_harness/](eval_harness/) |
 | Work handed between models, pull request reviews, and no-model tools for coding agents | [tasks/](tasks/), [agent_tools/](agent_tools/) |
 | Reviews and checks served to MCP clients | [mcp_server/](mcp_server/) |
-| The layers around the models: built, measured, next | [docs/layers.md](docs/layers.md) |
+| The layers around the models: built and measured | [docs/design.md](docs/design.md#the-layers) |
 | What was measured and shipped, and the decisions with their predictions | [docs/results.md](docs/results.md), [docs/decisions/](docs/decisions/) |
 | Current state, every file, the backlog | [STATUS.md](STATUS.md), [docs/file-map.md](docs/file-map.md) |
 
