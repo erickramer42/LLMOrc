@@ -609,9 +609,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
               **pr_rules.plan(proj, records, head)}
-    frozen = pr_rules.frozen_from(board, records, head)
-    if frozen:
-        record["frozen_from"] = frozen
+    record.update(pr_rules.frozen(board, proj, records, head))
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "

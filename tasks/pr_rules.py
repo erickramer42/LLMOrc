@@ -112,19 +112,33 @@ def plan(proj: Project, records: List[dict], head: str) -> dict:
             "earlier_findings": [{k: f[k] for k in STANDING_KEYS} for f in last["standing"]]}
 
 
-def frozen_from(board: Board, records: List[dict], head: str) -> Optional[str]:
-    """The head of the pull request's first full read that was done and
-    reviewed, when it is not this head."""
+def frozen(board: Board, proj: Project, records: List[dict], head: str) -> dict:
+    """frozen_from, the head of the pull request's first full read that was
+    done and reviewed, with frozen_files, the files that read changed and
+    marked read in full, and frozen_partial, those it changed and did not;
+    empty at that head, or when the read predates the marks or git cannot
+    diff it."""
     for r in sorted(records, key=lambda r: r["created_utc"]):
         if not (r.get("task_id") and r.get("review") and r.get("read", "full") == "full"):
             continue
         try:
-            done = board.peek(r["task_id"])["state"] == DONE
+            view = board.peek(r["task_id"])
         except TaskError:
-            done = False
-        if done:
-            return r["head"] if r["head"] != head else None
-    return None
+            continue
+        if view["state"] != DONE:
+            continue
+        result = view.get("result") or {}
+        if r["head"] == head or "partial" not in result:
+            return {}
+        try:
+            changed = proj.diff(r["base"], r["head"])[1]
+        except ProjectError:
+            return {}
+        part = sorted(set(result["partial"]) | set(kinds.partial(result.get("note") or "",
+                                                                 changed)))
+        return {"frozen_from": r["head"], "frozen_files": [p for p in changed if p not in part],
+                "frozen_partial": part}
+    return {}
 
 
 def _spans(proj: Project, head: str, item: dict) -> Set[int]:
@@ -135,11 +149,11 @@ def _spans(proj: Project, head: str, item: dict) -> Set[int]:
 
 
 def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[str, Set[int]]],
-               head: str, frozen: Optional[Tuple[str, Dict[str, Set[int]]]] = None
+               head: str, frozen: Optional[Tuple[str, Dict[str, Set[int]], Set[str]]] = None
                ) -> Optional[str]:
     """Why a passed new finding is a follow-up row, or None when it holds.
     lines: what a delta read under r2 changed; frozen: the first full read's
-    head and what changed since it."""
+    head, what changed since it and the files it read in full."""
     if lines is not None and not _spans(proj, head, item) & lines.get(item["file"], set()):
         return "outside the change since the last read"
     if item["severity"] != "concern":
@@ -149,22 +163,23 @@ def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[st
     if matches(item["file"], proj.follow_up_paths) and not (
             labeled and matches(item["file"], proj.test_paths)):
         return "its file is documentation, a changelog or a test"
-    if frozen is not None:
+    if frozen is not None and item["file"] in frozen[2]:
         spans = _spans(proj, head, item)
         if spans and not spans & frozen[1].get(item["file"], set()):
             return f"{FROZEN}: unchanged since the first full read at {frozen[0][:12]}"
     return None
 
 
-def _changed(proj: Project, record: dict) -> Tuple[Optional[Dict[str, Set[int]]],
-                                                   Optional[Tuple[str, Dict[str, Set[int]]]]]:
+def _changed(proj: Project, record: dict) -> Tuple[
+        Optional[Dict[str, Set[int]]], Optional[Tuple[str, Dict[str, Set[int]], Set[str]]]]:
     """(a delta read's lines under r2, frozen code's base and lines); a
     record with frozen_from takes frozen code alone, and none when git cannot
     diff from it."""
     base = record.get("frozen_from")
     if base:
         try:
-            return None, (base, touched(proj, base, record["head"]))
+            return None, (base, touched(proj, base, record["head"]),
+                          set(record.get("frozen_files") or []))
         except ProjectError:
             return None, None
     if record.get("read") == "delta":

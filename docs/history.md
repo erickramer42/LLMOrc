@@ -462,7 +462,8 @@ changed.
   reviews at the head (ADR-0013 amendment). Tests 437.
 - Review rules r3 freeze code the first full read passed: in every later
   read, full or delta, a new concern quoted only from lines unchanged
-  since that read's head is a follow-up row naming frozen code, a
+  since that read's head, in a file it read in full, is a follow-up row
+  naming frozen code, a
   blocker there still holds, and code changed since holds in full
   (ADR-0013 amendment; ADR-0002, Thirty-Fifth Measurement). Tests 439.
 

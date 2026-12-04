@@ -85,15 +85,17 @@ class DeltaTests(PullTestCase):
     def frozen_why(self) -> str:
         return f"frozen code: unchanged since the first full read at {self.head[:12]}"
 
-    def test_after_the_first_full_read_a_new_concern_in_unchanged_code_is_a_follow_up(self):
+    def test_after_the_first_full_read_a_new_concern_in_a_file_it_read_in_full_is_a_follow_up(
+            self):
         root = self.tmp / "proj"
-        for number, later in enumerate(("delta", "full"), start=5):
-            with self.subTest(later):
+        cases = [("delta", "full"), ("full", "full"), ("full", "part")]
+        for number, (later, mark) in enumerate(cases, start=5):
+            with self.subTest(f"{later} after a first read in {mark}"):
                 self.fake.pull["head"]["sha"] = self.head
                 self.fake.pull["labels"] = [{"name": "safety"}]
                 first = pr_review.submit(self.board, "demo", number, self.gh)
                 self.assertNotIn("frozen_from", first)
-                self.answer(first["task_id"], [])
+                self.answer(first["task_id"], [], note=f"Read core/a.cpp ({mark}).")
                 pr_review.review(self.board, "demo", number, self.gh)
                 self.push(f"int alpha{number} = 1;\n")
                 self.answer(pr_review.submit(self.board, "demo", number, self.gh)["task_id"], [])
@@ -104,17 +106,20 @@ class DeltaTests(PullTestCase):
                     _git(root, "commit", "-q", "--allow-empty", "-m", "an empty push")
                     self.fake.pull["head"]["sha"] = _git(root, "rev-parse", "HEAD")
                 rec = pr_review.submit(self.board, "demo", number, self.gh)
-                self.assertEqual((rec["round"], rec["read"], rec["frozen_from"]),
-                                 (3, later, self.head))
+                part = [] if mark == "full" else ["core/a.cpp"]
+                self.assertEqual((rec["round"], rec["read"], rec["frozen_from"],
+                                  rec["frozen_partial"]), (3, later, self.head, part))
                 alpha = f"int alpha{number} = 1;"
                 self.answer(rec["task_id"], [
                     blocker(finding=0), blocker(finding=1, severity="concern"),
                     blocker(finding=2, severity="concern", quote=alpha, claim="alpha is unused.")])
                 out = pr_review.review(self.board, "demo", number, self.gh)
                 self.assertEqual(out["review"]["event"], REQUEST_CHANGES)
+                frozen = [(NEW_LINE, self.frozen_why)] if mark == "full" else []
                 self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
-                                 [(NEW_LINE, self.frozen_why)])
-                self.assertEqual([f["quote"] for f in out["standing"]], [NEW_LINE, alpha])
+                                 frozen)
+                self.assertEqual([f["quote"] for f in out["standing"]],
+                                 [NEW_LINE] * (2 - len(frozen)) + [alpha])
 
     def test_a_failed_first_read_freezes_nothing(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
