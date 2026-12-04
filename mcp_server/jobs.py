@@ -225,20 +225,26 @@ class ReviewQueue:
 
     def _finish(self, record_id: str, state: str, error: Optional[str],
                 result: Optional[dict] = None) -> None:
-        self.store.update(record_id, state=state, error=error, finished_utc=_now(),
+        """Stores the end, runs on_finish, and only then lets a waiter see it,
+        so a caller that saw the job finish also sees its metrics."""
+        ended = _now()
+        self.store.update(record_id, state=state, error=error, finished_utc=ended,
                           args=None, rounds=None)
+        fields = {"state": state, "error": error, "finished_utc": ended, "result": result}
         with self._cond:
             job = self._jobs.get(record_id)
+            seen = None if job is None else {**job, **fields}
+        if self._on_finish is not None and seen is not None:
+            try:
+                self._on_finish(self._view(seen), result)
+            except Exception:  # noqa: BLE001 - metrics never stop the queue
+                pass
+        with self._cond:
             if job is not None:
-                job.update(state=state, error=error, finished_utc=_now(), result=result)
+                job.update(fields)
                 job.pop("args", None)
                 job.pop("rounds", None)
             self._cond.notify_all()
-        if self._on_finish is not None and job is not None:
-            try:
-                self._on_finish(self._view(job), result)
-            except Exception:  # noqa: BLE001 - metrics never stop the queue
-                pass
 
     def _next(self) -> str:
         """The next job to run: round-robin across the tenants with queued

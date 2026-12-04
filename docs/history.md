@@ -407,6 +407,9 @@ changed.
   one REQUEST_CHANGES, and the approval is posted again from the same read
   once the text is gone. `refuse_pr_headings` refuses strings in the body's
   Markdown headings alone (ADR-0013 amendment). Tests 405.
+- The review queue runs a finished job's metrics before the job shows as
+  finished, so a caller that saw it finish also sees it counted. MCP
+  tests 75.
 
 ## Features and measurements, in detail
 
