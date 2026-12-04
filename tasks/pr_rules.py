@@ -100,7 +100,7 @@ def plan(proj: Project, records: List[dict], head: str) -> dict:
     done = [r for r in reads if r.get("review") and "standing" in r]
     if not done:
         return full
-    last = max(done, key=lambda r: r["review"]["posted_utc"])
+    last = max(done, key=lambda r: (r["review"]["posted_utc"], r.get("round", 0)))
     try:
         if (proj.git("merge-base", last["head"], head).strip() != last["head"]
                 or proj.git("rev-list", "--merges", f"{last['head']}..{head}").strip()
@@ -118,7 +118,7 @@ def frozen(board: Board, proj: Project, records: List[dict], head: str) -> dict:
     marked read in full, and frozen_partial, those it changed and did not;
     empty at that head, or when the read predates the marks or git cannot
     diff it."""
-    for r in sorted(records, key=lambda r: r["created_utc"]):
+    for r in sorted(records, key=lambda r: (r["created_utc"], r.get("round", 0))):
         if not (r.get("task_id") and r.get("review") and r.get("read", "full") == "full"):
             continue
         try:

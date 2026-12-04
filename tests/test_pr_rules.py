@@ -10,7 +10,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import pr_review, pr_rules  # noqa: E402
-from tasks.projects import Project  # noqa: E402
+from tasks.projects import Project, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_tasks import _git  # noqa: E402
 
@@ -151,3 +151,15 @@ class DeltaTests(PullTestCase):
         self.fake.pull["head"]["sha"] = _git(root, "rev-parse", "HEAD")
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.assertEqual((rec["round"], rec["read"]), (2, "full"))
+
+    def test_the_last_read_is_the_latest_round_when_reviews_share_a_second(self):
+        alpha = self.push("int alpha = 1;\n")
+        root = self.tmp / "proj"
+        _git(root, "commit", "-q", "--allow-empty", "-m", "an empty push")
+        review = {"posted_utc": "2026-12-04T12:00:00Z"}
+        records = [{"task_id": "t1", "head": self.head, "round": 1, "review": review,
+                    "standing": []},
+                   {"task_id": "t2", "head": alpha, "round": 2, "review": review, "standing": []}]
+        got = pr_rules.plan(load_project("demo", self.projects), records,
+                            _git(root, "rev-parse", "HEAD"))
+        self.assertEqual((got["round"], got["read"]), (3, "full"))
