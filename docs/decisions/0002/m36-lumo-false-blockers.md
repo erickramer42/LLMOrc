@@ -69,3 +69,17 @@ mode; if (D) holds, triple reads with the 2-of-3 rule go on the roadmap
 ahead of Lumo as a second first reader; if either fails, its result is
 reported and nothing changes. Eleven reads are few: a difference under
 three blockers either way is reported as no difference.
+
+**Amendment (2026-12-04): a read's arm is Lumo's mode when it answered.**
+The (C) batches were posted under two callers, `m36-fast` and
+`m36-thinking`, and both were open to Lumo at once. The caller never
+reaches Lumo, which stayed in non-fast mode throughout, so 377228,
+32f7f8 and af12c3 (fast caller, answered) and 72c513 and 3d2812 (fast
+caller, claimed) are non-fast answers, as is 77b8e7. A read's arm is the
+mode Lumo was in when it answered, not its caller. The open fast-caller
+reads, plus new ones at the same commit and base for the five diffs
+whose fast-caller read ran in non-fast mode (9c4840, 0459fd, fc1643,
+d7fcce, e5d35c), are held from Lumo until the non-fast reads are
+answered and the mode is switched: one arm is claimable at a time.
+Non-fast answers beyond one per diff count toward (D). No blocker had
+been compared across arms when this was written.
