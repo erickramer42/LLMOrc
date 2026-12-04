@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r2 (ADR-0013): delta reads, earlier findings, follow-up rows and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r3 (ADR-0013): delta reads, earlier findings, frozen code, follow-up rows and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -10,7 +10,8 @@ from tasks import kinds
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 
-REVIEW_RULES = "r2"
+REVIEW_RULES = "r3"
+FROZEN = "frozen code"
 FULL_EVERY = 3
 C_LIKE = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".cs", ".java", ".js",
           ".jsx", ".ts", ".tsx", ".rs", ".go", ".swift", ".kt", ".kts", ".scala", ".qml",
@@ -111,16 +112,36 @@ def plan(proj: Project, records: List[dict], head: str) -> dict:
             "earlier_findings": [{k: f[k] for k in STANDING_KEYS} for f in last["standing"]]}
 
 
-def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[str, Set[int]]],
-               head: str) -> Optional[str]:
-    """Why a passed new finding is a follow-up row, or None when it holds."""
-    if lines is not None:
+def frozen_from(board: Board, records: List[dict], head: str) -> Optional[str]:
+    """The head of the pull request's first full read that was done and
+    reviewed, when it is not this head."""
+    for r in sorted(records, key=lambda r: r["created_utc"]):
+        if not (r.get("task_id") and r.get("review") and r.get("read", "full") == "full"):
+            continue
         try:
-            spans = quote_lines(proj.show(head, item["file"]), item["quote"])
-        except ProjectError:
-            spans = set()
-        if not spans & lines.get(item["file"], set()):
-            return "outside the change since the last read"
+            done = board.peek(r["task_id"])["state"] == DONE
+        except TaskError:
+            done = False
+        if done:
+            return r["head"] if r["head"] != head else None
+    return None
+
+
+def _spans(proj: Project, head: str, item: dict) -> Set[int]:
+    try:
+        return quote_lines(proj.show(head, item["file"]), item["quote"])
+    except ProjectError:
+        return set()
+
+
+def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[str, Set[int]]],
+               head: str, frozen: Optional[Tuple[str, Dict[str, Set[int]]]] = None
+               ) -> Optional[str]:
+    """Why a passed new finding is a follow-up row, or None when it holds.
+    lines: what a delta read under r2 changed; frozen: the first full read's
+    head and what changed since it."""
+    if lines is not None and not _spans(proj, head, item) & lines.get(item["file"], set()):
+        return "outside the change since the last read"
     if item["severity"] != "concern":
         return None
     if is_prose(item["quote"], item["file"]):
@@ -128,7 +149,27 @@ def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[st
     if matches(item["file"], proj.follow_up_paths) and not (
             labeled and matches(item["file"], proj.test_paths)):
         return "its file is documentation, a changelog or a test"
+    if frozen is not None:
+        spans = _spans(proj, head, item)
+        if spans and not spans & frozen[1].get(item["file"], set()):
+            return f"{FROZEN}: unchanged since the first full read at {frozen[0][:12]}"
     return None
+
+
+def _changed(proj: Project, record: dict) -> Tuple[Optional[Dict[str, Set[int]]],
+                                                   Optional[Tuple[str, Dict[str, Set[int]]]]]:
+    """(a delta read's lines under r2, frozen code's base and lines); a
+    record with frozen_from takes frozen code alone, and none when git cannot
+    diff from it."""
+    base = record.get("frozen_from")
+    if base:
+        try:
+            return None, (base, touched(proj, base, record["head"]))
+        except ProjectError:
+            return None, None
+    if record.get("read") == "delta":
+        return touched(proj, record["delta_from"], record["head"]), None
+    return None, None
 
 
 def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
@@ -148,19 +189,18 @@ def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
 
 def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
           confirmed) -> Tuple[dict, dict]:
-    """The view whose result holds only what holds the review under r2, and
+    """The view whose result holds only what holds the review under r3, and
     the rows: follow-ups (new findings that do not hold, unverified ones
     not confirmed) and earlier findings dropped."""
     if view["state"] != DONE:
         return view, {"followups": [], "dropped": []}
     result = view["result"]
-    lines = (touched(proj, record["delta_from"], record["head"])
-             if record.get("read") == "delta" else None)
+    lines, frozen = _changed(proj, record)
     held: Dict[str, List[dict]] = {"blockers": [], "concerns": []}
     followups = []
     for key in ("blockers", "concerns"):
         for item in result.get(key) or []:
-            why = _follow_up(item, proj, labeled, lines, record["head"])
+            why = _follow_up(item, proj, labeled, lines, record["head"], frozen)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     for u in result.get("unverified") or []:
         sent = board.sent_item(view["task_id"], u["finding"])

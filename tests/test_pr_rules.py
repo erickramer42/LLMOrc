@@ -1,4 +1,4 @@
-"""Tests of review rules r2 (ADR-0013): follow-up rows by where a quote sits, and delta re-reads with earlier findings."""
+"""Tests of review rules r3 (ADR-0013): follow-up rows by where a quote sits, delta re-reads with earlier findings, and frozen code."""
 
 import sys
 import unittest
@@ -71,7 +71,7 @@ class DeltaTests(PullTestCase):
                 out = pr_review.review(self.board, "demo", number, self.gh)
                 self.assertEqual(out["review"]["event"], event)
                 self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
-                                 [(NEW_LINE, "outside the change since the last read")])
+                                 [(NEW_LINE, self.frozen_why)])
                 self.assertEqual(len(out["standing"]), 0 if event == APPROVE else 1)
                 if severity == "blocker" and verdict == "refuted":
                     out = pr_review.review(self.board, "demo", number, self.gh,
@@ -80,6 +80,50 @@ class DeltaTests(PullTestCase):
         self.assertIn("Earlier findings this push fixed or refuted:\n\n- `core/a.cpp:2`: "
                       "tick() stops at 10 and nothing reports the dropped ticks. Fixed: alpha "
                       "bounds every tick.", self.fake.posted[1]["body"])
+
+    @property
+    def frozen_why(self) -> str:
+        return f"frozen code: unchanged since the first full read at {self.head[:12]}"
+
+    def test_after_the_first_full_read_a_new_concern_in_unchanged_code_is_a_follow_up(self):
+        root = self.tmp / "proj"
+        for number, later in enumerate(("delta", "full"), start=5):
+            with self.subTest(later):
+                self.fake.pull["head"]["sha"] = self.head
+                self.fake.pull["labels"] = [{"name": "safety"}]
+                first = pr_review.submit(self.board, "demo", number, self.gh)
+                self.assertNotIn("frozen_from", first)
+                self.answer(first["task_id"], [])
+                pr_review.review(self.board, "demo", number, self.gh)
+                self.push(f"int alpha{number} = 1;\n")
+                self.answer(pr_review.submit(self.board, "demo", number, self.gh)["task_id"], [])
+                pr_review.review(self.board, "demo", number, self.gh)
+                if later == "delta":
+                    self.push(f"int beta{number} = 2;\n")
+                else:
+                    _git(root, "commit", "-q", "--allow-empty", "-m", "an empty push")
+                    self.fake.pull["head"]["sha"] = _git(root, "rev-parse", "HEAD")
+                rec = pr_review.submit(self.board, "demo", number, self.gh)
+                self.assertEqual((rec["round"], rec["read"], rec["frozen_from"]),
+                                 (3, later, self.head))
+                alpha = f"int alpha{number} = 1;"
+                self.answer(rec["task_id"], [
+                    blocker(finding=0), blocker(finding=1, severity="concern"),
+                    blocker(finding=2, severity="concern", quote=alpha, claim="alpha is unused.")])
+                out = pr_review.review(self.board, "demo", number, self.gh)
+                self.assertEqual(out["review"]["event"], REQUEST_CHANGES)
+                self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
+                                 [(NEW_LINE, self.frozen_why)])
+                self.assertEqual([f["quote"] for f in out["standing"]], [NEW_LINE, alpha])
+
+    def test_a_failed_first_read_freezes_nothing(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [], note="")
+        self.board.submit_result(rec["task_id"], "lumo", [], "")
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
+                         COMMENT)
+        self.push("int alpha = 1;\n")
+        self.assertNotIn("frozen_from", pr_review.submit(self.board, "demo", 5, self.gh))
 
     def test_every_third_read_after_the_first_is_full_again(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)

@@ -605,9 +605,13 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         raise TaskError(f"project {project!r} has no pair rule in projects.json")
     sides = (proj.pair.sides if proj.pair and (pair or (
         pair is None and proj.pair.covers(changed, pull["labels"]))) else None)
+    records = [r for _, r in pr_records(board, proj.github, number)]
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
-              **pr_rules.plan(proj, [r for _, r in pr_records(board, proj.github, number)], head)}
+              **pr_rules.plan(proj, records, head)}
+    frozen = pr_rules.frozen_from(board, records, head)
+    if frozen:
+        record["frozen_from"] = frozen
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "

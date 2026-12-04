@@ -14,7 +14,7 @@ QUESTION = ("The pull request's author replied to these findings after the revie
 
 
 def concerns(board: Board, proj: Project, record: dict, view: dict) -> Optional[List[dict]]:
-    """The concerns that hold the review at the head under review rules r2,
+    """The concerns that hold the review at the head under the review rules,
     less those refuted since, in finding order; None when a blocker not
     refuted by hand holds it or the read is not done."""
     if view["state"] != DONE:

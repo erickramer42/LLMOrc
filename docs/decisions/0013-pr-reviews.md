@@ -652,3 +652,45 @@ for a model's findings do not change: `JUDGE_VERSION`, `ld4`, `sr3` and
 **Choices.** By hand only: a model refuting a blocker is the failure the
 blocker rule guards against, while a hand check quotes the code at the
 head and is named in the review.
+
+## Amendment (2026-12-04): frozen code, review rules r3
+
+Each later read of a pull request raised new concerns in code the first
+read had already passed: in 13 Havne pull requests with four or more
+reads, 29 of 75 findings after the first round quote code that was at
+the first reviewed head. Review rules r3 freeze that code.
+
+**Frozen code.** A read's record keeps `frozen_from`, the head of the
+pull request's first full read that was done and reviewed, when the new
+read is at another head. A failed or withdrawn read, and a change over
+the review cap that got no read, freeze nothing. For a read with
+`frozen_from`, full or delta (the third-round full reads and the plan's
+fallbacks to a full read included), a new finding's quote is located as
+the delta rule locates it, against the lines changed since `frozen_from`
+(`pr_rules.touched`) instead of since the last read:
+- a concern whose quote sits only in lines unchanged since then is a
+  follow-up row, its `why` starting `frozen code` and naming the first
+  full read's head, so each such row can be labeled by hand (ADR-0002,
+  Thirty-Fifth Measurement);
+- a blocker there still holds;
+- a finding quoted from code changed since then holds in full, as do
+  findings whose quote cannot be located at the head.
+
+The comment, prose and file-path rules of the amendment "delta re-reads,
+follow-up rows and the pool's own quote check" apply first, so a row
+reads `frozen code` only when frozen code alone filed it. In a delta
+read this replaces the delta rule: a blocker quoted outside the delta
+holds, and a concern quoted from an earlier fix outside the delta holds.
+When git cannot diff from `frozen_from` (the commit is gone), every
+finding holds in full. A read whose record has no `frozen_from` keeps
+the delta rule.
+
+**Versions.** The board's checks and the read's instructions do not
+change: `JUDGE_VERSION`, `ld4` and `sr3` stay. Each review record keeps
+`review_rules` `r3`.
+
+**Choices.** A blocker never becomes a follow-up row by where it sits,
+since a defect in frozen code is what the blocker rule still has to
+stop. The first full read's head, not the last read's, because the
+churn is in code a reader already passed; code an earlier fix changed
+was never passed by a full read, so it holds.
