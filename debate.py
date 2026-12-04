@@ -9,7 +9,9 @@ import json
 import logging
 import math
 import re
+import time
 import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
@@ -22,11 +24,11 @@ from adjudication import (AGENT_FAILURE_VERDICT, INPUT_TOO_LARGE_VERDICT,
                           evidence_sources, hunk_identifiers,
                           index_symbols as _index_symbols,
                           normalize_agent_output)
-from agent_client import call_agent, failure_result
+from agent_client import call_agent, failure_result, max_inflight
 import profiles
 from config import (CHARS_PER_TOKEN_FLOOR, MAX_DEBATE_ROUNDS, MODELS, NUM_CTX,
                     NUM_PREDICT, ROLE_PROVIDERS, TEMPERATURE_EXPLORATION,
-                    TEMPERATURE_RETRY)
+                    TEMPERATURE_RETRY, CALL_TIMEOUT_S)
 from diff_reader import diff_paths
 from profiles import Profile
 from retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
@@ -402,6 +404,8 @@ def _run_settings(setup: _Setup, mode: str, max_rounds: int,
         "temperature_retry": TEMPERATURE_RETRY,
         "num_ctx": NUM_CTX,
         "num_predict": NUM_PREDICT,
+        "max_inflight_calls": max_inflight(),
+        "call_timeout_s": CALL_TIMEOUT_S,
         "context_char_limit": CONTEXT_CHAR_LIMIT,
         "input_check": input_check,
         "repo_context_pack": setup.pack_report,
@@ -564,10 +568,13 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
                on_progress: Optional[Callable[[dict], None]] = None) -> dict:
     """One round's round_history entry. Both agents critique the same
     transcript; neither sees the other's reply until the feedback of a
-    later round. with_engineer=False calls the reviewer alone (the
+    later round, so with more than one model call in flight they run at
+    once (ADR-0017); then a failed reviewer no longer spares the
+    engineer's call. with_engineer=False calls the reviewer alone (the
     measurements); critiques is the pair measurement's candidate arm.
     temperature overrides the first attempt's (the golden suite); by
     default it is a debate's, exploratory in round 1 only."""
+    started = time.monotonic()
     transcript = _render_transcript(proposal, setup, round_num,
                                     critiques)
     if temperature is None:
@@ -575,6 +582,12 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
                        else TEMPERATURE_RETRY)
     telemetry = {"reviewer": []}
     _notify(on_progress, round=round_num, agent="reviewer")
+    engineer = None
+    if with_engineer and max_inflight() > 1:
+        telemetry["auto_engineer"] = []
+        _notify(on_progress, round=round_num, agent="auto_engineer")
+        engineer = _start(_engineer_call, transcript, temperature,
+                          telemetry["auto_engineer"], setup.profile.engineer)
     reviewer = call_agent(MODELS["code_reviewer"], setup.reviewer_prompt,
                           transcript, temperature, validate=_validate_reviewer,
                           telemetry=telemetry["reviewer"],
@@ -588,7 +601,9 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
     entry = {"round": round_num, "reviewer": reviewer}
     hedge_stats = {"reviewer_demoted": rev_demoted}
 
-    if with_engineer:
+    if engineer is not None:
+        entry["auto_engineer"], hedge_stats["engineer_demoted"] = engineer.result()
+    elif with_engineer:
         telemetry["auto_engineer"] = []
         if _is_failure(reviewer):
             # The round cannot be judged either way; don't spend another
@@ -607,8 +622,18 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
         "hedge_demotions": hedge_stats,
         "telemetry": telemetry,
         "timestamp": datetime.now(timezone.utc).isoformat(),
+        "wall_s": round(time.monotonic() - started, 2),
     })
     return entry
+
+
+def _start(fn, *args) -> Future:
+    """fn(*args) on a thread of its own, returning at once."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        return pool.submit(fn, *args)
+    finally:
+        pool.shutdown(wait=False)
 
 
 def _engineer_call(transcript: str, temperature: float,

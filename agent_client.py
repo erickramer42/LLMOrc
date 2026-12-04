@@ -9,13 +9,15 @@ import copy
 import json
 import logging
 import os
+import random
+import threading
 import time
 from typing import Callable, List, Optional, Tuple
 
 import requests
 
-from config import (MODELS, NUM_CTX, NUM_PREDICT, PROVIDERS, REQUEST_TIMEOUT_S,
-                    ROLE_PROVIDERS, TEMPERATURE_RETRY)
+from config import (CALL_TIMEOUT_S, MAX_INFLIGHT_CALLS, MODELS, NUM_CTX, NUM_PREDICT,
+                    PROVIDERS, REQUEST_TIMEOUT_S, ROLE_PROVIDERS, TEMPERATURE_RETRY)
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +28,9 @@ FAILURE_SENTINEL = {"verdict": "PARSE_FAILURE", "blockers": [],
 
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF_S = 5
+RETRY_BACKOFF_CAP_S = 60
+_JITTER = random.Random()
+SLOTS = threading.BoundedSemaphore(MAX_INFLIGHT_CALLS)
 FAILURE_TAIL_CHARS = 400  # how much of a failed reply telemetry keeps
 # An attempt that runs this long, or to the cap, keeps its whole thinking:
 # the material for telling a loop from a long search (backlog #19). About
@@ -45,6 +50,23 @@ def schema_correction(problem: str) -> str:
 
 # validate(parsed) -> (normalized, None) or (None, reason)
 Validator = Callable[[object], Tuple[Optional[dict], Optional[str]]]
+
+
+def max_inflight() -> int:
+    """How many model requests this process sends at once (ADR-0017)."""
+    return MAX_INFLIGHT_CALLS
+
+
+def backoff_s(retry: int) -> float:
+    """The pause before retry number retry + 1 after a request failure:
+    doubling from RETRY_BACKOFF_S up to RETRY_BACKOFF_CAP_S, plus up to as
+    much again at random, so callers that failed together retry apart."""
+    base = min(RETRY_BACKOFF_CAP_S, RETRY_BACKOFF_S * 2 ** retry)
+    return base + _JITTER.uniform(0, base)
+
+
+def _left(deadline: Optional[float]) -> Optional[float]:
+    return None if deadline is None else max(0.0, deadline - time.monotonic())
 
 
 def failure_result(reason: str) -> dict:
@@ -147,8 +169,11 @@ def call_agent(model: str, system_prompt: str, transcript: str,
 
     telemetry, when given, receives one _attempt_stats entry per attempt,
     successful or not. provider names an entry of config.PROVIDERS; None
-    takes the provider of the role that uses model."""
+    takes the provider of the role that uses model. With CALL_TIMEOUT_S
+    set, the call's slot waits, attempts and pauses share that budget:
+    no attempt starts after it runs out, and the call fails closed."""
     provider = provider or provider_for(model)
+    deadline = None if CALL_TIMEOUT_S is None else time.monotonic() + CALL_TIMEOUT_S
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": transcript},
@@ -156,10 +181,14 @@ def call_agent(model: str, system_prompt: str, transcript: str,
     reason = "no attempts made"
 
     for attempt in range(MAX_ATTEMPTS):
+        if _left(deadline) == 0:
+            reason = f"call timeout after {CALL_TIMEOUT_S:g}s; last attempt: {reason}"
+            log.warning("    (%s: %s)", model, reason)
+            break
         last = attempt == MAX_ATTEMPTS - 1
         attempt_temp = temperature if attempt == 0 else TEMPERATURE_RETRY
         body, result, reason, correction, stats = send_once(
-            model, messages, attempt_temp, validate, attempt, provider)
+            model, messages, attempt_temp, validate, attempt, provider, deadline)
         if telemetry is not None:
             telemetry.append(stats)
         if reason is None:
@@ -173,28 +202,42 @@ def call_agent(model: str, system_prompt: str, transcript: str,
         log.warning("    (%s attempt %d: %s%s)", model, attempt, reason,
                     "" if last else ", retrying")
         if not last:
-            time.sleep(RETRY_BACKOFF_S)
+            pause, left = backoff_s(attempt), _left(deadline)
+            time.sleep(pause if left is None else min(pause, left))
 
     return failure_result(reason)
 
 
 def send_once(model: str, messages: List[dict], temperature: float,
               validate: Optional[Validator] = None, attempt: int = 0,
-              provider: Optional[str] = None
+              provider: Optional[str] = None, deadline: Optional[float] = None
               ) -> Tuple[dict, Optional[dict], Optional[str], Optional[str], dict]:
     """One request exactly as call_agent sends it, without retries:
     (raw_body, result, failure_reason, correction, telemetry entry).
     call_agent's attempts go through here; eval_harness.runaway re-sends a
-    recorded attempt with it."""
+    recorded attempt with it. The request holds one of SLOTS while it is in
+    flight; the telemetry's slot_wait_s is how long it waited for one, and
+    a slot not free by the deadline fails the attempt unsent."""
     provider = provider or provider_for(model)
     spec = PROVIDERS[provider]
     payload = _payload(spec["kind"], model, messages, temperature)
     prompt_chars = sum(len(m["content"]) for m in messages)
-    started = time.monotonic()
-    body, reply, result, reason, correction = _attempt(spec, payload, validate)
-    return (body, result, reason, correction,
-            _attempt_stats(attempt, temperature, prompt_chars, started, reply,
-                           reason, provider))
+    waiting = time.monotonic()
+    if not SLOTS.acquire(timeout=_left(deadline)):
+        reason = f"call timeout: no model slot free within {CALL_TIMEOUT_S:g}s"
+        return {}, None, reason, None, dict(
+            _attempt_stats(attempt, temperature, prompt_chars, waiting, {}, reason,
+                           provider), slot_wait_s=round(time.monotonic() - waiting, 2))
+    try:
+        started = time.monotonic()
+        left = _left(deadline)
+        timeout = REQUEST_TIMEOUT_S if left is None else max(1.0, min(REQUEST_TIMEOUT_S, left))
+        body, reply, result, reason, correction = _attempt(spec, payload, validate, timeout)
+    finally:
+        SLOTS.release()
+    stats = _attempt_stats(attempt, temperature, prompt_chars, started, reply, reason, provider)
+    stats["slot_wait_s"] = round(started - waiting, 2)
+    return body, result, reason, correction, stats
 
 
 def _payload(kind: str, model: str, messages: List[dict], temperature: float) -> dict:
@@ -250,16 +293,15 @@ def _partial(kind: str, body: dict) -> dict:
     return _ollama_fields(body, message if isinstance(message, dict) else {})
 
 
-def _post(spec: dict, payload: dict):
+def _post(spec: dict, payload: dict, timeout: float):
     if spec["kind"] == "ollama":
-        return requests.post(spec["url"], json=payload, timeout=REQUEST_TIMEOUT_S)
+        return requests.post(spec["url"], json=payload, timeout=timeout)
     key = os.environ.get(spec.get("api_key_env") or "", "")
     headers = {"Authorization": f"Bearer {key}"} if key else {}
-    return requests.post(spec["url"], json=payload, headers=headers,
-                         timeout=REQUEST_TIMEOUT_S)
+    return requests.post(spec["url"], json=payload, headers=headers, timeout=timeout)
 
 
-def _attempt(spec: dict, payload: dict, validate: Optional[Validator]
+def _attempt(spec: dict, payload: dict, validate: Optional[Validator], timeout: float
              ) -> Tuple[dict, dict, Optional[dict], Optional[str], Optional[str]]:
     """One request. Returns (raw_body, reply, result, failure_reason,
     correction). Exactly one of result and failure_reason is set.
@@ -269,7 +311,7 @@ def _attempt(spec: dict, payload: dict, validate: Optional[Validator]
     kind = spec["kind"]
     body = {}
     try:
-        resp = _post(spec, payload)
+        resp = _post(spec, payload, timeout)
         resp.raise_for_status()
         body = resp.json()
         reply = _reply(kind, body)
@@ -278,7 +320,7 @@ def _attempt(spec: dict, payload: dict, validate: Optional[Validator]
             raise TypeError(f"message.content is {type(content).__name__}, "
                             "expected a string")
     except requests.exceptions.Timeout:
-        return {}, {}, None, f"timeout after {REQUEST_TIMEOUT_S}s", None
+        return {}, {}, None, f"timeout after {timeout:g}s", None
     except requests.exceptions.RequestException as e:
         detail = ""
         if getattr(e, "response", None) is not None:

@@ -83,3 +83,11 @@ applies to another provider until it does.
   out; each is a third `_payload`/`_reply` pair or a config field.
 - The probe and the bake-off (`eval_harness/raw_call.py`) keep their own
   Ollama calls, so their numbers stay comparable with ADR-0001.
+
+## Amendment (2026-12-03): backoff with jitter
+
+A request failure, a 429 included, now waits `agent_client.backoff_s`
+before the next attempt instead of the fixed `RETRY_BACKOFF_S`: doubling
+per retry up to 60 s, plus a random share of up to as much again
+([ADR-0017](0017-concurrent-agent-calls.md)). `Retry-After` is still not
+read.

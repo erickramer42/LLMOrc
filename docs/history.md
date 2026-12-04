@@ -397,6 +397,12 @@ changed.
 - The checks before an approval count only the newest check run of each
   workflow and name, so a rerun that passed supersedes an older failure,
   and read every page of check runs (ADR-0013 amendment). Tests 397.
+- Concurrent agent calls (ADR-0017): a semaphore caps the model requests
+  a process has in flight (`LLMORCH_MAX_INFLIGHT_CALLS`, default 1); above
+  one, a round's reviewer and engineer calls run at once with the same
+  requests. An optional budget bounds a whole call
+  (`LLMORCH_CALL_TIMEOUT_S`), and request failures back off with jitter.
+  At the default, every request is the same as before. Tests 403.
 
 ## Features and measurements, in detail
 

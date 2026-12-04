@@ -35,6 +35,23 @@ python orchestrator.py --proposal "Describe the change" --diff path/to/change.di
 Records name each role's provider (`metadata.providers_used`) and each
 attempt's. ADR-0002's results were measured on Ollama only.
 
+### Concurrent calls and call timeouts
+
+A process sends one model request at a time by default. With more, a
+round's reviewer and engineer calls run at once; the requests are the
+same ([ADR-0017](decisions/0017-concurrent-agent-calls.md)):
+
+```sh
+export LLMORCH_MAX_INFLIGHT_CALLS=2     # requests in flight at once, default 1
+export LLMORCH_CALL_TIMEOUT_S=1800     # one call's whole budget, retries included; default none
+```
+
+A call that runs out of its budget fails closed. Whether two at once
+save time depends on the server: Ollama runs two models together only
+when both fit in memory and `OLLAMA_MAX_LOADED_MODELS` allows it. No
+measurement has run yet. Records carry `max_inflight_calls`,
+`call_timeout_s`, each round's `wall_s` and each attempt's `slot_wait_s`.
+
 ## Tests (no model needed)
 
 ```sh
