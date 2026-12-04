@@ -274,6 +274,12 @@ than being measured alone.
   the same head, by hand or from a second re-read, and leaves
   `review.refuted`; refutations by hand carry (ADR-0013, amendment "a
   blocker refuted by hand"). Carry the drops with their re-read.
+- **#30 A delta read from a failed read.** A failed read's review
+  records no standing findings, so the next read at a new head can be a
+  delta from the failed head, which no reader covered (ADR-0013,
+  amendment "delta re-reads, follow-up rows and the pool's own quote
+  check"). Take the delta from the last read that
+  was done.
 
 ## Conventions
 
