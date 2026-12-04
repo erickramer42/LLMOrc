@@ -395,8 +395,8 @@ changed.
   titled by the pull request with its body or no message (ADR-0013
   amendment); unreadable settings check them. Tests 395.
 - The checks before an approval count only the newest check run of each
-  name, so a rerun that passed supersedes an older failure, and read
-  every page of check runs (ADR-0013 amendment). Tests 397.
+  workflow and name, so a rerun that passed supersedes an older failure,
+  and read every page of check runs (ADR-0013 amendment). Tests 397.
 
 ## Features and measurements, in detail
 

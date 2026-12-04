@@ -91,6 +91,14 @@ def _started(run: dict) -> Tuple[bool, str, int]:
     return run.get("started_at") is None, run.get("started_at") or "", run.get("id") or 0
 
 
+def _origin(run: dict, workflows: dict) -> Tuple[str, object]:
+    """What a check run reruns within: its workflow, else its suite, else itself."""
+    suite = (run.get("check_suite") or {}).get("id")
+    if suite is not None and workflows.get(suite) is not None:
+        return "workflow", workflows[suite]
+    return ("suite", suite) if suite is not None else ("run", id(run))
+
+
 class GitHub:
     """One repository's pull requests, as the account whose token is in TOKEN_VAR."""
 
@@ -157,25 +165,38 @@ class GitHub:
             kind.append(f"{run['name']}={run['conclusion'] or run['status']}")
         return out
 
-    def _check_runs(self, commit: str) -> List[dict]:
-        """The newest check run of each app and name at the commit, in GitHub's
-        order, from every page; raises when GitHub lists fewer than it counts.
-        A rerun supersedes the run before it, so an older failure no longer
-        counts and a newer failure or pending run does."""
-        runs, page, total = [], 1, None
+    def _listed(self, path: str, key: str, what: str) -> List[dict]:
+        """Every item of a paged listing, path ending in "?" or "&"; raises
+        when GitHub lists fewer than it counts."""
+        items, page, total = [], 1, None
         while True:
-            data = self._api(f"commits/{commit}/check-runs?per_page=100&page={page}") or {}
-            got, total = data.get("check_runs", []), data.get("total_count")
-            runs += got
-            if len(got) < 100 or (isinstance(total, int) and len(runs) >= total):
+            data = self._api(f"{path}per_page=100&page={page}") or {}
+            got, total = data.get(key, []), data.get("total_count")
+            items += got
+            if len(got) < 100 or (isinstance(total, int) and len(items) >= total):
                 break
             page += 1
-        if isinstance(total, int) and len(runs) < total:
-            raise TaskError(f"GitHub lists {len(runs)} of the {total} check runs at "
-                            f"{commit[:12]}, so they cannot all be checked")
+        if isinstance(total, int) and len(items) < total:
+            raise TaskError(f"GitHub lists {len(items)} of the {total} {what}, "
+                            "so they cannot all be checked")
+        return items
+
+    def _check_runs(self, commit: str) -> List[dict]:
+        """The newest check run of each app, workflow and name at the commit,
+        in GitHub's order. A rerun supersedes the run before it, so an older
+        failure no longer counts and a newer failure or pending run does. A
+        run whose suite no workflow run names stands alone."""
+        runs = self._listed(f"commits/{commit}/check-runs?", "check_runs",
+                            f"check runs at {commit[:12]}")
+        names = Counter(((run.get("app") or {}).get("slug"), run["name"]) for run in runs)
+        workflows = {}
+        if any(count > 1 for count in names.values()):
+            workflows = {r.get("check_suite_id"): r.get("workflow_id") for r in self._listed(
+                f"actions/runs?head_sha={commit}&", "workflow_runs",
+                f"workflow runs at {commit[:12]}")}
         newest = {}
         for run in runs:
-            key = ((run.get("app") or {}).get("slug"), run["name"])
+            key = ((run.get("app") or {}).get("slug"), _origin(run, workflows), run["name"])
             if key not in newest or _started(run) > _started(newest[key]):
                 newest[key] = run
         kept = {id(run) for run in newest.values()}

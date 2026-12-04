@@ -53,6 +53,7 @@ class FakeGh:
         self.commits = [{"sha": head, "commit": {"message": "Count ticks"}}]
         self.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
         self.runs = {"check_runs": []}
+        self.workflow_runs = []
         self.jobs = {}
         self.repo = {"allow_merge_commit": True, "allow_rebase_merge": True,
                      "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
@@ -72,11 +73,12 @@ class FakeGh:
         if "/actions/jobs/" in path:
             answer = self.jobs[int(path.rpartition("/")[2])]
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
-        if "/check-runs" in path:
+        if "/check-runs" in path or "/actions/runs?" in path:
             page = int(path.rpartition("page=")[2])
-            listed = self.runs["check_runs"]
+            key = "check_runs" if "/check-runs" in path else "workflow_runs"
+            listed = self.runs["check_runs"] if key == "check_runs" else self.workflow_runs
             answer = {"total_count": self.runs.get("total_count", len(listed)),
-                      "check_runs": listed[(page - 1) * 100:page * 100]}
+                      key: listed[(page - 1) * 100:page * 100]}
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         answer = (self.status if path.endswith("/status") else
                   self.commits if "/commits?" in path else
@@ -287,10 +289,13 @@ class FlowTests(PullTestCase):
                       "ios-build / build, canceled before a runner took it.",
                       out["review"]["body"])
 
-    def test_the_newest_run_of_each_name_decides(self):
-        def run(id_, started, conclusion, status="completed", name="ci-result"):
+    def test_the_newest_run_of_each_workflow_and_name_decides(self):
+        def run(id_, started, conclusion, status="completed", name="ci-result", suite=None):
             return {"id": id_, "name": name, "status": status, "conclusion": conclusion,
-                    "started_at": started, "app": {"slug": "github-actions"}}
+                    "started_at": started, "app": {"slug": "github-actions"},
+                    "check_suite": {"id": suite or 10 + id_}}
+        self.fake.workflow_runs = ([{"check_suite_id": 10 + i, "workflow_id": 1} for i in range(10)]
+                                   + [{"check_suite_id": 21, "workflow_id": 2}])
         old, new = "2026-12-03T10:00:00Z", "2026-12-03T11:00:00Z"
         cases = [("an old failure, rerun green", [run(1, old, "failure"), run(2, new, "success")],
                   ([], [], ["ci-result=success"])),
@@ -301,7 +306,13 @@ class FlowTests(PullTestCase):
                  ("the same start, the higher id", [run(3, old, "success"), run(9, old, "failure")],
                   (["ci-result=failure"], [], [])),
                  ("other names stay", [run(1, old, "failure", name="lint"), run(2, new, "success")],
-                  (["lint=failure"], [], ["ci-result=success"]))]
+                  (["lint=failure"], [], ["ci-result=success"])),
+                 ("the same name in another workflow",
+                  [run(1, old, "failure", suite=21), run(2, new, "success")],
+                  (["ci-result=failure"], [], ["ci-result=success"])),
+                 ("suites no workflow run names",
+                  [run(1, old, "failure", suite=98), run(2, new, "success", suite=99)],
+                  (["ci-result=failure"], [], ["ci-result=success"]))]
         self.fake.status["statuses"] = []
         for name, runs, (failed, pending, passed) in cases:
             with self.subTest(name), mock.patch.dict(self.fake.runs, check_runs=runs):
