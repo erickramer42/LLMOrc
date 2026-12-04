@@ -500,3 +500,43 @@ read with no pull request has no labels, so its changed paths choose
 the model; a diff with no changed path found goes to `strong_model`, as
 labels not known do. A read's log line names its poster when no pull
 request does. The board is unchanged.
+
+## Amendment (2026-12-03): a cost ledger and a daily cap for the pool
+
+The pool is the main token spend, about $3.35 for a strong-model read,
+and a day's cost lived only in the last pass's health file, overwritten
+each pass. Each read with a call now adds one line to
+`<records>/worker_pool/<name>.costs.jsonl`, an append-only ledger: the
+local time and day, the task, pull request, poster, worker, model,
+outcome, calls, turns, dollars and model time, summed over the read's
+calls. Its log line ends with the turns, dollars and model time. A call
+whose JSON has no numeric `total_cost_usd` fails, so no spend goes
+uncounted.
+
+The pool entry takes `daily_usd`, a positive number of dollars, and
+`light_overflow_usd`, zero or more (zero when left out); without a
+valid `daily_usd` a pass claims nothing. Before claiming, a pass sums
+the ledger's lines for the local day, which starts at local midnight,
+and finds a stage:
+
+- `open` below 80% of `daily_usd`.
+- `warning` from 80%: the first pass of the day to see it logs one
+  line, and the health file keeps the day in `warned_day`.
+- `light only` from `daily_usd`: only reads the light model takes are
+  claimed, and a line counts the strong-model reads left waiting.
+- `budget reached` from `daily_usd` plus `light_overflow_usd`: nothing
+  is claimed, and a line says so with the reads waiting.
+
+A read's model is now chosen before the claim, from the task's diff on
+the board and the pull request's labels, as before; a diff the pool
+cannot read takes the strong model, so it waits in `light only`. A
+running read finishes whatever the stage, so a day can end a read past
+a limit. Reads past a limit stay open for any other worker. A ledger
+line that is not an entry fails the pass, which claims nothing. The
+health file's `budget` holds the day, dollars spent, reads, dollars per
+read, stage and limits.
+
+`pr-watch-service` reads the pool's health file: while today's stage is
+past `open`, the pass's `last_pass.pool_budget` names it, and the log
+gets one line each time the day or stage changes. `pr-actions` prints
+the same line, so a session sees it at its start.

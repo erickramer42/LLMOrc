@@ -61,7 +61,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import pr_actions, pr_review, pr_service, pr_watch, worker_pool
+from tasks import pool_budget, pr_actions, pr_review, pr_service, pr_watch, worker_pool
 from tasks.board import Board, TaskError
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
@@ -270,8 +270,11 @@ def main(argv=None) -> int:
         return _pool(board, args)
     if args.command == "pr-actions":
         actions = pr_actions.read(pr_actions.path(board, args.project))
-        print("\n".join(pr_actions.show(actions, datetime.now().astimezone(), args.move,
-                                        args.red, pr_service.STALE_MINUTES)))
+        now = datetime.now().astimezone()
+        pool = pool_budget.current(board, args.project, now)
+        print("\n".join(pr_actions.show(actions, now, args.move, args.red,
+                                        pr_service.STALE_MINUTES)
+                        + ([pool_budget.describe(pool)] if pool else [])))
         return 0 if actions else 1
     try:
         if args.command == "submit":

@@ -551,7 +551,15 @@ run the model with no tools and print one JSON object with `result`,
 `strong_paths`, labeled `safety` or `abi`, or with no changed path found
 goes to the strong model, any other to the light one; the model is kept with the board attempt. A
 worker that fails or times out sends nothing, and its claim lapses. The
-log and health file are under `<records>/worker_pool/`. Register it like
+log and health file are under `<records>/worker_pool/`.
+
+Each read's cost goes to `<records>/worker_pool/<name>.costs.jsonl`, and
+`daily_usd` and `light_overflow_usd` in the `pool` entry cap a local
+day's spend (ADR-0006, amendment "a cost ledger and a daily cap"): from
+80% of `daily_usd` one warning line, from `daily_usd` light-model reads
+only, from both together no claims. The health file's `budget` shows
+the day's spend, reads, dollars per read and stage; `pr-watch-service`
+logs the stage when it changes past `open`, and `pr-actions` prints it. Register it like
 `pr-watch-service`, every two minutes, with `worker-pool --project
 <name>` in place of `pr-watch-service --project <name> --drafts` and the
 task name `llmorch worker-pool <name>`; the command must be on the task's

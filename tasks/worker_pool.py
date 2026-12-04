@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from diff_reader import diff_paths
-from tasks import pr_review, pr_service
+from tasks import pool_budget, pr_review, pr_service
 from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ
 from tasks.projects import ProjectError, projects_path
@@ -40,12 +40,13 @@ class PoolError(Exception):
 class PoolSpec(NamedTuple):
     """A project's pool from projects.json: the command, with MODEL_SLOT
     where the model goes; the strong and light models; the paths that take
-    the strong one; and the prefix of each worker's name."""
+    the strong one; the prefix of each worker's name; and the day's limits."""
     command: Tuple[str, ...]
     strong: str
     light: str
     strong_paths: Tuple[str, ...]
     prefix: str
+    limits: pool_budget.Limits
 
 
 class Paths(NamedTuple):
@@ -55,7 +56,7 @@ class Paths(NamedTuple):
 
 
 def paths(board: Board, project: str) -> Paths:
-    folder = board.dir.parent / "worker_pool"
+    folder = pool_budget.folder(board)
     return Paths(folder / f"{project}.lock", folder / f"{project}.log",
                  folder / f"{project}.health.json")
 
@@ -82,7 +83,17 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
     strong_paths = entry.get("strong_paths", [])
     if not isinstance(strong_paths, list) or not all(isinstance(p, str) for p in strong_paths):
         raise ProjectError(f"project {project!r}: pool.strong_paths takes a list of paths")
-    return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2])
+    return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
+                    _limits(project, entry))
+
+
+def _limits(project: str, entry: dict) -> pool_budget.Limits:
+    daily, overflow = entry.get("daily_usd"), entry.get("light_overflow_usd", 0)
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (daily, overflow)
+               ) or daily <= 0 or overflow < 0:
+        raise ProjectError(f"project {project!r}: pool takes daily_usd, a positive number of "
+                           "dollars, and light_overflow_usd, zero or more")
+    return pool_budget.Limits(float(daily), float(overflow))
 
 
 def eligible(board: Board, project: str, spec: PoolSpec) -> List[dict]:
@@ -105,6 +116,23 @@ def choose_model(changed: List[str], labels: Optional[List[str]], spec: PoolSpec
     if any(path.startswith(spec.strong_paths) for path in changed if spec.strong_paths):
         return spec.strong
     return spec.light
+
+
+def planned_model(board: Board, project: str, spec: PoolSpec, row: dict) -> str:
+    """The model for an open read, chosen before the claim from the task's diff
+    on the board and the pull request's labels; the strong one when the diff
+    cannot be read."""
+    pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
+    labels = labels_of(board, project, int(pr[1]), row["commit"]) if pr else []
+    return choose_model(_changed(board, row["task_id"]), labels, spec)
+
+
+def _changed(board: Board, task_id: str) -> List[str]:
+    try:
+        task = json.loads((board.dir / f"{task_id}.json").read_text(encoding="utf-8"))
+        return diff_paths(_read(str(board.dir / task["diff"]["path"])))
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
 
 
 def labels_of(board: Board, project: str, number: int, head: str) -> Optional[List[str]]:
@@ -169,6 +197,9 @@ def ask(spec: PoolSpec, model: str, text: str, run: Callable = subprocess.run,
     if not any(name.startswith(model) for name in result.get("modelUsage") or {}):
         raise PoolError(f"the model command did not answer with {model}: "
                         f"{sorted(result.get('modelUsage') or {})}")
+    cost = result.get("total_cost_usd")
+    if not isinstance(cost, (int, float)) or isinstance(cost, bool):
+        raise PoolError("the model command reported no total_cost_usd, so its spend is not known")
     usage = {k: result.get(k) for k in ("num_turns", "total_cost_usd", "duration_ms")}
     return result["result"], usage
 
@@ -189,7 +220,7 @@ def parse(reply: str) -> Tuple[list, str]:
     return answer["items"], note
 
 
-def read_one(board: Board, project: str, spec: PoolSpec, row: dict,
+def read_one(board: Board, project: str, spec: PoolSpec, row: dict, model: str,
              run: Callable = subprocess.run, timeout: float = CALL_TIMEOUT_S) -> dict:
     """Claims one read, answers it and sends the answer, the rejected items
     once more on a retry. On a failure nothing more is sent and the claim
@@ -206,8 +237,6 @@ def read_one(board: Board, project: str, spec: PoolSpec, row: dict,
         return {**out, "outcome": "skipped", "why": str(exc)}
     try:
         diff = _read(bundle["diff"]["read_from"])
-        labels = [] if number is None else labels_of(board, project, number, bundle["commit"])
-        model = choose_model(diff_paths(diff), labels, spec)
         out["model"] = model
         first = prompt(bundle, diff)
         reply, usage = ask(spec, model, first, run, timeout)
@@ -239,30 +268,75 @@ def line(read: dict) -> str:
         return f"skipped: {head}: {read['why']}"
     who = f"as {read['worker']}" + (f" on {read['model']}" if "model" in read else "")
     if read["outcome"] == "error":
-        return f"{head} {who}: error: {read['why']}; the claim is left to lapse"
+        return f"{head} {who}: error: {read['why']}; the claim is left to lapse{_spend(read)}"
     return (f"{head} {who}: {read['outcome']}, {read['blockers']} blockers, "
-            f"{read['concerns']} concerns, {read['unverified']} unverified")
+            f"{read['concerns']} concerns, {read['unverified']} unverified{_spend(read)}")
+
+
+def _spend(read: dict) -> str:
+    calls = read.get("calls") or []
+    if not calls:
+        return ""
+    turns = sum(c.get("num_turns") or 0 for c in calls)
+    cost = sum(c["total_cost_usd"] for c in calls)
+    secs = sum(c.get("duration_ms") or 0 for c in calls) / 1000
+    return f"; {turns} turns, ${cost:.2f}, {secs:.0f} s in the model"
+
+
+def affordable(board: Board, project: str, spec: PoolSpec,
+               stage: str) -> Tuple[List[Tuple[dict, str]], List[str]]:
+    """The eligible reads with their models that the day's stage lets a pass
+    claim, and a line for the reads it holds back: none once the budget is
+    reached, light-model reads only past the daily cap."""
+    rows = eligible(board, project, spec)
+    if stage == pool_budget.REACHED:
+        return [], [f"budget reached: no read claimed, {len(rows)} wait"]
+    planned = [(r, planned_model(board, project, spec, r)) for r in rows]
+    if stage != pool_budget.LIGHT_ONLY:
+        return planned, []
+    light = [p for p in planned if p[1] == spec.light]
+    held = len(planned) - len(light)
+    return light, [f"budget light only: {held} strong-model reads wait"] if held else []
+
+
+def _warning(budget: dict, prior: dict) -> Tuple[List[str], Optional[str]]:
+    """One warning line the first pass of a day that finds the spend past the
+    warning share, and the day the warning was given."""
+    warned = prior.get("warned_day")
+    if budget["stage"] != pool_budget.OPEN and warned != budget["day"]:
+        return [pool_budget.describe(budget)], budget["day"]
+    return [], warned
 
 
 def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
              run: Callable = subprocess.run, timeout: float = CALL_TIMEOUT_S,
              now: Callable[[], datetime] = datetime.now) -> dict:
-    """One pass under the project's lock: up to max_reads eligible reads at
-    once, logged, with the health file rewritten; raises pr_service.Busy
-    when another pass is running."""
+    """One pass under the project's lock: up to max_reads eligible reads the
+    day's budget allows, at once, each added to the cost ledger, logged, with
+    the health file rewritten; raises pr_service.Busy when another pass is
+    running. A ledger that cannot be read claims nothing."""
     where = paths(board, project)
     with pr_service.lock(where.lock):
         started = pr_service._stamp(now)
         prior = pr_service.read_health(where.health) or {}
+        budget, warned, reads = None, prior.get("warned_day"), []
         try:
             spec = pool_spec(board, project)
-            rows = eligible(board, project, spec)[:max(1, max_reads)]
+            ledger = pool_budget.ledger_path(board, project)
+            stage = pool_budget.today(ledger, now(), spec.limits)["stage"]
+            rows, lines = affordable(board, project, spec, stage)
             with ThreadPoolExecutor(max_workers=max(1, max_reads)) as pool:
-                reads = list(pool.map(lambda r: read_one(board, project, spec, r, run,
-                                                         timeout), rows))
-            lines = [line(r) for r in reads]
+                reads = list(pool.map(lambda p: read_one(board, project, spec, p[0], p[1], run,
+                                                         timeout), rows[:max(1, max_reads)]))
+            lines = [line(r) for r in reads] + lines
+            done_at = now()
+            pool_budget.append(ledger, [pool_budget.entry(r, done_at)
+                                        for r in reads if r.get("calls")])
+            budget = pool_budget.today(ledger, done_at, spec.limits)
+            warning, warned = _warning(budget, prior)
+            lines += warning
         except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
-            reads, lines = [], [f"error: {exc}"]
+            lines = [line(r) for r in reads] + [f"error: {exc}"]
         errors = [x for x in lines if " error: " in f" {x}"]
         result = pr_service.ERROR if errors else pr_service.OK
         ended = pr_service._stamp(now)
@@ -272,7 +346,8 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                                 "prompt_version": POOL_PROMPT_VERSION},
                   "last_ok": ended if result == pr_service.OK else prior.get("last_ok"),
                   "errors_in_a_row": 0 if result == pr_service.OK
-                  else int(prior.get("errors_in_a_row", 0)) + 1}
+                  else int(prior.get("errors_in_a_row", 0)) + 1,
+                  "budget": budget, "warned_day": warned}
         pr_service.append_log(where.log, [f"{started} {x}" for x in lines]
                               + [f"{ended} pass {result}, {len(reads)} reads"])
         pr_service._write_health(where.health, health)

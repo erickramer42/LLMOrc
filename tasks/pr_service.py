@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterator, List, NamedTuple, Optional
 
-from tasks import pr_actions, pr_review, pr_watch
+from tasks import pool_budget, pr_actions, pr_review, pr_watch
 from tasks.board import OPEN, Board, TaskError
 from tasks.board import _now as board_now
 from tasks.pr_review import TOKEN_VAR, GitHub
@@ -198,13 +198,27 @@ def _actions(board: Board, project: str, steps: Optional[dict], reads: List[dict
         return [f"error: action list: {exc}"]
 
 
+def _stage_key(pool: Optional[dict]) -> Optional[str]:
+    return f"{pool['day']} {pool['stage']}" if pool else None
+
+
+def _pool_budget(board: Board, project: str, prior: dict,
+                 now: Callable[[], datetime]) -> tuple:
+    """The pool's budget when today's spend is past the warning share, and
+    its line, logged only when the day or stage differs from the last pass's."""
+    pool = pool_budget.current(board, project, now())
+    changed = pool and _stage_key(pool) != prior.get("pool_budget")
+    return pool, [pool_budget.describe(pool)] if changed else []
+
+
 def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitHub] = None,
              secret: Optional[str] = None, now: Callable[[], datetime] = datetime.now,
              log_bytes: int = LOG_BYTES, log_keep: int = LOG_KEEP) -> dict:
     """One pr-watch pass under the project's lock, logged, with the health file
     rewritten; raises Busy when another pass is running. The log names
     each task of the project finished since the last pass's cursor, then
-    each open one waiting for a claim, then each action turned red (pr_actions)."""
+    each open one waiting for a claim, the pool's budget once its stage
+    changes past the warning share, then each action turned red (pr_actions)."""
     where = paths(board, project)
     secret = token() if secret is None else secret
     with lock(where.lock):
@@ -218,7 +232,8 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
         result, lines, expiry = _watch(board, project, gh, secret, drafts, steps)
         reads, open_lines = waiting(board, project)
         turned = _actions(board, project, steps if steps or result == OK else None, reads, now)
-        lines = [redact(line, secret) for line in done + lines + open_lines + turned]
+        pool, pool_lines = _pool_budget(board, project, prior, now)
+        lines = [redact(line, secret) for line in done + lines + open_lines + pool_lines + turned]
         errors = [line for line in lines if " error: " in f" {line}"]
         result = ERROR if result == OK and errors else result
         ended = _stamp(now)
@@ -229,11 +244,13 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
                           "errors": errors,
                           "finished_tasks": [line for line in done if line not in errors],
                           "waiting_reads": reads,
-                          "turned_red": [line for line in lines if line.startswith("red: ")]},
+                          "turned_red": [line for line in lines if line.startswith("red: ")],
+                          "pool_budget": pool_budget.describe(pool) if pool else None},
             "last_ok": ended if result == OK else prior.get("last_ok"),
             "errors_in_a_row": 0 if result == OK else int(prior.get("errors_in_a_row", 0)) + 1,
             "token_expires": expiry or prior.get("token_expires"),
             "finished_cursor": cursor,
+            "pool_budget": _stage_key(pool),
         }
         append_log(where.log, [f"{started} {line}" for line in lines]
                    + [f"{ended} pass {result}"], log_bytes, log_keep)

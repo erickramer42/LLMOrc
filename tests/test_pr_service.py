@@ -17,7 +17,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_actions, pr_review, pr_service  # noqa: E402
+from tasks import pool_budget, pr_actions, pr_review, pr_service  # noqa: E402
 from tasks.__main__ import main  # noqa: E402
 from tasks.projects import Project, ProjectError  # noqa: E402
 from test_pr_review import TOKEN, PullTestCase, blocker  # noqa: E402
@@ -161,6 +161,30 @@ class ServiceTests(PullTestCase):
             with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
                 self.assertEqual(main(["pr-actions", "--project", "demo", "--move", *moves]), 0)
             self.assertIn(shown, out.getvalue())
+
+    def test_the_pool_budget_past_its_warning_share_is_logged_once_per_stage(self):
+        where = pool_budget.health_path(self.board, "demo")
+        where.parent.mkdir(parents=True, exist_ok=True)
+        day = pool_budget.day_of(NOW)
+        budget = {"day": day, "spent_usd": 61.0, "reads": 20, "usd_per_read": 3.05,
+                  "stage": "warning", "daily_usd": 75.0, "light_overflow_usd": 25.0}
+        for stage in ("open", "warning", "warning", "light only"):
+            where.write_text(json.dumps({"budget": {**budget, "stage": stage}}), encoding="utf-8")
+            last = self.pass_at(0)["last_pass"]
+        self.assertEqual(last["pool_budget"], pool_budget.describe({**budget, "stage": "light only"}))
+        log = self.where.log.read_text(encoding="utf-8")
+        self.assertEqual((log.count("pool budget warning: $61.00 of $75 spent"),
+                          log.count("pool budget light only"), log.count("pool budget open")),
+                         (1, 1, 0))
+        env = {"LLMORCH_RECORDS_DIR": str(self.board.dir.parent),
+               "LLMORCH_PROJECTS_FILE": str(self.projects)}
+        today = pool_budget.day_of(datetime.now())
+        where.write_text(json.dumps({"budget": {**budget, "day": today, "stage": "light only"}}),
+                         encoding="utf-8")
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+            main(["pr-actions", "--project", "demo"])
+        self.assertIn("pool budget light only: $61.00 of $75", out.getvalue())
 
     def test_the_token_never_reaches_the_log_or_the_health_file(self):
         leak = [f"#5 error: gh said {TOKEN} and ghp_{'a' * 36}"]
