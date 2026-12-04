@@ -20,6 +20,8 @@ from test_tasks import BoardTestCase, _git  # noqa: E402
 
 NEW_LINE = "void tick() { if (count < 10) count++; }"
 TOKEN = "ghp_test_token_value"
+REVIEW_STATES = {APPROVE: "APPROVED", COMMENT: "COMMENTED",
+                 REQUEST_CHANGES: "CHANGES_REQUESTED"}
 
 
 def blocker(**kw):
@@ -58,14 +60,24 @@ class FakeGh:
         self.repo = {"allow_merge_commit": True, "allow_rebase_merge": True,
                      "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
                      "squash_merge_commit_message": "COMMIT_MESSAGES"}
-        self.posted, self.envs = [], []
+        self.posted, self.envs, self.dismissed, self.paths = [], [], [], []
         self.threads = {"issues/5/comments": [], "pulls/5/comments": [], "pulls/5/reviews": []}
+        self.dismiss_error = None
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
         self.envs.append(env)
+        self.paths.append(args[-1])
+        if args[-1] == "-" and args[3] == "PUT":
+            return self._dismiss(int(args[4].split("/")[-2]), json.loads(input.decode("utf-8")))
         if args[-1] == "-":
-            self.posted.append(json.loads(input.decode("utf-8")))
-            return SimpleNamespace(returncode=0, stdout=b'{"id": 7}', stderr=b"")
+            body = json.loads(input.decode("utf-8"))
+            self.posted.append(body)
+            review_id = 6 + len(self.posted)
+            self.threads["pulls/5/reviews"].append(
+                {"id": review_id, "user": {"login": "reviewer-bot"}, "body": body["body"],
+                 "state": REVIEW_STATES[body["event"]], "submitted_at": "2099-02-01T00:00:00Z"})
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"id": review_id}).encode(),
+                                   stderr=b"")
         path = args[-1]
         if path.count("/") == 2:
             if self.repo is None:
@@ -90,6 +102,14 @@ class FakeGh:
                   self.commits if "/commits?" in path else
                   [self.pull] if "pulls?state=open" in path else self.pull)
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
+
+    def _dismiss(self, review_id, body):
+        if self.dismiss_error:
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=self.dismiss_error.encode())
+        self.dismissed.append((review_id, body))
+        for review in self.threads["pulls/5/reviews"]:
+            review["state"] = "DISMISSED" if review["id"] == review_id else review["state"]
+        return SimpleNamespace(returncode=0, stdout=b"{}", stderr=b"")
 
 
 class DecideTests(unittest.TestCase):

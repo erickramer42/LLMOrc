@@ -852,3 +852,51 @@ makes the note's marks about those files alone. The reviewer's red waits
 for no read to be open, so it never fires while a read is on its way; a
 held pull request is the reviewer's move too, so a hold older than an
 hour shows red.
+
+## Amendment (2026-12-04): a later read with no blocker dismisses the earlier REQUEST_CHANGES
+
+On 2026-12-04, Havne #86, #89, #95 and #98 showed CHANGES_REQUESTED on
+GitHub after later reads at newer heads found no blocker. A
+REQUEST_CHANGES stays in force on GitHub until the same account approves
+or the review is dismissed, and a COMMENT does neither, so the pull
+request's state on GitHub no longer matched the reviews. `pr-watch` now
+dismisses such reviews (`tasks/pr_dismiss.py`):
+
+- On each pass over a reviewed head, when the head's review is not a
+  REQUEST_CHANGES and rests on a done read at that head that names every
+  changed file as read, it takes each REQUEST_CHANGES the records hold at
+  another head, a record's review or one it replaced (`earlier`), posted
+  before the head's review. A blocker that stands at the head makes the
+  head's review a REQUEST_CHANGES, so nothing is dismissed while one
+  stands. A failed read, a re-approval with no read, and a read that
+  leaves a changed file unnamed dismiss nothing either.
+- It lists the pull request's reviews and dismisses, with
+  `PUT .../pulls/{n}/reviews/{id}/dismissals`, each of those that GitHub
+  still shows as CHANGES_REQUESTED by the account that posted the head's
+  review, with the message "Superseded by review N (EVENT) at <head>, a
+  later read of a newer head that found no blocker." It posts no review,
+  so a dismissal never approves.
+- Once every such review is dismissed, the head's review keeps
+  `dismissed` (each id, head and time), and the step does not run again
+  for it; a review posted again at the head, as after a full read, runs
+  it again. The pass's line ends `(dismissed N, M)`, or `(dismissal
+  failed: ...)` when GitHub refuses, and a failure is tried again on the
+  next pass. Neither suffix changes whose move the action list gives.
+- A REQUEST_CHANGES for refused text (`attribution_reviews`) is not
+  dismissed: no read checks that text, and the approval that follows its
+  removal clears it on GitHub.
+
+**Versions.** None change: no prompt, kind, judge or review rule is
+touched.
+
+**Choices.** Only reviews at other heads are dismissed: a
+REQUEST_CHANGES replaced at its own head by a refutation by hand stays in
+force on GitHub until an approval. The account is the one GitHub lists for
+the head's review, so a review another account posted is never
+dismissed, even when a record holds its id. The step runs on the pass
+after the review is posted, not inside `pr-review`, so it also covers
+reviews posted by hand and those posted before this change, at the cost of
+one pass of delay; it runs before the full-read step, so a pull request
+waiting on its full read still loses a stale block. GitHub may refuse a
+dismissal on a protected branch to an account not allowed to dismiss
+reviews; the refusal stays on the pass's line until that changes.

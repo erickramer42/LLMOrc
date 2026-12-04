@@ -271,3 +271,17 @@ class GitHub:
         data = self._api(f"pulls/{number}/reviews", "POST",
                          {"commit_id": commit, "event": event, "body": body})
         return (data or {}).get("id")
+
+    def reviews(self, number: int) -> List[dict]:
+        """Every review on the pull request, as GitHub lists them."""
+        out, page = [], 1
+        while True:
+            got = self._api(f"pulls/{number}/reviews?per_page=100&page={page}") or []
+            out += got
+            if len(got) < 100:
+                return out
+            page += 1
+
+    def dismiss_review(self, number: int, review_id: int, message: str) -> None:
+        self._api(f"pulls/{number}/reviews/{int(review_id)}/dismissals", "PUT",
+                  {"message": message, "event": "DISMISS"})

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import pr_full_read, pr_pair, pr_reapprove, pr_reread, pr_review
+from tasks import pr_dismiss, pr_full_read, pr_pair, pr_reapprove, pr_reread, pr_review
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_reapprove import NotEligible
@@ -88,24 +88,8 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
     if record["review"]:
-        try:
-            acted = pr_full_read.step(board, proj, gh, number, path, record)
-        except NotGreen as exc:
-            return _not_green("the approval after the full read", exc)
-        if acted:
-            return acted
-        if record["review"]["event"] == pr_review.APPROVE:
-            try:
-                acted = pr_review.recheck(gh, proj, number, head, path, record)
-            except NotGreen as exc:
-                return _not_green("the approval again", exc)
-            if acted:
-                return acted
-        else:
-            acted = pr_reread.step(board, proj, gh, number, path, record)
-            if acted:
-                return acted
-        return f"reviewed: {record['review']['event']} at {head[:12]}"
+        dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
+        return _reviewed(board, proj, gh, number, head, path, record) + dismissed
     view = pr_pair.view(board, proj, record)
     if view["state"] in (OPEN, CLAIMED) and "sides" in view:
         return "waiting: " + pr_pair.waiting(view)
@@ -123,6 +107,28 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
     except NotGreen as exc:
         return _not_green("the approval", exc)
     return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
+
+
+def _reviewed(board: Board, proj: Project, gh: GitHub, number: int, head: str, path: Path,
+            record: dict) -> str:
+    try:
+        acted = pr_full_read.step(board, proj, gh, number, path, record)
+    except NotGreen as exc:
+        return _not_green("the approval after the full read", exc)
+    if acted:
+        return acted
+    if record["review"]["event"] == pr_review.APPROVE:
+        try:
+            acted = pr_review.recheck(gh, proj, number, head, path, record)
+        except NotGreen as exc:
+            return _not_green("the approval again", exc)
+        if acted:
+            return acted
+    else:
+        acted = pr_reread.step(board, proj, gh, number, path, record)
+        if acted:
+            return acted
+    return f"reviewed: {record['review']['event']} at {head[:12]}"
 
 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
