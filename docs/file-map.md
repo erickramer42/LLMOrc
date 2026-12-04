@@ -75,6 +75,8 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tasks/projects.py` | `projects.json`: a project's root, rules, always-listed files, denylist, never-listed paths, worktree folder, workers, excused check prefixes, the pair rule and the profile folder; the checkout at a commit, the worktrees `pr-submit` adds and removes, the rules whose globs match, working-tree reads with their hashes. Runs git with `--no-optional-locks`. |
 | `tasks/kinds.py` | The task kinds, `second_read` and `large_diff_read`: each one's payload, item shape, what the board checks, the submitter's result and the worker's instructions (model-facing, versioned). |
 | `tasks/pr_review.py` | A pull request to a `large_diff_read` at its head, and the checked answer to a GitHub review whose event follows rules ([ADR-0013](decisions/0013-pr-reviews.md)). The one `tasks` module with network access: `gh` with the token in `LLMORC_GH_TOKEN`, and `git fetch` over https with none. |
+| `tasks/pr_reread.py` | The re-read of a review's concerns when the pull request's author replies ([ADR-0013](decisions/0013-pr-reviews.md)): the trigger, the second read with the replies fenced, the review it posts and the refutations file. |
+| `tasks/pr_rules.py` | Review rules r2 ([ADR-0013](decisions/0013-pr-reviews.md)): full or delta reads, the earlier findings a delta read judges, follow-up rows by where a quote sits, and what each review keeps standing. |
 | `tasks/pr_watch.py` | `pr-watch`: one pass over a project's open pull requests, taking each one's next safe step through `pr_review`; the holds file. |
 | `tasks/pr_actions.py` | The action list `pr-watch-service` rewrites: whose move each open pull request and read waits on, since when, and which are red ([ADR-0013](decisions/0013-pr-reviews.md)); what `pr-actions` prints. |
 | `tasks/pr_notify.py` | Sends the author's agent session each pull request newly at the author's move, once, over its local messaging pipe, and saves that session's socket for `pr-notify-inbox` ([ADR-0013](decisions/0013-pr-reviews.md)). |
@@ -92,6 +94,8 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tests/test_pr_review.py` | Pull request reviews against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch` against the same fake. |
 | `tests/test_pr_service.py` | The scheduled pass against the same fake. |
+| `tests/test_pr_rules.py` | Review rules r2 against the same fake. |
+| `tests/test_pr_reread.py` | The re-read on the author's reply against the same fake. |
 | `tests/test_pr_notify.py` | The push to the author's session: its wire format, a real pipe or socket, each item once. |
 | `tests/test_worker_pool.py` | The worker pool with the model command and `gh` faked: which reads it claims, the model, the pool entry's checks, the retry, failures that send nothing, the cap on reads at once, and the day budget's ledger and stages. |
 | `tests/test_main_pull.py` | `scripts/main_pull.py` against a fake `git`, `gh` and board list; its file lists pinned against the board hash and the server's imports. |
@@ -193,6 +197,8 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, checks before an approval, the worker list, the worktree `pr-submit` makes, and re-approvals, against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch`: each push's next step in turn, withdrawals, holds, drafts and an unfetched head. |
 | `tests/test_pr_service.py` | The scheduled pass: one at a time, its health file and thresholds, the action list and when an item turns red, the token kept out of what it writes, log rotation and the fetch of missing commits. |
+| `tests/test_pr_rules.py` | Review rules r2: follow-up rows by where a quote sits and by label, delta reads judging earlier findings, and the full read every third round. |
+| `tests/test_pr_reread.py` | The re-read on the author's reply: the fenced replies, a checked refutation lifting the hold, a kept concern, the cap of two, and the pool's claim of it. |
 | `tests/test_pr_notify.py` | The push to the author's session: the frames pinned byte for byte, every byte over one real pipe or socket, the hook command, each item sent once and kept while the session is closed. |
 | `tests/test_profiles.py` | Project profiles: Havne's composed prompts, layer notes, path-to-layer table, transcripts and fingerprints pinned byte for byte; the toy profile's review of its fixture; `--project` selection ([ADR-0016](decisions/0016-project-profiles.md)). |
 | `Dockerfile`, `.dockerignore` | The server's image: pinned Python, git, the tracing extra, an unprivileged user, `/data` as the volume. |

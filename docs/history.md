@@ -427,6 +427,35 @@ changed.
   run holds an older green one; a newest run that is unfinished or did not
   pass, with no check run showing it, holds the approval (ADR-0013
   amendment). Tests 419.
+- pr-watch sends the author's agent session each pull request newly at
+  the author's move, once, over the session's local messaging pipe named
+  by `notify.inbox_file`; `pr-notify-inbox` saves the socket from a
+  session start hook (ADR-0013 amendment). Tests 423.
+- `large_diff_read` `ld3` (board b14): the note marks each changed file
+  `(full)` or `(part)`, and a `safety` or `abi` pull request is approved
+  only when every changed file was read in full, else a COMMENT naming
+  the files read in part (ADR-0006 and ADR-0013 amendments). Tests 424.
+- `pr-review --refuted N=HOW` records a concern shown wrong by hand at the
+  head: it lifts a `safety` or `abi` hold, the full-read rule still
+  applies, and the review names each refuted concern with how it was
+  checked (ADR-0013 amendment). Tests 427.
+- Review rules r2 end review churn on safety pull requests: delta re-reads
+  judge the findings that stood and file new ones outside the fix as
+  follow-up rows, every third read is full; a concern quoting comments or
+  prose, or in a docs, changelog or test file, and every unverified item,
+  is a follow-up row that does not hold the review; the pool checks its
+  own quotes before sending (`ld4`, board b15, pool prompt `wp2`;
+  ADR-0013 and ADR-0006 amendments; the Thirty-Third Measurement
+  registered in ADR-0002). Tests 430.
+- A reply from the pull request's author gets one re-read of the concerns
+  that hold the review, at most two per head, the replies fenced as data;
+  a concern drops only on a checked `refuted` item, and each drop is
+  logged for the Thirty-Fourth Measurement's hand check (`second_read`
+  `sr3`, board b16, pool prompt `wp3`; ADR-0013 and ADR-0006
+  amendments). Tests 433.
+- The worker pool's prompt lists a delta read's earlier findings, which
+  it had left out, so each stood unjudged (pool prompt `wp4`; ADR-0006
+  amendment). Tests 434.
 
 ## Features and measurements, in detail
 

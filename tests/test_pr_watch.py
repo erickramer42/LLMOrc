@@ -60,7 +60,7 @@ class WatchTests(PullTestCase):
         line, tree = self.watch(), f"board-pr5-{again[:12]}"
         self.assertRegex(line[0], rf"^#5 submitted: read ({TASK}) at {again[:12]} in {tree} "
                                   rf"\(withdrew {TASK}\)$")
-        self.answer(line[0].split()[3], [], note="Read core/a.cpp and README.md.")
+        self.answer(line[0].split()[3], [], note="Read core/a.cpp (full) and README.md (full).")
         lines = self.watch()
         self.assertEqual(lines[0], f"#5 posted: APPROVE at {again[:12]}")
         self.assertRegex(lines[1], rf"^removed .*{tree}$")
@@ -95,7 +95,7 @@ class WatchTests(PullTestCase):
         first, = self.watch()
         self.assertRegex(first, rf"^#5 submitted: read {TASK} at {self.head[:12]}, "
                                 rf"paired with {TASK}$")
-        note = "Read core/a.cpp and README.md."
+        note = "Read core/a.cpp (full) and README.md (full)."
         self.answer_as(first.split()[3], "havne-sub-1", [])
         other = self.commit_on(self.head, "README.md", "more\n")
         self.push(other)
@@ -268,7 +268,7 @@ class WatchTests(PullTestCase):
         self.answer(first.split()[3], [])
         self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}; {waived}PR_BODY"])
 
-    def answer_as(self, task_id, worker, items, note="Read core/a.cpp."):
+    def answer_as(self, task_id, worker, items, note="Read core/a.cpp (full)."):
         self.board.claim(task_id, worker)
         self.board.submit_result(task_id, worker, items, note)
 

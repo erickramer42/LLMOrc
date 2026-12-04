@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import pr_review
+from tasks import pr_reread, pr_review
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_review import Attributed, GitHub, NotEligible, NotGreen
 from tasks.projects import Project, ProjectError
@@ -91,6 +91,10 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                 acted = pr_review.recheck(gh, proj, number, head, path, record)
             except NotGreen as exc:
                 return _not_green("the approval again", exc)
+            if acted:
+                return acted
+        else:
+            acted = pr_reread.step(board, proj, gh, number, path, record)
             if acted:
                 return acted
         return f"reviewed: {record['review']['event']} at {head[:12]}"

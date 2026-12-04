@@ -416,6 +416,26 @@ the body's Markdown heading lines alone. Both are checked again on each
 pass after an APPROVE: refused text found then gets one REQUEST_CHANGES,
 and the approval is posted again from the same read once the text is gone.
 
+A pull request's first read is full, and so is every third after it; the
+others read the change since the last reviewed read and judge the
+findings that stood after it (ADR-0013, amendment "delta re-reads"). A
+concern quoting only comments or prose, or in a `follow_up_paths` file,
+is posted as a follow-up row that does not hold the review, as is every
+unverified item; on a `safety` or `abi` pull request a `test_paths`
+file's code still holds. Both lists are globs in the project's entry;
+leaving them out gives `docs/**`, `**/*.md`, `CHANGELOG*`, `tests/**`,
+`test/**` and `tests/**`, `test/**`. Follow-up rows are appended to
+`<records>/pr_reviews/<repo>.followups.jsonl`.
+
+When the pull request's author replies (a comment, review comment or
+review body) to a COMMENT or REQUEST_CHANGES held by concerns alone,
+`pr-watch` posts one re-read of those concerns with the replies fenced
+as data, at most two per head, and posts the review again from it: a
+concern drops only on a checked `refuted` item (ADR-0013, amendment "a
+re-read on the author's reply"). Each dropped concern is appended to
+`<records>/pr_reviews/<repo>.refutations.jsonl` for the hand check.
+After two re-reads, a reply waits for `pr-review --refuted`.
+
 `pr-watch` takes the next safe step for every open pull request: it
 withdraws reads at older heads, submits a read of a new head or
 re-approves it, posts a finished read with `--require-checks`, and
@@ -437,6 +457,15 @@ amendment of 2026-12-03):
 
 ```sh
 python -m tasks pr-review --project <name> --pr <n> --confirmed "3=line 133 scans the raw header text"
+```
+
+`--refuted N=HOW` records a concern shown wrong by hand at the head: it
+no longer holds a `safety` or `abi` approval, and the review replaces the
+COMMENT or concern-held REQUEST_CHANGES at that head (ADR-0013, amendment
+"a concern refuted by hand"):
+
+```sh
+python -m tasks pr-review --project <name> --pr <n> --refuted "2=reset() runs at each drive start, core/drive.cpp line 40"
 ```
 
 When a concern shows the change is wrong, `--comment REASON` posts the read

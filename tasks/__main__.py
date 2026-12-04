@@ -14,7 +14,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
     python -m tasks pr-submit --project havne --pr <n> [--pair] [--fresh]
     python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
-        [--comment REASON] [--require-checks]
+        [--comment REASON] [--require-checks] [--refuted N=HOW]
     python -m tasks pr-reapprove --project havne --pr <n>
     python -m tasks pr-watch --project havne [--once] [--every 120] [--drafts]
     python -m tasks pr-hold --project havne --pr <n> (--reason "..." | --release)
@@ -137,6 +137,8 @@ def _parser() -> argparse.ArgumentParser:
     pv.add_argument("--wait", type=float, default=0, help="seconds to wait for the answer")
     pv.add_argument("--confirmed", action="append", default=[], metavar="N=HOW",
                     help="an unverified concern checked by hand at the head, and how (ADR-0013)")
+    pv.add_argument("--refuted", action="append", default=[], metavar="N=HOW",
+                    help="a concern refuted by hand at the head, and how (ADR-0013)")
     pv.add_argument("--comment", metavar="REASON",
                     help="post an approval as a COMMENT giving this reason (ADR-0013)")
     pv.add_argument("--require-checks", action="store_true",
@@ -246,12 +248,12 @@ def _health(board: Board, args) -> int:
     return 1 if found else 0
 
 
-def _confirmed(pairs: list) -> dict:
+def _confirmed(pairs: list, flag: str = "--confirmed") -> dict:
     out = {}
     for pair in pairs:
         finding, sep, how = pair.partition("=")
         if not sep or not finding.strip().isdigit():
-            raise TaskError(f"--confirmed takes N=HOW, not {pair!r}")
+            raise TaskError(f"{flag} takes N=HOW, not {pair!r}")
         out[int(finding)] = how
     return out
 
@@ -337,7 +339,8 @@ def main(argv=None) -> int:
         elif args.command == "pr-review":
             out = pr_review.review(board, args.project, args.pr, wait=args.wait,
                                    confirmed=_confirmed(args.confirmed), comment=args.comment,
-                                   require_checks=args.require_checks)
+                                   require_checks=args.require_checks,
+                                   refuted=_confirmed(args.refuted, "--refuted"))
             out = {**out, "worktrees": pr_review.prune_worktrees(
                 board, pr_review.github_project(board, args.project))}
         elif args.command == "rules":

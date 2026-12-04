@@ -13,7 +13,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pr_review  # noqa: E402
+from tasks import kinds, pr_review, pr_rules  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_tasks import BoardTestCase, _git  # noqa: E402
@@ -59,6 +59,7 @@ class FakeGh:
                      "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
                      "squash_merge_commit_message": "COMMIT_MESSAGES"}
         self.posted, self.envs = [], []
+        self.threads = {"issues/5/comments": [], "pulls/5/comments": [], "pulls/5/reviews": []}
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
         self.envs.append(env)
@@ -79,6 +80,11 @@ class FakeGh:
             listed = self.runs["check_runs"] if key == "check_runs" else self.workflow_runs
             answer = {"total_count": self.runs.get("total_count", len(listed)),
                       key: listed[(page - 1) * 100:page * 100]}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
+        thread = path.partition("?")[0].partition("/demo/")[2]
+        if thread in self.threads:
+            page = int(path.rpartition("page=")[2])
+            answer = self.threads[thread][(page - 1) * 100:page * 100]
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         answer = (self.status if path.endswith("/status") else
                   self.commits if "/commits?" in path else
@@ -136,7 +142,7 @@ class PullTestCase(BoardTestCase):
         self.fake = FakeGh(self.head, self.main_tip)
         self.gh = pr_review.GitHub("owner/demo", token=TOKEN, run=self.fake)
 
-    def answer(self, task_id, items, note="Read core/a.cpp."):
+    def answer(self, task_id, items, note="Read core/a.cpp (full)."):
         self.board.claim(task_id, "lumo")
         self.board.submit_result(task_id, "lumo", items, note)
 
@@ -184,25 +190,21 @@ class FlowTests(PullTestCase):
         pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(len(self.fake.posted), 1)
 
-    def test_a_hand_check_turns_an_unverified_concern_into_an_approval(self):
+    def test_an_unverified_item_is_a_follow_up_row_and_alone_never_holds(self):
+        self.fake.pull["labels"] = [{"name": "safety"}]
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        missing = blocker(severity="concern", quote="tick(42);", claim="tick() is never called.")
+        missing = blocker(quote="tick(42);", claim="tick() is never called.")
         self.answer(rec["task_id"], [missing])
-        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp.")
-        first = pr_review.review(self.board, "demo", 5, self.gh)["review"]
-        self.assertEqual(first["event"], COMMENT)
-        refusals = [({0: ""}, "say how it was checked"), ({3: "read it"}, "not unverified")]
-        for confirmed, message in refusals:
-            with self.subTest(message), self.assertRaisesRegex(TaskError, message):
-                pr_review.review(self.board, "demo", 5, self.gh, confirmed=confirmed)
-        out = pr_review.review(self.board, "demo", 5, self.gh,
-                               confirmed={0: "grep finds no caller at the head"})
-        self.assertEqual((out["review"]["event"], out["earlier"]), (APPROVE, [first]))
-        self.assertIn("checked by hand at this head:\n\n- `core/a.cpp`: tick() is never called."
-                      " Checked: grep finds no caller at the head", out["review"]["body"])
-        with self.assertRaisesRegex(TaskError, "already has a APPROVE review"):
-            pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "again"})
-        self.assertEqual(len(self.fake.posted), 2)
+        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual([(f["finding"], f["why"][:11]) for f in out["review"]["followups"]],
+                         [(0, "unverified:")])
+        self.assertIn("Follow-ups (these do not hold this review):\n\n- `core/a.cpp`: tick() is "
+                      "never called. (unverified: ", out["review"]["body"])
+        rows = pr_rules.followups_path(self.board, "owner/demo").read_text(encoding="utf-8")
+        self.assertEqual([json.loads(r)["claim"] for r in rows.splitlines()],
+                         ["tick() is never called."])
 
     def test_a_comment_reason_lowers_an_approval_and_never_raises_an_event(self):
         clean = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
@@ -220,24 +222,69 @@ class FlowTests(PullTestCase):
                               out["review"]["body"])
         self.assertEqual(len(self.fake.posted), 2)
 
-    def test_a_safety_or_abi_pull_request_with_a_concern_gets_changes_requested(self):
+    def test_a_safety_or_abi_approval_needs_no_concern_and_every_changed_file_read_in_full(self):
         concern = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
-        cases = [("safety", [concern], REQUEST_CHANGES), ("abi", [concern], REQUEST_CHANGES),
-                 ("docs", [concern], APPROVE)]
-        for number, (label, items, event) in enumerate(cases, start=5):
-            with self.subTest(label):
+        full, part = "Read core/a.cpp (full).", "Read core/a.cpp (part)."
+        cases = [("safety", [concern], full, REQUEST_CHANGES),
+                 ("abi", [concern], full, REQUEST_CHANGES), ("docs", [concern], full, APPROVE),
+                 ("safety", [], part, COMMENT), ("abi", [], full, APPROVE),
+                 ("docs", [], part, APPROVE)]
+        for number, (label, items, note, event) in enumerate(cases, start=5):
+            with self.subTest(f"{label} {note}"):
                 self.fake.pull["labels"] = [{"name": label}]
                 rec = pr_review.submit(self.board, "demo", number, self.gh)
-                self.answer(rec["task_id"], items)
+                self.answer(rec["task_id"], items, note)
                 out = pr_review.review(self.board, "demo", number, self.gh)
                 self.assertEqual(out["review"]["event"], event)
+                self.assertEqual(out["review"].get("read_in_part"),
+                                 ["core/a.cpp"] if event == COMMENT else None)
         self.assertIn("labeled safety, so its concerns are fixed", self.fake.posted[0]["body"])
+        self.assertIn("labeled safety, so it is approved only from a read of every changed file "
+                      "in full; the read shows core/a.cpp in part", self.fake.posted[3]["body"])
+
+    def test_a_refuted_concern_lifts_a_safety_hold_and_an_unrefuted_one_still_holds(self):
+        concerns = [blocker(severity="concern", claim="tick() drops a tick at 10."),
+                    blocker(finding=1, severity="concern", claim="tick() never resets count.")]
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], concerns, "Read core/a.cpp (full).")
+        held = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(held["review"]["event"], REQUEST_CHANGES)
+        refusals = [({0: "the cap is the spec, see docs/limits.md"}, {}, "leave a concern holding"),
+                    ({0: "x"}, {0: "y"}, "both confirmed and refuted"),
+                    ({0: " "}, {}, "say how it was refuted"),
+                    ({7: "x"}, {}, "finding 7 is not a concern")]
+        for refuted, confirmed, why in refusals:
+            with self.subTest(why), self.assertRaisesRegex(TaskError, why):
+                pr_review.review(self.board, "demo", 5, self.gh, refuted=refuted,
+                                 confirmed=confirmed)
+        self.assertEqual(len(self.fake.posted), 1)
+        out = pr_review.review(self.board, "demo", 5, self.gh,
+                               refuted={0: "the cap is the spec", 1: "reset() runs per drive"})
+        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual(out["review"]["refuted"], [{"finding": 0, "how": "the cap is the spec"},
+                                                    {"finding": 1, "how": "reset() runs per drive"}])
+        self.assertEqual([r["event"] for r in out["earlier"]], [REQUEST_CHANGES])
+        body = out["review"]["body"]
+        self.assertIn("Concerns refuted by hand at this head:", body)
+        self.assertIn("tick() never resets count. Refuted: reset() runs per drive", body)
+        self.assertNotIn("Concerns:", body)
+
+    def test_the_full_read_rule_holds_after_a_refutation(self):
+        self.fake.pull["labels"] = [{"name": "abi"}]
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker(severity="concern")], "Read core/a.cpp (part).")
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
+                         REQUEST_CHANGES)
+        out = pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "checked by hand"})
+        self.assertEqual((out["review"]["event"], out["review"]["read_in_part"]),
+                         (COMMENT, ["core/a.cpp"]))
 
     def test_an_unverified_blocker_cannot_be_confirmed_by_hand(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         missing = blocker(quote="tick(42);")
         self.answer(rec["task_id"], [missing])
-        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp.")
+        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
         with self.assertRaisesRegex(TaskError, "sent as a blocker"):
             pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "read it"})
         self.assertEqual(self.fake.posted, [])
@@ -389,7 +436,7 @@ class FlowTests(PullTestCase):
         tree = Path(rec["worktree"])
         self.assertEqual((tree.parent.name, tree.name), ("trees", f"board-pr5-{head[:12]}"))
         self.assertEqual(_git(tree, "rev-parse", "HEAD"), head)
-        self.answer(rec["task_id"], [], note="Read core/a.cpp.")
+        self.answer(rec["task_id"], [], note="Read core/a.cpp (full).")
         self.assertTrue(tree.is_dir())
         out = pr_review.review(self.board, "demo", 5, self.gh)
         proj = pr_review.github_project(self.board, "demo")
@@ -429,9 +476,9 @@ class FlowTests(PullTestCase):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(rec["task_id"], [blocker(severity="concern")])
         pr_review.review(self.board, "demo", 5, self.gh)
-        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int a = 1;\n")
+        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int alpha = 1;\n")
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        self.answer(rec["task_id"], [blocker()])
+        self.answer(rec["task_id"], [blocker(quote="int alpha = 1;", claim="alpha is never read.")])
         pr_review.review(self.board, "demo", 5, self.gh)
         self.fake.pull["head"]["sha"] = self.commit_on("fix", "core/a.cpp", "int b = 2;\n")
         with self.assertRaisesRegex(pr_review.NotEligible, "is a REQUEST_CHANGES: run pr-submit"):
@@ -472,7 +519,7 @@ class FlowTests(PullTestCase):
         self.fake.pull["head"]["sha"] = pr_head
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(rec["task_id"], [blocker(severity="concern")],
-                    note="Read core/a.cpp and README.md.")
+                    note="Read core/a.cpp (full) and README.md (full).")
         self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
                          APPROVE)
         _git(root, "checkout", "-q", "-B", "main2", self.base)

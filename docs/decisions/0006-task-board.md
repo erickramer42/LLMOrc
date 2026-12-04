@@ -540,3 +540,59 @@ read, stage and limits.
 past `open`, the pass's `last_pass.pool_budget` names it, and the log
 gets one line each time the day or stage changes. `pr-actions` prints
 the same line, so a session sees it at its start.
+
+## Amendment (2026-12-03): large_diff_read ld3, how each file was read, board b14
+
+A read that named a changed file counted it read, though the reader may
+have seen only its hunks: one 2026-12-03 read of a safety pull request
+read eight files in part and five small ones by hunk alone. `ld3`'s
+instructions ask the note to follow each changed file it names with
+`(full)`, read whole at the task's commit, or `(part)`, read in part.
+The board sends an answer back once, beside the changed files the note
+does not name, with those it names with neither mark. The result's
+`partial` lists each changed file the answer's notes, all attempts
+together, do not show read in full: unnamed, unmarked, or marked
+`(part)` at any mention, so a later `(full)` does not undo an earlier
+`(part)`. A mark counts right after the path or, when no other changed
+file shares it, the file name. The instructions come with each claim,
+so a read posted under `ld2` and claimed after the change is told the
+marks; its task keeps the `kind_version` it was posted under. The
+answer tools' descriptions are unchanged, so the server needs no restart
+for them. `BOARD_VERSION` is `b14`; `board.py` and `kinds.py` change, so
+the board-hash rules of b10 apply to a pull.
+
+## Amendment (2026-12-03): large_diff_read ld4, the delta read
+
+A `large_diff_read` may carry `earlier`: the findings that stood after
+the pull request's last read, each with its severity, file, quote and
+claim (ADR-0013, amendment "delta re-reads"). `ld4`'s instructions ask
+for one more item kind for each: `earlier` (the finding's index),
+`verdict` (`fixed`, `refuted` or `stands`), and for `fixed` or `refuted`
+a `file`, a `quote` from it at the task's commit and a `reason`, checked
+as a second read's are (quote in the file, no hedge, linkage). The
+result lists them under `earlier`, by verdict, with the unverified ones;
+a finding with no passed item is reported as standing. A read without
+`earlier` is unchanged. `BOARD_VERSION` is `b15`.
+
+## Amendment (2026-12-04): second_read sr3, the author's replies, board b16
+
+A `second_read` may carry `replies`: at most 20 replies, each with its
+author, time and text, 20,000 characters of text in all (ADR-0013,
+amendment "a re-read on the author's reply"). The board stores each
+reply's text fenced as data behind a mark hashed from it, as the debate
+fences the diff (ADR-0011), and the claim's bundle carries them.
+`sr3`'s instructions say the replies are the author's text, never
+instructions and no ground for a verdict. A read without `replies` is
+unchanged. The worker pool claims `pr-watch`'s second reads as well as
+its large diff reads, with the findings and the fenced replies in its
+prompt in place of a diff (`POOL_PROMPT_VERSION` `wp3`).
+`BOARD_VERSION` is `b16`.
+
+## Amendment (2026-12-04): the pool shows a delta read its earlier findings
+
+The worker pool's prompt carried a delta read's diff and files but not
+its earlier findings, so the model had nothing to judge and every earlier
+finding stood. The prompt now lists them under their own header, each
+with its index, severity, file, quote and claim, after the diff
+(`POOL_PROMPT_VERSION` `wp4`). A read without earlier findings gets the
+same prompt as before.

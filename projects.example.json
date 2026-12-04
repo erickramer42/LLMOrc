@@ -14,6 +14,8 @@
       "claim_minutes": 60,
       "refuse_pr_text": ["Generated with", "Co-Authored-By", "claude.ai/code", "Claude-Session", "\ud83e\udd16"],
       "refuse_pr_headings": ["owner"],
+      "follow_up_paths": ["docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**"],
+      "test_paths": ["tests/**", "test/**"],
       "notify": {"inbox_file": "~/.llmorch/example-session.inbox.json"},
       "pool": {"command": ["<model-cli>", "<no-tools and json-output flags>", "--model", "{model}"],
                "strong_model": "<strong model id>", "light_model": "<light model id>",

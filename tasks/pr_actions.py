@@ -26,6 +26,9 @@ STEPS = (
     ("waiting on checks", CHECKS, "wait for its checks"),
     ("submitted: read", WORKER, "claim and answer the read"),
     ("waiting: read", WORKER, "claim and answer the read"),
+    ("submitted: re-read", WORKER, "claim and answer the re-read of the author's reply"),
+    ("waiting: re-read", WORKER, "claim and answer the re-read of the author's reply"),
+    ("replied:", REVIEWER, "check the author's reply by hand (pr-review --refuted)"),
     ("stopped:", REVIEWER, "decide what follows the withdrawn read"),
 )
 
@@ -41,15 +44,18 @@ def read(where: Path) -> Optional[dict]:
         return None
 
 
-def classify(step: str, failed_read: bool = False) -> Tuple[str, str]:
+def classify(step: str, failed_read: bool = False, in_part: bool = False) -> Tuple[str, str]:
     """(whose move, what it needs) for a pr-watch step; failed_read when the
-    review at the head is the COMMENT for a read that failed."""
+    review at the head is the COMMENT for a read that failed, in_part when it
+    is the COMMENT for a safety or abi read that read files in part."""
     step = WITHDREW.sub("", step)
     event = EVENT.match(step)
     if event and event[1] == pr_review.APPROVE:
         return OWNER, "merge it"
     if event and failed_read:
         return REVIEWER, "the read failed: post a fresh read or review it by hand"
+    if event and in_part:
+        return REVIEWER, "the read was in part: read the files it names in full"
     if event:
         return AUTHOR, f"answer the {event[1]}: fix what it names and push"
     for prefix, move, need in STEPS:
@@ -103,7 +109,8 @@ def _pull_items(board: Board, repo: str, steps: Dict[int, dict], before: Dict[st
             items.append(before[key])
             continue
         record = _record(board, repo, number, step["head"])
-        move, need = classify(step["step"], _failed_read(board, record))
+        move, need = classify(step["step"], _failed_read(board, record),
+                              bool(((record or {}).get("review") or {}).get("read_in_part")))
         old = before.get(key)
         since = (old["since"] if old and (old["head"], old["move"]) == (step["head"], move)
                  else _posted(record, step["step"]) or stamp)

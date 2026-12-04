@@ -15,11 +15,11 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pool_budget, pr_review, pr_service, worker_pool  # noqa: E402
+from tasks import kinds, pool_budget, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
-from test_pr_review import PullTestCase, blocker  # noqa: E402
+from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 
-NOTE = "Read core/a.cpp."
+NOTE = "Read core/a.cpp (full)."
 STRONG, LIGHT = "strong-model-1", "light-model-1"
 POOL = {"command": ["model-cli", "--print", "--no-tools", "--model", "{model}"],
         "strong_model": STRONG, "light_model": LIGHT, "strong_paths": ["core/"],
@@ -150,18 +150,43 @@ class PoolTests(PullTestCase):
         self.assertEqual(health["last_pass"]["errors"], ["error: project 'demo': pool.strong_paths "
                                                          "takes a list of paths"])
 
-    def test_rejected_items_go_back_once(self):
-        task_id = self.post(6)
-        bad = blocker(quote="void tock() {}")
-        cli = FakeCli({"items": [bad], "note": NOTE},
-                      "```json\n" + json.dumps({"items": [blocker()], "note": NOTE}) + "\n```")
-        read = self.run_pool(cli)["last_pass"]["reads"][0]
-        self.assertEqual((read["outcome"], read["blockers"], len(read["calls"])), ("done", 1, 2))
-        retry = cli.calls[1]["input"]
-        self.assertTrue(retry.startswith(cli.calls[0]["input"]))
-        self.assertIn("=== THE BOARD SENT BACK ===", retry)
-        self.assertIn("is not in core/a.cpp", retry)
-        self.assertEqual([a["model"] for a in self.record(task_id)["attempts"]], [STRONG] * 2)
+    def test_a_delta_read_shows_the_model_its_earlier_findings_and_a_fixed_one_drops(self):
+        earlier = [{"severity": "concern", "file": "core/a.cpp", "quote": "int count = 0;",
+                    "claim": "count is never bounded."}]
+        task_id = self.board.submit(kinds.LARGE_DIFF_READ, "demo", self.head,
+                                    {"base": self.base, "files": [], "earlier": earlier,
+                                     "question": pr_review.QUESTION.format(n=6)},
+                                    caller="pr-6")["task_id"]
+        fixed = {"earlier": 0, "verdict": "fixed", "file": "core/a.cpp", "quote": NEW_LINE,
+                 "reason": "tick() now checks its limit."}
+        cli = FakeCli({"items": [fixed], "note": NOTE})
+        self.assertEqual(self.run_pool(cli)["last_pass"]["reads"][0]["outcome"], "done")
+        self.assertIn('=== EARLIER FINDINGS ===\n[\n  {\n    "index": 0,\n    "severity": '
+                      '"concern",', cli.calls[0]["input"])
+        self.assertIn('"claim": "count is never bounded."', cli.calls[0]["input"])
+        stand, dropped = pr_rules._earlier({"earlier_findings": earlier},
+                                           self.record(task_id)["result"])
+        self.assertEqual((stand, [d["by"]["verdict"] for d in dropped]), ([], ["fixed"]))
+
+    def test_a_missing_quote_goes_back_before_sending_and_a_rejected_item_after(self):
+        cases = [("a quote the pool cannot find", blocker(quote="void tock() {}"),
+                  "=== NOT SENT: QUOTES NOT FOUND ===", "is not in core/a.cpp", 1),
+                 ("a blocker the board finds hedged", blocker(claim="tick() might stop at 10."),
+                  "=== THE BOARD SENT BACK ===", "hedges", 2)]
+        for number, (name, bad, heading, why, attempts) in enumerate(cases, start=6):
+            with self.subTest(name):
+                task_id = self.post(number)
+                cli = FakeCli({"items": [bad], "note": NOTE}, "```json\n"
+                              + json.dumps({"items": [blocker()], "note": NOTE}) + "\n```")
+                read = self.run_pool(cli)["last_pass"]["reads"][0]
+                self.assertEqual((read["outcome"], read["blockers"], len(read["calls"])),
+                                 ("done", 1, 2))
+                retry = cli.calls[1]["input"]
+                self.assertTrue(retry.startswith(cli.calls[0]["input"]))
+                self.assertIn(heading, retry)
+                self.assertIn(why, retry)
+                self.assertEqual([a["model"] for a in self.record(task_id)["attempts"]],
+                                 [STRONG] * attempts)
 
     def test_a_failed_worker_sends_nothing_and_leaves_the_claim(self):
         wrong = {"is_error": False, "result": "{}", "modelUsage": {LIGHT: {}}}

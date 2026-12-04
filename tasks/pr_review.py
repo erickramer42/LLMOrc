@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
-from tasks import kinds
+from tasks import kinds, pr_rules
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.projects import Project, ProjectError, load_project
 
@@ -83,7 +83,8 @@ class Attributed(TaskError):
 def _pull(data: dict) -> dict:
     return {"number": data.get("number"), "state": data["state"], "draft": bool(data.get("draft")),
             "head": data["head"]["sha"], "base": data["base"]["sha"],
-            "labels": [label["name"] for label in data.get("labels") or []]}
+            "labels": [label["name"] for label in data.get("labels") or []],
+            "author": (data.get("user") or {}).get("login")}
 
 
 def _started(run: dict) -> Tuple[bool, str, int]:
@@ -181,6 +182,25 @@ class GitHub:
         """The open pull requests, lowest number first."""
         return sorted((_pull(p) for p in self._api("pulls?state=open&per_page=100") or []),
                       key=lambda p: p["number"])
+
+    def replies(self, number: int, author: str) -> List[dict]:
+        """The author's comments, review comments and review bodies on the
+        pull request, each {id, author, created_utc, text}, oldest first."""
+        out = []
+        for prefix, path, stamp in (("c", f"issues/{number}/comments", "created_at"),
+                                    ("rc", f"pulls/{number}/comments", "created_at"),
+                                    ("r", f"pulls/{number}/reviews", "submitted_at")):
+            page = 1
+            while True:
+                got = self._api(f"{path}?per_page=100&page={page}") or []
+                out += [{"id": f"{prefix}{c['id']}", "author": author,
+                         "created_utc": c[stamp], "text": c["body"]} for c in got
+                        if (c.get("user") or {}).get("login") == author and c.get(stamp)
+                        and (c.get("body") or "").strip()]
+                if len(got) < 100:
+                    break
+                page += 1
+        return sorted(out, key=lambda r: (r["created_utc"], r["id"]))
 
     def checks(self, commit: str, unrun_cancels: Iterable[str] = ()) -> Checks:
         """The commit's statuses and check runs, each "name=state". A canceled
@@ -303,6 +323,15 @@ def decide(view: dict, confirmed: Iterable[int] = ()) -> Tuple[Optional[str], st
     if not result["concerns"] and not result.get("note", "").strip():
         return COMMENT, "Nothing in the answer shows the diff was read, so this is not an approval."
     return APPROVE, ""
+
+
+def _read_in_part(view: dict) -> List[str]:
+    """The changed files a done read does not show read in full; every
+    changed file when the result predates the marks."""
+    result = view.get("result") or {}
+    if "partial" in result:
+        return list(result["partial"])
+    return ["every changed file (the read does not mark how each was read)"]
 
 
 def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[Tuple[str, str]]:
@@ -442,9 +471,13 @@ def _item(item: dict, show: Callable[[str], Optional[str]], with_quote: bool) ->
 
 
 def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]],
-           confirmed: Iterable[Tuple[dict, str]] = ()) -> str:
+           confirmed: Iterable[Tuple[dict, str]] = (),
+           refuted: Iterable[Tuple[dict, str]] = (), extra: Iterable[str] = (),
+           reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None) -> str:
     """The review's body: what was read, why, the blockers with their quotes,
-    the concerns, and each unverified concern checked by hand with how."""
+    the concerns that stand, each unverified concern checked by hand with
+    how, each concern refuted by hand with how, each concern a re-read
+    refuted with its reason and quote, then the extra lines."""
     diff = view.get("diff") or {}
     out = [f"Reviewed {view['commit'][:12]} against {str(diff.get('base', ''))[:12]}: "
            f"{diff.get('changed_lines')} changed lines in {diff.get('changed_files')} files, "
@@ -454,15 +487,32 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
     result = view.get("result") or {}
     if result.get("blockers"):
         out += ["", "Blockers:", ""] + [_item(i, show, True) for i in result["blockers"]]
-    if result.get("concerns"):
-        out += ["", "Concerns:", ""] + [_item(i, show, False) for i in result["concerns"]]
+    refuted = list(refuted)
+    dropped = reread[1] if reread else []
+    concerns = _standing(result.get("concerns") or [], refuted + [(c, "") for c, _ in dropped])
+    if concerns:
+        out += ["", "Concerns:", ""] + [_item(i, show, False) for i in concerns]
     confirmed = list(confirmed)
     if confirmed:
         out += ["", "Concerns the board could not check, checked by hand at this head:", ""]
         out += [_item(i, show, False) + f" Checked: {how}" for i, how in confirmed]
-    if event == APPROVE and not result.get("concerns") and not confirmed:
+    if refuted:
+        out += ["", "Concerns refuted by hand at this head:", ""]
+        out += [_item(i, show, False) + f" Refuted: {how}" for i, how in refuted]
+    if dropped:
+        out += ["", f"Concerns the re-read {reread[0]} refuted after the author's reply:", ""]
+        out += [_item(c, show, False) + f" Refuted from `{r['file']}`: {r['reason']}\n\n"
+                + _fenced(r["quote"]) for c, r in dropped]
+    extra = list(extra)
+    out += extra
+    if event == APPROVE and not concerns and not confirmed and not extra:
         out += ["", "No defects found."]
     return MENTION.sub("&#64;", "\n".join(out))
+
+
+def _standing(concerns: List[dict], refuted: Iterable[Tuple[dict, str]]) -> List[dict]:
+    gone = {item["finding"] for item, _ in refuted}
+    return [c for c in concerns if c["finding"] not in gone]
 
 
 def _reader(worker: Optional[str]) -> str:
@@ -554,7 +604,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     sides = (proj.pair.sides if proj.pair and (pair or (
         pair is None and proj.pair.covers(changed, pull["labels"]))) else None)
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
-              "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None}
+              "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
+              **pr_rules.plan(proj, [r for _, r in pr_records(board, proj.github, number)], head)}
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "
@@ -563,7 +614,9 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     else:
         made = _checkout(proj, number, head)
         try:
-            payload = {"base": base, "files": [], "question": QUESTION.format(n=number)}
+            payload = {"base": record.get("delta_from", base), "files": [],
+                       "question": QUESTION.format(n=number),
+                       "earlier": record.get("earlier_findings") or []}
             if sides:
                 out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
                                         sides, caller=f"pr-{number}")
@@ -676,12 +729,58 @@ def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[
     return out
 
 
+def _refutations(board: Board, view: dict, refuted: Dict[int, str],
+                 confirmed: Dict[int, str]) -> List[Tuple[dict, str]]:
+    """Each concern refuted by hand at the head, passed or unverified, with how."""
+    if refuted and view["state"] != DONE:
+        raise TaskError(f"the read is {view['state']}, not done: there is no concern to refute")
+    result = view.get("result") or {}
+    passed = {c["finding"]: c for c in result.get("concerns", [])}
+    unverified = {u["finding"] for u in result.get("unverified", [])}
+    out = []
+    for finding, how in sorted(refuted.items()):
+        if finding in confirmed:
+            raise TaskError(f"finding {finding} cannot be both confirmed and refuted")
+        item = passed.get(finding) or (board.sent_item(view["task_id"], finding)
+                                       if finding in unverified else None)
+        if item is None or item.get("severity") != "concern":
+            raise TaskError(f"finding {finding} is not a concern in this read; "
+                            "only a concern can be refuted by hand")
+        if not how.strip():
+            raise TaskError(f"finding {finding}: say how it was refuted")
+        out.append((item, how.strip()))
+    return out
+
+
+def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: bool,
+                 gone: List[Tuple[dict, str]]) -> Tuple[str, str, List[str]]:
+    """A safety or abi approval held: REQUEST_CHANGES while a concern stands
+    or was confirmed by hand, else COMMENT while a changed file was read in
+    part. Returns the event, why, and the files read in part."""
+    if event != APPROVE or not labels:
+        return event, why, []
+    if _standing((view.get("result") or {}).get("concerns") or [], gone) or checked:
+        return REQUEST_CHANGES, (f"This pull request is labeled {', '.join(labels)}, so its "
+                                 "concerns are fixed before it is approved."), []
+    in_part = _read_in_part(view)
+    if in_part:
+        return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so it is approved "
+                         "only from a read of every changed file in full; the read shows "
+                         f"{', '.join(in_part)} in part. This is not an approval."), in_part
+    return event, why, []
+
+
 def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            wait: float = 0, confirmed: Optional[Dict[int, str]] = None,
-           comment: Optional[str] = None, require_checks: bool = False) -> dict:
+           comment: Optional[str] = None, require_checks: bool = False,
+           refuted: Optional[Dict[int, str]] = None,
+           reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None) -> dict:
     """Posts the review of the pull request's head once its task is answered;
     before that, returns the task's state. Confirmed findings replace a
-    COMMENT posted for them. A comment reason turns an APPROVE into a
+    COMMENT posted for them; refuted concerns replace a COMMENT or a
+    REQUEST_CHANGES that the concerns alone held. A re-read, its task and
+    each (concern, refuting item), replaces either whatever the outcome
+    (pr_reread). A comment reason turns an APPROVE into a
     COMMENT that states it, and never raises an event. With require_checks,
     an APPROVE waits within `wait` for every check at the head to pass, and
     raises NotGreen instead of posting when one fails, is pending or none ran."""
@@ -696,23 +795,30 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if not path.is_file():
         raise TaskError(f"no read of #{number} at its head {head[:12]}: run pr-submit")
     record = json.loads(path.read_text(encoding="utf-8"))
-    if record["review"] and not confirmed:
+    confirmed, refuted = confirmed or {}, refuted or {}
+    if record["review"] and not confirmed and not refuted and not reread:
         return record
-    if record["review"] and record["review"]["event"] != COMMENT:
+    replaces = (COMMENT, REQUEST_CHANGES) if refuted or reread else (COMMENT,)
+    if record["review"] and record["review"]["event"] not in replaces:
         raise TaskError(f"#{number} at {head[:12]} already has a {record['review']['event']} review")
     if wait:
         board.wait(record["task_id"], wait)
-    view = board.get(record["task_id"])
-    checked = _confirmations(board, view, confirmed or {})
-    event, why = decide(view, (confirmed or {}).keys())
+    raw = board.get(record["task_id"])
+    labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
+    view, rows = pr_rules.apply(board, proj, record, raw, bool(labels), set(confirmed))
+    gone = _refutations(board, view, refuted, confirmed)
+    checked = _confirmations(board, raw, confirmed)
+    dropped = [(c, f"re-read {reread[0]}: {r['reason']}") for c, r in reread[1]] if reread else []
+    event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
     if event is None:
         return {**record, "state": view["state"]}
-    if checked and event != APPROVE:
-        raise TaskError(f"the confirmations leave this review a {event}: {why}")
-    labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
-    if event == APPROVE and labels and ((view.get("result") or {}).get("concerns") or checked):
-        event, why = REQUEST_CHANGES, (f"This pull request is labeled {', '.join(labels)}, so its "
-                                       "concerns are fixed before it is approved.")
+    if (checked or gone) and event != APPROVE and not reread:
+        raise TaskError(f"the hand checks leave this review a {event}: {why}")
+    event, why, in_part = _label_holds(view, labels, event, why, bool(checked), gone + dropped)
+    if (gone and not reread and event == REQUEST_CHANGES
+            and (record["review"] or {}).get("event") == event):
+        raise TaskError("the refutations leave a concern holding this review a "
+                        "REQUEST_CHANGES; nothing was posted")
     if comment is not None:
         event = COMMENT if event == APPROVE else event
         why = f"{why} Not an approval: {comment.strip()}".strip()
@@ -733,7 +839,11 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if record["review"]:
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = worker
-    record["review"] = _post(gh, proj, number, head, event, render(view, event, why, show, checked))
+    extra = pr_rules.body_lines(rows, lambda f, q: line_of(show(f), q))
+    record["review"] = _post(gh, proj, number, head, event,
+                             render(view, event, why, show, checked, gone, extra, reread))
+    pr_rules.keep_refuted(record, in_part, gone, reread)
+    pr_rules.keep(board, record, view, rows, gone + dropped)
     _note(record, note)
     _save(path, record)
     return record
@@ -777,9 +887,10 @@ def _concern_files(board: Board, record: dict) -> List[str]:
     if not record.get("task_id"):
         return list(record.get("concern_files") or [])
     result = board.get(record["task_id"]).get("result") or {}
-    files = {c["file"] for c in result.get("concerns", [])}
+    gone = {r["finding"] for r in (record.get("review") or {}).get("refuted") or []}
+    files = {c["file"] for c in result.get("concerns", []) if c["finding"] not in gone}
     for u in result.get("unverified", []):
-        item = board.sent_item(record["task_id"], u["finding"])
+        item = board.sent_item(record["task_id"], u["finding"]) if u["finding"] not in gone else None
         files.update([item["file"]] if item else [])
     return sorted(files)
 

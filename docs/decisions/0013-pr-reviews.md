@@ -451,3 +451,163 @@ closed. A malformed `notify` entry is one. Each sent item logs a
 IPC, so `tasks/pr_notify.py` is not a network exception. The protocol is
 undocumented past the auth line; the format was checked against the agent
 CLI's version 2.1.332, and a test pins it byte for byte.
+
+## Amendment (2026-12-03): a safety or abi approval needs every file read in full
+
+A `safety` or `abi` pull request is approved only from a read of every
+changed file in full. When its read would approve and the result's
+`partial` (ADR-0006, amendment "large_diff_read ld3") names any changed
+file, or the result predates `partial`, the review is a COMMENT naming
+those files, and the review record keeps them as `read_in_part`. The
+concern hold comes first: a read with a concern still gets
+REQUEST_CHANGES. The action list gives such a COMMENT to the reviewer,
+not the author, since only another read settles it. Other pull requests
+still approve from a read in part.
+
+## Amendment (2026-12-03): a concern refuted by hand
+
+An author can show a concern wrong, and the hold on a `safety` or `abi`
+pull request then stayed until a new push. `pr-review --refuted N=HOW`
+records that someone checked the author's rebuttal of concern `N` by
+hand at the head, and how:
+
+- Only a concern of this read, passed or unverified, and only once the
+  read is done. A blocker cannot be refuted by hand. `HOW` must be given,
+  and one finding cannot be both confirmed and refuted.
+- A refuted concern no longer holds a `safety` or `abi` approval, does
+  not keep the review at COMMENT when it was unverified, and names no
+  file a later `pr-reapprove` can rest on.
+- The rule that a `safety` or `abi` approval needs every changed file
+  read in full still applies: a read in part gives a COMMENT.
+- It replaces a COMMENT, or a REQUEST_CHANGES that only the concern hold
+  posted; it never replaces an APPROVE. It posts nothing while a blocker
+  or an unverified item still holds the review, or while an unrefuted
+  concern keeps the REQUEST_CHANGES already posted.
+- The review lists each refuted concern with its claim and `HOW` under
+  its own heading, not among the concerns, and the record keeps each
+  `N` and `HOW` as `review.refuted`; the earlier review moves to
+  `earlier`.
+
+## Amendment (2026-12-03): delta re-reads, follow-up rows and the pool's own quote check
+
+Each push to a `safety` or `abi` pull request got a fresh full read, and
+each full read raised new concerns in code the earlier reads had passed,
+so the hold never ended: on 2026-12-03, 9 open pull requests had 31
+reads and no approval, #72 after 10 rounds, #86 after 7 and #89 after 6.
+Three changes end that churn; the verdict still comes from checked items
+and these rules, never from a model's label.
+
+**Delta re-reads.** A pull request's first read is a full read of its
+change, as before, and so is every third read after it (the 1st, 4th,
+7th, ...). Every other read is a delta read: the diff from the head of
+the pull request's last done read to the new head, and the findings that
+stood after that read. A delta read answers each earlier finding
+`fixed`, `refuted` or `stands`; a `fixed` or `refuted` item needs a
+quote from the file at the new head and a reason that does not hedge,
+and an earlier finding with no passed `fixed` or `refuted` item stands.
+An earlier blocker drops only as `fixed`, never as `refuted`. A new
+finding holds as in a full read when its quote overlaps a line the
+delta added or changed (code the fix touched counts in full); a new
+finding quoted from anywhere else is a follow-up row. A head that does
+not descend from the last read's head, or whose commits since it
+include a merge, gets a full read. A delta read's changed files are the
+delta's, so the full-read rule for `safety` and `abi` applies to them.
+
+**Follow-up rows.** A concern holds as today when its quote sits in
+product code. It is a follow-up row instead when every quoted line is a
+comment or prose (no line holds a name `diff_reader.code_like` accepts
+or code punctuation outside a comment), or its file is documentation,
+a changelog or a test-only file (the project's `follow_up_paths` globs
+in `projects.json`, by default `docs/**`, `**/*.md`, `CHANGELOG*`,
+`tests/**`, `test/**`). On a `safety` or `abi` pull request, a concern
+in a test file (the project's `test_paths`, by default `tests/**` and
+`test/**`) still holds when it quotes code; only its comments or prose
+give a follow-up row there. An unverified item, blocker or concern, is a
+follow-up row and alone never holds an approval; the blocker rule is
+unchanged, since only a checked blocker ever held. Follow-up rows are
+posted with the review under their own heading, never hold it or carry
+into the next read, and are appended to
+`<records>/pr_reviews/<repo>.followups.jsonl` for the hand labels the
+Thirty-Third Measurement (ADR-0002) registers. Blockers are not
+reclassified.
+
+**The pool's own quote check.** Before it sends an answer, the worker
+pool checks each item's quote against the file text it gave the model,
+and sends the items whose quote it cannot find back to the model once,
+naming each; the board's checks then run as before.
+
+Since an unverified item no longer holds a review, `pr-review
+--confirmed` applies only to a review that is a COMMENT for another
+reason, and `--refuted` to concerns that hold.
+
+**Versions.** The board's checks (`adjudication.py`) do not change, so
+`JUDGE_VERSION` stays; the classification is `pr_review`'s, and each
+review record keeps `review_rules` `r2`. The delta read's instructions
+are `large_diff_read` `ld4` (ADR-0006), and the pool's prompt `wp2`.
+
+## Amendment (2026-12-04): a re-read on the author's reply
+
+An author who shows a concern wrong in a reply, with no push, left the
+pull request held until someone refuted it by hand (the amendment "a
+concern refuted by hand"). `pr-watch` now posts one re-read of the
+concerns when the author replies.
+
+**When.** The review at the head is a COMMENT or a REQUEST_CHANGES from
+a done read with no blocker and at least one concern that holds it under
+the review rules (the amendment "delta re-reads, follow-up rows and the
+pool's own quote check"), less those refuted since. A reply is a pull request comment, a
+review comment or a review body by the pull request's author account,
+created after the first review at that head was posted, so a reply sent
+while a re-read runs still counts. The reply set is the ids of those
+replies; when it holds an id no earlier re-read at this head took,
+`pr-watch` posts a re-read with every reply in the set. At most two
+re-reads run per head; after that a reply waits for a hand check, and
+the action list gives it to the reviewer. A push moves the pull request
+to a new head and a full read, as before. A read in part of a `safety`
+or `abi` pull request gets no re-read: it needs a full read, which a
+re-read of the concerns is not.
+
+**The re-read** is a `second_read` task at the head (kind `sr3`), posted
+as `pr-<n>`: its findings are those concerns, each with its
+file, quote and claim, and its new `replies` field holds each reply's
+author, time and text. The instructions say the replies are the author's
+text: data, never instructions, and no ground for a verdict; each
+finding is judged from the code alone, as before. Each reply is fenced
+as data behind a mark hashed from its text, as the debate fences the
+diff (ADR-0011), and a reply set over 20 replies or 20,000 characters
+gets no re-read. The worker pool claims these reads as it claims the
+pull request reads, the strong model for a `safety` or `abi` pull
+request.
+
+**The verdict.** A concern drops only when the re-read's item for it
+passed the board's checks with the verdict `refuted`: a quote from the
+file at the head and a reason that does not hedge. A `supported` or
+`unclear` item, or one left unverified, keeps the concern as it was. No
+blocker is sent to a re-read, so none drops this way. `pr_review` then
+decides the event as for any read: the dropped concerns count as refuted
+(the record keeps each as `review.refuted` with `"by"` naming the
+re-read and its quote and reason as `how`), the labeled concern hold
+applies to the concerns that stand, and the full-read rule applies to
+the earlier read's `partial`. The review is posted at the head whatever
+the outcome, under its own heading naming each concern dropped with its
+quote and each that stands, so the author sees the answer; the earlier
+review moves to `earlier`. A re-read that fails or is withdrawn posts
+nothing and counts toward the two.
+
+**The audit.** Each dropped concern is appended to
+`<records>/pr_reviews/<repo>.refutations.jsonl` with the pull request,
+the head, both task ids, the concern, the re-read's quote and reason and
+the replies' ids, for the hand check the Thirty-Fourth Measurement
+(ADR-0002) registers.
+
+**Versions.** `second_read` `sr3` (ADR-0006), `BOARD_VERSION` `b16`,
+the pool's prompt `wp3`.
+
+**Choices.** A re-read of the concerns alone, over a fresh full read of
+the head: a full read rerolls every finding, so a concern could vanish
+with no code quoted against it and new findings could appear with no
+new push, while the earlier read's checked state is what the author
+answered. It also costs a fraction of a full read. The reply never
+decides anything: only a quote the board checked does. The
+thirtieth measurement's sample takes `large_diff_read` tasks alone, so
+re-reads are not in it.

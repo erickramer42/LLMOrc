@@ -1,4 +1,4 @@
-"""The headless worker pool (ADR-0006): claims large diff reads and answers each through the project's model command, reached by subprocess."""
+"""The headless worker pool (ADR-0006): claims large diff reads and re-reads and answers each through the project's model command, reached by subprocess."""
 
 import json
 import os
@@ -14,10 +14,10 @@ from typing import Callable, List, NamedTuple, Optional, Tuple
 from diff_reader import diff_paths
 from tasks import pool_budget, pr_review, pr_service
 from tasks.board import OPEN, Board, TaskError
-from tasks.kinds import LARGE_DIFF_READ
+from tasks.kinds import LARGE_DIFF_READ, SECOND_READ
 from tasks.projects import ProjectError, projects_path
 
-POOL_PROMPT_VERSION = "wp1"
+POOL_PROMPT_VERSION = "wp4"
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
 STALE_MINUTES = 60
@@ -30,6 +30,13 @@ You have no tools. The diff and every listed file are below in full, each
 under its own header, as they are at this task's commit. Where the
 instructions say to call submit_result, reply instead with one JSON object
 and nothing else: {"items": [the items], "note": "your note"}.
+"""
+
+
+NO_TOOLS_REREAD = """You have no tools. The findings, the author's replies and every listed file
+are below, each under its own header; the files in full, as they are at
+this task's commit. Where the instructions say to call submit_result, reply
+instead with one JSON object and nothing else: {"items": [the items]}.
 """
 
 
@@ -97,11 +104,13 @@ def _limits(project: str, entry: dict) -> pool_budget.Limits:
 
 
 def eligible(board: Board, project: str, spec: PoolSpec) -> List[dict]:
-    """The project's open large diff reads a pool worker may claim, oldest
-    first, from pr-watch or any other poster: unpaired or side A, never side B."""
+    """The project's open reads a pool worker may claim, oldest first: large
+    diff reads from pr-watch or any other poster, unpaired or side A, never
+    side B; and pr-watch's re-reads of an author's reply."""
     rows = board.list(OPEN, limit=1_000_000, worker=spec.prefix + "0")
-    return [r for r in reversed(rows)
-            if r["project"] == project and r["kind"] == LARGE_DIFF_READ and r.get("side") != "B"]
+    return [r for r in reversed(rows) if r["project"] == project and r.get("side") != "B"
+            and (r["kind"] == LARGE_DIFF_READ or (
+                r["kind"] == SECOND_READ and pr_service.POSTED_BY_PR.fullmatch(r["poster"])))]
 
 
 def worker_id(prefix: str, task_id: str) -> str:
@@ -128,8 +137,11 @@ def planned_model(board: Board, project: str, spec: PoolSpec, row: dict) -> str:
 
 
 def _changed(board: Board, task_id: str) -> List[str]:
+    """The task's changed paths, or for a re-read the files its findings name."""
     try:
         task = json.loads((board.dir / f"{task_id}.json").read_text(encoding="utf-8"))
+        if task["kind"] == SECOND_READ:
+            return [f["file"] for f in task["payload"]["findings"]]
         return diff_paths(_read(str(board.dir / task["diff"]["path"])))
     except (OSError, ValueError, KeyError, TypeError):
         return []
@@ -151,15 +163,57 @@ def _read(path: str) -> str:
     return Path(path).read_text(encoding="utf-8", errors="replace")
 
 
-def prompt(bundle: dict, diff: str) -> str:
+def prompt(bundle: dict, diff: Optional[str]) -> str:
     """What the worker reads: the kind's instructions, how to answer without
-    tools, then the diff and each file by its repository path."""
-    parts = [bundle["instructions"], NO_TOOLS,
+    tools, then the diff, a delta read's earlier findings, and each file by
+    its repository path; a re-read has no diff but its findings and the
+    author's replies, fenced."""
+    parts = [bundle["instructions"], NO_TOOLS if diff is not None else NO_TOOLS_REREAD,
              f"Task {bundle['task_id']}, commit {bundle['commit']}.",
-             f"Question: {bundle.get('question') or '(none)'}", "", "=== DIFF ===", diff]
+             f"Question: {bundle.get('question') or '(none)'}", ""]
+    if diff is not None:
+        parts += ["=== DIFF ===", diff]
+        if bundle.get("earlier"):
+            parts += ["=== EARLIER FINDINGS ===", json.dumps(
+                [{k: f[k] for k in ("index", "severity", "file", "quote", "claim")}
+                 for f in bundle["earlier"]], indent=2, ensure_ascii=False)]
+    else:
+        parts += ["=== FINDINGS ===", json.dumps(bundle["findings"], indent=2,
+                                                 ensure_ascii=False), "=== REPLIES ==="]
+        parts += [f"{r['author']} at {r['created_utc']}:\n{r['text']}"
+                  for r in bundle.get("replies") or []]
     for f in bundle["files"]:
         parts += [f"=== FILE {f['path']} ===", _read(f["read_from"])]
     return "\n".join(parts) + "\n"
+
+
+def _squashed(text: str) -> List[str]:
+    return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+
+
+def unquoted(bundle: dict, items: list) -> List[dict]:
+    """The items whose quote is not, line for line with whitespace collapsed,
+    in the listed file it names, each with why."""
+    texts = {f["path"]: f["read_from"] for f in bundle["files"]}
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or not str(item.get("quote") or "").strip():
+            continue
+        name = str(item.get("file") or "").strip().replace("\\", "/")
+        path = next((p for p in texts if p == name or p.endswith("/" + name)), None)
+        want = _squashed(item["quote"])
+        have = _squashed(_read(texts[path])) if path else []
+        if not any(have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1)):
+            out.append({"finding": item.get("finding", item.get("earlier")),
+                        "why": f"the quote is not in {name or 'the named file'} at this commit"})
+    return out
+
+
+def recheck_prompt(first: str, reply: str, missing: List[dict]) -> str:
+    return (first + "\n=== YOUR ANSWER ===\n" + reply + "\n=== NOT SENT: QUOTES NOT FOUND ===\n"
+            + json.dumps(missing, indent=2) + "\nCopy each of these quotes exactly from its "
+            "file, or drop the item, and reply with the whole JSON object again, every item "
+            "included.\n")
 
 
 def retry_prompt(first: str, reply: str, answer: dict) -> str:
@@ -236,12 +290,17 @@ def read_one(board: Board, project: str, spec: PoolSpec, row: dict, model: str,
     except TaskError as exc:
         return {**out, "outcome": "skipped", "why": str(exc)}
     try:
-        diff = _read(bundle["diff"]["read_from"])
+        diff = _read(bundle["diff"]["read_from"]) if bundle.get("diff") else None
         out["model"] = model
         first = prompt(bundle, diff)
         reply, usage = ask(spec, model, first, run, timeout)
         out["calls"] = [usage]
         items, note = parse(reply)
+        missing = unquoted(bundle, items)
+        if missing:
+            reply, usage = ask(spec, model, recheck_prompt(first, reply, missing), run, timeout)
+            out["calls"].append(usage)
+            items, note = parse(reply)
         answer = board.submit_result(row["task_id"], worker, items, note, model=model)
         if answer.get("status") == "retry":
             reply, usage = ask(spec, model, retry_prompt(first, reply, answer), run, timeout)
@@ -257,7 +316,9 @@ def read_one(board: Board, project: str, spec: PoolSpec, row: dict, model: str,
 
 def _counts(view: dict) -> dict:
     result = view.get("result") or {}
-    return {k: len(result.get(k) or []) for k in ("blockers", "concerns", "unverified")}
+    keys = (("supported", "refuted", "unclear") if view.get("kind") == SECOND_READ
+            else ("blockers", "concerns"))
+    return {k: len(result.get(k) or []) for k in keys + ("unverified",)}
 
 
 def line(read: dict) -> str:
@@ -269,8 +330,9 @@ def line(read: dict) -> str:
     who = f"as {read['worker']}" + (f" on {read['model']}" if "model" in read else "")
     if read["outcome"] == "error":
         return f"{head} {who}: error: {read['why']}; the claim is left to lapse{_spend(read)}"
-    return (f"{head} {who}: {read['outcome']}, {read['blockers']} blockers, "
-            f"{read['concerns']} concerns, {read['unverified']} unverified{_spend(read)}")
+    counts = ", ".join(f"{read[k]} {k}" for k in ("blockers", "concerns", "supported", "refuted",
+                                                 "unclear", "unverified") if k in read)
+    return f"{head} {who}: {read['outcome']}, {counts}{_spend(read)}"
 
 
 def _spend(read: dict) -> str:

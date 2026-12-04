@@ -589,10 +589,10 @@ class TaskToolTests(ServerTestCase):
         claimed, found, _, empty = self.calls(
             ("claim_task", {"task_id": posted[0]}),
             ("submit_result", {"task_id": posted[0], "items": [blocker],
-                               "note": "Read core/a.cpp."}),
+                               "note": "Read core/a.cpp (full)."}),
             ("claim_task", {"task_id": posted[1]}),
             ("submit_result", {"task_id": posted[1], "items": [],
-                               "note": "Read a.cpp; nothing found."}))
+                               "note": "Read a.cpp (full); nothing found."}))
         self.assertTrue(Path(claimed.structured_content["diff"]["read_from"]).is_file())
         self.assertEqual(found.structured_content["result"]["blockers"][0]["claim"],
                          blocker["claim"])
