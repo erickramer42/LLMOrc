@@ -1,16 +1,17 @@
-"""How a pull request read's findings count toward its review, review rules r3 (ADR-0013): delta reads, earlier findings, frozen code, follow-up rows and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r4 (ADR-0013): delta reads, earlier findings, frozen code, follow-up rows and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from diff_reader import IDENT, code_like
 from tasks import kinds
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 
-REVIEW_RULES = "r3"
+REVIEW_RULES = "r4"
+SIDE_B = 2 * kinds.MAX_FINDINGS
 FROZEN = "frozen code"
 FULL_EVERY = 3
 C_LIKE = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".cs", ".java", ".js",
@@ -112,30 +113,41 @@ def plan(proj: Project, records: List[dict], head: str) -> dict:
             "earlier_findings": [{k: f[k] for k in STANDING_KEYS} for f in last["standing"]]}
 
 
-def frozen(board: Board, proj: Project, records: List[dict], head: str) -> dict:
+def is_new(finding: int) -> bool:
+    """A finding the read made, not an earlier one it judged; either side's."""
+    return finding % SIDE_B < kinds.MAX_FINDINGS
+
+
+def sent(board: Board, view: dict, unverified: dict) -> Optional[dict]:
+    """The item a worker sent for an unverified finding."""
+    return unverified.get("item") or board.sent_item(view["task_id"], unverified["finding"])
+
+
+def frozen(board: Board, proj: Project, records: List[dict], head: str,
+           view_of: Optional[Callable[[dict], dict]] = None) -> dict:
     """frozen_from, the head of the pull request's first full read that was
     done and reviewed, with frozen_files, the files that read changed and
-    marked read in full, and frozen_partial, those it changed and did not;
-    empty at that head, or when the read predates the marks or git cannot
-    diff it."""
+    marked read in full (by both first readers), and frozen_partial, those
+    it changed and did not; empty at that head, when the read predates the
+    marks, rests on one of two first readers, or git cannot diff it."""
     for r in sorted(records, key=lambda r: (r["created_utc"], r.get("round", 0))):
         if not (r.get("task_id") and r.get("review") and r.get("read", "full") == "full"):
             continue
         try:
-            view = board.peek(r["task_id"])
+            view = view_of(r) if view_of else board.peek(r["task_id"])
         except TaskError:
             continue
         if view["state"] != DONE:
             continue
         result = view.get("result") or {}
-        if r["head"] == head or "partial" not in result:
+        if r["head"] == head or "partial" not in result or view.get("one_side"):
             return {}
         try:
             changed = proj.diff(r["base"], r["head"])[1]
         except ProjectError:
             return {}
-        part = sorted(set(result["partial"]) | set(kinds.partial(result.get("note") or "",
-                                                                 changed)))
+        part = sorted(set(result.get("partial_any", result["partial"]))
+                      | set(kinds.partial(result.get("note") or "", changed)))
         return {"frozen_from": r["head"], "frozen_files": [p for p in changed if p not in part],
                 "frozen_partial": part}
     return {}
@@ -218,9 +230,9 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             why = _follow_up(item, proj, labeled, lines, record["head"], frozen)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     for u in result.get("unverified") or []:
-        sent = board.sent_item(view["task_id"], u["finding"])
-        if u["finding"] < kinds.MAX_FINDINGS and u["finding"] not in confirmed and sent:
-            followups.append({**sent, "why": f"unverified: {u['why']}"})
+        item = sent(board, view, u)
+        if is_new(u["finding"]) and u["finding"] not in confirmed and item:
+            followups.append({**item, "why": f"unverified: {u['why']}"})
     stand, dropped = _earlier(record, result)
     held["blockers"] += [f for f in stand if f["severity"] == "blocker"]
     held["concerns"] += [f for f in stand if f["severity"] == "concern"]
@@ -319,6 +331,8 @@ def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[di
         for f in record["review"]["followups"]:
             out.write(json.dumps({"pr": record["pr"], "head": record["head"],
                                   "read": record["task_id"], "round": record.get("round"),
+                                  **({"pair_task": record["pair_task"]}
+                                     if record.get("first_readers") else {}),
                                   "event": record["review"]["event"],
                                   "posted_utc": record["review"]["posted_utc"], **f},
                                  ensure_ascii=False) + "\n")

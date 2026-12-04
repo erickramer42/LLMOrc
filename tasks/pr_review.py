@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
-from tasks import kinds, pr_rules
+from tasks import kinds, pr_pair, pr_rules
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.projects import Project, ProjectError, load_project
 
@@ -481,7 +481,7 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
     diff = view.get("diff") or {}
     out = [f"Reviewed {view['commit'][:12]} against {str(diff.get('base', ''))[:12]}: "
            f"{diff.get('changed_lines')} changed lines in {diff.get('changed_files')} files, "
-           f"read by {_reader(view.get('worker'))}."]
+           f"{pr_pair.readers(view, _reader)}."]
     if why:
         out += ["", why]
     result = view.get("result") or {}
@@ -579,10 +579,10 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
 def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            pair: Optional[bool] = None, fresh: bool = False) -> dict:
     """Posts a large_diff_read of the pull request's change at its head, or a
-    COMMENT when the change is over the kind's cap. With pair None, the read is
-    posted as a pair when the project's pair rule covers the change; True
-    always pairs, False never. Side A's copy is the record's task, whose
-    answer a review posts; side B's is pair_task, measured only. With fresh,
+    COMMENT when the change is over the kind's cap. A pair (pr_pair.sides)
+    keeps side A's copy as the record's task and side B's as pair_task: two
+    first readers whose review takes both answers, or side B measured only
+    under a rule without first_read. With fresh,
     a read at the head that failed or was withdrawn before any review is
     replaced, at most FRESH_READS times, and kept in earlier_reads."""
     proj = github_project(board, project)
@@ -601,15 +601,13 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         _, changed, lines, files = proj.diff(base, head)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head and base into the clone") from None
-    if pair and proj.pair is None:
-        raise TaskError(f"project {project!r} has no pair rule in projects.json")
-    sides = (proj.pair.sides if proj.pair and (pair or (
-        pair is None and proj.pair.covers(changed, pull["labels"]))) else None)
     records = [r for _, r in pr_records(board, proj.github, number)]
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
               **pr_rules.plan(proj, records, head)}
-    record.update(pr_rules.frozen(board, proj, records, head))
+    record.update(pr_rules.frozen(board, proj, records, head,
+                                  lambda r: pr_pair.view(board, proj, r)))
+    sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "
@@ -647,7 +645,7 @@ def _earlier_reads(board: Board, record: dict) -> List[dict]:
     at = f"#{record['pr']} at {record['head'][:12]}"
     if record.get("review") or not record.get("task_id"):
         raise TaskError(f"{at} already has a review")
-    view = board.peek(record["task_id"])
+    view = {**board.peek(record["task_id"]), "state": pr_pair.state(board, record)}
     if view["state"] not in (FAILED, WITHDRAWN):
         raise TaskError(f"{at}: read {record['task_id']} is {view['state']}; only a failed "
                         "or withdrawn read is replaced")
@@ -697,7 +695,7 @@ def prune_worktrees(board: Board, proj: Project) -> List[str]:
         if not tree or record.get("worktree_removed_utc"):
             continue
         try:
-            state = board.peek(record["task_id"])["state"] if record.get("task_id") else None
+            state = pr_pair.state(board, record) if record.get("task_id") else None
         except TaskError:
             continue
         if not record.get("review") and state not in (FAILED, WITHDRAWN):
@@ -718,10 +716,10 @@ def prune_worktrees(board: Board, proj: Project) -> List[str]:
 
 
 def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[Tuple[dict, str]]:
-    unverified = {u["finding"] for u in (view.get("result") or {}).get("unverified", [])}
+    unverified = {u["finding"]: u for u in (view.get("result") or {}).get("unverified", [])}
     out = []
     for finding, how in sorted(confirmed.items()):
-        item = board.sent_item(view["task_id"], finding) if finding in unverified else None
+        item = pr_rules.sent(board, view, unverified[finding]) if finding in unverified else None
         if item is None:
             raise TaskError(f"finding {finding} is not unverified in this read")
         if item.get("severity") != "concern":
@@ -736,13 +734,17 @@ def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[
 def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: bool,
                  gone: List[Tuple[dict, str]]) -> Tuple[str, str, List[str]]:
     """A safety or abi approval held: REQUEST_CHANGES while a concern stands
-    or was confirmed by hand, else COMMENT while a changed file was read in
-    part. Returns the event, why, and the files read in part."""
+    or was confirmed by hand, else COMMENT while one of two first readers
+    did not answer or a changed file was read in part. Returns the event,
+    why, and the files read in part."""
     if event != APPROVE or not labels:
         return event, why, []
     if _standing((view.get("result") or {}).get("concerns") or [], gone) or checked:
         return REQUEST_CHANGES, (f"This pull request is labeled {', '.join(labels)}, so its "
                                  "concerns are fixed before it is approved."), []
+    if view.get("one_side"):
+        return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so it is approved "
+                         "only when both first readers answered. This is not an approval."), []
     in_part = _read_in_part(view)
     if in_part:
         return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so it is approved "
@@ -784,8 +786,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if record["review"] and record["review"]["event"] not in replaces:
         raise TaskError(f"#{number} at {head[:12]} already has a {record['review']['event']} review")
     if wait:
-        board.wait(record["task_id"], wait)
-    raw = board.get(record["task_id"])
+        pr_pair.wait(board, record, wait)
+    raw = pr_pair.view(board, proj, record, board.get)
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     view, rows = pr_rules.apply(board, proj, record, raw, bool(labels), set(confirmed))
     view, gone = pr_rules.refutations(board, view, record, refuted, confirmed)
@@ -805,10 +807,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if comment is not None:
         event = COMMENT if event == APPROVE else event
         why = f"{why} Not an approval: {comment.strip()}".strip()
-    worker = view.get("worker")
-    if proj.workers and worker not in proj.workers:
-        raise TaskError(f"#{number} was read by {worker or 'no worker'}, not one of "
-                        f"{proj.name}'s workers in projects.json; nothing was posted")
+    _known_readers(proj, number, view)
     note = check_attribution(gh, proj, number) if event == APPROVE else ""
     if event == APPROVE and require_checks:
         passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
@@ -821,15 +820,23 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
             return None
     if record["review"]:
         record.setdefault("earlier", []).append(record["review"])
-    record["worker"] = worker
+    record["worker"] = view.get("worker")
     extra = pr_rules.body_lines(rows, lambda f, q: line_of(show(f), q))
     record["review"] = _post(gh, proj, number, head, event,
                              render(view, event, why, show, checked, gone, extra, reread))
     pr_rules.keep_refuted(record, in_part, gone, reread)
     pr_rules.keep(board, record, view, rows, gone + dropped)
+    pr_pair.settle(board, record, view)
     _note(record, note)
     _save(path, record)
     return record
+
+
+def _known_readers(proj: Project, number: int, view: dict) -> None:
+    for worker in pr_pair.workers(view):
+        if proj.workers and worker not in proj.workers:
+            raise TaskError(f"#{number} was read by {worker or 'no worker'}, not one of "
+                            f"{proj.name}'s workers in projects.json; nothing was posted")
 
 
 def _note(record: dict, note: str) -> None:
@@ -866,14 +873,15 @@ def _posted(board: Board, repo: str, number: int) -> List[dict]:
                   key=lambda r: r["review"]["posted_utc"], reverse=True)
 
 
-def _concern_files(board: Board, record: dict) -> List[str]:
+def _concern_files(board: Board, proj: Project, record: dict) -> List[str]:
     if not record.get("task_id"):
         return list(record.get("concern_files") or [])
-    result = board.get(record["task_id"]).get("result") or {}
+    view = pr_pair.view(board, proj, record, board.get)
+    result = view.get("result") or {}
     gone = {r["finding"] for r in (record.get("review") or {}).get("refuted") or []}
     files = {c["file"] for c in result.get("concerns", []) if c["finding"] not in gone}
     for u in result.get("unverified", []):
-        item = board.sent_item(record["task_id"], u["finding"]) if u["finding"] not in gone else None
+        item = pr_rules.sent(board, view, u) if u["finding"] not in gone else None
         files.update([item["file"]] if item else [])
     return sorted(files)
 
@@ -936,7 +944,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
                          .split("\0") if n)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None
-    files = _concern_files(board, prior)
+    files = _concern_files(board, proj, prior)
     outside = [n for n in changed if n not in files]
     base, gone = prior["base"], None
     if not commits or outside:

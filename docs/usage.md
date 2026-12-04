@@ -397,6 +397,13 @@ post a read twice when the change touches a listed path prefix or the pull
 request carries a listed label; `pr-submit --pair` pairs any read. The
 review posts side A's answer alone, side B's is measured only, and a push
 withdraws side B only with side A (ADR-0006, amendment of 2026-12-03).
+With `"first_read": true` instead of `paths` and `labels`, the pair is
+each pull request's first full read, two first readers: the review takes
+the union of both sides' findings, side B's numbered from 200, and waits
+up to `wait_minutes` (default 60) for the second side before it posts on
+the one that answered, never approving a safety or abi pull request from
+one side. Later reads stay single (ADR-0013, amendment "two first
+readers, review rules r4").
 
 The review names the worker that read the change; a `workers` list in
 `projects.json` limits which workers' reads are posted. An `unrun_cancels`
@@ -577,7 +584,8 @@ schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
 
 ### The headless worker pool
 
-`worker-pool` claims the open large diff reads, side A or unpaired,
+`worker-pool` claims the open large diff reads, side A or unpaired, and
+side B of two first readers on the other model,
 whether `pr-watch` or a session posted them, and answers each with the model command in the project's
 `pool` entry, the diff and files piped in
 ([ADR-0006](decisions/0006-task-board.md), amendment of 2026-12-03). One

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import pr_reread, pr_review
+from tasks import pr_pair, pr_reread, pr_review
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_review import Attributed, GitHub, NotEligible, NotGreen
 from tasks.projects import Project, ProjectError
@@ -98,7 +98,9 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
             if acted:
                 return acted
         return f"reviewed: {record['review']['event']} at {head[:12]}"
-    view = board.peek(record["task_id"])
+    view = pr_pair.view(board, proj, record)
+    if view["state"] in (OPEN, CLAIMED) and "sides" in view:
+        return "waiting: " + pr_pair.waiting(view)
     if view["state"] in (OPEN, CLAIMED):
         by = f" by {view['worker']}" if view.get("worker") else ""
         return f"waiting: read {record['task_id']} is {view['state']}{by}{_reopened(view)}"
@@ -171,12 +173,14 @@ def _not_green(what: str, exc: NotGreen) -> str:
 
 
 def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) -> List[str]:
-    """Withdraws this pull request's open reads at older heads."""
+    """Withdraws this pull request's open reads at older heads: side B of a
+    measured pair only with side A, either of two first readers alone."""
     out = []
     for _, record in pr_review.pr_records(board, proj.github, number):
         if record["head"] == head or not record.get("task_id") or record.get("review"):
             continue
-        if board.peek(record["task_id"])["state"] not in (OPEN, CLAIMED):
+        if (not pr_pair.is_union(record)
+                and board.peek(record["task_id"])["state"] not in (OPEN, CLAIMED)):
             continue
         for task_id in filter(None, (record["task_id"], record.get("pair_task"))):
             if board.peek(task_id)["state"] in (OPEN, CLAIMED):

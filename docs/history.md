@@ -466,6 +466,15 @@ changed.
   naming frozen code, a
   blocker there still holds, and code changed since holds in full
   (ADR-0013 amendment; ADR-0002, Thirty-Fifth Measurement). Tests 439.
+- The plan takes the latest round as the last read when two reviews
+  share a second; a tie had let a round read as a delta from an older
+  head. Tests 440.
+- Two first readers (review rules r4): a pull request's first full read
+  goes to two readers, in the pool on different models, and its review
+  takes the union of their findings, waiting up to 60 minutes for the
+  second; one side alone never approves a safety or abi pull request,
+  and a file freezes only when both read it in full (ADR-0013 and
+  ADR-0006 amendments; ADR-0002, Thirty-Fifth Measurement). Tests 447.
 
 ## Features and measurements, in detail
 

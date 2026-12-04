@@ -596,3 +596,14 @@ finding stood. The prompt now lists them under their own header, each
 with its index, severity, file, quote and claim, after the diff
 (`POOL_PROMPT_VERSION` `wp4`). A read without earlier findings gets the
 same prompt as before.
+
+## Amendment (2026-12-04): the pool reads both first readers
+
+A pull request's two first readers (ADR-0013, amendment "two first
+readers, review rules r4") may both be held for the pool's workers. The
+pool claims side B of such a pair, never side B of a measured pair, and
+reads it on the model side A does not get: the light one when the
+change takes the strong one, else the strong one, so the two sides
+differ. Each ledger entry names its side, and both sides count toward
+the day's budget; past the daily cap a strong-model side waits like any
+strong read, and the review posts on the other side after the wait.

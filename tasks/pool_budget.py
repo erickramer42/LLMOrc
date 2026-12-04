@@ -37,6 +37,7 @@ def entry(read: dict, when: datetime) -> dict:
     calls = read.get("calls") or []
     return {"time": when.astimezone().isoformat(timespec="seconds"), "day": day_of(when),
             "task_id": read["task_id"], "pr": read["pr"], "poster": read.get("poster"),
+            "side": read.get("side"),
             "worker": read["worker"], "model": read.get("model"), "outcome": read["outcome"],
             "calls": len(calls), "turns": sum(c.get("num_turns") or 0 for c in calls),
             "cost_usd": round(sum(c["total_cost_usd"] for c in calls), 4),

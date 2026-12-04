@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from tasks import kinds, pr_review, pr_rules
+from tasks import kinds, pr_pair, pr_review, pr_rules
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.projects import Project
 
@@ -93,7 +93,7 @@ def step(board: Board, proj: Project, gh: pr_review.GitHub, number: int, path: P
         if line is not None:
             return line
         pr_review._save(path, record)
-    view = board.get(record["task_id"])
+    view = pr_pair.view(board, proj, record, board.get)
     items = concerns(board, proj, record, view)
     labeled = pr_review.FULL_READ_LABELS.intersection(record.get("labels") or [])
     if not items or (labeled and pr_review._read_in_part(view)):

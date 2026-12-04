@@ -76,7 +76,8 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tasks/kinds.py` | The task kinds, `second_read` and `large_diff_read`: each one's payload, item shape, what the board checks, the submitter's result and the worker's instructions (model-facing, versioned). |
 | `tasks/pr_review.py` | A pull request to a `large_diff_read` at its head, and the checked answer to a GitHub review whose event follows rules ([ADR-0013](decisions/0013-pr-reviews.md)). The one `tasks` module with network access: `gh` with the token in `LLMORC_GH_TOKEN`, and `git fetch` over https with none. |
 | `tasks/pr_reread.py` | The re-read of a review's concerns when the pull request's author replies ([ADR-0013](decisions/0013-pr-reviews.md)): the trigger, the second read with the replies fenced, the review it posts and the refutations file. |
-| `tasks/pr_rules.py` | Review rules r3 ([ADR-0013](decisions/0013-pr-reviews.md)): full or delta reads, the earlier findings a delta read judges, frozen code since the first full read, follow-up rows by where a quote sits, and what each review keeps standing. |
+| `tasks/pr_rules.py` | Review rules r4 ([ADR-0013](decisions/0013-pr-reviews.md)): full or delta reads, the earlier findings a delta read judges, frozen code since the first full read, follow-up rows by where a quote sits, and what each review keeps standing. |
+| `tasks/pr_pair.py` | Two first readers ([ADR-0013](decisions/0013-pr-reviews.md)): which read pairs, when a pair settles or times out, the union of both sides' findings, and what the review keeps of each side. |
 | `tasks/pr_watch.py` | `pr-watch`: one pass over a project's open pull requests, taking each one's next safe step through `pr_review`; the holds file. |
 | `tasks/pr_actions.py` | The action list `pr-watch-service` rewrites: whose move each open pull request and read waits on, since when, and which are red ([ADR-0013](decisions/0013-pr-reviews.md)); what `pr-actions` prints. |
 | `tasks/pr_notify.py` | Sends the author's agent session each pull request newly at the author's move, once, over its local messaging pipe, and saves that session's socket for `pr-notify-inbox` ([ADR-0013](decisions/0013-pr-reviews.md)). |
@@ -94,7 +95,8 @@ Work one session posts for another agent, with each answer's quotes checked befo
 | `tests/test_pr_review.py` | Pull request reviews against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch` against the same fake. |
 | `tests/test_pr_service.py` | The scheduled pass against the same fake. |
-| `tests/test_pr_rules.py` | Review rules r3 against the same fake. |
+| `tests/test_pr_rules.py` | Review rules r4 against the same fake. |
+| `tests/test_pr_pair.py` | Two first readers against the same fake. |
 | `tests/test_pr_reread.py` | The re-read on the author's reply against the same fake. |
 | `tests/test_pr_notify.py` | The push to the author's session: its wire format, a real pipe or socket, each item once. |
 | `tests/test_worker_pool.py` | The worker pool with the model command and `gh` faked: which reads it claims, the model, the pool entry's checks, the retry, failures that send nothing, the cap on reads at once, and the day budget's ledger and stages. |
@@ -197,7 +199,8 @@ Short answers for a hosted agent about builds, tests, findings and mutants, with
 | `tests/test_pr_review.py` | Pull request reviews: the event rules, the body, one review per head, the cap, the denylist and the token, checks before an approval, the worker list, the worktree `pr-submit` makes, and re-approvals, against a fake `gh`. |
 | `tests/test_pr_watch.py` | `pr-watch`: each push's next step in turn, withdrawals, holds, drafts and an unfetched head. |
 | `tests/test_pr_service.py` | The scheduled pass: one at a time, its health file and thresholds, the action list and when an item turns red, the token kept out of what it writes, log rotation and the fetch of missing commits. |
-| `tests/test_pr_rules.py` | Review rules r3: follow-up rows by where a quote sits and by label, delta reads judging earlier findings, frozen code in later full and delta reads, and the full read every third round. |
+| `tests/test_pr_rules.py` | Review rules r4: follow-up rows by where a quote sits and by label, delta reads judging earlier findings, frozen code in later full and delta reads, the full read every third round, and the last read when reviews share a second. |
+| `tests/test_pr_pair.py` | Two first readers: the union by file and overlapping quote, a file frozen only when both read it in full, the wait and one-sided review with no safety approval, a push withdrawing either side, and a failed pair read again. |
 | `tests/test_pr_reread.py` | The re-read on the author's reply: the fenced replies, a checked refutation lifting the hold, a kept concern, the cap of two, and the pool's claim of it. |
 | `tests/test_pr_notify.py` | The push to the author's session: the frames pinned byte for byte, every byte over one real pipe or socket, the hook command, each item sent once and kept while the session is closed. |
 | `tests/test_profiles.py` | Project profiles: Havne's composed prompts, layer notes, path-to-layer table, transcripts and fingerprints pinned byte for byte; the toy profile's review of its fixture; `--project` selection ([ADR-0016](decisions/0016-project-profiles.md)). |

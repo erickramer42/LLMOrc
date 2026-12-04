@@ -21,7 +21,7 @@
                "strong_model": "<strong model id>", "light_model": "<light model id>",
                "strong_paths": ["core/"], "workers": "strong-worker-pool-",
                "daily_usd": 75, "light_overflow_usd": 25},
-      "pair": {"sides": [["strong-worker-*"], ["other-worker"]], "paths": ["core/"], "labels": ["safety"]}
+      "pair": {"sides": [["strong-worker-*"], ["other-worker"]], "first_read": true, "wait_minutes": 60}
     }
   }
 }

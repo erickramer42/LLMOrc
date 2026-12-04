@@ -18,6 +18,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
 CLAIM_MINUTES = 60
+PAIR_WAIT_MINUTES = 60
 FOLLOW_UP_PATHS = ("docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**")
 TEST_PATHS = ("tests/**", "test/**")
 
@@ -27,10 +28,14 @@ class ProjectError(ValueError):
 
 
 class PairRule(NamedTuple):
-    """Which pull request reads pr-submit posts as a pair, and each side's workers."""
+    """Which pull request reads pr-submit posts as a pair, and each side's
+    workers; with first_read, each pull request's first full read, whose
+    review takes both sides' findings after waiting up to wait_minutes."""
     sides: Tuple[Tuple[str, ...], ...]
     paths: Tuple[str, ...]
     labels: Tuple[str, ...]
+    first_read: bool = False
+    wait_minutes: int = PAIR_WAIT_MINUTES
 
     def covers(self, changed: List[str], labels: List[str]) -> bool:
         return (bool(set(labels) & set(self.labels))
@@ -296,6 +301,15 @@ def _pair_rule(entry, name: str) -> Optional[PairRule]:
     if (not isinstance(sides, list) or len(sides) != 2
             or not all(isinstance(side, list) and side for side in sides)):
         raise ProjectError(f"project {name!r}: pair.sides takes two lists of worker patterns")
-    return PairRule(tuple(tuple(str(w) for w in side) for side in sides),
+    rule = PairRule(tuple(tuple(str(w) for w in side) for side in sides),
                     tuple(str(p) for p in entry.get("paths", [])),
                     tuple(str(label) for label in entry.get("labels", [])))
+    first, wait = entry.get("first_read", False), entry.get("wait_minutes", PAIR_WAIT_MINUTES)
+    if not isinstance(first, bool):
+        raise ProjectError(f"project {name!r}: pair.first_read takes true or false")
+    if first and (rule.paths or rule.labels):
+        raise ProjectError(f"project {name!r}: pair.first_read pairs every first full read; "
+                           "drop pair.paths and pair.labels")
+    if isinstance(wait, bool) or not isinstance(wait, int) or wait < 1:
+        raise ProjectError(f"project {name!r}: pair.wait_minutes takes a whole number, 1 or more")
+    return rule._replace(first_read=first, wait_minutes=wait)

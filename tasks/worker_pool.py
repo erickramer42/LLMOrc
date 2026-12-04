@@ -105,12 +105,21 @@ def _limits(project: str, entry: dict) -> pool_budget.Limits:
 
 def eligible(board: Board, project: str, spec: PoolSpec) -> List[dict]:
     """The project's open reads a pool worker may claim, oldest first: large
-    diff reads from pr-watch or any other poster, unpaired or side A, never
-    side B; and pr-watch's re-reads of an author's reply."""
+    diff reads from pr-watch or any other poster, unpaired, side A, or side
+    B of two first readers, never side B of a measured pair; and pr-watch's
+    re-reads of an author's reply."""
     rows = board.list(OPEN, limit=1_000_000, worker=spec.prefix + "0")
-    return [r for r in reversed(rows) if r["project"] == project and r.get("side") != "B"
+    return [r for r in reversed(rows) if r["project"] == project
+            and (r.get("side") != "B" or second_reader(board, project, r))
             and (r["kind"] == LARGE_DIFF_READ or (
                 r["kind"] == SECOND_READ and pr_service.POSTED_BY_PR.fullmatch(r["poster"])))]
+
+
+def second_reader(board: Board, project: str, row: dict) -> bool:
+    """Whether the read is side B of a pull request's two first readers."""
+    record = record_of(board, project, row)
+    return bool(record and record.get("first_readers")
+                and record.get("pair_task") == row["task_id"])
 
 
 def worker_id(prefix: str, task_id: str) -> str:
@@ -130,10 +139,13 @@ def choose_model(changed: List[str], labels: Optional[List[str]], spec: PoolSpec
 def planned_model(board: Board, project: str, spec: PoolSpec, row: dict) -> str:
     """The model for an open read, chosen before the claim from the task's diff
     on the board and the pull request's labels; the strong one when the diff
-    cannot be read."""
+    cannot be read. Side B of two first readers takes the other model."""
     pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
     labels = labels_of(board, project, int(pr[1]), row["commit"]) if pr else []
-    return choose_model(_changed(board, row["task_id"]), labels, spec)
+    model = choose_model(_changed(board, row["task_id"]), labels, spec)
+    if row.get("side") == "B" and second_reader(board, project, row):
+        return spec.light if model == spec.strong else spec.strong
+    return model
 
 
 def _changed(board: Board, task_id: str) -> List[str]:
@@ -147,15 +159,25 @@ def _changed(board: Board, task_id: str) -> List[str]:
         return []
 
 
-def labels_of(board: Board, project: str, number: int, head: str) -> Optional[List[str]]:
-    """The labels pr-submit saw on the pull request, or None when not recorded."""
+def _record(board: Board, project: str, number: int, head: str) -> Optional[dict]:
     try:
         repo = pr_review.github_project(board, project).github
-        record = json.loads(pr_review.record_path(board, repo, number, head)
-                            .read_text(encoding="utf-8"))
+        return json.loads(pr_review.record_path(board, repo, number, head)
+                          .read_text(encoding="utf-8"))
     except (TaskError, ProjectError, OSError, json.JSONDecodeError):
         return None
-    labels = record.get("labels")
+
+
+def record_of(board: Board, project: str, row: dict) -> Optional[dict]:
+    """The pr-submit record of a read pr-watch posted, or None."""
+    pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
+    return _record(board, project, int(pr[1]), row["commit"]) if pr else None
+
+
+def labels_of(board: Board, project: str, number: int, head: str) -> Optional[List[str]]:
+    """The labels pr-submit saw on the pull request, or None when not recorded."""
+    record = _record(board, project, number, head)
+    labels = (record or {}).get("labels")
     return labels if isinstance(labels, list) else None
 
 

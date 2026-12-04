@@ -700,3 +700,62 @@ stop. The first full read's head, not the last read's, because the
 churn is in code a reader already passed; code an earlier fix changed
 was never passed by a full read, so it holds, and so does code a first
 read had in part: a large first read can leave most files in part.
+
+
+## Amendment (2026-12-04): two first readers, review rules r4
+
+Of the findings that came after a pull request's first round, 39% were
+in code the first read had and missed (ADR-0002, Thirty-Fifth
+Measurement). One more reader on the first read costs one read; each
+later round costs one too.
+
+**The pair.** A `pair` rule in `projects.json` with `"first_read": true`
+posts each pull request's first full read as a pair, side A and side B
+held for each side's worker patterns. The first read is a full read made
+while no read of the pull request at another head was done and reviewed;
+a fresh read after a failed or withdrawn one at the same head pairs
+again. Later reads, full ones included, stay single. Such a rule takes
+no `paths` or `labels`; a rule without `first_read` keeps the measured
+pair of the amendment of 2026-12-03 (side B measured only).
+`pr-submit --pair` pairs a full read under the rule, and refuses a delta
+read. The record keeps `pair_task` and `first_readers` (`wait_minutes`,
+default 60, and `until_utc`), so the 35th measurement can tell pair
+reads apart; each follow-up row of such a read names its `pair_task`.
+
+**The union.** The review takes both sides' passed findings. Side A's
+keep their numbers and side B's are numbered from 200 (`SIDE_B`, twice
+`MAX_FINDINGS`, past the earlier findings' 100 to 199), so `--refuted`
+and `--confirmed` name either side's. A finding of one side in the same
+file as one of the other, with quotes that share a line at the head (or,
+when either quote cannot be located, one quote holding the other with
+whitespace collapsed), is one finding: the blocker of the two, else side
+A's, with `sides` naming both and `also` the other's number. A changed
+file counts as read in full, or as named, when either side read it in
+full or named it, since the review stands on both reads. The posted
+review keeps `first_readers`: each side's task, state and worker, the
+side it went without, and the merged pairs.
+
+**The wait.** The review waits while a side is open or claimed, until
+one side has answered and `until_utc` has passed; then it posts on the
+side that answered, says in its first line which reader it rests on and
+what the other did, and withdraws the other. A side that failed or was
+withdrawn is not waited for. When both fail or are withdrawn, the read
+is failed or withdrawn as one, and pr-watch's fresh read replaces both.
+A safety or abi pull request is never approved from one side: an
+approval becomes a COMMENT saying both first readers must answer. A push
+withdraws either side still open, not only side B with side A.
+
+**Frozen code from the pair.** `frozen_from` comes from the pair's
+merged read: a file freezes only when both sides marked it read in full,
+and a first read that rests on one side freezes nothing, so the next
+reads keep the delta rule.
+
+**Versions.** `review_rules` `r4`. The board, the kinds and the judge do
+not change: `JUDGE_VERSION`, `ld4`, `sr3` and board b16 stay.
+
+**Choices.** The blocker of a merged pair stands, since a blocker's
+claim passed the stricter hedge check. Coverage for an approval is the
+union of the two reads, but freezing needs both, because frozen code
+stops later reads from holding there. The wait starts when the read is
+posted, not when it is claimed: a side the budget holds back would
+otherwise wait forever.

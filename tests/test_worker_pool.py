@@ -115,6 +115,17 @@ class PoolTests(PullTestCase):
         self.assertIn(f"{other} posted by havne6 as havne-sub-pool-", log)
         self.assertEqual(self.run_pool(FakeCli())["last_pass"]["reads"], [])
 
+    def test_side_b_of_two_first_readers_is_claimed_on_the_other_model_and_counted(self):
+        self.configure(pair={"sides": [["havne-sub-*"], ["havne-sub-*"]], "first_read": True})
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        health = self.run_pool(FakeCli({"items": [], "note": NOTE}, {"items": [], "note": NOTE}))
+        self.assertEqual(sorted((r["side"], r["model"]) for r in health["last_pass"]["reads"]),
+                         [("A", STRONG), ("B", LIGHT)])
+        self.assertEqual({self.board.peek(t)["state"] for t in (rec["task_id"], rec["pair_task"])},
+                         {"done"})
+        spent = pool_budget.ledger_path(self.board, "demo").read_text(encoding="utf-8")
+        self.assertEqual(sorted(json.loads(x)["side"] for x in spent.splitlines()), ["A", "B"])
+
     def test_the_model_follows_the_paths_and_labels(self):
         spec = worker_pool.pool_spec(self.board, "demo")
         for changed, labels, model in ((["core/a.cpp"], [], STRONG),

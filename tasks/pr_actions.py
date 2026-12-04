@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from tasks import pr_review
+from tasks import pr_pair, pr_review
 from tasks.board import FAILED, STAMP, Board, TaskError
 
 AUTHOR, WORKER, REVIEWER, OWNER, CHECKS = "author", "worker", "reviewer", "owner", "checks"
@@ -80,7 +80,7 @@ def _failed_read(board: Board, record: Optional[dict]) -> bool:
     if not record or not record.get("task_id"):
         return False
     try:
-        return board.peek(record["task_id"])["state"] == FAILED
+        return pr_pair.state(board, record) == FAILED
     except TaskError:
         return False
 
