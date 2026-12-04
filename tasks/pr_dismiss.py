@@ -1,4 +1,4 @@
-"""Dismisses the account's own REQUEST_CHANGES at older heads once a later read finds no blocker (ADR-0013); GitHub through pr_github's client."""
+"""Dismisses the account's own earlier REQUEST_CHANGES once a later read finds no blocker (ADR-0013); GitHub through pr_github's client."""
 
 from pathlib import Path
 from typing import Dict, List
@@ -8,8 +8,8 @@ from tasks.board import DONE, Board, TaskError, _now
 from tasks.pr_github import GitHub
 from tasks.projects import Project
 
-MESSAGE = ("Superseded by review {id} ({event}) at {head}, a later read of a newer head "
-           "that found no blocker.")
+MESSAGE = ("Superseded by review {id} ({event}) at {head}, a later review that found no "
+           "blocker standing.")
 
 
 def _read_clear(board: Board, proj: Project, record: dict) -> bool:
@@ -25,13 +25,11 @@ def _read_clear(board: Board, proj: Project, record: dict) -> bool:
 
 
 def _stale(board: Board, repo: str, number: int, record: dict) -> Dict[int, str]:
-    """Each REQUEST_CHANGES the records hold at another head, posted before
-    the head's review: its id and head."""
+    """Each REQUEST_CHANGES the records hold, at any head, posted before the
+    head's review: its id and head."""
     posted = record["review"]["posted_utc"]
     out = {}
     for _, other in pr_review.pr_records(board, repo, number):
-        if other["head"] == record["head"]:
-            continue
         for review in [other.get("review") or {}] + list(other.get("earlier") or []):
             if (review.get("event") == pr_review.REQUEST_CHANGES and review.get("id")
                     and review["posted_utc"] < posted):
@@ -60,7 +58,7 @@ def _dismiss(gh: GitHub, number: int, record: dict, stale: Dict[int, str],
 def step(board: Board, proj: Project, gh: GitHub, number: int, path: Path,
          record: dict) -> str:
     """pr-watch's step for a reviewed head: once a read at the head finds no
-    blocker, dismisses this account's REQUEST_CHANGES at older heads, never
+    blocker, dismisses this account's earlier REQUEST_CHANGES, never
     posting a review. Returns the suffix for the pass's line, "" when none
     was due; a failure is named there and tried again next pass."""
     review = record.get("review") or {}

@@ -494,12 +494,13 @@ changed.
   reviewer for `--read-in-full`. A reviewer's move turns red after 60
   minutes with no read open (ADR-0013 and ADR-0006 amendments).
   Tests 461.
-- Once a read at a newer head finds no blocker, `pr-watch` dismisses the
-  account's own REQUEST_CHANGES at older heads that GitHub still shows,
-  with a message naming the new review, and posts no review; a failed
+- Once a read finds no blocker, `pr-watch` dismisses the account's own
+  earlier REQUEST_CHANGES that GitHub still shows, at older heads or
+  replaced at the head, with a message naming the new review, and posts
+  no review; a failed
   read, a re-approval and a read with a file unnamed dismiss nothing.
   `tasks/pr_review.py` splits into `pr_github` (the `gh` client) and
-  `pr_reapprove` (ADR-0013 amendment). Tests 464.
+  `pr_reapprove` (ADR-0013 amendment). Tests 465.
 
 ## Features and measurements, in detail
 

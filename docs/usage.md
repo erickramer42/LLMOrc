@@ -505,9 +505,10 @@ read and the review posted again; a file it also reads in part leaves the
 COMMENT for `--read-in-full` (ADR-0013, amendment "a read in part queues
 its own full read").
 
-Once a read at a newer head finds no blocker and its review is posted,
-the next `pr-watch` pass dismisses the account's own REQUEST_CHANGES at
-older heads that GitHub still shows, and names them on its line,
+Once a read finds no blocker and its review is posted, the next
+`pr-watch` pass dismisses the account's own earlier REQUEST_CHANGES that
+GitHub still shows, at older heads or replaced at the head, and names
+them on its line,
 `(dismissed N)`; it posts no review (ADR-0013, amendment "a later read
 with no blocker dismisses the earlier REQUEST_CHANGES").
 

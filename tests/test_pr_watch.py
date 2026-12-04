@@ -275,7 +275,7 @@ class WatchTests(PullTestCase):
 
 
 class DismissTests(PullTestCase):
-    """A later read at a newer head that finds no blocker dismisses this
+    """A later review from a read that finds no blocker dismisses this
     account's earlier REQUEST_CHANGES on the next pass, and nothing else."""
 
     FIXED = {"earlier": 0, "verdict": "fixed", "file": "core/a.cpp", "quote": "int fixed = 1;",
@@ -325,8 +325,8 @@ class DismissTests(PullTestCase):
                                         "HTTP 403: Must have admin rights)"])
         self.fake.dismiss_error = None
         self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {fix[:12]} (dismissed 6, 7)"])
-        message = (f"Superseded by review 8 (APPROVE) at {fix[:12]}, a later read of a newer "
-                   "head that found no blocker.")
+        message = (f"Superseded by review 8 (APPROVE) at {fix[:12]}, a later review that found "
+                   "no blocker standing.")
         self.assertEqual(self.fake.dismissed, [(n, {"message": message, "event": "DISMISS"})
                                                for n in (6, 7)])
         self.assertEqual([p["event"] for p in self.fake.posted], ["REQUEST_CHANGES", "APPROVE"])
@@ -338,7 +338,7 @@ class DismissTests(PullTestCase):
         self.assertEqual([(d["id"], d["head"]) for d in record["review"]["dismissed"]],
                          [(6, self.head), (7, self.head)])
 
-    def test_nothing_is_dismissed_without_a_later_clear_read_of_another_head(self):
+    def test_nothing_is_dismissed_without_a_later_clear_read(self):
         def standing_blocker(fix):
             self.read([blocker(quote="int fixed = 1;", claim="fixed is never read.")])
 
@@ -352,10 +352,6 @@ class DismissTests(PullTestCase):
         def unread_file(fix):
             task_id = self.read([self.FIXED], note="Read the change.")
             self.board.submit_result(task_id, "lumo", [self.FIXED], "Read the change.")
-
-        def same_head(fix):
-            self.fake.pull["head"]["sha"] = self.head
-            pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "count is bounded"})
 
         def another_account(fix):
             self.fake.threads["pulls/5/reviews"][0]["user"]["login"] = "someone"
@@ -371,8 +367,8 @@ class DismissTests(PullTestCase):
             self.fake.threads["pulls/5/reviews"][0]["state"] = "DISMISSED"
             self.read([self.FIXED])
 
-        for case in (standing_blocker, failed_read, unread_file, same_head, another_account,
-                     a_reapproval, dismissed_already):
+        for case in (standing_blocker, failed_read, unread_file, another_account, a_reapproval,
+                     dismissed_already):
             with self.subTest(case.__name__):
                 self.tearDown()
                 self.setUp()
@@ -381,6 +377,16 @@ class DismissTests(PullTestCase):
                 line, = self.watch()
                 self.assertRegex(line, r"^#5 reviewed: (APPROVE|COMMENT|REQUEST_CHANGES) at \w+$")
                 self.assertEqual(self.fake.dismissed, [])
+
+    def test_a_request_changes_replaced_at_its_own_head_is_dismissed(self):
+        self.read([blocker()])
+        self.assertEqual(self.watch(), [f"#5 posted: REQUEST_CHANGES at {self.head[:12]}"])
+        pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "count is bounded"})
+        self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {self.head[:12]} (dismissed 7)"])
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual([(d["id"], d["head"]) for d in record["review"]["dismissed"]],
+                         [(7, self.head)])
 
     def test_a_review_posted_after_the_head_s_own_is_not_dismissed(self):
         fix = self.requested_then_pushed()

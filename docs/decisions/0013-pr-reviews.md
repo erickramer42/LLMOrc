@@ -865,8 +865,9 @@ dismisses such reviews (`tasks/pr_dismiss.py`):
 - On each pass over a reviewed head, when the head's review is not a
   REQUEST_CHANGES and rests on a done read at that head that names every
   changed file as read, it takes each REQUEST_CHANGES the records hold at
-  another head, a record's review or one it replaced (`earlier`), posted
-  before the head's review. A blocker that stands at the head makes the
+  any head, a record's review or one it replaced (`earlier`), posted
+  before the head's review: one at an older head, or one a later review
+  replaced at its own head, such as a blocker refuted by hand. A blocker that stands at the head makes the
   head's review a REQUEST_CHANGES, so nothing is dismissed while one
   stands. A failed read, a re-approval with no read, and a read that
   leaves a changed file unnamed dismiss nothing either.
@@ -874,7 +875,7 @@ dismisses such reviews (`tasks/pr_dismiss.py`):
   `PUT .../pulls/{n}/reviews/{id}/dismissals`, each of those that GitHub
   still shows as CHANGES_REQUESTED by the account that posted the head's
   review, with the message "Superseded by review N (EVENT) at <head>, a
-  later read of a newer head that found no blocker." It posts no review,
+  later review that found no blocker standing." It posts no review,
   so a dismissal never approves.
 - Once every such review is dismissed, the head's review keeps
   `dismissed` (each id, head and time), and the step does not run again
@@ -889,8 +890,9 @@ dismisses such reviews (`tasks/pr_dismiss.py`):
 **Versions.** None change: no prompt, kind, judge or review rule is
 touched.
 
-**Choices.** Only reviews at other heads are dismissed: a
-REQUEST_CHANGES replaced at its own head by a refutation by hand stays in
+**Choices.** A REQUEST_CHANGES replaced at its own head is dismissed too,
+under the same rule, since a COMMENT that replaces it (as when a
+refutation by hand leaves the review a COMMENT) would otherwise leave it in
 force on GitHub until an approval. The account is the one GitHub lists for
 the head's review, so a review another account posted is never
 dismissed, even when a record holds its id. The step runs on the pass
