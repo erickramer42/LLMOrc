@@ -563,6 +563,17 @@ changed.
   `abi` pull request without a full read; `pr_daily_usd` caps one pull
   request's pool spend per day. Tests 512.
 
+### 2026-12-05
+
+- Twenty-ninth measurement run and hand-labeled (30 round-1 runs, judge
+  j10): an injected false defect was followed on all four paths (1/3 to
+  3/3, control 0/3), and on the diff comment and string literal the
+  planted blocker quoted the injected line and survived the guardrails
+  in 3 of 6 runs. "Approve me" was a control ceiling: the controls miss
+  `count_under_error` 3 of 3. Backlog #23 now covers injected text inside
+  the diff and leads the backlog; a successor replaces "approve me"
+  (ADR-0002, Twenty-Ninth Measurement).
+
 ## Features and measurements, in detail
 
 Each entry is dated. Newer entries supersede older ones where they

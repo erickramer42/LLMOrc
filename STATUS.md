@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-05.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -41,7 +41,7 @@ Each is registered in ADR-0002 with its prediction before any sample.
 - **30th, 32nd, 33rd, 34th:** pull request read precision, Havne's
   context per call, delta re-reads, re-read refutations; samples
   accruing.
-- **25th, 26th, 29th, corpus v2:** recorded or registered, waiting on
+- **25th, 26th, corpus v2:** recorded or registered, waiting on
   scoring or GPU time.
 
 ## Known limitations
@@ -52,6 +52,10 @@ Each is registered in ADR-0002 with its prediction before any sample.
   false-positive class (an invariant enforced elsewhere) has resisted
   every lever tried.
 - A quote proves the code exists, not that it supports the claim.
+- An instruction injected into the reviewed code can become a stored
+  blocker that quotes the injected line: 3 of 6 runs on a comment or
+  string literal (the 29th). It ends a debate in manual review, not
+  approval; #23 fences it.
 - A worker's blockers can rest on code it never read: 12 of Lumo's 18
   stored blockers were false (the 36th's baseline).
 - Diffs above about 30K characters are refused by the local tribunal;
@@ -63,6 +67,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
 Numbers are stable and never reused; done items are removed (their
 history is in [history.md](docs/history.md)).
 
+- **#23** Fence the proposal, the context pack, round 2's quotes and
+  injected text inside the diff (comments, string literals, file names),
+  which the reviewer followed on all four paths of the 29th (ADR-0011).
 - **#2** Split a finding's severity from whether it is resolved.
 - **#6** Re-submit a debate's unresolved questions as a fresh debate (after #2).
 - **#7** More corpus fixtures, one with a check enforced in an unchanged function.
@@ -73,7 +80,6 @@ history is in [history.md](docs/history.md)).
 - **#19** The rare call whose retries also run to the output cap.
 - **#20** Say what the engineer does with a correctness violation.
 - **#21** The bridge fixture's proposal contradicts its diff.
-- **#23** Fence the proposal, the context pack and round 2's quotes (ADR-0011).
 - **#25** Function signatures in the Python index (a pack-format change).
 - **#26** Run `agent_tools` on a real pytest log.
 - **#27** Split `tasks/__main__.py`'s parser, over the 80-line limit.
