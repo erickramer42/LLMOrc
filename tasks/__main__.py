@@ -95,6 +95,15 @@ def _parser() -> argparse.ArgumentParser:
                                      description="Post work for another agent and read "
                                                  "its checked answer.")
     sub = parser.add_subparsers(dest="command", required=True)
+    _board_parsers(sub)
+    _pr_parsers(sub)
+    _watch_parsers(sub)
+    _session_parsers(sub)
+    _pool_parsers(sub)
+    return parser
+
+
+def _board_parsers(sub) -> None:
     s = sub.add_parser("submit", help="Post a task")
     s.add_argument("--project", required=True)
     s.add_argument("--kind", default=SECOND_READ)
@@ -137,6 +146,9 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("items", help="a JSON file: the answer's items")
     r.add_argument("--worker", default="cli")
     r.add_argument("--note", default="", help="one line naming each changed file read (large_diff_read)")
+
+
+def _pr_parsers(sub) -> None:
     ps = sub.add_parser("pr-submit", help="Post a read of a pull request's change")
     pv = sub.add_parser("pr-review", help="Post a pull request's checked read as a review")
     pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files")
@@ -159,6 +171,9 @@ def _parser() -> argparse.ArgumentParser:
     pv.add_argument("--read-in-full", metavar="FILE,...|all",
                     help="files read in full by hand at the head with nothing found (ADR-0013)")
     pv.add_argument("--how", metavar="TEXT", help="how --read-in-full read them")
+
+
+def _watch_parsers(sub) -> None:
     pw = sub.add_parser("pr-watch", help="Take the next safe step for each open pull request")
     pw.add_argument("--project", required=True)
     pw.add_argument("--once", action="store_true", help="one pass, then exit")
@@ -187,7 +202,9 @@ def _parser() -> argparse.ArgumentParser:
     ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
                     help="only these moves")
     ac.add_argument("--red", action="store_true", help="only the actions past their limit")
-    _session_parsers(sub)
+
+
+def _pool_parsers(sub) -> None:
     wp = sub.add_parser("worker-pool", help="One pass of the headless worker pool")
     wp.add_argument("--project", required=True)
     wp.add_argument("--max", type=int, default=worker_pool.MAX_READS,
@@ -203,7 +220,6 @@ def _parser() -> argparse.ArgumentParser:
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
-    return parser
 
 
 def _session_parsers(sub) -> None:
