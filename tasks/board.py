@@ -32,7 +32,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b18"
+BOARD_VERSION = "b19"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -200,15 +200,17 @@ class Board:
                 diff, text, changed = _read_diff(proj, payload["base"], full,
                                                  payload.get("whole"))
                 cited = list(dict.fromkeys(changed + cited))
-            files = list(dict.fromkeys(cited + list(proj.always) + proj.matching_rules(cited)))
+            named = proj.matching_rules(cited)
+            files = list(dict.fromkeys(cited + list(proj.always) + named))
             _deny(proj, payload, "the task")
-        except (kinds.PayloadError, ProjectError) as exc:
+            rules = {r: None if proj.tracked(full, r) else proj.read_working(r)[1] for r in named}
+        except (kinds.PayloadError, ProjectError, OSError) as exc:
             raise TaskError(str(exc)) from None
         task_id = f"task_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}_{secrets.token_hex(3)}"
         task = {"task_id": task_id, "kind": kind, "kind_version": kinds.KINDS[kind]["version"],
                 "board_version": BOARD_VERSION, "judge_version": adjudication.JUDGE_VERSION,
                 "project": project, "commit": full, "state": OPEN, "created_utc": _now(),
-                "caller": caller, "payload": payload, "files": files, "claim": None,
+                "caller": caller, "payload": payload, "files": files, "rules": rules, "claim": None,
                 "attempts": [], "result": None, "failure": None, "workers": workers,
                 "cost": {"submit_chars": _chars(payload), "result_chars": 0,
                          "caller_tokens": None, "claim_chars": 0, "worker_chars": 0}}
@@ -350,12 +352,33 @@ class Board:
                 task["claim"]["superseded_utc"] = _now()
                 _release(task, "superseded_claims")
             if task["state"] == OPEN:
+                self._refuse_moved_rules(task)
                 task["claim"] = self._claim(task, worker)
                 task["state"] = CLAIMED
             bundle = _bundle(task, self.dir)
             task["cost"]["claim_chars"] += _chars(bundle)
             self._write(task)
         return bundle
+
+    def _refuse_moved_rules(self, task: dict) -> None:
+        """Withdraws a task whose untracked rule file, hashed at its post, is
+        gone or changed, and refuses the claim; a task posted before b19
+        has no rules recorded."""
+        for path, sha in (task.get("rules") or {}).items():
+            try:
+                moved = None if sha is None or self._project(task["project"]).read_working(
+                    path)[1] == sha else "changed"
+            except OSError:
+                moved = "is gone"
+            except ProjectError as exc:
+                raise TaskError(str(exc)) from None
+            if moved:
+                why = f"rule file {path} {moved} since the task was posted"
+                task["state"] = WITHDRAWN
+                task["withdrawn"] = {"withdrawn_utc": _now(), "reason": why}
+                self._write(task)
+                raise TaskError(f"task {task['task_id']}: {why}, so the board withdrew it; "
+                                "post it again (a pull request read: pr-submit --fresh)")
 
     def _claim(self, task: dict, worker: str) -> dict:
         try:

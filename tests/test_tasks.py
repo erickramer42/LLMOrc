@@ -171,6 +171,29 @@ class ClaimTests(BoardTestCase):
         self.assertIn("second read", bundle["instructions"].lower())
         self.assertEqual(bundle["findings"][0]["index"], 0)
 
+    def test_a_rule_file_gone_or_changed_since_the_post_withdraws_the_task(self):
+        rule = self.tmp / "proj" / "rules" / "core.md"
+        for moved, change in (("is gone", rule.unlink),
+                              ("changed", lambda: rule.write_text(RULE + "More.\n", "utf-8"))):
+            with self.subTest(moved=moved):
+                rule.write_text(RULE, encoding="utf-8")
+                task_id = self.post()
+                change()
+                with self.assertRaisesRegex(TaskError, f"rules/core.md {moved} .*pr-submit --fresh"):
+                    self.board.claim(task_id, "lumo")
+                task = self.record(task_id)
+                self.assertEqual((task["state"], task["claim"]), ("withdrawn", None))
+                self.assertIn("rules/core.md", task["withdrawn"]["reason"])
+
+    def test_a_task_posted_before_rules_were_recorded_claims_without_them(self):
+        task_id = self.post()
+        task = self.record(task_id)
+        del task["rules"]
+        (self.board.dir / f"{task_id}.json").write_text(json.dumps(task), encoding="utf-8")
+        (self.tmp / "proj" / "rules" / "core.md").unlink()
+        self.board.claim(task_id, "lumo")
+        self.assertEqual(self.board.peek(task_id)["missing_files"], ["rules/core.md"])
+
     def test_no_checkout_at_the_commit_refuses_the_claim_and_leaves_the_task_open(self):
         at_base = self.post(commit=self.base)
         self.board.claim(at_base, "lumo")  # the main clone is at the base

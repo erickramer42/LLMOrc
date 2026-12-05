@@ -535,6 +535,10 @@ changed.
   passing cause comes back once, then is unverified. A task reads and is
   checked under the kind version it was posted under, so `ld5` tasks
   finish as `ld5`. Tests 495.
+- Rule files pinned at post (board `b19`, ADR-0020): a task records the
+  hash of each untracked rule file it names; a claim that finds one gone
+  or changed withdraws the task and names the file and the fix, and
+  pr-watch posts a fresh read. Tests 497.
 
 ## Features and measurements, in detail
 
