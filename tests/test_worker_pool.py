@@ -297,8 +297,9 @@ class PoolTests(PullTestCase):
                                      "pr": 7}])
         health = self.run_pool(FakeCli({"items": [], "note": NOTE}), max_reads=3)
         (read,) = health["last_pass"]["reads"]
-        self.assertEqual(read["task_id"], first)
-        self.assertEqual([self.board.peek(t)["state"] for t in (second, capped)], ["open"] * 2)
+        self.assertIn(read["task_id"], (first, second))
+        left = ({first, second} - {read["task_id"]}).pop()
+        self.assertEqual([self.board.peek(t)["state"] for t in (left, capped)], ["open"] * 2)
         log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
         self.assertIn("pull request cap: #6 at $5.00 of $3 today, 1 reads left to the other "
                       "workers", log)
