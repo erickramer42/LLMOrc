@@ -1,0 +1,30 @@
+﻿2026-12-05T01:14:50.7949562Z Current runner version: '2.338.2'
+2026-12-05T01:14:50.7985898Z ##[group]Runner Image Provisioner
+2026-12-05T01:14:50.7987251Z Hosted Compute Agent
+2026-12-05T01:30:12.7076270Z ##[warning]retrying once: QmlTest.phone
+2026-12-05T01:30:12.7090329Z  
+2026-12-05T01:30:12.7459898Z Test project D:/a/havne/havne/build
+2026-12-05T01:30:12.8811307Z     Start 1961: QmlTest.phone
+2026-12-05T01:33:12.9033673Z 1/1 Test #1961: QmlTest.phone ....................***Timeout 180.02 sec
+2026-12-05T01:33:12.9034533Z ********* Start testing of app *********
+2026-12-05T01:33:12.9035941Z Config: Using QtTest library 6.12.0, Qt 6.12.0 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows server2025
+2026-12-05T01:33:12.9037019Z PASS   : app::PhoneViewer::initTestCase()
+2026-12-05T01:33:12.9162379Z PASS   : app::PhoneConnect::test_theDashboardsFieldsAreThemedAndATouchsSize(384 upright)
+2026-12-05T01:33:12.9163457Z PASS   : app::PhoneConnect::test_theDashboardsFieldsAreThemedAndATouchsSize(320 upright)
+2026-12-05T01:33:12.9164401Z PASS   : app::PhoneConnect::test_theDashboardsGaugesJoinTheDefaultPick()
+2026-12-05T01:33:12.9165308Z PASS   : app::PhoneConnect::test_theDemoRowIsAlwaysThereAndNeverTheDefault()
+2026-12-05T01:33:12.9166254Z PASS   : app::PhoneConnect::test_theDesktopsPhoneFrameIsCenteredAndEndsWithDone()
+2026-12-05T01:33:12.9167123Z PASS   : app::PhoneConnect::test_theListsSayTheSetAConnectReads()
+2026-12-05T01:33:12.9167588Z 
+2026-12-05T01:33:12.9167750Z Errors while running CTest
+2026-12-05T01:33:12.9167985Z 
+2026-12-05T01:33:12.9168151Z 0% tests passed, 1 tests failed out of 1
+2026-12-05T01:33:12.9168451Z 
+2026-12-05T01:33:12.9168577Z Label Time Summary:
+2026-12-05T01:33:12.9168891Z qt    = 360.04 sec*proc (1 test)
+2026-12-05T01:33:12.9169157Z 
+2026-12-05T01:33:12.9169297Z Total Test time (real) = 180.16 sec
+2026-12-05T01:33:12.9169563Z 
+2026-12-05T01:33:12.9169701Z The following tests FAILED:
+2026-12-05T01:33:12.9170175Z 	1961 - QmlTest.phone (Timeout)                           qt
+2026-12-05T01:33:12.9242957Z ##[error]Process completed with exit code 1.

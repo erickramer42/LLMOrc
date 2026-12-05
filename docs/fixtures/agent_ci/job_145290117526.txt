@@ -1,0 +1,30 @@
+﻿2026-12-04T19:02:56.5339269Z Current runner version: '2.338.2'
+2026-12-04T19:02:56.5375884Z ##[group]Runner Image Provisioner
+2026-12-04T19:02:56.5377305Z Hosted Compute Agent
+2026-12-04T19:03:02.8008494Z ##[group]Run base=$(git merge-base origin/main HEAD)
+2026-12-04T19:03:02.8009112Z [36;1mbase=$(git merge-base origin/main HEAD)[0m
+2026-12-04T19:03:02.8009406Z [36;1mstatus=0[0m
+2026-12-04T19:03:02.8009773Z [36;1mout=$(python3 -P scripts/test_size.py check "$base" HEAD) || status=$?[0m
+2026-12-04T19:03:02.8010172Z [36;1mecho "$out"[0m
+2026-12-04T19:03:02.8010605Z [36;1m{ echo "### Test size over main's merge base"; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"[0m
+2026-12-04T19:03:02.8011120Z [36;1mif [ "$status" = 1 ] && [ "$ALLOW" = true ]; then[0m
+2026-12-04T19:03:02.8011521Z [36;1m  echo "::warning::the test suite grew; test_growth=true lets it"[0m
+2026-12-04T19:03:02.8011890Z [36;1melif [ "$status" = 1 ]; then[0m
+2026-12-04T19:03:02.8012308Z [36;1m  echo "::error::the branch grows the test suite; cut as many cases and lines as it adds"[0m
+2026-12-04T19:03:02.8012740Z [36;1m  exit 1[0m
+2026-12-04T19:03:02.8013003Z [36;1melif [ "$status" != 0 ]; then[0m
+2026-12-04T19:03:02.8013269Z [36;1m  exit "$status"[0m
+2026-12-04T19:03:02.8013491Z [36;1mfi[0m
+2026-12-04T19:03:02.8046033Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-04T19:03:02.8046373Z env:
+2026-12-04T19:03:02.8046577Z   CMAKE_BUILD_PARALLEL_LEVEL: 4
+2026-12-04T19:03:02.8046834Z   CTEST_PARALLEL_LEVEL: 4
+2026-12-04T19:03:02.8047073Z   HAVNE_WARNINGS_AS_ERRORS: ON
+2026-12-04T19:03:02.8047312Z   ALLOW: false
+2026-12-04T19:03:02.8047516Z ##[endgroup]
+2026-12-04T19:03:03.5046229Z cases: 2069 -> 2070 (+1)
+2026-12-04T19:03:03.5050743Z test_lines: 218143 -> 218182 (+39)
+2026-12-04T19:03:03.5051266Z product_lines: 211359 -> 211359 (+0)
+2026-12-04T19:03:03.5051899Z grew: cases and test_lines over bb7a20fb08545ef868d8e0a38853c1fbf7467885
+2026-12-04T19:03:03.5073960Z ##[error]the branch grows the test suite; cut as many cases and lines as it adds
+2026-12-04T19:03:03.5083010Z ##[error]Process completed with exit code 1.

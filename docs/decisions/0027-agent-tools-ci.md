@@ -63,7 +63,7 @@ telling line, taken in this order from the job's log:
 - `other`: none of these; the step's name and line are still given.
 
 The patterns are heuristics fitted on Havne's recorded runs; the tests
-replay those runs from `tests/fixtures/agent_ci/`.
+replay those runs from `docs/fixtures/agent_ci/`.
 
 **Exit status:** 1 when a workflow's newest run is red; 0 otherwise,
 with running workflows counted in the first line; 2 when gh fails, the

@@ -1,4 +1,4 @@
-"""The agent tools' ci digest on gh answers and job logs recorded from Havne's CI (tests/fixtures/agent_ci)."""
+"""The agent tools' ci digest on gh answers and job logs recorded from Havne's CI (docs/fixtures/agent_ci)."""
 
 import contextlib
 import io
@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import ci, usage_log  # noqa: E402
 
-FIXTURES = REPO_ROOT / "tests" / "fixtures" / "agent_ci"
+FIXTURES = REPO_ROOT / "docs" / "fixtures" / "agent_ci"
 RED_RUN = "47475688241"
 RUNS_PATH = "actions/runs?branch=fix%2Fv091-flash-journal-identity&per_page=100"
 
@@ -68,7 +68,7 @@ class JobDigestTest(unittest.TestCase):
         for run, job_id, kind, line in cases:
             with self.subTest(job=job_id):
                 job, others = recorded_job(run, job_id)
-                log = FIXTURES / f"job_{job_id}.log"
+                log = FIXTURES / f"job_{job_id}.txt"
                 text = log.read_text(encoding="utf-8") if log.exists() else None
                 got = ci.digest_job(job, text, others)
                 self.assertEqual(got.kind, kind)
@@ -102,7 +102,7 @@ class ReportTest(unittest.TestCase):
         return {"pulls/86": fixture("pull_86.json"),
                 RUNS_PATH: json.dumps({"workflow_runs": runs}).encode("utf-8"),
                 f"actions/runs/{RED_RUN}/jobs?per_page=100": fixture(f"jobs_{RED_RUN}.json"),
-                "actions/jobs/145534586395/logs": fixture("job_145534586395.log")}
+                "actions/jobs/145534586395/logs": fixture("job_145534586395.txt")}
 
     def call(self, fake: FakeGh, *flags: str):
         out, err = io.StringIO(), io.StringIO()

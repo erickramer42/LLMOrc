@@ -21,9 +21,9 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `agent_tools/` | No-model tools for coding agents: log digests, stale binaries, findings checks, mutants, `where`, `ci` |
 | `eval_harness/` | The measurement runners, scorers and hand labels behind ADR-0002 |
 | `scripts/` | `run_tasks.py`, `main_pull.py`, `token_burn.py`, `comment_check.py`, `adr_check.py`, the pr-watch alert |
-| `tests/`, `tests_mcp/` | The regression suite (a fake model at the HTTP layer) and the server's tests; `tests/fixtures/agent_ci/` holds recorded gh answers and CI job logs |
+| `tests/`, `tests_mcp/` | The regression suite (a fake model at the HTTP layer) and the server's tests |
 | `docs/decisions/` | The ADRs; ADR-0002 is the measurement log |
-| `docs/fixtures/` | Fixtures behind committed records: the bridge diff, corpora, red-team inputs, judge cases |
+| `docs/fixtures/` | Fixtures behind committed records: the bridge diff, corpora, red-team inputs, judge cases, recorded CI answers and job logs (`agent_ci/`) |
 | `coach_artifacts/`, `probe_logs/` | Committed decision and measurement records |
 | `examples/toy/` | A small Python repo for the toy profile |
 | `web/` | The dashboard (React, TypeScript, Vite) |

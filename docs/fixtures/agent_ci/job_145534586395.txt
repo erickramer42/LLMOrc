@@ -1,0 +1,26 @@
+﻿2026-12-05T03:53:57.3584619Z Current runner version: '2.338.2'
+2026-12-05T03:53:57.3624324Z ##[group]Runner Image Provisioner
+2026-12-05T03:53:57.3624968Z Hosted Compute Agent
+2026-12-05T03:54:36.2534557Z ##[group]Run sudo apt-get update && sudo apt-get install -y systemtap-sdt-dev
+2026-12-05T03:54:36.2535074Z [36;1msudo apt-get update && sudo apt-get install -y systemtap-sdt-dev[0m
+2026-12-05T03:54:36.2535546Z [36;1mcmake -B build -DCMAKE_BUILD_TYPE=Release -DHAVNE_BUILD_CORE_ONLY=ON \[0m
+2026-12-05T03:56:40.1572394Z [ 96%] Building CXX object tests/CMakeFiles/test_core.dir/test_operation_journal.cpp.o
+2026-12-05T03:56:41.7189999Z [ 96%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_operation.cpp.o
+2026-12-05T03:56:41.9059931Z [ 97%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_operation_ends.cpp.o
+2026-12-05T03:56:42.2209985Z [ 97%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_operation_record.cpp.o
+2026-12-05T03:56:43.2517735Z [ 97%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_operation_checks.cpp.o
+2026-12-05T03:56:46.3350185Z [ 97%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_operation_battery.cpp.o
+2026-12-05T03:56:46.7420058Z [ 97%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_operation_write.cpp.o
+2026-12-05T03:56:46.8850095Z [ 97%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_operation_kernel.cpp.o
+2026-12-05T03:56:47.7617325Z [ 98%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_operation_session.cpp.o
+2026-12-05T03:56:50.8967269Z [ 98%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_operation_flash.cpp.o
+2026-12-05T03:56:51.3989679Z [ 98%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_recovery.cpp.o
+2026-12-05T03:56:51.6508600Z [ 98%] Building CXX object tests/CMakeFiles/test_core.dir/test_session_recovery_image.cpp.o
+2026-12-05T03:56:51.8632459Z /home/runner/work/havne/havne/tests/test_session_recovery_image.cpp:257:13: error: trigraph ‘??/’ ignored, use ‘-trigraphs’ to enable [-Werror=trigraphs]
+2026-12-05T03:56:51.8633573Z   257 |           "/??/UNC/host/share/f.bin", R"(\??/unc\host/share/f.bin)",
+2026-12-05T03:56:51.8634539Z cc1plus: all warnings being treated as errors
+2026-12-05T03:56:51.8649976Z gmake[2]: *** [tests/CMakeFiles/test_core.dir/build.make:1409: tests/CMakeFiles/test_core.dir/test_session_recovery_image.cpp.o] Error 1
+2026-12-05T03:56:51.8650756Z gmake[2]: *** Waiting for unfinished jobs....
+2026-12-05T03:56:55.0134601Z gmake[1]: *** [CMakeFiles/Makefile2:1370: tests/CMakeFiles/test_core.dir/all] Error 2
+2026-12-05T03:56:55.0135196Z gmake: *** [Makefile:146: all] Error 2
+2026-12-05T03:56:55.0159432Z ##[error]Process completed with exit code 2.
