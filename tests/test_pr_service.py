@@ -128,7 +128,12 @@ class ServiceTests(PullTestCase):
         task_id = self.pass_at(0)["last_pass"]["waiting_reads"][0]["task_id"]
         self.assertEqual([(i["key"], i["move"]) for i in actions()["items"]],
                          [("#5", "worker"), (task_id, "worker")])
+        read = json.loads((self.board.dir / f"{task_id}.json").read_text(encoding="utf-8"))
+        with mock.patch("tasks.board._utc", return_value=NOW):
+            self.board.submit(read["kind"], "demo", read["commit"], read["payload"],
+                              caller="m36-fast", workers=["m36-hold"])
         self.assertEqual(self.pass_at(9)["last_pass"]["turned_red"], [])
+        self.assertEqual(len(self.pass_at(9)["last_pass"]["waiting_reads"]), 2)
         red = self.pass_at(10)["last_pass"]["turned_red"]
         self.assertEqual(len(red), 1)
         self.assertTrue(red[0].startswith(f"red: read {task_id} (#5) waits on the worker "

@@ -56,13 +56,14 @@ def paths(board: Board, project: str) -> Paths:
 
 
 def eligible(board: Board, project: str, spec: pool_budget.PoolSpec) -> List[dict]:
-    """The project's open reads a pool worker may claim, oldest first: large
+    """The project's open reads a pool worker may claim, in the board's claim
+    order (pull request reads first, then oldest first): large
     diff reads from pr-watch or any other poster, unpaired, side A, or side
     B of two first readers, never side B of a measured pair; pr-watch's
     re-reads of an author's reply; and the checks of blockers (pr_verify)."""
     rows = board.list(OPEN, limit=1_000_000, worker=spec.prefix + "0")
     checks = pr_verify.ledger(board, project)
-    return [r for r in reversed(rows) if r["project"] == project
+    return [r for r in rows if r["project"] == project
             and (r.get("side") != "B" or second_reader(board, project, r))
             and (r["kind"] == LARGE_DIFF_READ or (
                 r["kind"] == SECOND_READ and (pr_service.POSTED_BY_PR.fullmatch(r["poster"])

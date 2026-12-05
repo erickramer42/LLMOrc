@@ -452,6 +452,21 @@ class LeaseTests(BoardTestCase):
             with self.assertRaisesRegex(TaskError, "not UTC"):
                 self.board.list(finished_since="2026-12-03")
 
+    def test_a_worker_sees_pull_request_reads_first_then_the_oldest(self):
+        posts = [("pr-5", 1), ("pr-6", 3), ("m36-fast", 0), ("m36-fast", 2)]
+        ids = []
+        with mock.patch("tasks.board.secrets.token_hex", side_effect=map("{:06x}".format,
+                                                                          range(1, 99))):
+            for poster, minute in posts:
+                with at(minute):
+                    ids.append(self.board.submit("second_read", "demo", self.head,
+                                                 {"findings": [FINDING]}, caller=poster)["task_id"])
+        pr_old, pr_new, run_old, run_new = ids
+        self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")],
+                         [pr_old, pr_new, run_old, run_new])
+        self.assertEqual([r["task_id"] for r in self.board.list("open", 1, worker="stdio")],
+                         [pr_old])
+
     def test_a_claim_with_no_answer_in_its_lease_reopens_with_its_hold_and_pair(self):
         out = self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},
                                      [["havne-sub-*"], ["stdio"]])

@@ -139,6 +139,7 @@ def build(board: Board, project: str, steps: Optional[Dict[int, dict]], reads: L
     else:
         pulls = _pull_items(board, pr_review.github_project(board, project).github, steps,
                             before, stamp)
+    reads = [r for r in reads if r["pr"] is not None]
     pulls = [{**i, "open_read": any(r["pr"] == i["pr"] for r in reads)} for i in pulls]
     reads_out = [{"key": r["task_id"], "what": "read", "pr": r["pr"], "head": r["head"],
                   "move": WORKER, "need": "claim and answer the read",

@@ -112,7 +112,8 @@ def _parser() -> argparse.ArgumentParser:
     rv = sub.add_parser("reserve", help="Hold open tasks for workers matching a pattern")
     rv.add_argument("task_ids", nargs="+")
     rv.add_argument("--workers", nargs="+", required=True, metavar="PATTERN")
-    ls = sub.add_parser("list", help="List tasks, newest first")
+    ls = sub.add_parser("list", help="List tasks, newest first; for a worker, pull request "
+                        "reads first, then oldest first")
     ls.add_argument("--state")
     ls.add_argument("--limit", type=int, default=20)
     ls.add_argument("--claimable-by", metavar="WORKER",

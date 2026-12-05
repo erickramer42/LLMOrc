@@ -68,7 +68,8 @@ def register(server: MCPServer, code: BoardCode) -> None:
     @server.tool(annotations=READS)
     async def list_tasks(state: str = "open", limit: int = 20, claimable_by: str = "",
                          finished_since: str = "", poster: str = "") -> dict[str, Any]:
-        """Tasks on the board, newest first: id, kind, project, commit, state
+        """Tasks on the board, newest first; the tasks you may claim come pull
+        request reads first, then oldest first: id, kind, project, commit, state
         (open, claimed, done, failed or withdrawn), poster, the worker
         patterns a held task is held for, and a paired task's side. Claim an
         open one with claim_task. Only the tasks you may claim are listed;

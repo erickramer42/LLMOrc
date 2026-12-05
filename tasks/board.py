@@ -36,6 +36,7 @@ BOARD_VERSION = "b19"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
+POSTED_BY_PR = re.compile(r"pr-(\d+)")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
 LOCK_STALE_S = 30.0
@@ -279,9 +280,10 @@ class Board:
     def list(self, state: Optional[str] = None, limit: int = 20,
              worker: Optional[str] = None, finished_since: Optional[str] = None,
              poster: Optional[str] = None) -> List[dict]:
-        """worker: only the tasks that worker may claim; finished_since: only
-        the tasks finished at or after it; poster: a pattern the task's
-        caller matches."""
+        """Newest first. worker: only the tasks that worker may claim, pull
+        request reads first, then oldest first; finished_since: only the
+        tasks finished at or after it; poster: a pattern the task's caller
+        matches."""
         since = _since(finished_since)
         rows = []
         for path in sorted(self.dir.glob("task_*.json"), reverse=True) if self.dir.is_dir() else []:
@@ -306,9 +308,11 @@ class Board:
                          "poster": task["caller"],
                          **({"finished_utc": finished} if finished else {}),
                          **_holds_row(task), **_claims_row(task), **kinds.KINDS[task["kind"]]["row"](task)})
-            if len(rows) >= limit:
+            if worker is None and len(rows) >= limit:
                 break
-        return rows
+        if worker is not None:
+            rows.sort(key=_claim_order)
+        return rows[:limit]
 
     def withdraw(self, task_id: str, reason: str) -> dict:
         """Takes an open or claimed task off the board; its record stays."""
@@ -584,6 +588,10 @@ def _claims_row(task: dict) -> dict:
 def _patterns(workers) -> Optional[List[str]]:
     out = [w.strip() for w in workers or [] if isinstance(w, str) and w.strip()]
     return out or None
+
+
+def _claim_order(row: dict) -> tuple:
+    return (POSTED_BY_PR.fullmatch(row["poster"]) is None, row["created_utc"], row["task_id"])
 
 
 def _may_claim(task: dict, worker: str) -> bool:

@@ -539,6 +539,10 @@ changed.
   hash of each untracked rule file it names; a claim that finds one gone
   or changed withdraws the task and names the file and the fix, and
   pr-watch posts a fresh read. Tests 497.
+- Pull request reads first (ADR-0021): a worker's list orders reads
+  posted by `pr-<n>` first, then oldest first, before its limit; the
+  worker pool takes that order; the action list keeps only pull request
+  reads, so held experiment reads no longer turn red. Tests 498.
 
 ## Features and measurements, in detail
 
