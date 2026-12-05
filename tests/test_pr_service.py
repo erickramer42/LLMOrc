@@ -178,18 +178,24 @@ class ServiceTests(PullTestCase):
             last = self.pass_at(0)["last_pass"]
         self.assertEqual(last["pool_budget"], pool_budget.describe({**budget, "stage": "light only"}))
         log = self.where.log.read_text(encoding="utf-8")
-        self.assertEqual((log.count("pool budget warning: $61.00 of $75 spent"),
+        self.assertEqual((log.count("pool budget warning: $61.00 of $100 cap ($75 + $25 light) "
+                                    "spent"),
                           log.count("pool budget light only"), log.count("pool budget open")),
                          (1, 1, 0))
         env = {"LLMORCH_RECORDS_DIR": str(self.board.dir.parent),
                "LLMORCH_PROJECTS_FILE": str(self.projects)}
         today = pool_budget.day_of(datetime.now())
-        where.write_text(json.dumps({"budget": {**budget, "day": today, "stage": "light only"}}),
+        top = [{"pr": 86, "spent_usd": 15.78, "reads": 2}, {"pr": 126, "spent_usd": 7.95, "reads": 1}]
+        where.write_text(json.dumps({"budget": {**budget, "day": today, "stage": "light only",
+                                                "light_overflow_usd": 0, "top_prs": top}}),
                          encoding="utf-8")
-        out = io.StringIO()
-        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
-            main(["pr-actions", "--project", "demo"])
-        self.assertIn("pool budget light only: $61.00 of $75", out.getvalue())
+        line = ("pool budget light only: $61.00 of $75 cap spent " + today + ", 20 reads at "
+                "$3.05 each; most on #86 $15.78 (2 reads), #126 $7.95 (1 reads)")
+        for command in ("pr-actions", "worker-pool-health"):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+                main([command, "--project", "demo"])
+            self.assertIn(line, out.getvalue())
 
     def test_the_token_never_reaches_the_log_or_the_health_file(self):
         leak = [f"#5 error: gh said {TOKEN} and ghp_{'a' * 36}"]

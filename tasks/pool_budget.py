@@ -11,11 +11,16 @@ from tasks.projects import ProjectError, projects_path
 OPEN, WARNING, LIGHT_ONLY, REACHED = "open", "warning", "light only", "budget reached"
 WARN_SHARE = 0.8
 MODEL_SLOT = "{model}"
+TOP_PRS = 3
 
 
 class Limits(NamedTuple):
     daily_usd: float
     light_overflow_usd: float
+
+    @property
+    def cap_usd(self) -> float:
+        return self.daily_usd + self.light_overflow_usd
 
 
 def limits(project: str, entry: dict) -> Limits:
@@ -136,14 +141,20 @@ def entries(path: Path) -> List[dict]:
     return rows
 
 
-def spent(path: Path, day: str) -> tuple:
-    """(dollars, reads) the ledger holds for the day."""
-    costs = [e["cost_usd"] for e in entries(path) if e["day"] == day]
-    return round(sum(costs), 4), len(costs)
+def costliest(rows: List[dict], n: int = TOP_PRS) -> List[dict]:
+    """The n pull requests the rows spent most on, each with its dollars and reads."""
+    per_pr: dict = {}
+    for e in rows:
+        if isinstance(e.get("pr"), int):
+            dollars, reads = per_pr.get(e["pr"], (0.0, 0))
+            per_pr[e["pr"]] = (dollars + e["cost_usd"], reads + 1)
+    top = sorted(per_pr.items(), key=lambda kv: (-kv[1][0], kv[0]))[:n]
+    return [{"pr": pr, "spent_usd": round(dollars, 2), "reads": reads}
+            for pr, (dollars, reads) in top]
 
 
 def stage(dollars: float, limits: Limits) -> str:
-    if dollars >= limits.daily_usd + limits.light_overflow_usd:
+    if dollars >= limits.cap_usd:
         return REACHED
     if dollars >= limits.daily_usd:
         return LIGHT_ONLY
@@ -153,21 +164,27 @@ def stage(dollars: float, limits: Limits) -> str:
 
 
 def today(path: Path, when: datetime, limits: Limits) -> dict:
-    """The day's spend, reads, dollars per read and stage, for the health file."""
+    """The day's spend, reads, dollars per read, stage, limits and costliest
+    pull requests, for the health file."""
     day = day_of(when)
-    dollars, reads = spent(path, day)
+    rows = [e for e in entries(path) if e["day"] == day]
+    dollars, reads = round(sum(e["cost_usd"] for e in rows), 4), len(rows)
     return {"day": day, "spent_usd": dollars, "reads": reads,
             "usd_per_read": round(dollars / reads, 2) if reads else None,
             "stage": stage(dollars, limits), "daily_usd": limits.daily_usd,
-            "light_overflow_usd": limits.light_overflow_usd}
+            "light_overflow_usd": limits.light_overflow_usd, "top_prs": costliest(rows)}
 
 
 def describe(budget: dict) -> str:
+    """The budget line: the cap is the daily cap plus the light overflow."""
+    daily, light = budget["daily_usd"], budget["light_overflow_usd"]
+    top = budget.get("top_prs") or []
     return (f"pool budget {budget['stage']}: ${budget['spent_usd']:.2f} of "
-            f"${budget['daily_usd']:g} spent {budget['day']}, {budget['reads']} reads"
+            f"${daily + light:g} cap" + (f" (${daily:g} + ${light:g} light)" if light else "")
+            + f" spent {budget['day']}, {budget['reads']} reads"
             + (f" at ${budget['usd_per_read']:.2f} each" if budget["usd_per_read"] else "")
-            + (f", light reads to ${budget['daily_usd'] + budget['light_overflow_usd']:g}"
-               if budget["stage"] == LIGHT_ONLY else ""))
+            + ("; most on " + ", ".join(f"#{p['pr']} ${p['spent_usd']:.2f} ({p['reads']} reads)"
+                                         for p in top) if top else ""))
 
 
 def current(board: Board, project: str, when: datetime) -> Optional[dict]:

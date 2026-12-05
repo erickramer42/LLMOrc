@@ -278,8 +278,10 @@ def _health(board: Board, args) -> int:
     found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
                                 args.errors, getattr(args, "expiry_days", pr_service.EXPIRY_DAYS),
                                 actions)
-    print(json.dumps({"healthy": not found, "problems": found, "health": health},
-                     indent=2, ensure_ascii=False))
+    out = {"healthy": not found, "problems": found, "health": health}
+    if pool and (health or {}).get("budget"):
+        out["budget_line"] = pool_budget.describe(health["budget"])
+    print(json.dumps(out, indent=2, ensure_ascii=False))
     return 1 if found else 0
 
 

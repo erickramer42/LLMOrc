@@ -90,6 +90,7 @@ python -m tasks pr-review --project <name> --pr <n> --read-in-full all --how "..
 python -m tasks pr-review --project <name> --pr <n> --confirmed "N=how" | --comment "reason"
 python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap
+python -m tasks worker-pool-health --project <name>                          # exit 1 with the problems; the budget line
 python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a second model's check of stored blockers
 python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
@@ -101,6 +102,12 @@ findings start at 100, side B of two first readers at 200, a scoped full
 read at 400. With `"check_blockers": true` in the `pool` entry, a
 blocker holds only when the pool's other model supports it; otherwise it
 is a concern.
+
+The pool's budget line names the cap (`daily_usd` plus
+`light_overflow_usd`) and the day's three costliest pull requests; a pass
+reserves each read it takes at that pull request's last full read, or the
+model's median, before it takes the next
+([ADR-0023](decisions/0023-pool-budget-reservation.md)).
 
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):

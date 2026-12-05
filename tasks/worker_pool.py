@@ -9,6 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from diff_reader import diff_paths
@@ -327,22 +328,61 @@ def _spend(read: dict) -> str:
     return f"; {turns} turns, ${cost:.2f}, {secs:.0f} s in the model"
 
 
-def affordable(board: Board, project: str, spec: pool_budget.PoolSpec,
-               stage: str) -> Tuple[List[Tuple[dict, str]], List[str]]:
-    """The eligible reads with their models that the day's stage lets a pass
-    claim, and a line for the reads it holds back: none once the budget is
-    reached, light-model reads only past the daily cap."""
+def _full_read(board: Board, project: str, entry: dict) -> bool:
+    """Whether a ledger entry is the full read pr-submit's record names."""
+    try:
+        task = json.loads((board.dir / f"{entry['task_id']}.json").read_text(encoding="utf-8"))
+        record = _record(board, project, entry["pr"], task["commit"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return bool(record and record.get("read") == "full"
+                and entry["task_id"] in (record.get("task_id"), record.get("pair_task")))
+
+
+def estimate(board: Board, project: str, ledger: List[dict], row: dict, model: str) -> float:
+    """A read's expected cost: its pull request's last full read on the model,
+    else the median of the model's reads in the ledger, else nothing."""
+    same = [e for e in ledger if e.get("model") == model]
+    pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
+    if pr:
+        for e in reversed(same):
+            if e.get("pr") == int(pr[1]) and _full_read(board, project, e):
+                return e["cost_usd"]
+    return median(e["cost_usd"] for e in same) if same else 0.0
+
+
+def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: float,
+               max_reads: int, ledger: List[dict]) -> Tuple[List[Tuple[dict, str]], List[str]]:
+    """Up to max_reads eligible reads with their models that the day's spend
+    lets a pass claim, and a line for the reads it holds back: none once the
+    budget is reached, light-model reads only past the daily cap. Each read
+    taken reserves its estimate, which counts as spent for the reads after it."""
     rows = eligible(board, project, spec)
+    stage = pool_budget.stage(spent, spec.limits)
     if stage == pool_budget.REACHED:
         return [], [f"budget reached: no read claimed, {len(rows)} wait"] + returned(
             board, rows, "the pool's budget is reached")
     planned = [(r, planned_model(board, project, spec, r)) for r in rows]
-    if stage != pool_budget.LIGHT_ONLY:
-        return planned, []
-    light = [p for p in planned if p[1] == spec.light]
-    held = [r for r, model in planned if model != spec.light]
-    return light, ([f"budget light only: {len(held)} strong-model reads wait"] if held else []
-                   ) + returned(board, held, "the pool's budget allows the light model only")
+    lines: List[str] = []
+    if stage == pool_budget.LIGHT_ONLY:
+        held = [r for r, model in planned if model != spec.light]
+        planned = [p for p in planned if p[1] == spec.light]
+        lines = ([f"budget light only: {len(held)} strong-model reads wait"] if held else []
+                 ) + returned(board, held, "the pool's budget allows the light model only")
+    taken, waiting, reserved = [], 0, 0.0
+    for row, model in planned:
+        if len(taken) == max_reads:
+            break
+        at = pool_budget.stage(spent + reserved, spec.limits)
+        if at == pool_budget.REACHED or (at == pool_budget.LIGHT_ONLY and model != spec.light):
+            waiting += 1
+            continue
+        taken.append((row, model))
+        reserved += estimate(board, project, ledger, row, model)
+    if waiting:
+        lines.append(f"budget reserved: {waiting} reads wait on ${reserved:.2f} reserved for "
+                     "the reads in flight")
+    return taken, lines
 
 
 def returned(board: Board, rows: List[dict], why: str) -> List[str]:
@@ -383,11 +423,12 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
         try:
             spec = pool_budget.pool_spec(board, project)
             ledger = pool_budget.ledger_path(board, project)
-            stage = pool_budget.today(ledger, now(), spec.limits)["stage"]
-            rows, lines = affordable(board, project, spec, stage)
+            spent = pool_budget.today(ledger, now(), spec.limits)["spent_usd"]
+            rows, lines = affordable(board, project, spec, spent, max(1, max_reads),
+                                     pool_budget.entries(ledger))
             with ThreadPoolExecutor(max_workers=max(1, max_reads)) as pool:
                 reads = list(pool.map(lambda p: read_one(board, project, spec, p[0], p[1], run,
-                                                         timeout), rows[:max(1, max_reads)]))
+                                                         timeout), rows))
             lines = [line(r) for r in reads] + lines
             done_at = now()
             pool_budget.append(ledger, [pool_budget.entry(r, done_at)

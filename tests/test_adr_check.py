@@ -60,6 +60,9 @@ class AdrCheckTests(unittest.TestCase):
              ["give ADR-0002 a `Supersedes: ADR-0001` line"]),
             ("superseded by another", adr("Superseded by ADR-0003"), adr(supersedes="ADR-0001"),
              ["give ADR-0003 a `Supersedes: ADR-0001` line", "set ADR-0001's Status"]),
+            ("superseded by two, one link missing",
+             adr("Superseded by ADR-0003 in part and ADR-0002 in part"), adr(supersedes="ADR-0001"),
+             ["give ADR-0003 a `Supersedes: ADR-0001` line"]),
             ("no such ADR", None, adr(supersedes="ADR-0001"), ["ADR-0001, which doesn't exist"]),
             ("prose mention is not a link", adr(), adr() + "Supersedes the triage of ADR-0001.\n", []),
         ]

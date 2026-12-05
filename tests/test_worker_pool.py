@@ -248,7 +248,8 @@ class PoolTests(PullTestCase):
         self.assertEqual(self.run_pool(FakeCli())["budget"]["stage"], "budget reached")
         self.assertEqual(self.board.peek(strong)["state"], "open")
         log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
-        self.assertEqual(log.count("pool budget warning: $8.00 of $10 spent"), 1)
+        self.assertEqual(log.count("pool budget warning: $8.00 of $12 cap ($10 + $2 light) spent"),
+                         1)
         self.assertIn("budget light only: 1 strong-model reads wait", log)
         self.assertIn("budget reached: no read claimed, 1 wait", log)
         self.assertIn(f"on {STRONG}: done, 0 blockers, 0 concerns, 0 unverified; 1 turns, $0.50", log)
@@ -262,6 +263,42 @@ class PoolTests(PullTestCase):
         self.assertEqual(health["last_pass"]["errors"],
                          [f"error: {ledger.name} line 8 is not a ledger entry"])
         self.assertEqual(self.board.peek(strong)["state"], "open")
+
+    def test_a_read_in_flight_reserves_its_estimate_so_the_next_waits(self):
+        self.configure(pool={**POOL, "daily_usd": 10, "light_overflow_usd": 0})
+        first, second = self.post(6), self.post(7)
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        today = pool_budget.day_of(datetime.now())
+        pool_budget.append(ledger, [{"day": "2000-01-01", "cost_usd": 5.0, "model": STRONG},
+                                    {"day": today, "cost_usd": 4.0, "model": LIGHT, "pr": 3},
+                                    {"day": today, "cost_usd": 2.0, "model": LIGHT, "pr": 4}])
+        health = self.run_pool(FakeCli({"items": [], "note": NOTE}))
+        (read,) = health["last_pass"]["reads"]
+        self.assertEqual(self.board.peek(({first, second} - {read["task_id"]}).pop())["state"],
+                         "open")
+        log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+        self.assertIn("budget reserved: 1 reads wait on $5.00 reserved for the reads in flight", log)
+        self.assertEqual(health["budget"]["top_prs"],
+                         [{"pr": 3, "spent_usd": 4.0, "reads": 1},
+                          {"pr": 4, "spent_usd": 2.0, "reads": 1},
+                          {"pr": read["pr"], "spent_usd": 0.5, "reads": 1}])
+
+    def test_a_read_is_estimated_by_its_pull_requests_last_full_read_else_the_model_median(self):
+        full = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]
+        not_full = self.post(5)
+        ledger = [{"cost_usd": 9.0, "model": STRONG, "pr": 9, "task_id": not_full},
+                  {"cost_usd": 2.0, "model": STRONG, "pr": 5, "task_id": full},
+                  {"cost_usd": 3.0, "model": STRONG, "pr": 5, "task_id": not_full},
+                  {"cost_usd": 1.0, "model": LIGHT, "pr": 5, "task_id": full}]
+        cases = [("its last full read on the model", "pr-5", STRONG, 2.0),
+                 ("the model's median", "pr-6", STRONG, 3.0),
+                 ("not a pull request read", "havne6", STRONG, 3.0),
+                 ("its full read on the other model", "pr-5", LIGHT, 1.0),
+                 ("no read of the model", "pr-6", "other-model", 0.0)]
+        for name, poster, model, want in cases:
+            with self.subTest(name):
+                self.assertEqual(worker_pool.estimate(self.board, "demo", ledger,
+                                                      {"poster": poster}, model), want)
 
     def test_a_read_that_fell_back_returns_to_every_worker_when_the_budget_holds_it(self):
         ledger = pool_budget.ledger_path(self.board, "demo")

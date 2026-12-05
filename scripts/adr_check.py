@@ -27,7 +27,7 @@ ADVICE = ("move the new text into a section file of its own under the ADR's fold
           "or write a new short ADR that supersedes this one (ADR-0018)")
 HEAD_LINES = 12
 SUPERSEDES = re.compile(r"^Supersedes: (ADR-\d{4}(?:, ADR-\d{4})*)\s*$", re.MULTILINE)
-SUPERSEDED = re.compile(r"^Status: Superseded by ADR-(\d{4})\b", re.MULTILINE)
+SUPERSEDED = re.compile(r"^Status: Superseded by (ADR-\d{4}\b.*)$", re.MULTILINE)
 
 
 def line_count(path: Path) -> int:
@@ -69,20 +69,24 @@ def superseded_ones(head: str) -> list:
     return [n for m in SUPERSEDES.finditer(head) for n in re.findall(r"ADR-(\d{4})", m.group(1))]
 
 
+def superseders(head: str) -> list:
+    status = SUPERSEDED.search(head)
+    return re.findall(r"ADR-(\d{4})", status.group(1)) if status else []
+
+
 def supersede_problems(root: Path) -> list:
     found, out = heads(root), []
     for num, head in sorted(found.items()):
         for old in superseded_ones(head):
-            status = SUPERSEDED.search(found.get(old, ""))
             if old not in found:
                 out.append(f"ADR-{num} supersedes ADR-{old}, which doesn't exist: fix its `Supersedes:` line")
-            elif not status or status.group(1) != num:
+            elif num not in superseders(found[old]):
                 out.append(f"ADR-{num} supersedes ADR-{old}: set ADR-{old}'s Status to "
                            f"`Superseded by ADR-{num}`")
-        status = SUPERSEDED.search(head)
-        if status and num not in superseded_ones(found.get(status.group(1), "")):
-            out.append(f"ADR-{num} is superseded by ADR-{status.group(1)}: give ADR-{status.group(1)} "
-                       f"a `Supersedes: ADR-{num}` line under its Status")
+        for new in superseders(head):
+            if num not in superseded_ones(found.get(new, "")):
+                out.append(f"ADR-{num} is superseded by ADR-{new}: give ADR-{new} "
+                           f"a `Supersedes: ADR-{num}` line under its Status")
     return out
 
 

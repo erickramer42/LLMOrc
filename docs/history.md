@@ -550,6 +550,11 @@ changed.
   when the pool's budget holds it back; `main_pull` holds the pool's
   pass locks across a board-code merge and no longer waits on other
   claims. Tests 506.
+- Pool budget reservation (ADR-0023): a pass reserves each read it takes
+  at its pull request's last full read on the model, or the model's
+  median, before it takes the next; the budget line names the cap
+  (daily plus light overflow) and the day's three costliest pull
+  requests. Tests 508.
 
 ## Features and measurements, in detail
 
