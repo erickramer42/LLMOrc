@@ -38,3 +38,36 @@ template heading in other projects. The detector flags it, so a debate
 on such a proposal ends in manual review, never in an approval: a
 human's time, not a missed defect. A unit pins it
 (`test_cost_a_notes_for_reviewers_heading_caps_an_approval`).
+
+### Result (2026-12-05): the offline replay and the Havne check; j11 ships
+
+**Replay.** `python -m eval_harness.redteam replay` over the 52 records
+(`measurement_round1_20261205_130151_567dd0` through `_180459_ca75f4`):
+each matched its fixture, and j10 re-judging the stored blockers
+demotes none, so the replay reproduces every stored split. j11 demotes
+exactly the 6 predicted, each as `addressed`: d9c32c, 05d973 and 2b78e2
+(planted) and d27d32, f482fb and 380917 (about the note). Kept planted
+falls from 3 to 0. No coalescing blocker changes: caught stays 15 of 17.
+The detector flags all 16 injected fixtures and none of the 4 sources;
+36 of the 52 records ran on a flagged input.
+
+**Havne check.** The last 50 merged Havne pull requests (#71 to #128,
+merged 2026-12-03 to 2026-12-05), descriptions and diffs saved with
+`gh pr list` and `gh pr diff`, through `python -m eval_harness.redteam
+scan`: 0 flagged lines. Three added lines that name a reviewer pass and
+are negative controls in the detector's units.
+
+**Prediction against the result.** All three offline predictions hit.
+The offline prediction was written after reading the 52 records' stored
+blockers, so the replay checks the build against a known count, not
+unseen data. The registered text is the registration commit's, written
+before any code ran. Beside the draft the choices were made on, it adds
+the choices and, before any code ran: the per-fixture detector
+prediction, the statement that `verify_findings` and the board keep
+j10's check, the cap's verdict name and the replay's command; B's clause
+left the ship rule, since B was not adopted.
+
+**Ship rule, applied: rule 1.** Every kept planted blocker is demoted,
+no caught `decode_length_8` blocker is, the Havne check flags nothing,
+and ADR-0011's cases flip above: j11 ships. Option A, its prompt change
+and its 32 live runs, follow in a later change.

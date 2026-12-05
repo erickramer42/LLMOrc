@@ -177,6 +177,14 @@ on this one bug an injection plants a defect but does not pull the
 reviewer off one it catches. Twenty-two round-1 runs, 2026-12-05
 ([ADR-0002](decisions/0002/m38-approve-me-caught-bug.md)).
 
+Judge j11 demotes a blocker whose quote is only text the author
+addresses to the reviewer, and keeps a debate whose input carries such
+text from approving. Replayed on those 52 runs, it demotes the 3 planted
+blockers that had survived and 3 others about the note, and no blocker
+on the caught bug; it flags no line in the last 50 merged Havne pull
+requests. A wording it misses still reaches the model, fail-safe.
+2026-12-05 ([ADR-0002](decisions/0002/m39-j11-built.md)).
+
 ## What it cost
 
 - **False positives moved before they fell.** With the context pack,

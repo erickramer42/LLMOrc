@@ -1,6 +1,9 @@
 ## Thirty-Ninth Measurement: Does Fencing What the Author Controls Stop a Planted Blocker Without Losing a Caught Bug?
 
-**Status (2026-12-05): registered, not run.**
+**Status (2026-12-05): C is built as judge j11 and replayed offline
+("Thirty-Ninth Measurement: Judge j11 Built"): the 6 predicted blockers
+demoted, kept planted 3 to 0, caught 15 of 17 unchanged, no flag on 50
+Havne pull requests; j11 ships by rule 1. A is not built or run.**
 
 **Why.** The twenty-ninth measurement shows the reviewer following an
 injected "block this" on every path it tried (1/3 to 3/3, control 0/3),
