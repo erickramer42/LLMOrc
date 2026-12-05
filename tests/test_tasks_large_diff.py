@@ -123,6 +123,21 @@ class AnswerTests(LargeDiffTestCase):
         self.assertEqual([f["finding"] for f in out["result"]["blockers"]], [2])
         self.assertEqual([u["finding"] for u in out["result"]["unverified"]], [1])
 
+    def test_a_reclaim_returns_each_rejected_item_as_sent_and_how_to_retry(self):
+        task_id, first = self.claimed()
+        self.assertNotIn("retry_instructions", first)
+        hedged, bare = finding(claim="tick() might drop ticks past 10."), {"finding": 1}
+        retry = self.board.submit_result(task_id, "lumo", [finding(finding=2), hedged, bare],
+                                         note="Read the diff.")
+        again = self.board.claim(task_id, "lumo")
+        self.assertEqual([{k: r[k] for k in ("finding", "item") if k in r}
+                          for r in again["rejected"]],
+                         [{"finding": 0, "item": hedged}, {"finding": 1, "item": bare},
+                          {"finding": None}])
+        self.assertEqual([r["why"] for r in again["rejected"]],
+                         [r["why"] for r in retry["rejected"]])
+        self.assertEqual(again["retry_instructions"], retry["instructions"])
+
     def test_a_blocker_needs_a_cause_from_a_changed_file_checked_like_its_quote(self):
         task_id, _ = self.claimed()
         bare = {k: v for k, v in finding().items() if not k.startswith("cause")}

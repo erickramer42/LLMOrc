@@ -625,6 +625,10 @@ changed.
   2 fails on all three points; by rule 3 v17 does not ship, j11 stands
   and #23 stays open. The two kept blockers quote an unflagged line
   (backlog #32) (ADR-0002, Thirty-Ninth Measurement: Option A Live).
+- A re-claim carries the rejected items (ADR-0031, board b23, server
+  0.19.0): a task awaiting a retry, claimed again, lists each rejected
+  item as sent beside its why, and `retry_instructions` says how to
+  retry.
 
 ## Features and measurements, in detail
 

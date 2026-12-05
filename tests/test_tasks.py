@@ -273,7 +273,8 @@ class AnswerTests(BoardTestCase):
         retry = self.board.submit_result(task_id, "lumo", [stale])
         self.assertEqual(retry["status"], "retry")
         self.assertIn("not in core/a.cpp", retry["rejected"][0]["why"])
-        self.assertEqual(self.board.claim(task_id, "lumo")["rejected"], retry["rejected"])
+        self.assertEqual(self.board.claim(task_id, "lumo")["rejected"],
+                         [dict(r, item=stale) for r in retry["rejected"]])
         out = self.board.submit_result(task_id, "lumo", [stale])
         self.assertEqual(out["state"], "done")
         self.assertEqual(out["result"]["supported"], [])

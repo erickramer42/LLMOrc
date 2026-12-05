@@ -12,6 +12,8 @@ OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "w
 FINISHED = (DONE, FAILED, WITHDRAWN)
 POSTED_BY_PR = re.compile(r"pr-(\d+)")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+RETRY = ("Fix or drop each rejected item and call submit_result again with those items only; "
+         "items that passed stand.")
 
 
 class TaskError(ValueError):
@@ -90,7 +92,6 @@ def _spec(task: dict) -> dict:
 
 def _bundle(task: dict, directory: Path) -> dict:
     kind = _spec(task)
-    last = task["attempts"][-1]["outcomes"] if task["attempts"] else []
     bundle = {"task_id": task["task_id"], "kind": task["kind"], "kind_version": kind["version"],
               "instructions": kind["instructions"], "commit": task["commit"],
               "checkout": task["claim"]["checkout"]}
@@ -109,10 +110,27 @@ def _bundle(task: dict, directory: Path) -> dict:
         bundle["earlier"] = [{"index": i, **f} for i, f in enumerate(task["payload"]["earlier"])]
     if task["payload"].get("replies"):
         bundle["replies"] = task["payload"]["replies"]
+    rejected = _rejected(task["attempts"][-1]) if task["attempts"] else []
     bundle.update({"question": task["payload"]["question"], "attempt": len(task["attempts"]) + 1,
-                   "rejected": [{"finding": o["finding"], "why": o["why"]} for o in last
-                                if o["outcome"] == "rejected"]})
+                   "rejected": rejected})
+    if rejected:
+        bundle["retry_instructions"] = RETRY
     return bundle
+
+
+def _rejected(attempt: dict) -> List[dict]:
+    """The attempt's rejected outcomes, each with the item as sent when it
+    answered one: an item's outcome sits at the item's place in the answer,
+    and a note's or the whole answer's rejection after them or alone."""
+    sent = attempt["items"] if isinstance(attempt["items"], list) else []
+    out = []
+    for place, o in enumerate(attempt["outcomes"]):
+        if o["outcome"] == "rejected":
+            row = {"finding": o["finding"], "why": o["why"]}
+            if place < len(sent):
+                row["item"] = sent[place]
+            out.append(row)
+    return out
 
 
 def _view(task: dict) -> dict:

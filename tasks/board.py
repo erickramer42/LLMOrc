@@ -36,14 +36,14 @@ import diff_reader
 from diff_reader import diff_paths
 from tasks import board_split, kinds
 from tasks.board_files import _deny, _read_diff, _Sources
-from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, STAMP,
-                                 WITHDRAWN, TaskError, _bundle, _claim_order, _claims_row,
+from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, RETRY,
+                                 STAMP, WITHDRAWN, TaskError, _bundle, _claim_order, _claims_row,
                                  _diff_stats, _finished_utc, _holds_row, _may_claim, _notes,
                                  _patterns, _since, _spec, _view)
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b22"
+BOARD_VERSION = "b23"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
@@ -559,8 +559,7 @@ class Board:
                 self._write(task)
                 return {"task_id": task_id, "state": CLAIMED, "status": "retry",
                         "rejected": [{k: o[k] for k in ("finding", "why")} for o in rejected],
-                        "instructions": "Fix or drop each rejected item and call submit_result "
-                                        "again with those items only; items that passed stand."}
+                        "instructions": RETRY}
             self._finish(task)
             self._write(task)
             return _view(task)
