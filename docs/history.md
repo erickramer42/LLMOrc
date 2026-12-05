@@ -586,6 +586,12 @@ changed.
   that worker; it walks them one claim at a time, parts it leaves fall
   back to the pool, and the review takes the parts' merged answers as one
   read. Tests 525.
+- A refutation carries to later heads (ADR-0026, review rules r6): a
+  finding refuted by hand or by a re-read's drop makes a later read's
+  finding that quotes the same unchanged lines a follow-up row, why
+  `refuted at <sha12>, unchanged: <how>`; a blocker carries only a hand
+  refutation. A later review at a head keeps an earlier re-read's drops.
+  Tests 528.
 
 ## Features and measurements, in detail
 

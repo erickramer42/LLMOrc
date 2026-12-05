@@ -102,7 +102,9 @@ python scripts/main_pull.py                                                   # 
 
 Finding numbers in `--refuted` are 0-based; a delta read's earlier
 findings start at 100, side B of two first readers at 200, a scoped full
-read at 400. With `"check_blockers": true` in the `pool` entry, a
+read at 400. A refutation carries to later heads while its quoted lines
+are unchanged ([ADR-0026](decisions/0026-refutations-carry-to-later-heads.md)).
+With `"check_blockers": true` in the `pool` entry, a
 blocker holds only when the pool's other model supports it; otherwise it
 is a concern.
 

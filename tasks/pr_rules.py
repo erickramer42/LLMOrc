@@ -1,9 +1,9 @@
-"""How a pull request read's findings count toward its review, review rules r5 (ADR-0013): delta reads, earlier findings, frozen code, follow-up rows and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r6 (ADR-0013, ADR-0026): delta reads, earlier findings, frozen code, refutations carried, follow-up rows and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from diff_reader import IDENT, code_like
 from tasks import kinds
@@ -11,7 +11,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r5"
+REVIEW_RULES = "r6"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
@@ -149,6 +149,59 @@ def frozen(board: Board, proj: Project, records: List[dict], head: str,
     return {}
 
 
+def carried(records: List[dict], head: str) -> dict:
+    """refuted_before: each finding refuted at another head of the pull
+    request, by hand or by a re-read's drop, as its standing keys with that
+    head, how and whether by hand, oldest first; none for a refutation kept
+    before review rules r6, which kept no finding with it."""
+    out, seen = [], set()
+    for r in sorted(records, key=lambda r: (r["created_utc"], r.get("round", 0))):
+        if r["head"] == head:
+            continue
+        for review in [r.get("review") or {}] + list(r.get("earlier") or []):
+            for row in review.get("refuted") or []:
+                item = row.get("item")
+                if not item:
+                    continue
+                ref = {**item, "head": r["head"], "how": row["how"], "by_hand": "by" not in row}
+                key = tuple(ref[k] for k in ("head", "severity", "file", "quote", "by_hand"))
+                if key not in seen:
+                    seen.add(key)
+                    out.append(ref)
+    return {"refuted_before": out} if out else {}
+
+
+def _unchanged(proj: Project, record: dict) -> List[Tuple[dict, Set[int]]]:
+    """Each refutation of refuted_before whose quoted lines at this head no
+    change since its head touched, with those lines; none git cannot diff."""
+    out, diffs = [], {}
+    for ref in record.get("refuted_before") or []:
+        try:
+            if ref["head"] not in diffs:
+                diffs[ref["head"]] = touched(proj, ref["head"], record["head"])
+        except ProjectError:
+            continue
+        spans = _spans(proj, record["head"], ref)
+        if spans and not spans & diffs[ref["head"]].get(ref["file"], set()):
+            out.append((ref, spans))
+    return out
+
+
+def _refuted_before(item: dict, proj: Project, head: str,
+                    refuted: Sequence[Tuple[dict, Set[int]]]) -> Optional[str]:
+    """Why a new finding is a follow-up row for a refutation at an earlier
+    head whose unchanged lines its quote overlaps; a blocker only for one
+    refuted by hand."""
+    spans = None
+    for ref, lines in refuted:
+        if ref["file"] != item["file"] or (item["severity"] == "blocker" and not ref["by_hand"]):
+            continue
+        spans = _spans(proj, head, item) if spans is None else spans
+        if spans & lines:
+            return f"refuted at {ref['head'][:12]}, unchanged: {ref['how']}"
+    return None
+
+
 def _spans(proj: Project, head: str, item: dict) -> Set[int]:
     try:
         return quote_lines(proj.show(head, item["file"]), item["quote"])
@@ -157,15 +210,16 @@ def _spans(proj: Project, head: str, item: dict) -> Set[int]:
 
 
 def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[str, Set[int]]],
-               head: str, frozen: Optional[Tuple[str, Dict[str, Set[int]], Set[str]]] = None
-               ) -> Optional[str]:
+               head: str, frozen: Optional[Tuple[str, Dict[str, Set[int]], Set[str]]] = None,
+               refuted: Sequence[Tuple[dict, Set[int]]] = ()) -> Optional[str]:
     """Why a passed new finding is a follow-up row, or None when it holds.
     lines: what a delta read under r2 changed; frozen: the first full read's
-    head, what changed since it and the files it read in full."""
+    head, what changed since it and the files it read in full; refuted:
+    refutations at earlier heads with their unchanged lines (r6)."""
     if lines is not None and not _spans(proj, head, item) & lines.get(item["file"], set()):
         return "outside the change since the last read"
     if item["severity"] != "concern":
-        return None
+        return _refuted_before(item, proj, head, refuted)
     if is_prose(item["quote"], item["file"]):
         return "it quotes comments or prose"
     if matches(item["file"], proj.follow_up_paths) and not (
@@ -175,7 +229,7 @@ def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[st
         spans = _spans(proj, head, item)
         if spans and not spans & frozen[1].get(item["file"], set()):
             return f"{FROZEN}: unchanged since the first full read at {frozen[0][:12]}"
-    return None
+    return _refuted_before(item, proj, head, refuted)
 
 
 def _changed(proj: Project, record: dict) -> Tuple[
@@ -219,11 +273,12 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
         return view, {"followups": [], "dropped": []}
     result = view["result"]
     lines, frozen = _changed(proj, record)
+    refuted = _unchanged(proj, record)
     held: Dict[str, List[dict]] = {"blockers": [], "concerns": []}
     followups = []
     for key in ("blockers", "concerns"):
         for item in result.get(key) or []:
-            why = _follow_up(item, proj, labeled, lines, record["head"], frozen)
+            why = _follow_up(item, proj, labeled, lines, record["head"], frozen, refuted)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     for u in result.get("unverified") or []:
         item = sent(board, view, u)
@@ -238,13 +293,14 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
 
 
 def refutations(board: Board, view: dict, record: dict, refuted: Dict[int, str],
-                confirmed) -> Tuple[dict, List[Tuple[dict, str]]]:
-    """The view less the blockers refuted by hand, and each blocker or concern
+                confirmed) -> Tuple[dict, List[Tuple[dict, str]], List[Tuple[dict, dict]]]:
+    """The view less the blockers refuted by hand; each blocker or concern
     that holds it refuted by hand at the head with how: those given, and
-    those the posted review kept by hand (a re-read's never). A blocker
-    drops only this way or as fixed."""
-    kept = {r["finding"]: r["how"] for r in (record.get("review") or {}).get("refuted") or []
-            if "by" not in r}
+    those the posted review kept by hand; and each concern that holds it a
+    re-read dropped at the head, with the posted review's row. A blocker
+    drops only by hand or as fixed."""
+    rows = (record.get("review") or {}).get("refuted") or []
+    kept = {r["finding"]: r["how"] for r in rows if "by" not in r}
     refuted = {**kept, **refuted}
     if refuted and view["state"] != DONE:
         raise TaskError(f"the read is {view['state']}, not done: there is nothing to refute")
@@ -261,10 +317,12 @@ def refutations(board: Board, view: dict, record: dict, refuted: Dict[int, str],
             raise TaskError(f"finding {finding}: say how it was refuted")
         out.append((held[finding], how.strip()))
     gone = {i["finding"] for i, _ in out}
+    reread = [(held[r["finding"]], r) for r in rows if "by" in r and r["finding"] in held
+              and r["finding"] not in gone and held[r["finding"]]["severity"] == "concern"]
     if any(b["finding"] in gone for b in result.get("blockers") or []):
         blockers = [b for b in result["blockers"] if b["finding"] not in gone]
         view = {**view, "result": {**result, "blockers": blockers}}
-    return view, out
+    return view, out, reread
 
 
 def body_lines(rows: dict, line_of) -> List[str]:
@@ -285,20 +343,35 @@ def _where(item: dict, line_of) -> str:
     return f"{item['file']}:{line}" if line else item["file"]
 
 
+def dropped(kept: List[Tuple[dict, dict]], reread: Optional[Tuple[str, List[Tuple[dict, dict]]]]
+            ) -> List[Tuple[dict, str]]:
+    """Each concern a re-read dropped at the head with how: earlier re-reads'
+    kept rows, then the re-read posting now."""
+    now = [(c, f"re-read {reread[0]}: {r['reason']}") for c, r in reread[1]] if reread else []
+    return [(c, r["how"]) for c, r in kept] + now
+
+
+def _brief(item: dict) -> dict:
+    return {k: item[k] for k in STANDING_KEYS}
+
+
 def keep_refuted(record: dict, in_part: List[str], gone: List[Tuple[dict, str]],
                  reread: Optional[Tuple[str, List[Tuple[dict, dict]]]],
-                 hand: Optional[dict] = None) -> None:
+                 hand: Optional[dict] = None, earlier: Sequence[Tuple[dict, dict]] = ()) -> None:
     """Keeps on the posted review the files read in part, the full read by
-    hand, and each refuted concern with how, a re-read's with its task,
-    quote and reason; marks the re-read posted."""
+    hand, and each refuted finding with how and its standing keys as item, a
+    re-read's with its task, quote and reason, those of earlier re-reads at
+    the head included; marks the re-read posted."""
     if in_part:
         record["review"]["read_in_part"] = in_part
     if hand:
         record["review"]["read_by_hand"] = hand
-    rows = [{"finding": i["finding"], "how": how} for i, how in gone]
+    rows = [{"finding": i["finding"], "how": how, "item": _brief(i)} for i, how in gone]
+    rows += [{**r, "item": _brief(c)} for c, r in earlier]
     if reread:
         rows += [{"finding": c["finding"], "how": f"re-read {reread[0]}: {r['reason']}",
-                  "by": reread[0], "file": r["file"], "quote": r["quote"]} for c, r in reread[1]]
+                  "by": reread[0], "file": r["file"], "quote": r["quote"], "item": _brief(c)}
+                 for c, r in reread[1]]
         for row in record.get("rereads") or []:
             row["settled"] = "posted" if row["task_id"] == reread[0] else row.get("settled")
     if rows:

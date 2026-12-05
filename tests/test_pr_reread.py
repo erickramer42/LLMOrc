@@ -84,6 +84,23 @@ class RereadTests(PullTestCase):
         self.assertEqual([(r["finding"], "by" in r) for r in record["review"]["refuted"]],
                          [(0, False), (1, True)])
 
+    def test_a_re_read_s_drop_stays_refuted_at_a_later_review_at_the_head(self):
+        rec = pr_review.submit(self.board, "demo", 6, self.gh)
+        self.answer(rec["task_id"], [CONCERN, {**CONCERN, "finding": 1,
+                                               "claim": "tick() never resets count."}])
+        pr_review.review(self.board, "demo", 6, self.gh)
+        self.fake.threads.update({"issues/6/comments": [reply(1)], "pulls/6/comments": [],
+                                  "pulls/6/reviews": []})
+        task_id, _ = self.reread("refuted", 6)
+        self.assertTrue(self.step(6).startswith("posted: REQUEST_CHANGES"))
+        out = pr_review.review(self.board, "demo", 6, self.gh, refuted={1: "reset() runs per drive"})
+        self.assertEqual(out["review"]["event"], pr_review.APPROVE)
+        self.assertEqual([(r["finding"], r.get("by")) for r in out["review"]["refuted"]],
+                         [(1, None), (0, task_id)])
+        self.assertIn("Concerns a re-read refuted earlier at this head:\n\n- `core/a.cpp:2`: "
+                      f"{CONCERN['claim']} Refuted: re-read {task_id}: tick() stops at its limit "
+                      "as the rule asks.", out["review"]["body"])
+
     def test_a_kept_concern_holds_and_after_two_re_reads_a_reply_waits_for_a_hand_check(self):
         for n, verdict in ((1, "supported"), (2, "unclear")):
             self.fake.threads["pulls/5/reviews"].append({**reply(n), "submitted_at": f"2099-01-0{n}T00:00:00Z"})

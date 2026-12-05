@@ -1,7 +1,7 @@
 # ADR-0013: Reviews of Pull Requests from the Board
 
 Date: 2026-12-02
-Status: Superseded by ADR-0024 in its full-read cadence; the rest stands
+Status: Superseded by ADR-0024 in its full-read cadence and ADR-0026 in how far a refutation reaches; the rest stands
 
 ## Context
 

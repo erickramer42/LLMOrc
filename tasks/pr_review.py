@@ -208,10 +208,12 @@ def _item(item: dict, show: Callable[[str], Optional[str]], with_quote: bool) ->
 def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]],
            confirmed: Iterable[Tuple[dict, str]] = (),
            refuted: Iterable[Tuple[dict, str]] = (), extra: Iterable[str] = (),
-           reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None) -> str:
+           reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
+           earlier: Iterable[Tuple[dict, dict]] = ()) -> str:
     """The review's body: what was read, why, the blockers with their quotes,
     the concerns that stand, each unverified concern checked by hand with
-    how, each blocker and concern refuted by hand with how, each concern a re-read
+    how, each blocker and concern refuted by hand with how, each concern an
+    earlier re-read at the head refuted with its row's how, each concern a re-read
     refuted with its reason and quote, then the extra lines."""
     diff = view.get("diff") or {}
     out = [f"Reviewed {view['commit'][:12]} against {str(diff.get('base', ''))[:12]}: "
@@ -222,9 +224,10 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
     result = view.get("result") or {}
     if result.get("blockers"):
         out += ["", "Blockers:", ""] + [_item(i, show, True) for i in result["blockers"]]
-    refuted = list(refuted)
+    refuted, earlier = list(refuted), list(earlier)
     dropped = reread[1] if reread else []
-    concerns = _standing(result.get("concerns") or [], refuted + [(c, "") for c, _ in dropped])
+    concerns = _standing(result.get("concerns") or [],
+                         refuted + earlier + [(c, "") for c, _ in dropped])
     if concerns:
         out += ["", "Concerns:", ""] + [_item(i, show, False) for i in concerns]
     confirmed = list(confirmed)
@@ -236,6 +239,9 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
         if rows:
             out += ["", f"{title} refuted by hand at this head:", ""]
             out += [_item(i, show, False) + f" Refuted: {how}" for i, how in rows]
+    if earlier:
+        out += ["", "Concerns a re-read refuted earlier at this head:", ""]
+        out += [_item(i, show, False) + f" Refuted: {r['how']}" for i, r in earlier]
     if dropped:
         out += ["", f"Concerns the re-read {reread[0]} refuted after the author's reply:", ""]
         out += [_item(c, show, False) + f" Refuted from `{r['file']}`: {r['reason']}\n\n"
@@ -342,6 +348,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
               **pr_rules.plan(proj, records, head, lines)}
     record.update(pr_rules.frozen(board, proj, records, head,
                                   lambda r: pr_pair.view(board, proj, r)))
+    record.update(pr_rules.carried(records, head))
     sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
@@ -534,10 +541,10 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     raw = pr_pair.view(board, proj, record, board.get)
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     view, rows = pr_verify.apply(board, proj, record, raw, bool(labels), set(confirmed))
-    view, gone = pr_rules.refutations(board, view, record, refuted, confirmed)
+    view, gone, kept = pr_rules.refutations(board, view, record, refuted, confirmed)
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
-    dropped = [(c, f"re-read {reread[0]}: {r['reason']}") for c, r in reread[1]] if reread else []
+    dropped = pr_rules.dropped(kept, reread)
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
     if event is None:
         return {**record, "state": view["state"]}
@@ -566,8 +573,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     record["worker"] = view.get("worker")
     extra = pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
     record["review"] = _post(gh, proj, number, head, event,
-                             render(view, event, why, show, checked, gone, extra, reread))
-    pr_rules.keep_refuted(record, in_part, gone, reread, hand)
+                             render(view, event, why, show, checked, gone, extra, reread, kept))
+    pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
     pr_pair.settle(board, record, view)
     _note(record, note)

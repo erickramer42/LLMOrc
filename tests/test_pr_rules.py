@@ -1,4 +1,4 @@
-"""Tests of review rules r3 (ADR-0013): follow-up rows by where a quote sits, delta re-reads with earlier findings, and frozen code."""
+"""Tests of the review rules (ADR-0013, ADR-0026): follow-up rows by where a quote sits, delta re-reads with earlier findings, frozen code, and refutations carried to later heads."""
 
 import sys
 import unittest
@@ -178,3 +178,67 @@ class DeltaTests(PullTestCase):
         got = pr_rules.plan(load_project("demo", self.projects), records,
                             _git(root, "rev-parse", "HEAD"))
         self.assertEqual((got["round"], got["read"]), (3, "full"))
+
+
+class CarryTests(PullTestCase):
+
+    push = DeltaTests.push
+
+    def refute(self, number: int) -> None:
+        self.fake.pull["head"]["sha"] = self.head
+        first = pr_review.submit(self.board, "demo", number, self.gh)
+        self.answer(first["task_id"], [blocker()])
+        self.assertEqual(pr_review.review(self.board, "demo", number, self.gh)["review"]["event"],
+                         REQUEST_CHANGES)
+        out = pr_review.review(self.board, "demo", number, self.gh,
+                               refuted={0: "deferred to fix/limits, not disproven"})
+        self.assertEqual(out["review"]["event"], APPROVE)
+
+    def test_a_blocker_refuted_by_hand_is_a_follow_up_at_a_later_head_while_its_line_is_unchanged(
+            self):
+        self.refute(5)
+        self.push("int alpha = 1;\n")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertEqual([(r["head"], r["by_hand"], r["quote"]) for r in rec["refuted_before"]],
+                         [(self.head, True, NEW_LINE)])
+        self.answer(rec["task_id"], [blocker()])
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        why = f"refuted at {self.head[:12]}, unchanged: deferred to fix/limits, not disproven"
+        self.assertEqual((out["review"]["event"], [f["why"] for f in out["review"]["followups"]]),
+                         (APPROVE, [why]))
+        self.assertIn(f"tick() stops at 10 and nothing reports the dropped ticks. ({why})",
+                      out["review"]["body"])
+
+    def test_a_refutation_carries_by_who_refuted_it_and_while_its_lines_are_unchanged(self):
+        root = self.tmp / "proj"
+        alpha = self.push("int alpha = 1;\n")
+        _git(root, "checkout", "-q", "-B", "edit", self.head)
+        target = root / "core" / "a.cpp"
+        target.write_text(target.read_text(encoding="utf-8").replace(NEW_LINE, NEW_LINE + " "),
+                          encoding="utf-8")
+        _git(root, "commit", "-qam", "an edit of the refuted line")
+        edited = _git(root, "rev-parse", "HEAD")
+        proj = load_project("demo", self.projects)
+        item = {k: blocker()[k] for k in pr_rules.STANDING_KEYS}
+
+        def records(by_hand):
+            row = {"finding": 0, "how": "ten is the limit", "item": item,
+                   **({} if by_hand else {"by": "t9"})}
+            review = {"refuted": [row, {"finding": 1, "how": "kept before r6"}]}
+            return [{"head": self.head, "created_utc": "1", "review": review,
+                     "earlier": [review]},
+                    {"head": alpha, "created_utc": "2", "review": review}]
+
+        why = f"refuted at {self.head[:12]}, unchanged: ten is the limit"
+        cases = [("blocker", True, alpha, why), ("concern", False, alpha, why),
+                 ("blocker", False, alpha, None), ("blocker", True, edited, None)]
+        for severity, by_hand, head, want in cases:
+            with self.subTest(f"{severity} by_hand={by_hand} edited={head == edited}"):
+                record = {"head": head, **pr_rules.carried(records(by_hand), alpha)}
+                self.assertEqual(len(record["refuted_before"]), 1)
+                key = "blockers" if severity == "blocker" else "concerns"
+                view = {"task_id": "t", "state": "done",
+                        "result": {"blockers": [], "concerns": [], "unverified": [],
+                                   key: [blocker(severity=severity)]}}
+                rows = pr_rules.apply(self.board, proj, record, view, False, set())[1]
+                self.assertEqual([f["why"] for f in rows["followups"]], [want] if want else [])

@@ -283,8 +283,10 @@ class FlowTests(PullTestCase):
         out = pr_review.review(self.board, "demo", 5, self.gh,
                                refuted={0: "the cap is the spec", 1: "reset() runs per drive"})
         self.assertEqual(out["review"]["event"], APPROVE)
-        self.assertEqual(out["review"]["refuted"], [{"finding": 0, "how": "the cap is the spec"},
-                                                    {"finding": 1, "how": "reset() runs per drive"}])
+        self.assertEqual([(r["finding"], r["how"], r["item"]["claim"])
+                          for r in out["review"]["refuted"]],
+                         [(0, "the cap is the spec", concerns[0]["claim"]),
+                          (1, "reset() runs per drive", concerns[1]["claim"])])
         self.assertEqual([r["event"] for r in out["earlier"]], [REQUEST_CHANGES])
         body = out["review"]["body"]
         self.assertIn("Concerns refuted by hand at this head:", body)
