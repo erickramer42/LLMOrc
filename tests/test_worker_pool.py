@@ -283,6 +283,27 @@ class PoolTests(PullTestCase):
                           {"pr": 4, "spent_usd": 2.0, "reads": 1},
                           {"pr": read["pr"], "spent_usd": 0.5, "reads": 1}])
 
+    def test_a_pull_request_past_its_day_cap_leaves_its_reads_to_other_workers(self):
+        self.configure(pool={**POOL, "pr_daily_usd": 0})
+        with self.assertRaisesRegex(ProjectError, "pr_daily_usd takes a positive number"):
+            pool_budget.pool_spec(self.board, "demo")
+        self.configure(pool={**POOL, "pr_daily_usd": 3})
+        first, second, capped = self.post(6), self.post(6), self.post(7)
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        today = pool_budget.day_of(datetime.now())
+        pool_budget.append(ledger, [{"day": today, "cost_usd": 2.0, "model": STRONG, "pr": 6},
+                                    {"day": today, "cost_usd": 3.0, "model": STRONG, "pr": 7},
+                                    {"day": "2000-01-01", "cost_usd": 9.0, "model": STRONG,
+                                     "pr": 7}])
+        health = self.run_pool(FakeCli({"items": [], "note": NOTE}), max_reads=3)
+        (read,) = health["last_pass"]["reads"]
+        self.assertEqual(read["task_id"], first)
+        self.assertEqual([self.board.peek(t)["state"] for t in (second, capped)], ["open"] * 2)
+        log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+        self.assertIn("pull request cap: #6 at $5.00 of $3 today, 1 reads left to the other "
+                      "workers", log)
+        self.assertIn("pull request cap: #7 at $3.00 of $3 today, 1 reads left", log)
+
     def test_a_read_is_estimated_by_its_pull_requests_last_full_read_else_the_model_median(self):
         full = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]
         not_full = self.post(5)

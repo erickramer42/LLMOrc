@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from tasks import (pr_dismiss, pr_full_read, pr_pair, pr_reapprove, pr_reread, pr_review,
-                   pr_verify)
+                   pr_settle, pr_verify)
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_reapprove import NotEligible
@@ -60,7 +60,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         lines.append(f"#{pull['number']} {step}")
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
-    return lines + pr_review.prune_worktrees(board, proj)
+    return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
 
 
 def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
@@ -152,15 +152,20 @@ def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
 
 
 def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
+    first_seen, skipped = pr_settle.seen(board, proj, number, head)
+    note = f" ({'; '.join(skipped)})" if skipped else ""
     try:
         out = pr_reapprove.reapprove(board, proj.name, number, gh)
         return (f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}"
-                + _noted(out))
+                + _noted(out) + note)
     except NotGreen as exc:
-        return _not_green("a re-approval", exc)
+        return _not_green("a re-approval", exc) + note
     except NotEligible:
         pass
-    return _submitted(pr_review.submit(board, proj.name, number, gh), head)
+    settling = pr_settle.wait(board, proj, gh, number, head, first_seen)
+    if settling:
+        return settling + note
+    return _submitted(pr_review.submit(board, proj.name, number, gh), head) + note
 
 
 

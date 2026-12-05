@@ -20,9 +20,12 @@ def _in_part(record: dict) -> bool:
 
 def scope(board: Board, proj: Project, record: dict) -> List[str]:
     """The files the read had in part, when its posted review is the COMMENT
-    of the full-read rule and the read marks how each file was read."""
+    of the full-read rule and the read marks how each file was read; for a
+    delta read, every file the pull request changes (ADR-0024)."""
     if not _in_part(record) or not record.get("task_id"):
         return []
+    if record.get("read") == "delta":
+        return proj.diff(record["base"], record["head"])[1]
     return list((pr_pair.view(board, proj, record).get("result") or {}).get("partial") or [])
 
 
@@ -31,6 +34,9 @@ def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
     head = record["head"]
     payload = {"base": record.get("delta_from", record["base"]), "files": [], "whole": files,
                "question": QUESTION.format(n=number)}
+    if record.get("read") == "delta":
+        payload = {"base": record["base"], "files": [],
+                   "question": pr_review.QUESTION.format(n=number), "earlier": []}
     made = None
     try:
         made = pr_review._checkout(proj, number, head)
@@ -45,8 +51,8 @@ def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
         record["worktree"] = str(made)
         record.pop("worktree_removed_utc", None)
     pr_review._save(path, record)
-    return (f"submitted: full read {out['task_id']} at {head[:12]} of {len(files)} files "
-            "read in part")
+    why = "changed, after a delta read" if "earlier" in payload else "read in part"
+    return f"submitted: full read {out['task_id']} at {head[:12]} of {len(files)} files {why}"
 
 
 def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: Path,

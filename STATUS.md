@@ -16,7 +16,7 @@ file in [file-map.md](docs/file-map.md), the history in
 | Judge | `j9-board-linkage-in-file` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (an OpenAI-compatible server per role is built, not yet run live; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 477 regression tests and 76 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 512 regression tests and 76 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.16.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs, web dashboard with a cost view ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03: 57 pull requests, 153 posted reviews by 2026-12-04 ([ADR-0013](docs/decisions/0013-pr-reviews.md)) |
 
@@ -31,8 +31,8 @@ Each is registered in ADR-0002 with its prediction before any sample.
 
 - **37th:** settled heads, full reads only past a size line or before a
   `safety`/`abi` approval, and a $25 per-PR daily cap against pool
-  spend; seven local days from the rules' go-live, shadow reads on one
-  in three skipped heads.
+  spend; built (ADR-0024), seven local days from the rules' go-live,
+  shadow reads on one in three skipped heads.
 - **35th:** two first readers and frozen code against review churn
   (live after the 37th's sample ends).
 - **36th:** two quotes per blocker and a second model's check against

@@ -16,6 +16,7 @@ APPROVE, REQUEST_CHANGES, COMMENT = "APPROVE", "REQUEST_CHANGES", "COMMENT"
 QUESTION = "Pull request #{n}. Report the defects this change brings in."
 MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 FULL_READ_LABELS = frozenset({"safety", "abi"})
+DELTA_WHOLE = "every changed file (the read was a delta)"
 CHECKS_POLL_S = 30.0
 STDIO = "stdio"
 WORKTREE = "board-pr{n}-{head}"
@@ -338,7 +339,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     records = [r for _, r in pr_records(board, proj.github, number)]
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
-              **pr_rules.plan(proj, records, head)}
+              **pr_rules.plan(proj, records, head, lines)}
     record.update(pr_rules.frozen(board, proj, records, head,
                                   lambda r: pr_pair.view(board, proj, r)))
     sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
@@ -466,11 +467,13 @@ def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[
 
 
 def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: bool,
-                 gone: List[Tuple[dict, str]], by_hand: bool = False) -> Tuple[str, str, List[str]]:
+                 gone: List[Tuple[dict, str]], by_hand: bool = False,
+                 delta: bool = False) -> Tuple[str, str, List[str]]:
     """A safety or abi approval held: REQUEST_CHANGES while a concern stands
     or was confirmed by hand, else COMMENT while one of two first readers
-    did not answer or a changed file was read in part and not read in
-    full by hand (by_hand). Returns the event, why, and the files read in part."""
+    did not answer, or, unless read in full by hand (by_hand), the read was
+    a delta with no full read merged in (ADR-0024) or a changed file was
+    read in part. Returns the event, why, and the files read in part."""
     if event != APPROVE or not labels:
         return event, why, []
     if _standing((view.get("result") or {}).get("concerns") or [], gone) or checked:
@@ -479,6 +482,10 @@ def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: b
     if view.get("one_side"):
         return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so it is approved "
                          "only when both first readers answered. This is not an approval."), []
+    if delta and not by_hand and not view.get("full_read"):
+        return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so a read of the "
+                         "change since the last review does not approve it; a full read of "
+                         "the change follows. This is not an approval."), [DELTA_WHOLE]
     in_part = _read_in_part(view)
     if in_part and not by_hand:
         return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so it is approved "
@@ -537,7 +544,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
     event, why, in_part = _label_holds(view, labels, event, why, bool(checked), gone + dropped,
-                                       bool(hand) and not missing)
+                                       bool(hand) and not missing, record.get("read") == "delta")
     if read_by_hand is not None:
         pr_rules.refuse_hand_read(bool(labels), view, event == APPROVE, event, why)
     lifted = any(i["severity"] == "blocker" and i["finding"] in refuted for i, _ in gone)

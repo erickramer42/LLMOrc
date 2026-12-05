@@ -59,7 +59,8 @@ class CostViewTests(unittest.TestCase):
                     read("2026-12-04", 1.0, model="light-1", side="B", outcome="error"),
                     read("2026-11-20", 99.0))
         view = cost_view.pool(self.board, "demo", NOW.astimezone().date(), 2)
-        self.assertEqual(view["cap"], {"daily_usd": 10.0, "light_overflow_usd": 5.0})
+        self.assertEqual(view["cap"], {"daily_usd": 10.0, "light_overflow_usd": 5.0,
+                                       "pr_daily_usd": None})
         self.assertEqual([(d["day"], d["spent_usd"], d["reads"], d["by_side"], d["stage"])
                           for d in view["days"]],
                          [("2026-12-03", 9.0, 1, {"single": 9.0}, pool_budget.WARNING),

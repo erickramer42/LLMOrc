@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from tasks.board import Board, TaskError
 from tasks.projects import ProjectError, projects_path
@@ -17,20 +17,29 @@ TOP_PRS = 3
 class Limits(NamedTuple):
     daily_usd: float
     light_overflow_usd: float
+    pr_daily_usd: Optional[float] = None
 
     @property
     def cap_usd(self) -> float:
         return self.daily_usd + self.light_overflow_usd
 
 
+def _dollars(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def limits(project: str, entry: dict) -> Limits:
-    """The pool entry's day cap and light overflow; raises ProjectError."""
+    """The pool entry's day cap, light overflow and per pull request day cap
+    (none when absent); raises ProjectError."""
     daily, overflow = entry.get("daily_usd"), entry.get("light_overflow_usd", 0)
-    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (daily, overflow)
-               ) or daily <= 0 or overflow < 0:
+    if not all(_dollars(v) for v in (daily, overflow)) or daily <= 0 or overflow < 0:
         raise ProjectError(f"project {project!r}: pool takes daily_usd, a positive number of "
                            "dollars, and light_overflow_usd, zero or more")
-    return Limits(float(daily), float(overflow))
+    per_pr = entry.get("pr_daily_usd")
+    if per_pr is not None and (not _dollars(per_pr) or per_pr <= 0):
+        raise ProjectError(f"project {project!r}: pool.pr_daily_usd takes a positive number "
+                           "of dollars, or leave it out for no per pull request cap")
+    return Limits(float(daily), float(overflow), None if per_pr is None else float(per_pr))
 
 
 class PoolSpec(NamedTuple):
@@ -139,6 +148,15 @@ def entries(path: Path) -> List[dict]:
             raise TaskError(f"{path.name} line {n} is not a ledger entry") from None
         rows.append(item)
     return rows
+
+
+def spent_by_pr(rows: List[dict], when: datetime) -> Dict[int, float]:
+    """Each pull request's dollars on the day of when, from ledger rows."""
+    day, out = day_of(when), {}
+    for e in rows:
+        if e["day"] == day and isinstance(e.get("pr"), int):
+            out[e["pr"]] = out.get(e["pr"], 0.0) + e["cost_usd"]
+    return out
 
 
 def costliest(rows: List[dict], n: int = TOP_PRS) -> List[dict]:

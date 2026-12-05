@@ -54,15 +54,14 @@ class FullReadTests(PullTestCase):
         line, = pr_watch.watch_once(self.board, "demo", self.gh)
         return line
 
-    def in_part(self, note):
+    def in_part(self, note, scope="1 files read in part"):
         """The pull request read with the note's marks, its COMMENT posted,
         then its full read posted; the full read's task id."""
         task_id = self.watch().split()[3]
         self.answer(task_id, [], note)
         self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]}")
         line = self.watch()
-        self.assertRegex(line, rf"^#5 submitted: full read {TASK} at {self.head[:12]} of 1 "
-                               "files read in part$")
+        self.assertRegex(line, rf"^#5 submitted: full read {TASK} at {self.head[:12]} of {scope}$")
         self.assertEqual(pr_actions.classify(line[3:])[0], pr_actions.WORKER)
         return line.split()[4]
 
@@ -121,6 +120,23 @@ class FullReadTests(PullTestCase):
             self.assertEqual(self.watch(), f"#5 reviewed: COMMENT at {self.head[:12]}")
         self.assertEqual([p["event"] for p in self.fake.posted], ["COMMENT"])
 
+    def test_a_delta_read_does_not_approve_a_labeled_pull_request_until_a_full_read_does(self):
+        first = self.watch().split()[3]
+        self.answer(first, [], "Read core/a.cpp (full), README.md (full).")
+        self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
+        base = self.record(first)["payload"]["base"]
+        self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
+        full = self.in_part("Read README.md (full).", "2 files changed, after a delta read")
+        self.assertIn("so a read of the change since the last review does not approve it",
+                      self.fake.posted[-1]["body"])
+        task = self.record(full)
+        self.assertEqual((task["payload"]["base"], task["payload"]["question"],
+                          task["payload"].get("whole"), task["diff"]["changed_files"]),
+                         (base, pr_review.QUESTION.format(n=5), None, 2))
+        self.answer(full, [], "Read core/a.cpp (full), README.md (full).")
+        self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]} after full "
+                                       f"read {full}")
+
     def test_a_push_or_a_hand_read_withdraws_an_open_full_read(self):
         full = self.in_part("Read core/a.cpp (full), README.md (part).")
         pr_review.review(self.board, "demo", 5, self.gh,
@@ -128,7 +144,8 @@ class FullReadTests(PullTestCase):
         self.assertEqual(self.watch(), f"#5 reviewed: APPROVE at {self.head[:12]}")
         self.assertEqual(self.board.peek(full)["state"], "withdrawn")
         self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
-        full = self.in_part("Read core/a.cpp (full), README.md (part).")
+        full = self.in_part("Read core/a.cpp (full), README.md (part).",
+                            "2 files changed, after a delta read")
         self.fake.pull["head"]["sha"] = self.commit_on("fix", "README.md", "a push\n")
         self.assertRegex(self.watch(), rf"\(withdrew {full}\)$")
         self.assertEqual(self.board.peek(full)["state"], "withdrawn")

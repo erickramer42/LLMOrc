@@ -555,6 +555,13 @@ changed.
   median, before it takes the next; the budget line names the cap
   (daily plus light overflow) and the day's three costliest pull
   requests. Tests 508.
+- Settled heads, rare full reads and a per-PR day cap (ADR-0024; ADR-0002,
+  Thirty-Seventh Measurement): pr-watch reads a later head once its
+  checks finish or after 15 quiet minutes, skipped heads get a shadow
+  read one in three; a later read is full only past 400 changed lines or
+  half the pull request, and a delta read does not approve a `safety` or
+  `abi` pull request without a full read; `pr_daily_usd` caps one pull
+  request's pool spend per day. Tests 512.
 
 ## Features and measurements, in detail
 

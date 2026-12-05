@@ -1,7 +1,7 @@
 # ADR-0013: Reviews of Pull Requests from the Board
 
 Date: 2026-12-02
-Status: Accepted
+Status: Superseded by ADR-0024 in its full-read cadence; the rest stands
 
 ## Context
 

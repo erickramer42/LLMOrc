@@ -25,6 +25,7 @@ STEPS = (
     ("blocked: refused text", AUTHOR, "remove the refused text the review names"),
     ("checks failed", AUTHOR, "fix the failed checks and push"),
     ("waiting on checks", CHECKS, "wait for its checks"),
+    ("settling:", CHECKS, "wait for its checks or its quiet minutes (ADR-0024)"),
     ("submitted: read", WORKER, "claim and answer the read"),
     ("waiting: read", WORKER, "claim and answer the read"),
     ("submitted: re-read", WORKER, "claim and answer the re-read of the author's reply"),

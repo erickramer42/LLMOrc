@@ -10,10 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from statistics import median
-from typing import Callable, List, NamedTuple, Optional, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from diff_reader import diff_paths
-from tasks import pool_budget, pr_github, pr_review, pr_service, pr_verify
+from tasks import pool_budget, pr_github, pr_review, pr_service, pr_settle, pr_verify
 from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, SECOND_READ
 from tasks.projects import ProjectError
@@ -96,11 +96,14 @@ def choose_model(changed: List[str], labels: Optional[List[str]],
 def planned_model(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict) -> str:
     """The model for an open read, chosen before the claim from the task's diff
     on the board and the pull request's labels; the strong one when the diff
-    cannot be read. Side B of two first readers takes the other model, and
-    the check of a blocker the model its ledger row names."""
+    cannot be read. Side B of two first readers takes the other model, the
+    check of a blocker the model its ledger row names, and a shadow read
+    (pr_settle) the light one."""
     check = pr_verify.ledger(board, project).get(row["task_id"])
     if check:
         return check["model"]
+    if pr_settle.SHADOW.fullmatch(row["poster"]):
+        return spec.light
     pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
     labels = labels_of(board, project, int(pr[1]), row["commit"]) if pr else []
     model = choose_model(_changed(board, row["task_id"]), labels, spec)
@@ -352,11 +355,15 @@ def estimate(board: Board, project: str, ledger: List[dict], row: dict, model: s
 
 
 def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: float,
-               max_reads: int, ledger: List[dict]) -> Tuple[List[Tuple[dict, str]], List[str]]:
+               max_reads: int, ledger: List[dict], pr_spent: Optional[Dict[int, float]] = None
+               ) -> Tuple[List[Tuple[dict, str]], List[str]]:
     """Up to max_reads eligible reads with their models that the day's spend
     lets a pass claim, and a line for the reads it holds back: none once the
-    budget is reached, light-model reads only past the daily cap. Each read
-    taken reserves its estimate, which counts as spent for the reads after it."""
+    budget is reached, light-model reads only past the daily cap, and none of
+    a pull request whose day's spend (pr_spent) has reached the per pull
+    request cap, left to the other workers. Each read taken reserves its
+    estimate, which counts as spent for the reads after it and for its pull
+    request."""
     rows = eligible(board, project, spec)
     stage = pool_budget.stage(spent, spec.limits)
     if stage == pool_budget.REACHED:
@@ -369,20 +376,39 @@ def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: fl
         planned = [p for p in planned if p[1] == spec.light]
         lines = ([f"budget light only: {len(held)} strong-model reads wait"] if held else []
                  ) + returned(board, held, "the pool's budget allows the light model only")
-    taken, waiting, reserved = [], 0, 0.0
+    taken, waiting, reserved, capped = [], 0, 0.0, []
+    by_pr, cap = dict(pr_spent or {}), spec.limits.pr_daily_usd
     for row, model in planned:
         if len(taken) == max_reads:
             break
+        pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
+        if cap is not None and pr and by_pr.get(int(pr[1]), 0.0) >= cap:
+            capped.append(row)
+            continue
         at = pool_budget.stage(spent + reserved, spec.limits)
         if at == pool_budget.REACHED or (at == pool_budget.LIGHT_ONLY and model != spec.light):
             waiting += 1
             continue
         taken.append((row, model))
-        reserved += estimate(board, project, ledger, row, model)
+        cost = estimate(board, project, ledger, row, model)
+        reserved += cost
+        if pr:
+            by_pr[int(pr[1])] = by_pr.get(int(pr[1]), 0.0) + cost
     if waiting:
         lines.append(f"budget reserved: {waiting} reads wait on ${reserved:.2f} reserved for "
                      "the reads in flight")
-    return taken, lines
+    return taken, lines + _capped_lines(board, capped, by_pr, cap)
+
+
+def _capped_lines(board: Board, capped: List[dict], by_pr: Dict[int, float],
+                  cap: Optional[float]) -> List[str]:
+    """One line per pull request past the per pull request cap, and the reads
+    among them that return to every worker."""
+    prs = sorted({int(pr_service.POSTED_BY_PR.fullmatch(r["poster"])[1]) for r in capped})
+    lines = [f"pull request cap: #{n} at ${by_pr[n]:.2f} of ${cap:.0f} today, "
+             f"{sum(1 for r in capped if r['poster'] == f'pr-{n}')} reads left to the other "
+             "workers" for n in prs]
+    return lines + returned(board, capped, "the pull request's day cap is reached")
 
 
 def returned(board: Board, rows: List[dict], why: str) -> List[str]:
@@ -424,8 +450,9 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
             spec = pool_budget.pool_spec(board, project)
             ledger = pool_budget.ledger_path(board, project)
             spent = pool_budget.today(ledger, now(), spec.limits)["spent_usd"]
+            rows_so_far = pool_budget.entries(ledger)
             rows, lines = affordable(board, project, spec, spent, max(1, max_reads),
-                                     pool_budget.entries(ledger))
+                                     rows_so_far, pool_budget.spent_by_pr(rows_so_far, now()))
             with ThreadPoolExecutor(max_workers=max(1, max_reads)) as pool:
                 reads = list(pool.map(lambda p: read_one(board, project, spec, p[0], p[1], run,
                                                          timeout), rows))

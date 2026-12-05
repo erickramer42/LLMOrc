@@ -64,6 +64,7 @@ results; changes made after seeing data are dated amendments.
 | [Board Linkage j9](0002/j9-board-linkage.md) | 2026-12-03 | The board's linkage counts only a claim's names that occur in the quoted file, and a capitals-only name the quoted hunk holds | Shipped (judge j9); debates unchanged |
 | [Thirty-Sixth Measurement: Two-Quote Blockers Built](0002/m36-ld6-built.md) | 2026-12-04 | A blocker quotes the code that makes its line wrong (`ld6`, judge j10, ADR-0019); the A/B reads posted under `ld5` finish as `ld5` | Built |
 | [Thirty-Seventh Measurement: Do Settled Heads, Rare Full Reads and a Per-PR Cap Cut Spend?](0002/m37-settled-head-reads.md) | 2026-12-05 | Seven local days of Havne reads after settled heads, full reads only past a size line or before a `safety`/`abi` approval, and a $25 per-PR daily cap: pool dollars and reads per PR-day against a $5.90 baseline, time to first read, and blockers missed by skipped heads from shadow reads | Registered, not run |
+| [Thirty-Seventh Measurement: Settled Heads, Rare Full Reads and the Cap Built](0002/m37-built.md) | 2026-12-05 | Settled heads, shadow reads, the size line, the approval gate for `safety`/`abi` delta reads and `pr_daily_usd` (ADR-0024) | Built |
 
 ## Context
 

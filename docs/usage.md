@@ -109,6 +109,14 @@ reserves each read it takes at that pull request's last full read, or the
 model's median, before it takes the next
 ([ADR-0023](decisions/0023-pool-budget-reservation.md)).
 
+pr-watch reads a pull request's later head once its checks finish or 15
+minutes pass since it first saw the head; a head replaced before then is
+skipped, one in three with an unposted light-model shadow read. A later
+read is full only past 400 changed lines or half the pull request since
+the last full read, or before approving a `safety` or `abi` pull request.
+`"pr_daily_usd"` in the `pool` entry caps one pull request's pool spend
+per day ([ADR-0024](decisions/0024-settled-heads-rare-full-reads-pr-cap.md)).
+
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):
 

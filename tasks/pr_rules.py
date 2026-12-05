@@ -14,7 +14,7 @@ REVIEW_RULES = "r5"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
-FULL_EVERY = 3
+FULL_LINES = 400
 C_LIKE = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".cs", ".java", ".js",
           ".jsx", ".ts", ".tsx", ".rs", ".go", ".swift", ".kt", ".kts", ".scala", ".qml",
           ".glsl", ".frag", ".vert", ".m", ".mm")
@@ -88,30 +88,46 @@ def quote_lines(text: Optional[str], quote: str) -> Set[int]:
     return set()
 
 
-def plan(proj: Project, records: List[dict], head: str) -> dict:
-    """A new head's read: full for the pull request's first read and every
-    third after it, else a delta from the last reviewed read's head with the
-    findings that stood after it; full when that head is not an ancestor,
-    the commits since it hold a merge or change nothing, or it kept no
-    standing list."""
+def plan(proj: Project, records: List[dict], head: str, pr_lines: int = 0) -> dict:
+    """A new head's read (ADR-0024): full for the pull request's first read,
+    else a delta from the last reviewed read's head with the findings that
+    stood after it; full when that head is not an ancestor, the commits
+    since it hold a merge or change nothing, it kept no standing list, or
+    the changed lines since the last reviewed full read pass FULL_LINES or
+    half of the pull request's pr_lines."""
     reads = [r for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
-    if (number - 1) % FULL_EVERY == 0:
+    if number == 1:
         return full
     done = [r for r in reads if r.get("review") and "standing" in r]
     if not done:
         return full
-    last = max(done, key=lambda r: (r["review"]["posted_utc"], r.get("round", 0)))
+    last = max(done, key=_latest)
     try:
         if (proj.git("merge-base", last["head"], head).strip() != last["head"]
                 or proj.git("rev-list", "--merges", f"{last['head']}..{head}").strip()
-                or not proj.diff(last["head"], head)[0].strip()):
+                or not proj.diff(last["head"], head)[0].strip()
+                or _grown(proj, reads, head, pr_lines)):
             return full
     except ProjectError:
         return full
     return {"read": "delta", "round": number, "delta_from": last["head"],
             "earlier_findings": [{k: f[k] for k in STANDING_KEYS} for f in last["standing"]]}
+
+
+def _latest(record: dict) -> Tuple[str, int]:
+    return record["review"]["posted_utc"], record.get("round", 0)
+
+
+def _grown(proj: Project, reads: List[dict], head: str, pr_lines: int) -> bool:
+    """Whether the change since the last reviewed full read passes the size
+    line, or there is no reviewed full read."""
+    fulls = [r for r in reads if r.get("review") and r.get("read", "full") == "full"]
+    if not fulls:
+        return True
+    lines = proj.diff(max(fulls, key=_latest)["head"], head)[2]
+    return lines > FULL_LINES or 2 * lines > pr_lines > 0
 
 
 def is_new(finding: int) -> bool:

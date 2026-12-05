@@ -273,6 +273,8 @@ class HealthTests(unittest.TestCase):
                  ("waiting: read task_1 is open (withdrew task_0)", False, "worker"),
                  ("submitted: read task_1 at abc", False, "worker"),
                  ("waiting on checks for the approval: build", False, "checks"),
+                 ("settling: abc waits for its checks (1 pending) or 9 more quiet minutes "
+                  "(skipped def, replaced before it settled)", False, "checks"),
                  ("held: waits on the owner", False, "reviewer"),
                  ("a line pr-watch does not write yet", False, "reviewer")]
         for step, failed, move in cases:
