@@ -592,27 +592,16 @@ class RunawayTests(unittest.TestCase):
                           agent_client.schema_correction("missing 'nits'")])
         self.assertEqual(runaway.corrections(calls, 1), [])
 
-    def test_repro_resends_a_recorded_attempt_byte_for_byte(self):
+    def test_repro_refuses_a_record_sent_at_another_prompt(self):
         # The control's e9c923 ran away on all three attempts (v11.1).
         path = REPO_ROOT / "coach_artifacts/measurement_round1_20261026_191631_e9c923.json"
         if not path.exists():
             self.skipTest("record not present")
         record = json.loads(path.read_text(encoding="utf-8"))
-        loop = "Let me re-read the diff. " * 40
-        runaway_reply = FakeResp("", done_reason="length", thinking=loop, eval_count=12288)
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(runaway, "Path", side_effect=lambda *a: Path(tmp, *a)
-                                  if a == ("coach_artifacts",) else Path(*a)), \
-                fake_ollama(runaway_reply) as post, \
-                contextlib.redirect_stdout(io.StringIO()):
-            [out] = runaway.repro(str(path), 1, 1)
-            saved = json.loads(out.read_text(encoding="utf-8"))
-        sent = post.call_args.kwargs["json"]
-        self.assertEqual(sum(len(m["content"]) for m in sent["messages"]), 33335)
-        self.assertEqual(sent["messages"][2]["content"], agent_client.JSON_CORRECTION)
-        self.assertEqual(sent["options"]["temperature"], 0.05)
-        self.assertEqual(saved["metadata"]["source_record"], record["metadata"]["debate_id"])
-        self.assertEqual(saved["outputs"]["telemetry"]["reviewer"][0]["thinking"], loop)
+        with fake_ollama() as post, self.assertRaisesRegex(
+                SystemExit, "sent at v11.1-critiques-feedback .* today's prompt is v17"):
+            runaway.repro(str(path), 1, 1)
+        post.assert_not_called()
 
 
 if __name__ == "__main__":

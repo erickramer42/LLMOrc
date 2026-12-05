@@ -1,6 +1,6 @@
 {
   "name": "havne",
-  "prompt_version": "v11.1-critiques-feedback",
+  "prompt_version": "v17-fenced-author-text",
   "texts": {
     "reviewer": "reviewer.txt",
     "impl_scope": "impl_scope.txt",

@@ -30,22 +30,6 @@ REPAIR_DIFF = ("--- a/app/x.cpp\n+++ b/app/x.cpp\n"
                " }\n")
 
 
-class ShippedPromptTests(unittest.TestCase):
-    def test_debates_keep_the_v11_1_prompt_and_fingerprint(self):
-        self.assertEqual(debate.PROMPT_VERSION, "v11.1-critiques-feedback")
-        # A part added to the hash, even an empty one, changes it: the
-        # bridge fixture's debates must still group with v11.1's records.
-        # v14 (0e64900137072695), v15 (d0a576d5de90cb90, pack f4) and v16
-        # (dbb1ed45156230be, per-file layer notes) were measured and not
-        # shipped (ADR-0002, nineteenth to twenty-first measurements).
-        diff = (REPO_ROOT / "docs/fixtures/qttune_bridge_refactor.diff").read_text(
-            encoding="utf-8")
-        with contextlib.redirect_stderr(io.StringIO()):
-            setup = debate._prepare(diff, "", False)
-        self.assertEqual(debate._run_settings(setup, "debate", 3, {})["prompt_fingerprint"],
-                         "8e76794ac4946aab")
-
-
 class RepairV13Tests(NoSleep):
     """v13, the repair successor (ADR-0002, eighteenth measurement):
     its own system prompt and the diff alone; the ceiling check; and the

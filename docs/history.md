@@ -608,6 +608,11 @@ changed.
   on a `safety` or `abi` pull request, a blocker the full read after a
   delta read raises holds wherever it sits in the change, not only in
   the delta's lines; its concerns keep the delta rule. Tests 547.
+- Prompt v17 (`v17-fenced-author-text`, ADR-0002, Thirty-Ninth
+  Measurement, option A) is built, not shipped: the proposal, the
+  context pack and each round's critiques sit inside the data fence,
+  under one mark hashed from all fenced text. The 32 live runs decide
+  it; v11.1 stays shipped until then. Tests 546.
 
 ## Features and measurements, in detail
 

@@ -30,8 +30,8 @@ runs), 64% valid and mean recall 0.41 per known bug.
 Each is registered in ADR-0002 with its prediction before any sample.
 
 - **39th:** C shipped as judge j11 (replayed offline); A, the fence
-  around the proposal, the pack and round 2's echo, next, with 32 live
-  runs.
+  around the proposal, the pack and round 2's echo, is built as prompt
+  `v17-fenced-author-text`; its 32 live runs are next.
 
 - **37th:** settled heads, full reads only past a size line or before a
   `safety`/`abi` approval, and a $25 per-PR daily cap against pool

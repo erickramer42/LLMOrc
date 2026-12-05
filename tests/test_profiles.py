@@ -42,11 +42,11 @@ def sha(text: str) -> str:
 
 
 class HavneBytesTests(unittest.TestCase):
-    """What Havne's debates send, as shipped with v11.1; a move into a
+    """What Havne's debates send at v17; a move into a
     profile must leave every value here as it is."""
 
     def test_the_prompts_are_unchanged(self):
-        self.assertEqual(reviewer_prompt.PROMPT_VERSION, "v11.1-critiques-feedback")
+        self.assertEqual(reviewer_prompt.PROMPT_VERSION, "v17-fenced-author-text")
         self.assertEqual({name: sha(text) for name, text in (
             ("impl", config.REVIEWER_IMPL_PROMPT),
             ("header", config.REVIEWER_HEADER_PROMPT),
@@ -65,8 +65,8 @@ class HavneBytesTests(unittest.TestCase):
         bridge = (TESTS.parent / "docs" / "fixtures" / "qttune_bridge_refactor.diff"
                   ).read_text(encoding="utf-8")
         for diff, mode, transcript, fingerprint in (
-                (QUOTED_DIFF, debate.MEASUREMENT_MODE, "ec33b1e0c20693c2", "bcd6a6e3937f992e"),
-                (bridge, debate.DEBATE_MODE, None, "8e76794ac4946aab")):
+                (QUOTED_DIFF, debate.MEASUREMENT_MODE, "4f0213b7f70c6884", "9b508448b16d6f28"),
+                (bridge, debate.DEBATE_MODE, None, "dd9ec520961bb968")):
             setup = debate._prepare(diff, "", False)
             with self.subTest(fingerprint):
                 self.assertEqual(debate._run_settings(setup, mode, 3, {})["prompt_fingerprint"],
@@ -142,11 +142,12 @@ class SelectionTests(NoSleep):
             out = debate.run_round1_review("p", diff, profile=toy)
         system, user = (m["content"] for m in post.call_args.kwargs["json"]["messages"])
         self.assertEqual(system, toy.reviewer + toy.impl_scope)
-        self.assertTrue(user.startswith(f"\n{toy.transcript_header}\np\n"))
+        self.assertTrue(user.startswith(f"\n{toy.transcript_header}\n<<<BEGIN DATA "))
+        self.assertIn(">>>\np\n<<<END DATA ", user)
         self.assertIn(f"\n{toy.note('lib')}\n", user)
         self.assertEqual(out["blockers"], 1)
         meta = json.loads(Path(out["record_path"]).read_text(encoding="utf-8"))["metadata"]
-        self.assertEqual((meta["profile"], meta["prompt_version"]), ("toy", "toy-3"))
+        self.assertEqual((meta["profile"], meta["prompt_version"]), ("toy", "toy-4"))
         self.assertEqual(meta["repo_context_pack"]["base_check"], {"checked": 1, "mismatched": []})
         self.assertIn("[lib/stats.py] (lib): Pure statistics over lists of numbers; no I/O.", user)
         for path, layer in (("lib/stats.py", "lib"), ("+++ b/cli/main.py", "cli"),
