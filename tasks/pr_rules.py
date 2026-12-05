@@ -9,6 +9,7 @@ from diff_reader import IDENT, code_like
 from tasks import kinds
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
+from tasks.quotes import quote_lines
 
 REVIEW_RULES = "r5"
 SIDE_B = 2 * kinds.MAX_FINDINGS
@@ -64,28 +65,6 @@ def touched(proj: Project, base: str, head: str) -> Dict[str, Set[int]]:
             span = range(start, start + count) if count else range(start, start + 2)
             out.setdefault(path, set()).update(span)
     return out
-
-
-def quote_lines(text: Optional[str], quote: str) -> Set[int]:
-    """The lines of the file the quote spans, by its first and last
-    non-blank lines with whitespace collapsed; empty when not found."""
-    want = [" ".join(q.split()) for q in quote.splitlines() if q.strip()]
-    if not text or not want:
-        return set()
-    have = [" ".join(line.split()) for line in text.splitlines()]
-    for n in range(len(have)):
-        if have[n] == want[0]:
-            end, k = n, 1
-            for m in range(n + 1, len(have)):
-                if k == len(want):
-                    break
-                if have[m] == want[k]:
-                    end, k = m, k + 1
-                elif have[m]:
-                    break
-            if k == len(want):
-                return set(range(n + 1, end + 2))
-    return set()
 
 
 def plan(proj: Project, records: List[dict], head: str, pr_lines: int = 0) -> dict:

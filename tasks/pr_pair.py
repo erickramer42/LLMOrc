@@ -5,8 +5,9 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from tasks import board as boards
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, STAMP, WITHDRAWN, Board, TaskError
-from tasks.pr_rules import SCOPED, SIDE_B, quote_lines
+from tasks.pr_rules import SCOPED, SIDE_B
 from tasks.projects import Project, ProjectError
+from tasks.quotes import same
 
 PENDING = (OPEN, CLAIMED)
 FULL_READ = "F"
@@ -143,24 +144,6 @@ def _with_full_read(board: Board, proj: Project, record: dict, read: dict,
                                        | set(full["result"].get("partial") or []))
     return {**read, "result": result,
             "full_read": {"task_id": full["task_id"], "worker": full.get("worker")}}
-
-
-def _squashed(quote: str) -> str:
-    return " ".join(quote.split())
-
-
-def same(a: dict, b: dict, show: Callable[[str], Optional[str]]) -> bool:
-    """Two findings in one file whose quotes overlap: their lines at the
-    head, or, where either cannot be located, the text of one holding the
-    other's, whitespace collapsed."""
-    if a["file"] != b["file"]:
-        return False
-    text = show(a["file"])
-    spans = quote_lines(text, a["quote"]), quote_lines(text, b["quote"])
-    if spans[0] and spans[1]:
-        return bool(spans[0] & spans[1])
-    one, two = _squashed(a["quote"]), _squashed(b["quote"])
-    return bool(one and two) and (one in two or two in one)
 
 
 def union(results: List[Tuple[str, dict, str]], show: Callable[[str], Optional[str]],

@@ -10,7 +10,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_pair, pr_review, pr_watch  # noqa: E402
+from tasks import pr_pair, pr_review, pr_watch, quotes  # noqa: E402
 from tasks.pr_rules import SIDE_B  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
@@ -39,9 +39,9 @@ class UnionTests(unittest.TestCase):
                  ("count++;", ALPHA, "core/b.cpp", False)]
         for a, b, path, merged in cases:
             with self.subTest(a=a, b=b, path=path):
-                self.assertEqual(pr_pair.same(item(0, a, path=path), item(0, b, path=path), show),
+                self.assertEqual(quotes.same(item(0, a, path=path), item(0, b, path=path), show),
                                  merged)
-        self.assertFalse(pr_pair.same(item(0, NEW_LINE), item(0, NEW_LINE, path="x.cpp"), show))
+        self.assertFalse(quotes.same(item(0, NEW_LINE), item(0, NEW_LINE, path="x.cpp"), show))
         side_a = {"blockers": [], "concerns": [item(0, NEW_LINE), item(1, ALPHA)],
                   "unverified": [], "note": FULL, "partial": ["x"], "unread": []}
         side_b = {"blockers": [item(0, two_lines, "blocker")], "concerns": [item(1, ALPHA)],
