@@ -65,7 +65,10 @@ Copy `projects.example.json` to `projects.json` (git-ignored); it names
 each project's root, rules, `github`, `worktrees`, `pool`, `pair`,
 `notify`, the claim leases, `split` and the review lists
 ([ADR-0006](decisions/0006-task-board.md),
-[ADR-0022](decisions/0022-claim-lease-one-claim-pool-fallback.md)). With
+[ADR-0022](decisions/0022-claim-lease-one-claim-pool-fallback.md)). A
+local MCP client works as `stdio-<id>`, or as `stdio-<worker>` when the
+task tools pass `worker`, and a pattern `stdio` matches both
+([ADR-0029](decisions/0029-a-worker-name-per-local-client.md)). With
 `split`, a claim by a worker it names splits a pull request read past its
 size line into parts of a few files each
 ([ADR-0025](decisions/0025-split-reads.md)).

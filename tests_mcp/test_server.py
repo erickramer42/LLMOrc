@@ -30,6 +30,7 @@ import agent_client  # noqa: E402
 import debate  # noqa: E402
 from mcp_server import __version__  # noqa: E402
 from mcp_server.board_code import load_fresh  # noqa: E402
+from mcp_server.guard import STDIO_WORKER  # noqa: E402
 from mcp_server.jobs import ReviewQueue, marker_path  # noqa: E402
 from mcp_server.server import MAX_FIELD_CHARS, Settings, build_server  # noqa: E402
 from tasks.board import Board  # noqa: E402
@@ -536,7 +537,30 @@ class TaskToolTests(ServerTestCase):
         view = self.board.get(self.task_id)
         self.assertEqual(view["result"]["refuted"][0]["finding"], 0)
         self.assertEqual(json.loads((self.records / "tasks" / f"{self.task_id}.json")
-                                    .read_text(encoding="utf-8"))["claim"]["worker"], "stdio")
+                                    .read_text(encoding="utf-8"))["claim"]["worker"], STDIO_WORKER)
+        self.assertRegex(STDIO_WORKER, r"^stdio-[0-9a-f]{8}$")
+
+    def test_each_local_worker_name_holds_a_claim_of_its_own(self):
+        second = self.board.submit("second_read", "demo", self.head,
+                                   {"findings": [TASK_FINDING]})["task_id"]
+        answer = {"task_id": self.task_id, "items": [TASK_ITEM]}
+        one, two, busy, wrong, bad, done = self.calls(
+            ("claim_task", {"task_id": self.task_id, "worker": "lumo-1"}),
+            ("claim_task", {"task_id": second, "worker": "lumo-2"}),
+            ("claim_task", {"task_id": second, "worker": "lumo-1"}),
+            ("submit_result", {**answer, "worker": "lumo-2"}),
+            ("claim_task", {"task_id": second, "worker": "-lumo"}),
+            ("submit_result", {**answer, "worker": "lumo-1"}))
+        self.assertFalse(one.is_error or two.is_error, (one.content, two.content))
+        self.assertIn(f"you hold task {self.task_id}", busy.content[0].text)
+        self.assertTrue(wrong.is_error)
+        self.assertIn("worker is 1 to 40", bad.content[0].text)
+        self.assertEqual(done.structured_content["state"], "done")
+        self.assertEqual(json.loads((self.records / "tasks" / f"{second}.json")
+                                    .read_text(encoding="utf-8"))["claim"]["worker"], "stdio-lumo-2")
+        logged = [e.get("worker") for e in map(json.loads, (self.records / "audit.jsonl")
+                  .read_text(encoding="utf-8").splitlines()) if e.get("tool") == "claim_task"]
+        self.assertEqual(logged, ["stdio-lumo-1", "stdio-lumo-2", "stdio-lumo-1", None])
 
     def test_list_tasks_shows_a_hold_and_lists_for_the_worker_it_names(self):
         self.board.reserve(self.task_id, ["havne-sub-*"])

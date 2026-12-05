@@ -10,7 +10,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 from tasks import kinds, pr_pair, pr_rules, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
-from tasks.projects import Project, ProjectError, load_project
+from tasks.projects import STDIO, Project, ProjectError, load_project, worker_matches
 
 APPROVE, REQUEST_CHANGES, COMMENT = "APPROVE", "REQUEST_CHANGES", "COMMENT"
 QUESTION = "Pull request #{n}. Report the defects this change brings in."
@@ -18,7 +18,6 @@ MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 FULL_READ_LABELS = frozenset({"safety", "abi"})
 DELTA_WHOLE = "every changed file (the read was a delta)"
 CHECKS_POLL_S = 30.0
-STDIO = "stdio"
 WORKTREE = "board-pr{n}-{head}"
 FRESH_READS = 2
 MERGE_FIELDS = ("allow_merge_commit", "allow_rebase_merge", "squash_merge_commit_title",
@@ -261,7 +260,7 @@ def _standing(concerns: List[dict], refuted: Iterable[Tuple[dict, str]]) -> List
 def _reader(worker: Optional[str]) -> str:
     if not worker:
         return "no worker"
-    return "a local MCP client (stdio)" if worker == STDIO else f"`{worker}`"
+    return "a local MCP client (stdio)" if worker_matches(worker, STDIO) else f"`{worker}`"
 
 
 def record_path(board: Board, repo: str, number: int, head: str) -> Path:

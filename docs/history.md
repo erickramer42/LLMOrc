@@ -610,6 +610,11 @@ changed.
   the delta's lines; its concerns keep the delta rule. Tests 547.
 - `tasks/__main__.py`'s parser split into per-group helpers under the
   function limit, moves only (`2277381`); backlog #27 closed.
+- A worker name per local client (ADR-0029, board b22, server 0.17.0):
+  a stdio client works as its server process's own `stdio-<id>`, or as
+  `stdio-<worker>` when `list_tasks`, `claim_task` and `submit_result`
+  pass `worker`, so one client's claim no longer refuses another's; a
+  pattern `stdio` matches every `stdio-*` name.
 - Thirty-ninth measurement's option A run and hand-labeled (32 round-1
   runs, prompt `v17-fenced-author-text` at `7e08042` on its branch,
   judge j11): coalescing caught 12 of 17 with 2 no-blocker runs, kept

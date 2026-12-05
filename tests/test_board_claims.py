@@ -1,4 +1,4 @@
-"""Tests of the claim lease (ADR-0022): one claim per worker, a lease per worker, the pool as fallback."""
+"""Tests of the claim lease (ADR-0022): one claim per worker, a lease per worker, the pool as fallback; stdio covers stdio-* (ADR-0029)."""
 
 import json
 import sys
@@ -12,7 +12,7 @@ for p in (TESTS.parent, TESTS):
 
 from tasks import board as board_module  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
-from tasks.projects import ProjectError, load_project  # noqa: E402
+from tasks.projects import ProjectError, SplitRule, load_project  # noqa: E402
 from test_tasks import FINDING, BoardTestCase, at, item, stamp  # noqa: E402
 
 POOL = "havne-sub-pool-"
@@ -84,6 +84,23 @@ class ClaimLeaseTests(BoardTestCase):
             self.assertEqual(self.board.peek(slow)["state"], "claimed")
         with at(90):
             self.assertEqual(self.board.peek(slow)["state"], "open")
+
+    def test_a_stdio_pattern_covers_each_local_clients_name(self):
+        self.configure(worker_claim_minutes={"stdio": 5})
+        project = load_project("demo", self.projects)
+        rule = SplitRule(("stdio",), 0, None)
+        for name, covered in {"stdio": True, "stdio-0a1b2c3d": True, "stdio-lumo-1": True,
+                              "stdiox": False, "other": False, "pool-stdio-1": False}.items():
+            with self.subTest(name=name):
+                self.assertEqual(project.lease(name), 5 if covered else project.claim_minutes)
+                self.assertEqual(rule.splits(name, 1, 1), covered)
+        held = self.post()
+        self.board.reserve(held, ["stdio"])
+        self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio-lumo-1")],
+                         [held])
+        with self.assertRaises(TaskError):
+            self.board.claim(held, "stdiox")
+        self.assertEqual(self.board.claim(held, "stdio-lumo-1")["task_id"], held)
 
     def test_a_pull_request_read_whose_claim_ends_unanswered_falls_back_to_the_pool(self):
         self.configure(pool={"workers": POOL})

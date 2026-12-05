@@ -1,7 +1,7 @@
 # ADR-0022: Claim Lease, One Claim per Worker, the Pool as Fallback
 
 Date: 2026-12-05
-Status: Accepted
+Status: Superseded by ADR-0029 in the shared stdio name; the rest stands
 Supersedes: ADR-0006
 
 This ADR supersedes ADR-0006's claim rules (the lease of board b9 and

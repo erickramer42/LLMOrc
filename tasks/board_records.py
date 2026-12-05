@@ -1,12 +1,12 @@
 """The task board's record states and what a record shows: its view, list row and claim bundle."""
 
-import fnmatch
 import re
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
 from tasks import kinds
+from tasks.projects import worker_matches
 
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
@@ -70,7 +70,7 @@ def _claim_order(task: dict) -> tuple:
 
 def _may_claim(task: dict, worker: str) -> bool:
     patterns = task.get("workers")
-    return not patterns or any(fnmatch.fnmatchcase(worker, p) for p in patterns)
+    return not patterns or any(worker_matches(worker, p) for p in patterns)
 
 
 def _notes(task: dict, latest: str = "") -> str:

@@ -5,6 +5,7 @@ core's tasks package, which never imports mcp. Each call runs under the
 board code on disk (board_code.BoardCode).
 """
 
+import re
 from typing import Any, Literal
 
 import anyio
@@ -14,10 +15,12 @@ from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from mcp_server.board_code import BoardCode
-from mcp_server.guard import current_caller
+from mcp_server.guard import (STDIO_CALLER, STDIO_WORKER, current_caller, current_transport,
+                              note_audit)
 from tasks.kinds import MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES, VERDICTS
 
 MAX_PATHS = 500
+WORKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False,
                         idempotent_hint=True, open_world_hint=False)
@@ -52,6 +55,23 @@ class AnswerItem(BaseModel):
                                    "line wrong, copied exactly from that file, whole lines")
 
 
+def _worker(name: str) -> str:
+    """The worker a call acts as: over stdio, stdio-<name> or else this
+    server process's own name; over HTTP, the token's id (ADR-0029)."""
+    name = name.strip()
+    if current_transport.get() != STDIO_CALLER:
+        if name:
+            raise ToolError("worker is for local (stdio) clients; over HTTP you work as "
+                            "your token's id")
+        return current_caller.get()
+    if name and not WORKER_NAME.fullmatch(name):
+        raise ToolError("worker is 1 to 40 letters, digits, '.', '_' or '-', starting with "
+                        "a letter or digit")
+    worker = f"{STDIO_CALLER}-{name}" if name else STDIO_WORKER
+    note_audit(worker=worker)
+    return worker
+
+
 async def _run(code: BoardCode, step):
     """step(loaded) in a worker thread, under the board code as on disk."""
     def call():
@@ -67,7 +87,8 @@ def register(server: MCPServer, code: BoardCode) -> None:
 
     @server.tool(annotations=READS)
     async def list_tasks(state: str = "open", limit: int = 20, claimable_by: str = "",
-                         finished_since: str = "", poster: str = "") -> dict[str, Any]:
+                         finished_since: str = "", poster: str = "",
+                         worker: str = "") -> dict[str, Any]:
         """Tasks on the board, newest first; the tasks you may claim come pull
         request reads first, then oldest first: id, kind, project, commit, state
         (open, claimed, done, failed or withdrawn), poster, the worker
@@ -78,16 +99,18 @@ def register(server: MCPServer, code: BoardCode) -> None:
         claim. finished_since (UTC, YYYY-MM-DDTHH:MM:SSZ) lists instead the
         tasks done, failed or withdrawn at or after it, each with its
         finished_utc, whoever may claim them; state is then ignored. poster
-        keeps only the tasks whose poster matches it (a shell glob)."""
+        keeps only the tasks whose poster matches it (a shell glob). worker
+        is the name you claim under, as claim_task says."""
         since = finished_since.strip() or None
-        worker = claimable_by.strip() or (None if since else current_caller.get())
+        me = _worker(worker)
+        worker = claimable_by.strip() or (None if since else me)
         limit = max(1, min(int(limit), 200))
         rows = await _run(code, lambda b: b.board.list(
             None if since else state or None, limit, worker, since, poster.strip() or None))
         return {"tasks": rows}
 
     @server.tool(annotations=WRITES)
-    async def claim_task(task_id: str) -> dict[str, Any]:
+    async def claim_task(task_id: str, worker: str = "") -> dict[str, Any]:
         """Claim a task and get everything it needs in one result: its
         instructions, the findings or the diff, and the files with the path to
         read each from. Calling it again for a task you hold returns the same
@@ -101,13 +124,17 @@ def register(server: MCPServer, code: BoardCode) -> None:
         parts of a few files each, each a task held for you: you get part
         1, and the next part lists first once you answer. Claiming the
         split read again gives the part you hold, else its next part. Parts
-        left with no claim or answer for your lease go to the pool."""
-        caller = current_caller.get()
+        left with no claim or answer for your lease go to the pool. A
+        local client works as this server's own name (stdio-<id>, new each
+        time the server starts) or, given worker, as stdio-<worker>: pass
+        the same worker to list_tasks, claim_task and submit_result, since
+        a claim is held by its name."""
+        caller = _worker(worker)
         return await _run(code, lambda b: b.board.claim(task_id, caller))
 
     @server.tool(annotations=WRITES)
     async def submit_result(task_id: str, items: list[AnswerItem],
-                            note: str = "") -> dict[str, Any]:
+                            note: str = "", worker: str = "") -> dict[str, Any]:
         """Send the answer to a task you claimed, as its instructions say:
         one item per finding. Each quote is checked against the file it
         names; a failing item comes back once with the reason (status retry:
@@ -115,12 +142,13 @@ def register(server: MCPServer, code: BoardCode) -> None:
         large_diff_read answer carries a note naming each changed file read;
         with nothing found it is no items and the note. An answer after the
         claim expired (its lease since the claim or your last answer) is
-        refused. An answer sent to a split read goes to the part you hold."""
+        refused. An answer sent to a split read goes to the part you hold.
+        worker is the one you claimed with."""
         if len(items) > MAX_FINDINGS:
             raise ToolError(f"{len(items)} items, over the {MAX_FINDINGS} limit")
         if len(note) > MAX_NOTE:
             raise ToolError(f"the note is over {MAX_NOTE} characters")
-        caller, sent = current_caller.get(), [_fields(i) for i in items]
+        caller, sent = _worker(worker), [_fields(i) for i in items]
         return await _run(code, lambda b: b.board.submit_result(task_id, caller, sent, note))
 
 

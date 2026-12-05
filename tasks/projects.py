@@ -45,6 +45,16 @@ class PairRule(NamedTuple):
                 or any(path.startswith(self.paths) for path in changed if self.paths))
 
 
+STDIO = "stdio"
+
+
+def worker_matches(worker: str, pattern: str) -> bool:
+    """A shell glob on the worker's name, where the pattern stdio also
+    matches each local client's name, stdio-<id> (ADR-0029)."""
+    return (fnmatch.fnmatchcase(worker, pattern)
+            or pattern == STDIO and worker.startswith(STDIO + "-"))
+
+
 class SplitRule(NamedTuple):
     """Which workers' claims split a pull request read, the size line its
     diff must pass (more changed files than files, or more changed lines
@@ -56,7 +66,7 @@ class SplitRule(NamedTuple):
     part_lines: int = PART_LINES
 
     def splits(self, worker: str, files: int, lines: int) -> bool:
-        return (any(fnmatch.fnmatchcase(worker, p) for p in self.workers)
+        return (any(worker_matches(worker, p) for p in self.workers)
                 and (self.files is not None and files > self.files
                      or self.lines is not None and lines > self.lines))
 
@@ -92,7 +102,7 @@ class Project:
     def lease(self, worker: str) -> int:
         """The minutes a claim by the worker lasts with no answer: the first
         worker_claim_minutes pattern it matches, else claim_minutes."""
-        return next((m for p, m in self.worker_claim_minutes if fnmatch.fnmatchcase(worker, p)),
+        return next((m for p, m in self.worker_claim_minutes if worker_matches(worker, p)),
                     self.claim_minutes)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
