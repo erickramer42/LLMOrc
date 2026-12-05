@@ -525,6 +525,9 @@ changed.
   ratchet in `scripts/adr_check.py`, and the check's message names the
   fix (a section file, or a new superseding ADR). The test suite runs it
   on the tree. Tests 492.
+- The ADR check also requires each supersede link both ways: a
+  `Supersedes: ADR-NNNN` line in the new ADR and `Status: Superseded by
+  ADR-NNNN` in the old one (ADR-0018). Tests 493.
 
 ## Features and measurements, in detail
 

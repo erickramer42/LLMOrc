@@ -23,8 +23,12 @@ text changes.
 - **The fix.** Text that would push a file past its limit goes into a
   section file of its own under the ADR's folder, or into a new short
   ADR that supersedes the old one.
-- `scripts/adr_check.py` checks the cap and the ratchet, and its message
-  names the fix; the test suite runs it on the tree, so CI enforces it.
+- **Supersede links.** A superseding ADR has a `Supersedes: ADR-NNNN`
+  line under its Status, and the old ADR's Status reads
+  `Superseded by ADR-NNNN`; each side names the other.
+- `scripts/adr_check.py` checks the cap, the ratchet and both sides of
+  each supersede link, and its message names the fix; the test suite
+  runs it on the tree, so CI enforces it.
 
 ## Consequences
 

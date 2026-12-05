@@ -15,6 +15,13 @@ OLD = "docs/decisions/0001-old.md"
 SUB = "docs/decisions/0002/m01-section.md"
 
 
+def adr(status="Accepted", supersedes=None):
+    head = ["# ADR", "", "Date: 2026-12-04", f"Status: {status}"]
+    if supersedes:
+        head.append(f"Supersedes: {supersedes}")
+    return "\n".join(head) + "\n"
+
+
 class AdrCheckTests(unittest.TestCase):
     def tree(self, sizes):
         tmp = tempfile.TemporaryDirectory()
@@ -43,6 +50,29 @@ class AdrCheckTests(unittest.TestCase):
                 self.assertEqual(len(got), len(want), got)
                 for line, part in zip(got, want):
                     self.assertIn(part, line)
+
+    def test_supersede_links_agree_both_ways(self):
+        cases = [
+            ("both sides", adr("Superseded by ADR-0002"), adr(supersedes="ADR-0001"), []),
+            ("old status not set", adr(), adr(supersedes="ADR-0001"),
+             ["set ADR-0001's Status to `Superseded by ADR-0002`"]),
+            ("new has no Supersedes line", adr("Superseded by ADR-0002"), adr(),
+             ["give ADR-0002 a `Supersedes: ADR-0001` line"]),
+            ("superseded by another", adr("Superseded by ADR-0003"), adr(supersedes="ADR-0001"),
+             ["give ADR-0003 a `Supersedes: ADR-0001` line", "set ADR-0001's Status"]),
+            ("no such ADR", None, adr(supersedes="ADR-0001"), ["ADR-0001, which doesn't exist"]),
+            ("prose mention is not a link", adr(), adr() + "Supersedes the triage of ADR-0001.\n", []),
+        ]
+        for name, old, new, want in cases:
+            with self.subTest(name):
+                root = self.tree({})
+                (root / "docs/decisions/0002-new.md").write_text(new, encoding="utf-8")
+                if old is not None:
+                    (root / OLD).write_text(old, encoding="utf-8")
+                got = adr_check.supersede_problems(root)
+                self.assertEqual(len(got), len(want), got)
+                for part in want:
+                    self.assertTrue(any(part in line for line in got), (part, got))
 
     def test_the_repository_passes_and_an_over_cap_tree_names_the_fix(self):
         root = self.tree({OLD: adr_check.CAP + 1})

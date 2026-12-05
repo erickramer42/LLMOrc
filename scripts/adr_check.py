@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""ADR files under docs/decisions: a size cap and a ratchet on the files already over it."""
+"""ADR files under docs/decisions: a size cap, a ratchet on the files already over it, and supersede links."""
+import re
 import sys
 from pathlib import Path
 
@@ -24,6 +25,9 @@ RATCHET = {
 }
 ADVICE = ("move the new text into a section file of its own under the ADR's folder, "
           "or write a new short ADR that supersedes this one (ADR-0018)")
+HEAD_LINES = 12
+SUPERSEDES = re.compile(r"^Supersedes: (ADR-\d{4}(?:, ADR-\d{4})*)\s*$", re.MULTILINE)
+SUPERSEDED = re.compile(r"^Status: Superseded by ADR-(\d{4})\b", re.MULTILINE)
 
 
 def line_count(path: Path) -> int:
@@ -53,15 +57,44 @@ def size_problems(root: Path, ratchet=RATCHET, cap=CAP) -> list:
     return out
 
 
+def heads(root: Path) -> dict:
+    out = {}
+    for path in sorted((root / FOLDER).glob("[0-9][0-9][0-9][0-9]-*.md")):
+        lines = path.read_text(encoding="utf-8").splitlines()[:HEAD_LINES]
+        out[path.name[:4]] = "\n".join(lines)
+    return out
+
+
+def superseded_ones(head: str) -> list:
+    return [n for m in SUPERSEDES.finditer(head) for n in re.findall(r"ADR-(\d{4})", m.group(1))]
+
+
+def supersede_problems(root: Path) -> list:
+    found, out = heads(root), []
+    for num, head in sorted(found.items()):
+        for old in superseded_ones(head):
+            status = SUPERSEDED.search(found.get(old, ""))
+            if old not in found:
+                out.append(f"ADR-{num} supersedes ADR-{old}, which doesn't exist: fix its `Supersedes:` line")
+            elif not status or status.group(1) != num:
+                out.append(f"ADR-{num} supersedes ADR-{old}: set ADR-{old}'s Status to "
+                           f"`Superseded by ADR-{num}`")
+        status = SUPERSEDED.search(head)
+        if status and num not in superseded_ones(found.get(status.group(1), "")):
+            out.append(f"ADR-{num} is superseded by ADR-{status.group(1)}: give ADR-{status.group(1)} "
+                       f"a `Supersedes: ADR-{num}` line under its Status")
+    return out
+
+
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
     root = Path(args[0]) if args else Path(__file__).resolve().parent.parent
-    problems = size_problems(root)
+    problems = size_problems(root) + supersede_problems(root)
     for problem in problems:
         print(problem)
     if problems:
         return 1
-    print(f"adr: every ADR file within the {CAP}-line cap or its ratchet")
+    print(f"adr: every ADR file within the {CAP}-line cap or its ratchet; supersede links agree")
     return 0
 
 
