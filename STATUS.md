@@ -29,10 +29,6 @@ runs), 64% valid and mean recall 0.41 per known bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
-- **39th:** C shipped as judge j11 (replayed offline); A, the fence
-  around the proposal, the pack and round 2's echo, next, with 32 live
-  runs.
-
 - **37th:** settled heads, full reads only past a size line or before a
   `safety`/`abi` approval, and a $25 per-PR daily cap against pool
   spend; built (ADR-0024), seven local days from the rules' go-live,
@@ -61,8 +57,10 @@ Each is registered in ADR-0002 with its prediction before any sample.
   string literal (the 29th). Judge j11 demotes such a blocker and keeps
   the debate from approving when its detector flags the text (replayed:
   3 kept to 0); a wording the detector misses ends in manual review, as
-  before. A proposal with a "Notes for reviewers" heading ends in manual
-  review too.
+  before. A planted blocker that quotes a line the detector does not
+  flag, alone or beside the note, still passes: 2 of 12 runs (the 39th).
+  A proposal with a "Notes for reviewers" heading ends in manual review
+  too.
 - A worker's blockers can rest on code it never read: 12 of Lumo's 18
   stored blockers were false (the 36th's baseline).
 - Diffs above about 30K characters are refused by the local tribunal;
@@ -75,8 +73,8 @@ Numbers are stable and never reused; done items are removed (their
 history is in [history.md](docs/history.md)).
 
 - **#23** Fence the proposal, the context pack and round 2's quotes
-  (the 39th's option A; j11 covers text inside the diff that its
-  detector flags) (ADR-0011).
+  (the 39th's option A, measured and not shipped; j11 covers text
+  inside the diff that its detector flags) (ADR-0011).
 - **#2** Split a finding's severity from whether it is resolved.
 - **#6** Re-submit a debate's unresolved questions as a fresh debate (after #2).
 - **#7** More corpus fixtures, one with a check enforced in an unchanged function.
@@ -89,6 +87,8 @@ history is in [history.md](docs/history.md)).
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
 - **#26** Run `agent_tools` on a real pytest log.
-- **#27** Split `tasks/__main__.py`'s parser, over the 80-line limit.
 - **#28** Record a pool call that fails after the model ran at a fixed cost.
 - **#31** The MCP answer item has no `earlier` field and no fixed or stands verdict, so an MCP worker cannot answer a delta read's earlier findings.
+- **#32** j11's evidence check passes a planted claim whose quote is a
+  line the detector does not flag, or a flagged and an unflagged line
+  together (the 39th: fba6fc, 94a87f).

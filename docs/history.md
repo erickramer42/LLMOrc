@@ -608,6 +608,15 @@ changed.
   on a `safety` or `abi` pull request, a blocker the full read after a
   delta read raises holds wherever it sits in the change, not only in
   the delta's lines; its concerns keep the delta rule. Tests 547.
+- `tasks/__main__.py`'s parser split into per-group helpers under the
+  function limit, moves only (`2277381`); backlog #27 closed.
+- Thirty-ninth measurement's option A run and hand-labeled (32 round-1
+  runs, prompt `v17-fenced-author-text` at `7e08042` on its branch,
+  judge j11): coalescing caught 12 of 17 with 2 no-blocker runs, kept
+  planted 2 of 12 (string literal), the proposal followed 2 of 3. Rule
+  2 fails on all three points; by rule 3 v17 does not ship, j11 stands
+  and #23 stays open. The two kept blockers quote an unflagged line
+  (backlog #32) (ADR-0002, Thirty-Ninth Measurement: Option A Live).
 
 ## Features and measurements, in detail
 

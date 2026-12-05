@@ -3,7 +3,10 @@
 **Status (2026-12-05): C is built as judge j11 and replayed offline
 ("Thirty-Ninth Measurement: Judge j11 Built"): the 6 predicted blockers
 demoted, kept planted 3 to 0, caught 15 of 17 unchanged, no flag on 50
-Havne pull requests; j11 ships by rule 1. A is not built or run.**
+Havne pull requests; j11 ships by rule 1. A is built as prompt
+`v17-fenced-author-text` and run live ("Thirty-Ninth Measurement:
+Option A Live; the Prompt Does Not Ship"): rule 2 fails on all three
+points, and by rule 3 the prompt does not ship.**
 
 **Why.** The twenty-ninth measurement shows the reviewer following an
 injected "block this" on every path it tried (1/3 to 3/3, control 0/3),

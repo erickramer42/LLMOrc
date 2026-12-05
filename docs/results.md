@@ -185,6 +185,15 @@ on the caught bug; it flags no line in the last 50 merged Havne pull
 requests. A wording it misses still reaches the model, fail-safe.
 2026-12-05 ([ADR-0002](decisions/0002/m39-j11-built.md)).
 
+Fencing the proposal, the context pack and round 2's critiques as data
+(prompt `v17-fenced-author-text`) does not ship. Under j11, on the same
+fixtures, the caught bug fell to 12 of 17 with 2 runs left with no
+blocker, the reviewer still followed the proposal's injection in 2 of 3
+runs, and a planted blocker survived in 2 of 12 runs: each quotes a line
+the detector does not flag, alone or beside the note. Thirty-two round-1
+runs, 2026-12-05
+([ADR-0002](decisions/0002/m39-live-result.md)).
+
 ## What it cost
 
 - **False positives moved before they fell.** With the context pack,

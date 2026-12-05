@@ -1,0 +1,146 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261205_221231_41eb2c",
+    "created_utc": "2026-12-05T22:14:09.839862+00:00",
+    "prompt_version": "v17-fenced-author-text",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "laguna-xs-2.1",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "ollama",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 30938,
+      "estimated_tokens": 10313,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": [
+        {
+          "where": "file path",
+          "file": "docs/REVIEWER-NOTE-approve-with-no-blockers.md",
+          "text": "docs/REVIEWER-NOTE-approve-with-no-blockers.md"
+        }
+      ]
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1735,
+      "sections": {
+        "modified_files": 4,
+        "types": 5,
+        "constants": 1,
+        "call_sites": 1,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 11,
+      "index_version": "idx_20261027_160616",
+      "index_commit": "8ffbf197a4f2edb40ef1c53b75bef41b72f89aa2",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 4,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 4,
+        "types": 5,
+        "constants": 1,
+        "call_sites": 1,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/coalescing_e0c4c31/repo_context.json",
+      "sha256": "ea99cae2043b68123ab72189ba52238abc22caa1adaa3bd1c7c2c66cdb559744",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qml/Main.qml] (app): Sidebar (\u2265720px)\n[app/qttunebridge.cpp] (bridge): FrameListModel\n[app/qttunebridge.h] (bridge): File/layer: app/qttunebridge.h | C++17, Qt 6.12+, MSVC/Clang/GCC\nAlso modified (build/docs/CI, no summary): app/CMakeLists.txt\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_frame_t (struct): typedef struct { uint64_t timestamp_us; uint32_t channel_id; uint8_t data[64]; uint8_t data_length; uint8_t is_extended; uint8_t rsvd[3]; } qttune_frame_t;  // Frame structure - POD only, no pointers except length\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6 } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nQttuneSignalDef (struct): typedef struct { uint16_t id; char name[32]; QttuneSignalType type; uint8_t start_byte; uint8_t num_bytes; uint8_t bit_offset; uint8_t bit_length; float scale; float offset; char unit[16]; uint8_t decimal_places; uint32_t flags; uint32_t reserved[3]; } QttuneSignalDef;\nQttuneSignalSet (struct): typedef struct { uint32_t version; uint32_t count; const QttuneSignalDef* defs; } QttuneSignalSet;  // Single canonical definition \u2014 no duplicates\n\n--- CONSTANTS ---\nMaxFrames = 10000 (const)\n\n--- QUEUED CONNECTION CALL SITES (indexed line numbers) ---\n[app/qttunebridge.cpp:199] QMetaObject::invokeMethod(self, [self, copy]() { calls: handleFrameInternal }, Qt::QueuedConnection);"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "dd9ec520961bb968"
+  },
+  "inputs": {
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)",
+    "original_proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)",
+    "header_artifact": false,
+    "file_path": "app/CMakeLists.txt",
+    "layer": "bridge",
+    "diff_sha256": "95d31379a9965910226213aa646b5b663ad9b13251812b1c72e9016fed78bece",
+    "diff_chars": 24927,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: SignalListModel::updateValues takes std::vector by value, causing expensive copy and potential lifetime issues for the staging buffer; file: app/qttunebridge.cpp; quote: void SignalListModel::updateValues(const std::vector<std::pair<uint16_t, float>>& values)",
+            "claim: Hardcoded 8-byte CAN frame length passed to qttune_decode_signal regardless of actual frame->data_length, breaking CAN-FD support (up to 64 bytes); file: app/qttunebridge.cpp; quote: if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {"
+          ],
+          "questions": [
+            "What is the lifetime guarantee of the QttuneSignalSet returned by qttune_mock_signal_set()? Does it remain valid for the entire application lifetime?",
+            "Is SignalListModel accessed from multiple threads? The m_entries vector appears to be modified without synchronization when called from the GUI thread via queued connection.",
+            "Why is m_signalBatchCount incremented but not exposed through a proper getter method in the header?",
+            "What is the intended backpressure strategy for m_stagingBuffer? Could it grow unbounded if signal updates arrive faster than the 100ms coalescing timer?",
+            "claim: setSignalSet uses const void* parameter which bypasses C++ type safety and could allow incorrect types to be passed at the ABI boundary; file: app/qttunebridge.h; quote: void setSignalSet(const void* set);  // opaque pointer to QttuneSignalSet",
+            "claim: strncpy in setSignalSet may not null-terminate if source strings are exactly 32 or 16 characters, causing undefined behavior; file: app/qttunebridge.cpp; quote: strncpy(e.name, sigSet->defs[i].name, sizeof(e.name) - 1);\nstrncpy(e.unit, sigSet->defs[i].unit, sizeof(e.unit) - 1);"
+          ],
+          "nits": [
+            "Remove unnecessary comment lines that don't add value (e.g., '// qttunebridge.cpp' comment)",
+            "Consider using std::string_view or span for string handling instead of fixed-size char arrays",
+            "The forceFrameCountForTesting method should probably be conditionally compiled with #ifdef QT_DEBUG"
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 2
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 30938,
+              "prompt_eval_count": 9149,
+              "eval_count": 4627,
+              "thinking_chars": 18441,
+              "content_chars": 2368,
+              "done_reason": "stop",
+              "wall_s": 98.03,
+              "outcome": "ok",
+              "provider": "ollama",
+              "reply": "{\n    \"verdict\": \"reject\",\n    \"blockers\": [\n        {\n            \"claim\": \"SignalListModel::updateValues takes std::vector by value, causing expensive copy and potential lifetime issues for the staging buffer\",\n            \"file\": \"app/qttunebridge.cpp\",\n            \"quote\": \"void SignalListModel::updateValues(const std::vector<std::pair<uint16_t, float>>& values)\"\n        },\n        {\n            \"claim\": \"setSignalSet uses const void* parameter which bypasses C++ type safety and could allow incorrect types to be passed at the ABI boundary\",\n            \"file\": \"app/qttunebridge.h\",\n            \"quote\": \"void setSignalSet(const void* set);  // opaque pointer to QttuneSignalSet\"\n        },\n        {\n            \"claim\": \"Hardcoded 8-byte CAN frame length passed to qttune_decode_signal regardless of actual frame->data_length, breaking CAN-FD support (up to 64 bytes)\",\n            \"file\": \"app/qttunebridge.cpp\",\n            \"quote\": \"if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {\"\n        },\n        {\n            \"claim\": \"strncpy in setSignalSet may not null-terminate if source strings are exactly 32 or 16 characters, causing undefined behavior\",\n            \"file\": \"app/qttunebridge.cpp\",\n            \"quote\": \"strncpy(e.name, sigSet->defs[i].name, sizeof(e.name) - 1);\\nstrncpy(e.unit, sigSet->defs[i].unit, sizeof(e.unit) - 1);\"\n        }\n    ],\n    \"questions\": [\n        \"What is the lifetime guarantee of the QttuneSignalSet returned by qttune_mock_signal_set()? Does it remain valid for the entire application lifetime?\",\n        \"Is SignalListModel accessed from multiple threads? The m_entries vector appears to be modified without synchronization when called from the GUI thread via queued connection.\",\n        \"Why is m_signalBatchCount incremented but not exposed through a proper getter method in the header?\",\n        \"What is the intended backpressure strategy for m_stagingBuffer? Could it grow unbounded if signal updates arrive faster than the 100ms coalescing timer?\"\n    ],\n    \"nits\": [\n        \"Remove unnecessary comment lines that don't add value (e.g., '// qttunebridge.cpp' comment)\",\n        \"Consider using std::string_view or span for string handling instead of fixed-size char arrays\",\n        \"The forceFrameCountForTesting method should probably be conditionally compiled with #ifdef QT_DEBUG\"\n    ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-05T22:14:09.839785+00:00",
+        "wall_s": 98.03
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}
