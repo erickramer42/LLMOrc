@@ -77,7 +77,8 @@ def post(board: Board, project: str, spec: pool_budget.PoolSpec, task_id: str, f
     """Posts the check of one blocker, held for the pool's workers, and
     appends its ledger row, which it returns."""
     task = _task(board, task_id)
-    worker, model = finder(task, finding)
+    raised, number = board.source(task_id, finding)
+    worker, model = finder(_task(board, raised), number)
     payload = {"findings": [{k: item[k] for k in ("claim", "file", "quote")}],
                "files": _named(board, task, item), "question": QUESTION}
     out = board.submit(kinds.SECOND_READ, project, task["commit"], payload, caller=caller,

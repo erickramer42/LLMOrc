@@ -12,7 +12,8 @@ import tasks
 from tasks import board as started_board
 from tasks import projects as started_projects
 
-MODULES = ("diff_reader", "adjudication", "tasks.kinds", "tasks.projects", "tasks.board")
+MODULES = ("diff_reader", "adjudication", "tasks.kinds", "tasks.projects", "tasks.quotes",
+           "tasks.board_split", "tasks.board")
 
 
 class Loaded(NamedTuple):

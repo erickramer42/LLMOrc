@@ -2,7 +2,9 @@
 by every process that names the same directory (the CLI, the MCP server).
 
 A task is open until a worker claims it, then claimed until its answer is
-checked: done, or failed. A worker holds one claim at a time. A claim
+checked: done, or failed. A worker holds one claim at a time. A pull
+request read over the project's size line for the claiming worker splits
+into parts (tasks.board_split), and reads as one task from its parts. A claim
 with no answer within its lease (the project's claim_minutes, or its
 worker_claim_minutes for the worker) ends: the task reopens, or finishes
 on the answer already sent; a pull request read reopened so falls back to
@@ -27,15 +29,16 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import adjudication
 import diff_reader
 from diff_reader import diff_paths
-from tasks import kinds
+from tasks import board_split, kinds
+from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b20"
+BOARD_VERSION = "b21"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -50,8 +53,9 @@ STAMP = "%Y-%m-%dT%H:%M:%SZ"
 def _code_hash() -> str:
     """A hash of the code that decides a claim and checks an answer, as on disk."""
     here = Path(__file__).resolve().parent
-    files = [here / "board.py", here / "kinds.py", here / "projects.py",
-             Path(adjudication.__file__), Path(diff_reader.__file__)]
+    files = [here / "board.py", here / "board_split.py", here / "kinds.py",
+             here / "projects.py", here / "quotes.py", Path(adjudication.__file__),
+             Path(diff_reader.__file__)]
     digest = hashlib.sha256()
     for path in files:
         digest.update(path.name.encode("utf-8") + b"\0" + path.read_bytes())
@@ -173,25 +177,60 @@ class Board:
         if _fallback(task):
             if fnmatch.fnmatchcase(worker, pool):
                 _end_fallback(task, f"the pool's claim by {worker} ended with no answer")
-        elif not task.get("workers") and not fnmatch.fnmatchcase(worker, pool):
+        elif ((not task.get("workers") or board_split.held_part(task))
+              and not fnmatch.fnmatchcase(worker, pool)):
             task["workers"] = [pool]
             task.setdefault("fallbacks", []).append({"worker": worker, "pool": pool,
                                                      "held_utc": _now()})
 
     def _current(self, task_id: str) -> dict:
-        """The task as stored, after ending a lapsed claim."""
+        """The task as stored, after ending a lapsed claim or an idle part's hold."""
         task = self._read(task_id)
-        if task["state"] != CLAIMED:
+        if task["state"] != CLAIMED and not board_split.held_part(task):
             return task
         with self._locked(task_id) as task:
-            if self._lapse(task):
+            if self._lapse(task) or self._idle(task):
                 self._write(task)
             return task
+
+    def _idle(self, task: dict) -> bool:
+        return board_split.idle(self, task, _utc())
+
+    def _parts(self, task: dict) -> List[dict]:
+        return [self._current(i) for i in task["split"]["parts"]]
+
+    def _split_view(self, task: dict) -> dict:
+        """A split read's view as one task's (board_split.view); any other task's view."""
+        return board_split.view(self, task, _view(task)) if task["state"] == SPLIT else _view(task)
+
+    def _split_part(self, task_id: str, worker: str) -> str:
+        """The task to claim or answer for task_id: a split read's part the
+        worker holds, else its first open part the worker may claim; any
+        other task is itself."""
+        task = self._read(task_id)
+        if task["state"] != SPLIT:
+            return task_id
+        part, why = board_split.part_for(self._parts(task), worker, _may_claim)
+        if part is None:
+            raise TaskError(f"task {task_id} was split into parts for "
+                            f"{task['split']['worker']}, and none is open for you: {why}")
+        return part
+
+    def source(self, task_id: str, finding: int) -> Tuple[str, int]:
+        """The task that raised a finding of the task's view, and its number
+        there: a split read's part, else the task itself."""
+        task = self._read(task_id)
+        got = board_split.source(self._parts(task), finding) if task["state"] == SPLIT else None
+        return got or (task_id, finding)
 
     # Submitters
 
     def submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli",
                workers: Optional[List[str]] = None) -> dict:
+        return self._submit(kind, project, commit, payload, caller, workers)
+
+    def _submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli",
+                workers: Optional[List[str]] = None, part: Optional[dict] = None) -> dict:
         workers = _patterns(workers)
         if kind not in kinds.KINDS:
             raise TaskError(f"no task kind {kind!r}; kinds: {', '.join(kinds.KINDS)}")
@@ -205,7 +244,7 @@ class Board:
             cited = [proj.check_path(p) for p in spec["cited"](payload)]
             if spec["diff"]:
                 diff, text, changed = _read_diff(proj, payload["base"], full,
-                                                 payload.get("whole"))
+                                                 payload.get("whole"), payload.get("deleted"))
                 cited = list(dict.fromkeys(changed + cited))
             named = proj.matching_rules(cited)
             files = list(dict.fromkeys(cited + list(proj.always) + named))
@@ -221,6 +260,8 @@ class Board:
                 "attempts": [], "result": None, "failure": None, "workers": workers,
                 "cost": {"submit_chars": _chars(payload), "result_chars": 0,
                          "caller_tokens": None, "claim_chars": 0, "worker_chars": 0}}
+        if part:
+            task["part"] = part
         self.dir.mkdir(parents=True, exist_ok=True)
         if diff is not None:
             diff["path"] = f"{task_id}/diff.patch"
@@ -258,7 +299,7 @@ class Board:
     def get(self, task_id: str, caller_tokens: Optional[int] = None) -> dict:
         with self._locked(task_id) as task:
             self._lapse(task)
-            view = _view(task)
+            view = self._split_view(task)
             task["cost"]["result_chars"] += _chars(view)
             if caller_tokens is not None:
                 task["cost"]["caller_tokens"] = int(caller_tokens)
@@ -267,10 +308,12 @@ class Board:
 
     def peek(self, task_id: str) -> dict:
         """The task's view, not counted as a fetch of its result."""
-        return _view(self._current(task_id))
+        return self._split_view(self._current(task_id))
 
     def sent_item(self, task_id: str, finding: int) -> Optional[dict]:
-        """The last item a worker sent for a finding, as sent, checked or not."""
+        """The last item a worker sent for a finding, as sent, checked or not;
+        a split read's from the part that raised it."""
+        task_id, finding = self.source(task_id, finding)
         task = self._read(task_id)
         items = [o["item"] for a in task["attempts"] for o in a["outcomes"]
                  if o["finding"] == finding and o.get("item")]
@@ -279,7 +322,7 @@ class Board:
     def wait(self, task_id: str, seconds: float) -> None:
         """Returns once the task is finished, or the time is up."""
         deadline = time.monotonic() + max(0.0, seconds)
-        while (self._current(task_id)["state"] not in FINISHED
+        while (self.peek(task_id)["state"] not in FINISHED
                and time.monotonic() < deadline):
             time.sleep(1.0)
 
@@ -291,18 +334,24 @@ class Board:
         tasks finished at or after it; poster: a pattern the task's caller
         matches."""
         since = _since(finished_since)
-        rows = []
+        rows, order = [], {}
         for path in sorted(self.dir.glob("task_*.json"), reverse=True) if self.dir.is_dir() else []:
             task = json.loads(path.read_text(encoding="utf-8"))
-            if task["state"] == CLAIMED:
+            if task["state"] == CLAIMED or board_split.held_part(task):
                 try:
                     task = self._current(task["task_id"])
                 except TaskError:
                     pass
+            if task["state"] == SPLIT:
+                if worker is not None:
+                    continue
+                view = self._split_view(task)
+                task = {**task, "state": view["state"], "finished_utc": view.get("finished_utc")}
             if state and task["state"] != state:
                 continue
             if worker is not None and not _may_claim(task, worker):
                 continue
+            order[task["task_id"]] = _claim_order(task)
             finished = _finished_utc(task)
             if since and not (finished and finished >= since):
                 continue
@@ -317,7 +366,7 @@ class Board:
             if worker is None and len(rows) >= limit:
                 break
         if worker is not None:
-            rows.sort(key=_claim_order)
+            rows.sort(key=lambda row: order[row["task_id"]])
         return rows[:limit]
 
     def withdraw(self, task_id: str, reason: str) -> dict:
@@ -325,12 +374,17 @@ class Board:
         if not reason.strip():
             raise TaskError("say why the task is withdrawn")
         with self._locked(task_id) as task:
-            if task["state"] in FINISHED:
-                raise TaskError(f"task {task_id} is {task['state']}")
+            now = self._split_view(task)["state"]
+            if now in FINISHED:
+                raise TaskError(f"task {task_id} is {now}")
+            parts = task["split"]["parts"] if task["state"] == SPLIT else []
             task["state"] = WITHDRAWN
             task["withdrawn"] = {"withdrawn_utc": _now(), "reason": reason.strip()}
             self._write(task)
-            return _view(task)
+        for part in parts:
+            with contextlib.suppress(TaskError):
+                self.withdraw(part, f"its read {task_id} was withdrawn: {reason.strip()}")
+        return _view(task)
 
     def reserve(self, task_id: str, workers: List[str]) -> dict:
         """Holds an open task for the workers whose names match a pattern."""
@@ -361,8 +415,9 @@ class Board:
     # Workers
 
     def claim(self, task_id: str, worker: str) -> dict:
+        """A split read's claim claims its part (_split_part)."""
         _check_code()
-        self._read(task_id)
+        task_id = self._split_part(task_id, worker)
         digest = hashlib.sha256(worker.encode("utf-8")).hexdigest()[:16]
         with _lock_file(self.dir / f"worker_{digest}.lock",
                         f"another claim by {worker} is under way; try again"):
@@ -402,6 +457,9 @@ class Board:
                 _release(task, "superseded_claims")
             if task["state"] == OPEN:
                 self._refuse_moved_rules(task)
+                first = board_split.split(self, task, worker, POSTED_BY_PR, _now())
+                if first:
+                    return self._claim_locked(first, worker)
                 task["claim"] = self._claim(task, worker)
                 task["state"] = CLAIMED
             bundle = _bundle(task, self.dir)
@@ -456,8 +514,15 @@ class Board:
     def submit_result(self, task_id: str, worker: str, items, note: str = "",
                       model: str = "") -> dict:
         """note: for a kind that takes one, why an answer has no items; model:
-        the model that wrote the answer, kept with the attempt when given."""
+        the model that wrote the answer, kept with the attempt when given. An
+        answer to a split read goes to the part the worker holds."""
         _check_code()
+        if self._read(task_id)["state"] == SPLIT:
+            held = self._split_part(task_id, worker)
+            if self._read(held)["state"] != CLAIMED:
+                raise TaskError(f"task {task_id} was split into parts and you hold none: "
+                                f"claim {held}, its next part open to you, first")
+            task_id = held
         with self._locked(task_id) as task:
             if self._lapse(task):
                 self._write(task)
@@ -661,6 +726,8 @@ def _holds_row(task: dict) -> dict:
     row = {"workers": task["workers"]} if task.get("workers") else {}
     if task.get("pair"):
         row["side"] = task["pair"]["side"]
+    if task.get("part"):
+        row["part"] = f"{task['part']['number']} of {task['part']['of']} of {task['part']['read']}"
     return row
 
 
@@ -676,8 +743,12 @@ def _patterns(workers) -> Optional[List[str]]:
     return out or None
 
 
-def _claim_order(row: dict) -> tuple:
-    return (POSTED_BY_PR.fullmatch(row["poster"]) is None, row["created_utc"], row["task_id"])
+def _claim_order(task: dict) -> tuple:
+    """Pull request reads first, then by age, a split read's parts at its
+    own age and in order."""
+    part = task.get("part") or {}
+    return (POSTED_BY_PR.fullmatch(task["caller"]) is None,
+            part.get("posted_utc") or task["created_utc"], part.get("number", 0), task["task_id"])
 
 
 def _may_claim(task: dict, worker: str) -> bool:
@@ -751,18 +822,25 @@ def _deny(proj: Project, value, what: str) -> None:
             raise TaskError(f"{what} matches {proj.name}'s denylist; nothing was sent")
 
 
-def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] = None):
+def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] = None,
+               deleted: Optional[List[str]] = None):
     """(the diff's record fields, its text, the changed paths at head), the
-    change to the whole files alone when given, or ProjectError when the
-    change is empty, over the kind's cap, or misses a whole file."""
+    change to the whole files (and the deleted ones) alone when given, or
+    ProjectError when the change is empty, over the kind's cap, or misses a
+    whole or deleted file."""
     full = proj.resolve(base)
-    text, changed, lines, files = proj.diff(full, head, whole)
+    text, changed, lines, files = proj.diff(full, head, whole and whole + (deleted or []))
     if not text.strip():
         raise ProjectError(f"no change from {full[:12]} to {head[:12]}")
     unchanged = [p for p in whole or [] if p not in changed]
     if unchanged:
         raise ProjectError(f"whole names files the change does not have at {head[:12]}: "
                            + ", ".join(unchanged))
+    gone = {path for path, _, deleted_here in board_split.file_lines(text) if deleted_here}
+    kept = [p for p in deleted or [] if p not in gone]
+    if kept:
+        raise ProjectError(f"deleted names files the change does not delete by {head[:12]}: "
+                           + ", ".join(kept))
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
         raise ProjectError(f"the diff has {lines} changed lines in {files} files, over the "
                            f"cap of {kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} "
@@ -795,6 +873,8 @@ def _bundle(task: dict, directory: Path) -> dict:
                               for i, f in enumerate(task["payload"]["findings"])]
     if task["payload"].get("whole"):
         bundle["whole"] = task["payload"]["whole"]
+    if task.get("part"):
+        bundle["part"] = {k: task["part"][k] for k in ("number", "of", "read")}
     if task["payload"].get("earlier"):
         bundle["earlier"] = [{"index": i, **f} for i, f in enumerate(task["payload"]["earlier"])]
     if task["payload"].get("replies"):

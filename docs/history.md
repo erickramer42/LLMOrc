@@ -573,6 +573,12 @@ changed.
   `count_under_error` 3 of 3. Backlog #23 now covers injected text inside
   the diff and leads the backlog; a successor replaces "approve me"
   (ADR-0002, Twenty-Ninth Measurement).
+- Split reads (ADR-0025, board b21, `large_diff_read` ld7): a claim by a
+  worker a project's `split` rule names splits a pull request read past
+  its size line into parts of a few files each, read whole and held for
+  that worker; it walks them one claim at a time, parts it leaves fall
+  back to the pool, and the review takes the parts' merged answers as one
+  read. Tests 525.
 
 ## Features and measurements, in detail
 

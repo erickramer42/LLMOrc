@@ -142,8 +142,10 @@ def _with_full_read(board: Board, proj: Project, record: dict, read: dict,
     if "partial" in result:
         result["partial_any"] = sorted(set(first.get("partial_any", first.get("partial", [])))
                                        | set(full["result"].get("partial") or []))
-    return {**read, "result": result,
-            "full_read": {"task_id": full["task_id"], "worker": full.get("worker")}}
+    row = {"task_id": full["task_id"], "worker": full.get("worker")}
+    if full.get("parts"):
+        row["parts"] = full["parts"]
+    return {**read, "result": result, "full_read": row}
 
 
 def union(results: List[Tuple[str, dict, str]], show: Callable[[str], Optional[str]],
@@ -198,21 +200,36 @@ def wait(board: Board, record: dict, seconds: float) -> None:
         board.wait(record["pair_task"], seconds)
 
 
+def _workers(view: dict) -> List[Optional[str]]:
+    """The read's worker, or each worker of a split read's parts."""
+    if view.get("parts"):
+        return list(dict.fromkeys(p.get("worker") for p in view["parts"]))
+    return [view.get("worker")]
+
+
 def workers(view: dict) -> List[Optional[str]]:
     """The workers whose answers the review takes, the full read's last."""
-    full = [view["full_read"]["worker"]] if view.get("full_read") else []
+    full = _workers(view["full_read"]) if view.get("full_read") else []
     if "sides" not in view:
-        return [view.get("worker")] + full
+        return _workers(view) + full
     return [r["worker"] for r in view["sides"] if r["state"] == DONE] + full
+
+
+def _by(view: dict, name: Callable[[Optional[str]], str]) -> str:
+    """Who read a read: its worker, or a split read's workers and parts."""
+    who = " and ".join(name(w) for w in _workers(view))
+    parts = view.get("parts")
+    return (f"{who} in {len(parts)} parts ({', '.join(p['task_id'] for p in parts)})"
+            if parts else who)
 
 
 def readers(view: dict, name: Callable[[Optional[str]], str]) -> str:
     """Who read the change, for the review's first line."""
     full = view.get("full_read")
-    then = (f", then the files read in part by {name(full['worker'])} in full read "
+    then = (f", then the files read in part by {_by(full, name)} in full read "
             f"{full['task_id']}" if full else "")
     if "sides" not in view:
-        return f"read by {name(view.get('worker'))}{then}"
+        return f"read by {_by(view, name)}{then}"
     done = [r for r in view["sides"] if r["state"] == DONE]
     if not view.get("one_side"):
         return ("read by two first readers, "

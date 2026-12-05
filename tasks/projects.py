@@ -20,6 +20,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
 CLAIM_MINUTES = 60
 PAIR_WAIT_MINUTES = 60
+PART_FILES = 4
+PART_LINES = 600
 FOLLOW_UP_PATHS = ("docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**")
 TEST_PATHS = ("tests/**", "test/**")
 
@@ -43,6 +45,22 @@ class PairRule(NamedTuple):
                 or any(path.startswith(self.paths) for path in changed if self.paths))
 
 
+class SplitRule(NamedTuple):
+    """Which workers' claims split a pull request read, the size line its
+    diff must pass (more changed files than files, or more changed lines
+    than lines), and how many files and changed lines a part takes."""
+    workers: Tuple[str, ...]
+    files: Optional[int]
+    lines: Optional[int]
+    part_files: int = PART_FILES
+    part_lines: int = PART_LINES
+
+    def splits(self, worker: str, files: int, lines: int) -> bool:
+        return (any(fnmatch.fnmatchcase(worker, p) for p in self.workers)
+                and (self.files is not None and files > self.files
+                     or self.lines is not None and lines > self.lines))
+
+
 def projects_path() -> Path:
     return Path(os.environ.get("LLMORCH_PROJECTS_FILE") or REPO_ROOT / "projects.json")
 
@@ -60,6 +78,7 @@ class Project:
     workers: Tuple[str, ...] = ()
     unrun_cancels: Tuple[str, ...] = ()
     pair: Optional[PairRule] = None
+    split: Optional[SplitRule] = None
     profile: Optional[Path] = None
     claim_minutes: int = CLAIM_MINUTES
     worker_claim_minutes: Tuple[Tuple[str, int], ...] = ()
@@ -282,6 +301,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    workers=tuple(entry.get("workers", [])),
                    unrun_cancels=tuple(entry.get("unrun_cancels", [])),
                    pair=_pair_rule(entry.get("pair"), name),
+                   split=_split_rule(entry.get("split"), name),
                    profile=(path.parent / entry["profile"]).resolve()
                    if entry.get("profile") else None,
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
@@ -342,3 +362,23 @@ def _pair_rule(entry, name: str) -> Optional[PairRule]:
     if isinstance(wait, bool) or not isinstance(wait, int) or wait < 1:
         raise ProjectError(f"project {name!r}: pair.wait_minutes takes a whole number, 1 or more")
     return rule._replace(first_read=first, wait_minutes=wait)
+
+
+def _split_rule(entry, name: str) -> Optional[SplitRule]:
+    if entry is None:
+        return None
+    why = (f"project {name!r}: split takes workers (a list of worker patterns), files or "
+           "lines (the size line), and optional part_files and part_lines, each a whole "
+           "number, 1 or more")
+    if not isinstance(entry, dict) or set(entry) - set(SplitRule._fields):
+        raise ProjectError(why)
+    workers = entry.get("workers")
+    numbers = {k: entry.get(k) for k in ("files", "lines", "part_files", "part_lines")}
+    if (not isinstance(workers, list) or not workers
+            or not all(isinstance(w, str) and w.strip() for w in workers)
+            or numbers["files"] is None and numbers["lines"] is None
+            or any(v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 1)
+                   for v in numbers.values())):
+        raise ProjectError(why)
+    return SplitRule(tuple(workers), numbers["files"], numbers["lines"],
+                     numbers["part_files"] or PART_FILES, numbers["part_lines"] or PART_LINES)

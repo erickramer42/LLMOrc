@@ -71,8 +71,9 @@ def register(server: MCPServer, code: BoardCode) -> None:
         """Tasks on the board, newest first; the tasks you may claim come pull
         request reads first, then oldest first: id, kind, project, commit, state
         (open, claimed, done, failed or withdrawn), poster, the worker
-        patterns a held task is held for, and a paired task's side. Claim an
-        open one with claim_task. Only the tasks you may claim are listed;
+        patterns a held task is held for, a paired task's side, and a part
+        of a split read (2 of 5 of its read's id). Claim an open one with
+        claim_task. Only the tasks you may claim are listed;
         claimable_by names another worker to list the tasks that worker may
         claim. finished_since (UTC, YYYY-MM-DDTHH:MM:SSZ) lists instead the
         tasks done, failed or withdrawn at or after it, each with its
@@ -95,7 +96,12 @@ def register(server: MCPServer, code: BoardCode) -> None:
         claiming another. A claim with no answer within its lease (the
         project's claim_minutes, 60 by default, or its worker_claim_minutes
         for you) ends and the task reopens; a pull request read reopened so
-        may go to the project's worker pool."""
+        may go to the project's worker pool. A pull request read whose diff
+        passes the project's size line for you splits at your claim into
+        parts of a few files each, each a task held for you: you get part
+        1, and the next part lists first once you answer. Claiming the
+        split read again gives the part you hold, else its next part. Parts
+        left with no claim or answer for your lease go to the pool."""
         caller = current_caller.get()
         return await _run(code, lambda b: b.board.claim(task_id, caller))
 
@@ -109,7 +115,7 @@ def register(server: MCPServer, code: BoardCode) -> None:
         large_diff_read answer carries a note naming each changed file read;
         with nothing found it is no items and the note. An answer after the
         claim expired (its lease since the claim or your last answer) is
-        refused."""
+        refused. An answer sent to a split read goes to the part you hold."""
         if len(items) > MAX_FINDINGS:
             raise ToolError(f"{len(items)} items, over the {MAX_FINDINGS} limit")
         if len(note) > MAX_NOTE:

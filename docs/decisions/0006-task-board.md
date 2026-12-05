@@ -1,7 +1,7 @@
 # ADR-0006: A Task Board for Work Between Agents
 
 Date: 2026-11-26
-Status: Superseded by ADR-0022 in its claim rules and ADR-0023 in its budget stages; the rest stands
+Status: Superseded by ADR-0022 in its claim rules, ADR-0023 in its budget stages and ADR-0025 in whole claims of large reads; the rest stands
 
 ## Context
 

@@ -13,6 +13,7 @@
       "profile": "profiles/havne",
       "claim_minutes": 60,
       "worker_claim_minutes": {"other-worker": 30},
+      "split": {"workers": ["other-worker"], "files": 8, "lines": 800, "part_files": 4, "part_lines": 600},
       "refuse_pr_text": ["Generated with", "Co-Authored-By", "claude.ai/code", "Claude-Session", "\ud83e\udd16"],
       "refuse_pr_headings": ["owner"],
       "follow_up_paths": ["docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**"],
