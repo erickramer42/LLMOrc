@@ -26,7 +26,8 @@ REVIEW_STATES = {APPROVE: "APPROVED", COMMENT: "COMMENTED",
 
 def blocker(**kw):
     out = {"finding": 0, "severity": "blocker", "file": "core/a.cpp", "quote": NEW_LINE,
-           "claim": "tick() stops at 10 and nothing reports the dropped ticks."}
+           "claim": "tick() stops at 10 and nothing reports the dropped ticks.",
+           "cause_file": "core/a.cpp", "cause": "int count = 0;"}
     out.update(kw)
     return out
 

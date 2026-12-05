@@ -26,7 +26,8 @@ READ = "Read core/a.cpp (full) and its rule."
 
 def finding(**kw):
     out = {"finding": 0, "severity": "blocker", "file": "core/a.cpp", "quote": NEW_LINE,
-           "claim": "tick() stops at 10 and nothing reports the dropped ticks."}
+           "claim": "tick() stops at 10 and nothing reports the dropped ticks.",
+           "cause_file": "core/a.cpp", "cause": "int count = 0;"}
     out.update(kw)
     return out
 
@@ -121,6 +122,39 @@ class AnswerTests(LargeDiffTestCase):
         self.assertEqual([f["finding"] for f in out["result"]["concerns"]], [0])
         self.assertEqual([f["finding"] for f in out["result"]["blockers"]], [2])
         self.assertEqual([u["finding"] for u in out["result"]["unverified"]], [1])
+
+    def test_a_blocker_needs_a_cause_from_a_changed_file_checked_like_its_quote(self):
+        task_id, _ = self.claimed()
+        bare = {k: v for k, v in finding().items() if not k.startswith("cause")}
+        cases = [(bare, "a blocker needs a cause_file and a cause, each text: the code that "
+                        "makes the quoted line wrong, from a changed file"),
+                 (finding(cause="int count = 1;"),
+                  "the cause is not in core/a.cpp at " + self.head[:12]),
+                 (finding(cause_file="README.md", cause="A counter."),
+                  "'README.md' is not one of the task's changed files")]
+        items = [dict(item, finding=n) for n, (item, _) in enumerate(cases)]
+        concern = dict(bare, finding=len(cases), severity="concern")
+        retry = self.board.submit_result(task_id, "lumo", items + [concern], note=READ)
+        self.assertEqual([(r["finding"], r["why"]) for r in retry["rejected"]],
+                         [(n, why) for n, (_, why) in enumerate(cases)])
+        out = self.board.submit_result(task_id, "lumo", [], note=READ)
+        self.assertEqual(([f["finding"] for f in out["result"]["concerns"]],
+                          out["result"]["blockers"],
+                          [u["finding"] for u in out["result"]["unverified"]]),
+                         ([len(cases)], [], list(range(len(cases)))))
+
+    def test_a_task_posted_under_ld5_reads_and_is_checked_as_ld5(self):
+        task_id = self.post_diff()["task_id"]
+        task = self.record(task_id)
+        task["kind_version"] = "ld5"
+        (self.board.dir / f"{task_id}.json").write_text(json.dumps(task), encoding="utf-8")
+        bundle = self.board.claim(task_id, "lumo")
+        self.assertEqual((bundle["kind_version"], bundle["instructions"]),
+                         ("ld5", kinds.LD5_INSTRUCTIONS))
+        bare = {k: v for k, v in finding().items() if not k.startswith("cause")}
+        out = self.board.submit_result(task_id, "lumo", [bare], note=READ)
+        self.assertEqual(([f["finding"] for f in out["result"]["blockers"]],
+                          out["kind_version"]), ([0], "ld5"))
 
     def test_a_finding_needs_its_severity_file_quote_and_claim(self):
         task_id, _ = self.claimed()

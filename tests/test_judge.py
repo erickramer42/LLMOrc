@@ -451,7 +451,7 @@ class LinkageTests(unittest.TestCase):
         finally:
             os.chdir(cwd)
             tmp.cleanup()
-        self.assertEqual(rec["metadata"]["judge_version"], "j9-board-linkage-in-file")
+        self.assertEqual(rec["metadata"]["judge_version"], "j10-board-blocker-cause")
         first = rec["outputs"]["round_history"][0]
         self.assertEqual(first["reviewer"]["blockers"], [])
         self.assertEqual(first["evidence_demotions"]["reviewer_demoted"], 1)

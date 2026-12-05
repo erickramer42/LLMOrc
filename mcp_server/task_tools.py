@@ -44,6 +44,12 @@ class AnswerItem(BaseModel):
     claim: str = Field("", max_length=MAX_TEXT,
                        description="large_diff_read: one plain sentence on what is wrong and "
                                    "what the quote shows; a blocker's has no hedge words")
+    cause_file: str = Field("", max_length=1000,
+                            description="large_diff_read, a blocker: the listed path of the "
+                                        "changed file the cause is from")
+    cause: str = Field("", max_length=MAX_TEXT,
+                       description="large_diff_read, a blocker: the code that makes the quoted "
+                                   "line wrong, copied exactly from that file, whole lines")
 
 
 async def _run(code: BoardCode, step):

@@ -32,7 +32,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b17"
+BOARD_VERSION = "b18"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -407,7 +407,7 @@ class Board:
             except kinds.PayloadError as exc:
                 raise TaskError(str(exc)) from None
             task["cost"]["worker_chars"] += _chars(items) + len(note)
-            spec = kinds.KINDS[task["kind"]]
+            spec = _spec(task)
             if spec["note"] and items == [] and note.strip():
                 outcomes = []
             else:
@@ -429,7 +429,7 @@ class Board:
             return _view(task)
 
     def _check(self, task: dict, items) -> List[dict]:
-        spec = kinds.KINDS[task["kind"]]
+        spec = _spec(task)
         if not isinstance(items, list) or not items:
             return [{"finding": None, "outcome": "rejected",
                      "why": "the answer must be a non-empty list of items"
@@ -445,8 +445,8 @@ class Board:
                                                      else None)
             if why is None and (finding in seen or finding in settled):
                 why = f"finding {finding} already has an item"
-            if why is None:
-                why = sources.check(spec["checked"](item))
+            for target in spec["checked"](item) if why is None else []:
+                why = why or sources.check(target)
             if item:
                 seen.add(finding)
             out.append({"finding": finding, "outcome": "rejected" if why else "passed",
@@ -454,7 +454,7 @@ class Board:
         return out
 
     def _finish(self, task: dict) -> None:
-        spec = kinds.KINDS[task["kind"]]
+        spec = _spec(task)
         passed, last = {}, {}
         for attempt in task["attempts"]:
             for o in attempt["outcomes"]:
@@ -593,16 +593,20 @@ class _Sources:
                 self.cache[path] = proj.show(self.task["commit"], path)
         return self.cache[path]
 
-    def check(self, target: Optional[dict]) -> Optional[str]:
-        """Why a checked item fails, or None; target is the kind's `checked`."""
-        if target is None:
-            return None
+    def check(self, target: dict) -> Optional[str]:
+        """Why one of a checked item's quotes fails, or None; target is one of
+        the kind's `checked`, its `what` the quote's field, and `changed`
+        when it must be from a changed file."""
+        what = target.get("what", "quote")
         listed = [f["path"] for f in self.task["claim"]["files"]]
+        if target.get("changed"):
+            listed = self.board._changed(self.task)
         name = target["file"].strip().replace("\\", "/")
         path = next((p for p in listed if p == name or name.endswith("/" + p)
                      or p.endswith("/" + name)), None)
         if path is None:
-            return f"{target['file']!r} is not one of the task's files"
+            return f"{target['file']!r} is not one of the task's " + (
+                "changed files" if target.get("changed") else "files")
         try:
             text = self._text(path)
         except ProjectError as exc:
@@ -616,10 +620,10 @@ class _Sources:
         if outcome == adjudication.HEDGE and target["hedge_ok"]:
             return None
         return {adjudication.KEPT: None,
-                adjudication.QUOTE: f"the quote is not in {path} at {self.task['commit'][:12]}",
+                adjudication.QUOTE: f"the {what} is not in {path} at {self.task['commit'][:12]}",
                 adjudication.HEDGE: f"the {target['field']} hedges",
                 adjudication.LINK: f"the {target['field']} names only code outside the "
-                                   "changed part the quote is from",
+                                   f"changed part the {what} is from",
                 }.get(outcome, "the item has no checkable content")
 
 
@@ -654,8 +658,13 @@ def _diff_stats(diff: dict) -> dict:
     return {k: diff[k] for k in ("base", "changed_lines", "changed_files")}
 
 
+def _spec(task: dict) -> dict:
+    """The task's kind at the version it was posted under."""
+    return kinds.spec(task["kind"], task.get("kind_version"))
+
+
 def _bundle(task: dict, directory: Path) -> dict:
-    kind = kinds.KINDS[task["kind"]]
+    kind = _spec(task)
     last = task["attempts"][-1]["outcomes"] if task["attempts"] else []
     bundle = {"task_id": task["task_id"], "kind": task["kind"], "kind_version": kind["version"],
               "instructions": kind["instructions"], "commit": task["commit"],

@@ -528,6 +528,13 @@ changed.
 - The ADR check also requires each supersede link both ways: a
   `Supersedes: ADR-NNNN` line in the new ADR and `Status: Superseded by
   ADR-NNNN` in the old one (ADR-0018). Tests 493.
+- A blocker quotes both ends (`ld6`, board `b18`, judge
+  `j10-board-blocker-cause`, ADR-0019): a `large_diff_read` blocker
+  carries `cause_file` and `cause`, the code in a changed file that makes
+  the quoted line wrong, checked like the quote; a blocker without a
+  passing cause comes back once, then is unverified. A task reads and is
+  checked under the kind version it was posted under, so `ld5` tasks
+  finish as `ld5`. Tests 495.
 
 ## Features and measurements, in detail
 

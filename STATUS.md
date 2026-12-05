@@ -76,3 +76,4 @@ history is in [history.md](docs/history.md)).
 - **#28** Record a pool call that fails after the model ran at a fixed cost.
 - **#29** Carry a re-read's dropped concerns to a later review at the same head.
 - **#30** Take a delta read from the last read that was done, not a failed one.
+- **#31** The MCP answer item has no `earlier` field and no fixed or stands verdict, so an MCP worker cannot answer a delta read's earlier findings.
