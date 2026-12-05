@@ -516,6 +516,16 @@ changed.
   posts the checks of stored blockers for a replay (ADR-0013 amendment;
   ADR-0002, Thirty-Sixth Measurement). Tests 490.
 
+### 2026-12-04
+
+- ADR-0002 is an index and one file per section under
+  `docs/decisions/0002/`, moved without text changes.
+- ADR size cap (ADR-0018): every file under `docs/decisions/` stays
+  within 200 lines; the 15 files over it are frozen at their length by a
+  ratchet in `scripts/adr_check.py`, and the check's message names the
+  fix (a section file, or a new superseding ADR). The test suite runs it
+  on the tree. Tests 492.
+
 ## Features and measurements, in detail
 
 Each entry is dated. Newer entries supersede older ones where they

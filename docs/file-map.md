@@ -20,7 +20,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `tasks/` | The task board (`board.py`, `kinds.py`, `projects.py`), pull request reviews (`pr_*.py`), the worker pool, the cost view |
 | `agent_tools/` | No-model tools for coding agents: log digests, stale binaries, findings checks, mutants, `where` |
 | `eval_harness/` | The measurement runners, scorers and hand labels behind ADR-0002 |
-| `scripts/` | `run_tasks.py`, `main_pull.py`, `token_burn.py`, `comment_check.py`, the pr-watch alert |
+| `scripts/` | `run_tasks.py`, `main_pull.py`, `token_burn.py`, `comment_check.py`, `adr_check.py`, the pr-watch alert |
 | `tests/`, `tests_mcp/` | The regression suite (a fake model at the HTTP layer) and the server's tests |
 | `docs/decisions/` | The ADRs; ADR-0002 is the measurement log |
 | `docs/fixtures/` | Fixtures behind committed records: the bridge diff, corpora, red-team inputs, judge cases |
