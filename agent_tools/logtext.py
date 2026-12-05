@@ -18,7 +18,7 @@ _MARKER = re.compile(r"^##\[(?:error|warning|group|endgroup|debug|notice)\]")
 _SNIFF_LINES = 20
 
 
-def clean_lines(text: str) -> list[str]:
+def clean_lines(text: str, markers: bool = False) -> list[str]:
     lines = [_ANSI.sub("", line) for line in text.replace("\r", "").split("\n")]
     head = [line for line in lines[:_SNIFF_LINES] if line.strip()]
     prefix = None
@@ -28,7 +28,7 @@ def clean_lines(text: str) -> list[str]:
         prefix = _RAW_LINE
     if prefix is not None:
         lines = [prefix.sub("", line) for line in lines]
-    return [_MARKER.sub("", line) for line in lines]
+    return lines if markers else [_MARKER.sub("", line) for line in lines]
 
 
 def read_log(path) -> list[str]:

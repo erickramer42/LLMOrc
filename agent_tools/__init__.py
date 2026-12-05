@@ -1,7 +1,8 @@
 """Deterministic tools that do the checkable part of an agent's work so a
 hosted agent reads a short answer instead: log digests, a stale-binary
-check, a pre-check of reviewer findings, a mutant runner, and where a
-symbol is defined and used at a commit. No model, no network. Only the
+check, a pre-check of reviewer findings, a mutant runner, where a
+symbol is defined and used at a commit, and a pull request's failing CI
+jobs. No model; only ci uses the network, through gh, GET only. Only the
 mutant runner writes in the project (the mutated file, always restored);
 the rest only read. Each call appends one line to the tools' own usage
 log (usage_log.py).
@@ -10,4 +11,4 @@ Every output is short plain text (or JSON with --json) meant to stay under
 about 2,000 tokens; what a digest leaves out it says it left out.
 """
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"

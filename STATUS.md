@@ -16,7 +16,7 @@ file in [file-map.md](docs/file-map.md), the history in
 | Judge | `j10-board-blocker-cause` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (an OpenAI-compatible server per role is built, not yet run live; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 525 regression tests and 76 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 536 regression tests and 76 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.16.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs, web dashboard with a cost view ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03: 57 pull requests, 153 posted reviews by 2026-12-04 ([ADR-0013](docs/decisions/0013-pr-reviews.md)) |
 

@@ -592,6 +592,11 @@ changed.
   `refuted at <sha12>, unchanged: <how>`; a blocker carries only a hand
   refutation. A later review at a head keeps an earlier re-read's drops.
   Tests 528.
+- `agent_tools ci <pr>` (ADR-0027, 0.6.0): a pull request's CI through
+  `gh`, GET only. Each workflow's newest run by the review's rule; for a
+  red one, each failing job's first error or failing test line and a
+  class (infra, refusal, real, rollup, other); a red run a newer run
+  replaced is named as superseded. Tests 536.
 
 ## Features and measurements, in detail
 

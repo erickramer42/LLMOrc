@@ -1,0 +1,212 @@
+{
+ "total_count": 20,
+ "jobs": [
+  {
+   "id": 145290117526,
+   "name": "scope",
+   "status": "completed",
+   "conclusion": "failure",
+   "steps": [
+    {
+     "number": 1,
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "number": 2,
+     "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "conclusion": "success"
+    },
+    {
+     "number": 3,
+     "name": "Judge the diff, and check the docs when it is docs alone",
+     "conclusion": "success"
+    },
+    {
+     "number": 4,
+     "name": "Refuse a snprintf return added to an offset in core and cli",
+     "conclusion": "success"
+    },
+    {
+     "number": 5,
+     "name": "Refuse test cases or test lines over main's merge base",
+     "conclusion": "failure"
+    },
+    {
+     "number": 6,
+     "name": "Refuse includes, names, file writes and calls outside the source rules",
+     "conclusion": "skipped"
+    },
+    {
+     "number": 12,
+     "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "conclusion": "success"
+    },
+    {
+     "number": 13,
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 145290240279,
+   "name": "macos-app",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290240296,
+   "name": "macos-build (${{ matrix.shard }}/2)",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290240306,
+   "name": "win-load",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290240408,
+   "name": "ios-simulator-smoke",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290240550,
+   "name": "ios-build",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290240720,
+   "name": "ci-result",
+   "status": "completed",
+   "conclusion": "failure",
+   "steps": [
+    {
+     "number": 1,
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "number": 2,
+     "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "conclusion": "success"
+    },
+    {
+     "number": 3,
+     "name": "Judge every job, excusing a macOS or iOS job no runner took",
+     "conclusion": "failure"
+    },
+    {
+     "number": 6,
+     "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "conclusion": "success"
+    },
+    {
+     "number": 7,
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 145290240771,
+   "name": "linux-appimage (${{ matrix.arch }})",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290240817,
+   "name": "win-build (${{ matrix.shard }}/4)",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290240963,
+   "name": "clang-tidy",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290241173,
+   "name": "core-sanitizers (${{ matrix.shard }}/2)",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290241188,
+   "name": "win-cross",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290241354,
+   "name": "core-and-tests",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290241511,
+   "name": "build-vs",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290241540,
+   "name": "linux-build (${{ matrix.shard }}/2)",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290241614,
+   "name": "macos-smoke",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290241664,
+   "name": "android-build",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290241802,
+   "name": "linux-packages (${{ matrix.arch }})",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290241826,
+   "name": "fuzz",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145290241946,
+   "name": "win-coverage",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  }
+ ]
+}

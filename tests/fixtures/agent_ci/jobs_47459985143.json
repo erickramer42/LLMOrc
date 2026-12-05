@@ -1,0 +1,420 @@
+{
+ "total_count": 26,
+ "jobs": [
+  {
+   "id": 145482916427,
+   "name": "scope",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483073779,
+   "name": "core-sanitizers (1/2)",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483073849,
+   "name": "core-sanitizers (2/2)",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483073869,
+   "name": "fuzz",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483073883,
+   "name": "core-and-tests",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483073927,
+   "name": "clang-tidy",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483074050,
+   "name": "win-build (2/2)",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483074058,
+   "name": "macos-build (2/2)",
+   "status": "completed",
+   "conclusion": "failure",
+   "steps": [
+    {
+     "number": 1,
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "number": 2,
+     "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "conclusion": "success"
+    },
+    {
+     "number": 3,
+     "name": "Restore Qt 6.12.0 from the cache",
+     "conclusion": "success"
+    },
+    {
+     "number": 4,
+     "name": "Setup Qt 6.12.0",
+     "conclusion": "success"
+    },
+    {
+     "number": 5,
+     "name": "Save Qt 6.12.0 to the cache (main only)",
+     "conclusion": "skipped"
+    },
+    {
+     "number": 6,
+     "name": "Point the build at the kit",
+     "conclusion": "success"
+    },
+    {
+     "number": 7,
+     "name": "Install pytest",
+     "conclusion": "success"
+    },
+    {
+     "number": 8,
+     "name": "Install sccache",
+     "conclusion": "success"
+    },
+    {
+     "number": 9,
+     "name": "Restore the compiler cache",
+     "conclusion": "success"
+    },
+    {
+     "number": 10,
+     "name": "Seed the compiler cache",
+     "conclusion": "success"
+    },
+    {
+     "number": 11,
+     "name": "Build full app",
+     "conclusion": "success"
+    },
+    {
+     "number": 12,
+     "name": "Save the compiler cache",
+     "conclusion": "skipped"
+    },
+    {
+     "number": 13,
+     "name": "Delete this branch's older compiler caches",
+     "conclusion": "skipped"
+    },
+    {
+     "number": 14,
+     "name": "Upload the compiler cache as the seed",
+     "conclusion": "skipped"
+    },
+    {
+     "number": 15,
+     "name": "Restore the tests' cost data",
+     "conclusion": "success"
+    },
+    {
+     "number": 16,
+     "name": "Run tests",
+     "conclusion": "failure"
+    },
+    {
+     "number": 17,
+     "name": "Save the tests' cost data",
+     "conclusion": "success"
+    },
+    {
+     "number": 18,
+     "name": "Repeat until a failure (manual runs)",
+     "conclusion": "skipped"
+    },
+    {
+     "number": 35,
+     "name": "Post Setup Qt 6.12.0",
+     "conclusion": "success"
+    },
+    {
+     "number": 36,
+     "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "conclusion": "success"
+    },
+    {
+     "number": 37,
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 145483074085,
+   "name": "linux-appimage (x86_64)",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483074090,
+   "name": "linux-appimage (aarch64)",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483074117,
+   "name": "linux-packages (aarch64)",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483074148,
+   "name": "tla",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483074161,
+   "name": "linux-build (1/1)",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483074166,
+   "name": "win-build (1/2)",
+   "status": "completed",
+   "conclusion": "failure",
+   "steps": [
+    {
+     "number": 1,
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "number": 2,
+     "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "conclusion": "success"
+    },
+    {
+     "number": 3,
+     "name": "Restore Qt 6.12.0 from the cache",
+     "conclusion": "success"
+    },
+    {
+     "number": 4,
+     "name": "Install aqtinstall (pinned master commit)",
+     "conclusion": "skipped"
+    },
+    {
+     "number": 5,
+     "name": "Install Qt 6.12.0",
+     "conclusion": "skipped"
+    },
+    {
+     "number": 6,
+     "name": "Save Qt 6.12.0 to the cache (main only)",
+     "conclusion": "skipped"
+    },
+    {
+     "number": 7,
+     "name": "Point the build at Qt",
+     "conclusion": "success"
+    },
+    {
+     "number": 8,
+     "name": "Install pytest",
+     "conclusion": "success"
+    },
+    {
+     "number": 9,
+     "name": "Install sccache",
+     "conclusion": "success"
+    },
+    {
+     "number": 10,
+     "name": "Restore the compiler cache",
+     "conclusion": "success"
+    },
+    {
+     "number": 11,
+     "name": "Seed the compiler cache",
+     "conclusion": "success"
+    },
+    {
+     "number": 12,
+     "name": "Build full app",
+     "conclusion": "success"
+    },
+    {
+     "number": 13,
+     "name": "Save the compiler cache",
+     "conclusion": "success"
+    },
+    {
+     "number": 14,
+     "name": "Delete this branch's older compiler caches",
+     "conclusion": "success"
+    },
+    {
+     "number": 15,
+     "name": "Upload the compiler cache as the seed",
+     "conclusion": "skipped"
+    },
+    {
+     "number": 16,
+     "name": "Restore the tests' cost data",
+     "conclusion": "success"
+    },
+    {
+     "number": 17,
+     "name": "Run tests",
+     "conclusion": "failure"
+    },
+    {
+     "number": 18,
+     "name": "Save the tests' cost data",
+     "conclusion": "success"
+    },
+    {
+     "number": 36,
+     "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "conclusion": "success"
+    },
+    {
+     "number": 37,
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 145483074224,
+   "name": "macos-build (1/2)",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483074237,
+   "name": "linux-packages (x86_64)",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483074309,
+   "name": "win-load",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483074325,
+   "name": "win-cross",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145483075434,
+   "name": "win-coverage",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145483075645,
+   "name": "macos-app",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145483075682,
+   "name": "macos-smoke",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145483075690,
+   "name": "ios-build",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145483076160,
+   "name": "ios-simulator-smoke",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145483076355,
+   "name": "build-vs",
+   "status": "completed",
+   "conclusion": "skipped",
+   "steps": []
+  },
+  {
+   "id": 145485354611,
+   "name": "android-build",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 145489820326,
+   "name": "ci-result",
+   "status": "completed",
+   "conclusion": "failure",
+   "steps": [
+    {
+     "number": 1,
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "number": 2,
+     "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "conclusion": "success"
+    },
+    {
+     "number": 3,
+     "name": "Judge every job, excusing a macOS or iOS job no runner took",
+     "conclusion": "failure"
+    },
+    {
+     "number": 6,
+     "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "conclusion": "success"
+    },
+    {
+     "number": 7,
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  }
+ ]
+}
