@@ -63,7 +63,9 @@ Limits, scopes, tenants and the audit log are in
 
 Copy `projects.example.json` to `projects.json` (git-ignored); it names
 each project's root, rules, `github`, `worktrees`, `pool`, `pair`,
-`notify` and the review lists ([ADR-0006](decisions/0006-task-board.md)).
+`notify`, the claim leases and the review lists
+([ADR-0006](decisions/0006-task-board.md),
+[ADR-0022](decisions/0022-claim-lease-one-claim-pool-fallback.md)).
 
 ```sh
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--workers <pattern>]

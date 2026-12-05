@@ -1,14 +1,22 @@
-"""Fast-forwards the main checkout to origin/dev once that commit's push CI run passed; runs git, gh and `python -m tasks list`."""
+"""Fast-forwards the main checkout to origin/dev once that commit's push CI run passed; runs git, gh and `python -m tasks list`, and holds the worker pools' locks."""
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, ContextManager, List, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tasks import pool_budget, pr_service  # noqa: E402
+from tasks.board import Board  # noqa: E402
+from tasks.projects import projects_path  # noqa: E402
+
 BRANCH = "dev"
 WORKFLOW = "ci.yml"
 BOARD_CODE = ("tasks/board.py", "tasks/kinds.py", "tasks/projects.py",
@@ -22,6 +30,7 @@ RESTART_FILES = ("adjudication.py", "agent_client.py", "config.py", "debate.py",
                  "reviewer_prompt.py", "scripts/token_burn.py", "tasks/__init__.py",
                  "tasks/cost_view.py", "tasks/pool_budget.py")
 Run = Callable[[List[str], Optional[dict]], subprocess.CompletedProcess]
+Hold = Callable[[], ContextManager[None]]
 
 
 class Refused(Exception):
@@ -86,17 +95,43 @@ def claimed(run: Run) -> List[str]:
         raise Refused("the board's claim list has no tasks field") from None
 
 
+@contextlib.contextmanager
+def hold_pools():
+    """Holds the pass lock of every project with a pool in projects.json, so
+    no pass starts on the old board code; Refused while a pass runs."""
+    path = projects_path()
+    try:
+        projects = json.loads(path.read_text(encoding="utf-8"))["projects"] if path.is_file() else {}
+        names = [n for n, entry in projects.items() if isinstance(entry, dict) and entry.get("pool")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise Refused(f"{path.name} could not be read for its worker pools: {exc}") from None
+    folder = pool_budget.folder(Board())
+    with contextlib.ExitStack() as stack:
+        for name in names:
+            try:
+                stack.enter_context(pr_service.lock(folder / f"{name}.lock"))
+            except pr_service.Busy:
+                raise Refused(f"a worker-pool pass for {name} is running, and its claims answer "
+                              "under the board code it started on: pull once it ends") from None
+        yield
+
+
 def _summary(head: str, target: str, run_id: int, changed: List[str],
-             restart: List[str], board: List[str]) -> str:
+             restart: List[str], board: List[str], held: List[str]) -> str:
     parts = [f"pulled {head[:12]}..{target[:12]} ({len(changed)} files, CI run {run_id} passed)",
              f"restart the MCP servers for {', '.join(restart)}" if restart
              else "no server restart"]
     if board:
         parts.append(f"board code changed ({', '.join(board)}): servers reload it")
+    if held:
+        then = [what for what, on in (
+            ("each worker claims again to answer under the new board code", board),
+            ("restart a server once its worker's claims end", restart)) if on]
+        parts.append(f"claimed now: {', '.join(held)}: {' and '.join(then)}")
     return "; ".join(parts)
 
 
-def pull(run: Run = _run) -> str:
+def pull(run: Run = _run, hold: Hold = hold_pools) -> str:
     """Pulls, or raises Refused; returns the summary line."""
     branch = _out(run, ["git", "symbolic-ref", "--short", "HEAD"])
     if branch != BRANCH:
@@ -115,22 +150,20 @@ def pull(run: Run = _run) -> str:
     changed = _out(run, ["git", "diff", "--no-renames", "--name-only", head, target]).splitlines()
     restart = [p for p in changed if p in RESTART_FILES]
     board = [p for p in changed if p in BOARD_CODE]
-    if restart or board:
-        held = claimed(run)
-        if held:
-            raise Refused(f"{', '.join(sorted(set(restart + board)))} change while tasks are claimed: "
-                          f"{', '.join(held)}")
-    _out(run, ["git", "merge", "--ff-only", target], dict(os.environ, LLMORC_MAIN_PULL="1"))
-    return _summary(head, target, run_id, changed, restart, board)
+    with hold() if board else contextlib.nullcontext():
+        held = claimed(run) if restart or board else []
+        _out(run, ["git", "merge", "--ff-only", target], dict(os.environ, LLMORC_MAIN_PULL="1"))
+    return _summary(head, target, run_id, changed, restart, board, held)
 
 
-def main(argv: Optional[List[str]] = None, run: Run = _run) -> int:
+def main(argv: Optional[List[str]] = None, run: Run = _run, hold: Hold = hold_pools) -> int:
     argparse.ArgumentParser(
         description=f"Fast-forward this checkout's {BRANCH} to origin/{BRANCH} once that "
-                    "commit's push CI run passed; refuses a change to the MCP server or the "
-                    "board's code while a task is claimed. Prints one line.").parse_args(argv)
+                    "commit's push CI run passed; refuses a change to the board's code while "
+                    "a worker-pool pass runs, and names the tasks claimed through the MCP "
+                    "servers. Prints one line.").parse_args(argv)
     try:
-        print(pull(run), flush=True)
+        print(pull(run, hold), flush=True)
     except Refused as exc:
         print(f"refused: {exc}", flush=True)
         return 1

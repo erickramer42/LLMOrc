@@ -196,7 +196,7 @@ class ClaimTests(BoardTestCase):
 
     def test_no_checkout_at_the_commit_refuses_the_claim_and_leaves_the_task_open(self):
         at_base = self.post(commit=self.base)
-        self.board.claim(at_base, "lumo")  # the main clone is at the base
+        self.board.claim(at_base, "main-clone-at-base")
         task_id = self.post()
         _git(self.work, "checkout", "-q", "--detach", self.base)
         with self.assertRaisesRegex(TaskError, "no checkout"):
@@ -243,9 +243,9 @@ class ClaimTests(BoardTestCase):
 
 class AnswerTests(BoardTestCase):
 
-    def claimed(self, findings=None):
+    def claimed(self, findings=None, worker="lumo"):
         task_id = self.post(findings)
-        self.board.claim(task_id, "lumo")
+        self.board.claim(task_id, worker)
         return task_id
 
     def test_a_quoted_answer_is_done_and_only_checked_items_come_back(self):
@@ -261,7 +261,7 @@ class AnswerTests(BoardTestCase):
     def test_a_bare_unclear_item_or_a_quote_from_an_unlisted_file_comes_back(self):
         for answer, why in (([{"finding": 0, "verdict": "unclear"}], "unclear item needs a reason"),
                             ([item(file="core/b.cpp")], "not one of the task's files")):
-            retry = self.board.submit_result(self.claimed(), "lumo", answer)
+            retry = self.board.submit_result(self.claimed(worker=why), why, answer)
             self.assertEqual(retry["status"], "retry", why)
             self.assertIn(why, retry["rejected"][0]["why"])
 
@@ -428,8 +428,8 @@ class LeaseTests(BoardTestCase):
                 ids[name] = self.board.submit("second_read", "demo", self.head,
                                               {"findings": [FINDING]}, caller=f"pr-{name}")["task_id"]
             self.board.claim(ids["done"], "lumo")
-            self.board.claim(ids["old"], "lumo")
             self.board.submit_result(ids["done"], "lumo", [item()])
+            self.board.claim(ids["old"], "lumo")
         with at(10):
             self.board.withdraw(ids["withdrawn"], "the branch moved on")
         with at(20):

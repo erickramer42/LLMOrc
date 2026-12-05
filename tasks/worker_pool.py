@@ -334,13 +334,29 @@ def affordable(board: Board, project: str, spec: pool_budget.PoolSpec,
     reached, light-model reads only past the daily cap."""
     rows = eligible(board, project, spec)
     if stage == pool_budget.REACHED:
-        return [], [f"budget reached: no read claimed, {len(rows)} wait"]
+        return [], [f"budget reached: no read claimed, {len(rows)} wait"] + returned(
+            board, rows, "the pool's budget is reached")
     planned = [(r, planned_model(board, project, spec, r)) for r in rows]
     if stage != pool_budget.LIGHT_ONLY:
         return planned, []
     light = [p for p in planned if p[1] == spec.light]
-    held = len(planned) - len(light)
-    return light, [f"budget light only: {held} strong-model reads wait"] if held else []
+    held = [r for r, model in planned if model != spec.light]
+    return light, ([f"budget light only: {len(held)} strong-model reads wait"] if held else []
+                   ) + returned(board, held, "the pool's budget allows the light model only")
+
+
+def returned(board: Board, rows: List[dict], why: str) -> List[str]:
+    """A line naming the reads among rows that fell back to the pool after
+    an expired claim and now return to every worker, since the pool holds
+    them back; none when there are none."""
+    back = []
+    for row in rows:
+        try:
+            if board.end_fallback(row["task_id"], why):
+                back.append(row["task_id"])
+        except TaskError:
+            continue
+    return [f"returned to every worker ({why}): {', '.join(back)}"] if back else []
 
 
 def _warning(budget: dict, prior: dict) -> Tuple[List[str], Optional[str]]:

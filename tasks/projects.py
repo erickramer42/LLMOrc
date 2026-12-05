@@ -6,6 +6,7 @@ from the working tree, and the denylist.
 Reads files and runs git (argument lists, no shell); no network.
 """
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -61,11 +62,19 @@ class Project:
     pair: Optional[PairRule] = None
     profile: Optional[Path] = None
     claim_minutes: int = CLAIM_MINUTES
+    worker_claim_minutes: Tuple[Tuple[str, int], ...] = ()
+    pool_workers: Optional[str] = None
     refuse_pr_text: Tuple[str, ...] = ()
     refuse_pr_headings: Tuple[str, ...] = ()
     follow_up_paths: Tuple[str, ...] = FOLLOW_UP_PATHS
     test_paths: Tuple[str, ...] = TEST_PATHS
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
+
+    def lease(self, worker: str) -> int:
+        """The minutes a claim by the worker lasts with no answer: the first
+        worker_claim_minutes pattern it matches, else claim_minutes."""
+        return next((m for p, m in self.worker_claim_minutes if fnmatch.fnmatchcase(worker, p)),
+                    self.claim_minutes)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
         try:
@@ -276,6 +285,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    profile=(path.parent / entry["profile"]).resolve()
                    if entry.get("profile") else None,
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
+                   worker_claim_minutes=_worker_leases(entry.get("worker_claim_minutes", {}), name),
+                   pool_workers=_pool_workers(entry.get("pool")),
                    refuse_pr_text=_texts(entry.get("refuse_pr_text", []), "refuse_pr_text", name),
                    refuse_pr_headings=_texts(entry.get("refuse_pr_headings", []),
                                              "refuse_pr_headings", name),
@@ -291,10 +302,25 @@ def _texts(value, key: str, name: str) -> Tuple[str, ...]:
     return tuple(value)
 
 
-def _claim_minutes(value, name: str) -> int:
+def _claim_minutes(value, name: str, key: str = "claim_minutes") -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ProjectError(f"project {name!r}: claim_minutes takes a whole number, 1 or more")
+        raise ProjectError(f"project {name!r}: {key} takes a whole number, 1 or more")
     return value
+
+
+def _worker_leases(value, name: str) -> Tuple[Tuple[str, int], ...]:
+    if not isinstance(value, dict) or not all(isinstance(k, str) and k.strip() for k in value):
+        raise ProjectError(f"project {name!r}: worker_claim_minutes maps worker patterns "
+                           "to whole numbers, 1 or more")
+    return tuple((k, _claim_minutes(v, name, f"worker_claim_minutes[{k!r}]"))
+                 for k, v in value.items())
+
+
+def _pool_workers(entry) -> Optional[str]:
+    """The prefix of the pool's worker names, or None with no pool; the
+    pool's other fields are checked where it runs (tasks.pool_budget)."""
+    workers = entry.get("workers") if isinstance(entry, dict) else None
+    return workers if isinstance(workers, str) and workers.strip() else None
 
 
 def _pair_rule(entry, name: str) -> Optional[PairRule]:

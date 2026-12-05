@@ -12,6 +12,7 @@
       "unrun_cancels": [],
       "profile": "profiles/havne",
       "claim_minutes": 60,
+      "worker_claim_minutes": {"other-worker": 30},
       "refuse_pr_text": ["Generated with", "Co-Authored-By", "claude.ai/code", "Claude-Session", "\ud83e\udd16"],
       "refuse_pr_headings": ["owner"],
       "follow_up_paths": ["docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**"],

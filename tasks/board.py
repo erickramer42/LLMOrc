@@ -2,9 +2,11 @@
 by every process that names the same directory (the CLI, the MCP server).
 
 A task is open until a worker claims it, then claimed until its answer is
-checked: done, or failed. A claim with no answer within the project's
-lease (claim_minutes) ends: the task reopens, or finishes on the answer
-already sent. A claim records the board code it was made under; an answer
+checked: done, or failed. A worker holds one claim at a time. A claim
+with no answer within its lease (the project's claim_minutes, or its
+worker_claim_minutes for the worker) ends: the task reopens, or finishes
+on the answer already sent; a pull request read reopened so falls back to
+the project's pool. A claim records the board code it was made under; an answer
 is checked only under that code, so a claim from older code is made again
 before its answer counts. A submitter withdraws a task that is not finished. Every
 change to a record holds the task's lock file, created exclusively, so
@@ -15,6 +17,7 @@ adjudication.judge_finding; an item that fails goes back once with the
 reason, then is reported as unverified. Nothing here calls a model.
 """
 
+import contextlib
 import fnmatch
 import hashlib
 import json
@@ -32,7 +35,7 @@ from diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b19"
+BOARD_VERSION = "b20"
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
@@ -117,60 +120,63 @@ class Board:
         tmp.write_text(json.dumps(task, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
 
+    @contextlib.contextmanager
     def _locked(self, task_id: str):
-        board = self
-
-        class Lock:
-            def __enter__(self):
-                board._read(task_id)  # no task, no lock file
-                lock = board._path(task_id).with_suffix(".lock")
-                deadline = time.monotonic() + LOCK_WAIT_S
-                while True:
-                    try:
-                        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-                        self.lock = lock
-                        return board._read(task_id)
-                    except FileExistsError:
-                        try:
-                            if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
-                                lock.unlink()
-                                continue
-                        except FileNotFoundError:
-                            continue
-                        if time.monotonic() > deadline:
-                            raise TaskError(f"task {task_id} is busy; try again") from None
-                        time.sleep(0.05)
-
-            def __exit__(self, *exc):
-                self.lock.unlink(missing_ok=True)
-        return Lock()
+        self._read(task_id)
+        with _lock_file(self._path(task_id).with_suffix(".lock"),
+                        f"task {task_id} is busy; try again"):
+            yield self._read(task_id)
 
     def _project(self, name: str) -> Project:
         return load_project(name, self.projects_file)
 
-    def _lease(self, task: dict) -> int:
-        try:
-            return self._project(task["project"]).claim_minutes
-        except ProjectError:
-            return CLAIM_MINUTES
-
-    def _lapse(self, task: dict) -> bool:
-        """Ends a claim with no answer within its project's lease: an answer
-        already sent finishes as it stands, else the task reopens with the
-        claim kept in its history. True when the task changed."""
-        if task["state"] != CLAIMED:
-            return False
+    def _due(self, task: dict) -> datetime:
+        """When the claim ends with no answer: its lease after the claim or
+        the worker's last answer."""
         claim = task["claim"]
         last = task["attempts"][-1]["submitted_utc"] if task["attempts"] else claim["claimed_utc"]
-        due = datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc)
-        if _utc() < due + timedelta(minutes=self._lease(task)):
+        try:
+            lease = self._project(task["project"]).lease(claim["worker"])
+        except ProjectError:
+            lease = CLAIM_MINUTES
+        return datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc) + timedelta(
+            minutes=lease)
+
+    def _lapse(self, task: dict) -> bool:
+        """Ends a claim with no answer within its lease: an answer already
+        sent finishes as it stands, else the task reopens with the claim kept
+        in its history and may fall back to the pool. True when the task
+        changed."""
+        if task["state"] != CLAIMED or _utc() < self._due(task):
             return False
+        claim = task["claim"]
         claim["expired_utc"] = _now()
         if task["attempts"] and claim.get("code") == LOADED_CODE:
             self._finish(task)
         else:
             _release(task, "claims")
+            self._fall_back(task, claim["worker"])
         return True
+
+    def _fall_back(self, task: dict, worker: str) -> None:
+        """After a claim on a pull request read ends with no answer: an
+        unheld, unpaired read is held for the project's pool when the worker
+        is outside it; a read held for the pool so returns to every worker
+        when the pool's own claim ends so."""
+        try:
+            prefix = self._project(task["project"]).pool_workers
+        except ProjectError:
+            prefix = None
+        if not prefix or not POSTED_BY_PR.fullmatch(task["caller"]) or task.get("pair"):
+            return
+        pool = prefix + "*"
+        if _fallback(task):
+            if fnmatch.fnmatchcase(worker, pool):
+                _end_fallback(task, f"the pool's claim by {worker} ended with no answer")
+        elif not task.get("workers") and not fnmatch.fnmatchcase(worker, pool):
+            task["workers"] = [pool]
+            task.setdefault("fallbacks", []).append({"worker": worker, "pool": pool,
+                                                     "held_utc": _now()})
 
     def _current(self, task_id: str) -> dict:
         """The task as stored, after ending a lapsed claim."""
@@ -334,14 +340,53 @@ class Board:
         with self._locked(task_id) as task:
             if task["state"] != OPEN:
                 raise TaskError(f"task {task_id} is {task['state']}")
+            if _fallback(task):
+                _end_fallback(task, f"reserved for {', '.join(workers)}")
             task["workers"] = workers
             self._write(task)
         return {"task_id": task_id, "workers": workers}
+
+    def end_fallback(self, task_id: str, why: str) -> bool:
+        """Returns an open pull request read held for the pool after an
+        expired claim to every worker; False when it is not held so."""
+        if not _fallback(self._read(task_id)):
+            return False
+        with self._locked(task_id) as task:
+            if task["state"] != OPEN or not _fallback(task):
+                return False
+            _end_fallback(task, why)
+            self._write(task)
+        return True
 
     # Workers
 
     def claim(self, task_id: str, worker: str) -> dict:
         _check_code()
+        self._read(task_id)
+        digest = hashlib.sha256(worker.encode("utf-8")).hexdigest()[:16]
+        with _lock_file(self.dir / f"worker_{digest}.lock",
+                        f"another claim by {worker} is under way; try again"):
+            held = self._held_by(worker, task_id)
+            if held:
+                raise TaskError(f"you hold task {held['task_id']} (claimed "
+                                f"{held['claim']['claimed_utc']}): a worker holds one claim at "
+                                "a time, so answer it, or let its claim end at "
+                                f"{self._due(held).strftime(STAMP)}, before claiming another")
+            return self._claim_locked(task_id, worker)
+
+    def _held_by(self, worker: str, task_id: str) -> Optional[dict]:
+        """A task other than task_id the worker holds a live claim on, or None."""
+        for path in sorted(self.dir.glob("task_*.json")) if self.dir.is_dir() else []:
+            task = json.loads(path.read_text(encoding="utf-8"))
+            if (task["task_id"] == task_id or task["state"] != CLAIMED
+                    or task["claim"]["worker"] != worker):
+                continue
+            task = self._current(task["task_id"])
+            if task["state"] == CLAIMED and task["claim"]["worker"] == worker:
+                return task
+        return None
+
+    def _claim_locked(self, task_id: str, worker: str) -> dict:
         with self._locked(task_id) as task:
             if self._lapse(task):
                 self._write(task)
@@ -421,6 +466,8 @@ class Board:
             late = _expired_claim(task, worker)
             if late:
                 now = {OPEN: "claim it again", CLAIMED: "another worker holds it now"}
+                if task["state"] == OPEN and not _may_claim(task, worker):
+                    now[OPEN] = f"it is held for workers matching {', '.join(task['workers'])}"
                 raise TaskError(f"task {task_id}: your claim expired at {late['expired_utc']}; "
                                 + now.get(task["state"], f"the task is {task['state']}"))
             if task["state"] != CLAIMED or task["claim"]["worker"] != worker:
@@ -538,6 +585,45 @@ def _expired_claim(task: dict, worker: str) -> Optional[dict]:
     mine = [c for c in [*(task.get("claims") or []), task["claim"]]
             if c and c["worker"] == worker and c.get("expired_utc")]
     return mine[-1] if mine else None
+
+
+@contextlib.contextmanager
+def _lock_file(lock: Path, busy: str):
+    """Holds a lock file, created exclusively; one older than LOCK_STALE_S is
+    taken over, and one held past LOCK_WAIT_S refuses with busy."""
+    deadline = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
+                    lock.unlink()
+                    continue
+            except FileNotFoundError:
+                continue
+            if time.monotonic() > deadline:
+                raise TaskError(busy) from None
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def _fallback(task: dict) -> Optional[dict]:
+    """The task's fallback to the pool while it holds the task, or None."""
+    last = (task.get("fallbacks") or [None])[-1]
+    if last and "ended_utc" not in last and task.get("workers") == [last["pool"]]:
+        return last
+    return None
+
+
+def _end_fallback(task: dict, why: str) -> None:
+    last = _fallback(task)
+    last["ended_utc"], last["why"] = _now(), why
+    task["workers"] = None
 
 
 def _release(task: dict, history: str) -> None:
@@ -750,6 +836,8 @@ def _view(task: dict) -> dict:
         view["withdrawn"] = task["withdrawn"]
     if task.get("pair"):
         view["pair"] = task["pair"]
+    if task.get("fallbacks"):
+        view["fallbacks"] = task["fallbacks"]
     if task["claim"] and task["claim"]["missing"]:
         view["missing_files"] = task["claim"]["missing"]
     return view

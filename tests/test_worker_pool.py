@@ -18,6 +18,7 @@ for p in (TESTS.parent, TESTS):
 from tasks import kinds, pool_budget, pr_github, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
+from test_tasks import at  # noqa: E402
 
 NOTE = "Read core/a.cpp (full)."
 STRONG, LIGHT = "strong-model-1", "light-model-1"
@@ -261,6 +262,25 @@ class PoolTests(PullTestCase):
         self.assertEqual(health["last_pass"]["errors"],
                          [f"error: {ledger.name} line 8 is not a ledger entry"])
         self.assertEqual(self.board.peek(strong)["state"], "open")
+
+    def test_a_read_that_fell_back_returns_to_every_worker_when_the_budget_holds_it(self):
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        today = pool_budget.day_of(datetime.now())
+        for spent, why in ((75.0, "the pool's budget allows the light model only"),
+                           (25.0, "the pool's budget is reached")):
+            with at(0):
+                read = self.post(6, claim_as="stdio")
+            with at(60):
+                self.assertEqual(self.board.peek(read)["workers"], ["havne-sub-pool-*"])
+            pool_budget.append(ledger, [{"day": today, "cost_usd": spent}])
+            with self.subTest(why), at(61):
+                self.assertEqual(self.run_pool(FakeCli())["last_pass"]["reads"], [])
+                view = self.board.peek(read)
+                self.assertEqual((view.get("workers"), view["fallbacks"][0]["why"]), (None, why))
+                log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+                self.assertIn(f"returned to every worker ({why}): {read}", log)
+                self.board.claim(read, "stdio")
+                self.board.submit_result(read, "stdio", [], NOTE)
 
     def test_at_most_max_reads_run_at_once(self):
         tasks = [self.post(n) for n in (6, 7, 8)]

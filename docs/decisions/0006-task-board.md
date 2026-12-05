@@ -1,7 +1,7 @@
 # ADR-0006: A Task Board for Work Between Agents
 
 Date: 2026-11-26
-Status: Accepted
+Status: Superseded by ADR-0022 in its claim rules; the rest stands
 
 ## Context
 

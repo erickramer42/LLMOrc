@@ -543,6 +543,13 @@ changed.
   posted by `pr-<n>` first, then oldest first, before its limit; the
   worker pool takes that order; the action list keeps only pull request
   reads, so held experiment reads no longer turn red. Tests 498.
+- Claim lease, one claim per worker, the pool as fallback (ADR-0022,
+  board b20): a worker holds one claim at a time; `worker_claim_minutes`
+  sets a lease per worker; a pull request read whose claim ends
+  unanswered is held for the project's pool, and returns to every worker
+  when the pool's budget holds it back; `main_pull` holds the pool's
+  pass locks across a board-code merge and no longer waits on other
+  claims. Tests 506.
 
 ## Features and measurements, in detail
 
