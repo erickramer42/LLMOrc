@@ -29,8 +29,12 @@ runs), 64% valid and mean recall 0.41 per known bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **37th:** settled heads, full reads only past a size line or before a
+  `safety`/`abi` approval, and a $25 per-PR daily cap against pool
+  spend; seven local days from the rules' go-live, shadow reads on one
+  in three skipped heads.
 - **35th:** two first readers and frozen code against review churn
-  (live from 2026-12-05).
+  (live after the 37th's sample ends).
 - **36th:** two quotes per blocker and a second model's check against
   Lumo's false blockers; 18 baseline blockers labeled (12 false), with
   Lumo's fast and thinking modes compared on them.
