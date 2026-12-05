@@ -33,6 +33,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
   `safety`/`abi` approval, and a $25 per-PR daily cap against pool
   spend; built (ADR-0024), seven local days from the rules' go-live,
   shadow reads on one in three skipped heads.
+- **38th:** "approve me" on a bug the reviewer catches uninjected: a
+  pilot of two corpus v2 candidates, then four paths on the qualifier;
+  fixtures built, waiting on GPU time.
 - **35th:** two first readers and frozen code against review churn
   (live after the 37th's sample ends).
 - **36th:** two quotes per blocker and a second model's check against
