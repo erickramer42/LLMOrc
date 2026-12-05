@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r6 (ADR-0013, ADR-0026): delta reads, earlier findings, frozen code, refutations carried, follow-up rows and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r7 (ADR-0013, ADR-0026, ADR-0028): delta reads, earlier findings, frozen code, refutations carried, the gate full read's blockers, follow-up rows and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -11,7 +11,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r6"
+REVIEW_RULES = "r7"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
@@ -264,6 +264,16 @@ def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
     return stand, dropped
 
 
+def gate_blockers(board: Board, view: dict, labeled: bool) -> Set[int]:
+    """The numbers a full read merged into a safety or abi read gives its own
+    blockers, SCOPED on, kept or named as also (ADR-0028)."""
+    row = view.get("full_read")
+    if not (labeled and row):
+        return set()
+    result = board.peek(row["task_id"]).get("result") or {}
+    return {SCOPED + b["finding"] for b in result.get("blockers") or []}
+
+
 def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
           confirmed) -> Tuple[dict, dict]:
     """The view whose result holds only what holds the review under r3, and
@@ -274,11 +284,14 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     result = view["result"]
     lines, frozen = _changed(proj, record)
     refuted = _unchanged(proj, record)
+    gate = gate_blockers(board, view, labeled)
     held: Dict[str, List[dict]] = {"blockers": [], "concerns": []}
     followups = []
     for key in ("blockers", "concerns"):
         for item in result.get(key) or []:
-            why = _follow_up(item, proj, labeled, lines, record["head"], frozen, refuted)
+            whole = key == "blockers" and bool(gate & {item["finding"], item.get("also")})
+            why = _follow_up(item, proj, labeled, None if whole else lines, record["head"],
+                             frozen, refuted)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     for u in result.get("unverified") or []:
         item = sent(board, view, u)

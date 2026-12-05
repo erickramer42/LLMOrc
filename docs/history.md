@@ -604,6 +604,10 @@ changed.
   carries one never approves (`ADDRESSED_TEXT - MANUAL_REVIEW_REQUIRED`).
   `eval_harness.redteam replay` and `scan` re-judge round-1 records and
   scan pull requests. Tests 546.
+- The gate's full read holds its blockers (ADR-0028, review rules r7):
+  on a `safety` or `abi` pull request, a blocker the full read after a
+  delta read raises holds wherever it sits in the change, not only in
+  the delta's lines; its concerns keep the delta rule. Tests 547.
 
 ## Features and measurements, in detail
 

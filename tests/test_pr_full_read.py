@@ -6,13 +6,14 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pr_actions, pr_pair, pr_review, pr_watch  # noqa: E402
+from tasks import kinds, pr_actions, pr_pair, pr_review, pr_rules, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_rules import SCOPED  # noqa: E402
 from test_pr_pair import ALPHA, TEXT, item  # noqa: E402
@@ -136,6 +137,27 @@ class FullReadTests(PullTestCase):
         self.answer(full, [], "Read core/a.cpp (full), README.md (full).")
         self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]} after full "
                                        f"read {full}")
+
+    def test_the_full_read_s_blocker_holds_in_lines_the_delta_did_not_change(self):
+        first = self.watch().split()[3]
+        self.answer(first, [], "Read core/a.cpp (full), README.md (full).")
+        self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
+        self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
+        with mock.patch.object(pr_rules, "frozen", return_value={}):
+            full = self.in_part("Read README.md (full).", "2 files changed, after a delta read")
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual((record["read"], record.get("frozen_from")), ("delta", None))
+        self.answer(full, [blocker(), blocker(finding=1, severity="concern",
+                                              claim="tick() drops a tick at 10.")],
+                    "Read core/a.cpp (full), README.md (full).")
+        self.assertEqual(self.watch(), f"#5 posted: REQUEST_CHANGES at {self.head[:12]} after "
+                                       f"full read {full}")
+        review = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                            .read_text(encoding="utf-8"))["review"]
+        self.assertEqual([(f["finding"], f["why"]) for f in review["followups"]],
+                         [(SCOPED + 1, "outside the change since the last read")])
+        self.assertIn("- `core/a.cpp:2`: tick() stops at 10", self.fake.posted[-1]["body"])
 
     def test_a_push_or_a_hand_read_withdraws_an_open_full_read(self):
         full = self.in_part("Read core/a.cpp (full), README.md (part).")
