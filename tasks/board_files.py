@@ -1,0 +1,99 @@
+"""A task's files as the board reads them: the posted diff, the denylist and quote sources."""
+
+import json
+from typing import TYPE_CHECKING, Dict, List, Optional
+
+import adjudication
+from tasks import board_split, kinds
+from tasks.board_records import TaskError
+from tasks.projects import Project, ProjectError
+
+if TYPE_CHECKING:
+    from tasks.board import Board
+
+
+class _Sources:
+    """The task's files as quote sources, read once per check."""
+
+    def __init__(self, board: "Board", task: dict):
+        self.board, self.task = board, task
+        self.diff = board._diff_text(task)
+        self.cache: Dict[str, Optional[str]] = {}
+
+    def _text(self, path: str) -> Optional[str]:
+        if path not in self.cache:
+            proj = self.board._project(self.task["project"])
+            hashes = self.task["claim"]["working_hashes"]
+            if path in hashes:
+                text, digest = proj.read_working(path)
+                self.cache[path] = text if digest == hashes[path] else None
+            else:
+                self.cache[path] = proj.show(self.task["commit"], path)
+        return self.cache[path]
+
+    def check(self, target: dict) -> Optional[str]:
+        """Why one of a checked item's quotes fails, or None; target is one of
+        the kind's `checked`, its `what` the quote's field, and `changed`
+        when it must be from a changed file."""
+        what = target.get("what", "quote")
+        listed = [f["path"] for f in self.task["claim"]["files"]]
+        if target.get("changed"):
+            listed = self.board._changed(self.task)
+        name = target["file"].strip().replace("\\", "/")
+        path = next((p for p in listed if p == name or name.endswith("/" + p)
+                     or p.endswith("/" + name)), None)
+        if path is None:
+            return f"{target['file']!r} is not one of the task's " + (
+                "changed files" if target.get("changed") else "files")
+        try:
+            text = self._text(path)
+        except ProjectError as exc:
+            return f"{path} could not be read: {exc}"
+        if text is None:
+            return f"{path} changed since the claim; its quotes cannot be checked"
+        finding = {"claim": target["claim"], "file": path, "quote": target["quote"]}
+        files = {path: text}
+        outcome = adjudication.judge_file_finding(finding, adjudication.file_sources(files),
+                                                  adjudication.file_hunk_spans(self.diff, files))
+        if outcome == adjudication.HEDGE and target["hedge_ok"]:
+            return None
+        return {adjudication.KEPT: None,
+                adjudication.QUOTE: f"the {what} is not in {path} at {self.task['commit'][:12]}",
+                adjudication.HEDGE: f"the {target['field']} hedges",
+                adjudication.LINK: f"the {target['field']} names only code outside the "
+                                   f"changed part the {what} is from",
+                }.get(outcome, "the item has no checkable content")
+
+
+def _deny(proj: Project, value, what: str) -> None:
+    text = json.dumps(value, ensure_ascii=False)
+    for pattern in proj.deny_patterns():
+        if pattern.search(text):
+            raise TaskError(f"{what} matches {proj.name}'s denylist; nothing was sent")
+
+
+def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] = None,
+               deleted: Optional[List[str]] = None):
+    """(the diff's record fields, its text, the changed paths at head), the
+    change to the whole files (and the deleted ones) alone when given, or
+    ProjectError when the change is empty, over the kind's cap, or misses a
+    whole or deleted file."""
+    full = proj.resolve(base)
+    text, changed, lines, files = proj.diff(full, head, whole and whole + (deleted or []))
+    if not text.strip():
+        raise ProjectError(f"no change from {full[:12]} to {head[:12]}")
+    unchanged = [p for p in whole or [] if p not in changed]
+    if unchanged:
+        raise ProjectError(f"whole names files the change does not have at {head[:12]}: "
+                           + ", ".join(unchanged))
+    gone = {path for path, _, deleted_here in board_split.file_lines(text) if deleted_here}
+    kept = [p for p in deleted or [] if p not in gone]
+    if kept:
+        raise ProjectError(f"deleted names files the change does not delete by {head[:12]}: "
+                           + ", ".join(kept))
+    if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
+        raise ProjectError(f"the diff has {lines} changed lines in {files} files, over the "
+                           f"cap of {kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} "
+                           "files: post it in parts")
+    changed = [proj.check_path(p) for p in changed]
+    return {"base": full, "changed_lines": lines, "changed_files": files}, text, changed

@@ -1,0 +1,153 @@
+"""The task board's record states and what a record shows: its view, list row and claim bundle."""
+
+import fnmatch
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import List, Optional
+
+from tasks import kinds
+
+OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
+FINISHED = (DONE, FAILED, WITHDRAWN)
+POSTED_BY_PR = re.compile(r"pr-(\d+)")
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+
+
+class TaskError(ValueError):
+    """A request the board refuses; the message says why."""
+
+
+def _since(stamp: Optional[str]) -> Optional[str]:
+    if not stamp:
+        return None
+    try:
+        return datetime.strptime(stamp.strip(), STAMP).strftime(STAMP)
+    except ValueError:
+        raise TaskError(f"finished_since {stamp!r} is not UTC as YYYY-MM-DDTHH:MM:SSZ") from None
+
+
+def _finished_utc(task: dict) -> Optional[str]:
+    """When the task finished; a record from before b12 has no finished_utc,
+    so its withdrawal, lapse or last answer stands in."""
+    if task["state"] not in FINISHED:
+        return None
+    if task.get("withdrawn"):
+        return task["withdrawn"]["withdrawn_utc"]
+    claim = task["claim"] or {}
+    last = task["attempts"][-1]["submitted_utc"] if task["attempts"] else None
+    return task.get("finished_utc") or claim.get("expired_utc") or last or task["created_utc"]
+
+
+def _holds_row(task: dict) -> dict:
+    row = {"workers": task["workers"]} if task.get("workers") else {}
+    if task.get("pair"):
+        row["side"] = task["pair"]["side"]
+    if task.get("part"):
+        row["part"] = f"{task['part']['number']} of {task['part']['of']} of {task['part']['read']}"
+    return row
+
+
+def _claims_row(task: dict) -> dict:
+    row = {"worker": task["claim"]["worker"]} if task["claim"] else {}
+    if task.get("claims"):
+        row["expired_claims"] = len(task["claims"])
+    return row
+
+
+def _patterns(workers) -> Optional[List[str]]:
+    out = [w.strip() for w in workers or [] if isinstance(w, str) and w.strip()]
+    return out or None
+
+
+def _claim_order(task: dict) -> tuple:
+    """Pull request reads first, then by age, a split read's parts at its
+    own age and in order."""
+    part = task.get("part") or {}
+    return (POSTED_BY_PR.fullmatch(task["caller"]) is None,
+            part.get("posted_utc") or task["created_utc"], part.get("number", 0), task["task_id"])
+
+
+def _may_claim(task: dict, worker: str) -> bool:
+    patterns = task.get("workers")
+    return not patterns or any(fnmatch.fnmatchcase(worker, p) for p in patterns)
+
+
+def _notes(task: dict, latest: str = "") -> str:
+    """Every attempt's note, then latest, each once, one per line."""
+    notes = [a.get("note", "").strip() for a in task["attempts"]] + [latest.strip()]
+    return "\n".join(dict.fromkeys(n for n in notes if n))
+
+
+def _diff_stats(diff: dict) -> dict:
+    return {k: diff[k] for k in ("base", "changed_lines", "changed_files")}
+
+
+def _spec(task: dict) -> dict:
+    """The task's kind at the version it was posted under."""
+    return kinds.spec(task["kind"], task.get("kind_version"))
+
+
+def _bundle(task: dict, directory: Path) -> dict:
+    kind = _spec(task)
+    last = task["attempts"][-1]["outcomes"] if task["attempts"] else []
+    bundle = {"task_id": task["task_id"], "kind": task["kind"], "kind_version": kind["version"],
+              "instructions": kind["instructions"], "commit": task["commit"],
+              "checkout": task["claim"]["checkout"]}
+    if task.get("diff"):
+        bundle["diff"] = {"read_from": str(directory / task["diff"]["path"]),
+                          **_diff_stats(task["diff"])}
+    bundle["files"] = task["claim"]["files"]
+    if "findings" in task["payload"]:
+        bundle["findings"] = [{"index": i, **f}
+                              for i, f in enumerate(task["payload"]["findings"])]
+    if task["payload"].get("whole"):
+        bundle["whole"] = task["payload"]["whole"]
+    if task.get("part"):
+        bundle["part"] = {k: task["part"][k] for k in ("number", "of", "read")}
+    if task["payload"].get("earlier"):
+        bundle["earlier"] = [{"index": i, **f} for i, f in enumerate(task["payload"]["earlier"])]
+    if task["payload"].get("replies"):
+        bundle["replies"] = task["payload"]["replies"]
+    bundle.update({"question": task["payload"]["question"], "attempt": len(task["attempts"]) + 1,
+                   "rejected": [{"finding": o["finding"], "why": o["why"]} for o in last
+                                if o["outcome"] == "rejected"]})
+    return bundle
+
+
+def _view(task: dict) -> dict:
+    """What a submitter gets back: the state, and once done, only the items
+    whose quotes were checked, the unclear ones, and what failed."""
+    view = {"task_id": task["task_id"], "kind": task["kind"], "state": task["state"],
+            "commit": task["commit"], "kind_version": task["kind_version"],
+            "judge_version": task["judge_version"]}
+    if task.get("workers"):
+        view["workers"] = task["workers"]
+    if task.get("diff"):
+        view["diff"] = _diff_stats(task["diff"])
+    if task["claim"]:
+        view["worker"] = task["claim"]["worker"]
+        if task["claim"].get("expired_utc"):
+            view["claim_expired_utc"] = task["claim"]["expired_utc"]
+    if task.get("claims"):
+        view["expired_claims"] = [{k: c[k] for k in ("worker", "claimed_utc", "expired_utc")}
+                                  for c in task["claims"]]
+    if task.get("superseded_claims"):
+        view["superseded_claims"] = [{k: c.get(k) for k in ("worker", "claimed_utc", "code",
+                                                            "superseded_utc")}
+                                     for c in task["superseded_claims"]]
+    if task["state"] == DONE:
+        view["result"] = task["result"]
+    if task["state"] in FINISHED:
+        view["finished_utc"] = _finished_utc(task)
+    if task["failure"]:
+        view["failure"] = task["failure"]
+    if task.get("withdrawn"):
+        view["withdrawn"] = task["withdrawn"]
+    if task.get("pair"):
+        view["pair"] = task["pair"]
+    if task.get("fallbacks"):
+        view["fallbacks"] = task["fallbacks"]
+    if task["claim"] and task["claim"]["missing"]:
+        view["missing_files"] = task["claim"]["missing"]
+    return view

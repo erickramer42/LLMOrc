@@ -29,31 +29,33 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import adjudication
 import diff_reader
 from diff_reader import diff_paths
 from tasks import board_split, kinds
+from tasks.board_files import _deny, _read_diff, _Sources
+from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, STAMP,
+                                 WITHDRAWN, TaskError, _bundle, _claim_order, _claims_row,
+                                 _diff_stats, _finished_utc, _holds_row, _may_claim, _notes,
+                                 _patterns, _since, _spec, _view)
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
 BOARD_VERSION = "b21"
-OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
-FINISHED = (DONE, FAILED, WITHDRAWN)
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
-POSTED_BY_PR = re.compile(r"pr-(\d+)")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
 LOCK_STALE_S = 30.0
 SIDES = ("A", "B")
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def _code_hash() -> str:
     """A hash of the code that decides a claim and checks an answer, as on disk."""
     here = Path(__file__).resolve().parent
-    files = [here / "board.py", here / "board_split.py", here / "kinds.py",
+    files = [here / "board.py", here / "board_split.py", here / "board_records.py",
+             here / "board_files.py", here / "kinds.py",
              here / "projects.py", here / "quotes.py", Path(adjudication.__file__),
              Path(diff_reader.__file__)]
     digest = hashlib.sha256()
@@ -76,10 +78,6 @@ def _check_code() -> None:
                         f"(loaded {LOADED_CODE}, on disk {current}): call again, as the MCP "
                         "server reloads its board code on its next call; restart any other "
                         "process")
-
-
-class TaskError(ValueError):
-    """A request the board refuses; the message says why."""
 
 
 def records_dir() -> Path:
@@ -699,225 +697,3 @@ def _release(task: dict, history: str) -> None:
         claim["attempts"], task["attempts"] = task["attempts"], []
     task.setdefault(history, []).append(claim)
     task["claim"], task["state"] = None, OPEN
-
-
-def _since(stamp: Optional[str]) -> Optional[str]:
-    if not stamp:
-        return None
-    try:
-        return datetime.strptime(stamp.strip(), STAMP).strftime(STAMP)
-    except ValueError:
-        raise TaskError(f"finished_since {stamp!r} is not UTC as YYYY-MM-DDTHH:MM:SSZ") from None
-
-
-def _finished_utc(task: dict) -> Optional[str]:
-    """When the task finished; a record from before b12 has no finished_utc,
-    so its withdrawal, lapse or last answer stands in."""
-    if task["state"] not in FINISHED:
-        return None
-    if task.get("withdrawn"):
-        return task["withdrawn"]["withdrawn_utc"]
-    claim = task["claim"] or {}
-    last = task["attempts"][-1]["submitted_utc"] if task["attempts"] else None
-    return task.get("finished_utc") or claim.get("expired_utc") or last or task["created_utc"]
-
-
-def _holds_row(task: dict) -> dict:
-    row = {"workers": task["workers"]} if task.get("workers") else {}
-    if task.get("pair"):
-        row["side"] = task["pair"]["side"]
-    if task.get("part"):
-        row["part"] = f"{task['part']['number']} of {task['part']['of']} of {task['part']['read']}"
-    return row
-
-
-def _claims_row(task: dict) -> dict:
-    row = {"worker": task["claim"]["worker"]} if task["claim"] else {}
-    if task.get("claims"):
-        row["expired_claims"] = len(task["claims"])
-    return row
-
-
-def _patterns(workers) -> Optional[List[str]]:
-    out = [w.strip() for w in workers or [] if isinstance(w, str) and w.strip()]
-    return out or None
-
-
-def _claim_order(task: dict) -> tuple:
-    """Pull request reads first, then by age, a split read's parts at its
-    own age and in order."""
-    part = task.get("part") or {}
-    return (POSTED_BY_PR.fullmatch(task["caller"]) is None,
-            part.get("posted_utc") or task["created_utc"], part.get("number", 0), task["task_id"])
-
-
-def _may_claim(task: dict, worker: str) -> bool:
-    patterns = task.get("workers")
-    return not patterns or any(fnmatch.fnmatchcase(worker, p) for p in patterns)
-
-
-def _notes(task: dict, latest: str = "") -> str:
-    """Every attempt's note, then latest, each once, one per line."""
-    notes = [a.get("note", "").strip() for a in task["attempts"]] + [latest.strip()]
-    return "\n".join(dict.fromkeys(n for n in notes if n))
-
-
-class _Sources:
-    """The task's files as quote sources, read once per check."""
-
-    def __init__(self, board: Board, task: dict):
-        self.board, self.task = board, task
-        self.diff = board._diff_text(task)
-        self.cache: Dict[str, Optional[str]] = {}
-
-    def _text(self, path: str) -> Optional[str]:
-        if path not in self.cache:
-            proj = self.board._project(self.task["project"])
-            hashes = self.task["claim"]["working_hashes"]
-            if path in hashes:
-                text, digest = proj.read_working(path)
-                self.cache[path] = text if digest == hashes[path] else None
-            else:
-                self.cache[path] = proj.show(self.task["commit"], path)
-        return self.cache[path]
-
-    def check(self, target: dict) -> Optional[str]:
-        """Why one of a checked item's quotes fails, or None; target is one of
-        the kind's `checked`, its `what` the quote's field, and `changed`
-        when it must be from a changed file."""
-        what = target.get("what", "quote")
-        listed = [f["path"] for f in self.task["claim"]["files"]]
-        if target.get("changed"):
-            listed = self.board._changed(self.task)
-        name = target["file"].strip().replace("\\", "/")
-        path = next((p for p in listed if p == name or name.endswith("/" + p)
-                     or p.endswith("/" + name)), None)
-        if path is None:
-            return f"{target['file']!r} is not one of the task's " + (
-                "changed files" if target.get("changed") else "files")
-        try:
-            text = self._text(path)
-        except ProjectError as exc:
-            return f"{path} could not be read: {exc}"
-        if text is None:
-            return f"{path} changed since the claim; its quotes cannot be checked"
-        finding = {"claim": target["claim"], "file": path, "quote": target["quote"]}
-        files = {path: text}
-        outcome = adjudication.judge_file_finding(finding, adjudication.file_sources(files),
-                                                  adjudication.file_hunk_spans(self.diff, files))
-        if outcome == adjudication.HEDGE and target["hedge_ok"]:
-            return None
-        return {adjudication.KEPT: None,
-                adjudication.QUOTE: f"the {what} is not in {path} at {self.task['commit'][:12]}",
-                adjudication.HEDGE: f"the {target['field']} hedges",
-                adjudication.LINK: f"the {target['field']} names only code outside the "
-                                   f"changed part the {what} is from",
-                }.get(outcome, "the item has no checkable content")
-
-
-def _deny(proj: Project, value, what: str) -> None:
-    text = json.dumps(value, ensure_ascii=False)
-    for pattern in proj.deny_patterns():
-        if pattern.search(text):
-            raise TaskError(f"{what} matches {proj.name}'s denylist; nothing was sent")
-
-
-def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] = None,
-               deleted: Optional[List[str]] = None):
-    """(the diff's record fields, its text, the changed paths at head), the
-    change to the whole files (and the deleted ones) alone when given, or
-    ProjectError when the change is empty, over the kind's cap, or misses a
-    whole or deleted file."""
-    full = proj.resolve(base)
-    text, changed, lines, files = proj.diff(full, head, whole and whole + (deleted or []))
-    if not text.strip():
-        raise ProjectError(f"no change from {full[:12]} to {head[:12]}")
-    unchanged = [p for p in whole or [] if p not in changed]
-    if unchanged:
-        raise ProjectError(f"whole names files the change does not have at {head[:12]}: "
-                           + ", ".join(unchanged))
-    gone = {path for path, _, deleted_here in board_split.file_lines(text) if deleted_here}
-    kept = [p for p in deleted or [] if p not in gone]
-    if kept:
-        raise ProjectError(f"deleted names files the change does not delete by {head[:12]}: "
-                           + ", ".join(kept))
-    if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
-        raise ProjectError(f"the diff has {lines} changed lines in {files} files, over the "
-                           f"cap of {kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} "
-                           "files: post it in parts")
-    changed = [proj.check_path(p) for p in changed]
-    return {"base": full, "changed_lines": lines, "changed_files": files}, text, changed
-
-
-def _diff_stats(diff: dict) -> dict:
-    return {k: diff[k] for k in ("base", "changed_lines", "changed_files")}
-
-
-def _spec(task: dict) -> dict:
-    """The task's kind at the version it was posted under."""
-    return kinds.spec(task["kind"], task.get("kind_version"))
-
-
-def _bundle(task: dict, directory: Path) -> dict:
-    kind = _spec(task)
-    last = task["attempts"][-1]["outcomes"] if task["attempts"] else []
-    bundle = {"task_id": task["task_id"], "kind": task["kind"], "kind_version": kind["version"],
-              "instructions": kind["instructions"], "commit": task["commit"],
-              "checkout": task["claim"]["checkout"]}
-    if task.get("diff"):
-        bundle["diff"] = {"read_from": str(directory / task["diff"]["path"]),
-                          **_diff_stats(task["diff"])}
-    bundle["files"] = task["claim"]["files"]
-    if "findings" in task["payload"]:
-        bundle["findings"] = [{"index": i, **f}
-                              for i, f in enumerate(task["payload"]["findings"])]
-    if task["payload"].get("whole"):
-        bundle["whole"] = task["payload"]["whole"]
-    if task.get("part"):
-        bundle["part"] = {k: task["part"][k] for k in ("number", "of", "read")}
-    if task["payload"].get("earlier"):
-        bundle["earlier"] = [{"index": i, **f} for i, f in enumerate(task["payload"]["earlier"])]
-    if task["payload"].get("replies"):
-        bundle["replies"] = task["payload"]["replies"]
-    bundle.update({"question": task["payload"]["question"], "attempt": len(task["attempts"]) + 1,
-                   "rejected": [{"finding": o["finding"], "why": o["why"]} for o in last
-                                if o["outcome"] == "rejected"]})
-    return bundle
-
-
-def _view(task: dict) -> dict:
-    """What a submitter gets back: the state, and once done, only the items
-    whose quotes were checked, the unclear ones, and what failed."""
-    view = {"task_id": task["task_id"], "kind": task["kind"], "state": task["state"],
-            "commit": task["commit"], "kind_version": task["kind_version"],
-            "judge_version": task["judge_version"]}
-    if task.get("workers"):
-        view["workers"] = task["workers"]
-    if task.get("diff"):
-        view["diff"] = _diff_stats(task["diff"])
-    if task["claim"]:
-        view["worker"] = task["claim"]["worker"]
-        if task["claim"].get("expired_utc"):
-            view["claim_expired_utc"] = task["claim"]["expired_utc"]
-    if task.get("claims"):
-        view["expired_claims"] = [{k: c[k] for k in ("worker", "claimed_utc", "expired_utc")}
-                                  for c in task["claims"]]
-    if task.get("superseded_claims"):
-        view["superseded_claims"] = [{k: c.get(k) for k in ("worker", "claimed_utc", "code",
-                                                            "superseded_utc")}
-                                     for c in task["superseded_claims"]]
-    if task["state"] == DONE:
-        view["result"] = task["result"]
-    if task["state"] in FINISHED:
-        view["finished_utc"] = _finished_utc(task)
-    if task["failure"]:
-        view["failure"] = task["failure"]
-    if task.get("withdrawn"):
-        view["withdrawn"] = task["withdrawn"]
-    if task.get("pair"):
-        view["pair"] = task["pair"]
-    if task.get("fallbacks"):
-        view["fallbacks"] = task["fallbacks"]
-    if task["claim"] and task["claim"]["missing"]:
-        view["missing_files"] = task["claim"]["missing"]
-    return view
