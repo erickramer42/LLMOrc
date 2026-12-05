@@ -597,6 +597,13 @@ changed.
   red one, each failing job's first error or failing test line and a
   class (infra, refusal, real, rollup, other); a red run a newer run
   replaced is named as superseded. Tests 536.
+- Judge j11 (`j11-addressed-text`, ADR-0002, Thirty-Ninth Measurement):
+  a detector flags the author's lines that address the reviewer (added
+  lines, file paths, the proposal). A debate's evidence check demotes a
+  blocker whose quote is only flagged lines, and a debate whose input
+  carries one never approves (`ADDRESSED_TEXT - MANUAL_REVIEW_REQUIRED`).
+  `eval_harness.redteam replay` and `scan` re-judge round-1 records and
+  scan pull requests. Tests 546.
 
 ## Features and measurements, in detail
 

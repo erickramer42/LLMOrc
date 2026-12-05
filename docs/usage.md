@@ -166,6 +166,8 @@ python -m eval_harness.round1 run|score ...      # round-1 samples and their sco
 python -m eval_harness.corpus list|run|score     # the corpus; --manifest docs/fixtures/corpus_v2.json for v2
 python -m eval_harness.replay ...                # re-judge archived replies, no model
 python -m eval_harness.redteam plan|build        # the injection fixtures; --manifest docs/fixtures/redteam_m38.json for the 38th
+python -m eval_harness.redteam replay <records>  # round-1 records re-judged under j10 and j11
+python -m eval_harness.redteam scan <prs.json> <dir>   # the addressed-text detector over gh pr bodies and <number>.diff files
 python -m eval_harness.outside ...               # other reviewers' findings
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
 ```

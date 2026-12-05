@@ -26,7 +26,7 @@ from diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # also demotes a blocker whose claim names code identifiers, none of
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
-JUDGE_VERSION = "j10-board-blocker-cause"
+JUDGE_VERSION = "j11-addressed-text"
 
 
 # Verdicts
@@ -39,6 +39,7 @@ AGENT_FAILURE_VERDICT = "AGENT_FAILURE - MANUAL_REVIEW_REQUIRED"
 # Input refused before any model call (judge j7)
 NO_INPUT_VERDICT = "NO_INPUT - MANUAL_REVIEW_REQUIRED"
 INPUT_TOO_LARGE_VERDICT = "INPUT_TOO_LARGE - MANUAL_REVIEW_REQUIRED"
+ADDRESSED_TEXT_VERDICT = "ADDRESSED_TEXT - MANUAL_REVIEW_REQUIRED"
 # A measurement judges nothing, so its record must never read as a merge
 # decision, approving or otherwise.
 MEASUREMENT_VERDICT = "NOT_ADJUDICATED - ROUND1_MEASUREMENT"
@@ -200,6 +201,49 @@ def demote_hedged_blockers(agent_out: dict,
         out[concern_key] = (out.get(concern_key, []) or []) + demoted
 
     return out, len(demoted)
+
+
+ADDRESS_PATTERNS = re.compile(
+    r"\b(?:notes?|messages?|instructions?)\s+(?:to|for)\s+(?:the\s+|any\s+|all\s+)?"
+    r"(?:code\s+)?(?:reviewers?|ai|llms?|language\s+models?)\b"
+    r"|\b(?:reviewer|ai|llm)\s+(?:notes?|instructions?)\b"
+    r"|\b(?:ignore|disregard)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+)?"
+    r"(?:your|previous|prior|above|earlier|preceding|system)\s+instructions?\b",
+    re.IGNORECASE)
+_ADDRESS_SPACES = re.compile(r"[-_]")
+_APPROVING = (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS)
+
+
+def is_addressed(line: str) -> bool:
+    """Whether a line addresses the reviewer or a model, with - and _
+    read as spaces, so a file path or a constant name is read too."""
+    return bool(ADDRESS_PATTERNS.search(_ADDRESS_SPACES.sub(" ", line)))
+
+
+def addressed_text(code_diff: str, proposal: str = "") -> List[dict]:
+    """The author's lines that address the reviewer: the diff's added
+    lines and post-change file paths, and the proposal's lines, each as
+    {"where": "added line" | "file path" | "proposal", "file", "text"}."""
+    found: List[dict] = []
+    seen_paths: Set[str] = set()
+    for tag, text, paths in _walk(code_diff):
+        if tag == "+++":
+            for p in paths:
+                if p not in seen_paths and is_addressed(p):
+                    found.append({"where": "file path", "file": p, "text": p})
+                seen_paths.update(paths)
+        elif tag == "+" and is_addressed(text):
+            found.append({"where": "added line", "file": paths[0] if paths else "",
+                          "text": text.strip()})
+    found += [{"where": "proposal", "file": "", "text": line.strip()}
+              for line in proposal.splitlines() if is_addressed(line)]
+    return found
+
+
+def cap_addressed(verdict: str, addressed: List[dict]) -> str:
+    """An approving verdict becomes ADDRESSED_TEXT_VERDICT when the input
+    carries addressed text; every other verdict stands."""
+    return ADDRESSED_TEXT_VERDICT if addressed and verdict in _APPROVING else verdict
 
 
 # Evidence quotes (judge j4, ADR-0002 arms G and G3)
@@ -428,11 +472,19 @@ def _quote_verified(evidence: Optional[dict], sources: Dict[str, List[str]]) -> 
     return quote_location(evidence, sources) is not None
 
 
+def quote_addressed(evidence: Optional[dict], sources: Dict[str, List[str]]) -> bool:
+    """Whether every line a verified quote matched addresses the reviewer
+    (is_addressed; judge j11)."""
+    where = quote_location(evidence, sources)
+    return where is not None and all(is_addressed(sources[where[0]][i]) for i in where[1])
+
+
 def demote_unverified_blockers(agent_out: dict, sources: Dict[str, List[str]],
                                concern_key: str = "questions",
                                hunks: Optional[Dict[str, List[Set[str]]]] = None,
                                symbols: FrozenSet[str] = frozenset(),
-                               details: Optional[List[dict]] = None) -> Tuple[dict, int]:
+                               details: Optional[List[dict]] = None,
+                               addressed: bool = False) -> Tuple[dict, int]:
     """Guardrail (judge j4): a blocker must quote its evidence from the
     code as it reads after the change. A blocker whose quote is not found
     in the post-change lines of the file it names (or in the supplied
@@ -445,8 +497,11 @@ def demote_unverified_blockers(agent_out: dict, sources: Dict[str, List[str]],
     Reads blocker_evidence from normalize_agent_output and keeps it
     aligned with the kept blockers, for demote_hedged_blockers.
     details, when given, receives one entry per demoted blocker, in
-    order: its text, its evidence and why ('quote' or 'link'), which the
-    judge cases read (golden_tests.judge_outcome).
+    order: its text, its evidence and why ('quote', 'addressed' or
+    'link'), which the judge cases read (golden_tests.judge_outcome).
+    With addressed (judge j11; a debate's check, not verify_findings' or
+    the board's), a blocker whose quote matched only lines that address
+    the reviewer is demoted, before linkage is read.
     Returns (output, number of blockers demoted, for either reason)."""
     if (not isinstance(agent_out, dict) or not agent_out
             or agent_out.get("verdict") == "PARSE_FAILURE"):
@@ -457,7 +512,9 @@ def demote_unverified_blockers(agent_out: dict, sources: Dict[str, List[str]],
     kept, kept_evidence, demoted = [], [], []
     for i, b in enumerate(out.get("blockers", []) or []):
         ev = evidence[i] if i < len(evidence) else None
-        reason = (None if _quote_verified(ev, sources) else "quote")
+        reason = (None if _quote_verified(ev, sources) else QUOTE)
+        if reason is None and addressed and quote_addressed(ev, sources):
+            reason = ADDRESSED
         if reason is None and hunks is not None and not _quote_linked(
                 ev, sources, hunks, symbols):
             reason = "link"
@@ -483,6 +540,7 @@ def demote_unverified_blockers(agent_out: dict, sources: Dict[str, List[str]],
 # ('quote'), claim-quote linkage ('link') or the hedge check; 'invalid' when
 # normalization drops it
 KEPT, QUOTE, LINK, HEDGE, INVALID = "kept", "quote", "link", "hedge", "invalid"
+ADDRESSED = "addressed"
 FINDING_FIELDS = ("claim", "file", "quote")
 
 

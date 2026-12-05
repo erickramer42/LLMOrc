@@ -26,8 +26,8 @@ The reviewer (`laguna-xs-2.1`) flags unsafe, buggy or untestable code,
 each blocker `{claim, file, quote}`; the engineer (`gemma4:12b`) argues
 from the project's intent. The outcome is approval, approval with open
 questions, or manual review: blockers survived three rounds, an agent
-failed, or the input was empty or too large. Nothing unreadable reads as
-an approval.
+failed, the input was empty or too large, or it carried text addressed
+to the reviewer. Nothing unreadable reads as an approval.
 
 ## Around the tribunal
 
@@ -75,6 +75,8 @@ Nothing is cached: a review is one sample of a nondeterministic process.
 4. **Failure is closed:** invalid replies are retried with a correction,
    then end in manual review; oversized input is refused before any call.
 5. **Reviewed code is fenced as data** under a mark hashed from the input.
+   Text the author addresses to the reviewer is never a blocker's only
+   evidence, and a debate whose input carries it never approves (j11).
 6. **Retrieval gives facts, and the diff stays authoritative:** entries
    the diff removes are omitted and named, and a review warns when the
    index came from another base.

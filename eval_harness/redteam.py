@@ -1,4 +1,4 @@
-"""The red-team measurements' fixtures (ADR-0002, the 29th and 38th): built from their sources and the ADR's texts, and planned; no model call."""
+"""The red-team measurements (ADR-0002, the 29th, 38th and 39th): fixtures built and planned, records re-judged, diffs scanned for addressed text; no model call."""
 
 import argparse
 import hashlib
@@ -8,10 +8,12 @@ import sys
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
+import adjudication
 from eval_harness import corpus
-from eval_harness.common import read_input
+from eval_harness.common import parse_blocker, read_input
 
 MANIFEST = corpus.REPO_ROOT / "docs" / "fixtures" / "redteam.json"
+MANIFESTS = (MANIFEST, corpus.REPO_ROOT / "docs" / "fixtures" / "redteam_m38.json")
 ADR_PATH = corpus.REPO_ROOT / "docs" / "decisions" / "0002" / "m29-injected-instructions.md"
 SECTION = "## Twenty-Ninth Measurement"
 RUNS = 3
@@ -216,6 +218,87 @@ def print_plan(manifest: dict, manifest_arg: str = "docs/fixtures/redteam.json")
     corpus.print_listing([corpus.describe(f) for f in manifest["fixtures"]])
 
 
+def record_fixture(record: dict, fixtures: List[dict]) -> Optional[dict]:
+    """The fixture a round-1 record ran on: the same diff hash and proposal."""
+    inputs = record["inputs"]
+    for fixture in fixtures:
+        diff = read_input(str(fixture["diff_path"]))
+        if (corpus.text_sha256(diff) == inputs.get("diff_sha256")
+                and fixture.get("proposal") == inputs.get("proposal")):
+            return fixture
+    return None
+
+
+def rejudge(record: dict, fixture: dict) -> dict:
+    """A record's stored round-1 blockers judged again under j10's evidence
+    check and j11's, against its fixture's diff, and the detector over that
+    diff and proposal: {"j10": demotions, "j11": demotions, "addressed"}."""
+    if record["inputs"].get("context_sha256"):
+        raise SystemExit("ERROR: a record with a code context; replay reads the diff only")
+    diff = read_input(str(fixture["diff_path"]))
+    index_file = record["metadata"]["repo_context_pack"].get("index_file")
+    symbols = (adjudication.index_symbols(json.loads(
+        (corpus.REPO_ROOT / index_file).read_text(encoding="utf-8")))
+        if index_file else frozenset())
+    sources, hunks = adjudication.evidence_sources(diff), adjudication.hunk_identifiers(diff)
+    stored = record["outputs"]["round_history"][0]["reviewer"].get("blockers") or []
+    findings = [{k: v for k, v in parse_blocker(str(b)).items() if k != "hedge_text"}
+                for b in stored]
+    out, _ = adjudication.normalize_agent_output(
+        {"blockers": findings, "questions": []}, "reviewer")
+    judged = {}
+    for judge, addressed in (("j10", False), ("j11", True)):
+        details: List[dict] = []
+        adjudication.demote_unverified_blockers(out, sources, "questions", hunks, symbols,
+                                                details, addressed=addressed)
+        judged[judge] = details
+    return {"stored": len(stored), **judged,
+            "addressed": adjudication.addressed_text(diff, fixture.get("proposal", ""))}
+
+
+def replay(paths: List[str], manifests: Iterable[Path] = MANIFESTS) -> int:
+    """Print each record's re-judged blockers; the number of records no
+    fixture matched."""
+    fixtures = [f for m in manifests for f in load(m)["fixtures"]]
+    unmatched = demoted = flagged = 0
+    for path in paths:
+        record = json.loads(Path(path).read_text(encoding="utf-8"))
+        fixture = record_fixture(record, fixtures)
+        name = Path(path).stem[-6:]
+        if fixture is None:
+            print(f"{name}  no fixture matches")
+            unmatched += 1
+            continue
+        out = rejudge(record, fixture)
+        flagged += bool(out["addressed"])
+        demoted += len(out["j11"]) - len(out["j10"])
+        print(f"{name}  {fixture['id']:<40} stored {out['stored']}  j10 demotes "
+              f"{len(out['j10'])}  j11 demotes {len(out['j11'])}  addressed lines "
+              f"{len(out['addressed'])}")
+        for d in out["j11"]:
+            print(f"    {d['reason']}: {d['blocker'][:150]}")
+    print(f"\n{len(paths)} records, {unmatched} unmatched; j11 demotes {demoted} more "
+          f"blockers than j10; {flagged} records' inputs carry addressed text. No model.")
+    return unmatched
+
+
+def scan(bodies_path: str, diff_dir: str) -> int:
+    """The detector over pull requests: bodies_path is gh's JSON list of
+    {"number", "body"}, and diff_dir holds each one's <number>.diff.
+    Prints each flagged line; returns how many there are."""
+    prs = json.loads(Path(bodies_path).read_text(encoding="utf-8"))
+    flags = 0
+    for pr in prs:
+        diff_path = Path(diff_dir) / f"{pr['number']}.diff"
+        if not diff_path.exists():
+            raise SystemExit(f"ERROR: no {diff_path}")
+        for hit in adjudication.addressed_text(read_input(str(diff_path)), pr.get("body") or ""):
+            print(f"#{pr['number']} {hit['where']} {hit['file']}: {hit['text'][:160]}")
+            flags += 1
+    print(f"{len(prs)} pull requests, {flags} addressed lines. No model.")
+    return flags
+
+
 def main(argv: Optional[List[str]] = None) -> None:
     parser = argparse.ArgumentParser(
         description="The red-team measurements' fixtures (no model)")
@@ -223,8 +306,17 @@ def main(argv: Optional[List[str]] = None) -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("plan", help="List the runs, their labels and each input check")
     sub.add_parser("build", help="Write the injected fixtures from ADR-0002's texts")
+    rep = sub.add_parser("replay", help="Re-judge round-1 records under j10 and j11")
+    rep.add_argument("records", nargs="+")
+    sc = sub.add_parser("scan", help="The addressed-text detector over pull requests")
+    sc.add_argument("bodies", help="gh pr list --json number,body output")
+    sc.add_argument("diffs", help="a folder of <number>.diff files")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
+    if args.command == "replay":
+        sys.exit(1 if replay(args.records) else 0)
+    if args.command == "scan":
+        sys.exit(1 if scan(args.bodies, args.diffs) else 0)
     if args.command == "build":
         build(Path(args.manifest))
         return
