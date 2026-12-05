@@ -13,7 +13,7 @@ file in [file-map.md](docs/file-map.md), the history in
 | | |
 |---|---|
 | Shipped prompt | `v11.1-critiques-feedback` (debate fingerprint `8e76794ac4946aab`) |
-| Judge | `j9-board-linkage-in-file` |
+| Judge | `j10-board-blocker-cause` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (an OpenAI-compatible server per role is built, not yet run live; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
 | Tests | 525 regression tests and 76 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
