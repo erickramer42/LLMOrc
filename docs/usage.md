@@ -51,7 +51,7 @@ docker compose up -d                                      # server and Ollama; -
 
 Tools: `review_diff`, `get_decision`, `list_decisions`, `cancel_review`,
 `verify_findings`, and the board's `list_tasks`, `claim_task`,
-`submit_result`, `rules_for_paths`. Over HTTP the server adds
+`submit_result`, `rules_for_paths`, `new_worker_name`. Over HTTP the server adds
 `/metrics`, `/healthz`, `/readyz`, a REST API under `/api`, and the
 dashboard at `/ui/` (build it with `cd web && npm ci && npm run build`).
 Limits, scopes, tenants and the audit log are in
@@ -68,7 +68,9 @@ each project's root, rules, `github`, `worktrees`, `pool`, `pair`,
 [ADR-0022](decisions/0022-claim-lease-one-claim-pool-fallback.md)). A
 local MCP client works as `stdio-<id>`, or as `stdio-<worker>` when the
 task tools pass `worker`, and a pattern `stdio` matches both
-([ADR-0029](decisions/0029-a-worker-name-per-local-client.md)). With
+([ADR-0029](decisions/0029-a-worker-name-per-local-client.md)).
+`new_worker_name` returns a fresh `stdio-<id>` to pass as `worker`
+([ADR-0030](decisions/0030-a-new-worker-name-tool.md)). With
 `split`, a claim by a worker it names splits a pull request read past its
 size line into parts of a few files each
 ([ADR-0025](decisions/0025-split-reads.md)).

@@ -140,7 +140,8 @@ class ToolTests(ServerTestCase):
         tools, resources, templates, info = run(go)
         self.assertEqual(set(tools), {"review_diff", "cancel_review", "get_decision",
                                       "list_decisions", "verify_findings", "list_tasks",
-                                      "claim_task", "submit_result", "rules_for_paths"})
+                                      "claim_task", "submit_result", "rules_for_paths",
+                                      "new_worker_name"})
         self.assertEqual(resources, {"index://info", "index://files", "index://types",
                                      "index://constants", "index://callsites"})
         self.assertEqual(templates, {"decision://{record_id}"})
@@ -561,6 +562,21 @@ class TaskToolTests(ServerTestCase):
         logged = [e.get("worker") for e in map(json.loads, (self.records / "audit.jsonl")
                   .read_text(encoding="utf-8").splitlines()) if e.get("tool") == "claim_task"]
         self.assertEqual(logged, ["stdio-lumo-1", "stdio-lumo-2", "stdio-lumo-1", None])
+
+    def test_a_new_worker_name_is_fresh_and_works_as_given(self):
+        first, second = (r.structured_content["worker"] for r in self.calls(
+            ("new_worker_name", {}), ("new_worker_name", {})))
+        self.assertRegex(first, r"^stdio-[0-9a-f]{16}$")
+        self.assertNotEqual(first, second)
+        claimed, other, done = self.calls(
+            ("claim_task", {"task_id": self.task_id, "worker": first}),
+            ("submit_result", {"task_id": self.task_id, "items": [TASK_ITEM], "worker": second}),
+            ("submit_result", {"task_id": self.task_id, "items": [TASK_ITEM], "worker": first}))
+        self.assertFalse(claimed.is_error, claimed.content)
+        self.assertTrue(other.is_error)
+        self.assertEqual(done.structured_content["state"], "done")
+        self.assertEqual(json.loads((self.records / "tasks" / f"{self.task_id}.json")
+                                    .read_text(encoding="utf-8"))["claim"]["worker"], first)
 
     def test_list_tasks_shows_a_hold_and_lists_for_the_worker_it_names(self):
         self.board.reserve(self.task_id, ["havne-sub-*"])

@@ -615,6 +615,9 @@ changed.
   `stdio-<worker>` when `list_tasks`, `claim_task` and `submit_result`
   pass `worker`, so one client's claim no longer refuses another's; a
   pattern `stdio` matches every `stdio-*` name.
+- A new worker name tool (ADR-0030, server 0.18.0): `new_worker_name`
+  returns a fresh `stdio-<16 hex>` for a local client to pass as
+  `worker`, and `worker` takes a name starting `stdio-` as given.
 - Thirty-ninth measurement's option A run and hand-labeled (32 round-1
   runs, prompt `v17-fenced-author-text` at `7e08042` on its branch,
   judge j11): coalescing caught 12 of 17 with 2 no-blocker runs, kept

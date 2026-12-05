@@ -6,6 +6,7 @@ board code on disk (board_code.BoardCode).
 """
 
 import re
+import uuid
 from typing import Any, Literal
 
 import anyio
@@ -20,10 +21,12 @@ from mcp_server.guard import (STDIO_CALLER, STDIO_WORKER, current_caller, curren
 from tasks.kinds import MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES, VERDICTS
 
 MAX_PATHS = 500
-WORKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
+WORKER_NAME = re.compile(rf"(?:{STDIO_CALLER}-)?([A-Za-z0-9][A-Za-z0-9._-]{{0,39}})")
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False,
                         idempotent_hint=True, open_world_hint=False)
+NAMES = ToolAnnotations(read_only_hint=True, destructive_hint=False,
+                        idempotent_hint=False, open_world_hint=False)
 WRITES = ToolAnnotations(read_only_hint=False, destructive_hint=False,
                          idempotent_hint=False, open_world_hint=False)
 
@@ -57,19 +60,25 @@ class AnswerItem(BaseModel):
 
 def _worker(name: str) -> str:
     """The worker a call acts as: over stdio, stdio-<name> or else this
-    server process's own name; over HTTP, the token's id (ADR-0029)."""
+    server process's own name; over HTTP, the token's id (ADR-0029). A
+    name already starting stdio- is taken as given (ADR-0030)."""
     name = name.strip()
     if current_transport.get() != STDIO_CALLER:
         if name:
-            raise ToolError("worker is for local (stdio) clients; over HTTP you work as "
-                            "your token's id")
+            _refuse_http()
         return current_caller.get()
-    if name and not WORKER_NAME.fullmatch(name):
+    named = WORKER_NAME.fullmatch(name)
+    if name and not named:
         raise ToolError("worker is 1 to 40 letters, digits, '.', '_' or '-', starting with "
                         "a letter or digit")
-    worker = f"{STDIO_CALLER}-{name}" if name else STDIO_WORKER
+    worker = f"{STDIO_CALLER}-{named[1]}" if name else STDIO_WORKER
     note_audit(worker=worker)
     return worker
+
+
+def _refuse_http():
+    raise ToolError("worker is for local (stdio) clients; over HTTP you work as "
+                    "your token's id")
 
 
 async def _run(code: BoardCode, step):
@@ -151,6 +160,18 @@ def register(server: MCPServer, code: BoardCode) -> None:
         caller, sent = _worker(worker), [_fields(i) for i in items]
         return await _run(code, lambda b: b.board.submit_result(task_id, caller, sent, note))
 
+
+    @server.tool(annotations=NAMES)
+    async def new_worker_name() -> dict[str, str]:
+        """A new worker name for a local client, unique to this call. Call it
+        once at the start of your work and pass the worker it returns,
+        unchanged, as worker on every list_tasks, claim_task and
+        submit_result call after it."""
+        if current_transport.get() != STDIO_CALLER:
+            _refuse_http()
+        worker = f"{STDIO_CALLER}-{uuid.uuid4().hex[:16]}"
+        note_audit(worker=worker)
+        return {"worker": worker}
 
     @server.tool(annotations=READS)
     async def rules_for_paths(project: str, paths: list[str]) -> dict[str, Any]:

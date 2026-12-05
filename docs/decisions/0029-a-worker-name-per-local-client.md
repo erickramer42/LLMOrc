@@ -1,7 +1,7 @@
 # ADR-0029: A Worker Name per Local Client
 
 Date: 2026-12-05
-Status: Accepted
+Status: Superseded by ADR-0030 in the form of the `worker` argument; the rest stands
 Supersedes: ADR-0022
 
 This ADR supersedes ADR-0022's sentences on the shared stdio name in
