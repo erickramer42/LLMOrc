@@ -11,6 +11,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import pr_review, pr_rules  # noqa: E402
+from tasks.board import DONE, FAILED  # noqa: E402
 from tasks.projects import Project, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_tasks import _git  # noqa: E402
@@ -134,12 +135,28 @@ class DeltaTests(PullTestCase):
         self.push("int alpha = 1;\n")
         self.assertNotIn("frozen_from", pr_review.submit(self.board, "demo", 5, self.gh))
 
+    def test_a_delta_read_runs_from_the_last_done_read_past_a_failed_one(self):
+        first = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(first["task_id"], [blocker()])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        self.push("int alpha = 1;\n")
+        failed = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(failed["task_id"], [], note="")
+        self.board.submit_result(failed["task_id"], "lumo", [], "")
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
+                         COMMENT)
+        self.push("int beta = 2;\n")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertEqual((rec["round"], rec["read"], rec["delta_from"],
+                          [f["quote"] for f in rec["earlier_findings"]]),
+                         (3, "delta", self.head, [NEW_LINE]))
+
     def test_a_later_read_is_full_only_past_the_size_line_or_with_no_reviewed_full_read(self):
         review = {"posted_utc": "2026-12-04T12:00:00Z"}
 
-        def read(head, kind, reviewed=True):
-            return {"task_id": head, "head": head, "read": kind, "standing": [],
-                    "review": review if reviewed else None}
+        def read(head, kind, reviewed=True, state=DONE):
+            return {"task_id": head, "head": head, "round": int(head[1:]), "read": kind,
+                    "standing": [], "review": review if reviewed else None, "state": state}
 
         cases = [("a fourth read of small pushes", 400, 1000, "delta",
                   [read("h1", "full"), read("h2", "delta"), read("h3", "delta")]),
@@ -147,13 +164,15 @@ class DeltaTests(PullTestCase):
                  ("past half the pull request", 101, 200, "full", [read("h1", "full")]),
                  ("half the pull request", 100, 200, "delta", [read("h1", "full")]),
                  ("no reviewed full read", 1, 1000, "full",
-                  [read("h1", "full", reviewed=False), read("h2", "delta")])]
+                  [read("h1", "full", reviewed=False), read("h2", "delta")]),
+                 ("past 400 lines since a done full read with a failed one after it", 401,
+                  10_000, "full", [read("h1", "full"), read("h2", "full", state=FAILED)])]
         for name, lines, pr_lines, want, records in cases:
             with self.subTest(name):
                 diffs = {("h1", "new"): lines}
                 proj = SimpleNamespace(git=lambda *a: a[1] if a[0] == "merge-base" else "",
                                        diff=lambda a, b: ("text", [], diffs.get((a, b), 1), 1))
-                got = pr_rules.plan(proj, records, "new", pr_lines)
+                got = pr_rules.plan(proj, records, "new", lambda r: r["state"], pr_lines)
                 self.assertEqual((got["round"], got["read"]), (len(records) + 1, want))
 
     def test_a_push_that_changes_nothing_since_the_last_read_gets_a_full_read(self):
@@ -176,7 +195,7 @@ class DeltaTests(PullTestCase):
                     "standing": []},
                    {"task_id": "t2", "head": alpha, "round": 2, "review": review, "standing": []}]
         got = pr_rules.plan(load_project("demo", self.projects), records,
-                            _git(root, "rev-parse", "HEAD"))
+                            _git(root, "rev-parse", "HEAD"), lambda r: DONE)
         self.assertEqual((got["round"], got["read"]), (3, "full"))
 
 

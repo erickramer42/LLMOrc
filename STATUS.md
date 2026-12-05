@@ -91,5 +91,4 @@ history is in [history.md](docs/history.md)).
 - **#26** Run `agent_tools` on a real pytest log.
 - **#27** Split `tasks/__main__.py`'s parser, over the 80-line limit.
 - **#28** Record a pool call that fails after the model ran at a fixed cost.
-- **#30** Take a delta read from the last read that was done, not a failed one.
 - **#31** The MCP answer item has no `earlier` field and no fixed or stands verdict, so an MCP worker cannot answer a delta read's earlier findings.

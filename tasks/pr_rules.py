@@ -67,27 +67,30 @@ def touched(proj: Project, base: str, head: str) -> Dict[str, Set[int]]:
     return out
 
 
-def plan(proj: Project, records: List[dict], head: str, pr_lines: int = 0) -> dict:
+def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict], str],
+         pr_lines: int = 0) -> dict:
     """A new head's read (ADR-0024): full for the pull request's first read,
-    else a delta from the last reviewed read's head with the findings that
-    stood after it; full when that head is not an ancestor, the commits
-    since it hold a merge or change nothing, it kept no standing list, or
-    the changed lines since the last reviewed full read pass FULL_LINES or
-    half of the pull request's pr_lines."""
+    else a delta from the last done and reviewed read's head (state_of gives
+    a record's read state) with the findings that stood after it; full when
+    that head is not an ancestor, the commits since it hold a merge or
+    change nothing, it kept no standing list, or the changed lines since
+    the last done and reviewed full read pass FULL_LINES or half of the
+    pull request's pr_lines."""
     reads = [r for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
     if number == 1:
         return full
-    done = [r for r in reads if r.get("review") and "standing" in r]
-    if not done:
+    done = [r for r in reads if r.get("review") and _done(r, state_of)]
+    kept = [r for r in done if "standing" in r]
+    if not kept:
         return full
-    last = max(done, key=_latest)
+    last = max(kept, key=_latest)
     try:
         if (proj.git("merge-base", last["head"], head).strip() != last["head"]
                 or proj.git("rev-list", "--merges", f"{last['head']}..{head}").strip()
                 or not proj.diff(last["head"], head)[0].strip()
-                or _grown(proj, reads, head, pr_lines)):
+                or _grown(proj, done, head, pr_lines)):
             return full
     except ProjectError:
         return full
@@ -99,10 +102,17 @@ def _latest(record: dict) -> Tuple[str, int]:
     return record["review"]["posted_utc"], record.get("round", 0)
 
 
-def _grown(proj: Project, reads: List[dict], head: str, pr_lines: int) -> bool:
-    """Whether the change since the last reviewed full read passes the size
-    line, or there is no reviewed full read."""
-    fulls = [r for r in reads if r.get("review") and r.get("read", "full") == "full"]
+def _done(record: dict, state_of: Callable[[dict], str]) -> bool:
+    try:
+        return state_of(record) == DONE
+    except TaskError:
+        return False
+
+
+def _grown(proj: Project, done: List[dict], head: str, pr_lines: int) -> bool:
+    """Whether the change since the last done and reviewed full read passes
+    the size line, or there is none."""
+    fulls = [r for r in done if r.get("read", "full") == "full"]
     if not fulls:
         return True
     lines = proj.diff(max(fulls, key=_latest)["head"], head)[2]

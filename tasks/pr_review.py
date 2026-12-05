@@ -345,7 +345,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     records = [r for _, r in pr_records(board, proj.github, number)]
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
-              **pr_rules.plan(proj, records, head, lines)}
+              **pr_rules.plan(proj, records, head,
+                              lambda r: pr_pair.state(board, r), lines)}
     record.update(pr_rules.frozen(board, proj, records, head,
                                   lambda r: pr_pair.view(board, proj, r)))
     record.update(pr_rules.carried(records, head))
