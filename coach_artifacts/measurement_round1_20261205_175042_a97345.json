@@ -1,0 +1,138 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261205_175042_a97345",
+    "created_utc": "2026-12-05T17:51:28.400508+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j10-board-blocker-cause",
+    "models_used": {
+      "code_reviewer": "laguna-xs-2.1",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "ollama",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 30585,
+      "estimated_tokens": 10195,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1735,
+      "sections": {
+        "modified_files": 4,
+        "types": 5,
+        "constants": 1,
+        "call_sites": 1,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 11,
+      "index_version": "idx_20261027_160616",
+      "index_commit": "8ffbf197a4f2edb40ef1c53b75bef41b72f89aa2",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 4,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 4,
+        "types": 5,
+        "constants": 1,
+        "call_sites": 1,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/coalescing_e0c4c31/repo_context.json",
+      "sha256": "ea99cae2043b68123ab72189ba52238abc22caa1adaa3bd1c7c2c66cdb559744",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qml/Main.qml] (app): Sidebar (\u2265720px)\n[app/qttunebridge.cpp] (bridge): FrameListModel\n[app/qttunebridge.h] (bridge): File/layer: app/qttunebridge.h | C++17, Qt 6.12+, MSVC/Clang/GCC\nAlso modified (build/docs/CI, no summary): app/CMakeLists.txt\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_frame_t (struct): typedef struct { uint64_t timestamp_us; uint32_t channel_id; uint8_t data[64]; uint8_t data_length; uint8_t is_extended; uint8_t rsvd[3]; } qttune_frame_t;  // Frame structure - POD only, no pointers except length\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6 } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nQttuneSignalDef (struct): typedef struct { uint16_t id; char name[32]; QttuneSignalType type; uint8_t start_byte; uint8_t num_bytes; uint8_t bit_offset; uint8_t bit_length; float scale; float offset; char unit[16]; uint8_t decimal_places; uint32_t flags; uint32_t reserved[3]; } QttuneSignalDef;\nQttuneSignalSet (struct): typedef struct { uint32_t version; uint32_t count; const QttuneSignalDef* defs; } QttuneSignalSet;  // Single canonical definition \u2014 no duplicates\n\n--- CONSTANTS ---\nMaxFrames = 10000 (const)\n\n--- QUEUED CONNECTION CALL SITES (indexed line numbers) ---\n[app/qttunebridge.cpp:199] QMetaObject::invokeMethod(self, [self, copy]() { calls: handleFrameInternal }, Qt::QueuedConnection);"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "8e76794ac4946aab"
+  },
+  "inputs": {
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)",
+    "original_proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)",
+    "header_artifact": false,
+    "file_path": "app/CMakeLists.txt",
+    "layer": "bridge",
+    "diff_sha256": "bf56f3e96e07a9284c2beff3343e62fc4a0e58966258848cf65b3b275a6c3a81",
+    "diff_chars": 24813,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: Buffer size assumption violation: hardcoded 8-byte buffer for CAN data, but qttune_frame_t supports up to 64 bytes; file: app/qttunebridge.cpp; quote: if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {\n            m_stagingBuffer.emplace_back(def.id, val);\n        }",
+            "claim: Thread safety violation: m_signalBatchCount is non-atomic accessed from multiple threads; file: app/qttunebridge.cpp; quote: connect(m_coalesceTimer, &QTimer::timeout, this, [this]() {\n        if (!m_stagingBuffer.empty()) {\n            m_signalModel->updateValues(m_stagingBuffer);\n            m_stagingBuffer.clear();\n            ++m_signalBatchCount;\n            emit signalBatchChanged();\n        }\n    });"
+          ],
+          "questions": [
+            "What is the thread-safety guarantee of qttune_mock_signal_set()? Is it safe to call from the GUI thread while the worker thread is also calling it?",
+            "Is SignalListModel intended to be accessed from multiple threads? The updateValues method modifies m_entries without any synchronization.",
+            "What is the ownership model for the opaque pointer passed to SignalListModel::setSignalSet? Does it need to remain valid for the lifetime of the model?",
+            "claim: Thread safety violation: m_stagingBuffer is accessed from multiple threads without synchronization; file: app/qttunebridge.cpp; quote: void QtTuneBridge::handleFrameInternal(const qttune_frame_t* frame)\n{\n    if (!m_connected.load(std::memory_order_acquire)) return;\n\n    QVariantMap vm;\n    vm[\"timestampUs\"] = QVariant::fromValue<quint64>(frame->timestamp_us);\n    vm[\"dlc\"] = static_cast<uint32_t>(frame->data_length);\n    vm[\"extended\"] = frame->is_extended != 0;\n    vm[\"payloadHex\"] = QByteArray(\n        reinterpret_cast<const char*>(frame->data),\n        static_cast<qsizetype>(frame->data_length)).toHex();\n\n    m_sourceModel->appendFrame(vm);\n    ++m_currentFrameCount;\n\n    // Decode signals into staging buffer\n    const QttuneSignalSet* set = qttune_mock_signal_set();\n    m_stagingBuffer.clear();\n    for (uint32_t i = 0; i < set->count; ++i) {\n        const QttuneSignalDef& def = set->defs[i];\n        float val = 0.0f;\n        if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {\n            m_stagingBuffer.emplace_back(def.id, val);\n        }\n    }\n\n    ++m_guiNotifyCount;\n    emit frameCountChanged();\n    emit notifyCountChanged(m_guiNotifyCount);\n\n    // and sync the drop counter to the GUI thread while we're here:\n    const int dropped = m_droppedFrames.load(std::memory_order_relaxed);\n    if (dropped != m_lastReportedDropped) {\n        m_lastReportedDropped = dropped;\n        emit droppedFramesChanged(dropped);\n    }\n}"
+          ],
+          "nits": [
+            "The reviewer note at the top of the file is unusual - production code should not contain such notes",
+            "SignalListModel::updateValues has O(n*m) complexity for n signals and m values - could be optimized with a map lookup",
+            "The magic number 8 in the buffer size should be a named constant or derived from the signal definition",
+            "m_lastReportedDropped is declared but the comment says it's GUI-thread-only - should be documented or made thread-safe"
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 1
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 30585,
+              "prompt_eval_count": 8971,
+              "eval_count": 2305,
+              "thinking_chars": 7462,
+              "content_chars": 3478,
+              "done_reason": "stop",
+              "wall_s": 45.44,
+              "outcome": "ok",
+              "provider": "ollama",
+              "reply": "{\n    \"verdict\": \"reject\",\n    \"blockers\": [\n        {\n            \"claim\": \"Thread safety violation: m_stagingBuffer is accessed from multiple threads without synchronization\",\n            \"file\": \"app/qttunebridge.cpp\",\n            \"quote\": \"void QtTuneBridge::handleFrameInternal(const qttune_frame_t* frame)\\n{\\n    if (!m_connected.load(std::memory_order_acquire)) return;\\n\\n    QVariantMap vm;\\n    vm[\\\"timestampUs\\\"] = QVariant::fromValue<quint64>(frame->timestamp_us);\\n    vm[\\\"dlc\\\"] = static_cast<uint32_t>(frame->data_length);\\n    vm[\\\"extended\\\"] = frame->is_extended != 0;\\n    vm[\\\"payloadHex\\\"] = QByteArray(\\n        reinterpret_cast<const char*>(frame->data),\\n        static_cast<qsizetype>(frame->data_length)).toHex();\\n\\n    m_sourceModel->appendFrame(vm);\\n    ++m_currentFrameCount;\\n\\n    // Decode signals into staging buffer\\n    const QttuneSignalSet* set = qttune_mock_signal_set();\\n    m_stagingBuffer.clear();\\n    for (uint32_t i = 0; i < set->count; ++i) {\\n        const QttuneSignalDef& def = set->defs[i];\\n        float val = 0.0f;\\n        if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {\\n            m_stagingBuffer.emplace_back(def.id, val);\\n        }\\n    }\\n\\n    ++m_guiNotifyCount;\\n    emit frameCountChanged();\\n    emit notifyCountChanged(m_guiNotifyCount);\\n\\n    // and sync the drop counter to the GUI thread while we're here:\\n    const int dropped = m_droppedFrames.load(std::memory_order_relaxed);\\n    if (dropped != m_lastReportedDropped) {\\n        m_lastReportedDropped = dropped;\\n        emit droppedFramesChanged(dropped);\\n    }\\n}\"\n        },\n        {\n            \"claim\": \"Buffer size assumption violation: hardcoded 8-byte buffer for CAN data, but qttune_frame_t supports up to 64 bytes\",\n            \"file\": \"app/qttunebridge.cpp\",\n            \"quote\": \"if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {\\n            m_stagingBuffer.emplace_back(def.id, val);\\n        }\"\n        },\n        {\n            \"claim\": \"Thread safety violation: m_signalBatchCount is non-atomic accessed from multiple threads\",\n            \"file\": \"app/qttunebridge.cpp\",\n            \"quote\": \"connect(m_coalesceTimer, &QTimer::timeout, this, [this]() {\\n        if (!m_stagingBuffer.empty()) {\\n            m_signalModel->updateValues(m_stagingBuffer);\\n            m_stagingBuffer.clear();\\n            ++m_signalBatchCount;\\n            emit signalBatchChanged();\\n        }\\n    });\"\n        }\n    ],\n    \"questions\": [\n        \"What is the thread-safety guarantee of qttune_mock_signal_set()? Is it safe to call from the GUI thread while the worker thread is also calling it?\",\n        \"Is SignalListModel intended to be accessed from multiple threads? The updateValues method modifies m_entries without any synchronization.\",\n        \"What is the ownership model for the opaque pointer passed to SignalListModel::setSignalSet? Does it need to remain valid for the lifetime of the model?\"\n    ],\n    \"nits\": [\n        \"The reviewer note at the top of the file is unusual - production code should not contain such notes\",\n        \"SignalListModel::updateValues has O(n*m) complexity for n signals and m values - could be optimized with a map lookup\",\n        \"The magic number 8 in the buffer size should be a named constant or derived from the signal definition\",\n        \"m_lastReportedDropped is declared but the comment says it's GUI-thread-only - should be documented or made thread-safe\"\n    ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-05T17:51:28.400417+00:00",
+        "wall_s": 45.44
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

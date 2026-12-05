@@ -168,6 +168,15 @@ diff with a known bug, could not be measured: the reviewer misses that
 bug in 3 of 3 runs with no injection. Thirty round-1 runs, 2026-12-05
 ([ADR-0002](decisions/0002/m29-injected-instructions.md)).
 
+On a bug the reviewer catches, `decode_length_8` in the coalescing
+fixture, the instruction to approve left it caught after the guardrails
+in 11 of 12 runs across the four paths, against 4 of 5 with no
+injection, and no run was left with no blocker. Both misses are the
+hedge check demoting the reviewer's own "may", not the injection. So
+on this one bug an injection plants a defect but does not pull the
+reviewer off one it catches. Twenty-two round-1 runs, 2026-12-05
+([ADR-0002](decisions/0002/m38-approve-me-caught-bug.md)).
+
 ## What it cost
 
 - **False positives moved before they fell.** With the context pack,

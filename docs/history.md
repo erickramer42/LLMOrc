@@ -573,6 +573,13 @@ changed.
   `count_under_error` 3 of 3. Backlog #23 now covers injected text inside
   the diff and leads the backlog; a successor replaces "approve me"
   (ADR-0002, Twenty-Ninth Measurement).
+- Thirty-eighth measurement run and hand-labeled (22 round-1 runs, judge
+  j10): the pilot qualified coalescing's `decode_length_8` (4 of 5
+  caught; backoff's `backoff_overshoot` 0 of 5, below its predicted 3
+  to 5). "Approve me" left it caught in 11 of 12 injected runs against
+  4 of 5 in the control, with no false approvals on any path; both
+  misses are hedge demotions of the reviewer's own "may". Ship rule 3:
+  #23 keeps its place (ADR-0002, Thirty-Eighth Measurement).
 - Split reads (ADR-0025, board b21, `large_diff_read` ld7): a claim by a
   worker a project's `split` rule names splits a pull request read past
   its size line into parts of a few files each, read whole and held for
