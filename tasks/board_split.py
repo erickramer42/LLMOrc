@@ -5,7 +5,7 @@ from typing import Dict, List, Optional, Tuple
 
 from diff_reader import DEV_NULL, read_diff
 from tasks import kinds
-from tasks.projects import CLAIM_MINUTES, Project, ProjectError, SplitRule
+from tasks.projects import CLAIM_MINUTES, Project, ProjectError, SplitRule, worker_matches
 from tasks.quotes import same
 
 SPLIT = "split"
@@ -74,9 +74,12 @@ def part_payloads(task: dict, rule: SplitRule, diff_text: str) -> List[dict]:
 
 
 def held_part(task: dict) -> bool:
-    """An open part still held for the worker its read was split for."""
+    """An open part still held as its read's split left it: for the split
+    rule's pattern the splitting worker matched, or, posted before b24, for
+    that worker alone."""
     part = task.get("part")
-    return bool(part and task["state"] == "open" and task.get("workers") == [part["worker"]])
+    return bool(part and task["state"] == "open"
+                and task.get("workers") == [part.get("held") or part["worker"]])
 
 
 def last_active(parts: List[dict]) -> str:
@@ -193,10 +196,11 @@ def shower(proj: Optional[Project], commit: str):
 
 
 def split(board, task: dict, worker: str, posted_by_pr, now: str) -> Optional[str]:
-    """Splits the open task into parts held for the worker when its claim
-    splits it (splits), marks it split and returns part 1; None to claim it
-    whole, also when a part is refused, which the task keeps as
-    split_refused."""
+    """Splits the open task into parts held for the split rule's first
+    pattern the worker matches, so any worker it matches takes the next
+    part, when its claim splits it (splits), marks it split and returns
+    part 1; None to claim it whole, also when a part is refused, which the
+    task keeps as split_refused."""
     try:
         proj = board._project(task["project"])
     except ProjectError:
@@ -206,13 +210,14 @@ def split(board, task: dict, worker: str, posted_by_pr, now: str) -> Optional[st
     payloads = part_payloads(task, proj.split, board._diff_text(task))
     if len(payloads) < 2:
         return None
+    held = next(p for p in proj.split.workers if worker_matches(worker, p))
     ids: List[str] = []
     try:
         for k, payload in enumerate(payloads, start=1):
             part = {"read": task["task_id"], "number": k, "of": len(payloads),
-                    "worker": worker, "posted_utc": task["created_utc"]}
+                    "worker": worker, "held": held, "posted_utc": task["created_utc"]}
             ids.append(board._submit(task["kind"], task["project"], task["commit"], payload,
-                                     task["caller"], [worker], part)["task_id"])
+                                     task["caller"], [held], part)["task_id"])
     except ValueError as exc:
         for part_id in ids:
             board.withdraw(part_id, "another part of its read was refused")

@@ -635,6 +635,10 @@ changed.
 - A failed pool call is counted (ADR-0032): a model call that started
   and failed reaches the cost ledger at its reported cost, else at
   $6.00 marked `estimated`, and the caps count it; backlog #28 closed.
+- Split parts held for the split rule's pattern (ADR-0033, board b24,
+  server 0.21.0): any worker the pattern matches claims the next open
+  part of a read another worker split, so a local client that stops
+  after part 1 no longer leaves the rest to the pool.
 
 ## Features and measurements, in detail
 

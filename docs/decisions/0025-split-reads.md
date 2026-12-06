@@ -1,7 +1,7 @@
 # ADR-0025: Split Reads for a Worker That Reads Large Diffs in Part
 
 Date: 2026-12-05
-Status: Accepted
+Status: Superseded by ADR-0033 in the hold of parts for the claiming worker; the rest stands
 Supersedes: ADR-0006
 
 This ADR supersedes ADR-0006's rule that a claim takes a task whole, for

@@ -43,7 +43,7 @@ from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_B
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b23"
+BOARD_VERSION = "b24"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0

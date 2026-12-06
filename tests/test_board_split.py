@@ -198,6 +198,18 @@ class SplitTests(SplitTestCase):
                          ("failed", "the parts' answers hold 4 findings, over the 3 one read "
                                     "can number"))
 
+    def test_another_client_the_rule_names_claims_the_next_part_the_splitter_left(self):
+        first, second = "stdio-0123456789abcdef", "stdio-fedcba9876543210"
+        read, _, parts = self.split(worker=first)
+        self.board.submit_result(parts[0], first, [], "Read core/a.cpp (full), "
+                                                      "core/b.cpp (full).")
+        bundle = self.board.claim(read, second)
+        self.assertEqual((bundle["task_id"], bundle["part"]["number"]), (parts[1], 2))
+        self.board.submit_result(read, second, [], "Read core/c.cpp (full).")
+        view = self.board.peek(read)
+        self.assertEqual((view["state"], [p["worker"] for p in view["parts"]]),
+                         ("done", [first, second]))
+
     def test_a_refused_part_leaves_the_read_whole(self):
         read, real, calls = self.post_read(), Board._submit, []
 

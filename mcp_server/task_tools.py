@@ -139,10 +139,12 @@ def register(server: MCPServer, code: BoardCode) -> None:
         for you) ends and the task reopens; a pull request read reopened so
         may go to the project's worker pool. A pull request read whose diff
         passes the project's size line for you splits at your claim into
-        parts of a few files each, each a task held for you: you get part
-        1, and the next part lists first once you answer. Claiming the
-        split read again gives the part you hold, else its next part. Parts
-        left with no claim or answer for your lease go to the pool. A
+        parts of a few files each, each a task held for the workers the
+        split rule names: you get part 1, and the next part lists first
+        once you answer. Claiming the split read again gives the part you
+        hold, else its next open part, also when another worker split it.
+        Parts left with no claim or answer for the splitter's lease go to
+        the pool. A
         local client works as this server's own name (stdio-<id>, new each
         time the server starts) or, given worker, as stdio-<worker>: pass
         the same worker to list_tasks, claim_task and submit_result, since
