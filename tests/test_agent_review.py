@@ -210,7 +210,8 @@ class CommandTest(unittest.TestCase):
         self.assertTrue(out.startswith(f"review #126 at {self.sha[:12]} (open): "))
 
     def test_nothing_holding_exits_zero(self):
-        empty = git(self.tmp / "clone", "commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        empty = git(self.tmp / "clone", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                    "commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
                     "-m", "empty")
         status, out, _ = self.run_cli("126", "--head", empty)
         self.assertEqual(status, 0)
