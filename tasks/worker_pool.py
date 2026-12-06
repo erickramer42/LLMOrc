@@ -18,7 +18,7 @@ from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, SECOND_READ
 from tasks.projects import ProjectError
 
-POOL_PROMPT_VERSION = "wp4"
+POOL_PROMPT_VERSION = "wp5"
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
 FAILED_CALL_USD = 6.0
@@ -157,9 +157,9 @@ def _read(path: str) -> str:
 
 def prompt(bundle: dict, diff: Optional[str]) -> str:
     """What the worker reads: the kind's instructions, how to answer without
-    tools, then the diff, a delta read's earlier findings, and each file by
-    its repository path; a re-read has no diff but its findings and the
-    author's replies, fenced."""
+    tools, then the diff, a delta read's earlier findings and the author's
+    replies, and each file by its repository path; a re-read has no diff
+    but its findings and the author's replies, fenced."""
     parts = [bundle["instructions"], NO_TOOLS if diff is not None else NO_TOOLS_REREAD,
              f"Task {bundle['task_id']}, commit {bundle['commit']}.",
              f"Question: {bundle.get('question') or '(none)'}", ""]
@@ -169,6 +169,9 @@ def prompt(bundle: dict, diff: Optional[str]) -> str:
             parts += ["=== EARLIER FINDINGS ===", json.dumps(
                 [{k: f[k] for k in ("index", "severity", "file", "quote", "claim")}
                  for f in bundle["earlier"]], indent=2, ensure_ascii=False)]
+        if bundle.get("replies"):
+            parts += ["=== REPLIES ==="] + [f"{r['author']} at {r['created_utc']}:\n{r['text']}"
+                                            for r in bundle["replies"]]
     else:
         parts += ["=== FINDINGS ===", json.dumps(bundle["findings"], indent=2,
                                                  ensure_ascii=False), "=== REPLIES ==="]

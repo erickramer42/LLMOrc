@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import (pr_dismiss, pr_full_read, pr_pair, pr_reapprove, pr_reread, pr_review,
-                   pr_settle, pr_verify)
-from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
+from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_pair, pr_reapprove, pr_reread,
+                   pr_review, pr_settle, pr_verify)
+from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_reapprove import NotEligible
 from tasks.pr_review import Attributed
@@ -73,9 +73,24 @@ def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, s
     if pull["draft"] and not drafts:
         return f"skipped: a draft{after}"
     try:
-        return _next(board, proj, gh, number, head) + after
+        line = _next(board, proj, gh, number, head) + after
     except Attributed as exc:
-        return _attributed(board, proj, gh, number, head, exc.matches) + after
+        line = _attributed(board, proj, gh, number, head, exc.matches) + after
+    return _escalation_hold(board, proj, number, head, line)
+
+
+def _escalation_hold(board: Board, proj: Project, number: int, head: str, line: str) -> str:
+    """Holds the pull request once per head for an escalated review there
+    (pr_escalate), naming the hold first on the pass's line."""
+    path = pr_review.record_path(board, proj.github, number, head)
+    record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    reason = pr_escalate.reason(record)
+    if reason is None:
+        return line
+    hold(board, proj.name, number, reason)
+    record["review"]["escalated"]["held_utc"] = _now()
+    pr_review._save(path, record)
+    return f"held: {reason}; {line}"
 
 
 def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:

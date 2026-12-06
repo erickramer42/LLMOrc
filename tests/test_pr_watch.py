@@ -12,7 +12,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_reapprove, pr_review, pr_watch  # noqa: E402
+from tasks import pr_actions, pr_notify, pr_reapprove, pr_review, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
@@ -398,6 +398,47 @@ class DismissTests(PullTestCase):
         self.fake.pull["head"]["sha"] = fix
         self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {fix[:12]} (dismissed 7)"])
         self.assertEqual([d for d, _ in self.fake.dismissed], [7])
+
+
+class EscalateTests(PullTestCase):
+    """After two REQUEST_CHANGES rounds the next requesting review is a COMMENT
+    for the owner, and pr-watch holds the pull request until it is released."""
+
+    def watch(self):
+        return pr_watch.watch_once(self.board, "demo", self.gh)
+
+    def round(self, line=None):
+        """Pushes the line, when given, answers the read with the blocker
+        again, and returns the next pass's line."""
+        if line:
+            self.fake.pull["head"]["sha"] = self.commit_on(self.fake.pull["head"]["sha"],
+                                                           "core/a.cpp", line)
+        read, = self.watch()
+        self.answer(read.split()[3], [blocker()])
+        return self.watch()[0]
+
+    def test_a_third_request_for_changes_goes_to_the_owner_and_holds_until_released(self):
+        self.assertRegex(self.round(), "^#5 posted: REQUEST_CHANGES at ")
+        self.assertRegex(self.round("int alpha = 1;\n"), "^#5 posted: REQUEST_CHANGES at ")
+        line = self.round("int beta = 2;\n")
+        head = self.fake.pull["head"]["sha"][:12]
+        reason = (f"for the owner: changes were requested at 2 earlier heads; review 9 at "
+                  f"{head} lists the items")
+        self.assertEqual(line, f"#5 held: {reason}; posted: COMMENT at {head}")
+        self.assertIn("Changes were requested at 2 earlier heads of this pull request",
+                      self.fake.posted[-1]["body"])
+        self.assertIn("Blockers:", self.fake.posted[-1]["body"])
+        self.assertEqual(self.watch(), [f"#5 held: {reason}"])
+        move, need = pr_actions.classify(line[3:])
+        self.assertEqual(move, pr_actions.OWNER)
+        self.assertNotIn(pr_notify.MERGE_READY, pr_notify.message(
+            {"pr": 5, "head": head, "move": move, "need": need, "state": line[3:]}))
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {head}"])
+        self.assertEqual(self.fake.dismissed, [])
+        self.assertRegex(self.round("int gamma = 3;\n"), "^#5 posted: REQUEST_CHANGES at ")
+        self.assertEqual([p["event"] for p in self.fake.posted],
+                         ["REQUEST_CHANGES", "REQUEST_CHANGES", "COMMENT", "REQUEST_CHANGES"])
 
 
 if __name__ == "__main__":

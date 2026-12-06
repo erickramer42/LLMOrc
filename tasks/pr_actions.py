@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from tasks import pr_pair, pr_review
+from tasks import pr_escalate, pr_pair, pr_review
 from tasks.board import FAILED, STAMP, Board, TaskError
 
 AUTHOR, WORKER, REVIEWER, OWNER, CHECKS = "author", "worker", "reviewer", "owner", "checks"
@@ -17,11 +17,14 @@ REVIEWER_MINUTES = 60
 UNCLAIMED_MINUTES = 10
 EVENT = re.compile(r"^(?:reviewed|posted): (APPROVE|COMMENT|REQUEST_CHANGES) at ")
 WITHDREW = re.compile(r" \(withdrew [^)]*\)$")
+MERGE_IT = "merge it"
 STEPS = (
+    ("held: " + pr_escalate.HOLD, OWNER,
+     "decide the items its review lists, then release the hold (pr-hold --release)"),
     ("held:", REVIEWER, "release the hold or act on its reason"),
     ("skipped: a draft", AUTHOR, "mark it ready for review"),
     ("fetch:", REVIEWER, "fetch its head into the clone"),
-    ("reapproved:", OWNER, "merge it"),
+    ("reapproved:", OWNER, MERGE_IT),
     ("blocked: refused text", AUTHOR, "remove the refused text the review names"),
     ("checks failed", AUTHOR, "fix the failed checks and push"),
     ("waiting on checks", CHECKS, "wait for its checks"),
@@ -55,7 +58,7 @@ def classify(step: str, failed_read: bool = False, in_part: bool = False) -> Tup
     step = WITHDREW.sub("", step)
     event = EVENT.match(step)
     if event and event[1] == pr_review.APPROVE:
-        return OWNER, "merge it"
+        return OWNER, MERGE_IT
     if event and failed_read:
         return REVIEWER, "the read failed: post a fresh read or review it by hand"
     if event and in_part:

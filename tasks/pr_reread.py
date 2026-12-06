@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from tasks import kinds, pr_github, pr_pair, pr_review, pr_verify
+from tasks import kinds, pr_answers, pr_github, pr_pair, pr_review, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.projects import Project
 
@@ -74,10 +74,7 @@ def _new_replies(gh: pr_github.GitHub, number: int, record: dict) -> List[dict]:
     author = gh.pull(number).get("author")
     if not author:
         return []
-    taken = {i for e in record.get("rereads") or [] for i in e["replies"]}
-    since = min(r["posted_utc"] for r in (record.get("earlier") or []) + [record["review"]])
-    return [r for r in gh.replies(number, author)
-            if r["created_utc"] > since and r["id"] not in taken]
+    return pr_answers.unanswered(record, gh.replies(number, author))
 
 
 def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: Path,

@@ -47,12 +47,13 @@ def plan(rule: SplitRule, files: List[Tuple[str, int, bool]]) -> List[List[str]]
 
 def splits(proj: Project, task: dict, worker: str, posted_by_pr) -> bool:
     """Whether the worker's claim splits the open task: a pull request's
-    large_diff_read, not paired, with no earlier findings, not a part,
-    whose diff passes the project's size line for the worker."""
+    large_diff_read, not paired, with no earlier findings or replies, not
+    a part, whose diff passes the project's size line for the worker."""
     rule = proj.split
     return bool(rule and task["kind"] == kinds.LARGE_DIFF_READ
                 and posted_by_pr.fullmatch(task["caller"]) and not task.get("pair")
-                and not task["payload"].get("earlier") and not task.get("part")
+                and not task["payload"].get("earlier") and not task["payload"].get("replies")
+                and not task.get("part")
                 and rule.splits(worker, task["diff"]["changed_files"],
                                 task["diff"]["changed_lines"]))
 

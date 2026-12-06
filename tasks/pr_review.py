@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-from tasks import kinds, pr_pair, pr_rules, pr_verify
+from tasks import kinds, pr_answers, pr_escalate, pr_pair, pr_rules, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.projects import STDIO, Project, ProjectError, load_project, worker_matches
@@ -349,6 +349,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     record.update(pr_rules.frozen(board, proj, records, head,
                                   lambda r: pr_pair.view(board, proj, r)))
     record.update(pr_rules.carried(records, head))
+    replies = _author_replies(gh, number, pull, records, head)
+    record.update(pr_answers.answered(proj, records, replies, head))
     sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
     if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
@@ -360,7 +362,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         try:
             payload = {"base": record.get("delta_from", base), "files": [],
                        "question": QUESTION.format(n=number),
-                       "earlier": record.get("earlier_findings") or []}
+                       "earlier": record.get("earlier_findings") or [],
+                       **_delta_replies(proj, records, record, replies)}
             if sides:
                 out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
                                         sides, caller=f"pr-{number}")
@@ -379,6 +382,33 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _author_replies(gh: GitHub, number: int, pull: dict, records: List[dict],
+                    head: str) -> List[dict]:
+    """The author's replies on the pull request, once a review at another head
+    was posted; none before."""
+    if not pull.get("author") or not any(r.get("review") and r["head"] != head
+                                         for r in records):
+        return []
+    return gh.replies(number, pull["author"])
+
+
+def _delta_replies(proj: Project, records: List[dict], record: dict,
+                   replies: List[dict]) -> dict:
+    """A delta read's payload replies: those since its last reviewed head
+    (pr_answers.for_delta), kept on the record by id; none for a full read."""
+    last = next((r for r in records if record.get("read") == "delta"
+                 and r["head"] == record["delta_from"] and r.get("review")), None)
+    if last is None:
+        return {}
+    sent, left = pr_answers.for_delta(proj, last, replies)
+    if left:
+        record["replies_left_out"] = left
+    if not sent:
+        return {}
+    record["replies"] = [r["id"] for r in sent]
+    return {"replies": [{k: r[k] for k in ("author", "created_utc", "text")} for r in sent]}
 
 
 def _earlier_reads(board: Board, record: dict) -> List[dict]:
@@ -559,9 +589,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
             and (record["review"] or {}).get("event") == event):
         raise TaskError("the refutations leave a concern holding this review a "
                         "REQUEST_CHANGES; nothing was posted")
-    if comment is not None:
-        event = COMMENT if event == APPROVE else event
-        why = f"{why} Not an approval: {comment.strip()}".strip()
+    event, why, escalated = _escalated(board, proj.github, number, record,
+                                       *_lowered(event, why, comment))
     _known_readers(proj, number, view)
     note = check_attribution(gh, proj, number) if event == APPROVE else ""
     if event == APPROVE and require_checks:
@@ -577,9 +606,29 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
     pr_pair.settle(board, record, view)
-    _note(record, note)
+    _note(record, note, escalated)
     _save(path, record)
     return record
+
+
+def _lowered(event: str, why: str, comment: Optional[str]) -> Tuple[str, str]:
+    """A comment reason turns an APPROVE into a COMMENT that states it."""
+    if comment is None:
+        return event, why
+    return (COMMENT if event == APPROVE else event,
+            f"{why} Not an approval: {comment.strip()}".strip())
+
+
+def _escalated(board: Board, repo: str, number: int, record: dict, event: str,
+               why: str) -> Tuple[str, str, Optional[List[str]]]:
+    """A REQUEST_CHANGES after MAX_ROUNDS rounds becomes a COMMENT for the
+    owner (pr_escalate), with the rounds it rests on."""
+    if event != REQUEST_CHANGES:
+        return event, why, None
+    heads = pr_escalate.escalates([r for _, r in pr_records(board, repo, number)], record)
+    if heads is None:
+        return event, why, None
+    return COMMENT, f"{pr_escalate.why(heads)} {why}".strip(), heads
 
 
 def _shower(proj: Project, head: str) -> Callable[[str], Optional[str]]:
@@ -598,7 +647,9 @@ def _known_readers(proj: Project, number: int, view: dict) -> None:
                             f"{proj.name}'s workers in projects.json; nothing was posted")
 
 
-def _note(record: dict, note: str) -> None:
+def _note(record: dict, note: str, escalated: Optional[List[str]] = None) -> None:
+    if escalated is not None:
+        record["review"]["escalated"] = {"rounds": escalated}
     if note:
         record["attribution_note"] = note
     else:

@@ -107,6 +107,9 @@ class SplitTests(SplitTestCase):
                  "delta read": ({"earlier": [{"severity": "concern", "file": "core/a.cpp",
                                               "quote": "int ticks = 0;", "claim": "x"}]},
                                 "pr-5", "stdio", RULE),
+                 "a read with replies": ({"replies": [{"author": "dev-a", "text": "Fixed.",
+                                                       "created_utc": "2099-01-01T00:00:00Z"}]},
+                                         "pr-5", "stdio", RULE),
                  "one part": ({}, "pr-5", "stdio", {**RULE, "part_files": 3})}
         for name, (payload, caller, worker, rule) in cases.items():
             with self.subTest(name):

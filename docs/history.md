@@ -639,6 +639,13 @@ changed.
   server 0.21.0): any worker the pattern matches claims the next open
   part of a read another worker split, so a local client that stops
   after part 1 no longer leaves the rest to the pool.
+- Re-reviews read the author's replies (ADR-0034, review rules r8,
+  `large_diff_read` ld8, pool prompt `wp5`, board b25): a delta read
+  gets the author's replies since the last reviewed head, fenced; a
+  concern a reply answered with file:line evidence is a follow-up row at
+  later heads while its lines and the cited lines are unchanged; a third
+  review that would request changes is a COMMENT for the owner, and
+  pr-watch holds the pull request until it is released. Tests 554.
 
 ## Features and measurements, in detail
 

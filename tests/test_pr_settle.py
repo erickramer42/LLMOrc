@@ -42,11 +42,12 @@ class SettleTests(PullTestCase):
         return self.fake.pull["head"]["sha"]
 
     def read_and_hold(self):
-        """The head's read answered with a blocker and its REQUEST_CHANGES posted."""
+        """The head's read answered with a blocker and its REQUEST_CHANGES posted,
+        or from the third round on, its COMMENT for the owner (ADR-0034)."""
         rec = json.loads(pr_review.record_path(self.board, "owner/demo", 5,
                                                self.fake.pull["head"]["sha"]).read_text())
         self.answer(rec["task_id"], [blocker()])
-        self.assertRegex(self.watch(), r"^#5 posted: REQUEST_CHANGES")
+        self.assertRegex(self.watch(), r"^#5 (posted: REQUEST_CHANGES|held: for the owner)")
 
     def test_a_later_head_waits_for_its_checks_or_fifteen_quiet_minutes_and_a_first_read_does_not(
             self):

@@ -14,10 +14,11 @@ MESSAGE = ("Superseded by review {id} ({event}) at {head}, a later review that f
 
 def _read_clear(board: Board, proj: Project, record: dict) -> bool:
     """Whether the head's review is not a REQUEST_CHANGES and rests on a done
-    read that names every changed file as read."""
+    read that names every changed file as read; an escalated COMMENT, whose
+    blockers may stand, never does (ADR-0034)."""
     review = record.get("review") or {}
     if (review.get("event") == pr_review.REQUEST_CHANGES or not review.get("id")
-            or not record.get("task_id")):
+            or not record.get("task_id") or review.get("escalated")):
         return False
     view = pr_pair.view(board, proj, record)
     result = view.get("result") or {}

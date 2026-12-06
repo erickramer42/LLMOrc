@@ -75,7 +75,7 @@ class CheckTests(PullTestCase):
         self.assertIn(f"`: holds: check {check} supported it: {REASON}", body)
         review = self.record()["review"]
         self.assertEqual((review["review_rules"], review["checks"][0]["verdict"],
-                          review["checks"][0]["by_quote"]), ("r7", "supported", NEW_LINE))
+                          review["checks"][0]["by_quote"]), ("r8", "supported", NEW_LINE))
 
     def test_a_refuted_or_unclear_blocker_is_kept_as_a_concern_and_never_dropped(self):
         for name in ("refuted", "unclear"):

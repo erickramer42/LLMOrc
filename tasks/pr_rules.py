@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r7 (ADR-0013, ADR-0026, ADR-0028): delta reads, earlier findings, frozen code, refutations carried, the gate full read's blockers, follow-up rows and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r8 (ADR-0013, ADR-0026, ADR-0028, ADR-0034): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -11,7 +11,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r7"
+REVIEW_RULES = "r8"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
@@ -182,17 +182,23 @@ def carried(records: List[dict], head: str) -> dict:
 
 
 def _unchanged(proj: Project, record: dict) -> List[Tuple[dict, Set[int]]]:
-    """Each refutation of refuted_before whose quoted lines at this head no
-    change since its head touched, with those lines; none git cannot diff."""
+    """Each refutation of refuted_before, and each concern of answered_before
+    (ADR-0034), whose quoted lines at this head, and each line the answer
+    cites, no change since its head touched, with the quoted lines; none git
+    cannot diff."""
     out, diffs = [], {}
-    for ref in record.get("refuted_before") or []:
+    head = record["head"]
+    for ref in (record.get("refuted_before") or []) + (record.get("answered_before") or []):
         try:
             if ref["head"] not in diffs:
-                diffs[ref["head"]] = touched(proj, ref["head"], record["head"])
+                diffs[ref["head"]] = touched(proj, ref["head"], head)
         except ProjectError:
             continue
-        spans = _spans(proj, record["head"], ref)
-        if spans and not spans & diffs[ref["head"]].get(ref["file"], set()):
+        lines = diffs[ref["head"]]
+        spans = _spans(proj, head, ref)
+        cited = [(c["file"], _spans(proj, head, c)) for c in ref.get("cites") or []]
+        if (spans and not spans & lines.get(ref["file"], set())
+                and all(s and not s & lines.get(f, set()) for f, s in cited)):
             out.append((ref, spans))
     return out
 
@@ -208,7 +214,8 @@ def _refuted_before(item: dict, proj: Project, head: str,
             continue
         spans = _spans(proj, head, item) if spans is None else spans
         if spans & lines:
-            return f"refuted at {ref['head'][:12]}, unchanged: {ref['how']}"
+            verb = "answered" if "reply" in ref else "refuted"
+            return f"{verb} at {ref['head'][:12]}, unchanged: {ref['how']}"
     return None
 
 

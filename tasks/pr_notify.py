@@ -49,7 +49,8 @@ SENT_MOVES = (pr_actions.AUTHOR, pr_actions.OWNER)
 
 
 def message(item: dict) -> str:
-    need = MERGE_READY if item.get("move") == pr_actions.OWNER else item["need"]
+    merge = item.get("move") == pr_actions.OWNER and item["need"] == pr_actions.MERGE_IT
+    need = MERGE_READY if merge else item["need"]
     return f"#{item['pr']} {item['head'][:8]} | {need} | {item['state']}"
 
 
