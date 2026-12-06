@@ -31,7 +31,7 @@ Each is registered in ADR-0002 with its prediction before any sample.
 
 - **37th:** settled heads, full reads only past a size line or before a
   `safety`/`abi` approval, and a $25 per-PR daily cap against pool
-  spend; built (ADR-0024), seven local days from the rules' go-live,
+  spend; built (ADR-0024), sample 2026-12-05 19:39 to 12-12 19:39 local,
   shadow reads on one in three skipped heads.
 - **35th:** two first readers and frozen code against review churn
   (live after the 37th's sample ends).
