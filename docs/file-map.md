@@ -17,7 +17,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `repo_context.json` | Havne's committed index, built from the bridge fixture's base `e0c4c31` |
 | `profiles/` | Per-project model-facing texts and layers (`havne`, `toy`) |
 | `mcp_server/` | The MCP server: review and board tools, HTTP with tokens, tenants, audit, metrics, traces, durable jobs, the web API |
-| `tasks/` | The task board (`board.py`, `board_split.py`, `board_records.py`, `board_files.py`, `board_handoff.py`, `kinds.py`, `projects.py`), pull request reviews (`pr_*.py`), the worker pool and its budget (`worker_pool.py`, `pool_budget.py`), the cost view |
+| `tasks/` | The task board (`board.py`, `board_split.py`, `board_context.py`, `board_records.py`, `board_files.py`, `board_handoff.py`, `kinds.py`, `projects.py`), pull request reviews (`pr_*.py`), the worker pool and its budget (`worker_pool.py`, `pool_budget.py`), the cost view |
 | `agent_tools/` | No-model tools for coding agents: log digests, stale binaries, findings checks, mutants, `where`, `ci`, `run`, `review`, `affected` |
 | `eval_harness/` | The measurement runners, scorers and hand labels behind ADR-0002 |
 | `scripts/` | `run_tasks.py`, `main_pull.py`, `approve_at_green.py`, `token_burn.py`, `comment_check.py`, `adr_check.py`, the pr-watch alert |

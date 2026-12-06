@@ -26,6 +26,7 @@ CHECKED = ("supported", "refuted")  # verdicts that must quote the code
 SEVERITIES = ("blocker", "concern")
 MAX_DIFF_LINES = 6_000  # added plus removed; a 5K-line merge and its files fit Lumo's window
 MAX_DIFF_FILES = 80
+HUNK_KEY = re.compile(r"-\d+,\d+ \+\d+,\d+")
 MAX_REPLIES = 20
 
 SECOND_READ = "second_read"
@@ -437,7 +438,21 @@ def large_diff_payload(payload) -> dict:
             raise PayloadError("deleted goes with whole: a part's diff shows the files the "
                                "change deletes")
         out["deleted"] = _whole(payload["deleted"], "deleted")
+    if payload.get("hunks") is not None:
+        out["hunks"] = _hunks(payload["hunks"], out.get("whole") or [])
     return out
+
+
+def _hunks(value, whole: List[str]) -> Dict[str, List[str]]:
+    """Of each whole file it names, the hunks a part's diff keeps, by their
+    header's ranges (-12,7 +12,9)."""
+    if (not isinstance(value, dict) or not value
+            or not all(p in whole and isinstance(k, list) and k
+                       and all(isinstance(x, str) and HUNK_KEY.fullmatch(x) for x in k)
+                       for p, k in value.items())):
+        raise PayloadError("hunks maps whole files to lists of hunk ranges such as "
+                           "-12,7 +12,9")
+    return {p: list(dict.fromkeys(k)) for p, k in value.items()}
 
 
 def _whole(value, key: str = "whole") -> List[str]:

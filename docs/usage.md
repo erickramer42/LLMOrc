@@ -73,7 +73,14 @@ task tools pass `worker`, and a pattern `stdio` matches both
 ([ADR-0030](decisions/0030-a-new-worker-name-tool.md)). With
 `split`, a claim by a worker it names splits a pull request read past its
 size line into parts of a few files each
-([ADR-0025](decisions/0025-split-reads.md)).
+([ADR-0025](decisions/0025-split-reads.md)). `"index_reads": true`
+(off by default, the Fortieth Measurement's F1 and F4 in
+[ADR-0002](decisions/0002/m40-read-accuracy.md)) gives each pull request
+read the definitions and callers of the names its changed hunks call or
+define, from the symbol index, as files it may quote (24 at most, listed
+by name under `index_context` in the claim), and splits a read by
+connection: hunks that call each other share a part of at most 400
+changed lines.
 
 ```sh
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--workers <pattern>]

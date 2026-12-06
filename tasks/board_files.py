@@ -4,7 +4,7 @@ import json
 from typing import TYPE_CHECKING, Dict, List, Optional
 
 import adjudication
-from tasks import board_split, kinds
+from tasks import board_context, board_split, kinds
 from tasks.board_records import TaskError
 from tasks.projects import Project, ProjectError
 
@@ -65,6 +65,17 @@ class _Sources:
                 }.get(outcome, "the item has no checkable content")
 
 
+def _index_context(proj: Project, commit: str, diff_text: str,
+                   files: List[str]) -> Optional[dict]:
+    """A read's index context (board_context.context) when the project's
+    index_reads switch is on: the files it adds and each name's sites."""
+    if not proj.index_reads:
+        return None
+    found, names = board_context.context(proj, commit, diff_text, files,
+                                         board_split.shower(proj, commit))
+    return {"files": found, "names": names}
+
+
 def _deny(proj: Project, value, what: str) -> None:
     text = json.dumps(value, ensure_ascii=False)
     for pattern in proj.deny_patterns():
@@ -73,13 +84,17 @@ def _deny(proj: Project, value, what: str) -> None:
 
 
 def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] = None,
-               deleted: Optional[List[str]] = None):
+               deleted: Optional[List[str]] = None, hunks: Optional[Dict[str, List[str]]] = None):
     """(the diff's record fields, its text, the changed paths at head), the
-    change to the whole files (and the deleted ones) alone when given, or
-    ProjectError when the change is empty, over the kind's cap, or misses a
-    whole or deleted file."""
+    change to the whole files (and the deleted ones) alone when given, and
+    of a file hunks names only those hunks, or ProjectError when the change
+    is empty, over the kind's cap, or misses a whole or deleted file or a
+    hunk."""
     full = proj.resolve(base)
     text, changed, lines, files = proj.diff(full, head, whole and whole + (deleted or []))
+    if hunks:
+        text = board_context.keep_hunks(text, hunks)
+        lines = sum(n for _, n, _ in board_split.file_lines(text))
     if not text.strip():
         raise ProjectError(f"no change from {full[:12]} to {head[:12]}")
     unchanged = [p for p in whole or [] if p not in changed]

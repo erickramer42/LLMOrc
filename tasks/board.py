@@ -35,7 +35,7 @@ import adjudication
 import diff_reader
 from diff_reader import diff_paths
 from tasks import board_split, kinds
-from tasks.board_files import _deny, _read_diff, _Sources
+from tasks.board_files import _deny, _index_context, _read_diff, _Sources
 from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, RETRY,
                                  STAMP, WITHDRAWN, TaskError, _bundle, _claim_order, _claims_row,
                                  _diff_stats, _finished_utc, _holds_row, _may_claim, _notes,
@@ -242,10 +242,13 @@ class Board:
             cited = [proj.check_path(p) for p in spec["cited"](payload)]
             if spec["diff"]:
                 diff, text, changed = _read_diff(proj, payload["base"], full,
-                                                 payload.get("whole"), payload.get("deleted"))
+                                                 payload.get("whole"), payload.get("deleted"),
+                                                 payload.get("hunks"))
                 cited = list(dict.fromkeys(changed + cited))
             named = proj.matching_rules(cited)
             files = list(dict.fromkeys(cited + list(proj.always) + named))
+            context = _index_context(proj, full, text, files) if diff is not None else None
+            files += context["files"] if context else []
             _deny(proj, payload, "the task")
             rules = {r: None if proj.tracked(full, r) else proj.read_working(r)[1] for r in named}
         except (kinds.PayloadError, ProjectError, OSError) as exc:
@@ -258,6 +261,8 @@ class Board:
                 "attempts": [], "result": None, "failure": None, "workers": workers,
                 "cost": {"submit_chars": _chars(payload), "result_chars": 0,
                          "caller_tokens": None, "claim_chars": 0, "worker_chars": 0}}
+        if context:
+            task["context"] = context
         if part:
             shared = ([f for f in proj.always if f not in cited + named]
                       if part["number"] > 1 else [])

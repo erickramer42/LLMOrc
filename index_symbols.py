@@ -60,9 +60,48 @@ def is_test(path: str) -> bool:
 def sites(text: str, path: str, name: str) -> Optional[List[Site]]:
     """Each line of the file that names the symbol outside comments and strings,
     by line, or None when a Python file does not parse."""
+    return Parsed(text, path).sites(name)
+
+
+class Parsed:
+    """A file read once for the sites of many names."""
+
+    def __init__(self, text: str, path: str):
+        self.text, self.path = text, path
+        self.c = None if language_of(path) == "python" else _CSites(text, path.endswith(".qml"))
+
+    def sites(self, name: str) -> Optional[List[Site]]:
+        if self.c is None:
+            return _python_sites(self.text, name)
+        return self.c.sites(name, PurePosixPath(self.path).stem)
+
+
+def function_spans(text: str, path: str) -> List[Tuple[str, int, int]]:
+    """(name, first line, last line) of each function in the file, its
+    header lines included, a C++ name without its class; none when a Python
+    file does not parse."""
     if language_of(path) == "python":
-        return _python_sites(text, name)
-    return _CSites(text, path.endswith(".qml")).sites(name, PurePosixPath(path).stem)
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return []
+        return sorted(((n.name, min([n.lineno] + [d.lineno for d in n.decorator_list]),
+                        n.end_lineno) for n in ast.walk(tree)
+                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))),
+                      key=lambda s: s[1])
+    found = _CSites(text, path.endswith(".qml"))
+    out = []
+    for start, end, name, kind in found.scopes:
+        if kind != "function" or " " in name:
+            continue
+        head = max(found.text.rfind(c, 0, start) for c in ";{}") + 1
+        for line in found.text[head:start].split("\n"):
+            if line.strip() and not line.lstrip().startswith("#"):
+                break
+            head += len(line) + 1
+        head = _NON_SPACE.search(found.text, min(head, start)).start()
+        out.append((name.rpartition("::")[2], found.line(head), found.line(end)))
+    return sorted(out, key=lambda s: s[1])
 
 
 def _python_sites(text: str, name: str) -> Optional[List[Site]]:

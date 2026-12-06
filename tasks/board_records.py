@@ -107,6 +107,8 @@ def _bundle(task: dict, directory: Path) -> dict:
                               for i, f in enumerate(task["payload"]["findings"])]
     if task["payload"].get("whole"):
         bundle["whole"] = task["payload"]["whole"]
+    if (task.get("context") or {}).get("names"):
+        bundle["index_context"] = task["context"]["names"]
     if task.get("part"):
         bundle["part"] = {k: task["part"][k] for k in ("number", "of", "read")}
     if task["payload"].get("earlier"):

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 from diff_reader import DEV_NULL, read_diff
-from tasks import kinds
+from tasks import board_context, kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, SplitRule, worker_matches
 from tasks.quotes import same
 
@@ -58,10 +58,13 @@ def splits(proj: Project, task: dict, worker: str, posted_by_pr) -> bool:
                                 task["diff"]["changed_lines"]))
 
 
-def part_payloads(task: dict, rule: SplitRule, diff_text: str) -> List[dict]:
+def part_payloads(task: dict, rule: SplitRule, diff_text: str, show=None) -> List[dict]:
     """Each part's payload: the read's base, files and question, its own
     whole files, and in part 1 the files the change deletes; fewer than two
-    when the read does not split."""
+    when the read does not split. With show, a project's index_reads, the
+    parts are by connection (board_context.part_payloads)."""
+    if show is not None:
+        return board_context.part_payloads(task, diff_text, show)
     files = file_lines(diff_text)
     gone = [path for path, _, deleted in files if deleted]
     out = []
@@ -208,7 +211,8 @@ def split(board, task: dict, worker: str, posted_by_pr, now: str) -> Optional[st
         return None
     if not splits(proj, task, worker, posted_by_pr):
         return None
-    payloads = part_payloads(task, proj.split, board._diff_text(task))
+    show = shower(proj, task["commit"]) if proj.index_reads else None
+    payloads = part_payloads(task, proj.split, board._diff_text(task), show)
     if len(payloads) < 2:
         return None
     held = next(p for p in proj.split.workers if worker_matches(worker, p))
@@ -227,7 +231,7 @@ def split(board, task: dict, worker: str, posted_by_pr, now: str) -> Optional[st
         return None
     task["state"] = SPLIT
     task["split"] = {"worker": worker, "split_utc": now, "parts": ids,
-                     "rule": proj.split._asdict()}
+                     "rule": proj.split._asdict(), **({"by": "connection"} if show else {})}
     board._write(task)
     return ids[0]
 
