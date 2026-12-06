@@ -78,6 +78,7 @@ results; changes made after seeing data are dated amendments.
 | [Thirty-Ninth Measurement: Option A Live; the Prompt Does Not Ship](0002/m39-live-result.md) | 2026-12-05 | Prompt `v17-fenced-author-text` (the proposal, pack and critiques fenced) under j11, 32 round-1 runs on the 29th's and 38th's fixtures, labeled by hand | Rule 2 fails on all three points: caught 12 of 17 with 2 no-blocker runs, kept planted 2 of 12, proposal raw 2/3; rule 3: v17 not shipped, j11 stands, #23 open |
 | [Twenty-Fifth Measurement: The Confirmation Sample](0002/m25-confirmation-sample.md) | 2026-12-05 | 35 round-1 runs each of `gpt-oss:20b` and a fresh gemma as the engineer, paired with 35 concurrent laguna control runs on corpus v1 under judge j11, labeled by hand before scoring, against the first sample's four conditions | Registered, not run |
 | [Forty-First Measurement: The Corpus v2 Baseline](0002/m41-corpus-v2-baseline.md) | 2026-12-06 | Round-1 reviewer samples on corpus v2's nine forward-diff fixtures in three stages (5, 10 and 20 per fixture, 315 calls), labeled by hand before scoring: valid share, recall per known bug, and the stage size a later corpus measurement needs | Registered, not run |
+| [Thirty-Sixth Measurement: The Mode A/B Result; Neither Mode Ships](0002/m36-c-result.md) | 2026-12-06 | The 11 baseline reads answered once in each Lumo mode, blockers labeled before the arm was known | Thinking 0 blockers, recall 0 of 5; fast 7 blockers, 2 valid; (C) undecided, neither mode ships |
 
 ## Context
 

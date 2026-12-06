@@ -751,6 +751,10 @@ changed.
   nothing and releases the claim. Each debate reads an index of the
   read's base, built without a model and kept per commit. Nothing posts
   or gates. Tests 663.
+- The Thirty-Sixth Measurement's mode A/B (ADR-0002, Thirty-Sixth
+  Measurement: The Mode A/B Result): on the 11 baseline reads Lumo's
+  thinking mode stored no blocker and raised none of the 5 known valid
+  ones; fast mode stored 7, 2 of them valid. Neither mode ships.
 
 ## Features and measurements, in detail
 

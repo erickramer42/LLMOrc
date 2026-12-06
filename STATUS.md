@@ -37,8 +37,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
 - **35th:** two first readers and frozen code against review churn
   (live after the 37th's sample ends).
 - **36th:** two quotes per blocker and a second model's check against
-  Lumo's false blockers; 18 baseline blockers labeled (12 false), with
-  Lumo's fast and thinking modes compared on them.
+  Lumo's false blockers; 18 baseline blockers labeled (12 false). The
+  mode A/B is undecided and neither mode ships: thinking stored no
+  blocker (recall 0 of 5), fast stored 7 (2 valid).
 - **31st:** ended early at 10 pairs (3 Lumo blockers); labels pending.
 - **30th, 32nd, 33rd, 34th:** pull request read precision, Havne's
   context per call, delta re-reads, re-read refutations; samples
