@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r8 (ADR-0013, ADR-0026, ADR-0028, ADR-0034): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r9 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -11,7 +11,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r8"
+REVIEW_RULES = "r9"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"

@@ -75,7 +75,7 @@ class CheckTests(PullTestCase):
         self.assertIn(f"`: holds: check {check} supported it: {REASON}", body)
         review = self.record()["review"]
         self.assertEqual((review["review_rules"], review["checks"][0]["verdict"],
-                          review["checks"][0]["by_quote"]), ("r8", "supported", NEW_LINE))
+                          review["checks"][0]["by_quote"]), ("r9", "supported", NEW_LINE))
 
     def test_a_refuted_or_unclear_blocker_is_kept_as_a_concern_and_never_dropped(self):
         for name in ("refuted", "unclear"):
@@ -205,7 +205,7 @@ class FullReadCheckTests(PullTestCase):
         self.assertEqual(self.watch(), f"#5 waiting: checks {check['task_id']} until "
                                        f"{self.checks()['until_utc']}")
         worker_pool.run_pass(self.board, "demo", run=FakeCli(verdict("refuted")))
-        self.assertEqual(self.watch(), f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]} "
+        self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]} "
                                        f"after full read {full}")
         body = self.fake.posted[-1]["body"]
         self.assertNotIn("Blockers:", body)

@@ -32,7 +32,7 @@ class RereadTests(PullTestCase):
         self.answer(rec["task_id"], [CONCERN])
         self.path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
         self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
-                         pr_review.REQUEST_CHANGES)
+                         pr_review.COMMENT)
 
     def step(self, number: int = 5):
         path = pr_review.record_path(self.board, "owner/demo", number, self.head)
@@ -92,7 +92,7 @@ class RereadTests(PullTestCase):
         self.fake.threads.update({"issues/6/comments": [reply(1)], "pulls/6/comments": [],
                                   "pulls/6/reviews": []})
         task_id, _ = self.reread("refuted", 6)
-        self.assertTrue(self.step(6).startswith("posted: REQUEST_CHANGES"))
+        self.assertTrue(self.step(6).startswith("posted: COMMENT"))
         out = pr_review.review(self.board, "demo", 6, self.gh, refuted={1: "reset() runs per drive"})
         self.assertEqual(out["review"]["event"], pr_review.APPROVE)
         self.assertEqual([(r["finding"], r.get("by")) for r in out["review"]["refuted"]],
@@ -106,7 +106,7 @@ class RereadTests(PullTestCase):
             self.fake.threads["pulls/5/reviews"].append({**reply(n), "submitted_at": f"2099-01-0{n}T00:00:00Z"})
             self.reread(verdict)
             line = self.step()
-            self.assertTrue(line.startswith("posted: REQUEST_CHANGES")
+            self.assertTrue(line.startswith("posted: COMMENT")
                             and line.endswith("0 of 1 concerns dropped"), line)
         self.fake.threads["pulls/5/comments"].append(reply(3))
         line = self.step()

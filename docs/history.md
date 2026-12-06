@@ -646,6 +646,10 @@ changed.
   later heads while its lines and the cited lines are unchanged; a third
   review that would request changes is a COMMENT for the owner, and
   pr-watch holds the pull request until it is released. Tests 554.
+- Only a blocker requests changes on a `safety` or `abi` pull request
+  (ADR-0035, review rules r9): a standing concern there posts a COMMENT
+  for the owner, the action list's `owner` move, in place of
+  REQUEST_CHANGES; the full-read rule and re-reads are unchanged.
 
 ## Features and measurements, in detail
 

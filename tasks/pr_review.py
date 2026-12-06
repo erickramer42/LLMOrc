@@ -5,7 +5,7 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from tasks import kinds, pr_answers, pr_escalate, pr_pair, pr_rules, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
@@ -505,30 +505,34 @@ def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[
 
 def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: bool,
                  gone: List[Tuple[dict, str]], by_hand: bool = False,
-                 delta: bool = False) -> Tuple[str, str, List[str]]:
-    """A safety or abi approval held: REQUEST_CHANGES while a concern stands
-    or was confirmed by hand, else COMMENT while one of two first readers
-    did not answer, or, unless read in full by hand (by_hand), the read was
-    a delta with no full read merged in (ADR-0024) or a changed file was
-    read in part. Returns the event, why, and the files read in part."""
+                 delta: bool = False) -> Tuple[str, str, List[str], List[int]]:
+    """A safety or abi approval held at COMMENT: while one of two first
+    readers did not answer, or, unless read in full by hand (by_hand), the
+    read was a delta with no full read merged in (ADR-0024) or a changed file
+    was read in part, else for the owner while a concern stands or was
+    confirmed by hand (ADR-0035). Only a blocker requests changes. Returns
+    the event, why, the files read in part and the concerns for the owner."""
     if event != APPROVE or not labels:
-        return event, why, []
-    if _standing((view.get("result") or {}).get("concerns") or [], gone) or checked:
-        return REQUEST_CHANGES, (f"This pull request is labeled {', '.join(labels)}, so its "
-                                 "concerns are fixed before it is approved."), []
+        return event, why, [], []
+    named = ", ".join(labels)
     if view.get("one_side"):
-        return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so it is approved "
-                         "only when both first readers answered. This is not an approval."), []
+        return COMMENT, (f"This pull request is labeled {named}, so it is approved "
+                         "only when both first readers answered. This is not an approval."), [], []
     if delta and not by_hand and not view.get("full_read"):
-        return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so a read of the "
+        return COMMENT, (f"This pull request is labeled {named}, so a read of the "
                          "change since the last review does not approve it; a full read of "
-                         "the change follows. This is not an approval."), [DELTA_WHOLE]
+                         "the change follows. This is not an approval."), [DELTA_WHOLE], []
     in_part = _read_in_part(view)
     if in_part and not by_hand:
-        return COMMENT, (f"This pull request is labeled {', '.join(labels)}, so it is approved "
+        return COMMENT, (f"This pull request is labeled {named}, so it is approved "
                          "only from a read of every changed file in full; the read shows "
-                         f"{', '.join(in_part)} in part. This is not an approval."), in_part
-    return event, why, []
+                         f"{', '.join(in_part)} in part. This is not an approval."), in_part, []
+    standing = _standing((view.get("result") or {}).get("concerns") or [], gone)
+    if standing or checked:
+        return COMMENT, (f"This pull request is labeled {named}, and no blocker stands at "
+                         "this head, so no changes are requested: its concerns go to the "
+                         "owner, who decides them. This is not an approval."), [],             [c["finding"] for c in standing]
+    return event, why, [], []
 
 
 def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
@@ -580,15 +584,11 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         return {**record, "state": view["state"]}
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
-    event, why, in_part = _label_holds(view, labels, event, why, bool(checked), gone + dropped,
-                                       bool(hand) and not missing, record.get("read") == "delta")
+    event, why, in_part, owner = _label_holds(view, labels, event, why, bool(checked),
+                                              gone + dropped, bool(hand) and not missing,
+                                              record.get("read") == "delta")
     if read_by_hand is not None:
         pr_rules.refuse_hand_read(bool(labels), view, event == APPROVE, event, why)
-    lifted = any(i["severity"] == "blocker" and i["finding"] in refuted for i, _ in gone)
-    if (gone and not reread and not lifted and event == REQUEST_CHANGES
-            and (record["review"] or {}).get("event") == event):
-        raise TaskError("the refutations leave a concern holding this review a "
-                        "REQUEST_CHANGES; nothing was posted")
     event, why, escalated = _escalated(board, proj.github, number, record,
                                        *_lowered(event, why, comment))
     _known_readers(proj, number, view)
@@ -606,7 +606,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
     pr_pair.settle(board, record, view)
-    _note(record, note, escalated)
+    _note(record, note, escalated, owner)
     _save(path, record)
     return record
 
@@ -647,9 +647,12 @@ def _known_readers(proj: Project, number: int, view: dict) -> None:
                             f"{proj.name}'s workers in projects.json; nothing was posted")
 
 
-def _note(record: dict, note: str, escalated: Optional[List[str]] = None) -> None:
+def _note(record: dict, note: str, escalated: Optional[List[str]] = None,
+          owner: Sequence[int] = ()) -> None:
     if escalated is not None:
         record["review"]["escalated"] = {"rounds": escalated}
+    if owner:
+        record["review"]["for_owner"] = list(owner)
     if note:
         record["attribution_note"] = note
     else:

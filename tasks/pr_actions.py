@@ -51,10 +51,13 @@ def read(where: Path) -> Optional[dict]:
         return None
 
 
-def classify(step: str, failed_read: bool = False, in_part: bool = False) -> Tuple[str, str]:
+def classify(step: str, failed_read: bool = False, in_part: bool = False,
+             for_owner: bool = False) -> Tuple[str, str]:
     """(whose move, what it needs) for a pr-watch step; failed_read when the
     review at the head is the COMMENT for a read that failed, in_part when it
-    is the COMMENT for a safety or abi read that read files in part."""
+    is the COMMENT for a safety or abi read that read files in part, for_owner
+    when it is the COMMENT giving a safety or abi pull request's concerns to
+    the owner (ADR-0035)."""
     step = WITHDREW.sub("", step)
     event = EVENT.match(step)
     if event and event[1] == pr_review.APPROVE:
@@ -64,6 +67,8 @@ def classify(step: str, failed_read: bool = False, in_part: bool = False) -> Tup
     if event and in_part:
         return REVIEWER, ("the read was in part: read the files it names in full, then "
                           "pr-review --read-in-full")
+    if event and event[1] == pr_review.COMMENT and for_owner:
+        return OWNER, "decide the concerns its review lists; no blocker stands"
     if event:
         return AUTHOR, f"answer the {event[1]}: fix what it names and push"
     for prefix, move, need in STEPS:
@@ -117,8 +122,9 @@ def _pull_items(board: Board, repo: str, steps: Dict[int, dict], before: Dict[st
             items.append(before[key])
             continue
         record = _record(board, repo, number, step["head"])
+        review = (record or {}).get("review") or {}
         move, need = classify(step["step"], _failed_read(board, record),
-                              bool(((record or {}).get("review") or {}).get("read_in_part")))
+                              bool(review.get("read_in_part")), bool(review.get("for_owner")))
         old = before.get(key)
         since = (old["since"] if old and (old["head"], old["move"]) == (step["head"], move)
                  else _posted(record, step["step"]) or stamp)

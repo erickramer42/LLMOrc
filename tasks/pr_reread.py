@@ -14,9 +14,10 @@ QUESTION = ("The pull request's author replied to these findings after the revie
 
 
 def concerns(board: Board, proj: Project, record: dict, view: dict) -> Optional[List[dict]]:
-    """The concerns that hold the review at the head under the review rules,
-    less those refuted since, in finding order; None when a blocker not
-    refuted by hand holds it or the read is not done."""
+    """The concerns that stand at the head, less those refuted since, in
+    finding order: on a safety or abi pull request those its COMMENT gives the
+    owner (ADR-0035), so a re-read that refutes them all approves it; None
+    when a blocker not refuted by hand holds the review or the read is not done."""
     if view["state"] != DONE:
         return None
     labeled = bool(pr_review.FULL_READ_LABELS.intersection(record.get("labels") or []))
