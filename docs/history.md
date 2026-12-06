@@ -731,6 +731,10 @@ changed.
   per top-level source directory, the index and the `projects.json`
   entry, or nothing; the README's domain line is marked, and the loader
   refuses a profile holding the mark. Tests 646.
+- A wrong-worker refusal that names the fix (ADR-0052, board b28): an
+  answer sent under a name that does not hold the claim is told to use
+  the exact name it claimed with, never a new one, and to check with
+  `claim_task`; the holder is never named. Tests 646.
 
 ## Features and measurements, in detail
 

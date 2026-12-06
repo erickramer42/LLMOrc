@@ -321,10 +321,16 @@ class AnswerTests(BoardTestCase):
         self.assertIn("denylist", out["failure"])
         self.assertIsNone(self.record(task_id)["result"])
 
-    def test_only_the_claiming_worker_answers(self):
+    def test_a_wrong_worker_is_refused_with_the_fix_and_not_the_holder(self):
         task_id = self.claimed()
-        with self.assertRaisesRegex(TaskError, "not claimed by this worker"):
+        with self.assertRaises(TaskError) as refused:
             self.board.submit_result(task_id, "other", [item()])
+        said = str(refused.exception)
+        for fix in ("not claimed by this worker", "exact worker name you claimed it with",
+                    "new_worker_name gave you for this claim", "never a new one",
+                    "call claim_task for this task with that name"):
+            self.assertIn(fix, said)
+        self.assertNotIn("lumo", said)
 
     def test_a_pair_posts_two_held_copies_that_name_each_other(self):
         out = self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},
