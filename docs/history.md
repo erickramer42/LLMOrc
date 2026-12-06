@@ -709,6 +709,10 @@ changed.
   Fortieth Measurement: F1 and F4 Re-Read): the control catches 2 of
   the 8 targets and the F1 and F4 arm none, so neither ships and the
   switch stays off.
+- The Fortieth Measurement's F5, one test per code-file blocker written
+  from the finding and run at its head (ADR-0002, Fortieth Measurement:
+  F5 Run): the tests fail for all 9 real blockers and for 2 of the 3
+  false ones, so F5 does not ship and the judge stays j11.
 
 ## Features and measurements, in detail
 

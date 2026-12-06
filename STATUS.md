@@ -40,7 +40,8 @@ Each is registered in ADR-0002 with its prediction before any sample.
   the quoted-text and unread-code checks ran and do not ship (4 and 16
   real findings lost); index context and connection splits re-read
   against a control and do not ship (0 of 8 targets caught, the
-  control 2; `index_reads` off); the failing test not run.
+  control 2; `index_reads` off); the failing test does not ship
+  (it fails for 2 of 3 false blockers as well as all 9 real ones).
 - **35th:** two first readers and frozen code against review churn
   (live after the 37th's sample ends).
 - **36th:** two quotes per blocker and a second model's check against
