@@ -13,6 +13,8 @@ from agent_tools.unittest_log import _RUNNER_ROOT
 from tasks.pr_github import PASSED_CHECKS, newest_workflow_runs
 
 MAX_JOBS = 10
+CONTEXT_LINES = 3
+ERRORS_BYTES = 1024
 INFRA, REFUSAL, REAL, ROLLUP, OTHER = "infra", "refusal", "real", "rollup", "other"
 
 _EXIT = re.compile(r"^Process completed with exit code \d+\.?\s*$")
@@ -47,6 +49,7 @@ class Job:
     step: str | None
     kind: str
     line: str
+    context: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -70,6 +73,7 @@ class Report:
     branch: str
     head: str
     flows: list[Flow]
+    context_cut: int = 0
 
 
 class Gh:
@@ -125,48 +129,80 @@ def _section(lines: list[str]) -> list[str]:
     return [x for x in body[header_end + 1:] if not _MARKER.match(x)]
 
 
-def _test_line(plain: list[str]) -> str | None:
+def _ctest_found(plain: list[str]) -> tuple[str, list[str]] | None:
     failed = ctest_log.parse(plain).failures()
-    if failed:
-        first = failed[0]
-        error = ctest_log.first_error(first.output) if first.output else None
-        started = ctest_log.last_started(first.output) if first.output else None
-        said = [x.strip() for x in first.output if x.strip()]
-        detail = (error[0].strip() if error else
-                  f"last case started: {started}" if started else said[0] if said else "")
-        more = f" (+{len(failed) - 1} more failed tests)" if len(failed) > 1 else ""
-        return f"{first.status} {first.name}" + (f": {detail}" if detail else "") + more
+    if not failed:
+        return None
+    first = failed[0]
+    error = ctest_log.first_error(first.output) if first.output else None
+    started = ctest_log.last_started(first.output) if first.output else None
+    said = [x.strip() for x in first.output if x.strip()]
+    if error:
+        detail, context = error[0].strip(), error[1:]
+    elif started:
+        detail, context = f"last case started: {started}", said[-CONTEXT_LINES:]
+    else:
+        detail, context = (said[0] if said else ""), said[1:]
+    more = f" (+{len(failed) - 1} more failed tests)" if len(failed) > 1 else ""
+    return f"{first.status} {first.name}" + (f": {detail}" if detail else "") + more, context
+
+
+def _test_found(plain: list[str]) -> tuple[str, list[str]] | None:
+    found = _ctest_found(plain)
+    if found:
+        return found
     for module in (unittest_log, pytest_log):
         failures = [f for run in module.parse(plain) for f in run.failures]
         if failures:
             first = failures[0]
             error = module.first_error(first.body)
             more = f" (+{len(failures) - 1} more)" if len(failures) > 1 else ""
-            return f"{first.kind} {first.test}" + (f": {error[0]}" if error else "") + more
+            return f"{first.kind} {first.test}" + (f": {error[0]}" if error else "") + more, error[1:]
     return None
 
 
-def first_line(lines: list[str]) -> tuple[str, str]:
-    """The job's first telling line and where it came from: a failing test,
-    a build error, the CI's own error message, the failing step's first
-    error-like line, or the bare exit code."""
-    plain = [_MARKER.sub("", x) for x in lines]
-    test = _test_line(plain)
-    if test:
-        return test, "test"
+def _after(lines: list[str], start: int) -> list[str]:
+    out = []
+    for x in lines[start + 1:]:
+        if _MARKER.match(x) or len(out) == CONTEXT_LINES:
+            break
+        if x.strip():
+            out.append(x)
+    return out
+
+
+def _build_found(lines: list[str], plain: list[str]) -> tuple[str, list[str]] | None:
     build = build_log.parse(plain)
     errors = [e for step in build.steps for e in step.errors] + build.loose
-    if errors:
-        return _RUNNER_ROOT.sub("", errors[0].text()), "build"
+    if not errors:
+        return None
+    at = next(i for i, x in enumerate(plain) if build_log.match_error(x) == errors[0])
+    return _RUNNER_ROOT.sub("", errors[0].text()), _after(lines, at)
+
+
+def first_found(lines: list[str]) -> tuple[str, str, list[str]]:
+    """The job's first telling line, where it came from and a few lines of
+    its context: a failing test, a build error, the CI's own error message,
+    the failing step's first error-like line, or the bare exit code."""
+    plain = [_MARKER.sub("", x) for x in lines]
+    test = _test_found(plain)
+    if test:
+        return test[0], "test", test[1]
+    build = _build_found(lines, plain)
+    if build:
+        return build[0], "build", build[1]
+    section = [x for x in _section(lines) if x.strip()]
+    tail = section[-CONTEXT_LINES:]
     messages = [m.group("msg").strip() for m in map(_ERROR.match, lines) if m]
     specific = [m for m in messages if m and not _EXIT.match(m)]
     if specific:
-        return specific[0], "error"
-    section = [x.strip() for x in _section(lines) if x.strip()]
-    worded = [x for x in section if _ERROR_WORD.search(x)]
-    if worded or section:
-        return (worded or section[-1:])[0], "step"
-    return (messages[0] if messages else ""), "exit"
+        return specific[0], "error", tail
+    worded = [i for i, x in enumerate(section) if _ERROR_WORD.search(x)]
+    if worded:
+        return section[worded[0]].strip(), "step", _after(section, worded[0])
+    if section:
+        return section[-1].strip(), "step", section[-1 - CONTEXT_LINES:-1]
+    return (messages[0] if messages else ""), "exit", []
 
 
 def classify(job: dict, step: str | None, lines: list[str], line: str, source: str,
@@ -191,15 +227,17 @@ def classify(job: dict, step: str | None, lines: list[str], line: str, source: s
 def digest_job(job: dict, text: str | None, other_failing: list[str]) -> Job:
     step = _failed_step(job)
     lines = clean_lines(text, markers=True) if text else []
+    context = []
     if lines:
-        line, source = first_line(lines)
+        line, source, context = first_found(lines)
     else:
         line, source = f"no logs (job {job.get('conclusion')})", "none"
     kind = classify(job, step, lines, line, source, other_failing)
     if not line:
         line = f"job {job.get('conclusion')}" + (f" at step {step}" if step else "")
     return Job(job.get("name") or "?", job.get("id") or 0, job.get("conclusion") or "?",
-               step, kind, shorten(line, 220))
+               step, kind, shorten(line, 220),
+               [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in context])
 
 
 def _failing(job: dict) -> bool:
@@ -233,6 +271,27 @@ def flows(runs: list[dict]) -> list[Flow]:
     return sorted(out, key=lambda f: f.name)
 
 
+def _headline(job: Job, errors: bool) -> str:
+    step = f", step {job.step}" if errors and job.step else ""
+    return f"  [{job.kind}] {job.name}{step}: {job.line}"
+
+
+def fit_context(rep: Report, budget: int) -> None:
+    """Keep the jobs' context lines, in order, while the job lines and the
+    context together stay within the budget; count the jobs that lost any."""
+    jobs = [j for f in rep.flows for j in f.jobs]
+    left = budget - sum(len(_headline(j, True)) + 1 for j in jobs)
+    for job in jobs:
+        kept = []
+        for line in job.context:
+            left -= len(line) + 7
+            if left < 0:
+                break
+            kept.append(line)
+        rep.context_cut += len(kept) < len(job.context)
+        job.context = kept
+
+
 def report(gh: Gh, number: int, superseded: bool = False) -> Report:
     pull = gh.json(f"pulls/{int(number)}") or {}
     head = pull.get("head") or {}
@@ -257,7 +316,7 @@ def _at(run: dict, head: str) -> str:
     return "the head" if sha == head else (sha[:8] or "?")
 
 
-def describe(rep: Report) -> list[str]:
+def describe(rep: Report, errors: bool = False) -> list[str]:
     red = sum(f.red_now for f in rep.flows)
     running = sum(f.newest.get("status") != "completed" for f in rep.flows)
     closed = "" if rep.state == "open" else f" ({rep.state})"
@@ -271,20 +330,29 @@ def describe(rep: Report) -> list[str]:
                      f"{_at(flow.red, rep.head)}) is superseded by it")
         out.append(line)
         for job in flow.jobs:
-            out.append(f"  [{job.kind}] {job.name}: {job.line}")
+            out.append(_headline(job, errors))
+            out.extend(f"    | {x}" for x in job.context if errors)
         if flow.more_jobs:
             out.append(f"  ... {flow.more_jobs} more failed jobs not read")
         if flow.superseded and not flow.jobs:
             out.append("  (its jobs not read: pass --superseded to read them)")
+    if errors and rep.context_cut:
+        out.append(f"(context cut short for {rep.context_cut} jobs, to about {ERRORS_BYTES} bytes)")
     return out
 
 
-def as_json(rep: Report) -> dict:
-    return {"pull": rep.number, "state": rep.state, "branch": rep.branch, "head": rep.head,
-            "workflows": [{"name": f.name, "newest": _brief(f.newest), "red": _brief(f.red),
-                           "superseded": f.superseded, "red_now": f.red_now,
-                           "jobs": [vars(j) for j in f.jobs], "more_jobs": f.more_jobs}
-                          for f in rep.flows]}
+def as_json(rep: Report, errors: bool = False) -> dict:
+    out = {"pull": rep.number, "state": rep.state, "branch": rep.branch, "head": rep.head,
+           "workflows": [{"name": f.name, "newest": _brief(f.newest), "red": _brief(f.red),
+                          "superseded": f.superseded, "red_now": f.red_now,
+                          "jobs": [_job_json(j, errors) for j in f.jobs],
+                          "more_jobs": f.more_jobs}
+                         for f in rep.flows]}
+    return out | {"context_cut": rep.context_cut} if errors else out
+
+
+def _job_json(job: Job, errors: bool) -> dict:
+    return {k: v for k, v in vars(job).items() if errors or k != "context"}
 
 
 def _brief(run: dict | None) -> dict | None:

@@ -48,10 +48,12 @@ class FakeRun:
     def __call__(self, args, env=None):
         self.calls.append((args, env))
         key = tuple(args[2:4]) if args[0] == sys.executable else None
-        for prefix, (code, out) in self.replies.items():
+        for prefix, (code, out) in sorted(self.replies.items(), key=lambda kv: -len(kv[0])):
             if key == prefix or tuple(args[:len(prefix)]) == prefix:
                 if isinstance(code, Exception):
                     raise code
+                if isinstance(out, list):
+                    out = out.pop(0) if len(out) > 1 else out[0]
                 return subprocess.CompletedProcess(args, code, out, "boom" if code else "")
         raise AssertionError(f"unexpected command {args}")
 
@@ -139,6 +141,41 @@ class MainPullTests(unittest.TestCase):
                     self.assertEqual(hold.inside[-1], ["git", "merge", "--ff-only"])
                 else:
                     self.assertIsNone(hold.inside)
+
+    def test_when_green_waits_once_and_pulls_only_green_and_unclaimed(self):
+        running = json.dumps([dict(GREEN[0], status="in_progress", conclusion="")])
+        red = json.dumps([dict(GREEN[0], conclusion="failure")])
+        cases = [
+            ("pulled", {}, None, "pulled: pulled aaaaaaaaaaaa..bbbbbbbbbbbb", 0),
+            ("pulled after the wait", {("gh", "run", "list"): (0, [running, json.dumps(GREEN)])},
+             None, "pulled: pulled", 1),
+            ("red", {("gh", "run", "list"): (0, [running, red])}, None,
+             "red: CI run 7 for bbbbbbbbbbbb concluded failure", 1),
+            ("claimed", {("tasks", "list"): (0, json.dumps(CLAIM))}, None,
+             "deferred: claims in flight: task_20261203_000000_abcdef (stdio)", 0),
+            ("still running", {("gh", "run", "list"): (0, [running])}, None,
+             "deferred: CI for bbbbbbbbbbbb is in_progress after the wait", 1),
+            ("no run yet", {("gh", "run", "list"): (0, "[]")}, None,
+             "deferred: no push CI run for bbbbbbbbbbbb yet", 0),
+            ("gate unset", {}, "0", "deferred: LLMORC_MAIN_PULL=1 is not set", 0),
+        ]
+        for name, over, gate, expected, watches in cases:
+            with self.subTest(name):
+                run = FakeRun()
+                run.replies.update({("gh", "run", "watch"): (0, ""), **over})
+                sent = []
+                out = io.StringIO()
+                with mock.patch.dict(os.environ, {"LLMORC_MAIN_PULL": gate or "1"}),                         contextlib.redirect_stdout(out):
+                    code = main_pull.main(["--when-green", "--session", "inbox.json"], run,
+                                          FakeHold(run), lambda where, text: sent.append(text) or "")
+                self.assertEqual(sent, [out.getvalue().strip()])
+                self.assertTrue(sent[0].startswith(expected), sent[0])
+                self.assertEqual(len(run.ran("gh", "run", "watch")), watches)
+                pulled = name.startswith("pulled")
+                self.assertEqual(len(run.ran("git", "merge", "--ff-only")), int(pulled))
+                self.assertEqual(code, 0 if pulled else 1)
+                if gate:
+                    self.assertEqual(run.calls, [])
 
     def test_the_pool_locks_refuse_a_pull_while_a_pass_runs(self):
         with tempfile.TemporaryDirectory() as tmp:

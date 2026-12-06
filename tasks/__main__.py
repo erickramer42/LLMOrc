@@ -31,6 +31,9 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks worker-pool --project havne [--max 2] [--timeout 1800]
     python -m tasks worker-pool-health --project havne [--stale-minutes 60] [--errors 3]
     python -m tasks verify --project havne <task_id> [<task_id> ...] [--caller verify]
+    python -m tasks stranded [--minutes 30]
+    python -m tasks hand-off <task_id> --to helper [--minutes 30] [--reason "..."]
+        [--scratch DIR]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -68,6 +71,12 @@ worker-pool-health exits 1 and says why when its health file shows a problem.
 verify posts a second model's check of each blocker stored in the given done
 large diff reads, as pr-watch posts one before a review when the pool's
 check_blockers is on; the pool answers it (ADR-0013).
+stranded prints, as text, each claim with no claim or answer for --minutes
+and each open part held for patterns no worker that claimed or answered
+within --minutes matches. hand-off takes a pull request read's unfinished
+tasks (a split read's parts, else the read): it withdraws each claim idle
+past --minutes, reserves the tasks for <to>-<pr>a, b, ..., about four
+each, and prints a brief per worker (ADR-0042).
 """
 
 import argparse
@@ -78,7 +87,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (pool_budget, pr_actions, pr_ci, pr_notify, pr_reapprove, pr_review, pr_verify,
+from tasks import (board_handoff, pool_budget, pr_actions, pr_ci, pr_notify, pr_reapprove, pr_review, pr_verify,
                    pr_service, pr_watch, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
@@ -100,6 +109,7 @@ def _parser() -> argparse.ArgumentParser:
     _watch_parsers(sub)
     _session_parsers(sub)
     _pool_parsers(sub)
+    _hand_off_parsers(sub)
     return parser
 
 
@@ -220,6 +230,35 @@ def _pool_parsers(sub) -> None:
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
+
+
+def _hand_off_parsers(sub) -> None:
+    st = sub.add_parser("stranded", help="Claims and split parts no worker is moving")
+    ho = sub.add_parser("hand-off", help="Hand a pull request read's unfinished tasks to "
+                        "named workers, with a brief each")
+    for p in (st, ho):
+        p.add_argument("--minutes", type=float, default=board_handoff.MINUTES,
+                       help="idle this long counts as stranded")
+    ho.add_argument("read", help="the read's task id, or one of its parts'")
+    ho.add_argument("--to", required=True, metavar="PREFIX",
+                    help="workers are named PREFIX-<pr>a, PREFIX-<pr>b, ...")
+    ho.add_argument("--reason", help="why each idle claim is withdrawn, kept in its record")
+    ho.add_argument("--scratch", metavar="DIR", help="where each task's scratch file goes")
+
+
+def _hand_off(board: Board, args) -> int:
+    try:
+        if args.command == "stranded":
+            lines = board_handoff.stranded_lines(board_handoff.stranded(board, args.minutes))
+        else:
+            lines = board_handoff.hand_off_lines(board_handoff.hand_off(
+                board, args.read, args.to, args.minutes, args.reason,
+                Path(args.scratch) if args.scratch else None))
+    except (TaskError, OSError, json.JSONDecodeError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print("\n".join(lines))
+    return 0
 
 
 def _session_parsers(sub) -> None:
@@ -399,6 +438,8 @@ def main(argv=None) -> int:
         return _inbox(board, args.project, args.to)
     if args.command in ("ci-wait", "ci-watch"):
         return _ci(board, args)
+    if args.command in ("stranded", "hand-off"):
+        return _hand_off(board, args)
     if args.command == "pr-actions":
         actions = pr_actions.read(pr_actions.path(board, args.project))
         now = datetime.now().astimezone()

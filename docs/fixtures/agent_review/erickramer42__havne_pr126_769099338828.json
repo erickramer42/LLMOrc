@@ -1,0 +1,21 @@
+{
+ "repo": "erickramer42/havne",
+ "pr": 126,
+ "head": "769099338828063fbe21c9bf869f6d7c0f0c1179",
+ "base": "5973af19ae2671cddcd837bda636bf9ef2cc3562",
+ "created_utc": "2026-12-05T14:19:10Z",
+ "round": 4,
+ "read": "full",
+ "standing": [
+  {
+   "severity": "concern",
+   "file": "app/consentflow.cpp",
+   "quote": "            (before.flags & ECUIO_CONVERSATION_NO_NAME) != 0;",
+   "claim": "noName comes from a report read before ecuio_session_security_unlock. If the identity settles between the two calls (unsettled, then none), core refuses with its no-label detail while noName is false. The app then shows the CLI's \"no label was given\" words, which the removed text check used to catch."
+  }
+ ],
+ "review": {
+  "event": "REQUEST_CHANGES",
+  "posted_utc": "2026-12-05T14:24:08Z"
+ }
+}

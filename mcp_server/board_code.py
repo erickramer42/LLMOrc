@@ -13,7 +13,8 @@ from tasks import board as started_board
 from tasks import projects as started_projects
 
 MODULES = ("diff_reader", "adjudication", "tasks.kinds", "tasks.projects", "tasks.quotes",
-           "tasks.board_split", "tasks.board_records", "tasks.board_files", "tasks.board")
+           "tasks.board_context", "tasks.board_split", "tasks.board_records",
+           "tasks.board_files", "tasks.board")
 
 
 class Loaded(NamedTuple):

@@ -73,7 +73,14 @@ task tools pass `worker`, and a pattern `stdio` matches both
 ([ADR-0030](decisions/0030-a-new-worker-name-tool.md)). With
 `split`, a claim by a worker it names splits a pull request read past its
 size line into parts of a few files each
-([ADR-0025](decisions/0025-split-reads.md)).
+([ADR-0025](decisions/0025-split-reads.md)). `"index_reads": true`
+(off by default, the Fortieth Measurement's F1 and F4 in
+[ADR-0002](decisions/0002/m40-read-accuracy.md)) gives each pull request
+read the definitions and callers of the names its changed hunks call or
+define, from the symbol index, as files it may quote (24 at most, listed
+by name under `index_context` in the claim), and splits a read by
+connection: hunks that call each other share a part of at most 400
+changed lines.
 
 ```sh
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--workers <pattern>]
@@ -83,6 +90,8 @@ python -m tasks list --state open [--claimable-by <worker>] [--finished-since <U
 python -m tasks claim <task_id> --worker <name>
 python -m tasks submit-result <task_id> items.json --worker <name> --note "..."
 python -m tasks withdraw|reserve <task_id> ...
+python -m tasks stranded [--minutes 30]                  # claims and split parts no worker is moving
+python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfinished tasks, print a brief per worker
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
@@ -106,6 +115,8 @@ python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a 
 python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
 python scripts/main_pull.py                                                   # CI-gated pull of the serving checkout
+python scripts/main_pull.py --when-green --session <inbox>                  # detached: wait on CI, pull if green and unclaimed, tell the session
+python scripts/approve_at_green.py <n> --head <sha> --body-file <f> --session <inbox>   # detached, after a hand check: approve at green
 ```
 
 Finding numbers in `--refuted` are 0-based; a delta read's earlier
@@ -127,8 +138,9 @@ minutes pass since it first saw the head; a head replaced before then is
 skipped, one in three with an unposted light-model shadow read. A later
 read is full only past 400 changed lines or half the pull request since
 the last full read, or before approving a `safety` or `abi` pull request.
-`"pr_daily_usd"` in the `pool` entry caps one pull request's pool spend
-per day ([ADR-0024](decisions/0024-settled-heads-rare-full-reads-pr-cap.md)).
+`"pr_daily_usd"` in the `pool` entry flags a pull request whose pool
+spend passes it in a day, once, in the pool log and to the project's
+inbox; its reads go on ([ADR-0045](decisions/0045-per-pr-flag-not-cap.md)).
 
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):
@@ -150,7 +162,13 @@ on AC power unless that condition is cleared.
 ## Agent tools
 
 Short answers with no model ([ADR-0007](decisions/0007-agent-tools.md),
-[ADR-0027](decisions/0027-agent-tools-ci.md) for `ci`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0027](decisions/0027-agent-tools-ci.md) and
+[ADR-0038](decisions/0038-agent-tools-ci-errors.md) for `ci`,
+[ADR-0039](decisions/0039-agent-tools-run.md) for `run`,
+[ADR-0040](decisions/0040-agent-tools-review.md) for `review`,
+[ADR-0041](decisions/0041-agent-tools-affected.md) for `affected`,
+[ADR-0046](decisions/0046-agent-tools-moves.md) for `moves`,
+[ADR-0047](decisions/0047-agent-tools-conflicts.md) for `conflicts`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -161,7 +179,13 @@ python -m agent_tools findings <file> --repo <clone> [--commit <sha>]
 python -m agent_tools mutants <plan.json> --worktree <dir>   # --recover after a run that died
 python -m agent_tools where <symbol> [--repo <clone>] [--commit <sha>]
 python -m agent_tools ci <pr> [--repo .] [--superseded]   # failing jobs of each workflow's newest run, via gh
+python -m agent_tools ci <pr> --errors   # also each job's failing step and a few lines around its first error, about 1 KB
 python -m agent_tools usage [--since YYYY-MM-DD]
+python -m agent_tools run [--log <file>] [--cwd <dir>] [--timeout 1800] -- <command> [args]   # full log to a file, about 1 KB of summary
+python -m agent_tools review <pr> [--project <name>] [--head <sha>]   # open review items, each holding at the head or not, about 1 KB
+python -m agent_tools affected <base>..<head> [--repo <clone>]   # the ctest -R pattern and pytest node ids the changed files name
+python -m agent_tools moves <base>..<head> [--repo <clone>] [--ignore-whitespace] [--max-new N]   # whether every removed line is added back, and the new lines, about 1 KB
+python -m agent_tools conflicts <pr|branch> [--onto main] [--repo <clone>] [--resolve-changelog]   # a merge's conflicts, dry-run, one line a file; a CHANGELOG union file
 ```
 
 ## Measurements
@@ -177,5 +201,6 @@ python -m eval_harness.redteam plan|build        # the injection fixtures; --man
 python -m eval_harness.redteam replay <records>  # round-1 records re-judged under j10 and j11
 python -m eval_harness.redteam scan <prs.json> <dir>   # the addressed-text detector over gh pr bodies and <number>.diff files
 python -m eval_harness.outside ...               # other reviewers' findings
+python -m eval_harness.m40_replay --repo <clone> --tasks <board tasks dir>   # the 40th's F2 and F3 over its audit fixture, no model
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
 ```

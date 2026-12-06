@@ -30,9 +30,18 @@ runs), 64% valid and mean recall 0.41 per known bug.
 Each is registered in ADR-0002 with its prediction before any sample.
 
 - **37th:** settled heads, full reads only past a size line or before a
-  `safety`/`abi` approval, and a $25 per-PR daily cap against pool
-  spend; built (ADR-0024), seven local days from the rules' go-live,
-  shadow reads on one in three skipped heads.
+  `safety`/`abi` approval, and a $25 per-PR daily flag (ADR-0045; it
+  was a cap) against pool spend; built (ADR-0024), sample restarted at
+  `d27ac60`: 2026-12-07
+  00:00 to 12-14 00:00 local, shadow reads on one in three skipped heads.
+- **40th:** deterministic fixes for read accuracy (index context,
+  connection splits, unread-code and quoted-text checks, a failing test
+  for a `safety`/`abi` code blocker), replayed on 47 audited findings;
+  the quoted-text and unread-code checks ran and do not ship (4 and 16
+  real findings lost); index context and connection splits re-read
+  against a control and do not ship (0 of 8 targets caught, the
+  control 2; `index_reads` off); the failing test does not ship
+  (it fails for 2 of 3 false blockers as well as all 9 real ones).
 - **35th:** two first readers and frozen code against review churn
   (live after the 37th's sample ends).
 - **36th:** two quotes per blocker and a second model's check against

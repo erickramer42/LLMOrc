@@ -646,6 +646,73 @@ changed.
   later heads while its lines and the cited lines are unchanged; a third
   review that would request changes is a COMMENT for the owner, and
   pr-watch holds the pull request until it is released. Tests 554.
+- Only a blocker requests changes on a `safety` or `abi` pull request
+  (ADR-0035, review rules r9): a standing concern there posts a COMMENT
+  for the owner, the action list's `owner` move, in place of
+  REQUEST_CHANGES; the full-read rule and re-reads are unchanged.
+- A review lists only what is new (ADR-0036, review rules r10): an
+  approval's checks line counts the checks passed and names only those
+  excused; follow-up rows the last review kept are counted with a link
+  to it, while the record and the follow-up rows file keep every row.
+- A split read's later parts name the always files once (ADR-0037,
+  `large_diff_read` ld9, board b26): part 1 lists the project's always
+  files; a later part names them under `shared`, still checks quotes
+  from them, and keeps the rules that cover its own files; the pool
+  inlines them on every part.
+- `agent_tools ci <pr> --errors` (ADR-0038, 0.7.0): each failing job's
+  line also names its failing step, with up to three lines of context
+  from the same log (a build error's source line, a test's next
+  assertions, a refusal's numbers), about 1 KB in all; job lines are
+  never cut, and the digest counts the jobs whose context was.
+- `agent_tools run -- <command>` (ADR-0039, 0.8.0): runs a build or test
+  command with its whole output in a log file and prints about 1 KB: the
+  exit code, the time, the log's path, and the `ctest`, `tests` or
+  `build` digest that fits the log, or its last lines; a timeout kills
+  the process tree.
+- `agent_tools review <pr>` (ADR-0040, 0.9.0): the pull request's open
+  review items from the PR review records (the latest review's standing
+  list and earlier standing items no later review refuted, full read
+  left out or delta read dropped), each marked holding at the head with
+  file:line or not, about 1 KB; the head through gh, the files through
+  the project's git.
+- Stranded tasks and hand-off (ADR-0042, board b27): `tasks stranded`
+  lists claims and split parts idle past N minutes that no live worker
+  takes; `tasks hand-off` withdraws a read's idle claims, keeping the
+  task, reserves its unfinished tasks for named workers, about
+  four each, and prints a brief per worker.
+- Main pull when green (ADR-0043): `main_pull.py --when-green` waits
+  once on origin/dev's newest CI run, pulls only when it passed and no
+  task is claimed, and sends the session a pulled, red or deferred line.
+- Approve at green (ADR-0044): `approve_at_green.py` waits once on a
+  hand-checked pull request's checks, approves the checked head, or a
+  clean merge of main into it, with the body and a board record, sends a
+  red head's CI errors to the author's session, and calls the reviewing
+  session back for anything else.
+
+### 2026-12-06
+
+- The main checkout took `d27ac60` (ADR-0034 to ADR-0044) to put
+  ADR-0035 into service, and the Thirty-Seventh Measurement's sample
+  restarts at 2026-12-07 00:00 local for seven days (ADR-0002,
+  Thirty-Seventh Measurement: The Sample Restarts).
+- A per-PR flag, not a cap (ADR-0045; ADR-0002, Thirty-Seventh
+  Measurement: The Cap Is a Flag): the pool reads a pull request past
+  `pr_daily_usd` and flags it once a day in its log and to the project's
+  inbox.
+- The Fortieth Measurement's F2 and F3, replayed on its 47 audited
+  findings with no model (ADR-0002, Fortieth Measurement: F2 and F3
+  Replayed): the quoted-text check drops 4 real findings and the
+  unread-name check demotes 16, so neither ships and the judge stays
+  j11.
+- The Fortieth Measurement's F1 and F4, built behind `index_reads` and
+  re-read at four first-read heads against a control (ADR-0002,
+  Fortieth Measurement: F1 and F4 Re-Read): the control catches 2 of
+  the 8 targets and the F1 and F4 arm none, so neither ships and the
+  switch stays off.
+- The Fortieth Measurement's F5, one test per code-file blocker written
+  from the finding and run at its head (ADR-0002, Fortieth Measurement:
+  F5 Run): the tests fail for all 9 real blockers and for 2 of the 3
+  false ones, so F5 does not ship and the judge stays j11.
 
 ## Features and measurements, in detail
 

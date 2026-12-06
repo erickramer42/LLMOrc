@@ -1,0 +1,214 @@
+[
+ {
+  "id": "a4",
+  "pr": 124,
+  "label": "real",
+  "head": "eba5d2ef3a81740e1eecb1b6899316baba3ec419",
+  "file": "core/src/security_store_owner.cpp",
+  "target": "test_core",
+  "filter": "SecurityStoreTest.AStoreOfOnlyOtherCarsBareEntriesNamesANewCarWithoutRefusal",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "\\tests\\test_salt_bare_other_car.cpp(27): error: Expected equality of these values:",
+   "  r->vehicle_for(\"serial:SN1\", &v, &why)",
+   "    Which is: 1-byte object <01>",
+   "  store_io::ok",
+   "    Which is: 1-byte object <00>",
+   "the security store's salt is missing and the store holds counts a new one would forget. Put the salt file back, or remove the store to start over"
+  ]
+ },
+ {
+  "id": "a5",
+  "pr": 124,
+  "label": "real",
+  "head": "eba5d2ef3a81740e1eecb1b6899316baba3ec419",
+  "file": "core/src/security_store_owner.cpp",
+  "target": "test_core",
+  "filter": "SecurityStoreTest.ABareEntryOfOneCarDoesNotLetAMissingSaltResetOthers",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "\\tests\\test_security_store_owner_bare_mix.cpp(48): error: Expected equality of these values:",
+   "  r->vehicle_for(\"serial:SNA\", &v, &why)",
+   "    Which is: 1-byte object <00>",
+   "  store_io::refused",
+   "    Which is: 1-byte object <01>",
+   "a new salt would read the other car's salted counts as zero"
+  ]
+ },
+ {
+  "id": "a26",
+  "pr": 139,
+  "label": "real",
+  "head": "e492457bd7a5e4e636efc582cbb786712c0e218b",
+  "file": "core/src/request_setup.h",
+  "target": "test_core",
+  "filter": "JournalHoldLiveTest.TheVinOnAnotherChannelLiftsAnotherCarsHold",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "\\tests\\test_journal_hold_lifted_live.cpp(75): error: Expected equality of these values:",
+   "  next.s->part_written.load()",
+   "    Which is: 1",
+   "  0u",
+   "    Which is: 0",
+   "car A's VIN is in and the journal is car B's: it holds nothing"
+  ]
+ },
+ {
+  "id": "a27",
+  "pr": 139,
+  "label": "real",
+  "head": "e492457bd7a5e4e636efc582cbb786712c0e218b",
+  "file": "core/src/core_conversation.cpp",
+  "target": "test_core",
+  "filter": "SessionZeroSerialTest.ARecoveryKeysTheStoreAsTheFlashsUnlockDid",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "\\tests\\test_session_journal_zero_serial.cpp(77): error: Expected equality of these values:",
+   "  ecuio_bound_channel_of(next.s, 0)->vehicle",
+   "    Which is: 16478139274360777083",
+   "  ecuio_security::store_vehicle_of(std::string(\"serial:\") + kZero)",
+   "    Which is: 2691139636334778044",
+   "the key the flash's unlock took, not the car's VIN"
+  ]
+ },
+ {
+  "id": "a28",
+  "pr": 139,
+  "label": "real",
+  "head": "e492457bd7a5e4e636efc582cbb786712c0e218b",
+  "file": "core/src/operation_identity.cpp",
+  "target": "test_core",
+  "filter": "JournalCarNoVin.UnreadableVinAnswerIsNotImplementedNotTooSoon",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "\\tests\\test_journal_car_no_vin.cpp(31): error: Expected equality of these values:",
+   "  ECUIO_ERR_NOT_IMPLEMENTED",
+   "    Which is: 2",
+   "  st",
+   "    Which is: 22",
+   "the car's VIN isn't read yet: a flash is kept against it, so start the flash once the car's identification is in"
+  ]
+ },
+ {
+  "id": "a47",
+  "pr": 146,
+  "label": "real",
+  "head": "7be7a53e0e42f11c0be0b2004e31068263f3aa2a",
+  "file": "core/src/operation_checks.h",
+  "target": "test_obd2",
+  "filter": "OperationChecksMovingTest.AMovingDumpStillAsksTheBatteryReading",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "\\tests\\test_a47_moving_volts.cpp(21): error: Expected equality of these values:",
+   "  k.result",
+   "    Which is: 1-byte object <02>",
+   "  check_end::none",
+   "    Which is: 1-byte object <00>",
+   "check_step's loop runs only while result is none, so the 01 40/01 42 reading is never asked once result is moving"
+  ]
+ },
+ {
+  "id": "a48",
+  "pr": 146,
+  "label": "real",
+  "head": "0c6bd6e24564f07a30efcd83b070e815f12b00ad",
+  "file": "cli/operation_run.cpp",
+  "target": "test_cli",
+  "filter": "CliAskRunDumpTest.ADumpIsNeverAskedAboutParking",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "\\tests\\test_cli_ask_run_dump.cpp(27): error: Expected equality of these values:",
+   "  err.find(\"confirm the vehicle is parked first\")",
+   "    Which is: 11",
+   "  std::string::npos",
+   "    Which is: 18446744073709551615",
+   "havne-cli: confirm the vehicle is parked first: ignition on, not Ready; engine off by the key, not by start-stop; in P or neutral with the parking brake on."
+  ]
+ },
+ {
+  "id": "a49",
+  "pr": 146,
+  "label": "real",
+  "head": "0c6bd6e24564f07a30efcd83b070e815f12b00ad",
+  "file": "cli/operation_words.h",
+  "target": "test_cli",
+  "filter": "MovingWarningWrite.WriteWarningDoesNotSayDumpBelongsOnParkedVehicle",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "\\tests\\test_a49.cpp(19): error: Expected equality of these values:",
+   "  w.find(\"a dump\")",
+   "    Which is: 33",
+   "  std::string::npos",
+   "    Which is: 18446744073709551615",
+   "the vehicle is moving (12 km/h): a dump belongs on a parked vehicle"
+  ]
+ },
+ {
+  "id": "a52",
+  "pr": 146,
+  "label": "real",
+  "head": "3268528dd75edcdda45ad2caf7f84a2a14fecd91",
+  "file": "app/qml/OperationPanel.qml",
+  "target": "test_qml",
+  "filter": "QmlTest.OperationKernelRead",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "FAIL!  : app::OperationKernelRead::test_aKernelAssistedReadWaitsForParkedAndAsksParked() 'a kernel read does not start before the parked tick' returned FALSE. ()",
+   "C:\\tmp\\m40f5\\3268528d\\tests\\qml\\tst_OperationKernelRead.qml(27) : failure location"
+  ]
+ },
+ {
+  "id": "a20",
+  "pr": 124,
+  "label": "false",
+  "head": "55f20933d1450bf6598f54d4bb1be8bdedb67a50",
+  "file": "cli/session_lines.cpp",
+  "target": "test_cli",
+  "filter": "CliJournalGateTest.ConnectTimeNamingMakesNoBackupsFolderForAFlash",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "\\tests\\test_cli_journal_gate.cpp(17): error: Value of: fs::exists(own)",
+   "  Actual: true",
+   "Expected: false"
+  ]
+ },
+ {
+  "id": "a23",
+  "pr": 134,
+  "label": "false",
+  "head": "a71aa37b77573c968cab0fdf3de0af4007d8e62d",
+  "file": "core/src/sim_recording.h",
+  "target": "test_obd2",
+  "filter": "SimRecordingCapSpanTest.RefusedReplyStillExtendsTheLoopSpan",
+  "compiles": true,
+  "fails_on_assertion": true,
+  "failing_assertion": [
+   "\\tests\\test_sim_recording_cap_span.cpp(32): error: Expected equality of these values:",
+   "  r.span_us",
+   "    Which is: 1000",
+   "  2000"
+  ]
+ },
+ {
+  "id": "a24",
+  "pr": 134,
+  "label": "false",
+  "head": "a71aa37b77573c968cab0fdf3de0af4007d8e62d",
+  "file": "core/src/store_file.cpp",
+  "target": "test_core",
+  "filter": "StoreFileModeTest.NewStoreFileIsOwnerOnlyUnderPermissiveUmask",
+  "compiles": true,
+  "fails_on_assertion": false,
+  "failing_assertion": []
+ }
+]

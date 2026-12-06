@@ -1,0 +1,30 @@
+{
+ "repo": "erickramer42/havne",
+ "pr": 126,
+ "head": "f579b0dd9e24995d759094301da1793e9d17fd70",
+ "base": "5973af19ae2671cddcd837bda636bf9ef2cc3562",
+ "created_utc": "2026-12-05T18:59:13Z",
+ "round": 6,
+ "read": "delta",
+ "delta_from": "bdfd29eff308a9e353ec4cebcfc315be65414409",
+ "earlier_findings": [
+  {
+   "severity": "concern",
+   "file": "app/consentflow.cpp",
+   "quote": "            rc == ECUIO_ERR_INVALID_ARGUMENT &&",
+   "claim": "noName is now read from a report taken after ecuio_session_security_unlock returns and after ending.unlock(). If the identity moves between judge's wanted_identity read and this read, the app gives the wrong words for the refusal. For example, a link recovery re-asks 22 F18C or 09 02, so found or none turns unsettled and then settles differently. The app can then show the no-name words for an undeclared-level refusal, or the core words for a no-name refusal. core.h now promises the after-read is the name's, but nothing pins the identity between the two reads."
+  }
+ ],
+ "standing": [
+  {
+   "severity": "concern",
+   "file": "core/include/ecuio/core.h",
+   "quote": "    uint32_t flags;          /* ECUIO_CONVERSATION_NOT_KEPT */",
+   "claim": "The report's flags now document only ECUIO_CONVERSATION_NOT_KEPT; a caller outside the files read here that still tests the dropped no-name bit, in havne-cli or the Python package, no longer compiles or no longer sees the bit, so check those callers moved to the unlock answer's flags."
+  }
+ ],
+ "review": {
+  "event": "REQUEST_CHANGES",
+  "posted_utc": "2026-12-05T19:04:12Z"
+ }
+}

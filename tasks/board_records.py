@@ -98,12 +98,17 @@ def _bundle(task: dict, directory: Path) -> dict:
     if task.get("diff"):
         bundle["diff"] = {"read_from": str(directory / task["diff"]["path"]),
                           **_diff_stats(task["diff"])}
-    bundle["files"] = task["claim"]["files"]
+    shared = (task.get("part") or {}).get("shared") or []
+    bundle["files"] = [f for f in task["claim"]["files"] if f["path"] not in shared]
+    if shared:
+        bundle["shared"] = [f for f in task["claim"]["files"] if f["path"] in shared]
     if "findings" in task["payload"]:
         bundle["findings"] = [{"index": i, **f}
                               for i, f in enumerate(task["payload"]["findings"])]
     if task["payload"].get("whole"):
         bundle["whole"] = task["payload"]["whole"]
+    if (task.get("context") or {}).get("names"):
+        bundle["index_context"] = task["context"]["names"]
     if task.get("part"):
         bundle["part"] = {k: task["part"][k] for k in ("number", "of", "read")}
     if task["payload"].get("earlier"):
@@ -150,6 +155,10 @@ def _view(task: dict) -> dict:
     if task.get("claims"):
         view["expired_claims"] = [{k: c[k] for k in ("worker", "claimed_utc", "expired_utc")}
                                   for c in task["claims"]]
+    if task.get("withdrawn_claims"):
+        view["withdrawn_claims"] = [{k: c[k] for k in ("worker", "claimed_utc", "withdrawn_utc",
+                                                       "reason")}
+                                    for c in task["withdrawn_claims"]]
     if task.get("superseded_claims"):
         view["superseded_claims"] = [{k: c.get(k) for k in ("worker", "claimed_utc", "code",
                                                             "superseded_utc")}

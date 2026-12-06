@@ -11,8 +11,13 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools mutants <plan.json> --worktree W [--no-baseline]
     python -m agent_tools mutants --recover --worktree W
     python -m agent_tools where <symbol> [--repo R] [--commit HEAD]
-    python -m agent_tools ci <pr> [--repo .] [--superseded]
+    python -m agent_tools ci <pr> [--repo .] [--superseded] [--errors]
     python -m agent_tools usage [--since YYYY-MM-DD]
+    python -m agent_tools run [--log F] [--cwd D] [--timeout 1800] -- <command> [args ...]
+    python -m agent_tools review <pr> [--project P] [--head SHA]
+    python -m agent_tools affected <base>..<head> [--repo R]
+    python -m agent_tools moves <base>..<head> [--repo R] [--ignore-whitespace] [--max-new N]
+    python -m agent_tools conflicts <pr|branch> [--onto main] [--repo R] [--resolve-changelog]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -33,8 +38,56 @@ ci reads a pull request's CI through gh, GET only: each workflow's newest
 run, and for a red one each failing job with its first error line and a
 class (infra, refusal, real, rollup, other); a red run a newer run
 superseded is named, its jobs read only with --superseded or while the
-newer run is still running. It exits 1 when a workflow's newest run is
-red, and 2 when gh fails or the branch has no workflow runs.
+newer run is still running. With --errors each such job also names its
+failing step and gives a few lines of context around its first error,
+about 1 KB in all. It exits 1 when a workflow's newest run is red, and 2
+when gh fails or the branch has no workflow runs.
+run runs one command (no shell, stdin closed) with its whole output in a
+log file, a new one under logs/agent_tools_run unless --log names one (the
+newest 50 there are kept), and prints about 1 KB: the exit code, the time,
+the log's path and size, and the digest of ctest, tests or build that fits
+the log, or its last lines when the command failed and none fits. A
+timeout kills the command's whole process tree. It exits 1 when the
+command failed or timed out or the digest names a failure, and 2 when
+the command cannot start.
+review lists a pull request's open review items from the PR review
+records: what stands on the latest review, and each earlier standing item
+no later review refuted, no later full read left out and no later delta
+read dropped (reviews posted outside the records are not seen). Each is
+marked holding at the head (its quote is in its file there, with
+file:line) or not (quote gone, file gone), about 1 KB. The head comes from gh unless
+--head names it; the files from the project's clone. It exits 1 when an
+item holds at the head, and 2 when there is no posted review or gh, the
+records or git cannot answer.
+affected lists the tests a git range's changed files name, about 1 KB: one
+ctest -R pattern and the pytest node ids. A file names a test through its
+Testing: header (at the head, or the base for a deleted file), a CMake
+add_test whose command names the file, or by being a test file itself (a
+pytest file, a conftest, a C or C++ file with TEST macros). A file that
+names none is listed as such, never guessed at. It exits 1 when a changed
+file names no test, and 2 when the repository or range cannot be read.
+moves says whether a git range only moves lines: each removed line must
+be added back somewhere in the range (a line multiset, whitespace kept,
+blank-only lines not counted; --ignore-whitespace trims ends and
+collapses runs), a removed binary file's blob must be added back. It
+lists each removed line not added back (base file:line), each mode
+change and each added line that is new (head file:line), grouped by
+file, about 1 KB. It exits 1 when a removed line is not added back, or
+when more lines are new than --max-new allows, and 2 when the repository
+or range cannot be read.
+conflicts dry-runs merging a pull request's head (fetched from the remote,
+with --onto's branch, writing no ref and no FETCH_HEAD) or a local branch
+(onto <remote>/<onto>, else <onto>) with git merge-tree: no checkout, no
+worktree. One line per conflicted file: its kind (content, modify/delete,
+...), its conflict hunks, each side's last commit on it since the merge base
+and how many, and whether only Markdown conflicts. --resolve-changelog
+writes each conflicted CHANGELOG.md's union to a file under
+logs/agent_tools_conflicts (--out-dir): the Unreleased bullets of both
+sides less what either removed, exact repeats dropped, near repeats kept
+side by side inside conflict markers for a person to pick; it refuses when
+both sides change text outside those bullets. It exits 0 when the merge is
+clean, 1 when it conflicts, and 2 when the repository, pull request or
+commits cannot be read.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what); usage counts it.
 From any directory, `python <repo>/agent_tools` works the same.
@@ -52,9 +105,10 @@ _PACKAGE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
-from agent_tools import (VERSION, build_log, ci, ctest_log, findings, mutants,  # noqa: E402
-                         ninja_state, pytest_log, unittest_log, usage_log, where)
-from agent_tools.logtext import read_log  # noqa: E402
+from agent_tools import (VERSION, affected, build_log, ci, conflicts, ctest_log,  # noqa: E402
+                         findings, moves, mutants, ninja_state, pytest_log, review, runlog,
+                         unittest_log, usage_log, where)
+from agent_tools.logtext import read_log, shorten  # noqa: E402
 
 _MAX_FAILURES = 15
 _MAX_NOT_RUN = 10
@@ -106,22 +160,22 @@ def _runs_named(py_runs, pt_runs) -> str:
     return ", ".join(named)
 
 
-def ctest_command(args) -> int:
-    log = Path(args.log)
-    lines = read_log(log)
+def ctest_digest(log: Path, lines: list[str], build_dir, config: str,
+                 no_stale: bool) -> tuple[list[str], bool, dict]:
+    """A ctest log's digest, whether anything failed, and its JSON answer."""
     run = ctest_log.parse(lines)
     failed = run.failures()
     # A Python test run under ctest is already digested as its ctest failure
     py_runs, pt_runs = _python_runs(lines, [result.output for result in failed])
-    tree = None if args.no_stale else _tree(args.build_dir or run.project)
+    tree = None if no_stale else _tree(build_dir or run.project)
     out = [_ctest_header(run, log)]
     stale_found = False
     for result in failed[:_MAX_FAILURES]:
         out += ctest_log.describe(result)
         if tree is not None:
-            lines, stale = _binary_lines(tree, result.name, args.config, log)
+            found, stale = _binary_lines(tree, result.name, config, log)
             stale_found |= stale
-            out += lines
+            out += found
     if len(failed) > _MAX_FAILURES:
         rest = failed[_MAX_FAILURES:]
         out.append(f"... {len(rest)} more failed: " + ", ".join(r.name for r in rest[:30]))
@@ -129,7 +183,7 @@ def ctest_command(args) -> int:
         names = ", ".join(f"{n} ({why})" for _, n, why in run.not_run[:_MAX_NOT_RUN])
         more = len(run.not_run) - _MAX_NOT_RUN
         out.append(f"not run: {names}" + (f", +{more} more" if more > 0 else ""))
-    if failed and tree is None and not args.no_stale:
+    if failed and tree is None and not no_stale:
         out.append("stale check skipped: no build directory (pass --build-dir)")
     if stale_found:
         out.append("a failed test's binary is stale now: rebuild before reading these failures")
@@ -138,14 +192,24 @@ def ctest_command(args) -> int:
     if (py_runs or pt_runs) and not run.results and run.total is None:
         out = [f"log {log.name} ({_kb(log)}): no ctest results, {_runs_named(py_runs, pt_runs)}"]
     any_failed = _with_python(out, py_runs, pt_runs, bool(failed))
-    if args.json:
-        return _json({"failed": [dataclasses.asdict(r) | {"first_error": ctest_log.first_error(
+    return out, any_failed, {
+        "failed": [dataclasses.asdict(r) | {"first_error": ctest_log.first_error(
             r.output) if r.output else []} for r in failed],
-            "unittest": [dataclasses.asdict(r) for r in py_runs],
-            "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out},
-            1 if any_failed else 0)
+        "unittest": [dataclasses.asdict(r) for r in py_runs],
+        "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out}
+
+
+def _answer(args, out: list[str], failed: bool, payload: dict) -> int:
+    if args.json:
+        return _json(payload, 1 if failed else 0)
     print("\n".join(out))
-    return 1 if any_failed else 0
+    return 1 if failed else 0
+
+
+def ctest_command(args) -> int:
+    log = Path(args.log)
+    return _answer(args, *ctest_digest(log, read_log(log), args.build_dir, args.config,
+                                       args.no_stale))
 
 
 def _binary_lines(tree, test_name: str, config: str, log: Path) -> tuple[list[str], bool]:
@@ -161,9 +225,8 @@ def _binary_lines(tree, test_name: str, config: str, log: Path) -> tuple[list[st
     return ["  " + x for x in lines], bool(report.stale or report.missing)
 
 
-def build_command(args) -> int:
-    log = Path(args.log)
-    lines = read_log(log)
+def build_digest(log: Path, lines: list[str], build_dir) -> tuple[list[str], bool, dict]:
+    """A build log's digest, whether anything failed, and its JSON answer."""
     run = build_log.parse(lines)
     py_runs, pt_runs = _python_runs(lines, [])
     failed = bool(run.steps or run.loose)
@@ -172,38 +235,44 @@ def build_command(args) -> int:
     out = [head] + build_log.describe(run)
     if run.stopped:
         out.append(run.stopped)
-    tree = _tree(args.build_dir)
+    tree = _tree(build_dir)
     if tree is not None:
         for step in run.steps[:5]:
             target = tree.path(step.target)
             if target in tree.edges and "LINKER" in tree.edges[target].rule:
                 out += ninja_state.describe(tree, ninja_state.check(tree, target))
     failed = _with_python(out, py_runs, pt_runs, failed)
-    if args.json:
-        return _json({"steps": [dataclasses.asdict(s) for s in run.steps],
-                      "other_errors": [dataclasses.asdict(e) for e in run.loose[:50]],
-                      "warnings": run.warnings,
-                      "unittest": [dataclasses.asdict(r) for r in py_runs],
-                      "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out},
-                     1 if failed else 0)
-    print("\n".join(out))
-    return 1 if failed else 0
+    return out, failed, {"steps": [dataclasses.asdict(s) for s in run.steps],
+                         "other_errors": [dataclasses.asdict(e) for e in run.loose[:50]],
+                         "warnings": run.warnings,
+                         "unittest": [dataclasses.asdict(r) for r in py_runs],
+                         "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out}
+
+
+def build_command(args) -> int:
+    log = Path(args.log)
+    return _answer(args, *build_digest(log, read_log(log), args.build_dir))
+
+
+def tests_digest(log: Path, lines: list[str]) -> tuple[list[str], bool, dict] | None:
+    """A pytest or unittest log's digest, whether anything failed, and its JSON answer;
+    None when the log holds no such run."""
+    py_runs, pt_runs = _python_runs(lines, [])
+    if not (py_runs or pt_runs):
+        return None
+    out = [f"tests {log.name} ({_kb(log)}): {_runs_named(py_runs, pt_runs)}"]
+    failed = _with_python(out, py_runs, pt_runs, False)
+    return out, failed, {"unittest": [dataclasses.asdict(r) for r in py_runs],
+                         "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out}
 
 
 def tests_command(args) -> int:
     log = Path(args.log)
-    py_runs, pt_runs = _python_runs(read_log(log), [])
-    if not (py_runs or pt_runs):
+    digest = tests_digest(log, read_log(log))
+    if digest is None:
         print(f"no pytest or unittest results in {log.name}", file=sys.stderr)
         return 2
-    out = [f"tests {log.name} ({_kb(log)}): {_runs_named(py_runs, pt_runs)}"]
-    failed = _with_python(out, py_runs, pt_runs, False)
-    if args.json:
-        return _json({"unittest": [dataclasses.asdict(r) for r in py_runs],
-                      "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out},
-                     1 if failed else 0)
-    print("\n".join(out))
-    return 1 if failed else 0
+    return _answer(args, *digest)
 
 
 def _stale_targets(tree, names, config) -> list[str]:
@@ -315,10 +384,12 @@ def ci_command(args) -> int:
     if not rep.flows:
         print(f"no workflow runs on {rep.branch}", file=sys.stderr)
         return 2
-    out = ci.describe(rep)
+    if args.errors:
+        ci.fit_context(rep, ci.ERRORS_BYTES)
+    out = ci.describe(rep, args.errors)
     status = 1 if any(f.red_now for f in rep.flows) else 0
     if args.json:
-        return _json(ci.as_json(rep) | {"digest": out}, status)
+        return _json(ci.as_json(rep, args.errors) | {"digest": out}, status)
     print("\n".join(out))
     return status
 
@@ -342,6 +413,133 @@ def usage_command(args) -> int:
                       "commands": usage_log.as_json(tallies), "digest": out}, 0)
     print("\n".join(out))
     return 0
+
+
+def review_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        head, state = (args.head, "head given") if args.head else review.pull_head(
+            proj.github, args.pr)
+        repo = review.repo_at(proj, head)
+        rep = review.report(proj.github, args.pr, state, repo)
+    except (review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"cannot list review items: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if any(i.state == review.HOLDS for i in rep.items) else 0
+    if args.json:
+        return _json(review.as_json(rep) | {"digest": review.describe(rep)}, status)
+    print("\n".join(review.describe(rep)))
+    return status
+
+
+def affected_command(args) -> int:
+    try:
+        answer = affected.find(args.repo, args.range)
+    except affected.AffectedError as exc:
+        print(f"cannot list affected tests: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if affected.unmapped(answer) else 0
+    head, body = affected.describe(answer)
+    out, cut = runlog.fit(head, body)
+    if cut:
+        out.append(f"... {cut} more files (--json lists each)")
+    if args.json:
+        return _json(affected.as_json(answer) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
+def moves_command(args) -> int:
+    if args.max_new is not None and args.max_new < 0:
+        print("--max-new must be 0 or more", file=sys.stderr)
+        return 2
+    try:
+        answer = moves.find(args.repo, args.range, args.ignore_whitespace)
+    except moves.MovesError as exc:
+        print(f"cannot check moves: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if moves.failed(answer, args.max_new) else 0
+    head, body = moves.describe(answer, args.max_new)
+    out, cut = runlog.fit(head, body)
+    if cut:
+        out.append(f"... {cut} more lines (--json lists each)")
+    if args.json:
+        return _json(moves.as_json(answer, args.max_new) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
+def conflicts_command(args) -> int:
+    try:
+        head, onto = conflicts.sides(args.repo, args.target, args.onto, args.remote)
+        answer = conflicts.dry_run(args.repo, head, onto)
+        if args.resolve_changelog:
+            conflicts.resolve_changelogs(args.repo, answer, Path(args.out_dir))
+    except (conflicts.ConflictsError, where.WhereError, OSError) as exc:
+        print(f"cannot dry-run the merge: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if answer.conflicts else 0
+    head_lines, body = conflicts.describe(answer)
+    out, cut = runlog.fit(head_lines, body, 1536)
+    if cut:
+        out.append(f"... {cut} more lines (--json lists each file)")
+    if args.json:
+        return _json(conflicts.as_json(answer) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
+def _run_digest(log: Path, lines: list[str], ok: bool) -> tuple[str, list[str], bool]:
+    """The digest command that fits the log, its lines, and whether they name a failure."""
+    ctest_run = ctest_log.parse(lines)
+    if ctest_run.results or ctest_run.total is not None:
+        out, failed, _ = ctest_digest(log, lines, None, "Release", True)
+        return "ctest", out, failed
+    build = build_log.parse(lines)
+    tests = tests_digest(log, lines)
+    if tests is not None and not build.steps:
+        return "tests", tests[0], tests[1]
+    if not ok and (build.steps or build.loose):
+        out, failed, _ = build_digest(log, lines, None)
+        return "build", out, failed
+    if not ok:
+        last = runlog.tail(lines)
+        return "", ["no build errors or test results recognized; " + (
+            "the log's last lines:" if last else "the log is empty")] + last, False
+    return "", [], False
+
+
+def run_command(args) -> int:
+    argv = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
+    if not argv:
+        print("run needs a command: run [options] -- <command> [arguments]", file=sys.stderr)
+        return 2
+    log = (Path(args.log) if args.log else runlog.DEFAULT_DIR / runlog.log_name(argv)).absolute()
+    try:
+        ran = runlog.run_to_file(argv, log, args.cwd, args.timeout)
+    except OSError as exc:
+        print(f"cannot run {argv[0]}: {exc}", file=sys.stderr)
+        return 2
+    if not args.log:
+        runlog.prune(log.parent)
+    args.log = str(log)
+    kind, body, failed = _run_digest(log, read_log(log), ran.status == 0)
+    failed = failed or ran.status != 0
+    ended = (f"exit {ran.status}" if ran.status is not None
+             else f"killed at the {args.timeout:g} s timeout")
+    head = [shorten(f"run: {ended} after {ran.secs:.1f} s: {' '.join(argv)}", runlog.LINE_CHARS),
+            f"log: {log} ({_kb(log)})"]
+    out, cut = runlog.fit(head, body)
+    if cut:
+        out.append(f"... {cut} more lines: python -m agent_tools {kind} {log}" if kind
+                   else f"... {cut} more lines in the log")
+    if args.json:
+        return _json({"argv": argv, "exit": ran.status, "timed_out": ran.status is None,
+                      "secs": round(ran.secs, 3), "log": str(log),
+                      "log_bytes": log.stat().st_size, "digest_kind": kind or None,
+                      "cut": cut, "digest": out}, 1 if failed else 0)
+    print("\n".join(out))
+    return 1 if failed else 0
 
 
 def _json(payload: dict, status: int) -> int:
@@ -389,9 +587,38 @@ def parse(argv=None) -> argparse.Namespace:
     g.add_argument("--repo", default=".", help="a checkout, or OWNER/NAME (default: here)")
     g.add_argument("--superseded", action="store_true",
                    help="also read the jobs of a red run a newer run superseded")
+    g.add_argument("--errors", action="store_true",
+                   help="each failed job's step and a few lines around its first error")
     u = sub.add_parser("usage", help="Calls counted in the local usage log")
     u.add_argument("--since", default="", help="a UTC date, YYYY-MM-DD")
-    for p in (c, b, t, s, f, m, w, g, u):
+    r = sub.add_parser("run", help="Run a build or test command: its log to a file, a summary")
+    r.add_argument("--log", help="the log file (default: a new file under logs/agent_tools_run)")
+    r.add_argument("--cwd", help="the directory to run in (default: here)")
+    r.add_argument("--timeout", type=float, default=1800,
+                   help="seconds before the process tree is killed; 0 for none (default 1800)")
+    r.add_argument("cmd", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
+    v = sub.add_parser("review", help="A pull request's open review items, checked at its head")
+    v.add_argument("pr", type=int)
+    v.add_argument("--project", help="the projects.json project (default: the one with github)")
+    v.add_argument("--head", help="the commit to check at (default: the head, through gh)")
+    a = sub.add_parser("affected", help="The tests a git range's changed files name")
+    a.add_argument("range", help="base..head, or base...head from their merge base")
+    a.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    o = sub.add_parser("moves", help="Whether a git range only moves lines, and its new lines")
+    o.add_argument("range", help="base..head, or base...head from their merge base")
+    o.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    o.add_argument("--ignore-whitespace", action="store_true",
+                   help="match lines with their ends trimmed and inner runs of whitespace as one")
+    o.add_argument("--max-new", type=int, help="exit 1 when more added lines than this are new")
+    k = sub.add_parser("conflicts", help="A merge's conflicts, dry-run with git merge-tree")
+    k.add_argument("target", help="a pull request number (fetched) or a local branch or commit")
+    k.add_argument("--onto", default="main", help="the branch merged in (default: main)")
+    k.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    k.add_argument("--remote", default="origin")
+    k.add_argument("--resolve-changelog", action="store_true",
+                   help="write each conflicted CHANGELOG.md's Unreleased union to a file")
+    k.add_argument("--out-dir", default=str(conflicts.DEFAULT_DIR))
+    for p in (c, b, t, s, f, m, w, g, u, r, v, a, o, k):
         p.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
@@ -407,7 +634,10 @@ def dispatch(args) -> int:
         return 2
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
-            "where": where_command, "ci": ci_command, "usage": usage_command}[args.command](args)
+            "where": where_command, "ci": ci_command, "usage": usage_command,
+            "run": run_command, "review": review_command,
+            "affected": affected_command, "moves": moves_command,
+            "conflicts": conflicts_command}[args.command](args)
 
 
 def main(argv=None) -> int:

@@ -282,6 +282,8 @@ class HealthTests(unittest.TestCase):
                 self.assertEqual(pr_actions.classify(step, failed)[0], move)
         self.assertEqual(pr_actions.classify("reviewed: COMMENT at abc", in_part=True)[0],
                          "reviewer")
+        self.assertEqual(pr_actions.classify("reviewed: COMMENT at abc", for_owner=True)[0],
+                         "owner")
 
     def test_each_threshold_alerts_with_its_reason(self):
         cases = [

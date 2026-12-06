@@ -26,14 +26,13 @@ import json
 import os
 import re
 import shlex
-import signal
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_tools import build_log, ctest_log
+from agent_tools import build_log, ctest_log, runlog
 from agent_tools.logtext import clean_lines, shorten
 
 DEFAULT_SHELL = ["bash", "-c"]
@@ -146,10 +145,7 @@ def run_command(argv: list, cwd: Path, timeout: float) -> tuple[int | None, str]
         out, _ = proc.communicate(timeout=timeout)
         return proc.returncode, out
     except subprocess.TimeoutExpired:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
-        else:
-            os.killpg(proc.pid, signal.SIGKILL)
+        runlog.kill_tree(proc)
         out, _ = proc.communicate()
         return None, out
 

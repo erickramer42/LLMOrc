@@ -49,23 +49,29 @@ class FakeGh:
 
 
 class JobDigestTest(unittest.TestCase):
-    def test_each_recorded_job_gets_its_class_and_first_line(self):
+    def test_each_recorded_job_gets_its_class_first_line_and_context(self):
         cases = [
             ("47475688241", 145534586395, "real",
-             "tests/test_session_recovery_image.cpp:257: trigraph"),
+             "tests/test_session_recovery_image.cpp:257: trigraph", "257 |"),
             ("47475688241", 145534586415, "real",
-             "tests/test_session_recovery_image.cpp:257: trigraph ignored [-Werror,-Wtrigraphs]"),
+             "tests/test_session_recovery_image.cpp:257: trigraph ignored [-Werror,-Wtrigraphs]",
+             "257 |"),
             ("47459985143", 145483074058, "real",
-             "Failed TurnScriptsTest.SelfTest: turn scripts selftest: --run passes the exit code on"),
+             "Failed TurnScriptsTest.SelfTest: turn scripts selftest: --run passes the exit code on",
+             "turn scripts selftest: --run's result"),
             ("47459985143", 145483074166, "real",
-             "Timeout QmlTest.phone: last case started: app::PhoneConnect::test_theListsSayTheSet"),
+             "Timeout QmlTest.phone: last case started: app::PhoneConnect::test_theListsSayTheSet",
+             "PASS   : app::PhoneConnect::"),
             ("47404148252", 145290117526, "refusal",
-             "the branch grows the test suite; cut as many cases and lines as it adds"),
-            ("47459985143", 145489820326, "rollup", "FAILED   macos-build (2/2): completed failure"),
-            ("47463154470", 145493564634, "real", "tidy        FAIL  1 function(s) past a size"),
-            ("47409038911", 145307987382, "infra", "no logs (job cancelled)"),
+             "the branch grows the test suite; cut as many cases and lines as it adds",
+             "test_lines: 218143 -> 218182"),
+            ("47459985143", 145489820326, "rollup", "FAILED   macos-build (2/2): completed failure",
+             "FAILED   win-build (1/2)"),
+            ("47463154470", 145493564634, "real", "tidy        FAIL  1 function(s) past a size",
+             "cli/operation_lines.h"),
+            ("47409038911", 145307987382, "infra", "no logs (job cancelled)", None),
         ]
-        for run, job_id, kind, line in cases:
+        for run, job_id, kind, line, context in cases:
             with self.subTest(job=job_id):
                 job, others = recorded_job(run, job_id)
                 log = FIXTURES / f"job_{job_id}.txt"
@@ -73,6 +79,8 @@ class JobDigestTest(unittest.TestCase):
                 got = ci.digest_job(job, text, others)
                 self.assertEqual(got.kind, kind)
                 self.assertTrue(got.line.startswith(line), got.line)
+                self.assertEqual(got.context[0][:len(context)] if got.context else None, context)
+                self.assertLessEqual(len(got.context), ci.CONTEXT_LINES)
 
     def test_infra_failures_are_told_from_the_step_or_its_text(self):
         stamp = "2026-12-05T01:00:00.0000000Z "
@@ -134,6 +142,33 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("0 red now, 1 running", out)
         self.assertIn("[real] core-and-tests:", out)
+
+    def test_errors_name_the_step_and_give_context_only_when_asked(self):
+        older = [r for r in self.runs["workflow_runs"] if r["created_at"] < "2026-12-05T04"]
+        _, plain, _ = self.call(FakeGh(self.answers(older)))
+        status, out, _ = self.call(FakeGh(self.answers(older)), "--errors")
+        self.assertEqual(status, 1)
+        self.assertNotIn("    | ", plain)
+        self.assertIn("[real] core-and-tests, step Build core + tests (no Qt present): tests/", out)
+        self.assertIn("    | 257 |", out)
+        _, raw, _ = self.call(FakeGh(self.answers(older)), "--json")
+        _, both, _ = self.call(FakeGh(self.answers(older)), "--errors", "--json")
+        jobs = [j for f in json.loads(raw)["workflows"] for j in f["jobs"]]
+        self.assertFalse([j for j in jobs if "context" in j])
+        jobs = [j for f in json.loads(both)["workflows"] for j in f["jobs"]]
+        self.assertTrue(jobs[0]["context"][0].startswith("257 |"))
+
+    def test_errors_keep_every_job_line_and_cut_context_to_the_budget(self):
+        jobs = [ci.Job(f"job {n}", n, "failure", "Run tests", "real", "x" * 100, ["y" * 160] * 3)
+                for n in range(3)]
+        rep = ci.Report(1, "open", "b", "h", [ci.Flow("CI", {}, {}, False, jobs)])
+        ci.fit_context(rep, ci.ERRORS_BYTES)
+        out = ci.describe(rep, errors=True)
+        blocks = [x for x in out if x.startswith("  ")]
+        self.assertLessEqual(sum(len(x) + 1 for x in blocks), ci.ERRORS_BYTES)
+        self.assertEqual(len([x for x in blocks if x.startswith("  [real]")]), 3)
+        self.assertEqual([len(j.context) for j in jobs], [3, 0, 0])
+        self.assertEqual(out[-1], f"(context cut short for 2 jobs, to about {ci.ERRORS_BYTES} bytes)")
 
     def test_an_old_gh_without_the_escape_flag_still_reads_logs(self):
         older = [r for r in self.runs["workflow_runs"] if r["created_at"] < "2026-12-05T04"]

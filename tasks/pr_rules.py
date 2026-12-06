@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r8 (ADR-0013, ADR-0026, ADR-0028, ADR-0034): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r10 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -11,7 +11,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r8"
+REVIEW_RULES = "r10"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
@@ -355,12 +355,32 @@ def refutations(board: Board, view: dict, record: dict, refuted: Dict[int, str],
     return view, out, reread
 
 
+def last_followups(repo: str, records: List[dict]) -> Optional[Tuple[str, Set[Tuple[str, str]]]]:
+    """The link to the pull request's latest posted review of a read, and
+    the file and quote of each follow-up it kept; None before one."""
+    reviews = [r for rec in records for r in list(rec.get("earlier") or []) + [rec.get("review")]
+               if r and "followups" in r and r.get("id") is not None]
+    if not reviews:
+        return None
+    last = max(reviews, key=lambda r: r["posted_utc"])
+    link = (f"https://github.com/{repo}/pull/{records[0]['pr']}"
+            f"#pullrequestreview-{last['id']}")
+    return link, {(f["file"], f["quote"]) for f in last["followups"]}
+
+
 def body_lines(rows: dict, line_of) -> List[str]:
-    """The review's follow-up rows and the earlier findings dropped."""
+    """The review's follow-up rows not kept by the last review (rows'
+    `seen`, from last_followups), a link to it for those it kept, and the
+    earlier findings dropped."""
     out = []
-    if rows["followups"]:
+    link, seen = rows.get("seen") or ("", set())
+    new = [f for f in rows["followups"] if (f["file"], f["quote"]) not in seen]
+    if new:
         out += ["", "Follow-ups (these do not hold this review):", ""]
-        out += [f"- `{_where(f, line_of)}`: {f['claim']} ({f['why']})" for f in rows["followups"]]
+        out += [f"- `{_where(f, line_of)}`: {f['claim']} ({f['why']})" for f in new]
+    if len(new) < len(rows["followups"]):
+        out += ["", f"Follow-ups found again from the last review: "
+                    f"{len(rows['followups']) - len(new)}, listed at {link}"]
     if rows["dropped"]:
         out += ["", "Earlier findings this push fixed or refuted:", ""]
         out += [f"- `{_where(f, line_of)}`: {f['claim']} {f['by']['verdict'].capitalize()}: "

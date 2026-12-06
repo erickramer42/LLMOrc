@@ -97,6 +97,7 @@ class Project:
     refuse_pr_headings: Tuple[str, ...] = ()
     follow_up_paths: Tuple[str, ...] = FOLLOW_UP_PATHS
     test_paths: Tuple[str, ...] = TEST_PATHS
+    index_reads: bool = False
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -323,7 +324,14 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    follow_up_paths=_texts(entry.get("follow_up_paths", list(FOLLOW_UP_PATHS)),
                                           "follow_up_paths", name),
                    test_paths=_texts(entry.get("test_paths", list(TEST_PATHS)), "test_paths",
-                                     name))
+                                     name),
+                   index_reads=_flag(entry.get("index_reads", False), "index_reads", name))
+
+
+def _flag(value, key: str, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise ProjectError(f"project {name!r}: {key} takes true or false")
+    return value
 
 
 def _texts(value, key: str, name: str) -> Tuple[str, ...]:
