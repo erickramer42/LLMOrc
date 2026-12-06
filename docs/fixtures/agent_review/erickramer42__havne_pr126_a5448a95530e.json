@@ -1,0 +1,51 @@
+{
+ "repo": "erickramer42/havne",
+ "pr": 126,
+ "head": "a5448a95530e6bf3a9a806a0e3614bcc89d3e7fb",
+ "base": "5973af19ae2671cddcd837bda636bf9ef2cc3562",
+ "created_utc": "2026-12-05T03:18:29Z",
+ "round": 3,
+ "read": "full",
+ "standing": [
+  {
+   "severity": "blocker",
+   "file": "app/consent_words.cpp",
+   "quote": "        if (noName) {",
+   "claim": "Any ECUIO_ERR_INVALID_ARGUMENT now gets the \"nothing names this car\" words whenever the report's NO_NAME flag is set, so other refusals on that module (no such level, a key that doesn't fit, an unlock under way, a functional channel's session) are reported as a missing vehicle name instead of core's own reason."
+  },
+  {
+   "severity": "blocker",
+   "file": "app/consentflow.cpp",
+   "quote": "    if (!post([&]() { found.set_value(applyFoundNow(session, need)); },",
+   "claim": "applyFound now calls post from the connect thread, but post's m_worker joinable check and std::thread assignment sit outside m_mutex, so this races a GUI-thread post and two threads can both start a worker, the second assignment to a joinable std::thread terminating the process."
+  },
+  {
+   "severity": "concern",
+   "file": "core/src/core_conversation.cpp",
+   "quote": "                 (identity_of(session, channel, &identity) == identity_is::none",
+   "claim": "NO_NAME is set whenever identity_of finds no name, even with no security store (NOT_KEPT), where first_unlock is never called and the unlock is not refused, so the flag contradicts core.h's \"an unlock is refused\" and feeds the app's no-name words wrongly."
+  },
+  {
+   "severity": "concern",
+   "file": "app/consentflow.cpp",
+   "quote": "    return result.get();",
+   "claim": "The synchronous connectSession calls applyFound on the GUI thread, which now blocks there until every job queued ahead on the consent worker finishes, such as an unlock or an operation start, and this freezes the UI that the worker design was meant to keep free."
+  },
+  {
+   "severity": "concern",
+   "file": "app/operationflow.cpp",
+   "quote": "    return m_starting || (m_running && cli::write_past_floor(m_last.phase));",
+   "claim": "writing() is now true while any plan starts, a read-only dump included, so a quit or disconnect during a dump's start shows the \"Keep writing\" question though nothing is written."
+  },
+  {
+   "severity": "concern",
+   "file": "app/consentflow.cpp",
+   "quote": "                this, [this]() { jobDone(); }, Qt::QueuedConnection);",
+   "claim": "When an unlock is skipped because the session moved on, the queued lambda only calls jobDone() and emits no answer, so a page waiting on that unlock is never told the ask was dropped."
+  }
+ ],
+ "review": {
+  "event": "REQUEST_CHANGES",
+  "posted_utc": "2026-12-05T06:09:16Z"
+ }
+}

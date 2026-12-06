@@ -14,6 +14,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools ci <pr> [--repo .] [--superseded] [--errors]
     python -m agent_tools usage [--since YYYY-MM-DD]
     python -m agent_tools run [--log F] [--cwd D] [--timeout 1800] -- <command> [args ...]
+    python -m agent_tools review <pr> [--project P] [--head SHA]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -46,6 +47,14 @@ the log, or its last lines when the command failed and none fits. A
 timeout kills the command's whole process tree. It exits 1 when the
 command failed or timed out or the digest names a failure, and 2 when
 the command cannot start.
+review lists a pull request's open review items from the PR review
+records: what stands on the latest review, and each earlier standing item
+no later review refuted and no later delta read dropped. Each is marked
+holding at the head (its quote is in its file there, with file:line) or
+not (quote gone, file gone), about 1 KB. The head comes from gh unless
+--head names it; the files from the project's clone. It exits 1 when an
+item holds at the head, and 2 when there is no posted review or gh, the
+records or git cannot answer.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what); usage counts it.
 From any directory, `python <repo>/agent_tools` works the same.
@@ -64,7 +73,8 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, build_log, ci, ctest_log, findings, mutants,  # noqa: E402
-                         ninja_state, pytest_log, runlog, unittest_log, usage_log, where)
+                         ninja_state, pytest_log, review, runlog, unittest_log, usage_log,
+                         where)
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -372,6 +382,23 @@ def usage_command(args) -> int:
     return 0
 
 
+def review_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        head, state = (args.head, "head given") if args.head else review.pull_head(
+            proj.github, args.pr)
+        repo = review.repo_at(proj, head)
+        rep = review.report(proj.github, args.pr, state, repo)
+    except (review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"cannot list review items: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if any(i.state == review.HOLDS for i in rep.items) else 0
+    if args.json:
+        return _json(review.as_json(rep) | {"digest": review.describe(rep)}, status)
+    print("\n".join(review.describe(rep)))
+    return status
+
+
 def _run_digest(log: Path, lines: list[str], ok: bool) -> tuple[str, list[str], bool]:
     """The digest command that fits the log, its lines, and whether they name a failure."""
     ctest_run = ctest_log.parse(lines)
@@ -480,7 +507,11 @@ def parse(argv=None) -> argparse.Namespace:
     r.add_argument("--timeout", type=float, default=1800,
                    help="seconds before the process tree is killed; 0 for none (default 1800)")
     r.add_argument("cmd", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
-    for p in (c, b, t, s, f, m, w, g, u, r):
+    v = sub.add_parser("review", help="A pull request's open review items, checked at its head")
+    v.add_argument("pr", type=int)
+    v.add_argument("--project", help="the projects.json project (default: the one with github)")
+    v.add_argument("--head", help="the commit to check at (default: the head, through gh)")
+    for p in (c, b, t, s, f, m, w, g, u, r, v):
         p.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
@@ -497,7 +528,7 @@ def dispatch(args) -> int:
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
             "where": where_command, "ci": ci_command, "usage": usage_command,
-            "run": run_command}[args.command](args)
+            "run": run_command, "review": review_command}[args.command](args)
 
 
 def main(argv=None) -> int:

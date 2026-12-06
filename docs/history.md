@@ -669,6 +669,11 @@ changed.
   exit code, the time, the log's path, and the `ctest`, `tests` or
   `build` digest that fits the log, or its last lines; a timeout kills
   the process tree.
+- `agent_tools review <pr>` (ADR-0040, 0.9.0): the pull request's open
+  review items from the PR review records (the latest review's standing
+  list and earlier standing items no later review refuted or delta read
+  dropped), each marked holding at the head with file:line or not,
+  about 1 KB; the head through gh, the files through the project's git.
 
 ## Features and measurements, in detail
 

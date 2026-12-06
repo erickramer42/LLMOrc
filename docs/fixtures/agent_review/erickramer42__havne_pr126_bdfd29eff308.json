@@ -1,0 +1,30 @@
+{
+ "repo": "erickramer42/havne",
+ "pr": 126,
+ "head": "bdfd29eff308a9e353ec4cebcfc315be65414409",
+ "base": "5973af19ae2671cddcd837bda636bf9ef2cc3562",
+ "created_utc": "2026-12-05T16:34:10Z",
+ "round": 5,
+ "read": "delta",
+ "delta_from": "769099338828063fbe21c9bf869f6d7c0f0c1179",
+ "earlier_findings": [
+  {
+   "severity": "concern",
+   "file": "app/consentflow.cpp",
+   "quote": "            (before.flags & ECUIO_CONVERSATION_NO_NAME) != 0;",
+   "claim": "noName comes from a report read before ecuio_session_security_unlock. If the identity settles between the two calls (unsettled, then none), core refuses with its no-label detail while noName is false. The app then shows the CLI's \"no label was given\" words, which the removed text check used to catch."
+  }
+ ],
+ "standing": [
+  {
+   "severity": "concern",
+   "file": "app/consentflow.cpp",
+   "quote": "            rc == ECUIO_ERR_INVALID_ARGUMENT &&",
+   "claim": "noName is now read from a report taken after ecuio_session_security_unlock returns and after ending.unlock(). If the identity moves between judge's wanted_identity read and this read, the app gives the wrong words for the refusal. For example, a link recovery re-asks 22 F18C or 09 02, so found or none turns unsettled and then settles differently. The app can then show the no-name words for an undeclared-level refusal, or the core words for a no-name refusal. core.h now promises the after-read is the name's, but nothing pins the identity between the two reads."
+  }
+ ],
+ "review": {
+  "event": "REQUEST_CHANGES",
+  "posted_utc": "2026-12-05T16:39:07Z"
+ }
+}

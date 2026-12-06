@@ -1,0 +1,73 @@
+{
+ "repo": "erickramer42/havne",
+ "pr": 126,
+ "head": "f6475b025d16487774d4d1debd8d5c69a2fc0244",
+ "base": "9ac05b1536dd0634d582c87b3a9afff684287331",
+ "created_utc": "2026-12-06T00:04:08Z",
+ "round": 9,
+ "read": "delta",
+ "delta_from": "565730f269269f650d764831b33861e10923ae88",
+ "earlier_findings": [
+  {
+   "severity": "concern",
+   "file": "tests/test_bridge_operation.cpp",
+   "quote": "                         startedSeen = ok;",
+   "claim": "startedSeen is assigned in the started handler but never read anywhere in the test, so a GCC build with -Wall -Werror fails on -Wunused-but-set-variable."
+  },
+  {
+   "severity": "concern",
+   "file": "app/operationflow.cpp",
+   "quote": "    return (m_starting && m_startWrites) ||",
+   "claim": "writing() now changes value when answered() clears m_starting and sets m_running for a successful start, but that path emits no stateChanged. A write's floor is not yet past at that point, so WriteGuard's binding on Bridge.operation.writing can stay true until poll() happens to see a different state."
+  },
+  {
+   "severity": "concern",
+   "file": "core/src/core_conversation.cpp",
+   "quote": "    if (wanted == identity_is::none) {\n        return refuse_no_name(out);\n    }",
+   "claim": "judge now checks `wanted` (from wanted_identity) and calls refuse_no_name or refuse_unsettled before it checks that the conversation is talking. A faulted, declined or ended conversation with no name, or with its identity still being read, therefore gets ECUIO_UNLOCK_REFUSED_NO_NAME or TOO_SOON, and the app tells the user to name the vehicle or try again instead of saying the code isn't talking."
+  }
+ ],
+ "standing": [],
+ "review": {
+  "event": "COMMENT",
+  "posted_utc": "2026-12-06T01:11:15Z",
+  "refuted": [
+   {
+    "finding": 100,
+    "how": "startedSeen is read at tests/test_bridge_operation.cpp:219 (EXPECT_TRUE(startedSeen)), so it is not unused",
+    "item": {
+     "severity": "concern",
+     "file": "tests/test_bridge_operation.cpp",
+     "quote": "                         startedSeen = ok;",
+     "claim": "startedSeen is assigned in the started handler but never read anywhere in the test, so a GCC build with -Wall -Werror fails on -Wunused-but-set-variable."
+    }
+   },
+   {
+    "finding": 101,
+    "how": "answered() emits stateChanged after setting m_running = true (app/operationflow.cpp:396-398) and after clearing m_starting on the failed path (:383, :392)",
+    "item": {
+     "severity": "concern",
+     "file": "app/operationflow.cpp",
+     "quote": "    return (m_starting && m_startWrites) ||",
+     "claim": "writing() now changes value when answered() clears m_starting and sets m_running for a successful start, but that path emits no stateChanged. A write's floor is not yet past at that point, so WriteGuard's binding on Bridge.operation.writing can stay true until poll() happens to see a different state."
+    }
+   },
+   {
+    "finding": 102,
+    "how": "judge checks r.state != talking before wanted_identity's none/unsettled refusals (core/src/core_conversation.cpp, the talking check precedes refuse_no_name and refuse_unsettled)",
+    "item": {
+     "severity": "concern",
+     "file": "core/src/core_conversation.cpp",
+     "quote": "    if (wanted == identity_is::none) {\n        return refuse_no_name(out);\n    }",
+     "claim": "judge now checks `wanted` (from wanted_identity) and calls refuse_no_name or refuse_unsettled before it checks that the conversation is talking. A faulted, declined or ended conversation with no name, or with its identity still being read, therefore gets ECUIO_UNLOCK_REFUSED_NO_NAME or TOO_SOON, and the app tells the user to name the vehicle or try again instead of saying the code isn't talking."
+    }
+   }
+  ]
+ },
+ "earlier": [
+  {
+   "event": "REQUEST_CHANGES",
+   "posted_utc": "2026-12-06T00:14:15Z"
+  }
+ ]
+}
