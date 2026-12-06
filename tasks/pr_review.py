@@ -550,8 +550,9 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     task and each (concern, refuting item), replaces either whatever the
     outcome (pr_reread). A full read by hand, (files or ["all"], how), kept at
     the head (pr_rules.hand_read), or with full_read the answer of the full
-    read (pr_full_read), replaces the COMMENT of a safety or abi read in part.
-    A comment reason turns an APPROVE into a COMMENT that states it, and never
+    read (pr_full_read), replaces the COMMENT of a safety or abi read in part;
+    one by hand also lifts that of files the note left unnamed (ADR-0054). A
+    comment reason turns an APPROVE into a COMMENT that states it, and never
     raises an event. With require_checks, an APPROVE waits within `wait` for
     every check to pass, raising NotGreen instead when one fails, is pending or none ran."""
     if comment is not None and not comment.strip():
@@ -579,6 +580,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     view, gone, kept = pr_rules.refutations(board, view, record, refuted, confirmed)
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
+    view, unnamed = pr_rules.lift_unnamed(view, hand)
     dropped = pr_rules.dropped(kept, reread)
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
     if event is None:
@@ -590,7 +592,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
                                               gone + dropped, bool(hand) and not missing,
                                               record.get("read") == "delta")
     if read_by_hand is not None:
-        pr_rules.refuse_hand_read(bool(labels), view, event == APPROVE, event, why)
+        pr_rules.refuse_hand_read(bool(labels), view, event == APPROVE, event, why, unnamed)
     event, why, escalated = _escalated(board, proj.github, number, record,
                                        *_lowered(event, why, comment))
     _known_readers(proj, number, view)

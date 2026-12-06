@@ -396,6 +396,35 @@ class FlowTests(PullTestCase):
                              read_by_hand=(["all"], "read both files whole"))
         self.assertEqual(self.fake.posted, [])
 
+    def test_a_hand_read_of_every_unnamed_file_lifts_that_comment_on_any_pull_request(self):
+        cases = [([], [], ["README.md"], None),
+                 (["safety"], [], ["all"], None),
+                 ([], [], ["core/a.cpp"], "a COMMENT: .*does not name these changed files as "
+                                          "read: README.md"),
+                 (["abi"], [], ["README.md"], "a COMMENT: .*core/a.cpp in part"),
+                 ([], [blocker()], ["README.md"], "leaves this review a REQUEST_CHANGES")]
+        for i, (labels, items, files, refused) in enumerate(cases):
+            with self.subTest(labels=labels, files=files, refused=refused):
+                self.fake.pull["labels"] = [{"name": name} for name in labels]
+                self.fake.pull["head"]["sha"] = self.commit_on(self.head, "README.md",
+                                                               f"pr line {i}\n")
+                rec = pr_review.submit(self.board, "demo", 5, self.gh)
+                note = f"Read core/a.cpp ({'part' if labels == ['abi'] else 'full'})."
+                self.answer(rec["task_id"], items, note)
+                self.board.submit_result(rec["task_id"], "lumo", items, note)
+                posted = len(self.fake.posted)
+                if refused:
+                    with self.assertRaisesRegex(TaskError, refused):
+                        pr_review.review(self.board, "demo", 5, self.gh,
+                                         read_by_hand=(files, "read it whole at the head"))
+                    self.assertEqual(len(self.fake.posted), posted)
+                    continue
+                out = pr_review.review(self.board, "demo", 5, self.gh,
+                                       read_by_hand=(files, "read it whole at the head"))
+                self.assertEqual(out["review"]["event"], APPROVE)
+                self.assertIn("Read in full by hand at this head, with nothing found: "
+                              "README.md", out["review"]["body"])
+
     def test_a_concern_confirmed_by_hand_goes_to_the_owner_on_a_safety_pull_request(self):
         self.fake.pull["labels"] = [{"name": "safety"}]
         rec = pr_review.submit(self.board, "demo", 5, self.gh)

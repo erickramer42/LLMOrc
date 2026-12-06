@@ -203,7 +203,8 @@ def _pr_parsers(sub) -> None:
     pv.add_argument("--require-checks", action="store_true",
                     help="post an APPROVE only once every check at the head passed")
     pv.add_argument("--read-in-full", metavar="FILE,...|all",
-                    help="files read in full by hand at the head with nothing found (ADR-0013)")
+                    help="files read in full by hand at the head with nothing found "
+                         "(ADR-0013, ADR-0054)")
     pv.add_argument("--how", metavar="TEXT", help="how --read-in-full read them")
 
 

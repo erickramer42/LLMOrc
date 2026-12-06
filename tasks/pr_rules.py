@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r10 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r11 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -11,7 +11,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r10"
+REVIEW_RULES = "r11"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
@@ -455,21 +455,36 @@ def hand_read(proj: Project, record: dict, view: dict,
     return {"files": named, "how": how.strip()}, [f for f in part if f not in named]
 
 
-def refuse_hand_read(labeled: bool, view: dict, approves: bool, event: str, why: str) -> None:
-    """Refuses a full read by hand that lifts no hold: on a pull request
-    without the safety or abi label, on a read with no file in part, and
-    one after which the review is not an approval (a file read in part left
-    unnamed, a concern, one of two first readers)."""
+def lift_unnamed(view: dict, hand: Optional[dict]) -> Tuple[dict, bool]:
+    """The view with no changed file left unnamed when the full read by hand
+    names every file the note left unnamed (ADR-0054), and whether it lifted any."""
     result = view.get("result") or {}
-    if not labeled:
-        raise TaskError("a full read by hand lifts only a safety or abi hold, and this pull "
-                        "request has neither label; nothing was posted")
-    if "partial" in result and not result["partial"]:
-        raise TaskError("the read had no file in part, so a full read by hand lifts nothing; "
-                        "nothing was posted")
+    unread = result.get("unread") or []
+    if not hand or not unread or set(unread) - set(hand["files"]):
+        return view, False
+    return {**view, "result": {**result, "unread": []}}, True
+
+
+def refuse_hand_read(labeled: bool, view: dict, approves: bool, event: str, why: str,
+                     unnamed: bool = False) -> None:
+    """Refuses a full read by hand that lifts no hold: one after which the
+    review is not an approval (a file read in part or left unnamed and not
+    named, a blocker, a concern, one of two first readers), and, unless it
+    lifted the files the note left unnamed (unnamed), one on a pull request
+    without the safety or abi label or on a read with no file in part."""
+    result = view.get("result") or {}
     if not approves:
         raise TaskError(f"the full read by hand leaves this review a {event}: {why} "
                         "Nothing was posted.")
+    if unnamed:
+        return
+    if not labeled:
+        raise TaskError("a full read by hand lifts only a safety or abi hold or the COMMENT "
+                        "on files the note left unnamed, and this pull request has neither "
+                        "label nor such files; nothing was posted")
+    if "partial" in result and not result["partial"]:
+        raise TaskError("the read had no file in part, so a full read by hand lifts nothing; "
+                        "nothing was posted")
 
 
 def hand_lines(hand: Optional[dict]) -> List[str]:

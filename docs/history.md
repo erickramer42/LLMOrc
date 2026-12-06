@@ -740,6 +740,10 @@ changed.
   repository's name, and a misuse's first error line; `usage` counts
   per caller and `--caller` keeps one; every command is counted under
   its own name. Tests 655.
+- A full read by hand lifts the COMMENT on files a note left unnamed
+  (ADR-0054, review rules r11): `pr-review --read-in-full` that names
+  every such file approves any pull request where nothing else holds.
+  Tests 656.
 
 ## Features and measurements, in detail
 
