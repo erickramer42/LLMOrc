@@ -25,18 +25,20 @@ pull request's open review items.
 - **The records.** The pull request's PR review records with a posted
   review, oldest posting first, from the records folder
   (`LLMORCH_RECORDS_DIR`, else `mcp_records`). A review posted outside
-  the records is not seen.
+  the records (a hand APPROVE, say) is not seen, and the digest's first
+  line says so.
 - **What is open.** Walking the reviews in order: each item on a
   review's standing list opens (or replaces, as it now stands, an open
-  item with the same file and quote); an item a delta read was handed
-  and did not keep standing closes (fixed or refuted by that read); an
-  item refuted on a review, by hand or by a re-read, closes. What is
-  left is the latest review's standing list and each earlier standing
-  item no later review refuted and no later delta read dropped. A full
-  read at a new head is not handed the earlier items, so its silence
-  closes nothing. A review that kept no standing list (one posted
-  before review rules r2, a review cap COMMENT) closes nothing, and the
-  digest says so when it is the latest.
+  item with the same file and quote); a full read reads the whole
+  change, so every open item it does not raise again closes; an item a
+  delta read was handed and did not keep standing closes (fixed or
+  refuted by that read); an item refuted on a review, by hand or by a
+  re-read, closes. What is left is the latest review's standing list
+  and each earlier standing item no later review refuted, no later full
+  read left out and no later delta read dropped. A review that kept no
+  standing list (one posted before review rules r2, a review cap
+  COMMENT) closes nothing, and the digest says so when it is the
+  latest.
 - **At the head.** The head comes from `gh pr view` (its one network
   call, read-only) unless `--head` names a commit; the files come from
   the project's clone through `git show`, so the head must be fetched
@@ -67,10 +69,10 @@ pull request's open review items.
   line reads as gone, and an unchanged quote can stand after a fix
   elsewhere. The state is a pointer for the session to check, never a
   verdict.
-- An earlier item no read was handed stays open until a review refutes
-  it or a delta read drops it; on a pull request read in full at every
-  head the list grows, and the holding count is what tells the live
-  ones from the stale.
+- A full read's silence closes an item, so an item a full read missed
+  drops off the list even when its quote still holds; the list stays
+  as short as the latest reads, and a session that needs the older
+  rounds reads their review bodies.
 - The tests replay Havne pull request #126's records
   (`docs/fixtures/agent_review/`), trimmed to the fields the command
   reads.

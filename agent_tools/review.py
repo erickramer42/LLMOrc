@@ -106,12 +106,15 @@ def _refuted(record: dict) -> set[tuple[str, str]]:
 
 def open_items(records: list[dict]) -> list[Item]:
     """What stands on the latest review, then each earlier standing item no
-    later review refuted and no later delta read, handed it, dropped; one
-    per file and quote, as it last stood, oldest first."""
+    later review refuted, no later full read left out and no later delta
+    read, handed it, dropped; one per file and quote, as it last stood,
+    oldest first. A review that kept no standing list closes nothing."""
     found: dict[tuple[str, str], Item] = {}
     for record in records:
         standing = {_key(f) for f in record.get("standing") or []}
         handed = {_key(f) for f in record.get("earlier_findings") or []}
+        if "standing" in record and record.get("read") != "delta":
+            handed = set(found)
         for key in (handed - standing) | _refuted(record):
             found.pop(key, None)
         for f in record.get("standing") or []:
@@ -154,7 +157,8 @@ def describe(rep: Report) -> list[str]:
     holding = sum(i.state == HOLDS for i in rep.items)
     head = [f"review #{rep.number} at {rep.head[:12]} ({rep.pr_state}): latest "
             f"{latest['review']['event']} at {latest['head'][:12]} "
-            f"{latest['review']['posted_utc'][:16]}Z; {len(rep.items)} open, {holding} hold"]
+            f"{latest['review']['posted_utc'][:16]}Z; {len(rep.items)} open, {holding} hold; "
+            "reviews posted outside the records are not seen"]
     if "standing" not in latest:
         head.append("the latest review kept no list of what stands: its body has its items")
     body = []

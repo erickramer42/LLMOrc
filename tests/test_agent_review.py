@@ -25,10 +25,6 @@ GITHUB = "erickramer42/havne"
 LAST = "erickramer42__havne_pr126_f6475b025d16.json"
 DELTA = "erickramer42__havne_pr126_565730f26926.json"
 FIRST = "erickramer42__havne_pr126_a5448a95530e.json"
-OPEN_AT_THE_END = {
-    ("app/consent_words.cpp", "a5448a95"), ("app/consentflow.cpp", "a5448a95"),
-    ("core/src/core_conversation.cpp", "a5448a95"), ("app/operationflow.cpp", "a5448a95"),
-    ("core/include/ecuio/core.h", "f579b0dd")}
 
 
 def records(folder: Path, change=None) -> Path:
@@ -74,11 +70,11 @@ def gh_only(answer):
 
 
 def head_files() -> dict:
-    """At the head: the first blocker's quote at line 3 of its file, the
-    other blocker's file without its quote, core_conversation.cpp gone."""
-    blocker = standing(FIRST, "blocker", "app/consentflow.cpp")["quote"]
-    return {"app/consentflow.cpp": "// one\n// two\n" + blocker + "\n",
-            "app/consent_words.cpp": "int noName = 0;\n"}
+    """At the head: the delta read's operationflow.cpp concern quoted at
+    line 3, test_bridge_operation.cpp without its quote, core_conversation.cpp gone."""
+    quote = standing(DELTA, "concern", "app/operationflow.cpp")["quote"]
+    return {"app/operationflow.cpp": "// one\n// two\n" + quote + "\n",
+            "tests/test_bridge_operation.cpp": "bool startedSeen = false;\n"}
 
 
 class OpenItemsTest(unittest.TestCase):
@@ -86,48 +82,55 @@ class OpenItemsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             return review.open_items(review.posted(GITHUB, 126, records(Path(tmp), change)))
 
-    def test_the_recorded_chain_leaves_open_what_no_later_read_judged(self):
-        items = self.open_after()
-        self.assertEqual(len(items), 7)
-        self.assertEqual({(i.file, i.head[:8]) for i in items}, OPEN_AT_THE_END)
-        self.assertFalse(any(i.latest for i in items))
+    def test_a_later_full_read_closes_what_it_does_not_raise_again(self):
+        cases = [("769099338828", {("app/consentflow.cpp", "76909933")}),
+                 ("f579b0dd9e24", {("core/include/ecuio/core.h", "f579b0dd")}),
+                 ("68e3974764dd", {("app/operationflow.cpp", "68e39747"),
+                                   ("core/src/core_conversation.cpp", "68e39747")}),
+                 ("f6475b025d16", set())]
+        order = sorted(FIXTURES.glob("*.json"), key=lambda p: json.loads(
+            p.read_text(encoding="utf-8"))["review"]["posted_utc"])
+        names = [p.name for p in order]
+        for last, expected in cases:
+            kept = names[:names.index(f"erickramer42__havne_pr126_{last}.json") + 1]
+            with self.subTest(through=last):
+                items = self.open_after(lambda name, record: record if name in kept else None)
+                self.assertEqual({(i.file, i.head[:8]) for i in items}, expected)
+                self.assertTrue(all(i.latest for i in items))
 
-    def test_a_refutation_closes_an_item_on_a_review_no_delta_read_handed_it(self):
-        def as_full(refuted: bool):
+    def test_a_refutation_closes_an_item_the_delta_read_was_not_handed(self):
+        def unhanded(refuted: bool):
             def change(name, record):
                 if name == LAST:
                     record.pop("earlier_findings")
-                    record["read"] = "full"
                     if not refuted:
                         record["review"].pop("refuted")
                         record.pop("earlier", None)
                 return record
             return change
-        for refuted, count in ((True, 7), (False, 10)):
+        for refuted, count in ((True, 0), (False, 3)):
             with self.subTest(refuted=refuted):
-                self.assertEqual(len(self.open_after(as_full(refuted))), count)
+                self.assertEqual(len(self.open_after(unhanded(refuted))), count)
 
-    def test_the_latest_reviews_items_are_marked_and_each_keeps_its_last_head(self):
+    def test_each_item_keeps_the_head_it_last_stood_at(self):
         items = self.open_after(lambda name, record: None if name == LAST else record)
-        latest = [i for i in items if i.latest]
-        self.assertEqual(len(items), 10)
-        self.assertEqual({i.head[:8] for i in latest}, {"565730f2"})
-        self.assertEqual(len(latest), 3)
         kept = [i for i in items if i.file == "app/operationflow.cpp"
                 and i.quote.startswith("    return (m_starting && m_startWrites)")]
+        self.assertEqual(len(items), 3)
         self.assertEqual([i.head[:8] for i in kept], ["565730f2"])
 
-    def test_a_latest_review_that_kept_no_standing_list_closes_nothing_and_says_so(self):
+    def test_a_latest_full_review_that_kept_no_standing_list_closes_nothing_and_says_so(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = records(Path(tmp), lambda name, record: {
                 k: v for k, v in record.items() if k not in (
-                    "standing", "earlier_findings", "earlier")} | {
+                    "standing", "earlier_findings", "earlier", "delta_from")} | {
+                "read": "full",
                 "review": {"event": "COMMENT", "posted_utc": record["review"]["posted_utc"]}}
                 if name == LAST else record)
             kept = review.posted(GITHUB, 126, folder)
         items = review.open_items(kept)
         out = review.describe(review.Report(126, "c" * 40, "open", kept[-1], items))
-        self.assertEqual(len(items), 10)
+        self.assertEqual(len(items), 3)
         self.assertFalse(any(i.latest for i in items))
         self.assertEqual(out[1], "the latest review kept no list of what stands: its body has "
                                  "its items")
@@ -137,11 +140,10 @@ class HeadCheckTest(unittest.TestCase):
     def test_each_item_holds_with_its_line_or_says_what_is_gone(self):
         with tempfile.TemporaryDirectory() as tmp:
             sha = clone(Path(tmp), head_files())
-            rows = [("app/consentflow.cpp", review.HOLDS, 3),
-                    ("app/consent_words.cpp", review.QUOTE_GONE, None),
+            rows = [("app/operationflow.cpp", review.HOLDS, 3),
+                    ("tests/test_bridge_operation.cpp", review.QUOTE_GONE, None),
                     ("core/src/core_conversation.cpp", review.FILE_GONE, None)]
-            items = [review.Item(**{**standing(FIRST, "blocker" if "consent" in f else "concern",
-                                               f), "head": "h", "latest": False})
+            items = [review.Item(**standing(DELTA, "concern", f), head="h", latest=False)
                      for f, _, _ in rows]
             review.check(items, Repo(tmp, sha))
         self.assertEqual([(i.file, i.state, i.line) for i in items], rows)
@@ -153,7 +155,7 @@ class CommandTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         (self.tmp / "clone").mkdir()
         self.sha = clone(self.tmp / "clone", head_files())
-        records(self.tmp / "records")
+        records(self.tmp / "records", lambda name, record: None if name == LAST else record)
         self.projects = self.tmp / "projects.json"
         self.write_projects({"havne": {"root": str(self.tmp / "clone"), "github": GITHUB}})
         env = {"LLMORCH_PROJECTS_FILE": str(self.projects),
@@ -175,21 +177,22 @@ class CommandTest(unittest.TestCase):
         status, out, _ = self.run_cli("126", "--head", self.sha)
         lines = out.splitlines()
         self.assertEqual(status, 1)
-        self.assertEqual(lines[0], f"review #126 at {self.sha[:12]} (head given): latest COMMENT "
-                                   "at f6475b025d16 2026-12-06T01:11Z; 7 open, 1 hold")
-        self.assertTrue(lines[1].startswith("- blocker holds app/consentflow.cpp:3 [from a5448a95]: "))
-        self.assertIn("- blocker quote gone app/consent_words.cpp [from a5448a95]: ", lines[2])
+        self.assertEqual(lines[0], f"review #126 at {self.sha[:12]} (head given): latest "
+                                   "REQUEST_CHANGES at 565730f26926 2026-12-05T23:29Z; 3 open, "
+                                   "1 hold; reviews posted outside the records are not seen")
+        self.assertTrue(lines[1].startswith("- concern holds app/operationflow.cpp:3: "))
+        self.assertIn("- concern quote gone tests/test_bridge_operation.cpp: ", lines[2])
         self.assertIn("- concern file gone core/src/core_conversation.cpp", out)
 
     def test_json_lists_every_item_with_its_state(self):
         status, out, _ = self.run_cli("126", "--head", self.sha, "--json")
         answer = json.loads(out)
         self.assertEqual(status, 1)
-        self.assertEqual(len(answer["items"]), 7)
+        self.assertEqual(len(answer["items"]), 3)
         self.assertEqual(answer["items"][0]["line"], 3)
         self.assertEqual([i["state"] for i in answer["items"]].count(review.HOLDS), 1)
         self.assertEqual((answer["latest"]["event"], answer["latest"]["kept_standing"]),
-                         ("COMMENT", True))
+                         ("REQUEST_CHANGES", True))
         self.assertEqual(answer["version"], cli.VERSION)
 
     def test_the_head_comes_from_gh_when_not_given(self):
@@ -211,7 +214,7 @@ class CommandTest(unittest.TestCase):
                     "-m", "empty")
         status, out, _ = self.run_cli("126", "--head", empty)
         self.assertEqual(status, 0)
-        self.assertIn("7 open, 0 hold", out)
+        self.assertIn("3 open, 0 hold", out)
 
     def test_what_cannot_be_answered_exits_two_and_says_why(self):
         def gh_fails(args):

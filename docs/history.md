@@ -671,9 +671,10 @@ changed.
   the process tree.
 - `agent_tools review <pr>` (ADR-0040, 0.9.0): the pull request's open
   review items from the PR review records (the latest review's standing
-  list and earlier standing items no later review refuted or delta read
-  dropped), each marked holding at the head with file:line or not,
-  about 1 KB; the head through gh, the files through the project's git.
+  list and earlier standing items no later review refuted, full read
+  left out or delta read dropped), each marked holding at the head with
+  file:line or not, about 1 KB; the head through gh, the files through
+  the project's git.
 
 ## Features and measurements, in detail
 

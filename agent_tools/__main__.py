@@ -49,9 +49,10 @@ command failed or timed out or the digest names a failure, and 2 when
 the command cannot start.
 review lists a pull request's open review items from the PR review
 records: what stands on the latest review, and each earlier standing item
-no later review refuted and no later delta read dropped. Each is marked
-holding at the head (its quote is in its file there, with file:line) or
-not (quote gone, file gone), about 1 KB. The head comes from gh unless
+no later review refuted, no later full read left out and no later delta
+read dropped (reviews posted outside the records are not seen). Each is
+marked holding at the head (its quote is in its file there, with
+file:line) or not (quote gone, file gone), about 1 KB. The head comes from gh unless
 --head names it; the files from the project's clone. It exits 1 when an
 item holds at the head, and 2 when there is no posted review or gh, the
 records or git cannot answer.
