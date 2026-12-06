@@ -18,6 +18,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools affected <base>..<head> [--repo R]
     python -m agent_tools moves <base>..<head> [--repo R] [--ignore-whitespace] [--max-new N]
     python -m agent_tools conflicts <pr|branch> [--onto main] [--repo R] [--resolve-changelog]
+    python -m agent_tools prs [--repo OWNER/NAME | --project P]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -88,6 +89,12 @@ side by side inside conflict markers for a person to pick; it refuses when
 both sides change text outside those bullets. It exits 0 when the merge is
 clean, 1 when it conflicts, and 2 when the repository, pull request or
 commits cannot be read.
+prs prints one line per open pull request, about 1 KB: its number, head,
+whose move (author, reviewer, owner or checks) and GitHub's mergeStateStatus,
+its red checks (each workflow's newest run, a canceled run the project
+excuses left out) and pending count, the last recorded review and
+whether it is at the head, and any pr-hold. gh is read only. It exits 0,
+or 2 when gh, the records or the project cannot answer.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what); usage counts it.
 From any directory, `python <repo>/agent_tools` works the same.
@@ -106,7 +113,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, build_log, ci, conflicts, ctest_log,  # noqa: E402
-                         findings, moves, mutants, ninja_state, pytest_log, review, runlog,
+                         findings, moves, mutants, ninja_state, prs, pytest_log, review, runlog,
                          unittest_log, usage_log, where)
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 
@@ -432,6 +439,24 @@ def review_command(args) -> int:
     return status
 
 
+def prs_command(args) -> int:
+    gh = None
+    try:
+        github, proj = prs.resolve(args.repo, args.project)
+        gh = prs.Gh(github)
+        rep = prs.report(gh, proj)
+    except (prs.PrsError, review.ReviewError, prs.TaskError, OSError, ValueError, KeyError,
+            TypeError) as exc:
+        print(f"cannot list pull requests: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    if args.json:
+        return _json(prs.as_json(rep) | {"digest": prs.describe(rep)}, 0)
+    print("\n".join(prs.describe(rep)))
+    return 0
+
+
 def affected_command(args) -> int:
     try:
         answer = affected.find(args.repo, args.range)
@@ -618,7 +643,11 @@ def parse(argv=None) -> argparse.Namespace:
     k.add_argument("--resolve-changelog", action="store_true",
                    help="write each conflicted CHANGELOG.md's Unreleased union to a file")
     k.add_argument("--out-dir", default=str(conflicts.DEFAULT_DIR))
-    for p in (c, b, t, s, f, m, w, g, u, r, v, a, o, k):
+    q = sub.add_parser("prs", help="Each open pull request's checks, review, hold and whose move")
+    where = q.add_mutually_exclusive_group()
+    where.add_argument("--repo", help="OWNER/NAME (default: the project's)")
+    where.add_argument("--project", help="the projects.json project (default: the one with github)")
+    for p in (c, b, t, s, f, m, w, g, u, r, v, a, o, k, q):
         p.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
@@ -637,7 +666,7 @@ def dispatch(args) -> int:
             "where": where_command, "ci": ci_command, "usage": usage_command,
             "run": run_command, "review": review_command,
             "affected": affected_command, "moves": moves_command,
-            "conflicts": conflicts_command}[args.command](args)
+            "conflicts": conflicts_command, "prs": prs_command}[args.command](args)
 
 
 def main(argv=None) -> int:
