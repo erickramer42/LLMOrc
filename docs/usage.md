@@ -108,6 +108,7 @@ python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a 
 python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
 python scripts/main_pull.py                                                   # CI-gated pull of the serving checkout
+python scripts/main_pull.py --when-green --session <inbox>                  # detached: wait on CI, pull if green and unclaimed, tell the session
 ```
 
 Finding numbers in `--refuted` are 0-based; a delta read's earlier

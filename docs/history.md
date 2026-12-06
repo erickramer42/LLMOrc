@@ -680,6 +680,9 @@ changed.
   takes; `tasks hand-off` withdraws a read's idle claims, keeping the
   task, reserves its unfinished tasks for named workers, about
   four each, and prints a brief per worker.
+- Main pull when green (ADR-0043): `main_pull.py --when-green` waits
+  once on origin/dev's newest CI run, pulls only when it passed and no
+  task is claimed, and sends the session a pulled, red or deferred line.
 
 ## Features and measurements, in detail
 

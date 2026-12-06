@@ -1,4 +1,4 @@
-"""Fast-forwards the main checkout to origin/dev once that commit's push CI run passed; runs git, gh and `python -m tasks list`, and holds the worker pools' locks."""
+"""Fast-forwards the main checkout to origin/dev once that commit's push CI run passed; runs git, gh and `python -m tasks list`, holds the worker pools' locks, and tells a session through pr_notify."""
 
 import argparse
 import contextlib
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tasks import pool_budget, pr_service  # noqa: E402
+from tasks import pool_budget, pr_notify, pr_service  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.projects import projects_path  # noqa: E402
 
@@ -71,15 +71,20 @@ def _json(run: Run, args: List[str]):
         raise Refused(f"{_name(args)} printed no JSON") from None
 
 
-def ci_run(run: Run, sha: str) -> int:
-    """The id of the commit's latest push run of CI, refused unless it succeeded."""
+def newest_run(run: Run, sha: str) -> Optional[dict]:
+    """The commit's latest push run of CI on the branch, or None."""
     rows = _json(run, ["gh", "run", "list", "--commit", sha, "--branch", BRANCH,
                        "--event", "push", "--workflow", WORKFLOW,
                        "--json", "databaseId,status,conclusion,headSha", "--limit", "20"])
     rows = [r for r in rows if r.get("headSha") == sha]
-    if not rows:
+    return max(rows, key=lambda r: r["databaseId"]) if rows else None
+
+
+def ci_run(run: Run, sha: str) -> int:
+    """The id of the commit's latest push run of CI, refused unless it succeeded."""
+    latest = newest_run(run, sha)
+    if latest is None:
         raise Refused(f"no push CI run for {sha[:12]}")
-    latest = max(rows, key=lambda r: r["databaseId"])
     if latest.get("status") != "completed" or latest.get("conclusion") != "success":
         state = latest.get("conclusion") or latest.get("status")
         raise Refused(f"CI run {latest['databaseId']} for {sha[:12]} is {state}")
@@ -132,8 +137,9 @@ def _summary(head: str, target: str, run_id: int, changed: List[str],
     return "; ".join(parts)
 
 
-def pull(run: Run = _run, hold: Hold = hold_pools) -> str:
-    """Pulls, or raises Refused; returns the summary line."""
+def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False) -> str:
+    """Pulls, or raises Refused; returns the summary line. With idle, any
+    claimed task refuses it."""
     branch = _out(run, ["git", "symbolic-ref", "--short", "HEAD"])
     if branch != BRANCH:
         raise Refused(f"the checkout is on {branch}, not {BRANCH}")
@@ -152,17 +158,72 @@ def pull(run: Run = _run, hold: Hold = hold_pools) -> str:
     restart = [p for p in changed if p in RESTART_FILES]
     board = [p for p in changed if p in BOARD_CODE]
     with hold() if board else contextlib.nullcontext():
-        held = claimed(run) if restart or board else []
+        held = claimed(run) if idle or restart or board else []
+        if idle and held:
+            raise Refused(f"claims in flight: {', '.join(held)}")
         _out(run, ["git", "merge", "--ff-only", target], dict(os.environ, LLMORC_MAIN_PULL="1"))
     return _summary(head, target, run_id, changed, restart, board, held)
 
 
-def main(argv: Optional[List[str]] = None, run: Run = _run, hold: Hold = hold_pools) -> int:
-    argparse.ArgumentParser(
+def when_green(run: Run = _run, hold: Hold = hold_pools) -> str:
+    """Waits once on origin/dev's newest push run of CI, then pulls when it
+    passed and no task is claimed; returns a line led by pulled, red or deferred."""
+    if os.environ.get("LLMORC_MAIN_PULL") != "1":
+        return "deferred: LLMORC_MAIN_PULL=1 is not set, so this run may not move the checkout"
+    try:
+        _out(run, ["git", "fetch", "origin", BRANCH])
+        target = _out(run, ["git", "rev-parse", f"origin/{BRANCH}"])
+        latest = newest_run(run, target)
+        if latest is None:
+            return f"deferred: no push CI run for {target[:12]} yet"
+        if latest.get("status") != "completed":
+            _call(run, ["gh", "run", "watch", str(latest["databaseId"]), "--interval", "30"])
+            latest = newest_run(run, target)
+        if latest is None or latest.get("status") != "completed":
+            state = latest.get("status") if latest else "gone"
+            return f"deferred: CI for {target[:12]} is {state} after the wait"
+        if latest.get("conclusion") != "success":
+            return (f"red: CI run {latest['databaseId']} for {target[:12]} "
+                    f"concluded {latest.get('conclusion')}")
+        return f"pulled: {pull(run, hold, idle=True)}"
+    except Refused as exc:
+        return f"deferred: {exc}"
+
+
+def tell(inbox: Path, text: str) -> str:
+    """Sends the text to the inbox file's session; returns why not, or ""."""
+    box, why = pr_notify.read_inbox(inbox)
+    if box is None:
+        return why
+    try:
+        pr_notify.send(box["socket"], pr_notify.texts(box["token"], [f"main_pull: {text}"]))
+    except OSError as exc:
+        return f"pipe {box['socket']} closed ({type(exc).__name__})"
+    return ""
+
+
+def main(argv: Optional[List[str]] = None, run: Run = _run, hold: Hold = hold_pools,
+         send: Callable[[Path, str], str] = tell) -> int:
+    parser = argparse.ArgumentParser(
         description=f"Fast-forward this checkout's {BRANCH} to origin/{BRANCH} once that "
                     "commit's push CI run passed; refuses a change to the board's code while "
                     "a worker-pool pass runs, and names the tasks claimed through the MCP "
-                    "servers. Prints one line.").parse_args(argv)
+                    "servers. Prints one line.")
+    parser.add_argument("--when-green", action="store_true",
+                        help="wait once on the newest CI run, pull only when it passed and no "
+                             "task is claimed, and send the line to --session (ADR-0043)")
+    parser.add_argument("--session", type=Path, metavar="INBOX_FILE",
+                        help="the session's inbox file, as pr-notify-inbox --to saved it")
+    args = parser.parse_args(argv)
+    if args.when_green != (args.session is not None):
+        parser.error("--when-green and --session go together")
+    if args.when_green:
+        line = when_green(run, hold)
+        print(line, flush=True)
+        why = send(args.session, line)
+        if why:
+            print(f"not sent: {why}", flush=True)
+        return 0 if line.startswith("pulled") and not why else 1
     try:
         print(pull(run, hold), flush=True)
     except Refused as exc:
