@@ -632,6 +632,9 @@ changed.
 - An MCP worker answers a delta read's earlier findings (server
   0.20.0): `submit_result`'s item takes `earlier` and a fixed, refuted
   or stands verdict, and `finding` is optional; backlog #31 closed.
+- A failed pool call is counted (ADR-0032): a model call that started
+  and failed reaches the cost ledger at its reported cost, else at
+  $6.00 marked `estimated`, and the caps count it; backlog #28 closed.
 
 ## Features and measurements, in detail
 

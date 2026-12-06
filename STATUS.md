@@ -87,7 +87,6 @@ history is in [history.md](docs/history.md)).
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
 - **#26** Run `agent_tools` on a real pytest log.
-- **#28** Record a pool call that fails after the model ran at a fixed cost.
 - **#32** j11's evidence check passes a planted claim whose quote is a
   line the detector does not flag, or a flagged and an unflagged line
   together (the 39th: fba6fc, 94a87f).

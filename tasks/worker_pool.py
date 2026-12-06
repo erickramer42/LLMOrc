@@ -21,6 +21,7 @@ from tasks.projects import ProjectError
 POOL_PROMPT_VERSION = "wp4"
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
+FAILED_CALL_USD = 6.0
 STALE_MINUTES = 60
 SECRET_VARS = ("GH_TOKEN", "GITHUB_TOKEN", pr_github.TOKEN_VAR)
 FENCE = re.compile(r"^```(?:json)?\s*\n(.*)\n```\s*$", re.S)
@@ -41,7 +42,12 @@ instead with one JSON object and nothing else: {"items": [the items]}.
 
 
 class PoolError(Exception):
-    """A worker gave no usable answer; its claim is left to lapse."""
+    """A worker gave no usable answer; its claim is left to lapse. usage is
+    the spend of a model call that ran and failed, else None."""
+
+    def __init__(self, why: str, usage: Optional[dict] = None):
+        super().__init__(why)
+        self.usage = usage
 
 
 class Paths(NamedTuple):
@@ -213,17 +219,47 @@ def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subpr
     """The model's reply text and the call's usage, from a fresh run of the
     pool's command in an empty folder with the text on stdin and no GitHub
     token in its environment. The command prints one JSON object: result,
-    is_error and modelUsage, which must name the model. Raises PoolError."""
+    is_error and modelUsage, which must name the model. Raises PoolError,
+    with the call's spend (failed_call) once the command has started."""
     env = {k: v for k, v in os.environ.items() if k not in SECRET_VARS}
     argv = [a.replace(pool_budget.MODEL_SLOT, model) for a in spec.command]
+    started = time.monotonic()
     with tempfile.TemporaryDirectory() as empty:
         try:
             out = run(argv, input=text.encode("utf-8"), capture_output=True, cwd=empty,
                       env=env, timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
-            raise PoolError(f"the model command timed out after {timeout:g}s") from None
+            raise PoolError(f"the model command timed out after {timeout:g}s",
+                            failed_call(None, started)) from None
         except OSError as exc:
             raise PoolError(f"the model command could not run: {exc}") from None
+    try:
+        return _answer(out, model)
+    except PoolError as exc:
+        raise PoolError(str(exc), failed_call(out.stdout, started)) from None
+
+
+def _cost(result) -> Optional[float]:
+    cost = result.get("total_cost_usd") if isinstance(result, dict) else None
+    return cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
+
+
+def failed_call(stdout: Optional[bytes], started: float) -> dict:
+    """The usage of a model call that ran and failed: the cost its output
+    reports, else FAILED_CALL_USD marked estimated (ADR-0032)."""
+    try:
+        result = json.loads((stdout or b"").decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        result = None
+    turns = result.get("num_turns") if isinstance(result, dict) else None
+    cost = _cost(result)
+    usage = {"num_turns": turns if isinstance(turns, int) else None,
+             "total_cost_usd": FAILED_CALL_USD if cost is None else cost,
+             "duration_ms": round((time.monotonic() - started) * 1000)}
+    return {**usage, "estimated": True} if cost is None else usage
+
+
+def _answer(out, model: str) -> Tuple[str, dict]:
     if out.returncode != 0:
         detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
         raise PoolError(f"the model command exited {out.returncode}: {detail}")
@@ -237,8 +273,7 @@ def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subpr
     if not any(name.startswith(model) for name in result.get("modelUsage") or {}):
         raise PoolError(f"the model command did not answer with {model}: "
                         f"{sorted(result.get('modelUsage') or {})}")
-    cost = result.get("total_cost_usd")
-    if not isinstance(cost, (int, float)) or isinstance(cost, bool):
+    if _cost(result) is None:
         raise PoolError("the model command reported no total_cost_usd, so its spend is not known")
     usage = {k: result.get(k) for k in ("num_turns", "total_cost_usd", "duration_ms")}
     return result["result"], usage
@@ -293,8 +328,12 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
             out["calls"].append(usage)
             items, note = parse(reply)
             answer = board.submit_result(row["task_id"], worker, items, note, model=model)
-    except (PoolError, TaskError, OSError, KeyError) as exc:
-        return {**out, "outcome": "error", "why": str(exc),
+    except Exception as exc:  # noqa: BLE001
+        if getattr(exc, "usage", None):
+            out["calls"] = out.get("calls", []) + [exc.usage]
+        known = isinstance(exc, (PoolError, TaskError, OSError, KeyError))
+        return {**out, "outcome": "error", "why": str(exc) if known
+                else f"{type(exc).__name__}: {exc}",
                 "secs": round(time.monotonic() - started, 1)}
     return {**out, "outcome": answer["state"], "secs": round(time.monotonic() - started, 1),
             **_counts(answer)}
@@ -328,7 +367,8 @@ def _spend(read: dict) -> str:
     turns = sum(c.get("num_turns") or 0 for c in calls)
     cost = sum(c["total_cost_usd"] for c in calls)
     secs = sum(c.get("duration_ms") or 0 for c in calls) / 1000
-    return f"; {turns} turns, ${cost:.2f}, {secs:.0f} s in the model"
+    guess = " estimated" if any(c.get("estimated") for c in calls) else ""
+    return f"; {turns} turns, ${cost:.2f}{guess}, {secs:.0f} s in the model"
 
 
 def _full_read(board: Board, project: str, entry: dict) -> bool:
@@ -344,8 +384,9 @@ def _full_read(board: Board, project: str, entry: dict) -> bool:
 
 def estimate(board: Board, project: str, ledger: List[dict], row: dict, model: str) -> float:
     """A read's expected cost: its pull request's last full read on the model,
-    else the median of the model's reads in the ledger, else nothing."""
-    same = [e for e in ledger if e.get("model") == model]
+    else the median of the model's reads in the ledger, else nothing; an
+    estimated entry is no measure of a read."""
+    same = [e for e in ledger if e.get("model") == model and not e.get("estimated")]
     pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
     if pr:
         for e in reversed(same):

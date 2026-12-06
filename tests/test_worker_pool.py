@@ -53,6 +53,8 @@ class FakeCli:
             self.in_flight -= 1
         if isinstance(answer, Exception):
             raise answer
+        if isinstance(answer, SimpleNamespace):
+            return answer
         model = args[-1]
         if isinstance(answer, dict) and "is_error" in answer:
             result = answer
@@ -200,25 +202,43 @@ class PoolTests(PullTestCase):
                 self.assertEqual([a["model"] for a in self.record(task_id)["attempts"]],
                                  [STRONG] * attempts)
 
-    def test_a_failed_worker_sends_nothing_and_leaves_the_claim(self):
+    def test_a_failed_worker_sends_nothing_leaves_the_claim_and_its_spend_is_counted(self):
         wrong = {"is_error": False, "result": "{}", "modelUsage": {LIGHT: {}}}
-        for name, answer, why in (
-                ("timeout", subprocess.TimeoutExpired("model-cli", 1800), "timed out"),
-                ("error", {"is_error": True, "result": "overloaded"}, "gave no reply"),
-                ("prose", "The change looks fine.", "not one JSON object"),
-                ("no items", {"note": NOTE}, "no items list"),
-                ("model", wrong, f"did not answer with {STRONG}"),
-                ("no cost", {**wrong, "modelUsage": {STRONG: {}}}, "no total_cost_usd")):
+        fixed = (worker_pool.FAILED_CALL_USD, True)
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        for name, answer, why, spend in (
+                ("timeout", subprocess.TimeoutExpired("model-cli", 1800), "timed out", fixed),
+                ("error", {"is_error": True, "result": "overloaded"}, "gave no reply", fixed),
+                ("error with its cost", {"is_error": True, "result": "overloaded",
+                                         "total_cost_usd": 0.7}, "gave no reply", (0.7, False)),
+                ("exit", SimpleNamespace(returncode=1, stdout=b"", stderr=b"boom"), "exited 1",
+                 fixed),
+                ("prose", "The change looks fine.", "not one JSON object", (0.5, False)),
+                ("no items", {"note": NOTE}, "no items list", (0.5, False)),
+                ("model", wrong, f"did not answer with {STRONG}", fixed),
+                ("no cost", {**wrong, "modelUsage": {STRONG: {}}}, "no total_cost_usd", fixed),
+                ("a quote not text", {"items": [blocker(quote=["void tick() {}"])], "note": NOTE},
+                 "AttributeError", (0.5, False)),
+                ("not run", FileNotFoundError("model-cli"), "could not run", None)):
             with self.subTest(name):
                 task_id = self.post(6)
+                before = pool_budget.entries(ledger)
                 health = self.run_pool(FakeCli(answer))
                 self.assertEqual(health["last_pass"]["result"], pr_service.ERROR)
                 self.assertIn(why, health["last_pass"]["errors"][0])
                 self.assertIn("the claim is left to lapse", health["last_pass"]["errors"][0])
                 task = self.record(task_id)
                 self.assertEqual((task["state"], task["attempts"]), ("claimed", []))
+                rows = pool_budget.entries(ledger)[len(before):]
+                self.assertEqual([(e["task_id"], e["cost_usd"], e["estimated"]) for e in rows],
+                                 [(task_id, *spend)] if spend else [])
+                self.assertEqual(health["budget"]["spent_usd"],
+                                 round(sum(e["cost_usd"] for e in before + rows), 4))
                 self.board.withdraw(task_id, "next case")
-        self.assertEqual(health["errors_in_a_row"], 6)
+        self.assertEqual(health["errors_in_a_row"], 10)
+        log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+        self.assertIn("timed out after 1800s; the claim is left to lapse; 0 turns, $6.00 estimated",
+                      log)
 
     def test_the_day_budget_warns_once_then_holds_strong_reads_then_claims_nothing(self):
         self.configure(pool={**POOL, "strong_paths": ["app/"], "daily_usd": 10,
@@ -311,7 +331,9 @@ class PoolTests(PullTestCase):
         ledger = [{"cost_usd": 9.0, "model": STRONG, "pr": 9, "task_id": not_full},
                   {"cost_usd": 2.0, "model": STRONG, "pr": 5, "task_id": full},
                   {"cost_usd": 3.0, "model": STRONG, "pr": 5, "task_id": not_full},
-                  {"cost_usd": 1.0, "model": LIGHT, "pr": 5, "task_id": full}]
+                  {"cost_usd": 1.0, "model": LIGHT, "pr": 5, "task_id": full},
+                  {"cost_usd": 6.0, "model": STRONG, "pr": 5, "task_id": full,
+                   "estimated": True}]
         cases = [("its last full read on the model", "pr-5", STRONG, 2.0),
                  ("the model's median", "pr-6", STRONG, 3.0),
                  ("not a pull request read", "havne6", STRONG, 3.0),

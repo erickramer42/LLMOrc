@@ -112,7 +112,8 @@ def day_of(when: datetime) -> str:
 
 
 def entry(read: dict, when: datetime) -> dict:
-    """The ledger line for one read: its calls' turns, cost and time summed."""
+    """The ledger line for one read: its calls' turns, cost and time summed,
+    estimated when a failed call's cost was not reported."""
     calls = read.get("calls") or []
     return {"time": when.astimezone().isoformat(timespec="seconds"), "day": day_of(when),
             "task_id": read["task_id"], "pr": read["pr"], "poster": read.get("poster"),
@@ -120,6 +121,7 @@ def entry(read: dict, when: datetime) -> dict:
             "worker": read["worker"], "model": read.get("model"), "outcome": read["outcome"],
             "calls": len(calls), "turns": sum(c.get("num_turns") or 0 for c in calls),
             "cost_usd": round(sum(c["total_cost_usd"] for c in calls), 4),
+            "estimated": any(c.get("estimated") for c in calls),
             "duration_ms": sum(c.get("duration_ms") or 0 for c in calls),
             "secs": read.get("secs")}
 

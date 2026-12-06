@@ -1,7 +1,7 @@
 # ADR-0023: The Pool Reserves Its Reads' Estimates; the Budget Line Names the Cap
 
 Date: 2026-12-05
-Status: Accepted
+Status: Superseded by ADR-0032 in a read's estimate; the rest stands
 Supersedes: ADR-0006
 
 This ADR supersedes ADR-0006's budget stages (amendment "a cost ledger
