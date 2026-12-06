@@ -722,6 +722,10 @@ changed.
   `approve_at_green.py` drops `--fail-fast` and watches again, up to 20
   times, while the checks at the checked head or a clean merge of main
   into it are neither green nor failed.
+- Claim classes with aging (ADR-0050): a worker's list puts pull
+  request reads, and any other task posted 4 hours ago or more, ahead of
+  the rest, each oldest first, so an experiment read waits behind newer
+  pull request reads for at most 4 hours. Tests 641.
 
 ## Features and measurements, in detail
 

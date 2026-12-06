@@ -1,7 +1,7 @@
 # ADR-0021: Pull Request Reads First
 
 Date: 2026-12-04
-Status: Accepted
+Status: Superseded by ADR-0050 in the claim order; the rest stands
 
 ## Context
 

@@ -1,7 +1,7 @@
 """The task board's record states and what a record shows: its view, list row and claim bundle."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional
 
@@ -12,6 +12,7 @@ OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "w
 FINISHED = (DONE, FAILED, WITHDRAWN)
 POSTED_BY_PR = re.compile(r"pr-(\d+)")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+AGING_MINUTES = 240
 RETRY = ("Fix or drop each rejected item and call submit_result again with those items only; "
          "items that passed stand.")
 
@@ -62,12 +63,24 @@ def _patterns(workers) -> Optional[List[str]]:
     return out or None
 
 
-def _claim_order(task: dict) -> tuple:
-    """Pull request reads first, then by age, a split read's parts at its
-    own age and in order."""
+def _claim_order(task: dict, now: datetime) -> tuple:
+    """Pull request reads first, with every other task posted AGING_MINUTES
+    or more before now; then by age, a split read's parts at its own age
+    and in order (ADR-0050)."""
     part = task.get("part") or {}
-    return (POSTED_BY_PR.fullmatch(task["caller"]) is None,
-            part.get("posted_utc") or task["created_utc"], part.get("number", 0), task["task_id"])
+    posted = part.get("posted_utc") or task["created_utc"]
+    first = POSTED_BY_PR.fullmatch(task["caller"]) is not None or _aged(posted, now)
+    return (not first, posted, part.get("number", 0), task["task_id"])
+
+
+def _aged(posted: str, now: datetime) -> bool:
+    """Whether posted, a UTC stamp, is AGING_MINUTES or more before now; a
+    stamp that does not parse never ages."""
+    try:
+        then = datetime.strptime(posted, STAMP).replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    return now - then >= timedelta(minutes=AGING_MINUTES)
 
 
 def _may_claim(task: dict, worker: str) -> bool:

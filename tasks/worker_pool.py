@@ -65,7 +65,7 @@ def paths(board: Board, project: str) -> Paths:
 
 def eligible(board: Board, project: str, spec: pool_budget.PoolSpec) -> List[dict]:
     """The project's open reads a pool worker may claim, in the board's claim
-    order (pull request reads first, then oldest first): large
+    order (ADR-0050): large
     diff reads from pr-watch or any other poster, unpaired, side A, or side
     B of two first readers, never side B of a measured pair; pr-watch's
     re-reads of an author's reply; and the checks of blockers (pr_verify)."""

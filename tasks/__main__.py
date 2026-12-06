@@ -90,6 +90,7 @@ from pathlib import Path
 from tasks import (board_handoff, pool_budget, pr_actions, pr_ci, pr_notify, pr_reapprove, pr_review, pr_verify,
                    pr_service, pr_watch, worker_pool)
 from tasks.board import Board, TaskError
+from tasks.board_records import AGING_MINUTES
 from tasks.pr_github import GitHub
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
@@ -132,7 +133,8 @@ def _board_parsers(sub) -> None:
     rv.add_argument("task_ids", nargs="+")
     rv.add_argument("--workers", nargs="+", required=True, metavar="PATTERN")
     ls = sub.add_parser("list", help="List tasks, newest first; for a worker, pull request "
-                        "reads first, then oldest first")
+                        f"reads and tasks posted {AGING_MINUTES // 60} hours ago or more "
+                        "first, then the rest, each oldest first")
     ls.add_argument("--state")
     ls.add_argument("--limit", type=int, default=20)
     ls.add_argument("--claimable-by", metavar="WORKER",
