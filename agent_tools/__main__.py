@@ -15,6 +15,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools usage [--since YYYY-MM-DD]
     python -m agent_tools run [--log F] [--cwd D] [--timeout 1800] -- <command> [args ...]
     python -m agent_tools review <pr> [--project P] [--head SHA]
+    python -m agent_tools affected <base>..<head> [--repo R]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -56,6 +57,13 @@ file:line) or not (quote gone, file gone), about 1 KB. The head comes from gh un
 --head names it; the files from the project's clone. It exits 1 when an
 item holds at the head, and 2 when there is no posted review or gh, the
 records or git cannot answer.
+affected lists the tests a git range's changed files name, about 1 KB: one
+ctest -R pattern and the pytest node ids. A file names a test through its
+Testing: header (at the head, or the base for a deleted file), a CMake
+add_test whose command names the file, or by being a test file itself (a
+pytest file, a conftest, a C or C++ file with TEST macros). A file that
+names none is listed as such, never guessed at. It exits 1 when a changed
+file names no test, and 2 when the repository or range cannot be read.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what); usage counts it.
 From any directory, `python <repo>/agent_tools` works the same.
@@ -73,8 +81,8 @@ _PACKAGE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
-from agent_tools import (VERSION, build_log, ci, ctest_log, findings, mutants,  # noqa: E402
-                         ninja_state, pytest_log, review, runlog, unittest_log, usage_log,
+from agent_tools import (VERSION, affected, build_log, ci, ctest_log, findings,  # noqa: E402
+                         mutants, ninja_state, pytest_log, review, runlog, unittest_log, usage_log,
                          where)
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 
@@ -400,6 +408,23 @@ def review_command(args) -> int:
     return status
 
 
+def affected_command(args) -> int:
+    try:
+        answer = affected.find(args.repo, args.range)
+    except affected.AffectedError as exc:
+        print(f"cannot list affected tests: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if affected.unmapped(answer) else 0
+    head, body = affected.describe(answer)
+    out, cut = runlog.fit(head, body)
+    if cut:
+        out.append(f"... {cut} more files (--json lists each)")
+    if args.json:
+        return _json(affected.as_json(answer) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
 def _run_digest(log: Path, lines: list[str], ok: bool) -> tuple[str, list[str], bool]:
     """The digest command that fits the log, its lines, and whether they name a failure."""
     ctest_run = ctest_log.parse(lines)
@@ -512,7 +537,10 @@ def parse(argv=None) -> argparse.Namespace:
     v.add_argument("pr", type=int)
     v.add_argument("--project", help="the projects.json project (default: the one with github)")
     v.add_argument("--head", help="the commit to check at (default: the head, through gh)")
-    for p in (c, b, t, s, f, m, w, g, u, r, v):
+    a = sub.add_parser("affected", help="The tests a git range's changed files name")
+    a.add_argument("range", help="base..head, or base...head from their merge base")
+    a.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    for p in (c, b, t, s, f, m, w, g, u, r, v, a):
         p.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
@@ -529,7 +557,8 @@ def dispatch(args) -> int:
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
             "where": where_command, "ci": ci_command, "usage": usage_command,
-            "run": run_command, "review": review_command}[args.command](args)
+            "run": run_command, "review": review_command,
+            "affected": affected_command}[args.command](args)
 
 
 def main(argv=None) -> int:

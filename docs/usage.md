@@ -153,7 +153,8 @@ Short answers with no model ([ADR-0007](decisions/0007-agent-tools.md),
 [ADR-0027](decisions/0027-agent-tools-ci.md) and
 [ADR-0038](decisions/0038-agent-tools-ci-errors.md) for `ci`,
 [ADR-0039](decisions/0039-agent-tools-run.md) for `run`,
-[ADR-0040](decisions/0040-agent-tools-review.md) for `review`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0040](decisions/0040-agent-tools-review.md) for `review`,
+[ADR-0041](decisions/0041-agent-tools-affected.md) for `affected`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -168,6 +169,7 @@ python -m agent_tools ci <pr> --errors   # also each job's failing step and a fe
 python -m agent_tools usage [--since YYYY-MM-DD]
 python -m agent_tools run [--log <file>] [--cwd <dir>] [--timeout 1800] -- <command> [args]   # full log to a file, about 1 KB of summary
 python -m agent_tools review <pr> [--project <name>] [--head <sha>]   # open review items, each holding at the head or not, about 1 KB
+python -m agent_tools affected <base>..<head> [--repo <clone>]   # the ctest -R pattern and pytest node ids the changed files name
 ```
 
 ## Measurements
