@@ -1,7 +1,7 @@
 # ADR-0024: Settled Heads, Rare Full Reads and a Per-PR Day Cap
 
 Date: 2026-12-05
-Status: Superseded by ADR-0028 in how the gate full read's blockers count; the rest stands
+Status: Superseded by ADR-0028 in how the gate full read's blockers count and by ADR-0045 in the per-PR day cap; the rest stands
 Supersedes: ADR-0013
 
 This ADR supersedes ADR-0013's full-read cadence (section "Delta

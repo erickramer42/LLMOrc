@@ -695,6 +695,10 @@ changed.
   ADR-0035 into service, and the Thirty-Seventh Measurement's sample
   restarts at 2026-12-07 00:00 local for seven days (ADR-0002,
   Thirty-Seventh Measurement: The Sample Restarts).
+- A per-PR flag, not a cap (ADR-0045; ADR-0002, Thirty-Seventh
+  Measurement: The Cap Is a Flag): the pool reads a pull request past
+  `pr_daily_usd` and flags it once a day in its log and to the project's
+  inbox.
 
 ## Features and measurements, in detail
 

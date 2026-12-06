@@ -13,7 +13,8 @@ from statistics import median
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from diff_reader import diff_paths
-from tasks import pool_budget, pr_github, pr_review, pr_service, pr_settle, pr_verify
+from tasks import (pool_budget, pr_github, pr_notify, pr_review, pr_service, pr_settle,
+                   pr_verify)
 from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, SECOND_READ
 from tasks.projects import ProjectError
@@ -399,15 +400,12 @@ def estimate(board: Board, project: str, ledger: List[dict], row: dict, model: s
 
 
 def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: float,
-               max_reads: int, ledger: List[dict], pr_spent: Optional[Dict[int, float]] = None
-               ) -> Tuple[List[Tuple[dict, str]], List[str]]:
+               max_reads: int, ledger: List[dict]) -> Tuple[List[Tuple[dict, str]], List[str]]:
     """Up to max_reads eligible reads with their models that the day's spend
     lets a pass claim, and a line for the reads it holds back: none once the
-    budget is reached, light-model reads only past the daily cap, and none of
-    a pull request whose day's spend (pr_spent) has reached the per pull
-    request cap, left to the other workers. Each read taken reserves its
-    estimate, which counts as spent for the reads after it and for its pull
-    request."""
+    budget is reached, and light-model reads only past the daily cap. Each
+    read taken reserves its estimate, which counts as spent for the reads
+    after it."""
     rows = eligible(board, project, spec)
     stage = pool_budget.stage(spent, spec.limits)
     if stage == pool_budget.REACHED:
@@ -420,39 +418,56 @@ def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: fl
         planned = [p for p in planned if p[1] == spec.light]
         lines = ([f"budget light only: {len(held)} strong-model reads wait"] if held else []
                  ) + returned(board, held, "the pool's budget allows the light model only")
-    taken, waiting, reserved, capped = [], 0, 0.0, []
-    by_pr, cap = dict(pr_spent or {}), spec.limits.pr_daily_usd
+    taken, waiting, reserved = [], 0, 0.0
     for row, model in planned:
         if len(taken) == max_reads:
             break
-        pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
-        if cap is not None and pr and by_pr.get(int(pr[1]), 0.0) >= cap:
-            capped.append(row)
-            continue
         at = pool_budget.stage(spent + reserved, spec.limits)
         if at == pool_budget.REACHED or (at == pool_budget.LIGHT_ONLY and model != spec.light):
             waiting += 1
             continue
         taken.append((row, model))
-        cost = estimate(board, project, ledger, row, model)
-        reserved += cost
-        if pr:
-            by_pr[int(pr[1])] = by_pr.get(int(pr[1]), 0.0) + cost
+        reserved += estimate(board, project, ledger, row, model)
     if waiting:
         lines.append(f"budget reserved: {waiting} reads wait on ${reserved:.2f} reserved for "
                      "the reads in flight")
-    return taken, lines + _capped_lines(board, capped, by_pr, cap)
+    return taken, lines
 
 
-def _capped_lines(board: Board, capped: List[dict], by_pr: Dict[int, float],
-                  cap: Optional[float]) -> List[str]:
-    """One line per pull request past the per pull request cap, and the reads
-    among them that return to every worker."""
-    prs = sorted({int(pr_service.POSTED_BY_PR.fullmatch(r["poster"])[1]) for r in capped})
-    lines = [f"pull request cap: #{n} at ${by_pr[n]:.2f} of ${cap:.0f} today, "
-             f"{sum(1 for r in capped if r['poster'] == f'pr-{n}')} reads left to the other "
-             "workers" for n in prs]
-    return lines + returned(board, capped, "the pull request's day cap is reached")
+def pr_flags(board: Board, project: str, cap: Optional[float], by_pr: Dict[int, float],
+             day: str, prior: dict) -> Tuple[List[str], dict]:
+    """A line per pull request whose day's pool spend (by_pr) passed the per
+    pull request flag line, each also sent to the project's inbox, once per
+    pull request per local day; and the day's flagged pull requests for the
+    health file. A send that fails is logged and not tried again."""
+    flagged = prior.get("pr_flagged") or {}
+    done = list(flagged.get("prs") or []) if flagged.get("day") == day else []
+    new = sorted(n for n, usd in by_pr.items() if cap is not None and usd >= cap
+                 and n not in done)
+    if not new:
+        return [], {"day": day, "prs": done}
+    texts = [f"#{n} passed ${cap:.0f} today: ${by_pr[n]:.2f} in pool reads" for n in new]
+    why = _send_flags(board, project, texts)
+    lines = [f"pull request flag: {t}" + (f" (not sent: {why})" if why else "") for t in texts]
+    return lines, {"day": day, "prs": sorted(done + new)}
+
+
+def _send_flags(board: Board, project: str, texts: List[str]) -> str:
+    """Sends the texts to the project's inbox; returns why not, or ""."""
+    try:
+        where = pr_notify.inbox_file(board, project)
+    except ProjectError as exc:
+        return str(exc)
+    if where is None:
+        return "the project has no notify entry"
+    inbox, why = pr_notify.read_inbox(where)
+    if inbox is None:
+        return why
+    try:
+        pr_notify.send(inbox["socket"], pr_notify.texts(inbox["token"], texts))
+    except OSError as exc:
+        return f"pipe {inbox['socket']} closed ({type(exc).__name__})"
+    return ""
 
 
 def returned(board: Board, rows: List[dict], why: str) -> List[str]:
@@ -490,13 +505,14 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
         started = pr_service._stamp(now)
         prior = pr_service.read_health(where.health) or {}
         budget, warned, reads = None, prior.get("warned_day"), []
+        flagged = prior.get("pr_flagged")
         try:
             spec = pool_budget.pool_spec(board, project)
             ledger = pool_budget.ledger_path(board, project)
             spent = pool_budget.today(ledger, now(), spec.limits)["spent_usd"]
             rows_so_far = pool_budget.entries(ledger)
             rows, lines = affordable(board, project, spec, spent, max(1, max_reads),
-                                     rows_so_far, pool_budget.spent_by_pr(rows_so_far, now()))
+                                     rows_so_far)
             with ThreadPoolExecutor(max_workers=max(1, max_reads)) as pool:
                 reads = list(pool.map(lambda p: read_one(board, project, spec, p[0], p[1], run,
                                                          timeout), rows))
@@ -506,7 +522,10 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                                         for r in reads if r.get("calls")])
             budget = pool_budget.today(ledger, done_at, spec.limits)
             warning, warned = _warning(budget, prior)
-            lines += warning
+            flags, flagged = pr_flags(board, project, spec.limits.pr_daily_usd,
+                                      pool_budget.spent_by_pr(pool_budget.entries(ledger),
+                                                              done_at), budget["day"], prior)
+            lines += warning + flags
         except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
             lines = [line(r) for r in reads] + [f"error: {exc}"]
         errors = [x for x in lines if " error: " in f" {x}"]
@@ -519,7 +538,7 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                   "last_ok": ended if result == pr_service.OK else prior.get("last_ok"),
                   "errors_in_a_row": 0 if result == pr_service.OK
                   else int(prior.get("errors_in_a_row", 0)) + 1,
-                  "budget": budget, "warned_day": warned}
+                  "budget": budget, "warned_day": warned, "pr_flagged": flagged}
         pr_service.append_log(where.log, [f"{started} {x}" for x in lines]
                               + [f"{ended} pass {result}, {len(reads)} reads"])
         pr_service._write_health(where.health, health)

@@ -30,8 +30,9 @@ runs), 64% valid and mean recall 0.41 per known bug.
 Each is registered in ADR-0002 with its prediction before any sample.
 
 - **37th:** settled heads, full reads only past a size line or before a
-  `safety`/`abi` approval, and a $25 per-PR daily cap against pool
-  spend; built (ADR-0024), sample restarted at `d27ac60`: 2026-12-07
+  `safety`/`abi` approval, and a $25 per-PR daily flag (ADR-0045; it
+  was a cap) against pool spend; built (ADR-0024), sample restarted at
+  `d27ac60`: 2026-12-07
   00:00 to 12-14 00:00 local, shadow reads on one in three skipped heads.
 - **40th:** deterministic fixes for read accuracy (index context,
   connection splits, unread-code and quoted-text checks, a failing test

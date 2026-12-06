@@ -131,8 +131,9 @@ minutes pass since it first saw the head; a head replaced before then is
 skipped, one in three with an unposted light-model shadow read. A later
 read is full only past 400 changed lines or half the pull request since
 the last full read, or before approving a `safety` or `abi` pull request.
-`"pr_daily_usd"` in the `pool` entry caps one pull request's pool spend
-per day ([ADR-0024](decisions/0024-settled-heads-rare-full-reads-pr-cap.md)).
+`"pr_daily_usd"` in the `pool` entry flags a pull request whose pool
+spend passes it in a day, once, in the pool log and to the project's
+inbox; its reads go on ([ADR-0045](decisions/0045-per-pr-flag-not-cap.md)).
 
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):

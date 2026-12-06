@@ -15,7 +15,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pool_budget, pr_github, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
+from tasks import (kinds, pool_budget, pr_github, pr_notify, pr_review, pr_rules,  # noqa: E402
+                   pr_service, worker_pool)
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_tasks import at  # noqa: E402
@@ -303,27 +304,36 @@ class PoolTests(PullTestCase):
                           {"pr": 4, "spent_usd": 2.0, "reads": 1},
                           {"pr": read["pr"], "spent_usd": 0.5, "reads": 1}])
 
-    def test_a_pull_request_past_its_day_cap_leaves_its_reads_to_other_workers(self):
+    def test_a_pull_request_past_its_flag_line_is_read_and_flagged_once_a_day(self):
         self.configure(pool={**POOL, "pr_daily_usd": 0})
         with self.assertRaisesRegex(ProjectError, "pr_daily_usd takes a positive number"):
             pool_budget.pool_spec(self.board, "demo")
-        self.configure(pool={**POOL, "pr_daily_usd": 3})
-        first, second, capped = self.post(6), self.post(6), self.post(7)
+        inbox = self.tmp / "home" / "inbox.json"
+        inbox.parent.mkdir(parents=True, exist_ok=True)
+        inbox.write_text(json.dumps({"socket": "pipe-1", "token": "t"}), encoding="utf-8")
+        self.configure(pool={**POOL, "pr_daily_usd": 3}, notify={"inbox_file": str(inbox)})
         ledger = pool_budget.ledger_path(self.board, "demo")
         today = pool_budget.day_of(datetime.now())
         pool_budget.append(ledger, [{"day": today, "cost_usd": 2.0, "model": STRONG, "pr": 6},
                                     {"day": today, "cost_usd": 3.0, "model": STRONG, "pr": 7},
                                     {"day": "2000-01-01", "cost_usd": 9.0, "model": STRONG,
-                                     "pr": 7}])
-        health = self.run_pool(FakeCli({"items": [], "note": NOTE}), max_reads=3)
-        (read,) = health["last_pass"]["reads"]
-        self.assertIn(read["task_id"], (first, second))
-        left = ({first, second} - {read["task_id"]}).pop()
-        self.assertEqual([self.board.peek(t)["state"] for t in (left, capped)], ["open"] * 2)
+                                     "pr": 6}])
+        sent = []
+        send = lambda address, data: sent.append([json.loads(x)["message"]["content"]
+                                                  for x in data.splitlines()[1:]])
+        answer = {"items": [], "note": NOTE}
+        with mock.patch.object(pr_notify, "send", side_effect=send):
+            tasks = [self.post(6), self.post(7)]
+            first = self.run_pool(FakeCli(answer, answer), max_reads=3)
+            tasks.append(self.post(6))
+            second = self.run_pool(FakeCli(answer), max_reads=3)
+        self.assertEqual([self.board.peek(t)["state"] == "open" for t in tasks], [False] * 3)
+        self.assertEqual(sent, [["#7 passed $3 today: $3.50 in pool reads"],
+                                ["#6 passed $3 today: $3.00 in pool reads"]])
+        self.assertEqual([first["pr_flagged"], second["pr_flagged"]],
+                         [{"day": today, "prs": [7]}, {"day": today, "prs": [6, 7]}])
         log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
-        self.assertIn("pull request cap: #6 at $5.00 of $3 today, 1 reads left to the other "
-                      "workers", log)
-        self.assertIn("pull request cap: #7 at $3.00 of $3 today, 1 reads left", log)
+        self.assertIn("pull request flag: #7 passed $3 today: $3.50 in pool reads", log)
 
     def test_a_read_is_estimated_by_its_pull_requests_last_full_read_else_the_model_median(self):
         full = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]

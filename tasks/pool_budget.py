@@ -29,8 +29,8 @@ def _dollars(v) -> bool:
 
 
 def limits(project: str, entry: dict) -> Limits:
-    """The pool entry's day cap, light overflow and per pull request day cap
-    (none when absent); raises ProjectError."""
+    """The pool entry's day cap, light overflow and per pull request flag
+    line (none when absent); raises ProjectError."""
     daily, overflow = entry.get("daily_usd"), entry.get("light_overflow_usd", 0)
     if not all(_dollars(v) for v in (daily, overflow)) or daily <= 0 or overflow < 0:
         raise ProjectError(f"project {project!r}: pool takes daily_usd, a positive number of "
@@ -38,7 +38,7 @@ def limits(project: str, entry: dict) -> Limits:
     per_pr = entry.get("pr_daily_usd")
     if per_pr is not None and (not _dollars(per_pr) or per_pr <= 0):
         raise ProjectError(f"project {project!r}: pool.pr_daily_usd takes a positive number "
-                           "of dollars, or leave it out for no per pull request cap")
+                           "of dollars, or leave it out for no per pull request flag")
     return Limits(float(daily), float(overflow), None if per_pr is None else float(per_pr))
 
 
