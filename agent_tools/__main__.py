@@ -574,7 +574,16 @@ def _json(payload: dict, status: int) -> int:
     return status
 
 
-def parse(argv=None) -> argparse.Namespace:
+def _add_common(sub) -> None:
+    for name, p in sub.choices.items():
+        p.add_argument("--json", action="store_true")
+        if name != "usage":
+            p.add_argument("--caller", help=f"who calls, for the usage log (default: "
+                                            f"${usage_log.CALLER_ENV}, else the git repository's name)")
+
+
+def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
+    """The command line's parser and its subcommands' names."""
     parser = argparse.ArgumentParser(prog="python -m agent_tools",
                                      description="Short answers about builds, tests, findings, "
                                                  "mutants and symbols.")
@@ -649,12 +658,12 @@ def parse(argv=None) -> argparse.Namespace:
     where = q.add_mutually_exclusive_group()
     where.add_argument("--repo", help="OWNER/NAME (default: the project's)")
     where.add_argument("--project", help="the projects.json project (default: the one with github)")
-    for p in (c, b, t, s, f, m, w, g, u, r, v, a, o, k, q):
-        p.add_argument("--json", action="store_true")
-    for p in (c, b, t, s, f, m, w, g, r, v, a, o, k, q):
-        p.add_argument("--caller", help=f"who calls, for the usage log (default: ${usage_log.CALLER_ENV}, "
-                                        "else the git repository's name)")
-    return parser.parse_args(argv)
+    _add_common(sub)
+    return parser, tuple(sub.choices)
+
+
+def parse(argv=None) -> argparse.Namespace:
+    return build_parser()[0].parse_args(argv)
 
 
 def dispatch(args) -> int:
@@ -715,10 +724,11 @@ def run(argv=None) -> int:
     counted = [usage_log.Counted(stream, keep) if stream is not None else None
                for stream, keep in zip(streams, (0, 0, usage_log.KEEP_ERR_CHARS))]
     sys.stdin, sys.stdout, sys.stderr = (c or s for c, s in zip(counted, streams))
-    command, args, raised, started = (argv[:1] or [None])[0], None, None, time.monotonic()
+    parser, names = build_parser()
+    command = argv[0] if argv[:1] and argv[0] in names else None
+    args, raised, started = None, None, time.monotonic()
     try:
-        args = parse(argv)
-        command = args.command
+        args = parser.parse_args(argv)
         status = dispatch(args)
     except SystemExit as exc:
         status = _exit_status(exc.code)

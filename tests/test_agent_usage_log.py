@@ -136,6 +136,14 @@ class UsageLogTest(unittest.TestCase):
                 self.call(["stale", "--build-dir", str(self.dir), *flag])
         self.assertEqual([row["caller"] for row in self.rows()], [c[-1] for c in cases])
 
+    def test_every_subcommand_but_usage_logs_its_own_name(self):
+        _, names = cli.build_parser()
+        logged = [name for name in names if name != "usage"]
+        with mock.patch.object(cli, "dispatch", return_value=0):
+            for name in logged:
+                self.call([name])
+        self.assertEqual([row["command"] for row in self.rows()], logged)
+
     def test_a_failed_parse_still_names_its_flagged_caller(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             cli.run(["nosuch", "--caller", "lane-a"])

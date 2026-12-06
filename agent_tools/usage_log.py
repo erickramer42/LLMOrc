@@ -14,7 +14,6 @@ UNKNOWN = "unknown"
 MISUSE = 2
 KEEP_ERR_CHARS = 4096
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "logs" / "agent_tools_usage.jsonl"
-COMMANDS = ("ctest", "build", "tests", "stale", "findings", "mutants", "where", "ci", "run")
 
 
 def log_path() -> Path | None:
@@ -107,7 +106,7 @@ def entry(command, in_bytes: int, out_bytes: int, err_bytes: int, status: int,
           secs: float, version: str, raised: str | None = None, who: str = UNKNOWN,
           err: str = "") -> dict:
     row = {"utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "caller": who, "command": command if command in COMMANDS else None,
+           "caller": who, "command": command,
            "in_bytes": in_bytes, "out_bytes": out_bytes, "err_bytes": err_bytes, "exit": status,
            "secs": round(secs, 3), "version": version}
     if raised:

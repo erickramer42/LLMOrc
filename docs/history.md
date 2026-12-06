@@ -738,7 +738,8 @@ changed.
 - The usage log names its caller (ADR-0053, agent tools 0.14.0): each
   line holds `--caller`, else `AGENT_TOOLS_CALLER`, else the git
   repository's name, and a misuse's first error line; `usage` counts
-  per caller and `--caller` keeps one. Tests 654.
+  per caller and `--caller` keeps one; every command is counted under
+  its own name. Tests 655.
 
 ## Features and measurements, in detail
 

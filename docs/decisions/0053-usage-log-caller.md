@@ -37,6 +37,10 @@ by caller, then by command; `--caller C` keeps one caller. A line
 written before this ADR has no `caller` and reads as `unknown`. The JSON
 form's `commands` becomes `callers`, a map of caller to commands.
 
+**Every command.** The logged command is any subcommand the parser
+defines, read from the parser itself, so a new command is counted with
+no list to update; a word the parser does not know is logged as null.
+
 A log that cannot be written is still dropped without a word: the
 tool's output and exit status never change.
 
