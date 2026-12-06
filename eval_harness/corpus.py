@@ -11,33 +11,38 @@ fixture's known bugs.
     python -m eval_harness.corpus run --fixture all --runs 5 --engineer
     python -m eval_harness.corpus score "coach_artifacts/measurement_engineer_*.json"
 
-The manifest, docs/fixtures/corpus.json, names each fixture's diff, the
-index of its base, its proposal (written in the diff's real direction,
-backlog #21) and its known bugs, each with the symbols a blocker about it
-names. `run` sends the request a debate's round 1 sends, with the
-fixture's index in place of repo_context.json (debate.run_round1_review
-with index_path), so the records carry the debate's prompt fingerprint.
-`score` keeps first attempts on a corpus diff and reports, per fixture,
-blockers per run, recall per known bug (runs with a stored blocker whose
-claim names one of the bug's symbols), the known bugs found only among
-demoted blockers, and the blockers that match no known bug, which are
-the false-positive candidates and need triage by hand.
+The manifest, docs/fixtures/corpus.json (or --manifest, as
+docs/fixtures/corpus_v2.json), names each fixture's diff, the index of
+its base, its proposal (written in the diff's real direction, backlog
+#21) and its known bugs, each with the symbols a blocker about it names.
+`run` sends the request a debate's round 1 sends, with the fixture's
+index in place of repo_context.json (debate.run_round1_review with
+index_path), so the records carry the debate's prompt fingerprint. A run
+on any manifest but v1's names it in metadata.corpus_manifest, and
+`score` keeps only the records of the manifest it scores: v1 and v2
+share their clean fixtures' diffs. `score` keeps first attempts on a
+corpus diff and reports, per fixture, blockers per run, recall per known
+bug (runs with a stored blocker whose claim names one of the bug's
+symbols), the known bugs found only among demoted blockers, and the
+blockers that match no known bug, which are the false-positive
+candidates and need triage by hand.
 
-With hand labels (eval_harness/corpus_labels.json, read by default), score
-also prints what the labels say, per fixture and pooled: the valid share
-of stored blockers, false positives by class, each known bug's recall
-among stored blockers and among all items (stored or demoted, what the
-reviewer said before the guardrails), and the valid items the guardrails
-demoted. Items the labels do not cover are listed, so a new sample is
-never scored silently.
+With hand labels (eval_harness/corpus_labels.json, read by default; for
+v2, corpus_v2_labels.json), score also prints what the labels say, per
+fixture and pooled: the valid share of stored blockers, false positives
+by class, each known bug's recall among stored blockers and among all
+items (stored or demoted, what the reviewer said before the guardrails),
+and the valid items the guardrails demoted. Items the labels do not
+cover are listed, so a new sample is never scored silently.
 
 Engineer records (`run --engineer`, ADR-0002 twenty-third measurement)
 are scored the same way from their own labels
-(eval_harness/engineer_labels.json): blockers #n, hedge-demoted
-blockers #hn (the end of the concerns), concerns #cn and questions #qn.
-Every blocker needs a label; a concern or question is labeled only when
-it states a known bug, so an unlabeled one counts as no bug. Runs with
-any stored blocker are rejects, wrong on a clean fixture.
+(eval_harness/engineer_labels.json; for v2, engineer_v2_labels.json):
+blockers #n, hedge-demoted blockers #hn (the end of the concerns),
+concerns #cn and questions #qn. Every blocker needs a label; a concern
+or question is labeled only when it states a known bug, so an unlabeled
+one counts as no bug. Runs with any stored blocker are rejects, wrong on
+a clean fixture.
 """
 
 import argparse
@@ -64,6 +69,8 @@ MANIFEST_V2 = REPO_ROOT / "docs" / "fixtures" / "corpus_v2.json"
 MANIFESTS = (MANIFEST, MANIFEST_V2)
 LABELS_PATH = Path(__file__).with_name("corpus_labels.json")
 ENGINEER_LABELS_PATH = Path(__file__).with_name("engineer_labels.json")
+V2_LABELS_PATH = Path(__file__).with_name("corpus_v2_labels.json")
+V2_ENGINEER_LABELS_PATH = Path(__file__).with_name("engineer_v2_labels.json")
 # The round entry's key for each role, and its key in config.MODELS.
 MODEL_KEYS = {"reviewer": "code_reviewer", "auto_engineer": "auto_engineer"}
 # Engineer items labeled only when they state a known bug.
@@ -72,9 +79,35 @@ OPTIONAL_KINDS = ("concern", "question")
 
 # Manifest
 
+def manifest_name(path: Path) -> Optional[str]:
+    """What a run on the manifest at path stamps as its records'
+    corpus_manifest: its path from the repo root, or None for v1's, whose
+    records predate the stamp."""
+    path = Path(path).resolve()
+    if path == MANIFEST.resolve():
+        return None
+    try:
+        return path.relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def default_labels(manifest: dict, role: str) -> Path:
+    """The hand labels the manifest's records are scored with when
+    --labels is not given, for role 'reviewer' or 'auto_engineer'."""
+    paths = {None: (LABELS_PATH, ENGINEER_LABELS_PATH),
+             manifest_name(MANIFEST_V2): (V2_LABELS_PATH, V2_ENGINEER_LABELS_PATH)}
+    if manifest["name"] not in paths:
+        raise SystemExit(f"ERROR: no default labels for {manifest['name']}; "
+                         "give --labels")
+    return paths[manifest["name"]][role == "auto_engineer"]
+
+
 def load_manifest(path: Path = MANIFEST) -> dict:
-    """The corpus manifest. Fixture paths are relative to the repo root."""
+    """The corpus manifest, with its name (manifest_name). Fixture paths
+    are relative to the repo root."""
     manifest = json.loads(Path(path).read_text(encoding="utf-8"))
+    manifest["name"] = manifest_name(path)
     for fixture in manifest["fixtures"]:
         fixture["diff_path"] = REPO_ROOT / fixture["diff"]
         fixture["index_path"] = REPO_ROOT / fixture["index"]
@@ -149,7 +182,8 @@ def score_records(records: List[tuple], manifest: dict, role: str = "reviewer") 
     with its stored and demoted blockers tagged by the known bugs their
     claim names; for role 'auto_engineer', the engineer's blockers,
     hedge-demoted blockers, concerns and questions. Records on no corpus
-    diff, without the role's entry, retried or failed are listed as
+    diff, run on another manifest (metadata.corpus_manifest, absent for
+    v1), without the role's entry, retried or failed are listed as
     excluded."""
     by_hash: Dict[str, dict] = {}
     for fixture in manifest["fixtures"]:
@@ -162,6 +196,11 @@ def score_records(records: List[tuple], manifest: dict, role: str = "reviewer") 
         fixture = by_hash.get(rec.get("inputs", {}).get("diff_sha256"))
         if fixture is None:
             excluded.append((record_id, "not a corpus diff"))
+            continue
+        named = rec["metadata"].get("corpus_manifest")
+        if named != manifest.get("name"):
+            excluded.append((record_id, f"run on {named}" if named
+                             else "names no manifest, a v1 run"))
             continue
         rounds = rec["outputs"]["round_history"]
         if not rounds:
@@ -423,7 +462,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     score_p.add_argument("--labels",
                          help="Hand labels to score with, or 'none' (default: "
                               "eval_harness/corpus_labels.json, and "
-                              "engineer_labels.json for engineer records)")
+                              "engineer_labels.json for engineer records; "
+                              "corpus_v2_labels.json and engineer_v2_labels.json "
+                              "for v2)")
     args = parser.parse_args(argv)
 
     manifest = load_manifest(Path(args.manifest))
@@ -445,14 +486,13 @@ def main(argv: Optional[List[str]] = None) -> None:
                 print(f"== {fixture['id']}: {fixture['proposal']}")
                 collect(measure, _summary, model,
                         fixture["proposal"], read_input(str(fixture["diff_path"])), "",
-                        False, args.runs, str(fixture["index_path"]))
+                        False, args.runs, str(fixture["index_path"]), manifest["name"])
         return
     sys.stdout.reconfigure(encoding="utf-8")
     records = load_records(args.records)
     engineer = [r for r in records if r[1]["metadata"].get("mode") == debate.ENGINEER_MODE]
-    for role, chosen, default in (
-            ("reviewer", [r for r in records if r not in engineer], LABELS_PATH),
-            ("auto_engineer", engineer, ENGINEER_LABELS_PATH)):
+    for role, chosen in (("reviewer", [r for r in records if r not in engineer]),
+                         ("auto_engineer", engineer)):
         if not chosen:
             continue
         if engineer:
@@ -461,7 +501,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         print_report(scores)
         print_costs(call_costs(chosen, role), role)
         if args.labels != "none":
-            path = args.labels or str(default)
+            path = args.labels or str(default_labels(manifest, role))
             try:
                 labels = json.loads(Path(path).read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:

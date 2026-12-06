@@ -442,10 +442,12 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
               header_artifact: bool, index_path: Optional[str],
               records_dir: Optional[Path] = None,
               interface: Optional[dict] = None,
-              profile: Optional[Profile] = None) -> _Run:
+              profile: Optional[Profile] = None,
+              corpus_manifest: Optional[str] = None) -> _Run:
     """What every entry point shares: setup, the input check, the record.
     rounds_fn(setup) runs only on accepted input and returns (rounds, arms,
-    agent_failures, verdict); refused input gets its verdict and no round."""
+    agent_failures, verdict); refused input gets its verdict and no round.
+    corpus_manifest, when given, is stamped as metadata.corpus_manifest."""
     setup = _prepare(code_diff, code_context, header_artifact, index_path, profile)
     check = _input_check(setup, proposal, code_diff, code_context)
     rounds, arms, failures, verdict = [], {}, [], check["verdict"]
@@ -455,6 +457,8 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
     settings = _run_settings(setup, mode, max_rounds, check)
     if interface is not None:
         settings["interface"] = interface
+    if corpus_manifest is not None:
+        settings["corpus_manifest"] = corpus_manifest
     record = _save_decision_record(
         record_id, _record_inputs(setup, proposal, code_diff, code_context, header_artifact),
         verdict, rounds, settings, failures,
@@ -740,7 +744,8 @@ def _with_diagnostics(result: dict, agent_failures: List[str],
 def run_round1_review(proposal: str, code_diff: str = "", code_context: str = "",
                       header_artifact: bool = False,
                       index_path: Optional[str] = None,
-                      profile: Optional[Profile] = None) -> dict:
+                      profile: Optional[Profile] = None,
+                      corpus_manifest: Optional[str] = None) -> dict:
     """One reviewer call on the transcript a debate's first round sends,
     for measurements, which score round-1 reviewer blockers. The round-1
     reviewer never sees the engineer, so this samples the same output as
@@ -751,7 +756,8 @@ def run_round1_review(proposal: str, code_diff: str = "", code_context: str = ""
     is coach_artifacts/measurement_<id>.json, with mode round1_reviewer,
     verdict MEASUREMENT_VERDICT (AGENT_FAILURE_VERDICT if every attempt
     failed), and no engineer entry in its one round. Refused input, as in
-    a debate, gets its verdict and no round."""
+    a debate, gets its verdict and no round. A corpus run names its
+    manifest in corpus_manifest, stamped in the record's metadata."""
     measurement_id = _new_id("round1")
 
     def rounds_fn(setup: _Setup):
@@ -761,7 +767,8 @@ def run_round1_review(proposal: str, code_diff: str = "", code_context: str = ""
                                        else MEASUREMENT_VERDICT)
 
     run = _run_mode(MEASUREMENT_MODE, measurement_id, 1, rounds_fn, proposal,
-                    code_diff, code_context, header_artifact, index_path, profile=profile)
+                    code_diff, code_context, header_artifact, index_path, profile=profile,
+                    corpus_manifest=corpus_manifest)
     result = {
         "measurement_id": measurement_id,
         "final_verdict": run.verdict,
@@ -775,7 +782,8 @@ def run_round1_review(proposal: str, code_diff: str = "", code_context: str = ""
 def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = "",
                         header_artifact: bool = False,
                         index_path: Optional[str] = None,
-                        profile: Optional[Profile] = None) -> dict:
+                        profile: Optional[Profile] = None,
+                        corpus_manifest: Optional[str] = None) -> dict:
     """One engineer call on the transcript a debate's first round sends
     (ADR-0002, twenty-third measurement). Within a round the engineer
     never sees the reviewer, so this samples a debate's round-1 engineer
@@ -786,7 +794,7 @@ def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = 
     The record is coach_artifacts/measurement_engineer_<id>.json, mode
     round1_engineer, verdict MEASUREMENT_VERDICT (AGENT_FAILURE_VERDICT
     if every attempt failed), and only an auto_engineer entry in its one
-    round."""
+    round. corpus_manifest is stamped as in run_round1_review."""
     measurement_id = _new_id("engineer")
 
     def rounds_fn(setup: _Setup):
@@ -803,7 +811,8 @@ def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = 
                                        else MEASUREMENT_VERDICT)
 
     run = _run_mode(ENGINEER_MODE, measurement_id, 1, rounds_fn, proposal,
-                    code_diff, code_context, header_artifact, index_path, profile=profile)
+                    code_diff, code_context, header_artifact, index_path, profile=profile,
+                    corpus_manifest=corpus_manifest)
     result = {
         "measurement_id": measurement_id,
         "final_verdict": run.verdict,

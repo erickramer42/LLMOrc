@@ -164,16 +164,19 @@ def post_state_lacks(repo: str, rev: str) -> Callable[[str], bool]:
 
 def collect(measure: Callable[..., dict], summary: Callable[[dict], str],
             models: str, proposal: str, code_diff: str, code_context: str,
-            header: bool, runs: int, index_path: Optional[str] = None) -> None:
+            header: bool, runs: int, index_path: Optional[str] = None,
+            corpus_manifest: Optional[str] = None) -> None:
     """Take runs samples with measure (debate.run_round1_review or
     run_round2_pair), printing each record's path, summary(result) and
-    any agent failures. Stops when the input is refused, since every run
+    any agent failures; corpus_manifest goes to measure only when given. Stops when the input is refused, since every run
     would be, or when a request failed, since an unreachable server would
     only fill coach_artifacts/ with failure records. A runaway that
     exhausts its retries is a result worth keeping."""
     # index_path is passed only when given, so measures without the
     # parameter (and the tests' fakes) keep working.
     kwargs = {"index_path": index_path} if index_path else {}
+    if corpus_manifest is not None:
+        kwargs["corpus_manifest"] = corpus_manifest
     for i in range(1, runs + 1):
         started = time.monotonic()
         res = measure(proposal, code_diff, code_context, header_artifact=header,

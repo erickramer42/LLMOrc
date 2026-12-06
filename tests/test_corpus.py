@@ -453,6 +453,71 @@ class CorpusTests(NoSleep):
             corpus.print_report(scores)
         self.assertIn(f"WARNING: {fixtures[1]['id']}'s records span 2", out.getvalue())
 
+    def _corpus_run(self, *argv):
+        """One reviewer sample through corpus.main: its request and its record."""
+        out = io.StringIO()
+        with fake_ollama(REVIEWER_CLEAN) as post, contextlib.redirect_stdout(out):
+            corpus.main([*argv, "run", "--fixture", "init_noops_cf03331", "--runs", "1"])
+        path = out.getvalue().split("[1/1] ", 1)[1].split(": ", 1)[0]
+        return post.call_args.kwargs["json"], json.loads(Path(path).read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _stable(record):
+        """The record without what differs between any two runs: its id and times."""
+        record = json.loads(json.dumps(record))
+        for key in ("debate_id", "created_utc"):
+            record["metadata"].pop(key)
+        for entry in record["outputs"]["round_history"]:
+            entry.pop("timestamp")
+            for calls in entry["telemetry"].values():
+                for call in calls:
+                    call.pop("duration_s", None)
+        return record
+
+    def test_a_v1_run_is_unchanged_and_a_v2_run_names_its_manifest(self):
+        fixture = corpus.select(self.manifest, ["init_noops_cf03331"])[0]
+        with fake_ollama(REVIEWER_CLEAN) as post:
+            direct = debate.run_round1_review(
+                fixture["proposal"], fixture["diff_path"].read_text(encoding="utf-8"), "",
+                index_path=str(fixture["index_path"]))
+        want = (post.call_args.kwargs["json"],
+                self._stable(json.loads(Path(direct["record_path"]).read_text(encoding="utf-8"))))
+        for argv in ((), ("--manifest", str(corpus.MANIFEST))):
+            request, record = self._corpus_run(*argv)
+            self.assertEqual((request, self._stable(record)), want, argv)
+            self.assertNotIn("corpus_manifest", record["metadata"])
+        request, record = self._corpus_run("--manifest", str(corpus.MANIFEST_V2))
+        self.assertEqual(record["metadata"]["corpus_manifest"], "docs/fixtures/corpus_v2.json")
+        v2 = corpus.select(self.manifests[1], ["init_noops_cf03331"])[0]
+        self.assertEqual(record["inputs"]["proposal"], v2["proposal"])
+
+    def test_score_keeps_its_manifests_records_and_reads_its_labels(self):
+        _, v1_record = self._corpus_run()
+        _, v2_record = self._corpus_run("--manifest", str(corpus.MANIFEST_V2))
+        records = [("v1.json", v1_record), ("v2.json", v2_record)]
+        v1_id, v2_id = (r["metadata"]["debate_id"] for _, r in records)
+        for manifest, kept, excluded in (
+                (self.manifest, v1_id, (v2_id, "run on docs/fixtures/corpus_v2.json")),
+                (self.manifests[1], v2_id, (v1_id, "names no manifest, a v1 run"))):
+            scores = corpus.score_records(records, manifest)
+            self.assertEqual([r["id"] for r in scores["fixtures"]["init_noops_cf03331"]["rows"]],
+                             [kept])
+            self.assertEqual(scores["excluded"], [excluded])
+        labels = Path("v2_labels.json")
+        labels.write_text(json.dumps({"valid": [], "records": {v2_id: {"labels": {}}}}),
+                          encoding="utf-8")
+        record_paths = [str(p) for p in Path("coach_artifacts").glob("measurement_*.json")]
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with mock.patch.object(corpus, "V2_LABELS_PATH", labels), \
+                contextlib.redirect_stdout(out):
+            corpus.main(["--manifest", str(corpus.MANIFEST_V2), "score", *record_paths])
+        out.seek(0)
+        text = out.read()
+        self.assertIn("==== hand labels ====", text)
+        self.assertNotIn("UNLABELED", text)
+        self.assertEqual(corpus.default_labels(self.manifest, "auto_engineer"),
+                         corpus.ENGINEER_LABELS_PATH)
+
     def test_run_passes_each_fixture_to_the_measurement_with_its_index(self):
         calls = []
 
