@@ -33,6 +33,10 @@ Each is registered in ADR-0002 with its prediction before any sample.
   `safety`/`abi` approval, and a $25 per-PR daily cap against pool
   spend; built (ADR-0024), sample restarted at `d27ac60`: 2026-12-07
   00:00 to 12-14 00:00 local, shadow reads on one in three skipped heads.
+- **40th:** deterministic fixes for read accuracy (index context,
+  connection splits, unread-code and quoted-text checks, a failing test
+  for a `safety`/`abi` code blocker), replayed on 47 audited findings;
+  registered, not built.
 - **35th:** two first readers and frozen code against review churn
   (live after the 37th's sample ends).
 - **36th:** two quotes per blocker and a second model's check against
