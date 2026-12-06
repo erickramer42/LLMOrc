@@ -664,6 +664,11 @@ changed.
   from the same log (a build error's source line, a test's next
   assertions, a refusal's numbers), about 1 KB in all; job lines are
   never cut, and the digest counts the jobs whose context was.
+- `agent_tools run -- <command>` (ADR-0039, 0.8.0): runs a build or test
+  command with its whole output in a log file and prints about 1 KB: the
+  exit code, the time, the log's path, and the `ctest`, `tests` or
+  `build` digest that fits the log, or its last lines; a timeout kills
+  the process tree.
 
 ## Features and measurements, in detail
 

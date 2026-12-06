@@ -2,13 +2,14 @@
 hosted agent reads a short answer instead: log digests, a stale-binary
 check, a pre-check of reviewer findings, a mutant runner, where a
 symbol is defined and used at a commit, and a pull request's failing CI
-jobs. No model; only ci uses the network, through gh, GET only. Only the
+jobs, and a build or test command run with its log kept and summarized.
+No model; only ci uses the network, through gh, GET only. Only the
 mutant runner writes in the project (the mutated file, always restored);
-the rest only read. Each call appends one line to the tools' own usage
+run writes its log and runs what it is given; the rest only read. Each call appends one line to the tools' own usage
 log (usage_log.py).
 
 Every output is short plain text (or JSON with --json) meant to stay under
 about 2,000 tokens; what a digest leaves out it says it left out.
 """
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"

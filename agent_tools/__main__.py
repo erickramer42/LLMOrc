@@ -13,6 +13,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools where <symbol> [--repo R] [--commit HEAD]
     python -m agent_tools ci <pr> [--repo .] [--superseded] [--errors]
     python -m agent_tools usage [--since YYYY-MM-DD]
+    python -m agent_tools run [--log F] [--cwd D] [--timeout 1800] -- <command> [args ...]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -37,6 +38,14 @@ newer run is still running. With --errors each such job also names its
 failing step and gives a few lines of context around its first error,
 about 1 KB in all. It exits 1 when a workflow's newest run is red, and 2
 when gh fails or the branch has no workflow runs.
+run runs one command (no shell, stdin closed) with its whole output in a
+log file, a new one under logs/agent_tools_run unless --log names one (the
+newest 50 there are kept), and prints about 1 KB: the exit code, the time,
+the log's path and size, and the digest of ctest, tests or build that fits
+the log, or its last lines when the command failed and none fits. A
+timeout kills the command's whole process tree. It exits 1 when the
+command failed or timed out or the digest names a failure, and 2 when
+the command cannot start.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what); usage counts it.
 From any directory, `python <repo>/agent_tools` works the same.
@@ -55,8 +64,8 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, build_log, ci, ctest_log, findings, mutants,  # noqa: E402
-                         ninja_state, pytest_log, unittest_log, usage_log, where)
-from agent_tools.logtext import read_log  # noqa: E402
+                         ninja_state, pytest_log, runlog, unittest_log, usage_log, where)
+from agent_tools.logtext import read_log, shorten  # noqa: E402
 
 _MAX_FAILURES = 15
 _MAX_NOT_RUN = 10
@@ -108,22 +117,22 @@ def _runs_named(py_runs, pt_runs) -> str:
     return ", ".join(named)
 
 
-def ctest_command(args) -> int:
-    log = Path(args.log)
-    lines = read_log(log)
+def ctest_digest(log: Path, lines: list[str], build_dir, config: str,
+                 no_stale: bool) -> tuple[list[str], bool, dict]:
+    """A ctest log's digest, whether anything failed, and its JSON answer."""
     run = ctest_log.parse(lines)
     failed = run.failures()
     # A Python test run under ctest is already digested as its ctest failure
     py_runs, pt_runs = _python_runs(lines, [result.output for result in failed])
-    tree = None if args.no_stale else _tree(args.build_dir or run.project)
+    tree = None if no_stale else _tree(build_dir or run.project)
     out = [_ctest_header(run, log)]
     stale_found = False
     for result in failed[:_MAX_FAILURES]:
         out += ctest_log.describe(result)
         if tree is not None:
-            lines, stale = _binary_lines(tree, result.name, args.config, log)
+            found, stale = _binary_lines(tree, result.name, config, log)
             stale_found |= stale
-            out += lines
+            out += found
     if len(failed) > _MAX_FAILURES:
         rest = failed[_MAX_FAILURES:]
         out.append(f"... {len(rest)} more failed: " + ", ".join(r.name for r in rest[:30]))
@@ -131,7 +140,7 @@ def ctest_command(args) -> int:
         names = ", ".join(f"{n} ({why})" for _, n, why in run.not_run[:_MAX_NOT_RUN])
         more = len(run.not_run) - _MAX_NOT_RUN
         out.append(f"not run: {names}" + (f", +{more} more" if more > 0 else ""))
-    if failed and tree is None and not args.no_stale:
+    if failed and tree is None and not no_stale:
         out.append("stale check skipped: no build directory (pass --build-dir)")
     if stale_found:
         out.append("a failed test's binary is stale now: rebuild before reading these failures")
@@ -140,14 +149,24 @@ def ctest_command(args) -> int:
     if (py_runs or pt_runs) and not run.results and run.total is None:
         out = [f"log {log.name} ({_kb(log)}): no ctest results, {_runs_named(py_runs, pt_runs)}"]
     any_failed = _with_python(out, py_runs, pt_runs, bool(failed))
-    if args.json:
-        return _json({"failed": [dataclasses.asdict(r) | {"first_error": ctest_log.first_error(
+    return out, any_failed, {
+        "failed": [dataclasses.asdict(r) | {"first_error": ctest_log.first_error(
             r.output) if r.output else []} for r in failed],
-            "unittest": [dataclasses.asdict(r) for r in py_runs],
-            "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out},
-            1 if any_failed else 0)
+        "unittest": [dataclasses.asdict(r) for r in py_runs],
+        "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out}
+
+
+def _answer(args, out: list[str], failed: bool, payload: dict) -> int:
+    if args.json:
+        return _json(payload, 1 if failed else 0)
     print("\n".join(out))
-    return 1 if any_failed else 0
+    return 1 if failed else 0
+
+
+def ctest_command(args) -> int:
+    log = Path(args.log)
+    return _answer(args, *ctest_digest(log, read_log(log), args.build_dir, args.config,
+                                       args.no_stale))
 
 
 def _binary_lines(tree, test_name: str, config: str, log: Path) -> tuple[list[str], bool]:
@@ -163,9 +182,8 @@ def _binary_lines(tree, test_name: str, config: str, log: Path) -> tuple[list[st
     return ["  " + x for x in lines], bool(report.stale or report.missing)
 
 
-def build_command(args) -> int:
-    log = Path(args.log)
-    lines = read_log(log)
+def build_digest(log: Path, lines: list[str], build_dir) -> tuple[list[str], bool, dict]:
+    """A build log's digest, whether anything failed, and its JSON answer."""
     run = build_log.parse(lines)
     py_runs, pt_runs = _python_runs(lines, [])
     failed = bool(run.steps or run.loose)
@@ -174,38 +192,44 @@ def build_command(args) -> int:
     out = [head] + build_log.describe(run)
     if run.stopped:
         out.append(run.stopped)
-    tree = _tree(args.build_dir)
+    tree = _tree(build_dir)
     if tree is not None:
         for step in run.steps[:5]:
             target = tree.path(step.target)
             if target in tree.edges and "LINKER" in tree.edges[target].rule:
                 out += ninja_state.describe(tree, ninja_state.check(tree, target))
     failed = _with_python(out, py_runs, pt_runs, failed)
-    if args.json:
-        return _json({"steps": [dataclasses.asdict(s) for s in run.steps],
-                      "other_errors": [dataclasses.asdict(e) for e in run.loose[:50]],
-                      "warnings": run.warnings,
-                      "unittest": [dataclasses.asdict(r) for r in py_runs],
-                      "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out},
-                     1 if failed else 0)
-    print("\n".join(out))
-    return 1 if failed else 0
+    return out, failed, {"steps": [dataclasses.asdict(s) for s in run.steps],
+                         "other_errors": [dataclasses.asdict(e) for e in run.loose[:50]],
+                         "warnings": run.warnings,
+                         "unittest": [dataclasses.asdict(r) for r in py_runs],
+                         "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out}
+
+
+def build_command(args) -> int:
+    log = Path(args.log)
+    return _answer(args, *build_digest(log, read_log(log), args.build_dir))
+
+
+def tests_digest(log: Path, lines: list[str]) -> tuple[list[str], bool, dict] | None:
+    """A pytest or unittest log's digest, whether anything failed, and its JSON answer;
+    None when the log holds no such run."""
+    py_runs, pt_runs = _python_runs(lines, [])
+    if not (py_runs or pt_runs):
+        return None
+    out = [f"tests {log.name} ({_kb(log)}): {_runs_named(py_runs, pt_runs)}"]
+    failed = _with_python(out, py_runs, pt_runs, False)
+    return out, failed, {"unittest": [dataclasses.asdict(r) for r in py_runs],
+                         "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out}
 
 
 def tests_command(args) -> int:
     log = Path(args.log)
-    py_runs, pt_runs = _python_runs(read_log(log), [])
-    if not (py_runs or pt_runs):
+    digest = tests_digest(log, read_log(log))
+    if digest is None:
         print(f"no pytest or unittest results in {log.name}", file=sys.stderr)
         return 2
-    out = [f"tests {log.name} ({_kb(log)}): {_runs_named(py_runs, pt_runs)}"]
-    failed = _with_python(out, py_runs, pt_runs, False)
-    if args.json:
-        return _json({"unittest": [dataclasses.asdict(r) for r in py_runs],
-                      "pytest": [dataclasses.asdict(r) for r in pt_runs], "digest": out},
-                     1 if failed else 0)
-    print("\n".join(out))
-    return 1 if failed else 0
+    return _answer(args, *digest)
 
 
 def _stale_targets(tree, names, config) -> list[str]:
@@ -348,6 +372,59 @@ def usage_command(args) -> int:
     return 0
 
 
+def _run_digest(log: Path, lines: list[str], ok: bool) -> tuple[str, list[str], bool]:
+    """The digest command that fits the log, its lines, and whether they name a failure."""
+    ctest_run = ctest_log.parse(lines)
+    if ctest_run.results or ctest_run.total is not None:
+        out, failed, _ = ctest_digest(log, lines, None, "Release", True)
+        return "ctest", out, failed
+    build = build_log.parse(lines)
+    tests = tests_digest(log, lines)
+    if tests is not None and not build.steps:
+        return "tests", tests[0], tests[1]
+    if not ok and (build.steps or build.loose):
+        out, failed, _ = build_digest(log, lines, None)
+        return "build", out, failed
+    if not ok:
+        last = runlog.tail(lines)
+        return "", ["no build errors or test results recognized; " + (
+            "the log's last lines:" if last else "the log is empty")] + last, False
+    return "", [], False
+
+
+def run_command(args) -> int:
+    argv = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
+    if not argv:
+        print("run needs a command: run [options] -- <command> [arguments]", file=sys.stderr)
+        return 2
+    log = Path(args.log) if args.log else runlog.DEFAULT_DIR / runlog.log_name(argv)
+    try:
+        ran = runlog.run_to_file(argv, log, args.cwd, args.timeout)
+    except OSError as exc:
+        print(f"cannot run {argv[0]}: {exc}", file=sys.stderr)
+        return 2
+    if not args.log:
+        runlog.prune(log.parent)
+    args.log = str(log)
+    kind, body, failed = _run_digest(log, read_log(log), ran.status == 0)
+    failed = failed or ran.status != 0
+    ended = (f"exit {ran.status}" if ran.status is not None
+             else f"killed at the {args.timeout:g} s timeout")
+    head = [shorten(f"run: {ended} after {ran.secs:.1f} s: {' '.join(argv)}", runlog.LINE_CHARS),
+            f"log: {log} ({_kb(log)})"]
+    out, cut = runlog.fit(head, body)
+    if cut:
+        out.append(f"... {cut} more lines: python -m agent_tools {kind} {log}" if kind
+                   else f"... {cut} more lines in the log")
+    if args.json:
+        return _json({"argv": argv, "exit": ran.status, "timed_out": ran.status is None,
+                      "secs": round(ran.secs, 3), "log": str(log),
+                      "log_bytes": log.stat().st_size, "digest_kind": kind or None,
+                      "cut": cut, "digest": out}, 1 if failed else 0)
+    print("\n".join(out))
+    return 1 if failed else 0
+
+
 def _json(payload: dict, status: int) -> int:
     payload["version"] = VERSION
     print(json.dumps(payload, indent=1, default=str))
@@ -397,7 +474,13 @@ def parse(argv=None) -> argparse.Namespace:
                    help="each failed job's step and a few lines around its first error")
     u = sub.add_parser("usage", help="Calls counted in the local usage log")
     u.add_argument("--since", default="", help="a UTC date, YYYY-MM-DD")
-    for p in (c, b, t, s, f, m, w, g, u):
+    r = sub.add_parser("run", help="Run a build or test command: its log to a file, a summary")
+    r.add_argument("--log", help="the log file (default: a new file under logs/agent_tools_run)")
+    r.add_argument("--cwd", help="the directory to run in (default: here)")
+    r.add_argument("--timeout", type=float, default=1800,
+                   help="seconds before the process tree is killed; 0 for none (default 1800)")
+    r.add_argument("cmd", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
+    for p in (c, b, t, s, f, m, w, g, u, r):
         p.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
@@ -413,7 +496,8 @@ def dispatch(args) -> int:
         return 2
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
-            "where": where_command, "ci": ci_command, "usage": usage_command}[args.command](args)
+            "where": where_command, "ci": ci_command, "usage": usage_command,
+            "run": run_command}[args.command](args)
 
 
 def main(argv=None) -> int:
