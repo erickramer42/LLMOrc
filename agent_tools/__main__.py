@@ -397,7 +397,7 @@ def run_command(args) -> int:
     if not argv:
         print("run needs a command: run [options] -- <command> [arguments]", file=sys.stderr)
         return 2
-    log = Path(args.log) if args.log else runlog.DEFAULT_DIR / runlog.log_name(argv)
+    log = (Path(args.log) if args.log else runlog.DEFAULT_DIR / runlog.log_name(argv)).absolute()
     try:
         ran = runlog.run_to_file(argv, log, args.cwd, args.timeout)
     except OSError as exc:

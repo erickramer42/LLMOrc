@@ -131,18 +131,20 @@ class RunTest(unittest.TestCase):
         self.assertRegex(out[-1], r"^\.\.\. \d+ more lines: python -m agent_tools ctest ")
         self.assertTrue(out[-1].endswith(str(log)))
 
-    def test_the_command_runs_in_cwd_and_json_carries_the_same_answer(self):
+    def test_the_command_runs_in_cwd_and_a_relative_log_is_printed_absolute(self):
         work = self.dir / "work"
         work.mkdir()
-        log = self.dir / "cwd.log"
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            status = cli.main(["run", "--log", str(log), "--cwd", str(work), "--json", "--",
+        with contextlib.redirect_stdout(out), contextlib.chdir(self.dir):
+            status = cli.main(["run", "--log", "cwd.log", "--cwd", str(work), "--json", "--",
                                sys.executable, "-c",
                                "import os, sys; print(os.getcwd()); sys.exit(5)"])
         answer = json.loads(out.getvalue())
         self.assertEqual((status, answer["exit"], answer["timed_out"]), (1, 5, False))
         self.assertEqual(Path(answer["digest"][-1]).resolve(), work.resolve())
+        self.assertTrue(Path(answer["log"]).is_absolute(), answer["log"])
+        self.assertEqual(Path(answer["log"]).resolve(), (self.dir / "cwd.log").resolve())
+        self.assertEqual(answer["digest"][1].split(" (")[0], f"log: {answer['log']}")
 
     def test_a_command_reading_stdin_gets_end_of_file_not_the_callers_open_pipe(self):
         reader = "import sys; print(repr(sys.stdin.read()))"
