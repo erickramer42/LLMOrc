@@ -503,7 +503,7 @@ def _confirmations(board: Board, view: dict, confirmed: Dict[int, str]) -> List[
     return out
 
 
-def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: bool,
+def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: List[int],
                  gone: List[Tuple[dict, str]], by_hand: bool = False,
                  delta: bool = False) -> Tuple[str, str, List[str], List[int]]:
     """A safety or abi approval held at COMMENT: while one of two first
@@ -528,10 +528,11 @@ def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: b
                          "only from a read of every changed file in full; the read shows "
                          f"{', '.join(in_part)} in part. This is not an approval."), in_part, []
     standing = _standing((view.get("result") or {}).get("concerns") or [], gone)
-    if standing or checked:
+    owner = sorted({c["finding"] for c in standing} | set(checked))
+    if owner:
         return COMMENT, (f"This pull request is labeled {named}, and no blocker stands at "
                          "this head, so no changes are requested: its concerns go to the "
-                         "owner, who decides them. This is not an approval."), [],             [c["finding"] for c in standing]
+                         "owner, who decides them. This is not an approval."), [], owner
     return event, why, [], []
 
 
@@ -584,7 +585,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         return {**record, "state": view["state"]}
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
-    event, why, in_part, owner = _label_holds(view, labels, event, why, bool(checked),
+    event, why, in_part, owner = _label_holds(view, labels, event, why,
+                                              [i["finding"] for i, _ in checked],
                                               gone + dropped, bool(hand) and not missing,
                                               record.get("read") == "delta")
     if read_by_hand is not None:

@@ -376,6 +376,15 @@ class FlowTests(PullTestCase):
                              read_by_hand=(["all"], "read both files whole"))
         self.assertEqual(self.fake.posted, [])
 
+    def test_a_concern_confirmed_by_hand_goes_to_the_owner_on_a_safety_pull_request(self):
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        missing = blocker(severity="concern", quote="tick(42);")
+        self.answer(rec["task_id"], [missing])
+        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
+        out = pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "read it"})
+        self.assertEqual((out["review"]["event"], out["review"].get("for_owner")), (COMMENT, [0]))
+
     def test_an_unverified_blocker_cannot_be_confirmed_by_hand(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         missing = blocker(quote="tick(42);")
