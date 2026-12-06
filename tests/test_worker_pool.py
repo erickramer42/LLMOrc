@@ -15,9 +15,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pool_budget, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
+from tasks import kinds, pool_budget, pr_github, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
+from test_tasks import at  # noqa: E402
 
 NOTE = "Read core/a.cpp (full)."
 STRONG, LIGHT = "strong-model-1", "light-model-1"
@@ -52,6 +53,8 @@ class FakeCli:
             self.in_flight -= 1
         if isinstance(answer, Exception):
             raise answer
+        if isinstance(answer, SimpleNamespace):
+            return answer
         model = args[-1]
         if isinstance(answer, dict) and "is_error" in answer:
             result = answer
@@ -89,7 +92,7 @@ class PoolTests(PullTestCase):
                                   caller="havne6")["task_id"]
         cli = FakeCli({"items": [blocker()], "note": NOTE}, {"items": [], "note": NOTE},
                       {"items": [], "note": NOTE})
-        with mock.patch.dict(os.environ, {pr_review.TOKEN_VAR: "ghp_secret", "GH_TOKEN": "x"}):
+        with mock.patch.dict(os.environ, {pr_github.TOKEN_VAR: "ghp_secret", "GH_TOKEN": "x"}):
             health = self.run_pool(cli, max_reads=4)
         self.assertEqual(health["last_pass"]["result"], pr_service.OK, health)
         self.assertEqual({(r["task_id"], r["outcome"]) for r in health["last_pass"]["reads"]},
@@ -105,7 +108,7 @@ class PoolTests(PullTestCase):
         for call in cli.calls:
             self.assertEqual(call["args"], ["model-cli", "--print", "--no-tools", "--model", STRONG])
             self.assertTrue(call["empty"])
-            self.assertFalse({pr_review.TOKEN_VAR, "GH_TOKEN"} & set(call["env"]))
+            self.assertFalse({pr_github.TOKEN_VAR, "GH_TOKEN"} & set(call["env"]))
             self.assertIn("=== FILE core/a.cpp ===", call["input"])
             self.assertIn("+void tick() { if (count < 10) count++; }", call["input"])
             self.assertNotIn(str(self.tmp), call["input"])
@@ -115,8 +118,19 @@ class PoolTests(PullTestCase):
         self.assertIn(f"{other} posted by havne6 as havne-sub-pool-", log)
         self.assertEqual(self.run_pool(FakeCli())["last_pass"]["reads"], [])
 
+    def test_side_b_of_two_first_readers_is_claimed_on_the_other_model_and_counted(self):
+        self.configure(pair={"sides": [["havne-sub-*"], ["havne-sub-*"]], "first_read": True})
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        health = self.run_pool(FakeCli({"items": [], "note": NOTE}, {"items": [], "note": NOTE}))
+        self.assertEqual(sorted((r["side"], r["model"]) for r in health["last_pass"]["reads"]),
+                         [("A", STRONG), ("B", LIGHT)])
+        self.assertEqual({self.board.peek(t)["state"] for t in (rec["task_id"], rec["pair_task"])},
+                         {"done"})
+        spent = pool_budget.ledger_path(self.board, "demo").read_text(encoding="utf-8")
+        self.assertEqual(sorted(json.loads(x)["side"] for x in spent.splitlines()), ["A", "B"])
+
     def test_the_model_follows_the_paths_and_labels(self):
-        spec = worker_pool.pool_spec(self.board, "demo")
+        spec = pool_budget.pool_spec(self.board, "demo")
         for changed, labels, model in ((["core/a.cpp"], [], STRONG),
                                        (["app/Main.qml"], ["safety"], STRONG),
                                        (["app/Main.qml"], ["abi"], STRONG),
@@ -144,7 +158,7 @@ class PoolTests(PullTestCase):
             with self.subTest(name):
                 self.configure(pool=pool)
                 with self.assertRaisesRegex(ProjectError, why):
-                    worker_pool.pool_spec(self.board, "demo")
+                    pool_budget.pool_spec(self.board, "demo")
         self.post(6)
         health = self.run_pool(FakeCli())
         self.assertEqual(health["last_pass"]["errors"], ["error: project 'demo': pool.strong_paths "
@@ -188,25 +202,43 @@ class PoolTests(PullTestCase):
                 self.assertEqual([a["model"] for a in self.record(task_id)["attempts"]],
                                  [STRONG] * attempts)
 
-    def test_a_failed_worker_sends_nothing_and_leaves_the_claim(self):
+    def test_a_failed_worker_sends_nothing_leaves_the_claim_and_its_spend_is_counted(self):
         wrong = {"is_error": False, "result": "{}", "modelUsage": {LIGHT: {}}}
-        for name, answer, why in (
-                ("timeout", subprocess.TimeoutExpired("model-cli", 1800), "timed out"),
-                ("error", {"is_error": True, "result": "overloaded"}, "gave no reply"),
-                ("prose", "The change looks fine.", "not one JSON object"),
-                ("no items", {"note": NOTE}, "no items list"),
-                ("model", wrong, f"did not answer with {STRONG}"),
-                ("no cost", {**wrong, "modelUsage": {STRONG: {}}}, "no total_cost_usd")):
+        fixed = (worker_pool.FAILED_CALL_USD, True)
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        for name, answer, why, spend in (
+                ("timeout", subprocess.TimeoutExpired("model-cli", 1800), "timed out", fixed),
+                ("error", {"is_error": True, "result": "overloaded"}, "gave no reply", fixed),
+                ("error with its cost", {"is_error": True, "result": "overloaded",
+                                         "total_cost_usd": 0.7}, "gave no reply", (0.7, False)),
+                ("exit", SimpleNamespace(returncode=1, stdout=b"", stderr=b"boom"), "exited 1",
+                 fixed),
+                ("prose", "The change looks fine.", "not one JSON object", (0.5, False)),
+                ("no items", {"note": NOTE}, "no items list", (0.5, False)),
+                ("model", wrong, f"did not answer with {STRONG}", fixed),
+                ("no cost", {**wrong, "modelUsage": {STRONG: {}}}, "no total_cost_usd", fixed),
+                ("a quote not text", {"items": [blocker(quote=["void tick() {}"])], "note": NOTE},
+                 "AttributeError", (0.5, False)),
+                ("not run", FileNotFoundError("model-cli"), "could not run", None)):
             with self.subTest(name):
                 task_id = self.post(6)
+                before = pool_budget.entries(ledger)
                 health = self.run_pool(FakeCli(answer))
                 self.assertEqual(health["last_pass"]["result"], pr_service.ERROR)
                 self.assertIn(why, health["last_pass"]["errors"][0])
                 self.assertIn("the claim is left to lapse", health["last_pass"]["errors"][0])
                 task = self.record(task_id)
                 self.assertEqual((task["state"], task["attempts"]), ("claimed", []))
+                rows = pool_budget.entries(ledger)[len(before):]
+                self.assertEqual([(e["task_id"], e["cost_usd"], e["estimated"]) for e in rows],
+                                 [(task_id, *spend)] if spend else [])
+                self.assertEqual(health["budget"]["spent_usd"],
+                                 round(sum(e["cost_usd"] for e in before + rows), 4))
                 self.board.withdraw(task_id, "next case")
-        self.assertEqual(health["errors_in_a_row"], 6)
+        self.assertEqual(health["errors_in_a_row"], 10)
+        log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+        self.assertIn("timed out after 1800s; the claim is left to lapse; 0 turns, $6.00 estimated",
+                      log)
 
     def test_the_day_budget_warns_once_then_holds_strong_reads_then_claims_nothing(self):
         self.configure(pool={**POOL, "strong_paths": ["app/"], "daily_usd": 10,
@@ -236,7 +268,8 @@ class PoolTests(PullTestCase):
         self.assertEqual(self.run_pool(FakeCli())["budget"]["stage"], "budget reached")
         self.assertEqual(self.board.peek(strong)["state"], "open")
         log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
-        self.assertEqual(log.count("pool budget warning: $8.00 of $10 spent"), 1)
+        self.assertEqual(log.count("pool budget warning: $8.00 of $12 cap ($10 + $2 light) spent"),
+                         1)
         self.assertIn("budget light only: 1 strong-model reads wait", log)
         self.assertIn("budget reached: no read claimed, 1 wait", log)
         self.assertIn(f"on {STRONG}: done, 0 blockers, 0 concerns, 0 unverified; 1 turns, $0.50", log)
@@ -250,6 +283,85 @@ class PoolTests(PullTestCase):
         self.assertEqual(health["last_pass"]["errors"],
                          [f"error: {ledger.name} line 8 is not a ledger entry"])
         self.assertEqual(self.board.peek(strong)["state"], "open")
+
+    def test_a_read_in_flight_reserves_its_estimate_so_the_next_waits(self):
+        self.configure(pool={**POOL, "daily_usd": 10, "light_overflow_usd": 0})
+        first, second = self.post(6), self.post(7)
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        today = pool_budget.day_of(datetime.now())
+        pool_budget.append(ledger, [{"day": "2000-01-01", "cost_usd": 5.0, "model": STRONG},
+                                    {"day": today, "cost_usd": 4.0, "model": LIGHT, "pr": 3},
+                                    {"day": today, "cost_usd": 2.0, "model": LIGHT, "pr": 4}])
+        health = self.run_pool(FakeCli({"items": [], "note": NOTE}))
+        (read,) = health["last_pass"]["reads"]
+        self.assertEqual(self.board.peek(({first, second} - {read["task_id"]}).pop())["state"],
+                         "open")
+        log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+        self.assertIn("budget reserved: 1 reads wait on $5.00 reserved for the reads in flight", log)
+        self.assertEqual(health["budget"]["top_prs"],
+                         [{"pr": 3, "spent_usd": 4.0, "reads": 1},
+                          {"pr": 4, "spent_usd": 2.0, "reads": 1},
+                          {"pr": read["pr"], "spent_usd": 0.5, "reads": 1}])
+
+    def test_a_pull_request_past_its_day_cap_leaves_its_reads_to_other_workers(self):
+        self.configure(pool={**POOL, "pr_daily_usd": 0})
+        with self.assertRaisesRegex(ProjectError, "pr_daily_usd takes a positive number"):
+            pool_budget.pool_spec(self.board, "demo")
+        self.configure(pool={**POOL, "pr_daily_usd": 3})
+        first, second, capped = self.post(6), self.post(6), self.post(7)
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        today = pool_budget.day_of(datetime.now())
+        pool_budget.append(ledger, [{"day": today, "cost_usd": 2.0, "model": STRONG, "pr": 6},
+                                    {"day": today, "cost_usd": 3.0, "model": STRONG, "pr": 7},
+                                    {"day": "2000-01-01", "cost_usd": 9.0, "model": STRONG,
+                                     "pr": 7}])
+        health = self.run_pool(FakeCli({"items": [], "note": NOTE}), max_reads=3)
+        (read,) = health["last_pass"]["reads"]
+        self.assertIn(read["task_id"], (first, second))
+        left = ({first, second} - {read["task_id"]}).pop()
+        self.assertEqual([self.board.peek(t)["state"] for t in (left, capped)], ["open"] * 2)
+        log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+        self.assertIn("pull request cap: #6 at $5.00 of $3 today, 1 reads left to the other "
+                      "workers", log)
+        self.assertIn("pull request cap: #7 at $3.00 of $3 today, 1 reads left", log)
+
+    def test_a_read_is_estimated_by_its_pull_requests_last_full_read_else_the_model_median(self):
+        full = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]
+        not_full = self.post(5)
+        ledger = [{"cost_usd": 9.0, "model": STRONG, "pr": 9, "task_id": not_full},
+                  {"cost_usd": 2.0, "model": STRONG, "pr": 5, "task_id": full},
+                  {"cost_usd": 3.0, "model": STRONG, "pr": 5, "task_id": not_full},
+                  {"cost_usd": 1.0, "model": LIGHT, "pr": 5, "task_id": full},
+                  {"cost_usd": 6.0, "model": STRONG, "pr": 5, "task_id": full,
+                   "estimated": True}]
+        cases = [("its last full read on the model", "pr-5", STRONG, 2.0),
+                 ("the model's median", "pr-6", STRONG, 3.0),
+                 ("not a pull request read", "havne6", STRONG, 3.0),
+                 ("its full read on the other model", "pr-5", LIGHT, 1.0),
+                 ("no read of the model", "pr-6", "other-model", 0.0)]
+        for name, poster, model, want in cases:
+            with self.subTest(name):
+                self.assertEqual(worker_pool.estimate(self.board, "demo", ledger,
+                                                      {"poster": poster}, model), want)
+
+    def test_a_read_that_fell_back_returns_to_every_worker_when_the_budget_holds_it(self):
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        today = pool_budget.day_of(datetime.now())
+        for spent, why in ((75.0, "the pool's budget allows the light model only"),
+                           (25.0, "the pool's budget is reached")):
+            with at(0):
+                read = self.post(6, claim_as="stdio")
+            with at(60):
+                self.assertEqual(self.board.peek(read)["workers"], ["havne-sub-pool-*"])
+            pool_budget.append(ledger, [{"day": today, "cost_usd": spent}])
+            with self.subTest(why), at(61):
+                self.assertEqual(self.run_pool(FakeCli())["last_pass"]["reads"], [])
+                view = self.board.peek(read)
+                self.assertEqual((view.get("workers"), view["fallbacks"][0]["why"]), (None, why))
+                log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+                self.assertIn(f"returned to every worker ({why}): {read}", log)
+                self.board.claim(read, "stdio")
+                self.board.submit_result(read, "stdio", [], NOTE)
 
     def test_at_most_max_reads_run_at_once(self):
         tasks = [self.post(n) for n in (6, 7, 8)]

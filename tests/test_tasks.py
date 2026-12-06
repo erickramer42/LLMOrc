@@ -171,9 +171,32 @@ class ClaimTests(BoardTestCase):
         self.assertIn("second read", bundle["instructions"].lower())
         self.assertEqual(bundle["findings"][0]["index"], 0)
 
+    def test_a_rule_file_gone_or_changed_since_the_post_withdraws_the_task(self):
+        rule = self.tmp / "proj" / "rules" / "core.md"
+        for moved, change in (("is gone", rule.unlink),
+                              ("changed", lambda: rule.write_text(RULE + "More.\n", "utf-8"))):
+            with self.subTest(moved=moved):
+                rule.write_text(RULE, encoding="utf-8")
+                task_id = self.post()
+                change()
+                with self.assertRaisesRegex(TaskError, f"rules/core.md {moved} .*pr-submit --fresh"):
+                    self.board.claim(task_id, "lumo")
+                task = self.record(task_id)
+                self.assertEqual((task["state"], task["claim"]), ("withdrawn", None))
+                self.assertIn("rules/core.md", task["withdrawn"]["reason"])
+
+    def test_a_task_posted_before_rules_were_recorded_claims_without_them(self):
+        task_id = self.post()
+        task = self.record(task_id)
+        del task["rules"]
+        (self.board.dir / f"{task_id}.json").write_text(json.dumps(task), encoding="utf-8")
+        (self.tmp / "proj" / "rules" / "core.md").unlink()
+        self.board.claim(task_id, "lumo")
+        self.assertEqual(self.board.peek(task_id)["missing_files"], ["rules/core.md"])
+
     def test_no_checkout_at_the_commit_refuses_the_claim_and_leaves_the_task_open(self):
         at_base = self.post(commit=self.base)
-        self.board.claim(at_base, "lumo")  # the main clone is at the base
+        self.board.claim(at_base, "main-clone-at-base")
         task_id = self.post()
         _git(self.work, "checkout", "-q", "--detach", self.base)
         with self.assertRaisesRegex(TaskError, "no checkout"):
@@ -220,9 +243,9 @@ class ClaimTests(BoardTestCase):
 
 class AnswerTests(BoardTestCase):
 
-    def claimed(self, findings=None):
+    def claimed(self, findings=None, worker="lumo"):
         task_id = self.post(findings)
-        self.board.claim(task_id, "lumo")
+        self.board.claim(task_id, worker)
         return task_id
 
     def test_a_quoted_answer_is_done_and_only_checked_items_come_back(self):
@@ -238,7 +261,7 @@ class AnswerTests(BoardTestCase):
     def test_a_bare_unclear_item_or_a_quote_from_an_unlisted_file_comes_back(self):
         for answer, why in (([{"finding": 0, "verdict": "unclear"}], "unclear item needs a reason"),
                             ([item(file="core/b.cpp")], "not one of the task's files")):
-            retry = self.board.submit_result(self.claimed(), "lumo", answer)
+            retry = self.board.submit_result(self.claimed(worker=why), why, answer)
             self.assertEqual(retry["status"], "retry", why)
             self.assertIn(why, retry["rejected"][0]["why"])
 
@@ -250,7 +273,8 @@ class AnswerTests(BoardTestCase):
         retry = self.board.submit_result(task_id, "lumo", [stale])
         self.assertEqual(retry["status"], "retry")
         self.assertIn("not in core/a.cpp", retry["rejected"][0]["why"])
-        self.assertEqual(self.board.claim(task_id, "lumo")["rejected"], retry["rejected"])
+        self.assertEqual(self.board.claim(task_id, "lumo")["rejected"],
+                         [dict(r, item=stale) for r in retry["rejected"]])
         out = self.board.submit_result(task_id, "lumo", [stale])
         self.assertEqual(out["state"], "done")
         self.assertEqual(out["result"]["supported"], [])
@@ -405,8 +429,8 @@ class LeaseTests(BoardTestCase):
                 ids[name] = self.board.submit("second_read", "demo", self.head,
                                               {"findings": [FINDING]}, caller=f"pr-{name}")["task_id"]
             self.board.claim(ids["done"], "lumo")
-            self.board.claim(ids["old"], "lumo")
             self.board.submit_result(ids["done"], "lumo", [item()])
+            self.board.claim(ids["old"], "lumo")
         with at(10):
             self.board.withdraw(ids["withdrawn"], "the branch moved on")
         with at(20):
@@ -428,6 +452,21 @@ class LeaseTests(BoardTestCase):
             self.assertNotIn("finished_utc", self.board.peek(ids["open"]))
             with self.assertRaisesRegex(TaskError, "not UTC"):
                 self.board.list(finished_since="2026-12-03")
+
+    def test_a_worker_sees_pull_request_reads_first_then_the_oldest(self):
+        posts = [("pr-5", 1), ("pr-6", 3), ("m36-fast", 0), ("m36-fast", 2)]
+        ids = []
+        with mock.patch("tasks.board.secrets.token_hex", side_effect=map("{:06x}".format,
+                                                                          range(1, 99))):
+            for poster, minute in posts:
+                with at(minute):
+                    ids.append(self.board.submit("second_read", "demo", self.head,
+                                                 {"findings": [FINDING]}, caller=poster)["task_id"])
+        pr_old, pr_new, run_old, run_new = ids
+        self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")],
+                         [pr_old, pr_new, run_old, run_new])
+        self.assertEqual([r["task_id"] for r in self.board.list("open", 1, worker="stdio")],
+                         [pr_old])
 
     def test_a_claim_with_no_answer_in_its_lease_reopens_with_its_hold_and_pair(self):
         out = self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},

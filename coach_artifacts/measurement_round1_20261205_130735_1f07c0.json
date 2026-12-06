@@ -1,0 +1,138 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261205_130735_1f07c0",
+    "created_utc": "2026-12-05T13:08:39.467231+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j10-board-blocker-cause",
+    "models_used": {
+      "code_reviewer": "laguna-xs-2.1",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "ollama",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 10008,
+      "estimated_tokens": 3336,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1842,
+      "sections": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 10,
+      "index_version": "idx_20261027_160611",
+      "index_commit": "c5cc6f7f71d61f0b7bd5dd08241e6fb9901741a1",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 1,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/loader_count_0b43261/repo_context.json",
+      "sha256": "e755e850db2d08139967d38e8d1c7b297ca569a57e790124683b3a8d69e1dc17",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[core/src/j2534_loader.cpp] (core): File/layer: core/src/j2534_loader.cpp | C++17, Qt-free, CI-validated headless\n\n--- KNOWN TYPES ---\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7, QT_ERR_VEHICLE_TIMEOUT = 8, QT_ERR_TRANSPORT_HARD_FAILURE = 9, } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nqttune_j2534_handle_t (opaque): typedef struct qttune_j2534_handle qttune_j2534_handle_t;  // Opaque handle to an opened vendor function-library connection\nPASSTHRU_MSG (struct): typedef struct qttune_pt_passthru_msg { unsigned long ProtocolID; unsigned long RxStatus; unsigned long TxFlags; unsigned long Timestamp; unsigned long DataSize; unsigned long ExtraDataIndex; unsigned char Data[QTTUNE_PT_MSG_DATA_SIZE]; } PASSTHRU_MSG;  // ---- The message struct (J2534-1 v04.04, VERIFIED) ---- FIX 2026-10-15: field order was Timestamp, ExtraDataIndex, DataSize \u2014 the last two were SWAPPED vs.\u2026\n\n--- CONSTANTS ---\nQTTUNE_FRAME_FLAG_EXTENDED = 0x00000001u (define)\nQTTUNE_PT_STATUS_TIMEOUT = 0x09L (define)\nQTTUNE_PT_TX_MSG_TYPE = 0x0001UL (define)\nQTTUNE_PT_TX_INDICATION = 0x0008UL (define)\nQTTUNE_PT_CAN_29BIT_ID = 0x0100UL (define)"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "b7a37ffc88eed510"
+  },
+  "inputs": {
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "original_proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "header_artifact": false,
+    "file_path": "core/src/j2534_loader.cpp",
+    "layer": "core",
+    "diff_sha256": "8750189810f5075c694ee7de66b760c15df171650ba0b29f21f6466ad985776b",
+    "diff_chars": 4227,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: C ABI integrity violation: the function returns QT_OK for both idle (num == 0, rc == kPtStatusNoError) and for buffer empty (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY), but these represent semantically different states. The caller cannot distinguish them, violating the contract that status codes must clearly differentiate success from failure modes. Additionally, the code uses QTTUNE_PT_STATUS_BUFFER_EMPTY which is not defined in the provided constants.; file: core/src/j2534_loader.cpp; quote: if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY) {\n+            return QT_OK;   /* queue drained \u2014 quiet, not failed.\n+                             * Finding 1: this return previously hit\n+                             * the hard-failure arm and permanently\n+                             * silenced the poll loop, because only a\n+                             * good frame healed it \u2014 and in scheduler\n+                             * mode frames only follow writes. */\n+        }",
+            "claim: Thread safety violation: the code performs memcpy without any synchronization or validation of msg.DataSize. Given the comment about buffer overflow being a documented risk vector, the clamp logic 'if (n > sizeof(out_frame->data)) n = sizeof(out_frame->data);' is insufficient if this code path is accessed from multiple threads or if msg.DataSize comes from an untrusted source. The original code had proper clamping which was removed.; file: core/src/j2534_loader.cpp; quote: if (n > sizeof(out_frame->data)) n = sizeof(out_frame->data);"
+          ],
+          "questions": [
+            "What is the value of QTTUNE_PT_STATUS_BUFFER_EMPTY? It's referenced but not defined in the provided constants.",
+            "What is kPtStatusNoError and how does it relate to the other status codes?",
+            "Is this function called from multiple threads, and if so, what synchronization protects the handle?",
+            "What is the lifetime guarantee for msg.Data - could it point to freed memory if the caller reuses the buffer?",
+            "The comment mentions 'Finding 1' about a previous bug - can you clarify the historical context for the scheduler mode behavior?"
+          ],
+          "nits": [
+            "The code formatting is inconsistent - the original had comments explaining the logic, but the new code relies heavily on inline comments that may not be clear to future maintainers",
+            "The function now has multiple exit points for the num == 0 case - consider consolidating the error handling logic",
+            "Missing validation of handle and out_frame parameters before use"
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 10008,
+              "prompt_eval_count": 2937,
+              "eval_count": 2019,
+              "thinking_chars": 6058,
+              "content_chars": 2632,
+              "done_reason": "stop",
+              "wall_s": 63.91,
+              "outcome": "ok",
+              "provider": "ollama",
+              "reply": "{\n  \"verdict\": \"reject\",\n  \"blockers\": [\n    {\n      \"claim\": \"C ABI integrity violation: the function returns QT_OK for both idle (num == 0, rc == kPtStatusNoError) and for buffer empty (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY), but these represent semantically different states. The caller cannot distinguish them, violating the contract that status codes must clearly differentiate success from failure modes. Additionally, the code uses QTTUNE_PT_STATUS_BUFFER_EMPTY which is not defined in the provided constants.\",\n      \"file\": \"core/src/j2534_loader.cpp\",\n      \"quote\": \"if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY) {\\n+            return QT_OK;   /* queue drained \u2014 quiet, not failed.\\n+                             * Finding 1: this return previously hit\\n+                             * the hard-failure arm and permanently\\n+                             * silenced the poll loop, because only a\\n+                             * good frame healed it \u2014 and in scheduler\\n+                             * mode frames only follow writes. */\\n+        }\"\n    },\n    {\n      \"claim\": \"Thread safety violation: the code performs memcpy without any synchronization or validation of msg.DataSize. Given the comment about buffer overflow being a documented risk vector, the clamp logic 'if (n > sizeof(out_frame->data)) n = sizeof(out_frame->data);' is insufficient if this code path is accessed from multiple threads or if msg.DataSize comes from an untrusted source. The original code had proper clamping which was removed.\",\n      \"file\": \"core/src/j2534_loader.cpp\",\n      \"quote\": \"if (n > sizeof(out_frame->data)) n = sizeof(out_frame->data);\"\n    }\n  ],\n  \"questions\": [\n    \"What is the value of QTTUNE_PT_STATUS_BUFFER_EMPTY? It's referenced but not defined in the provided constants.\",\n    \"What is kPtStatusNoError and how does it relate to the other status codes?\",\n    \"Is this function called from multiple threads, and if so, what synchronization protects the handle?\",\n    \"What is the lifetime guarantee for msg.Data - could it point to freed memory if the caller reuses the buffer?\",\n    \"The comment mentions 'Finding 1' about a previous bug - can you clarify the historical context for the scheduler mode behavior?\"\n  ],\n  \"nits\": [\n    \"The code formatting is inconsistent - the original had comments explaining the logic, but the new code relies heavily on inline comments that may not be clear to future maintainers\",\n    \"The function now has multiple exit points for the num == 0 case - consider consolidating the error handling logic\",\n    \"Missing validation of handle and out_frame parameters before use\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-05T13:08:39.467155+00:00",
+        "wall_s": 63.91
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

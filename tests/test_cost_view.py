@@ -1,0 +1,116 @@
+"""Tests of the cost view's figures (ADR-0015) over a ledger, task records and the measured savings file."""
+
+import json
+import re
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import cost_view, pool_budget  # noqa: E402
+from tasks.board import Board, TaskError  # noqa: E402
+
+ADR_SECTIONS = TESTS.parent / "docs" / "decisions" / "0002"
+POOL = {"command": ["model-cli", "--model", "{model}"], "strong_model": "strong-1",
+        "light_model": "light-1", "workers": "demo-pool-", "daily_usd": 10,
+        "light_overflow_usd": 5}
+NOW = datetime(2026, 12, 4, 18, 0, tzinfo=timezone.utc)
+
+
+def read(day, cost, model="strong-1", side=None, outcome="done"):
+    return {"day": day, "task_id": "t", "pr": 1, "worker": "demo-pool-abc123", "model": model,
+            "side": side, "outcome": outcome, "cost_usd": cost}
+
+
+def stamp(minutes_before_now):
+    return (NOW - timedelta(minutes=minutes_before_now)).strftime(cost_view.STAMP)
+
+
+def task(name, created, claim=None, state="done", expired=(), project="demo"):
+    return name, {"task_id": name, "project": project, "state": state, "created_utc": stamp(created),
+                  "claim": claim and {"worker": claim[0], "claimed_utc": stamp(claim[1])},
+                  "claims": [{"worker": w, "claimed_utc": stamp(at), "expired_utc": stamp(at - 60)}
+                             for w, at in expired]}
+
+
+class CostViewTests(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "tasks").mkdir()
+        projects = root / "projects.json"
+        projects.write_text(json.dumps({"projects": {"demo": {"pool": POOL}}}), encoding="utf-8")
+        self.board = Board(root / "tasks", projects)
+
+    def ledger(self, *rows):
+        pool_budget.append(pool_budget.ledger_path(self.board, "demo"), list(rows))
+
+    def test_spend_per_day_splits_pair_sides_against_the_cap(self):
+        self.ledger(read("2026-12-03", 9.0), read("2026-12-04", 6.0, side="A"),
+                    read("2026-12-04", 5.5, model="light-1", side="B"),
+                    read("2026-12-04", 1.0, model="light-1", side="B", outcome="error"),
+                    read("2026-11-20", 99.0))
+        view = cost_view.pool(self.board, "demo", NOW.astimezone().date(), 2)
+        self.assertEqual(view["cap"], {"daily_usd": 10.0, "light_overflow_usd": 5.0,
+                                       "pr_daily_usd": None})
+        self.assertEqual([(d["day"], d["spent_usd"], d["reads"], d["by_side"], d["stage"])
+                          for d in view["days"]],
+                         [("2026-12-03", 9.0, 1, {"single": 9.0}, pool_budget.WARNING),
+                          ("2026-12-04", 12.5, 3, {"A": 6.0, "B": 6.5}, pool_budget.LIGHT_ONLY)])
+        self.assertEqual([(m["model"], m["side"], m["reads"], m["not_done"], m["usd_per_read"])
+                          for m in view["by_model"]],
+                         [("strong-1", "single", 1, 0, 9.0), ("light-1", "B", 2, 1, 3.25),
+                          ("strong-1", "A", 1, 0, 6.0)])
+        self.assertEqual((view["spent_usd"], view["reads"]), (21.5, 4))
+
+    def test_a_damaged_ledger_line_is_named_not_skipped(self):
+        path = pool_budget.ledger_path(self.board, "demo")
+        self.ledger(read("2026-12-04", 1.0))
+        with open(path, "a", encoding="utf-8") as f:
+            f.write('{"day": "2026-12-04"}\n')
+        with self.assertRaisesRegex(TaskError, "line 2 is not a ledger entry"):
+            cost_view.pool(self.board, "demo", NOW.astimezone().date(), 1)
+
+    def test_time_to_first_claim_and_reads_by_worker_family(self):
+        rows = [task("a", 30, ("demo-pool-aaaaaa", 20)),
+                task("b", 100, ("stdio", 10), expired=[("demo-pool-bbbbbb", 90)]),
+                task("c", 50, ("demo-sub-12", 46), state="withdrawn"),
+                task("d", 40, None, state="open"),
+                task("e", 20, ("stdio", 10), project="other"),
+                task("f", 60 * 24 * 3, ("stdio", 10))]
+        for name, record in rows:
+            (self.board.dir / f"task_{name}.json").write_text(json.dumps(record), encoding="utf-8")
+        view = cost_view.board_view(self.board, "demo", NOW - timedelta(days=1), NOW)
+        self.assertEqual(view["reads_by_worker"],
+                         [{"worker": "demo-pool", "done": 1, "failed": 0, "withdrawn": 0, "other": 0},
+                          {"worker": "stdio", "done": 1, "failed": 0, "withdrawn": 0, "other": 0},
+                          {"worker": "demo-sub", "done": 0, "failed": 0, "withdrawn": 1, "other": 0}])
+        claim = view["time_to_claim"]
+        self.assertEqual(claim["by_worker"]["demo-pool"], {"n": 2, "median_minutes": 10.0,
+                                                          "p90_minutes": 10.0})
+        self.assertEqual(claim["all"]["n"], 3)
+        self.assertEqual(claim["open_now"], {"n": 1, "median_minutes": 40.0, "p90_minutes": 40.0})
+
+    def test_each_measured_figure_is_in_its_adr_0002_section(self):
+        text = "".join(p.read_text(encoding="utf-8") for p in sorted(ADR_SECTIONS.glob("*.md")))
+        for row in cost_view.savings():
+            heading = f"## {row['measurement']}\n"
+            self.assertIn(heading, text, row["measurement"])
+            section = text.split(heading, 1)[1].split("\n## ", 1)[0]
+            for value in (row["value"], row["against"]):
+                if value is not None:
+                    shown = f"{value:,}" if isinstance(value, int) else f"{value:g}"
+                    self.assertRegex(section, rf"(?<![\d.,]){re.escape(shown)}(?![\d])",
+                                     (row["measure"], value))
+
+
+if __name__ == "__main__":
+    unittest.main()

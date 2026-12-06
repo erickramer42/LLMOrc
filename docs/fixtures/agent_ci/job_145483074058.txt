@@ -1,0 +1,54 @@
+﻿2026-12-05T01:14:50.4456110Z Current runner version: '2.338.2'
+2026-12-05T01:14:50.4474150Z ##[group]Runner Image Provisioner
+2026-12-05T01:14:50.4474810Z Hosted Compute Agent
+2026-12-05T01:19:15.8593200Z ##[group]Run scripts/ctest_retry.sh selftest
+2026-12-05T01:19:15.8593550Z [36;1mscripts/ctest_retry.sh selftest[0m
+2026-12-05T01:19:15.8594050Z [36;1mscripts/ctest_retry.sh --test-dir build --output-on-failure --no-tests=error -I 2,,2[0m
+2026-12-05T01:23:27.6671790Z 893/896 Test #1432: TurnScriptsTest.SelfTest .............................................................***Failed    1.42 sec
+2026-12-05T01:23:27.6673010Z turn scripts selftest: --run passes the exit code on: got 1, want 3
+2026-12-05T01:23:27.6673560Z turn scripts selftest: --run's result: got ('run', 'fail', '1'), want ('run', 'fail', '3')
+2026-12-05T01:23:27.6674310Z turn scripts selftest: a dead holder's lock is taken over: got (1, 'fail'), want (0, 'ok')
+2026-12-05T01:23:27.6675380Z turn scripts selftest: --run without a command: got (1, False), want (2, True)
+2026-12-05T01:23:27.6675710Z 
+2026-12-05T01:23:27.9336890Z 894/896 Test #1736: PythonTest.test_vcan .................................................................***Skipped   0.28 sec
+2026-12-05T01:23:29.5114290Z 895/896 Test   #12: CoreTest.MockFramesDecodeAgainstMockSignalSet ........................................***Skipped   8.71 sec
+2026-12-05T01:23:42.1890050Z 896/896 Test  #444: SessionOperationTest.TheRunClearsTheCodesItCausedAndNamesTheRest .....................   Passed   18.52 sec
+2026-12-05T01:23:42.2043150Z 
+2026-12-05T01:23:42.2056200Z 99% tests passed, 1 tests failed out of 896
+2026-12-05T01:23:42.2061440Z 
+2026-12-05T01:23:42.2062110Z Label Time Summary:
+2026-12-05T01:23:42.2063060Z abi       =   0.12 sec*proc (3 tests)
+2026-12-05T01:23:42.2063510Z python    =  27.73 sec*proc (14 tests)
+2026-12-05T01:23:42.2064140Z qt        = 601.51 sec*proc (123 tests)
+2026-12-05T01:23:42.2064680Z vcan      =   4.90 sec*proc (3 tests)
+2026-12-05T01:23:42.2065020Z 
+2026-12-05T01:23:42.2065240Z Total Test time (real) = 265.97 sec
+2026-12-05T01:23:42.2065450Z 
+2026-12-05T01:23:42.2065530Z The following tests did not run:
+2026-12-05T01:23:42.2065980Z 	 12 - CoreTest.MockFramesDecodeAgainstMockSignalSet (Skipped)
+2026-12-05T01:23:42.2066520Z 	1490 - SchemaFixturesTest.TheSchemasAndTheLoadersAgree (Skipped)
+2026-12-05T01:23:42.2066970Z 	1722 - PythonTest.test_isotp_fuzz (Skipped)
+2026-12-05T01:23:42.2067280Z 	1736 - PythonTest.test_vcan (Skipped)
+2026-12-05T01:23:42.2067620Z 	1738 - ExampleTest.notebook (Skipped)
+2026-12-05T01:23:42.2067820Z 
+2026-12-05T01:23:42.2067960Z The following tests FAILED:
+2026-12-05T01:23:42.2068300Z 	1432 - TurnScriptsTest.SelfTest (Failed)
+2026-12-05T01:23:42.2076100Z Errors while running CTest
+2026-12-05T01:23:42.2337990Z ##[warning]retrying once: TurnScriptsTest.SelfTest 
+2026-12-05T01:23:42.2599830Z Test project /Users/runner/work/havne/havne/build
+2026-12-05T01:23:42.3565130Z     Start 1432: TurnScriptsTest.SelfTest
+2026-12-05T01:23:43.9882320Z 1/1 Test #1432: TurnScriptsTest.SelfTest .........***Failed    1.63 sec
+2026-12-05T01:23:43.9883960Z turn scripts selftest: --run passes the exit code on: got 1, want 3
+2026-12-05T01:23:43.9885570Z turn scripts selftest: --run's result: got ('run', 'fail', '1'), want ('run', 'fail', '3')
+2026-12-05T01:23:43.9886950Z turn scripts selftest: a dead holder's lock is taken over: got (1, 'fail'), want (0, 'ok')
+2026-12-05T01:23:43.9888430Z turn scripts selftest: --run without a command: got (1, False), want (2, True)
+2026-12-05T01:23:43.9895750Z 
+2026-12-05T01:23:43.9908840Z 
+2026-12-05T01:23:43.9909080Z 0% tests passed, 1 tests failed out of 1
+2026-12-05T01:23:43.9909580Z 
+2026-12-05T01:23:43.9909910Z Total Test time (real) =   1.73 sec
+2026-12-05T01:23:43.9910430Z 
+2026-12-05T01:23:43.9911000Z The following tests FAILED:
+2026-12-05T01:23:43.9911840Z 	1432 - TurnScriptsTest.SelfTest (Failed)
+2026-12-05T01:23:43.9915310Z Errors while running CTest
+2026-12-05T01:23:43.9945320Z ##[error]Process completed with exit code 1.

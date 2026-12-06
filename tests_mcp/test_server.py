@@ -30,6 +30,7 @@ import agent_client  # noqa: E402
 import debate  # noqa: E402
 from mcp_server import __version__  # noqa: E402
 from mcp_server.board_code import load_fresh  # noqa: E402
+from mcp_server.guard import STDIO_WORKER  # noqa: E402
 from mcp_server.jobs import ReviewQueue, marker_path  # noqa: E402
 from mcp_server.server import MAX_FIELD_CHARS, Settings, build_server  # noqa: E402
 from tasks.board import Board  # noqa: E402
@@ -139,7 +140,8 @@ class ToolTests(ServerTestCase):
         tools, resources, templates, info = run(go)
         self.assertEqual(set(tools), {"review_diff", "cancel_review", "get_decision",
                                       "list_decisions", "verify_findings", "list_tasks",
-                                      "claim_task", "submit_result", "rules_for_paths"})
+                                      "claim_task", "submit_result", "rules_for_paths",
+                                      "new_worker_name"})
         self.assertEqual(resources, {"index://info", "index://files", "index://types",
                                      "index://constants", "index://callsites"})
         self.assertEqual(templates, {"decision://{record_id}"})
@@ -536,7 +538,45 @@ class TaskToolTests(ServerTestCase):
         view = self.board.get(self.task_id)
         self.assertEqual(view["result"]["refuted"][0]["finding"], 0)
         self.assertEqual(json.loads((self.records / "tasks" / f"{self.task_id}.json")
-                                    .read_text(encoding="utf-8"))["claim"]["worker"], "stdio")
+                                    .read_text(encoding="utf-8"))["claim"]["worker"], STDIO_WORKER)
+        self.assertRegex(STDIO_WORKER, r"^stdio-[0-9a-f]{8}$")
+
+    def test_each_local_worker_name_holds_a_claim_of_its_own(self):
+        second = self.board.submit("second_read", "demo", self.head,
+                                   {"findings": [TASK_FINDING]})["task_id"]
+        answer = {"task_id": self.task_id, "items": [TASK_ITEM]}
+        one, two, busy, wrong, bad, done = self.calls(
+            ("claim_task", {"task_id": self.task_id, "worker": "lumo-1"}),
+            ("claim_task", {"task_id": second, "worker": "lumo-2"}),
+            ("claim_task", {"task_id": second, "worker": "lumo-1"}),
+            ("submit_result", {**answer, "worker": "lumo-2"}),
+            ("claim_task", {"task_id": second, "worker": "-lumo"}),
+            ("submit_result", {**answer, "worker": "lumo-1"}))
+        self.assertFalse(one.is_error or two.is_error, (one.content, two.content))
+        self.assertIn(f"you hold task {self.task_id}", busy.content[0].text)
+        self.assertTrue(wrong.is_error)
+        self.assertIn("worker is 1 to 40", bad.content[0].text)
+        self.assertEqual(done.structured_content["state"], "done")
+        self.assertEqual(json.loads((self.records / "tasks" / f"{second}.json")
+                                    .read_text(encoding="utf-8"))["claim"]["worker"], "stdio-lumo-2")
+        logged = [e.get("worker") for e in map(json.loads, (self.records / "audit.jsonl")
+                  .read_text(encoding="utf-8").splitlines()) if e.get("tool") == "claim_task"]
+        self.assertEqual(logged, ["stdio-lumo-1", "stdio-lumo-2", "stdio-lumo-1", None])
+
+    def test_a_new_worker_name_is_fresh_and_works_as_given(self):
+        first, second = (r.structured_content["worker"] for r in self.calls(
+            ("new_worker_name", {}), ("new_worker_name", {})))
+        self.assertRegex(first, r"^stdio-[0-9a-f]{16}$")
+        self.assertNotEqual(first, second)
+        claimed, other, done = self.calls(
+            ("claim_task", {"task_id": self.task_id, "worker": first}),
+            ("submit_result", {"task_id": self.task_id, "items": [TASK_ITEM], "worker": second}),
+            ("submit_result", {"task_id": self.task_id, "items": [TASK_ITEM], "worker": first}))
+        self.assertFalse(claimed.is_error, claimed.content)
+        self.assertTrue(other.is_error)
+        self.assertEqual(done.structured_content["state"], "done")
+        self.assertEqual(json.loads((self.records / "tasks" / f"{self.task_id}.json")
+                                    .read_text(encoding="utf-8"))["claim"]["worker"], first)
 
     def test_list_tasks_shows_a_hold_and_lists_for_the_worker_it_names(self):
         self.board.reserve(self.task_id, ["havne-sub-*"])
@@ -585,7 +625,8 @@ class TaskToolTests(ServerTestCase):
                                     {"base": self.base})["task_id"] for _ in range(2)]
         blocker = {"finding": 0, "severity": "blocker", "file": "core/a.cpp",
                    "quote": "void tick() { if (count < 10) count++; }",
-                   "claim": "tick() stops at 10 and nothing reports the dropped ticks."}
+                   "claim": "tick() stops at 10 and nothing reports the dropped ticks.",
+                   "cause_file": "core/a.cpp", "cause": "int count = 0;"}
         claimed, found, _, empty = self.calls(
             ("claim_task", {"task_id": posted[0]}),
             ("submit_result", {"task_id": posted[0], "items": [blocker],
@@ -604,6 +645,26 @@ class TaskToolTests(ServerTestCase):
                   (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
         note = [e for e in logged if e.get("tool") == "submit_result"][-1]["arguments"]["note"]
         self.assertEqual(set(note), {"sha256", "chars"})
+
+    def test_a_delta_read_answers_its_earlier_findings_by_index(self):
+        earlier = [{"severity": "concern", "file": "core/a.cpp", "quote": "int count = 0;",
+                    "claim": "count never resets."}] * 2
+        task_id = self.board.submit("large_diff_read", "demo", self.head,
+                                    {"base": self.base, "earlier": earlier})["task_id"]
+        items = [{"earlier": 0, "verdict": "fixed", "file": "core/a.cpp",
+                  "quote": "void tick() { if (count < 10) count++; }",
+                  "reason": "tick() now checks its limit."},
+                 {"earlier": 1, "verdict": "stands", "reason": "Nothing changed it."}]
+        _, answered = self.calls(
+            ("claim_task", {"task_id": task_id}),
+            ("submit_result", {"task_id": task_id, "items": items,
+                               "note": "Read core/a.cpp (full)."}))
+        self.assertFalse(answered.is_error, answered.content[0].text if answered.content else "")
+        self.assertEqual({v: [i["earlier"] for i in found] for v, found
+                          in answered.structured_content["result"]["earlier"].items()},
+                         {"fixed": [0], "refuted": [], "stands": [1]})
+        self.assertEqual(json.loads((self.records / "tasks" / f"{task_id}.json")
+                                    .read_text(encoding="utf-8"))["attempts"][0]["items"], items)
 
 
 class BoardReloadTests(TaskToolTests):

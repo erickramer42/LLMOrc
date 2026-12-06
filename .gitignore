@@ -52,6 +52,9 @@ run_commands.md
 # Task board projects: local paths and denylists (projects.example.json shows the shape)
 projects.json
 
+# List prices for token_burn.py's estimate (prices.example.json shows the shape)
+prices.json
+
 # The dashboard's build and packages (web/)
 web/node_modules/
 web/dist/

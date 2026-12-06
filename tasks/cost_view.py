@@ -1,0 +1,168 @@
+"""The cost view's figures from the pool's cost ledger, the board's task records, the measured savings file and session transcripts (ADR-0015); files only, no network."""
+
+import json
+import re
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from statistics import median
+from typing import Dict, List, Optional
+
+from scripts import token_burn
+from tasks import pool_budget
+from tasks.board import Board, TaskError
+from tasks.projects import projects_path
+
+SAVINGS_FILE = Path(__file__).resolve().parent.parent / "docs" / "measured_savings.json"
+SINGLE = "single"
+WORKER_SUFFIX = re.compile(r"-(?:[0-9a-f]{6}|\d+)$")
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+TOP_SESSIONS = 10
+
+
+def window(today: date, days: int) -> List[str]:
+    return [(today - timedelta(days=n)).isoformat() for n in range(days - 1, -1, -1)]
+
+
+def _start(today: date, days: int) -> datetime:
+    """Local midnight of the window's first day."""
+    return datetime.combine(today - timedelta(days=days - 1), datetime.min.time()).astimezone()
+
+
+def pool(board: Board, project: str, today: date, days: int) -> dict:
+    """Spend per local day against the cap, split by pair side, and dollars
+    per read by model and side, over the window ending today."""
+    days_shown = window(today, days)
+    rows = [r for r in pool_budget.entries(pool_budget.ledger_path(board, project))
+            if r["day"] in days_shown]
+    cap = pool_budget.configured(Path(board.projects_file or projects_path()), project)
+    per_day = {d: {"day": d, "spent_usd": 0.0, "reads": 0, "by_side": {}} for d in days_shown}
+    models: Dict[tuple, dict] = {}
+    for r in rows:
+        side = r.get("side") or SINGLE
+        day = per_day[r["day"]]
+        day["spent_usd"] += r["cost_usd"]
+        day["reads"] += 1
+        day["by_side"][side] = day["by_side"].get(side, 0.0) + r["cost_usd"]
+        key = (r.get("model") or "unknown", side)
+        group = models.setdefault(key, {"model": key[0], "side": key[1], "reads": 0,
+                                        "not_done": 0, "cost_usd": 0.0})
+        group["reads"] += 1
+        group["not_done"] += r.get("outcome") != "done"
+        group["cost_usd"] += r["cost_usd"]
+    for day in per_day.values():
+        day["spent_usd"] = round(day["spent_usd"], 2)
+        day["by_side"] = {k: round(v, 2) for k, v in day["by_side"].items()}
+        day["stage"] = pool_budget.stage(day["spent_usd"], cap) if cap else None
+    by_model = sorted(models.values(), key=lambda g: (-g["cost_usd"], g["model"], g["side"]))
+    for g in by_model:
+        g["cost_usd"] = round(g["cost_usd"], 2)
+        g["usd_per_read"] = round(g["cost_usd"] / g["reads"], 2)
+    return {"cap": cap._asdict() if cap else None, "days": list(per_day.values()),
+            "by_model": by_model, "spent_usd": round(sum(r["cost_usd"] for r in rows), 2),
+            "reads": len(rows)}
+
+
+def _utc(stamp: str) -> datetime:
+    return datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc)
+
+
+def worker_family(worker: str) -> str:
+    """A worker's name without the per-read or per-session suffix: the pool's
+    havne-sub-pool-3f9a1c and havne-sub-pool-77e0b2 are one row."""
+    return WORKER_SUFFIX.sub("", worker)
+
+
+def first_claim(task: dict) -> Optional[dict]:
+    claims = [*(task.get("claims") or []), *(task.get("superseded_claims") or []), task["claim"]]
+    claims = [c for c in claims if c and c.get("claimed_utc")]
+    return min(claims, key=lambda c: c["claimed_utc"]) if claims else None
+
+
+def _spread(values: List[float]) -> dict:
+    ordered = sorted(values)
+    return {"n": len(ordered),
+            "median_minutes": round(median(ordered), 1) if ordered else None,
+            "p90_minutes": round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.9))], 1)
+            if ordered else None}
+
+
+def board_view(board: Board, project: str, since: datetime, now: datetime) -> dict:
+    """Reads by worker and time to first claim for the project's tasks
+    posted since the window began; open tasks give their wait so far."""
+    workers: Dict[str, dict] = {}
+    waits: Dict[str, List[float]] = {}
+    open_waits = []
+    for path in sorted(board.dir.glob("task_*.json")):
+        try:
+            task = json.loads(path.read_text(encoding="utf-8"))
+            created = _utc(task["created_utc"])
+        except (OSError, ValueError, KeyError, TypeError):
+            raise TaskError(f"{path.name} is not a task record") from None
+        if task.get("project") != project or created < since:
+            continue
+        claim = first_claim(task)
+        if claim is None:
+            if task["state"] == "open":
+                open_waits.append((now - created).total_seconds() / 60)
+            continue
+        family = worker_family(claim["worker"])
+        waits.setdefault(family, []).append(
+            (_utc(claim["claimed_utc"]) - created).total_seconds() / 60)
+        answered = worker_family((task["claim"] or claim)["worker"])
+        row = workers.setdefault(answered, {"worker": answered, "done": 0, "failed": 0,
+                                            "withdrawn": 0, "other": 0})
+        row[task["state"] if task["state"] in ("done", "failed", "withdrawn") else "other"] += 1
+    return {"reads_by_worker": sorted(workers.values(), key=lambda r: (-r["done"], r["worker"])),
+            "time_to_claim": {"all": _spread([w for ws in waits.values() for w in ws]),
+                              "by_worker": {k: _spread(v) for k, v in sorted(waits.items())},
+                              "open_now": _spread(open_waits)}}
+
+
+def savings(path: Path = SAVINGS_FILE) -> List[dict]:
+    return json.loads(path.read_text(encoding="utf-8"))["savings"]
+
+
+def view(board: Board, project: str, days: int, now: datetime) -> dict:
+    today = now.astimezone().date()
+    start = _start(today, days)
+    return {"project": project, "days": days, "as_of": now.astimezone().isoformat(timespec="seconds"),
+            "pool": pool(board, project, today, days),
+            "board": board_view(board, project, start.astimezone(timezone.utc), now),
+            "savings": savings()}
+
+
+class Sessions:
+    """Session usage from a transcript folder, each file's calls kept until
+    its size or modification time changes."""
+
+    def __init__(self, folder: Path, prices_file: Optional[Path] = None):
+        self.folder, self.prices_file = folder, prices_file
+        self._files: Dict[str, tuple] = {}
+
+    def _calls(self, path: Path) -> dict:
+        stat = path.stat()
+        key = (stat.st_mtime_ns, stat.st_size)
+        held = self._files.get(str(path))
+        if held is None or held[0] != key:
+            tally = token_burn.Tally(datetime.min.replace(tzinfo=timezone.utc), None)
+            tally.session(path)
+            held = (key, tally.usage)
+            self._files[str(path)] = held
+        return held[1]
+
+    def view(self, days: int, now: datetime) -> dict:
+        """Per-day totals and the costliest sessions of the window, at list prices: an estimate."""
+        prices = token_burn.load_prices(self.prices_file or token_burn.prices_path())
+        today = now.astimezone().date()
+        shown = set(window(today, days))
+        since = _start(today, days)
+        tally = token_burn.Tally(since, None)
+        for path in sorted(self.folder.glob("*.jsonl")):
+            if datetime.fromtimestamp(path.stat().st_mtime).astimezone() >= since:
+                tally.usage.update({k: v for k, v in self._calls(path).items() if v[0] in shown})
+        per_session = token_burn.totals(tally, "session", prices)
+        return {"days": days, "as_of": now.astimezone().isoformat(timespec="seconds"),
+                "label": "list-price estimate, not a bill",
+                "per_day": token_burn.totals(tally, "day", prices),
+                "top_sessions": sorted(per_session, key=lambda r: -r["estimate_usd"])[:TOP_SESSIONS],
+                "sessions": len(per_session)}

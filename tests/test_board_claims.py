@@ -1,0 +1,170 @@
+"""Tests of the claim lease (ADR-0022): one claim per worker, a lease per worker, the pool as fallback; stdio covers stdio-* (ADR-0029)."""
+
+import json
+import sys
+from pathlib import Path
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import board as board_module  # noqa: E402
+from tasks.board import TaskError  # noqa: E402
+from tasks.projects import ProjectError, SplitRule, load_project  # noqa: E402
+from test_tasks import FINDING, BoardTestCase, at, item, stamp  # noqa: E402
+
+POOL = "havne-sub-pool-"
+
+
+class ClaimLeaseTests(BoardTestCase):
+
+    def configure(self, **fields):
+        data = json.loads(self.projects.read_text(encoding="utf-8"))
+        data["projects"]["demo"].update(fields)
+        self.projects.write_text(json.dumps(data), encoding="utf-8")
+
+    def post_as(self, poster):
+        return self.board.submit("second_read", "demo", self.head, {"findings": [FINDING]},
+                                 caller=poster)["task_id"]
+
+    def test_a_worker_holds_one_claim_until_it_answers_or_the_claim_ends(self):
+        first, second = self.post(), self.post()
+        with at(0):
+            self.board.claim(first, "stdio")
+            self.board.claim(first, "stdio")
+            with self.assertRaisesRegex(TaskError, f"you hold task {first} .*end at {stamp(60)}"):
+                self.board.claim(second, "stdio")
+            self.board.claim(second, "other")
+        self.assertEqual(self.record(second)["claim"]["worker"], "other")
+        third = self.post()
+        with at(60):
+            self.board.claim(third, "stdio")
+            self.board.submit_result(third, "stdio", [item()])
+            self.board.claim(self.post(), "stdio")
+
+    def test_a_second_claim_by_the_worker_waits_for_the_first_to_be_made(self):
+        first, second = self.post(), self.post()
+        inner = []
+        real = board_module.Board._held_by
+
+        def held_by(board, worker, task_id):
+            if not inner:
+                inner.append(None)
+                for name in ("stdio", "other"):
+                    try:
+                        board.claim(second, name)
+                        inner.append(name)
+                    except TaskError as exc:
+                        inner.append(str(exc))
+            return real(board, worker, task_id)
+        with mock.patch.object(board_module, "LOCK_WAIT_S", 0.2), \
+                mock.patch.object(board_module.Board, "_held_by", held_by):
+            self.board.claim(first, "stdio")
+        self.assertEqual(inner[1:], ["another claim by stdio is under way; try again", "other"])
+        self.assertEqual(self.record(first)["claim"]["worker"], "stdio")
+
+    def test_a_worker_lease_overrides_the_project_lease(self):
+        for bad in ([], {"stdio": 0}, {"": 5}, {"stdio": "5"}):
+            self.configure(worker_claim_minutes=bad)
+            with self.subTest(bad=bad), self.assertRaisesRegex(ProjectError,
+                                                               "worker_claim_minutes"):
+                load_project("demo", self.projects)
+        self.configure(claim_minutes=90, worker_claim_minutes={"std*": 20, "stdio": 5})
+        fast, slow = self.post(), self.post()
+        with at(0):
+            self.board.claim(fast, "stdio")
+            self.board.claim(slow, "pool-1")
+        with at(19):
+            self.assertEqual(self.board.peek(fast)["state"], "claimed")
+        with at(20):
+            self.assertEqual(self.board.peek(fast)["state"], "open")
+        with at(89):
+            self.assertEqual(self.board.peek(slow)["state"], "claimed")
+        with at(90):
+            self.assertEqual(self.board.peek(slow)["state"], "open")
+
+    def test_a_stdio_pattern_covers_each_local_clients_name(self):
+        self.configure(worker_claim_minutes={"stdio": 5})
+        project = load_project("demo", self.projects)
+        rule = SplitRule(("stdio",), 0, None)
+        for name, covered in {"stdio": True, "stdio-0a1b2c3d": True, "stdio-lumo-1": True,
+                              "stdiox": False, "other": False, "pool-stdio-1": False}.items():
+            with self.subTest(name=name):
+                self.assertEqual(project.lease(name), 5 if covered else project.claim_minutes)
+                self.assertEqual(rule.splits(name, 1, 1), covered)
+        held = self.post()
+        self.board.reserve(held, ["stdio"])
+        self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio-lumo-1")],
+                         [held])
+        with self.assertRaises(TaskError):
+            self.board.claim(held, "stdiox")
+        self.assertEqual(self.board.claim(held, "stdio-lumo-1")["task_id"], held)
+
+    def test_a_pull_request_read_whose_claim_ends_unanswered_falls_back_to_the_pool(self):
+        self.configure(pool={"workers": POOL})
+        read = self.post_as("pr-5")
+        with at(0):
+            self.board.claim(read, "stdio")
+        with at(60):
+            view = self.board.peek(read)
+            self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")], [])
+        self.assertEqual((view["state"], view["workers"]), ("open", [POOL + "*"]))
+        self.assertEqual(view["fallbacks"],
+                         [{"worker": "stdio", "pool": POOL + "*", "held_utc": stamp(60)}])
+        with at(61):
+            with self.assertRaisesRegex(TaskError, f"held for workers matching {POOL}"):
+                self.board.claim(read, "stdio")
+            with self.assertRaisesRegex(TaskError, rf"expired at {stamp(60)}; it is held for "
+                                                   rf"workers matching {POOL}\*"):
+                self.board.submit_result(read, "stdio", [item()])
+            self.board.claim(read, POOL + "1")
+        with at(121):
+            view = self.board.peek(read)
+        self.assertEqual((view["state"], view.get("workers")), ("open", None))
+        self.assertEqual(view["fallbacks"][0]["why"],
+                         f"the pool's claim by {POOL}1 ended with no answer")
+        with at(122):
+            self.board.claim(read, "stdio")
+            self.assertEqual(self.board.submit_result(read, "stdio", [item()])["state"], "done")
+
+    def test_only_an_unheld_unpaired_pull_request_read_falls_back(self):
+        self.configure(pool={"workers": POOL})
+        cases = {"experiment": (self.post_as("m36-fast"), "stdio"),
+                 "pool's own": (self.post_as("pr-6"), POOL + "2"),
+                 "held": (self.post_as("pr-7"), "stdio-c")}
+        self.board.reserve(cases["held"][0], ["stdio*"])
+        pair = self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},
+                                      [["stdio*"], [POOL + "*"]], caller="pr-8")
+        cases["paired"] = (pair["tasks"][0]["task_id"], "stdio-a")
+        with at(0):
+            for task_id, worker in cases.values():
+                self.board.claim(task_id, worker)
+        with at(60):
+            views = {name: self.board.peek(task_id) for name, (task_id, _) in cases.items()}
+        self.configure(pool=None)
+        no_pool = self.post_as("pr-9")
+        with at(0):
+            self.board.claim(no_pool, "stdio")
+        with at(60):
+            views["no pool"] = self.board.peek(no_pool)
+        held = {"held": ["stdio*"], "paired": ["stdio*"]}
+        for name, view in views.items():
+            with self.subTest(name):
+                self.assertEqual((view["state"], view.get("workers"), "fallbacks" in view),
+                                 ("open", held.get(name), False))
+
+    def test_a_reserve_ends_a_fallback(self):
+        self.configure(pool={"workers": POOL})
+        read = self.post_as("pr-5")
+        with at(0):
+            self.board.claim(read, "stdio")
+        with at(60):
+            self.assertFalse(self.board.end_fallback(self.post_as("pr-6"), "no fallback"))
+            self.assertEqual(self.board.peek(read)["workers"], [POOL + "*"])
+            self.board.reserve(read, ["stdio"])
+        view = self.board.peek(read)
+        self.assertEqual((view["workers"], view["fallbacks"][0]["why"]),
+                         (["stdio"], "reserved for stdio"))
+        self.assertFalse(self.board.end_fallback(read, "already ended"))

@@ -1,0 +1,317 @@
+"""GitHub through gh with the reviewing account's token: pull requests, checks, reviews and workflow runs (ADR-0013)."""
+
+import json
+import os
+import subprocess
+from collections import Counter
+from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
+from urllib.parse import quote
+
+from tasks.board import TaskError
+
+TOKEN_VAR = "LLMORC_GH_TOKEN"
+PASSED_CHECKS = {"success", "neutral", "skipped"}
+
+
+class Checks(NamedTuple):
+    passed: List[str]
+    pending: List[str]
+    failed: List[str]
+    excused: List[str]
+
+    @property
+    def green(self) -> bool:
+        return bool(self.passed) and not self.pending and not self.failed
+
+    def passed_text(self) -> str:
+        out = f"every check at this head passed ({', '.join(self.passed)})"
+        if self.excused:
+            out += (f", apart from {', '.join(self.excused)}, canceled before a runner "
+                    "took it")
+        return out
+
+    def waiting(self) -> str:
+        """The pending checks as a count per state, such as "24 queued, 2 in progress"."""
+        states = Counter(p.rpartition("=")[2].replace("_", " ") for p in self.pending)
+        return ", ".join(f"{n} {state}" for state, n in states.most_common())
+
+    def why(self, commit: str) -> str:
+        parts = [f"failed {', '.join(self.failed)}"] if self.failed else []
+        parts += [self.waiting()] if self.pending else []
+        return (f"the checks at {commit[:12]} have not all passed: "
+                f"{'; '.join(parts) or 'none ran'}")
+
+
+class NotGreen(TaskError):
+    """An approval refused because a check at the head failed, is pending or none ran."""
+
+    def __init__(self, commit: str, checks: Checks):
+        super().__init__(checks.why(commit))
+        self.checks = checks
+
+
+def _pull(data: dict) -> dict:
+    return {"number": data.get("number"), "state": data["state"], "draft": bool(data.get("draft")),
+            "head": data["head"]["sha"], "base": data["base"]["sha"],
+            "labels": [label["name"] for label in data.get("labels") or []],
+            "author": (data.get("user") or {}).get("login")}
+
+
+def _started(run: dict) -> Tuple[bool, str, int]:
+    """A check run's order among runs of its name: a run not yet started is
+    the newest, then the latest started_at, then the highest id."""
+    return run.get("started_at") is None, run.get("started_at") or "", run.get("id") or 0
+
+
+def _origin(run: dict, workflows: dict) -> Tuple[str, object]:
+    """What a check run reruns within: its workflow, else its suite, else itself."""
+    suite = (run.get("check_suite") or {}).get("id")
+    if suite is not None and workflows.get(suite) is not None:
+        return "workflow", workflows[suite]
+    return ("suite", suite) if suite is not None else ("run", id(run))
+
+
+def _created(workflow_run: dict) -> Tuple[bool, str, int, int]:
+    """A workflow run's order among its workflow's runs: one with no created_at
+    is the newest, then the latest created_at, the highest attempt, the highest id."""
+    created = workflow_run.get("created_at")
+    return (created is None, created or "", workflow_run.get("run_attempt") or 0,
+            workflow_run.get("id") or 0)
+
+
+def newest_workflow_runs(workflow_runs: List[dict]) -> Dict[object, dict]:
+    newest = {}
+    for wr in workflow_runs:
+        flow = wr.get("workflow_id")
+        if flow is not None and (flow not in newest or _created(wr) > _created(newest[flow])):
+            newest[flow] = wr
+    return newest
+
+
+def _unsettled(newest: Dict[object, dict], kept: List[dict]) -> List[dict]:
+    """A check run standing for each newest workflow run that is unfinished or
+    did not pass while none of its kept check runs shows that."""
+    shown = {(run.get("check_suite") or {}).get("id") for run in kept
+             if run["status"] != "completed" or run["conclusion"] not in PASSED_CHECKS}
+    out = []
+    for wr in newest.values():
+        done = wr.get("status") == "completed"
+        if (done and wr.get("conclusion") in PASSED_CHECKS) or wr.get("check_suite_id") in shown:
+            continue
+        out.append({"name": f"workflow {wr.get('name') or wr['workflow_id']} run {wr.get('id')}",
+                    "status": wr.get("status") or "unknown",
+                    "conclusion": wr.get("conclusion") if done else None, "app": {}})
+    return out
+
+
+class GitHub:
+    """One repository's pull requests, as the account whose token is in TOKEN_VAR."""
+
+    def __init__(self, repo: str, token: Optional[str] = None, run=subprocess.run):
+        token = os.environ.get(TOKEN_VAR, "") if token is None else token
+        if not token.strip():
+            raise TaskError(f"set {TOKEN_VAR} to the reviewing account's token")
+        self.repo, self._token, self._run = repo, token, run
+
+    def _call(self, args: List[str], data: Optional[bytes] = None):
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
+        env["GH_TOKEN"] = self._token
+        try:
+            return self._run(["gh", "api", *args], input=data, capture_output=True, env=env,
+                             check=False)
+        except OSError as exc:
+            raise TaskError(f"gh could not run: {exc}") from None
+
+    def _gh(self, args: List[str], what: str, data: Optional[bytes] = None) -> bytes:
+        out = self._call(args, data)
+        if out.returncode != 0:
+            detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
+            raise TaskError(f"gh api {what} failed: {detail}")
+        return out.stdout or b""
+
+    def _api(self, path: str, method: str = "GET", body: Optional[dict] = None):
+        args = ["-X", method, f"repos/{self.repo}/{path}"]
+        data = None
+        if body is not None:
+            args += ["--input", "-"]
+            data = json.dumps(body).encode("utf-8")
+        out = self._gh(args, f"{method} {path}", data)
+        return json.loads(out.decode("utf-8") or "null")
+
+    def token_expiry(self) -> Optional[str]:
+        """When GitHub says the token expires, such as "2027-03-03 02:46:55 UTC",
+        or None for a token without an expiry; a rejected token raises."""
+        head = self._gh(["-i", "rate_limit"], "GET rate_limit").decode("utf-8", "replace")
+        for line in head.replace("\r", "").split("\n\n", 1)[0].splitlines():
+            name, sep, value = line.partition(":")
+            if sep and name.strip().lower() == "github-authentication-token-expiration":
+                return value.strip()
+        return None
+
+    def branch_runs(self, branch: str,
+                    etag: Optional[str]) -> Tuple[Optional[str], Optional[List[dict]]]:
+        """The branch's newest hundred workflow runs and the answer's ETag, or
+        (etag, None) when GitHub answers 304 to If-None-Match: nothing changed."""
+        path = f"actions/runs?branch={quote(branch, safe='')}&per_page=100"
+        args = ["-i", "-X", "GET", f"repos/{self.repo}/{path}"]
+        out = self._call((["-H", f"If-None-Match: {etag}"] if etag else []) + args)
+        text = (out.stdout or b"").decode("utf-8", "replace").replace("\r\n", "\n")
+        head, _, body = text.partition("\n\n")
+        status = head.split(" ", 2)[1] if head.startswith("HTTP/") and " " in head else ""
+        if status == "304":
+            return etag, None
+        if out.returncode != 0 or status != "200":
+            detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
+            raise TaskError(f"gh api GET {path} failed: {detail or status or 'no status'}")
+        tags = [line.partition(":")[2].strip() for line in head.splitlines()
+                if line.partition(":")[0].strip().lower() == "etag"]
+        return (tags[0] if tags else None), (json.loads(body or "null") or {}).get(
+            "workflow_runs", [])
+
+    def failed_jobs(self, run_id: int) -> List[str]:
+        """The names of the run's finished jobs that did not pass, in GitHub's order."""
+        jobs = self._listed(f"actions/runs/{int(run_id)}/jobs?", "jobs", f"jobs of run {run_id}")
+        return [j["name"] for j in jobs
+                if j.get("status") == "completed" and j.get("conclusion") not in PASSED_CHECKS]
+
+    def pull(self, number: int) -> dict:
+        return _pull(self._api(f"pulls/{number}"))
+
+    def pulls(self) -> List[dict]:
+        """The open pull requests, lowest number first."""
+        return sorted((_pull(p) for p in self._api("pulls?state=open&per_page=100") or []),
+                      key=lambda p: p["number"])
+
+    def replies(self, number: int, author: str) -> List[dict]:
+        """The author's comments, review comments and review bodies on the
+        pull request, each {id, author, created_utc, text}, oldest first."""
+        out = []
+        for prefix, path, stamp in (("c", f"issues/{number}/comments", "created_at"),
+                                    ("rc", f"pulls/{number}/comments", "created_at"),
+                                    ("r", f"pulls/{number}/reviews", "submitted_at")):
+            page = 1
+            while True:
+                got = self._api(f"{path}?per_page=100&page={page}") or []
+                out += [{"id": f"{prefix}{c['id']}", "author": author,
+                         "created_utc": c[stamp], "text": c["body"]} for c in got
+                        if (c.get("user") or {}).get("login") == author and c.get(stamp)
+                        and (c.get("body") or "").strip()]
+                if len(got) < 100:
+                    break
+                page += 1
+        return sorted(out, key=lambda r: (r["created_utc"], r["id"]))
+
+    def checks(self, commit: str, unrun_cancels: Iterable[str] = ()) -> Checks:
+        """The commit's statuses and check runs, each "name=state". A canceled
+        Actions run whose name starts with one of unrun_cancels is excused when
+        its job had no runner and ran no step."""
+        out = Checks([], [], [], [])
+        for st in (self._api(f"commits/{commit}/status") or {}).get("statuses", []):
+            kind = {"success": out.passed, "pending": out.pending}.get(st["state"], out.failed)
+            kind.append(f"{st['context']}={st['state']}")
+        for run in self._check_runs(commit):
+            kind = (out.pending if run["status"] != "completed" else
+                    out.passed if run["conclusion"] in PASSED_CHECKS else out.failed)
+            if kind is out.failed and self._never_ran(run, tuple(unrun_cancels)):
+                out.excused.append(run["name"])
+                continue
+            kind.append(f"{run['name']}={run['conclusion'] or run['status']}")
+        return out
+
+    def _listed(self, path: str, key: str, what: str) -> List[dict]:
+        """Every item of a paged listing, path ending in "?" or "&"; raises
+        when GitHub lists fewer than it counts."""
+        items, page, total = [], 1, None
+        while True:
+            data = self._api(f"{path}per_page=100&page={page}") or {}
+            got, total = data.get(key, []), data.get("total_count")
+            items += got
+            if len(got) < 100 or (isinstance(total, int) and len(items) >= total):
+                break
+            page += 1
+        if isinstance(total, int) and len(items) < total:
+            raise TaskError(f"GitHub lists {len(items)} of the {total} {what}, "
+                            "so they cannot all be checked")
+        return items
+
+    def _check_runs(self, commit: str) -> List[dict]:
+        """The check runs that decide the commit, in GitHub's order. Only the
+        check runs of each workflow's newest run count, so a run that
+        concurrency canceled, its matrix names never expanded, is superseded
+        by the next run, and a newer canceled run supersedes an older green
+        one. Within those, the newest check run of each app, origin and name
+        counts. A run whose suite no workflow run names stands alone. A newest
+        workflow run that is unfinished or did not pass, with no check run
+        showing it, adds one standing for it."""
+        runs = self._listed(f"commits/{commit}/check-runs?", "check_runs",
+                            f"check runs at {commit[:12]}")
+        workflow_runs = self._listed(f"actions/runs?head_sha={commit}&", "workflow_runs",
+                                     f"workflow runs at {commit[:12]}")
+        workflows = {r.get("check_suite_id"): r.get("workflow_id") for r in workflow_runs}
+        latest = newest_workflow_runs(workflow_runs)
+        current = {wr.get("check_suite_id") for wr in latest.values()}
+        newest = {}
+        for run in runs:
+            suite = (run.get("check_suite") or {}).get("id")
+            if workflows.get(suite) is not None and suite not in current:
+                continue
+            key = ((run.get("app") or {}).get("slug"), _origin(run, workflows), run["name"])
+            if key not in newest or _started(run) > _started(newest[key]):
+                newest[key] = run
+        kept = {id(run) for run in newest.values()}
+        kept_runs = [run for run in runs if id(run) in kept]
+        return kept_runs + _unsettled(latest, kept_runs)
+
+    def _never_ran(self, run: dict, prefixes: Tuple[str, ...]) -> bool:
+        if (not prefixes or run["conclusion"] != "cancelled"
+                or not run["name"].startswith(prefixes)
+                or (run.get("app") or {}).get("slug") != "github-actions"):
+            return False
+        job = self._api(f"actions/jobs/{int(run['id'])}") or {}
+        return not job.get("runner_name") and not job.get("steps")
+
+    def merge_settings(self) -> dict:
+        """The repository's settings as GitHub returns them; the merge fields
+        are missing when the token may not read them."""
+        out = self._gh(["-X", "GET", f"repos/{self.repo}"], "GET the repository")
+        return json.loads(out.decode("utf-8") or "null") or {}
+
+    def pull_text(self, number: int, commits: bool = True) -> List[Tuple[str, str]]:
+        """(where, text) for the pull request's title, its body and, with
+        commits, each commit's message; raises when GitHub lists fewer commits
+        than the pull request has."""
+        data = self._api(f"pulls/{number}") or {}
+        out = [("title", data.get("title") or ""), ("body", data.get("body") or "")]
+        if not commits:
+            return out
+        commits, page = [], 1
+        while True:
+            got = self._api(f"pulls/{number}/commits?per_page=100&page={page}") or []
+            commits += got
+            if len(got) < 100:
+                break
+            page += 1
+        count = data.get("commits")
+        if isinstance(count, int) and len(commits) < count:
+            raise TaskError(f"GitHub lists {len(commits)} of #{number}'s {count} commits, "
+                            "so their messages cannot all be checked")
+        return out + [(f"commit {c['sha'][:12]}", c["commit"]["message"] or "") for c in commits]
+
+    def post_review(self, number: int, commit: str, event: str, body: str):
+        data = self._api(f"pulls/{number}/reviews", "POST",
+                         {"commit_id": commit, "event": event, "body": body})
+        return (data or {}).get("id")
+
+    def reviews(self, number: int) -> List[dict]:
+        """Every review on the pull request, as GitHub lists them."""
+        out, page = [], 1
+        while True:
+            got = self._api(f"pulls/{number}/reviews?per_page=100&page={page}") or []
+            out += got
+            if len(got) < 100:
+                return out
+            page += 1
+
+    def dismiss_review(self, number: int, review_id: int, message: str) -> None:
+        self._api(f"pulls/{number}/reviews/{int(review_id)}/dismissals", "PUT",
+                  {"message": message, "event": "DISMISS"})

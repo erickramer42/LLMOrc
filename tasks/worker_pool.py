@@ -9,20 +9,21 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, List, NamedTuple, Optional, Tuple
+from statistics import median
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from diff_reader import diff_paths
-from tasks import pool_budget, pr_review, pr_service
+from tasks import pool_budget, pr_github, pr_review, pr_service, pr_settle, pr_verify
 from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, SECOND_READ
-from tasks.projects import ProjectError, projects_path
+from tasks.projects import ProjectError
 
-POOL_PROMPT_VERSION = "wp4"
+POOL_PROMPT_VERSION = "wp5"
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
+FAILED_CALL_USD = 6.0
 STALE_MINUTES = 60
-MODEL_SLOT = "{model}"
-SECRET_VARS = ("GH_TOKEN", "GITHUB_TOKEN", pr_review.TOKEN_VAR)
+SECRET_VARS = ("GH_TOKEN", "GITHUB_TOKEN", pr_github.TOKEN_VAR)
 FENCE = re.compile(r"^```(?:json)?\s*\n(.*)\n```\s*$", re.S)
 
 NO_TOOLS = """\
@@ -41,19 +42,12 @@ instead with one JSON object and nothing else: {"items": [the items]}.
 
 
 class PoolError(Exception):
-    """A worker gave no usable answer; its claim is left to lapse."""
+    """A worker gave no usable answer; its claim is left to lapse. usage is
+    the spend of a model call that ran and failed, else None."""
 
-
-class PoolSpec(NamedTuple):
-    """A project's pool from projects.json: the command, with MODEL_SLOT
-    where the model goes; the strong and light models; the paths that take
-    the strong one; the prefix of each worker's name; and the day's limits."""
-    command: Tuple[str, ...]
-    strong: str
-    light: str
-    strong_paths: Tuple[str, ...]
-    prefix: str
-    limits: pool_budget.Limits
+    def __init__(self, why: str, usage: Optional[dict] = None):
+        super().__init__(why)
+        self.usage = usage
 
 
 class Paths(NamedTuple):
@@ -68,56 +62,34 @@ def paths(board: Board, project: str) -> Paths:
                  folder / f"{project}.health.json")
 
 
-def pool_spec(board: Board, project: str) -> PoolSpec:
-    """The project's pool entry, checked; raises ProjectError."""
-    path = Path(board.projects_file or projects_path())
-    try:
-        entry = json.loads(path.read_text(encoding="utf-8"))["projects"][project]["pool"]
-    except (OSError, ValueError, KeyError, TypeError):
-        entry = None
-    if entry is None:
-        raise ProjectError(f"project {project!r} has no pool in {path.name}")
-    command = entry.get("command") if isinstance(entry, dict) else None
-    if (not isinstance(command, list) or not command
-            or not all(isinstance(a, str) for a in command)
-            or sum(a.count(MODEL_SLOT) for a in command) != 1):
-        raise ProjectError(f"project {project!r}: pool.command takes a list of strings "
-                           f"with {MODEL_SLOT} once")
-    texts = [entry.get(k) for k in ("strong_model", "light_model", "workers")]
-    if not all(isinstance(t, str) and t.strip() for t in texts):
-        raise ProjectError(f"project {project!r}: pool takes strong_model, light_model and "
-                           "workers, each a non-empty string")
-    strong_paths = entry.get("strong_paths", [])
-    if not isinstance(strong_paths, list) or not all(isinstance(p, str) for p in strong_paths):
-        raise ProjectError(f"project {project!r}: pool.strong_paths takes a list of paths")
-    return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
-                    _limits(project, entry))
-
-
-def _limits(project: str, entry: dict) -> pool_budget.Limits:
-    daily, overflow = entry.get("daily_usd"), entry.get("light_overflow_usd", 0)
-    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (daily, overflow)
-               ) or daily <= 0 or overflow < 0:
-        raise ProjectError(f"project {project!r}: pool takes daily_usd, a positive number of "
-                           "dollars, and light_overflow_usd, zero or more")
-    return pool_budget.Limits(float(daily), float(overflow))
-
-
-def eligible(board: Board, project: str, spec: PoolSpec) -> List[dict]:
-    """The project's open reads a pool worker may claim, oldest first: large
-    diff reads from pr-watch or any other poster, unpaired or side A, never
-    side B; and pr-watch's re-reads of an author's reply."""
+def eligible(board: Board, project: str, spec: pool_budget.PoolSpec) -> List[dict]:
+    """The project's open reads a pool worker may claim, in the board's claim
+    order (pull request reads first, then oldest first): large
+    diff reads from pr-watch or any other poster, unpaired, side A, or side
+    B of two first readers, never side B of a measured pair; pr-watch's
+    re-reads of an author's reply; and the checks of blockers (pr_verify)."""
     rows = board.list(OPEN, limit=1_000_000, worker=spec.prefix + "0")
-    return [r for r in reversed(rows) if r["project"] == project and r.get("side") != "B"
+    checks = pr_verify.ledger(board, project)
+    return [r for r in rows if r["project"] == project
+            and (r.get("side") != "B" or second_reader(board, project, r))
             and (r["kind"] == LARGE_DIFF_READ or (
-                r["kind"] == SECOND_READ and pr_service.POSTED_BY_PR.fullmatch(r["poster"])))]
+                r["kind"] == SECOND_READ and (pr_service.POSTED_BY_PR.fullmatch(r["poster"])
+                                               or r["task_id"] in checks)))]
+
+
+def second_reader(board: Board, project: str, row: dict) -> bool:
+    """Whether the read is side B of a pull request's two first readers."""
+    record = record_of(board, project, row)
+    return bool(record and record.get("first_readers")
+                and record.get("pair_task") == row["task_id"])
 
 
 def worker_id(prefix: str, task_id: str) -> str:
     return prefix + task_id.rsplit("_", 1)[-1]
 
 
-def choose_model(changed: List[str], labels: Optional[List[str]], spec: PoolSpec) -> str:
+def choose_model(changed: List[str], labels: Optional[List[str]],
+                 spec: pool_budget.PoolSpec) -> str:
     """The strong model for a change under the strong paths, a safety or abi
     label, labels not known, or no changed paths found; the light one otherwise."""
     if labels is None or pr_review.FULL_READ_LABELS & set(labels) or not changed:
@@ -127,13 +99,23 @@ def choose_model(changed: List[str], labels: Optional[List[str]], spec: PoolSpec
     return spec.light
 
 
-def planned_model(board: Board, project: str, spec: PoolSpec, row: dict) -> str:
+def planned_model(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict) -> str:
     """The model for an open read, chosen before the claim from the task's diff
     on the board and the pull request's labels; the strong one when the diff
-    cannot be read."""
+    cannot be read. Side B of two first readers takes the other model, the
+    check of a blocker the model its ledger row names, and a shadow read
+    (pr_settle) the light one."""
+    check = pr_verify.ledger(board, project).get(row["task_id"])
+    if check:
+        return check["model"]
+    if pr_settle.SHADOW.fullmatch(row["poster"]):
+        return spec.light
     pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
     labels = labels_of(board, project, int(pr[1]), row["commit"]) if pr else []
-    return choose_model(_changed(board, row["task_id"]), labels, spec)
+    model = choose_model(_changed(board, row["task_id"]), labels, spec)
+    if row.get("side") == "B" and second_reader(board, project, row):
+        return spec.light if model == spec.strong else spec.strong
+    return model
 
 
 def _changed(board: Board, task_id: str) -> List[str]:
@@ -147,15 +129,25 @@ def _changed(board: Board, task_id: str) -> List[str]:
         return []
 
 
-def labels_of(board: Board, project: str, number: int, head: str) -> Optional[List[str]]:
-    """The labels pr-submit saw on the pull request, or None when not recorded."""
+def _record(board: Board, project: str, number: int, head: str) -> Optional[dict]:
     try:
         repo = pr_review.github_project(board, project).github
-        record = json.loads(pr_review.record_path(board, repo, number, head)
-                            .read_text(encoding="utf-8"))
+        return json.loads(pr_review.record_path(board, repo, number, head)
+                          .read_text(encoding="utf-8"))
     except (TaskError, ProjectError, OSError, json.JSONDecodeError):
         return None
-    labels = record.get("labels")
+
+
+def record_of(board: Board, project: str, row: dict) -> Optional[dict]:
+    """The pr-submit record of a read pr-watch posted, or None."""
+    pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
+    return _record(board, project, int(pr[1]), row["commit"]) if pr else None
+
+
+def labels_of(board: Board, project: str, number: int, head: str) -> Optional[List[str]]:
+    """The labels pr-submit saw on the pull request, or None when not recorded."""
+    record = _record(board, project, number, head)
+    labels = (record or {}).get("labels")
     return labels if isinstance(labels, list) else None
 
 
@@ -165,9 +157,9 @@ def _read(path: str) -> str:
 
 def prompt(bundle: dict, diff: Optional[str]) -> str:
     """What the worker reads: the kind's instructions, how to answer without
-    tools, then the diff, a delta read's earlier findings, and each file by
-    its repository path; a re-read has no diff but its findings and the
-    author's replies, fenced."""
+    tools, then the diff, a delta read's earlier findings and the author's
+    replies, and each file by its repository path; a re-read has no diff
+    but its findings and the author's replies, fenced."""
     parts = [bundle["instructions"], NO_TOOLS if diff is not None else NO_TOOLS_REREAD,
              f"Task {bundle['task_id']}, commit {bundle['commit']}.",
              f"Question: {bundle.get('question') or '(none)'}", ""]
@@ -177,6 +169,9 @@ def prompt(bundle: dict, diff: Optional[str]) -> str:
             parts += ["=== EARLIER FINDINGS ===", json.dumps(
                 [{k: f[k] for k in ("index", "severity", "file", "quote", "claim")}
                  for f in bundle["earlier"]], indent=2, ensure_ascii=False)]
+        if bundle.get("replies"):
+            parts += ["=== REPLIES ==="] + [f"{r['author']} at {r['created_utc']}:\n{r['text']}"
+                                            for r in bundle["replies"]]
     else:
         parts += ["=== FINDINGS ===", json.dumps(bundle["findings"], indent=2,
                                                  ensure_ascii=False), "=== REPLIES ==="]
@@ -222,22 +217,52 @@ def retry_prompt(first: str, reply: str, answer: dict) -> str:
             + " Reply with the same JSON object, holding those items only.\n")
 
 
-def ask(spec: PoolSpec, model: str, text: str, run: Callable = subprocess.run,
+def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subprocess.run,
         timeout: float = CALL_TIMEOUT_S) -> Tuple[str, dict]:
     """The model's reply text and the call's usage, from a fresh run of the
     pool's command in an empty folder with the text on stdin and no GitHub
     token in its environment. The command prints one JSON object: result,
-    is_error and modelUsage, which must name the model. Raises PoolError."""
+    is_error and modelUsage, which must name the model. Raises PoolError,
+    with the call's spend (failed_call) once the command has started."""
     env = {k: v for k, v in os.environ.items() if k not in SECRET_VARS}
-    argv = [a.replace(MODEL_SLOT, model) for a in spec.command]
+    argv = [a.replace(pool_budget.MODEL_SLOT, model) for a in spec.command]
+    started = time.monotonic()
     with tempfile.TemporaryDirectory() as empty:
         try:
             out = run(argv, input=text.encode("utf-8"), capture_output=True, cwd=empty,
                       env=env, timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
-            raise PoolError(f"the model command timed out after {timeout:g}s") from None
+            raise PoolError(f"the model command timed out after {timeout:g}s",
+                            failed_call(None, started)) from None
         except OSError as exc:
             raise PoolError(f"the model command could not run: {exc}") from None
+    try:
+        return _answer(out, model)
+    except PoolError as exc:
+        raise PoolError(str(exc), failed_call(out.stdout, started)) from None
+
+
+def _cost(result) -> Optional[float]:
+    cost = result.get("total_cost_usd") if isinstance(result, dict) else None
+    return cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
+
+
+def failed_call(stdout: Optional[bytes], started: float) -> dict:
+    """The usage of a model call that ran and failed: the cost its output
+    reports, else FAILED_CALL_USD marked estimated (ADR-0032)."""
+    try:
+        result = json.loads((stdout or b"").decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        result = None
+    turns = result.get("num_turns") if isinstance(result, dict) else None
+    cost = _cost(result)
+    usage = {"num_turns": turns if isinstance(turns, int) else None,
+             "total_cost_usd": FAILED_CALL_USD if cost is None else cost,
+             "duration_ms": round((time.monotonic() - started) * 1000)}
+    return {**usage, "estimated": True} if cost is None else usage
+
+
+def _answer(out, model: str) -> Tuple[str, dict]:
     if out.returncode != 0:
         detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
         raise PoolError(f"the model command exited {out.returncode}: {detail}")
@@ -251,8 +276,7 @@ def ask(spec: PoolSpec, model: str, text: str, run: Callable = subprocess.run,
     if not any(name.startswith(model) for name in result.get("modelUsage") or {}):
         raise PoolError(f"the model command did not answer with {model}: "
                         f"{sorted(result.get('modelUsage') or {})}")
-    cost = result.get("total_cost_usd")
-    if not isinstance(cost, (int, float)) or isinstance(cost, bool):
+    if _cost(result) is None:
         raise PoolError("the model command reported no total_cost_usd, so its spend is not known")
     usage = {k: result.get(k) for k in ("num_turns", "total_cost_usd", "duration_ms")}
     return result["result"], usage
@@ -274,7 +298,7 @@ def parse(reply: str) -> Tuple[list, str]:
     return answer["items"], note
 
 
-def read_one(board: Board, project: str, spec: PoolSpec, row: dict, model: str,
+def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, model: str,
              run: Callable = subprocess.run, timeout: float = CALL_TIMEOUT_S) -> dict:
     """Claims one read, answers it and sends the answer, the rejected items
     once more on a retry. On a failure nothing more is sent and the claim
@@ -307,8 +331,12 @@ def read_one(board: Board, project: str, spec: PoolSpec, row: dict, model: str,
             out["calls"].append(usage)
             items, note = parse(reply)
             answer = board.submit_result(row["task_id"], worker, items, note, model=model)
-    except (PoolError, TaskError, OSError, KeyError) as exc:
-        return {**out, "outcome": "error", "why": str(exc),
+    except Exception as exc:  # noqa: BLE001
+        if getattr(exc, "usage", None):
+            out["calls"] = out.get("calls", []) + [exc.usage]
+        known = isinstance(exc, (PoolError, TaskError, OSError, KeyError))
+        return {**out, "outcome": "error", "why": str(exc) if known
+                else f"{type(exc).__name__}: {exc}",
                 "secs": round(time.monotonic() - started, 1)}
     return {**out, "outcome": answer["state"], "secs": round(time.monotonic() - started, 1),
             **_counts(answer)}
@@ -342,23 +370,103 @@ def _spend(read: dict) -> str:
     turns = sum(c.get("num_turns") or 0 for c in calls)
     cost = sum(c["total_cost_usd"] for c in calls)
     secs = sum(c.get("duration_ms") or 0 for c in calls) / 1000
-    return f"; {turns} turns, ${cost:.2f}, {secs:.0f} s in the model"
+    guess = " estimated" if any(c.get("estimated") for c in calls) else ""
+    return f"; {turns} turns, ${cost:.2f}{guess}, {secs:.0f} s in the model"
 
 
-def affordable(board: Board, project: str, spec: PoolSpec,
-               stage: str) -> Tuple[List[Tuple[dict, str]], List[str]]:
-    """The eligible reads with their models that the day's stage lets a pass
-    claim, and a line for the reads it holds back: none once the budget is
-    reached, light-model reads only past the daily cap."""
+def _full_read(board: Board, project: str, entry: dict) -> bool:
+    """Whether a ledger entry is the full read pr-submit's record names."""
+    try:
+        task = json.loads((board.dir / f"{entry['task_id']}.json").read_text(encoding="utf-8"))
+        record = _record(board, project, entry["pr"], task["commit"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return bool(record and record.get("read") == "full"
+                and entry["task_id"] in (record.get("task_id"), record.get("pair_task")))
+
+
+def estimate(board: Board, project: str, ledger: List[dict], row: dict, model: str) -> float:
+    """A read's expected cost: its pull request's last full read on the model,
+    else the median of the model's reads in the ledger, else nothing; an
+    estimated entry is no measure of a read."""
+    same = [e for e in ledger if e.get("model") == model and not e.get("estimated")]
+    pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
+    if pr:
+        for e in reversed(same):
+            if e.get("pr") == int(pr[1]) and _full_read(board, project, e):
+                return e["cost_usd"]
+    return median(e["cost_usd"] for e in same) if same else 0.0
+
+
+def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: float,
+               max_reads: int, ledger: List[dict], pr_spent: Optional[Dict[int, float]] = None
+               ) -> Tuple[List[Tuple[dict, str]], List[str]]:
+    """Up to max_reads eligible reads with their models that the day's spend
+    lets a pass claim, and a line for the reads it holds back: none once the
+    budget is reached, light-model reads only past the daily cap, and none of
+    a pull request whose day's spend (pr_spent) has reached the per pull
+    request cap, left to the other workers. Each read taken reserves its
+    estimate, which counts as spent for the reads after it and for its pull
+    request."""
     rows = eligible(board, project, spec)
+    stage = pool_budget.stage(spent, spec.limits)
     if stage == pool_budget.REACHED:
-        return [], [f"budget reached: no read claimed, {len(rows)} wait"]
+        return [], [f"budget reached: no read claimed, {len(rows)} wait"] + returned(
+            board, rows, "the pool's budget is reached")
     planned = [(r, planned_model(board, project, spec, r)) for r in rows]
-    if stage != pool_budget.LIGHT_ONLY:
-        return planned, []
-    light = [p for p in planned if p[1] == spec.light]
-    held = len(planned) - len(light)
-    return light, [f"budget light only: {held} strong-model reads wait"] if held else []
+    lines: List[str] = []
+    if stage == pool_budget.LIGHT_ONLY:
+        held = [r for r, model in planned if model != spec.light]
+        planned = [p for p in planned if p[1] == spec.light]
+        lines = ([f"budget light only: {len(held)} strong-model reads wait"] if held else []
+                 ) + returned(board, held, "the pool's budget allows the light model only")
+    taken, waiting, reserved, capped = [], 0, 0.0, []
+    by_pr, cap = dict(pr_spent or {}), spec.limits.pr_daily_usd
+    for row, model in planned:
+        if len(taken) == max_reads:
+            break
+        pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
+        if cap is not None and pr and by_pr.get(int(pr[1]), 0.0) >= cap:
+            capped.append(row)
+            continue
+        at = pool_budget.stage(spent + reserved, spec.limits)
+        if at == pool_budget.REACHED or (at == pool_budget.LIGHT_ONLY and model != spec.light):
+            waiting += 1
+            continue
+        taken.append((row, model))
+        cost = estimate(board, project, ledger, row, model)
+        reserved += cost
+        if pr:
+            by_pr[int(pr[1])] = by_pr.get(int(pr[1]), 0.0) + cost
+    if waiting:
+        lines.append(f"budget reserved: {waiting} reads wait on ${reserved:.2f} reserved for "
+                     "the reads in flight")
+    return taken, lines + _capped_lines(board, capped, by_pr, cap)
+
+
+def _capped_lines(board: Board, capped: List[dict], by_pr: Dict[int, float],
+                  cap: Optional[float]) -> List[str]:
+    """One line per pull request past the per pull request cap, and the reads
+    among them that return to every worker."""
+    prs = sorted({int(pr_service.POSTED_BY_PR.fullmatch(r["poster"])[1]) for r in capped})
+    lines = [f"pull request cap: #{n} at ${by_pr[n]:.2f} of ${cap:.0f} today, "
+             f"{sum(1 for r in capped if r['poster'] == f'pr-{n}')} reads left to the other "
+             "workers" for n in prs]
+    return lines + returned(board, capped, "the pull request's day cap is reached")
+
+
+def returned(board: Board, rows: List[dict], why: str) -> List[str]:
+    """A line naming the reads among rows that fell back to the pool after
+    an expired claim and now return to every worker, since the pool holds
+    them back; none when there are none."""
+    back = []
+    for row in rows:
+        try:
+            if board.end_fallback(row["task_id"], why):
+                back.append(row["task_id"])
+        except TaskError:
+            continue
+    return [f"returned to every worker ({why}): {', '.join(back)}"] if back else []
 
 
 def _warning(budget: dict, prior: dict) -> Tuple[List[str], Optional[str]]:
@@ -383,13 +491,15 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
         prior = pr_service.read_health(where.health) or {}
         budget, warned, reads = None, prior.get("warned_day"), []
         try:
-            spec = pool_spec(board, project)
+            spec = pool_budget.pool_spec(board, project)
             ledger = pool_budget.ledger_path(board, project)
-            stage = pool_budget.today(ledger, now(), spec.limits)["stage"]
-            rows, lines = affordable(board, project, spec, stage)
+            spent = pool_budget.today(ledger, now(), spec.limits)["spent_usd"]
+            rows_so_far = pool_budget.entries(ledger)
+            rows, lines = affordable(board, project, spec, spent, max(1, max_reads),
+                                     rows_so_far, pool_budget.spent_by_pr(rows_so_far, now()))
             with ThreadPoolExecutor(max_workers=max(1, max_reads)) as pool:
                 reads = list(pool.map(lambda p: read_one(board, project, spec, p[0], p[1], run,
-                                                         timeout), rows[:max(1, max_reads)]))
+                                                         timeout), rows))
             lines = [line(r) for r in reads] + lines
             done_at = now()
             pool_budget.append(ledger, [pool_budget.entry(r, done_at)

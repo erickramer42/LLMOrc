@@ -6,6 +6,7 @@ from the working tree, and the denylist.
 Reads files and runs git (argument lists, no shell); no network.
 """
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -18,6 +19,9 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
 CLAIM_MINUTES = 60
+PAIR_WAIT_MINUTES = 60
+PART_FILES = 4
+PART_LINES = 600
 FOLLOW_UP_PATHS = ("docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**")
 TEST_PATHS = ("tests/**", "test/**")
 
@@ -27,14 +31,44 @@ class ProjectError(ValueError):
 
 
 class PairRule(NamedTuple):
-    """Which pull request reads pr-submit posts as a pair, and each side's workers."""
+    """Which pull request reads pr-submit posts as a pair, and each side's
+    workers; with first_read, each pull request's first full read, whose
+    review takes both sides' findings after waiting up to wait_minutes."""
     sides: Tuple[Tuple[str, ...], ...]
     paths: Tuple[str, ...]
     labels: Tuple[str, ...]
+    first_read: bool = False
+    wait_minutes: int = PAIR_WAIT_MINUTES
 
     def covers(self, changed: List[str], labels: List[str]) -> bool:
         return (bool(set(labels) & set(self.labels))
                 or any(path.startswith(self.paths) for path in changed if self.paths))
+
+
+STDIO = "stdio"
+
+
+def worker_matches(worker: str, pattern: str) -> bool:
+    """A shell glob on the worker's name, where the pattern stdio also
+    matches each local client's name, stdio-<id> (ADR-0029)."""
+    return (fnmatch.fnmatchcase(worker, pattern)
+            or pattern == STDIO and worker.startswith(STDIO + "-"))
+
+
+class SplitRule(NamedTuple):
+    """Which workers' claims split a pull request read, the size line its
+    diff must pass (more changed files than files, or more changed lines
+    than lines), and how many files and changed lines a part takes."""
+    workers: Tuple[str, ...]
+    files: Optional[int]
+    lines: Optional[int]
+    part_files: int = PART_FILES
+    part_lines: int = PART_LINES
+
+    def splits(self, worker: str, files: int, lines: int) -> bool:
+        return (any(worker_matches(worker, p) for p in self.workers)
+                and (self.files is not None and files > self.files
+                     or self.lines is not None and lines > self.lines))
 
 
 def projects_path() -> Path:
@@ -54,13 +88,22 @@ class Project:
     workers: Tuple[str, ...] = ()
     unrun_cancels: Tuple[str, ...] = ()
     pair: Optional[PairRule] = None
+    split: Optional[SplitRule] = None
     profile: Optional[Path] = None
     claim_minutes: int = CLAIM_MINUTES
+    worker_claim_minutes: Tuple[Tuple[str, int], ...] = ()
+    pool_workers: Optional[str] = None
     refuse_pr_text: Tuple[str, ...] = ()
     refuse_pr_headings: Tuple[str, ...] = ()
     follow_up_paths: Tuple[str, ...] = FOLLOW_UP_PATHS
     test_paths: Tuple[str, ...] = TEST_PATHS
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
+
+    def lease(self, worker: str) -> int:
+        """The minutes a claim by the worker lasts with no answer: the first
+        worker_claim_minutes pattern it matches, else claim_minutes."""
+        return next((m for p, m in self.worker_claim_minutes if worker_matches(worker, p)),
+                    self.claim_minutes)
 
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
         try:
@@ -119,10 +162,13 @@ class Project:
     def show(self, commit: str, path: str) -> str:
         return self.git("show", f"{commit}:{path}")
 
-    def diff(self, base: str, head: str) -> Tuple[str, List[str], int, int]:
-        """The change from base to head, paths tasks never list left out:
-        (the diff, the changed paths present at head, changed lines, files)."""
-        spec = ["--", "."] + [f":(exclude){n.rstrip('/')}" for n in self.never]
+    def diff(self, base: str, head: str, paths: Optional[List[str]] = None
+             ) -> Tuple[str, List[str], int, int]:
+        """The change from base to head, to the paths when given, paths tasks
+        never list left out: (the diff, the changed paths present at head,
+        changed lines, files)."""
+        spec = (["--"] + ([f":(literal){p}" for p in paths] if paths is not None else ["."])
+                + [f":(exclude){n.rstrip('/')}" for n in self.never])
         stat = self.git("diff", "-M", "--shortstat", base, head, *spec)
         files, lines = (sum(int(n) for n in re.findall(rf"(\d+) {word}", stat))
                         for word in ("files? changed", "(?:insertion|deletion)"))
@@ -265,9 +311,12 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    workers=tuple(entry.get("workers", [])),
                    unrun_cancels=tuple(entry.get("unrun_cancels", [])),
                    pair=_pair_rule(entry.get("pair"), name),
+                   split=_split_rule(entry.get("split"), name),
                    profile=(path.parent / entry["profile"]).resolve()
                    if entry.get("profile") else None,
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
+                   worker_claim_minutes=_worker_leases(entry.get("worker_claim_minutes", {}), name),
+                   pool_workers=_pool_workers(entry.get("pool")),
                    refuse_pr_text=_texts(entry.get("refuse_pr_text", []), "refuse_pr_text", name),
                    refuse_pr_headings=_texts(entry.get("refuse_pr_headings", []),
                                              "refuse_pr_headings", name),
@@ -283,10 +332,25 @@ def _texts(value, key: str, name: str) -> Tuple[str, ...]:
     return tuple(value)
 
 
-def _claim_minutes(value, name: str) -> int:
+def _claim_minutes(value, name: str, key: str = "claim_minutes") -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ProjectError(f"project {name!r}: claim_minutes takes a whole number, 1 or more")
+        raise ProjectError(f"project {name!r}: {key} takes a whole number, 1 or more")
     return value
+
+
+def _worker_leases(value, name: str) -> Tuple[Tuple[str, int], ...]:
+    if not isinstance(value, dict) or not all(isinstance(k, str) and k.strip() for k in value):
+        raise ProjectError(f"project {name!r}: worker_claim_minutes maps worker patterns "
+                           "to whole numbers, 1 or more")
+    return tuple((k, _claim_minutes(v, name, f"worker_claim_minutes[{k!r}]"))
+                 for k, v in value.items())
+
+
+def _pool_workers(entry) -> Optional[str]:
+    """The prefix of the pool's worker names, or None with no pool; the
+    pool's other fields are checked where it runs (tasks.pool_budget)."""
+    workers = entry.get("workers") if isinstance(entry, dict) else None
+    return workers if isinstance(workers, str) and workers.strip() else None
 
 
 def _pair_rule(entry, name: str) -> Optional[PairRule]:
@@ -296,6 +360,35 @@ def _pair_rule(entry, name: str) -> Optional[PairRule]:
     if (not isinstance(sides, list) or len(sides) != 2
             or not all(isinstance(side, list) and side for side in sides)):
         raise ProjectError(f"project {name!r}: pair.sides takes two lists of worker patterns")
-    return PairRule(tuple(tuple(str(w) for w in side) for side in sides),
+    rule = PairRule(tuple(tuple(str(w) for w in side) for side in sides),
                     tuple(str(p) for p in entry.get("paths", [])),
                     tuple(str(label) for label in entry.get("labels", [])))
+    first, wait = entry.get("first_read", False), entry.get("wait_minutes", PAIR_WAIT_MINUTES)
+    if not isinstance(first, bool):
+        raise ProjectError(f"project {name!r}: pair.first_read takes true or false")
+    if first and (rule.paths or rule.labels):
+        raise ProjectError(f"project {name!r}: pair.first_read pairs every first full read; "
+                           "drop pair.paths and pair.labels")
+    if isinstance(wait, bool) or not isinstance(wait, int) or wait < 1:
+        raise ProjectError(f"project {name!r}: pair.wait_minutes takes a whole number, 1 or more")
+    return rule._replace(first_read=first, wait_minutes=wait)
+
+
+def _split_rule(entry, name: str) -> Optional[SplitRule]:
+    if entry is None:
+        return None
+    why = (f"project {name!r}: split takes workers (a list of worker patterns), files or "
+           "lines (the size line), and optional part_files and part_lines, each a whole "
+           "number, 1 or more")
+    if not isinstance(entry, dict) or set(entry) - set(SplitRule._fields):
+        raise ProjectError(why)
+    workers = entry.get("workers")
+    numbers = {k: entry.get(k) for k in ("files", "lines", "part_files", "part_lines")}
+    if (not isinstance(workers, list) or not workers
+            or not all(isinstance(w, str) and w.strip() for w in workers)
+            or numbers["files"] is None and numbers["lines"] is None
+            or any(v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 1)
+                   for v in numbers.values())):
+        raise ProjectError(why)
+    return SplitRule(tuple(workers), numbers["files"], numbers["lines"],
+                     numbers["part_files"] or PART_FILES, numbers["part_lines"] or PART_LINES)

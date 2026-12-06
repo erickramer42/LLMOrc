@@ -1,0 +1,15 @@
+﻿2026-12-05T01:43:59.7844278Z Current runner version: '2.338.2'
+2026-12-05T01:43:59.7866480Z ##[group]Runner Image Provisioner
+2026-12-05T01:43:59.7867095Z Hosted Compute Agent
+2026-12-05T01:44:40.5302033Z ##[group]Run $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+2026-12-05T01:44:40.5302605Z [36;1m$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `[0m
+2026-12-05T01:44:40.5303000Z [36;1m  -latest -products * -property installationPath `[0m
+2026-12-05T01:44:58.9030694Z   Qt/6.12.0/msvc2022_64/lib/cmake/Qt6/Qt6Config.cmake:257 (find_package)
+2026-12-05T01:44:58.9030982Z   app/CMakeLists.txt:13 (find_package)
+2026-12-05T01:44:58.9031129Z 
+2026-12-05T01:44:58.9031132Z 
+2026-12-05T01:59:20.0880126Z tr: warning: an unescaped backslash at end of string is not portable
+2026-12-05T01:59:21.0455998Z tidy        FAIL  1 function(s) past a size threshold (80 lines, cognitive complexity 40) and not in scripts/tidy-size-baseline.txt:
+2026-12-05T01:59:21.0919397Z   cli/operation_lines.h  operation_services  (81 lines)
+2026-12-05T01:59:21.0922058Z   split it (a commit of moves) or, for a function that can't be cut now, add the line to the baseline by hand
+2026-12-05T01:59:21.1925321Z ##[error]Process completed with exit code 1.

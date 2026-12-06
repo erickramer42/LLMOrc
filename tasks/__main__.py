@@ -15,6 +15,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks pr-submit --project havne --pr <n> [--pair] [--fresh]
     python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
         [--comment REASON] [--require-checks] [--refuted N=HOW]
+        [--read-in-full FILE,...|all --how TEXT]
     python -m tasks pr-reapprove --project havne --pr <n>
     python -m tasks pr-watch --project havne [--once] [--every 120] [--drafts]
     python -m tasks pr-hold --project havne --pr <n> (--reason "..." | --release)
@@ -22,10 +23,14 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks pr-watch-health --project havne [--stale-minutes 20] [--errors 3]
         [--expiry-days 7]
     python -m tasks pr-actions --project havne [--move author ...] [--red]
-    python -m tasks pr-notify-inbox --project havne
+    python -m tasks pr-notify-inbox --project havne [--to INBOX_FILE]
+    python -m tasks ci-wait --project havne --session INBOX_FILE --branch B --sha SHA
+        [--run-id N]
+    python -m tasks ci-watch --project havne
     python -m tasks rules --project havne <path> [<path> ...]
     python -m tasks worker-pool --project havne [--max 2] [--timeout 1800]
     python -m tasks worker-pool-health --project havne [--stale-minutes 60] [--errors 3]
+    python -m tasks verify --project havne <task_id> [<task_id> ...] [--caller verify]
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -46,7 +51,10 @@ minutes. pr-actions prints the action list the last pass wrote, as text.
 pr-notify-inbox, run from an agent session's SessionStart hook, saves that
 session's messaging socket and token to the project's notify.inbox_file;
 each pr-watch-service pass then sends the session every pull request
-newly waiting on its author, once.
+newly waiting on its author or ready to merge, once; with --to, it saves
+them to that file instead, for ci-wait. ci-wait adds a waiter for the CI of
+a pushed commit; ci-watch, run every minute, sends each waiter its result
+once, or to the notify inbox when its session is gone or was cleared.
 list --finished-since lists the tasks done, failed or withdrawn at or after
 that UTC time; --poster keeps those whose submit --caller matches the
 pattern (pr-watch posts as pr-<n>). rules lists the project's rule files whose paths: globs match the given paths.
@@ -57,6 +65,9 @@ replaces a read at the head that failed or was withdrawn, twice at most.
 worker-pool runs one locked, logged pass that claims open large diff reads
 (unpaired or side A, any poster) and answers each with the project's model command;
 worker-pool-health exits 1 and says why when its health file shows a problem.
+verify posts a second model's check of each blocker stored in the given done
+large diff reads, as pr-watch posts one before a review when the pool's
+check_blockers is on; the pool answers it (ADR-0013).
 """
 
 import argparse
@@ -67,9 +78,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (pool_budget, pr_actions, pr_notify, pr_review, pr_service, pr_watch,
-                   worker_pool)
+from tasks import (pool_budget, pr_actions, pr_ci, pr_notify, pr_reapprove, pr_review, pr_verify,
+                   pr_service, pr_watch, worker_pool)
 from tasks.board import Board, TaskError
+from tasks.pr_github import GitHub
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
 
@@ -83,6 +95,15 @@ def _parser() -> argparse.ArgumentParser:
                                      description="Post work for another agent and read "
                                                  "its checked answer.")
     sub = parser.add_subparsers(dest="command", required=True)
+    _board_parsers(sub)
+    _pr_parsers(sub)
+    _watch_parsers(sub)
+    _session_parsers(sub)
+    _pool_parsers(sub)
+    return parser
+
+
+def _board_parsers(sub) -> None:
     s = sub.add_parser("submit", help="Post a task")
     s.add_argument("--project", required=True)
     s.add_argument("--kind", default=SECOND_READ)
@@ -100,7 +121,8 @@ def _parser() -> argparse.ArgumentParser:
     rv = sub.add_parser("reserve", help="Hold open tasks for workers matching a pattern")
     rv.add_argument("task_ids", nargs="+")
     rv.add_argument("--workers", nargs="+", required=True, metavar="PATTERN")
-    ls = sub.add_parser("list", help="List tasks, newest first")
+    ls = sub.add_parser("list", help="List tasks, newest first; for a worker, pull request "
+                        "reads first, then oldest first")
     ls.add_argument("--state")
     ls.add_argument("--limit", type=int, default=20)
     ls.add_argument("--claimable-by", metavar="WORKER",
@@ -124,6 +146,9 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("items", help="a JSON file: the answer's items")
     r.add_argument("--worker", default="cli")
     r.add_argument("--note", default="", help="one line naming each changed file read (large_diff_read)")
+
+
+def _pr_parsers(sub) -> None:
     ps = sub.add_parser("pr-submit", help="Post a read of a pull request's change")
     pv = sub.add_parser("pr-review", help="Post a pull request's checked read as a review")
     pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files")
@@ -138,11 +163,17 @@ def _parser() -> argparse.ArgumentParser:
     pv.add_argument("--confirmed", action="append", default=[], metavar="N=HOW",
                     help="an unverified concern checked by hand at the head, and how (ADR-0013)")
     pv.add_argument("--refuted", action="append", default=[], metavar="N=HOW",
-                    help="a concern refuted by hand at the head, and how (ADR-0013)")
+                    help="a blocker or concern refuted by hand at the head, and how (ADR-0013)")
     pv.add_argument("--comment", metavar="REASON",
                     help="post an approval as a COMMENT giving this reason (ADR-0013)")
     pv.add_argument("--require-checks", action="store_true",
                     help="post an APPROVE only once every check at the head passed")
+    pv.add_argument("--read-in-full", metavar="FILE,...|all",
+                    help="files read in full by hand at the head with nothing found (ADR-0013)")
+    pv.add_argument("--how", metavar="TEXT", help="how --read-in-full read them")
+
+
+def _watch_parsers(sub) -> None:
     pw = sub.add_parser("pr-watch", help="Take the next safe step for each open pull request")
     pw.add_argument("--project", required=True)
     pw.add_argument("--once", action="store_true", help="one pass, then exit")
@@ -171,9 +202,9 @@ def _parser() -> argparse.ArgumentParser:
     ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
                     help="only these moves")
     ac.add_argument("--red", action="store_true", help="only the actions past their limit")
-    ni = sub.add_parser("pr-notify-inbox",
-                        help="Save this agent session's messaging socket for pr-watch")
-    ni.add_argument("--project", required=True)
+
+
+def _pool_parsers(sub) -> None:
     wp = sub.add_parser("worker-pool", help="One pass of the headless worker pool")
     wp.add_argument("--project", required=True)
     wp.add_argument("--max", type=int, default=worker_pool.MAX_READS,
@@ -189,7 +220,27 @@ def _parser() -> argparse.ArgumentParser:
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
-    return parser
+
+
+def _session_parsers(sub) -> None:
+    ni = sub.add_parser("pr-notify-inbox",
+                        help="Save this agent session's messaging socket for pr-watch")
+    ni.add_argument("--project", required=True)
+    ni.add_argument("--to", metavar="INBOX_FILE",
+                    help="save it to this absolute path instead of notify.inbox_file")
+    cw = sub.add_parser("ci-wait", help="Wait on the CI of a pushed commit (ADR-0013)")
+    cw.add_argument("--project", required=True)
+    cw.add_argument("--session", required=True, metavar="INBOX_FILE",
+                    help="the waiting session's inbox file, as pr-notify-inbox --to saved it")
+    cw.add_argument("--branch", required=True)
+    cw.add_argument("--sha", required=True, help="the full commit pushed")
+    cw.add_argument("--run-id", type=int, help="wait on this workflow run alone")
+    cv = sub.add_parser("ci-watch", help="One pass sending finished CI to its waiters")
+    cv.add_argument("--project", required=True)
+    vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")
+    vf.add_argument("--project", required=True)
+    vf.add_argument("task_ids", nargs="+", help="done large diff reads")
+    vf.add_argument("--caller", default="verify")
 
 
 def _watch(board: Board, args) -> int:
@@ -243,8 +294,10 @@ def _health(board: Board, args) -> int:
     found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
                                 args.errors, getattr(args, "expiry_days", pr_service.EXPIRY_DAYS),
                                 actions)
-    print(json.dumps({"healthy": not found, "problems": found, "health": health},
-                     indent=2, ensure_ascii=False))
+    out = {"healthy": not found, "problems": found, "health": health}
+    if pool and (health or {}).get("budget"):
+        out["budget_line"] = pool_budget.describe(health["budget"])
+    print(json.dumps(out, indent=2, ensure_ascii=False))
     return 1 if found else 0
 
 
@@ -258,6 +311,17 @@ def _confirmed(pairs: list, flag: str = "--confirmed") -> dict:
     return out
 
 
+def _read_in_full(files, how):
+    if files is None:
+        if how is not None:
+            raise TaskError("--how goes with --read-in-full")
+        return None
+    names = [f.strip() for f in files.split(",") if f.strip()]
+    if not names:
+        raise TaskError("--read-in-full takes FILE,... or all")
+    return names, how or ""
+
+
 def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
     out = {"withdrawn": [], "refused": []}
     for task_id in task_ids:
@@ -268,9 +332,47 @@ def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
     return out
 
 
-def _inbox(board: Board, project: str) -> int:
+def _ci_watch(board: Board, project: str) -> int:
+    secret = pr_service.token()
+
+    def github() -> GitHub:
+        return GitHub(pr_review.github_project(board, project).github, secret)
     try:
-        where = pr_notify.inbox_file(board, project)
+        lines = [pr_service.redact(line, secret) for line in pr_ci.poll(board, project, github)]
+    except pr_service.Busy as exc:
+        print(json.dumps({"skipped": str(exc)}))
+        return 0
+    except OSError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    if lines:
+        stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        pr_service.append_log(pr_ci.log_path(board, project), [f"{stamp} {x}" for x in lines])
+    print(json.dumps({"lines": lines}, indent=2, ensure_ascii=False))
+    return 1 if any(x.startswith("error: ") for x in lines) else 0
+
+
+def _ci(board: Board, args) -> int:
+    if args.command == "ci-watch":
+        return _ci_watch(board, args.project)
+    try:
+        line = pr_ci.waiter(args.session, args.branch, args.sha, args.run_id, datetime.now())
+        where = pr_ci.register(board, args.project, line)
+    except (TaskError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    found, _ = pr_notify.read_inbox(Path(args.session))
+    print(json.dumps({"waiting": line, "file": str(where),
+                      **({} if found else {"session_file": "unreadable; the result goes to "
+                                                           "the project's notify inbox"})}))
+    return 0
+
+
+def _inbox(board: Board, project: str, to=None) -> int:
+    try:
+        if to is not None and not Path(to).is_absolute():
+            raise ProjectError(f"--to takes an absolute path, not {to!r}")
+        where = Path(to) if to is not None else pr_notify.inbox_file(board, project)
         if where is None:
             raise ProjectError(f"project {project!r} has no notify.inbox_file")
         pr_notify.write_inbox(where, dict(os.environ), datetime.now())
@@ -294,7 +396,9 @@ def main(argv=None) -> int:
     if args.command == "worker-pool":
         return _pool(board, args)
     if args.command == "pr-notify-inbox":
-        return _inbox(board, args.project)
+        return _inbox(board, args.project, args.to)
+    if args.command in ("ci-wait", "ci-watch"):
+        return _ci(board, args)
     if args.command == "pr-actions":
         actions = pr_actions.read(pr_actions.path(board, args.project))
         now = datetime.now().astimezone()
@@ -335,14 +439,17 @@ def main(argv=None) -> int:
             out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None,
                                    fresh=args.fresh)
         elif args.command == "pr-reapprove":
-            out = pr_review.reapprove(board, args.project, args.pr)
+            out = pr_reapprove.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":
             out = pr_review.review(board, args.project, args.pr, wait=args.wait,
                                    confirmed=_confirmed(args.confirmed), comment=args.comment,
                                    require_checks=args.require_checks,
-                                   refuted=_confirmed(args.refuted, "--refuted"))
+                                   refuted=_confirmed(args.refuted, "--refuted"),
+                                   read_by_hand=_read_in_full(args.read_in_full, args.how))
             out = {**out, "worktrees": pr_review.prune_worktrees(
                 board, pr_review.github_project(board, args.project))}
+        elif args.command == "verify":
+            out = pr_verify.replay(board, args.project, args.task_ids, args.caller)
         elif args.command == "rules":
             out = rules_for_paths(args.project, args.paths, board.projects_file)
         elif args.command == "pr-hold":

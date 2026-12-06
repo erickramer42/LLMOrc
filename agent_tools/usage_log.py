@@ -10,7 +10,7 @@ from pathlib import Path
 
 ENV = "AGENT_TOOLS_USAGE_LOG"
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "logs" / "agent_tools_usage.jsonl"
-COMMANDS = ("ctest", "build", "tests", "stale", "findings", "mutants", "where")
+COMMANDS = ("ctest", "build", "tests", "stale", "findings", "mutants", "where", "ci")
 
 
 def log_path() -> Path | None:

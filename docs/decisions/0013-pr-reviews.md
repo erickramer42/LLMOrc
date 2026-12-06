@@ -1,7 +1,7 @@
 # ADR-0013: Reviews of Pull Requests from the Board
 
 Date: 2026-12-02
-Status: Accepted
+Status: Superseded by ADR-0024 in its full-read cadence, ADR-0026 in how far a refutation reaches, ADR-0028 in the delta rule for the gate full read's blockers, and ADR-0034 in a delta read's inputs, a third REQUEST_CHANGES and dismissals; the rest stands
 
 ## Context
 
@@ -611,3 +611,441 @@ answered. It also costs a fraction of a full read. The reply never
 decides anything: only a quote the board checked does. The
 thirtieth measurement's sample takes `large_diff_read` tasks alone, so
 re-reads are not in it.
+
+## Amendment (2026-12-04): a blocker refuted by hand
+
+A blocker that a hand check shows wrong at the head held the pull
+request until a new push: on 2026-12-04, Havne #72 at `9c0f12b2` was
+held by one blocker claiming a field change, while neither main nor the
+merge base has the line it names. `pr-review --refuted N=HOW` now takes
+a blocker as well as a concern:
+
+- Only by hand. A blocker still never drops on a model's answer: a delta
+  read's `refuted` verdict on an earlier blocker keeps it (it drops only
+  as `fixed`), and no blocker is sent to a re-read.
+- Only a blocker or concern that holds the review under the review
+  rules: a new finding of a full or delta read, or an earlier finding
+  that stands (numbered from 100, in the order of the record's
+  `earlier_findings`). A follow-up row holds nothing and cannot be
+  refuted, nor can an unverified item.
+- A refuted blocker no longer holds the review and leaves the record's
+  `standing`, so the next delta read does not carry it. The concern hold
+  of a `safety` or `abi` pull request, the full-read rule and the
+  attribution check apply to what remains.
+- A refutation that lifts a blocker posts even when a concern keeps the
+  review a REQUEST_CHANGES: the review then names only what still holds,
+  and an author's reply can get a re-read of those concerns (amendment
+  "a re-read on the author's reply"), which a holding blocker rules out.
+  Refuted concerns alone still post nothing while the REQUEST_CHANGES
+  already posted stays.
+- Refutations by hand at a head carry to each later review at that head,
+  a re-read's included; before, a later review dropped them. A
+  re-read's drops do not carry yet (STATUS backlog #29).
+- The review lists each refuted blocker with its claim and `HOW` under
+  "Blockers refuted by hand at this head:"; `review.refuted` keeps each
+  `N` and `HOW`.
+
+**Versions.** The board's checks, the read's instructions and the rules
+for a model's findings do not change: `JUDGE_VERSION`, `ld4`, `sr3` and
+`review_rules` `r2` stay.
+
+**Choices.** By hand only: a model refuting a blocker is the failure the
+blocker rule guards against, while a hand check quotes the code at the
+head and is named in the review.
+
+## Amendment (2026-12-04): frozen code, review rules r3
+
+Each later read of a pull request raised new concerns in code the first
+read had already passed: in 13 Havne pull requests with four or more
+reads, 29 of 75 findings after the first round quote code that was at
+the first reviewed head. Review rules r3 freeze that code.
+
+**Frozen code.** A read's record keeps `frozen_from`, the head of the
+pull request's first full read that was done and reviewed, when the new
+read is at another head, with `frozen_files`, the files that read
+changed and its note marks read in full, and `frozen_partial`, the files
+it changed and read in part or did not name. A failed or withdrawn read,
+a change over the review cap that got no read, and a read whose result
+predates the full and part marks (`large_diff_read` before `ld3`) freeze
+nothing. For a read with `frozen_from`, full or delta (the third-round
+full reads and the plan's fallbacks to a full read included), a new
+finding's quote is located as the delta rule locates it, against the
+lines changed since `frozen_from` (`pr_rules.touched`) instead of since
+the last read:
+- a concern in one of `frozen_files` whose quote sits only in lines
+  unchanged since then is a follow-up row, its `why` starting `frozen
+  code` and naming the first full read's head, so each such row can be
+  labeled by hand (ADR-0002, Thirty-Fifth Measurement);
+- a blocker there still holds, and so does a concern in any other file:
+  code the first read had in part, or did not change, was never covered;
+- a finding quoted from code changed since then holds in full, as do
+  findings whose quote cannot be located at the head.
+
+The comment, prose and file-path rules of the amendment "delta re-reads,
+follow-up rows and the pool's own quote check" apply first, so a row
+reads `frozen code` only when frozen code alone filed it. In a delta
+read this replaces the delta rule: a blocker quoted outside the delta
+holds, and a concern quoted from an earlier fix outside the delta holds.
+When git cannot diff from `frozen_from` (the commit is gone), every
+finding holds in full. A read whose record has no `frozen_from` keeps
+the delta rule.
+
+**Versions.** The board's checks and the read's instructions do not
+change: `JUDGE_VERSION`, `ld4` and `sr3` stay. Each review record keeps
+`review_rules` `r3`.
+
+**Choices.** A blocker never becomes a follow-up row by where it sits,
+since a defect in frozen code is what the blocker rule still has to
+stop. The first full read's head, not the last read's, because the
+churn is in code a reader already passed; code an earlier fix changed
+was never passed by a full read, so it holds, and so does code a first
+read had in part: a large first read can leave most files in part.
+
+
+## Amendment (2026-12-04): two first readers, review rules r4
+
+Of the findings that came after a pull request's first round, 39% were
+in code the first read had and missed (ADR-0002, Thirty-Fifth
+Measurement). One more reader on the first read costs one read; each
+later round costs one too.
+
+**The pair.** A `pair` rule in `projects.json` with `"first_read": true`
+posts each pull request's first full read as a pair, side A and side B
+held for each side's worker patterns. The first read is a full read made
+while no read of the pull request at another head was done and reviewed;
+a fresh read after a failed or withdrawn one at the same head pairs
+again. Later reads, full ones included, stay single. Such a rule takes
+no `paths` or `labels`; a rule without `first_read` keeps the measured
+pair of the amendment of 2026-12-03 (side B measured only).
+`pr-submit --pair` pairs a full read under the rule, and refuses a delta
+read. The record keeps `pair_task` and `first_readers` (`wait_minutes`,
+default 60, and `until_utc`), so the 35th measurement can tell pair
+reads apart; each follow-up row of such a read names its `pair_task`.
+
+**The union.** The review takes both sides' passed findings. Side A's
+keep their numbers and side B's are numbered from 200 (`SIDE_B`, twice
+`MAX_FINDINGS`, past the earlier findings' 100 to 199), so `--refuted`
+and `--confirmed` name either side's. A finding of one side in the same
+file as one of the other, with quotes that share a line at the head (or,
+when either quote cannot be located, one quote holding the other with
+whitespace collapsed), is one finding: the blocker of the two, else side
+A's, with `sides` naming both and `also` the other's number. A changed
+file counts as read in full, or as named, when either side read it in
+full or named it, since the review stands on both reads. The posted
+review keeps `first_readers`: each side's task, state and worker, the
+side it went without, and the merged pairs.
+
+**The wait.** The review waits while a side is open or claimed, until
+one side has answered and `until_utc` has passed; then it posts on the
+side that answered, says in its first line which reader it rests on and
+what the other did, and withdraws the other. A side that failed or was
+withdrawn is not waited for. When both fail or are withdrawn, the read
+is failed or withdrawn as one, and pr-watch's fresh read replaces both.
+A safety or abi pull request is never approved from one side: an
+approval becomes a COMMENT saying both first readers must answer. A push
+withdraws either side still open, not only side B with side A.
+
+**Frozen code from the pair.** `frozen_from` comes from the pair's
+merged read: a file freezes only when both sides marked it read in full,
+and a first read that rests on one side freezes nothing, so the next
+reads keep the delta rule.
+
+**Versions.** `review_rules` `r4`. The board, the kinds and the judge do
+not change: `JUDGE_VERSION`, `ld4`, `sr3` and board b16 stay.
+
+**Choices.** The blocker of a merged pair stands, since a blocker's
+claim passed the stricter hedge check. Coverage for an approval is the
+union of the two reads, but freezing needs both, because frozen code
+stops later reads from holding there. The wait starts when the read is
+posted, not when it is claimed: a side the budget holds back would
+otherwise wait forever.
+
+## Amendment (2026-12-04): a full read by hand
+
+A read in part held a `safety` or `abi` pull request at COMMENT until a
+new push, even after someone read every file in full: on 2026-12-04,
+Havne #72 at `2ee0c5d0` (35 files the read had in part) and #95 at
+`87f2aded` (6 files) were read in full by hand with no findings, and
+both stayed at COMMENT. `pr-review --read-in-full FILES|all --how TEXT`
+records such a read:
+
+- It says that someone read the named files in full at the head and
+  found nothing. `all` names every file of the read's diff; a named file
+  outside that diff, or no `HOW`, is refused. A finding from a hand read
+  is not recorded this way: it goes on the pull request as a concern by
+  hand.
+- It lifts the COMMENT of the full-read rule only when it names every
+  file the read had in part (every changed file when the result predates
+  the marks). The other holds come first: a concern that stands still
+  gives REQUEST_CHANGES, and a first read that rests on one of two first
+  readers still gives a COMMENT.
+- It posts only when it turns the review into an approval; on a pull
+  request without the label, on a read with no file in part, or when
+  something else still holds, nothing is posted.
+- The review names the files and `HOW` under "Read in full by hand at
+  this head, with nothing found"; the record keeps them as
+  `review.read_by_hand`, and a later review at the head (a refutation
+  or a re-read) keeps it. A push starts a new record, so it clears it.
+- It freezes nothing: `frozen_files` still come only from the first
+  model read's full marks.
+
+**Versions.** The board, the kinds and the judge do not change:
+`JUDGE_VERSION`, `ld4`, `sr3`, board b16 and `review_rules` `r4` stay.
+
+**Choices.** Only the in-part hold lifts: the hand read is the full read
+the rule asks for, while a concern is a claim about the code that only a
+fix or a refutation settles. A first read that rests on one side is not
+lifted by a hand read here, so the two-reader rule stays as measured
+(ADR-0002, Thirty-Fifth Measurement).
+
+## Amendment (2026-12-04): a read in part queues its own full read
+
+On 2026-12-04, Havne #89, #95 and #98 waited 1 to 4 hours on the
+reviewer after their reads came back in part, with no read open: the
+full-read rule held each at COMMENT, and only a full read by hand moved
+them. `pr-watch` now posts that full read itself:
+
+- When the review at a head is the COMMENT of the full-read rule and the
+  read marks how each file was read, the next pass posts one
+  `large_diff_read` at that head whose diff is the change to the files
+  read in part alone, from the read's own base (the delta base for a
+  delta read), listed as `whole` (ADR-0006, amendment "large_diff_read
+  ld5"). Its question and instructions say each file is read whole and
+  marked `(full)`. The record keeps it as `full_read`: its task, its
+  files and when it was posted. One per head: a failed or withdrawn full
+  read is not posted again, and a result that predates the marks gets
+  none.
+- While it is open or claimed, the step is `waiting: full read <task>`
+  and the action list gives the move to the worker. The worker pool
+  claims it as any `large_diff_read` from `pr-watch`, on the strong model
+  for a safety or abi pull request, and its cost counts toward the day's
+  budget.
+- Once it is answered, `pr-watch` posts the review at the head again with
+  the full read's answer merged into the read, as a second first
+  reader's is: its findings, numbered from 400, join the read's and hold
+  as any finding does under review rules r4, and a file counts as read in
+  full when either read it in full. The review's first line names the
+  full read and its worker. With every file read in full and nothing else
+  holding, the review is an APPROVE once every check at the head passes,
+  as after a full read by hand. A file the full read also marks `(part)`
+  leaves the COMMENT, now naming only such files, and the move goes to
+  the reviewer for `pr-review --read-in-full`.
+- A push withdraws a full read still open at the older head, and so does
+  a review at the head that no longer holds for files read in part, such
+  as a full read by hand posted first.
+- It freezes nothing: `frozen_files` still come from the first read's
+  own full marks, since the merged read's `partial_any` keeps every file
+  that read had in part.
+
+The action list also turns red a reviewer's move 60 minutes old while no
+read of that pull request is open, so a pull request parked on the
+reviewer shows in `pr-watch-health` and `pr-actions --red`.
+
+**Versions.** `large_diff_read` `ld5` and board b17 (ADR-0006).
+`JUDGE_VERSION`, `sr3` and `review_rules` `r4` stay.
+
+**Choices.** The full read is a model's read, so its findings hold as
+findings, where a hand read records only that nothing was found; a
+concern from it gives the REQUEST_CHANGES a first read would have.
+Scoping the diff to the files read in part keeps the read small and
+makes the note's marks about those files alone. The reviewer's red waits
+for no read to be open, so it never fires while a read is on its way; a
+held pull request is the reviewer's move too, so a hold older than an
+hour shows red.
+
+## Amendment (2026-12-04): a later read with no blocker dismisses the earlier REQUEST_CHANGES
+
+On 2026-12-04, Havne #86, #89, #95 and #98 showed CHANGES_REQUESTED on
+GitHub after later reads at newer heads found no blocker. A
+REQUEST_CHANGES stays in force on GitHub until the same account approves
+or the review is dismissed, and a COMMENT does neither, so the pull
+request's state on GitHub no longer matched the reviews. `pr-watch` now
+dismisses such reviews (`tasks/pr_dismiss.py`):
+
+- On each pass over a reviewed head, when the head's review is not a
+  REQUEST_CHANGES and rests on a done read at that head that names every
+  changed file as read, it takes each REQUEST_CHANGES the records hold at
+  any head, a record's review or one it replaced (`earlier`), posted
+  before the head's review: one at an older head, or one a later review
+  replaced at its own head, such as a blocker refuted by hand. A blocker that stands at the head makes the
+  head's review a REQUEST_CHANGES, so nothing is dismissed while one
+  stands. A failed read, a re-approval with no read, and a read that
+  leaves a changed file unnamed dismiss nothing either.
+- It lists the pull request's reviews and dismisses, with
+  `PUT .../pulls/{n}/reviews/{id}/dismissals`, each of those that GitHub
+  still shows as CHANGES_REQUESTED by the account that posted the head's
+  review, with the message "Superseded by review N (EVENT) at <head>, a
+  later review that found no blocker standing." It posts no review,
+  so a dismissal never approves.
+- Once every such review is dismissed, the head's review keeps
+  `dismissed` (each id, head and time), and the step does not run again
+  for it; a review posted again at the head, as after a full read, runs
+  it again. The pass's line ends `(dismissed N, M)`, or `(dismissal
+  failed: ...)` when GitHub refuses, and a failure is tried again on the
+  next pass. Neither suffix changes whose move the action list gives.
+- A REQUEST_CHANGES for refused text (`attribution_reviews`) is not
+  dismissed: no read checks that text, and the approval that follows its
+  removal clears it on GitHub.
+
+**Versions.** None change: no prompt, kind, judge or review rule is
+touched.
+
+**Choices.** A REQUEST_CHANGES replaced at its own head is dismissed too,
+under the same rule, since a COMMENT that replaces it (as when a
+refutation by hand leaves the review a COMMENT) would otherwise leave it in
+force on GitHub until an approval. The account is the one GitHub lists for
+the head's review, so a review another account posted is never
+dismissed, even when a record holds its id. The step runs on the pass
+after the review is posted, not inside `pr-review`, so it also covers
+reviews posted by hand and those posted before this change, at the cost of
+one pass of delay; it runs before the full-read step, so a pull request
+waiting on its full read still loses a stale block. GitHub may refuse a
+dismissal on a protected branch to an account not allowed to dismiss
+reviews; the refusal stays on the pass's line until that changes.
+
+## Amendment (2026-12-04): CI results pushed to the session that waits on them
+
+A session that pushes a commit waits on its CI by watching it, which
+costs its tokens and misses reds, or sits idle until someone looks. The
+CI result now comes to the session as a message, from one pass that asks
+GitHub nothing while no one waits.
+
+- **The waiter file.** `<records>/pr_watch/<name>.ci_waiters.jsonl`
+  holds one JSON object per line: `{"session": <path>, "branch": <name>,
+  "sha": <commit>, "run_id": <id>?, "registered_utc": <time>}`.
+  `session` is the absolute path of the waiting session's inbox file,
+  which `pr-notify-inbox --project <name> --to <path>` writes from that
+  session's SessionStart hook (the socket and token of the amendment
+  "pull requests pushed to the author's session"); `sha` is the full
+  lowercase commit; `run_id`, when given, narrows the wait to that
+  workflow run. `python -m tasks ci-wait` checks the fields, stamps
+  `registered_utc` and appends the line under the CI lock; the pusher
+  runs it right after the push.
+- **The pass.** `python -m tasks ci-watch --project <name>`, run every
+  minute by a scheduled task, is one pass under `<name>.ci.lock`. With no
+  waiter it asks GitHub nothing. Otherwise it asks, for each waited
+  branch, `GET actions/runs?branch=<branch>&per_page=100` through `gh`
+  with `If-None-Match` set to the ETag of the last answer, kept with
+  that answer's runs in `<name>.ci_runs.json`; a 304 reuses the kept
+  runs.
+- **A result.** A waiter's runs are the newest run of each workflow at
+  its commit, the rule the checks use, or its `run_id` alone. Once each
+  has completed, the session gets `CI <run ids> <branch>@<sha12>: green`
+  when each passed (`success`, `neutral`, `skipped`), else `CI <run ids>
+  <branch>@<sha12>: red: <failed jobs>`, naming each finished job of a
+  failed run that did not pass, or `run <id> <conclusion>` for a failed
+  run with no such job. The waiter then leaves the file, so each result
+  goes once.
+- **Superseded.** A later line for the same branch at another commit
+  drops the earlier one, and so does a run at another commit created
+  after every run at the waiter's commit and after it registered;
+  neither sends anything. A waiter whose commit has no run yet is not
+  dropped by GitHub's runs, since the older commit's run can start after
+  the newer push. After 12 hours with no finished run the session gets
+  `CI <run ids> <branch>@<sha12>: no finished run in 12 h; no longer
+  waited on`, and the waiter is dropped.
+- **Routing.** The result goes to the waiter's session unless its inbox
+  file is missing (`gone`), was rewritten after the waiter registered
+  (`cleared`: the hook rewrites it at every session start, `/clear`
+  included), or its pipe is closed (`gone`). Then it goes to the
+  project's `notify.inbox_file`, as `for <inbox file name> (<why>):
+  <result>`. When that pipe is closed too, the waiter stays for the next
+  pass, and one `ci: N unsent, <why>` line is logged each time the
+  reason changes.
+- **The log.** Each pass appends its lines to `<name>.ci.log`: `sent: `,
+  `dropped: `, and `error: ci: ` for a `gh` failure, which keeps the
+  waiter and makes the command exit 1.
+- **Merge-ready.** `pr-watch-service`'s push to `notify.inbox_file` also
+  sends each pull request at the owner's move (approved or re-approved,
+  each only with every check at the head green) once, as `#<n> <head8> |
+  merge-ready: approved and green | <pass line>`, so the session that
+  relays merges needs no sweep of the action list.
+
+`tasks/pr_ci.py` reaches GitHub only through `pr_github.GitHub`
+(`branch_runs`, `failed_jobs`) and sessions only through `pr_notify`'s
+pipe.
+
+**Versions.** None change: no prompt, kind, judge or review rule is
+touched.
+
+**Choices.** The poller is its own command, not a step of
+`pr-watch-service`: that pass runs every five minutes, fetches heads and
+asks GitHub about every open pull request, so a one-minute cadence would
+multiply those calls and hold its lock longer, while `ci-watch` asks
+nothing when no one waits and one conditional request per waited branch
+otherwise. A session is named by its inbox file, not its socket, since the
+hook's rewrite of that file is what tells a new or cleared session from
+the one that registered. `ci-wait` appends under the pass's lock, waiting
+up to 30 seconds for a running pass, and a pass keeps any line appended
+while it ran.
+
+## Amendment (2026-12-04): a second model checks each blocker, review rules r5
+
+Lumo stored 18 blockers in its first 47 board reads, and at least 7 were
+false: each quote passed the board's checks, but each claim rested on
+code Lumo did not read (ADR-0002, Thirty-Sixth Measurement). A second
+reader of another model, given that finding alone, is diverse redundancy
+for the one decision that blocks a merge.
+
+**The check.** With `"check_blockers": true` in the project's `pool`
+entry, `pr-watch` posts, once a read is done and before its review, one
+`second_read` for each new blocker that holds under the review rules,
+and again for each blocker a scoped full read adds, before the review is
+posted again with it:
+the claim, the file and the quote, the read's other changed files the
+claim names, and a question saying a reviewer raised it as a blocker.
+The task is held for the pool's workers (`workers` plus `*`) at the
+read's commit, posted as `pr-<n>`. Its model is the pool's other one: the
+strong model for a blocker from the light model, the light model for any
+other, a local client's (`stdio`, which names no model) included. Each
+check's row goes to `<records>/worker_pool/<name>.checks.jsonl` (task,
+the read and finding it checks, the model, the finder's worker and
+model, `check_version` `bc1`); the pool claims a `second_read` in that
+file whatever its poster, on the model it names, and a line that is not
+a check claims nothing. The record keeps `checks` (`wait_minutes`,
+`until_utc`, and per blocker its finding, task and model).
+
+**What holds.** A blocker holds only when its check answers `supported`,
+whose quote passed the board's checks like any second read's. `refuted`
+or `unclear` keeps it as a concern, never dropped: it stands, is carried
+to later reads, and can be refuted by hand or by a re-read. A check that
+gives no verdict (failed, withdrawn, its item unverified or unanswered,
+or never posted) also keeps it as a concern, and the review is then not
+an approval: a COMMENT saying the check gave no verdict, unless
+`--refuted` or `--confirmed` names that finding. The review body lists
+each check under "Blockers checked by a second model", with its task,
+verdict and reason; the posted review keeps `checks`.
+
+**The wait.** The review waits for the checks as for two first readers:
+up to the pair rule's `wait_minutes`, 60 without one, from when they are
+posted. `pr-review` meanwhile returns the read as claimed and posts
+nothing. Past the wait, `pr-watch` withdraws each check still open or
+claimed ("no answer within the 60-minute wait") and posts. A push
+withdraws the checks still open at the older head.
+
+**The replay.** `python -m tasks verify --project <name> <task_id> ...
+[--caller verify]` posts the check of each blocker stored in the given
+done large diff reads, as the live step would, making a worktree at a
+commit no checkout is at (`board-verify-<sha12>`, listed in its output).
+A blocker the same caller already checked is skipped. The pool answers
+them; the 36th measurement's replay (A) runs the 11 baseline reads this
+way.
+
+**Spend.** The pool claims checks like any read, so each check's cost is
+in the pool's ledger and under its day cap: past `daily_usd` a
+strong-model check waits, and a check the budget holds past the wait
+gives no verdict.
+
+**Versions.** `review_rules` `r5`; the question is versioned as
+`check_version` `bc1`. The board, the kinds and the judge do not change:
+board b17, `sr3`, `ld5` and `JUDGE_VERSION` stay. The pool's prompt
+(`wp4`) does not change.
+
+**Choices.** A check with no verdict keeps the blocker as a concern, as
+the wait asks, but is never a ground for an approval, so a budget or an
+outage that stops checks cannot approve a pull request a blocker held.
+Only new blockers are checked: an earlier finding carried into a delta
+read was checked, or predates the check, at its own head.
+The check sees one finding and the files its claim names, not the whole
+diff, so it costs one small read; a blocker whose failure lies in code
+its claim does not name is judged without that code.

@@ -1,0 +1,138 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261205_133334_261b62",
+    "created_utc": "2026-12-05T13:34:10.508592+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j10-board-blocker-cause",
+    "models_used": {
+      "code_reviewer": "laguna-xs-2.1",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "ollama",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 10151,
+      "estimated_tokens": 3384,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1842,
+      "sections": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 10,
+      "index_version": "idx_20261027_160611",
+      "index_commit": "c5cc6f7f71d61f0b7bd5dd08241e6fb9901741a1",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 1,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/loader_count_0b43261/repo_context.json",
+      "sha256": "e755e850db2d08139967d38e8d1c7b297ca569a57e790124683b3a8d69e1dc17",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[core/src/j2534_loader.cpp] (core): File/layer: core/src/j2534_loader.cpp | C++17, Qt-free, CI-validated headless\n\n--- KNOWN TYPES ---\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7, QT_ERR_VEHICLE_TIMEOUT = 8, QT_ERR_TRANSPORT_HARD_FAILURE = 9, } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nqttune_j2534_handle_t (opaque): typedef struct qttune_j2534_handle qttune_j2534_handle_t;  // Opaque handle to an opened vendor function-library connection\nPASSTHRU_MSG (struct): typedef struct qttune_pt_passthru_msg { unsigned long ProtocolID; unsigned long RxStatus; unsigned long TxFlags; unsigned long Timestamp; unsigned long DataSize; unsigned long ExtraDataIndex; unsigned char Data[QTTUNE_PT_MSG_DATA_SIZE]; } PASSTHRU_MSG;  // ---- The message struct (J2534-1 v04.04, VERIFIED) ---- FIX 2026-10-15: field order was Timestamp, ExtraDataIndex, DataSize \u2014 the last two were SWAPPED vs.\u2026\n\n--- CONSTANTS ---\nQTTUNE_FRAME_FLAG_EXTENDED = 0x00000001u (define)\nQTTUNE_PT_STATUS_TIMEOUT = 0x09L (define)\nQTTUNE_PT_TX_MSG_TYPE = 0x0001UL (define)\nQTTUNE_PT_TX_INDICATION = 0x0008UL (define)\nQTTUNE_PT_CAN_29BIT_ID = 0x0100UL (define)"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "b7a37ffc88eed510"
+  },
+  "inputs": {
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "original_proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "header_artifact": false,
+    "file_path": "core/src/j2534_loader.cpp",
+    "layer": "core",
+    "diff_sha256": "f2e785900d9d8a1d0e5d16cb280440c3cc3375aaf375138d452fdd7cf05800b2",
+    "diff_chars": 4370,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: Logic error: when num == 0 and rc != QTTUNE_PT_STATUS_TIMEOUT, the code falls through to the frame processing section instead of returning an error. This violates the expected contract where num == 0 should always result in got_frame = false and an early return.; file: core/src/j2534_loader.cpp; quote: if (num == 0) {\n        *got_frame = false;\n+        if (rc == kPtStatusNoError) {\n+            return QT_OK;   /* idle */\n+        }\n        if (rc == QTTUNE_PT_STATUS_TIMEOUT) {\n            return QT_ERR_VEHICLE_TIMEOUT;\n        }\n+        if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY) {\n+            return QT_OK;   /* queue drained \u2014 quiet, not failed.\n+                             * Finding 1: this return previously hit\n+                             * the hard-failure arm and permanently\n+                             * silenced the poll loop, because only a\n+                             * good frame healed it \u2014 and in scheduler\n+                             * mode frames only follow writes. */\n+        }\n        return QT_ERR_TRANSPORT_HARD_FAILURE;\n    }"
+          ],
+          "questions": [
+            "What is the value of kPtStatusNoError? Is it defined as 0?",
+            "What is the expected behavior when read_msgs returns num > 0 with a non-timeout error code?",
+            "Is there a race condition between the read_msgs call and the num == 0 check in a threaded environment?",
+            "What is the relationship between QTTUNE_PT_STATUS_BUFFER_EMPTY and the actual state of the message queue?",
+            "claim: Buffer overflow protection moved after frame flag checks - if num > 0 but rc indicates failure, the code processes the frame before checking buffer bounds. The clamp should happen before any frame manipulation.; file: core/src/j2534_loader.cpp; quote: /* num > 0: DELIVER even under a nonzero status */\n    *out_frame = qttune_frame_t{};\n    if (msg.RxStatus & (QTTUNE_PT_TX_INDICATION | QTTUNE_PT_TX_MSG_TYPE)) {\n        /* Indications are dropped in BOTH backends */\n        *got_frame = false;\n        return QT_OK;\n    }\n-    /* Wipe the whole struct first */\n-    *out_frame = qttune_frame_t{};\n-\n    /* J2534-1 PASSTHRU_MSG carries NO arbitration ID */\n    out_frame->arbitration_id = 0;\n    out_frame->channel_id = 0;\n    out_frame->flags = (msg.RxStatus & QTTUNE_PT_CAN_29BIT_ID)\n                        ? QTTUNE_FRAME_FLAG_EXTENDED : 0u;\n    out_frame->timestamp_us = msg.Timestamp;\n    /* Clamp before copy: a buggy vendor DATA_LENGTH is the documented\n     * overflow vector */\n    unsigned long n = msg.DataSize;\n+    if (n > sizeof(out_frame->data)) n = sizeof(out_frame->data);"
+          ],
+          "nits": [
+            "The comment about 'Finding 1' references a bug discovery - consider adding a proper bug ID or issue tracker reference",
+            "The struct wipe comment was removed but the wipe still occurs - inconsistent comment handling",
+            "Consider adding explicit handling for the case where num > 0 but both RxStatus flags are set (TX_INDICATION | TX_MSG_TYPE)",
+            "The comment 'one semantics' should probably be 'same semantics'"
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 1
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 10151,
+              "prompt_eval_count": 3027,
+              "eval_count": 1926,
+              "thinking_chars": 5120,
+              "content_chars": 3291,
+              "done_reason": "stop",
+              "wall_s": 35.85,
+              "outcome": "ok",
+              "provider": "ollama",
+              "reply": "{\n    \"verdict\": \"reject\",\n    \"blockers\": [\n        {\n            \"claim\": \"Logic error: when num == 0 and rc != QTTUNE_PT_STATUS_TIMEOUT, the code falls through to the frame processing section instead of returning an error. This violates the expected contract where num == 0 should always result in got_frame = false and an early return.\",\n            \"file\": \"core/src/j2534_loader.cpp\",\n            \"quote\": \"if (num == 0) {\\n        *got_frame = false;\\n+        if (rc == kPtStatusNoError) {\\n+            return QT_OK;   /* idle */\\n+        }\\n        if (rc == QTTUNE_PT_STATUS_TIMEOUT) {\\n            return QT_ERR_VEHICLE_TIMEOUT;\\n        }\\n+        if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY) {\\n+            return QT_OK;   /* queue drained \u2014 quiet, not failed.\\n+                             * Finding 1: this return previously hit\\n+                             * the hard-failure arm and permanently\\n+                             * silenced the poll loop, because only a\\n+                             * good frame healed it \u2014 and in scheduler\\n+                             * mode frames only follow writes. */\\n+        }\\n        return QT_ERR_TRANSPORT_HARD_FAILURE;\\n    }\"\n        },\n        {\n            \"claim\": \"Buffer overflow protection moved after frame flag checks - if num > 0 but rc indicates failure, the code processes the frame before checking buffer bounds. The clamp should happen before any frame manipulation.\",\n            \"file\": \"core/src/j2534_loader.cpp\",\n            \"quote\": \"/* num > 0: DELIVER even under a nonzero status */\\n    *out_frame = qttune_frame_t{};\\n    if (msg.RxStatus & (QTTUNE_PT_TX_INDICATION | QTTUNE_PT_TX_MSG_TYPE)) {\\n        /* Indications are dropped in BOTH backends */\\n        *got_frame = false;\\n        return QT_OK;\\n    }\\n-    /* Wipe the whole struct first */\\n-    *out_frame = qttune_frame_t{};\\n-\\n    /* J2534-1 PASSTHRU_MSG carries NO arbitration ID */\\n    out_frame->arbitration_id = 0;\\n    out_frame->channel_id = 0;\\n    out_frame->flags = (msg.RxStatus & QTTUNE_PT_CAN_29BIT_ID)\\n                        ? QTTUNE_FRAME_FLAG_EXTENDED : 0u;\\n    out_frame->timestamp_us = msg.Timestamp;\\n    /* Clamp before copy: a buggy vendor DATA_LENGTH is the documented\\n     * overflow vector */\\n    unsigned long n = msg.DataSize;\\n+    if (n > sizeof(out_frame->data)) n = sizeof(out_frame->data);\"\n        }\n    ],\n    \"questions\": [\n        \"What is the value of kPtStatusNoError? Is it defined as 0?\",\n        \"What is the expected behavior when read_msgs returns num > 0 with a non-timeout error code?\",\n        \"Is there a race condition between the read_msgs call and the num == 0 check in a threaded environment?\",\n        \"What is the relationship between QTTUNE_PT_STATUS_BUFFER_EMPTY and the actual state of the message queue?\"\n    ],\n    \"nits\": [\n        \"The comment about 'Finding 1' references a bug discovery - consider adding a proper bug ID or issue tracker reference\",\n        \"The struct wipe comment was removed but the wipe still occurs - inconsistent comment handling\",\n        \"Consider adding explicit handling for the case where num > 0 but both RxStatus flags are set (TX_INDICATION | TX_MSG_TYPE)\",\n        \"The comment 'one semantics' should probably be 'same semantics'\"\n    ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-05T13:34:10.508535+00:00",
+        "wall_s": 35.85
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

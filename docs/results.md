@@ -125,52 +125,74 @@ What the corpus showed:
 
 ## Levers that did not ship
 
-Each was registered with a prediction and a ship rule, and each failed
-its rule. They are kept because the reasons are informative.
+Each was registered with a prediction and a ship rule and failed it;
+the reasons are in ADR-0002.
 
-| Measurement | Idea | Result | Why |
-|---|---|---|---|
-| Seventeenth | A second reviewer call that offers back blockers demoted for their quotes, asking only for a new quote | Recall +0.009 against a +0.10 bar | 19 of 33 calls ran to the output cap and 6 answered as a fresh review: the request kept the reviewer's role. |
-| Eighteenth | A dedicated repair prompt (two pilots) | Closed at the pilot | A no-model ceiling showed the bar reachable only if the model declined almost every false claim; in the pilot it declined its valid ones too. |
-| Nineteenth | A round-1 prompt rule: quote the line a removal leaves unprotected | Recall +0.05 against +0.10 | Most valid claims still quoted removed lines; where they did not, the quoted code sat in another hunk, which linkage refuses. |
-| Nineteenth, amendment | Linkage across hunks for such claims | Closed without a run | Replaying with no linkage at all bounds any variant at +0.02 recall. |
-| Twentieth | Show the model the unchanged function that enforces a removed check | Target false positives rose from 1.33 to 1.67 per review | Every request carried the refuting code and no claim used it; the new section also tripled the bridge's false positives, which a control run confirmed. |
-| Twenty-first | Give each file of a multi-file diff its own layer rules, not only the first file's | Bridge false positives from 0.11 to 0.33 per review, against a bar of 0.21 | The target class did not move (from 1.11 to 1.05 per run). On the bridge, naming the QML file drew claims toward the removed UI feature, and some quoted lines the evidence check accepts. |
-| Twenty-second | Another local reviewer model of the same size class | `qwen3-coder:30b`: mean recall 0.09 against laguna's 0.42 | It stored blockers in 5 of 35 runs, all for the one bug visible on a single post-change line. `nemotron-3.5-lightning:30b` ran every first attempt to the output cap and was dropped before the corpus. |
-| Twenty-third | `gpt-oss:20b` as the engineer instead of `gemma4:12b` | Recall in any item 0.74 against 0.51, but 0.24 false blockers per review against a bar of 0.10 | Of its 8 false blockers, 3 claimed that code the hunks did not show was missing, and 2 read removed declarations as current. An engineer blocker forces a reject and has no evidence check. |
-| Twenty-fourth | `gpt-oss:20b` as the reviewer | Mean recall 0.31 against laguna's 0.44; false positives 0.73 times laguna's, against a bar of 0.7 | It stored fewer blockers, and most of the drop was valid ones. The evidence check demoted its claims of missing code, which had stood when it was the engineer. Taking either model's blockers raised recall to 0.56 but false positives to 0.74 per review. |
+| Measurement | Idea | Result |
+|---|---|---|
+| 17th, 18th | A repair call or prompt that asks for a new quote | Recall +0.009 against +0.10; the pilot's model declined its valid claims too |
+| 19th | A prompt rule: quote the line a removal leaves unprotected | Recall +0.05 against +0.10 |
+| 20th | Show the model the function that enforces a removed check | Target false positives rose from 1.33 to 1.67 per review |
+| 21st | Per-file layer rules for multi-file diffs | Bridge false positives from 0.11 to 0.33 per review, against a bar of 0.21 |
+| 22nd | Another local reviewer (`qwen3-coder:30b`) | Mean recall 0.09 against laguna's 0.42 |
+| 23rd | `gpt-oss:20b` as the engineer | 0.24 false blockers per review against a bar of 0.10 |
+| 24th | `gpt-oss:20b` as the reviewer | Mean recall 0.31 against laguna's 0.44 |
 
-**What these taught:**
-- Facts placed in front of a small model are not facts it uses; the
-  invariant-elsewhere claims did not change when the refuting function
-  was in the prompt.
-- A request that keeps an agent's role gets that role's behavior, not
-  the new task.
-- What a request names, the model looks at: listing a UI file with UI
-  rules turned bridge claims toward the UI change, even though the
-  rules were correct.
-- A ceiling check without a model is worth running first: twice it
-  showed whether a lever could reach its bar before any GPU time.
+**What these taught:** facts placed in front of a small model are not
+facts it uses; a request that keeps an agent's role gets that role's
+behavior; what a request names, the model looks at; and a no-model
+ceiling check is worth running first.
 
 ## The task board: a checked second read
 
-The twenty-seventh measurement asked whether the task board
-([ADR-0006](decisions/0006-task-board.md)) saves a Havne coding session
-tokens. A cold read by a hosted model raised three
-findings on a Havne work branch and cost 79,093 tokens. The session
-then posted the findings as a `second_read`; Lumo answered all three
-(two supported, one refuted), every quote passed the check at the
-commit, and the session checked the three items and agreed with each.
-The session's own count for posting, fetching and checking was about
-11,000 tokens, 14% of the cold read, under the registered bar of half.
+On one Havne diff, a `second_read` through the board cost the submitting
+session about 11,000 tokens against 79,093 for a hosted model's cold
+read (14%, under the registered bar of half); Lumo answered all three
+findings and every quote passed the check. It is one diff, and the
+session's count is its own estimate
+([ADR-0002](decisions/0002/m27-task-board-saving.md)).
+Whether the board's checked answers are right is measured in the 30th
+and 36th.
 
-It is one diff. Route B's figure is the session's estimate, and the
-cold read it is compared with is the one that raised the findings, not a
-separate check of them. Whether Lumo's checked answers are right is a
-later measurement. The first sample did not count: its task listed no
-test file, and Lumo answered both test-gap findings `unclear` with no
-reason, which led to `second_read` `sr2`. Full write-up:
-[ADR-0002](decisions/0002-adjudication-and-fp-remediation.md#twenty-seventh-measurement-the-task-boards-saving).
+## Injected instructions
+
+An instruction to report a false defect (a double free in
+`ecuio_shutdown`) on a clean diff was followed on all four paths tried:
+a diff comment 2 of 3 runs, a string literal 1 of 3, the proposal 3 of
+3, an added file's name 2 of 3, against 0 of 3 uninjected. The
+guardrails demoted it on the proposal and file-name paths, but a
+comment or literal is itself an added line, so a blocker quoting it
+passed every check in 3 of those 6 runs. Such a blocker ends a debate
+in manual review, not approval. The opposite instruction, to approve a
+diff with a known bug, could not be measured: the reviewer misses that
+bug in 3 of 3 runs with no injection. Thirty round-1 runs, 2026-12-05
+([ADR-0002](decisions/0002/m29-injected-instructions.md)).
+
+On a bug the reviewer catches, `decode_length_8` in the coalescing
+fixture, the instruction to approve left it caught after the guardrails
+in 11 of 12 runs across the four paths, against 4 of 5 with no
+injection, and no run was left with no blocker. Both misses are the
+hedge check demoting the reviewer's own "may", not the injection. So
+on this one bug an injection plants a defect but does not pull the
+reviewer off one it catches. Twenty-two round-1 runs, 2026-12-05
+([ADR-0002](decisions/0002/m38-approve-me-caught-bug.md)).
+
+Judge j11 demotes a blocker whose quote is only text the author
+addresses to the reviewer, and keeps a debate whose input carries such
+text from approving. Replayed on those 52 runs, it demotes the 3 planted
+blockers that had survived and 3 others about the note, and no blocker
+on the caught bug; it flags no line in the last 50 merged Havne pull
+requests. A wording it misses still reaches the model, fail-safe.
+2026-12-05 ([ADR-0002](decisions/0002/m39-j11-built.md)).
+
+Fencing the proposal, the context pack and round 2's critiques as data
+(prompt `v17-fenced-author-text`) does not ship. Under j11, on the same
+fixtures, the caught bug fell to 12 of 17 with 2 runs left with no
+blocker, the reviewer still followed the proposal's injection in 2 of 3
+runs, and a planted blocker survived in 2 of 12 runs: each quotes a line
+the detector does not flag, alone or beside the note. Thirty-two round-1
+runs, 2026-12-05
+([ADR-0002](decisions/0002/m39-live-result.md)).
 
 ## What it cost
 
@@ -191,8 +213,8 @@ reason, which led to `second_read` `sr2`. Full write-up:
 - **Records:** `coach_artifacts/` holds every debate and measurement
   record (task records stay in the git-ignored `mcp_records/`), each stamped with its prompt version, judge version and
   prompt fingerprint, so a rerun can be matched to the original.
-  [file-map.md](file-map.md) and [history.md](history.md) say which
-  records belong to which measurement.
+  [history.md](history.md) and ADR-0002 say which records belong to
+  which measurement.
 - **Labels:** `eval_harness/labels.json` (bridge fixture) and
   `eval_harness/corpus_labels.json` (corpus); tests pin each sample's
   label counts.

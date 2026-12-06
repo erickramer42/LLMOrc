@@ -1,7 +1,7 @@
 # ADR-0006: A Task Board for Work Between Agents
 
 Date: 2026-11-26
-Status: Accepted
+Status: Superseded by ADR-0022 in its claim rules, ADR-0023 in its budget stages and ADR-0025 in whole claims of large reads; the rest stands
 
 ## Context
 
@@ -596,3 +596,28 @@ finding stood. The prompt now lists them under their own header, each
 with its index, severity, file, quote and claim, after the diff
 (`POOL_PROMPT_VERSION` `wp4`). A read without earlier findings gets the
 same prompt as before.
+
+## Amendment (2026-12-04): the pool reads both first readers
+
+A pull request's two first readers (ADR-0013, amendment "two first
+readers, review rules r4") may both be held for the pool's workers. The
+pool claims side B of such a pair, never side B of a measured pair, and
+reads it on the model side A does not get: the light one when the
+change takes the strong one, else the strong one, so the two sides
+differ. Each ledger entry names its side, and both sides count toward
+the day's budget; past the daily cap a strong-model side waits like any
+strong read, and the review posts on the other side after the wait.
+
+## Amendment (2026-12-04): large_diff_read ld5, whole files, board b17
+
+A `large_diff_read` may carry `whole`: changed files an earlier read of
+the change read only in part (ADR-0013, amendment "a read in part queues
+its own full read"). The board's diff is then the change to those files
+alone, from the same base, so the files listed and the note's marks are
+about them; a file in `whole` that the change does not have is refused
+at submit. The claim's bundle carries `whole`, and `ld5`'s instructions
+add one paragraph for it: read each file whole and mark it `(full)`, a
+`(part)` mark leaving the read in part. A read without `whole` is
+unchanged. The pool's prompt does not change, since the read's question
+asks the same. `BOARD_VERSION` is `b17`; `board.py` and `kinds.py`
+change, so the board-hash rules of b10 apply to a pull.

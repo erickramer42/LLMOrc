@@ -1,0 +1,13 @@
+﻿2026-12-05T03:53:57.7267900Z Current runner version: '2.338.2'
+2026-12-05T03:53:57.7361090Z ##[group]Runner Image Provisioner
+2026-12-05T03:53:57.7362730Z Hosted Compute Agent
+2026-12-05T03:55:05.8314000Z ##[group]Run cmake -B build -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DPython3_EXECUTABLE="$RUNNER_TEMP/py/bin/python"             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache             -DCMAKE_OBJCXX_COMPILER_LAUNCHER=sccache
+2026-12-05T03:55:05.8316010Z [36;1mcmake -B build -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DPython3_EXECUTABLE="$RUNNER_TEMP/py/bin/python"             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache             -DCMAKE_OBJCXX_COMPILER_LAUNCHER=sccache[0m
+2026-12-05T03:56:18.7335660Z [ 56%] Building CXX object app/CMakeFiles/app_bridge.dir/conditionmodel.cpp.o
+2026-12-05T03:56:18.9198140Z [ 56%] Building CXX object app/CMakeFiles/app_bridge.dir/conditionstore.cpp.o
+2026-12-05T03:56:19.0428190Z /Users/runner/work/havne/havne/tests/test_session_recovery_image.cpp:257:13: error: trigraph ignored [-Werror,-Wtrigraphs]
+2026-12-05T03:56:19.0530680Z   257 |           "/??/UNC/host/share/f.bin", R"(\??/unc\host/share/f.bin)",
+2026-12-05T03:56:19.0627030Z       |             ^
+2026-12-05T03:57:00.8020500Z [ 99%] Built target app_ui
+2026-12-05T03:57:00.8122690Z make: *** [all] Error 2
+2026-12-05T03:57:00.8174380Z ##[error]Process completed with exit code 2.

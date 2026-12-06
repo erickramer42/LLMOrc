@@ -220,11 +220,15 @@ class VerifyScopeTests(HttpTestCase):
                 "items": [{"finding": 0, "verdict": "unclear"}]}
         claim, answer = self.calls(self.read_token, ("claim_task", {"task_id": args["task_id"]}),
                                    ("submit_result", args))
-        listed, = self.calls(self.read_token, ("list_tasks", {}))
+        listed, named, fresh = self.calls(self.read_token, ("list_tasks", {}),
+                                          ("list_tasks", {"worker": "lumo-1"}),
+                                          ("new_worker_name", {}))
         for res in (claim, answer):
             self.assertTrue(res.is_error)
             self.assertIn("insufficient_scope", res.content[0].text)
         self.assertFalse(listed.is_error, listed.content)
+        for res in (named, fresh):
+            self.assertIn("worker is for local (stdio) clients", res.content[0].text)
         logged = [e for e in self.audit() if e.get("tool") == "submit_result"][0]
         self.assertEqual(set(logged["arguments"]["items"]), {"sha256", "items"})
 

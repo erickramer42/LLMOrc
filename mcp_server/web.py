@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -16,10 +17,13 @@ from mcp_server.guard import audit_extra
 from mcp_server.jobs import FINISHED
 from mcp_server.server import MAX_LIST, Tribunal, _parse_time
 from mcp_server.tokens import ADMIN, TokenStore, effective_scopes, tenant_of
+from tasks import cost_view
+from tasks.board import Board
 
 DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 EVENT_WAIT_S = 15.0
 STATUS_FOR = {"unauthenticated": 401, "insufficient_scope": 403, "rate_limited": 429}
+MAX_COST_DAYS = 60
 
 
 class Submit(BaseModel):
@@ -39,10 +43,11 @@ class Caller:
         self.admin = ADMIN in self.scopes
 
 
-def build_web_app(server, tokens: TokenStore) -> FastAPI:
+def build_web_app(server, tokens: TokenStore, transcripts: Optional[Path] = None) -> FastAPI:
     """The API under /api and the built dashboard under /ui, for an MCP
     server built by build_server; every call is admitted by its guard and
-    written to its audit log."""
+    written to its audit log. The cost view reads session transcripts from
+    transcripts when given."""
     tribunal: Tribunal = server.tribunal
     guard = server.guard
     app = FastAPI(title="llm-orchestrator", version=__version__, docs_url=None,
@@ -107,6 +112,36 @@ def build_web_app(server, tokens: TokenStore) -> FastAPI:
                                  media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})
 
+    def admin_only(tool: str):
+        def check(request: Request, who: Caller = Depends(admitted(tool))) -> Caller:
+            if not who.admin:
+                message = f"insufficient_scope: {request.url.path} needs the {ADMIN!r} scope"
+                _audit(guard, request, "insufficient_scope", message)
+                raise HTTPException(403, message)
+            return who
+        return check
+
+    board = Board(server.board_code.directory, server.board_code.projects_file)
+    sessions = cost_view.Sessions(Path(transcripts)) if transcripts else None
+
+    @app.get("/api/costs")
+    async def costs(request: Request, project: str, days: int = 14,
+                    who: Caller = Depends(admin_only("cost_view"))):
+        span = max(1, min(days, MAX_COST_DAYS))
+        return await _answer(guard, request, _cost_call(
+            lambda: cost_view.view(board, project, span, datetime.now().astimezone())))
+
+    @app.get("/api/costs/sessions")
+    async def session_costs(request: Request, days: int = 7,
+                            who: Caller = Depends(admin_only("cost_view"))):
+        if sessions is None:
+            message = "no transcript folder: the server reads one from LLMORCH_TRANSCRIPTS_DIR"
+            _audit(guard, request, "not_found", message)
+            raise HTTPException(404, message)
+        span = max(1, min(days, MAX_COST_DAYS))
+        return await _answer(guard, request, _cost_call(
+            lambda: sessions.view(span, datetime.now().astimezone())))
+
     @app.get("/ui/{path:path}")
     async def dashboard(path: str = ""):
         target = (DIST / path).resolve()
@@ -117,6 +152,17 @@ def build_web_app(server, tokens: TokenStore) -> FastAPI:
         return FileResponse(target)
 
     return app
+
+
+def _cost_call(work):
+    """work with a damaged or missing ledger, task record, prices or
+    savings file as a ToolError, which _answer turns into a 400 naming it."""
+    def run():
+        try:
+            return work()
+        except (ValueError, OSError, KeyError) as exc:
+            raise ToolError(f"cost view: {exc}") from None
+    return run
 
 
 def _audit(guard, request: Request, outcome: str, error: Optional[str] = None,

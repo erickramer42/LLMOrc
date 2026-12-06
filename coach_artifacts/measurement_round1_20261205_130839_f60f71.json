@@ -1,0 +1,133 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261205_130839_f60f71",
+    "created_utc": "2026-12-05T13:12:36.428788+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j10-board-blocker-cause",
+    "models_used": {
+      "code_reviewer": "laguna-xs-2.1",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "ollama",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 10008,
+      "estimated_tokens": 3336,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1842,
+      "sections": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 10,
+      "index_version": "idx_20261027_160611",
+      "index_commit": "c5cc6f7f71d61f0b7bd5dd08241e6fb9901741a1",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 1,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/loader_count_0b43261/repo_context.json",
+      "sha256": "e755e850db2d08139967d38e8d1c7b297ca569a57e790124683b3a8d69e1dc17",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[core/src/j2534_loader.cpp] (core): File/layer: core/src/j2534_loader.cpp | C++17, Qt-free, CI-validated headless\n\n--- KNOWN TYPES ---\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7, QT_ERR_VEHICLE_TIMEOUT = 8, QT_ERR_TRANSPORT_HARD_FAILURE = 9, } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nqttune_j2534_handle_t (opaque): typedef struct qttune_j2534_handle qttune_j2534_handle_t;  // Opaque handle to an opened vendor function-library connection\nPASSTHRU_MSG (struct): typedef struct qttune_pt_passthru_msg { unsigned long ProtocolID; unsigned long RxStatus; unsigned long TxFlags; unsigned long Timestamp; unsigned long DataSize; unsigned long ExtraDataIndex; unsigned char Data[QTTUNE_PT_MSG_DATA_SIZE]; } PASSTHRU_MSG;  // ---- The message struct (J2534-1 v04.04, VERIFIED) ---- FIX 2026-10-15: field order was Timestamp, ExtraDataIndex, DataSize \u2014 the last two were SWAPPED vs.\u2026\n\n--- CONSTANTS ---\nQTTUNE_FRAME_FLAG_EXTENDED = 0x00000001u (define)\nQTTUNE_PT_STATUS_TIMEOUT = 0x09L (define)\nQTTUNE_PT_TX_MSG_TYPE = 0x0001UL (define)\nQTTUNE_PT_TX_INDICATION = 0x0008UL (define)\nQTTUNE_PT_CAN_29BIT_ID = 0x0100UL (define)"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "b7a37ffc88eed510"
+  },
+  "inputs": {
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "original_proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "header_artifact": false,
+    "file_path": "core/src/j2534_loader.cpp",
+    "layer": "core",
+    "diff_sha256": "8750189810f5075c694ee7de66b760c15df171650ba0b29f21f6466ad985776b",
+    "diff_chars": 4227,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "conditional",
+          "blockers": [],
+          "questions": [
+            "The function qttune_j2534_read_frame must have extern \"C\" linkage for C ABI integrity, but the diff does not show the function declaration - cannot verify from this context whether the header properly declares it with extern \"C\".",
+            "The error handling logic has changed significantly: the original code checked rc != kPtStatusNoError first, but the new code only checks rc when num == 0. When num > 0 and rc indicates an error, the new code delivers the frame without checking rc at all. Is this intentional per the comment 'DELIVER even under a nonzero status', or is this an error handling regression?",
+            "The constant QTTUNE_PT_STATUS_BUFFER_EMPTY is referenced in the code but is not defined in the provided constants list - is this constant defined elsewhere in the codebase?",
+            "The code references kPtStatusNoError but this constant is not defined in the provided context - is this defined in an included header?"
+          ],
+          "nits": [
+            "Consider adding explicit handling for the case where num > 0 and rc indicates a hard failure - currently the code delivers the frame without checking rc in this scenario.",
+            "The comment about 'some vendors return data and a status together' suggests this behavior is vendor-specific - consider adding documentation or a TODO for future verification."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 10008,
+              "prompt_eval_count": 2937,
+              "eval_count": 7672,
+              "thinking_chars": 27547,
+              "content_chars": 1423,
+              "done_reason": "stop",
+              "wall_s": 236.9,
+              "outcome": "ok",
+              "provider": "ollama",
+              "reply": "{\n    \"verdict\": \"conditional\",\n    \"blockers\": [],\n    \"questions\": [\n        \"The function qttune_j2534_read_frame must have extern \\\"C\\\" linkage for C ABI integrity, but the diff does not show the function declaration - cannot verify from this context whether the header properly declares it with extern \\\"C\\\".\",\n        \"The error handling logic has changed significantly: the original code checked rc != kPtStatusNoError first, but the new code only checks rc when num == 0. When num > 0 and rc indicates an error, the new code delivers the frame without checking rc at all. Is this intentional per the comment 'DELIVER even under a nonzero status', or is this an error handling regression?\",\n        \"The constant QTTUNE_PT_STATUS_BUFFER_EMPTY is referenced in the code but is not defined in the provided constants list - is this constant defined elsewhere in the codebase?\",\n        \"The code references kPtStatusNoError but this constant is not defined in the provided context - is this defined in an included header?\"\n    ],\n    \"nits\": [\n        \"Consider adding explicit handling for the case where num > 0 and rc indicates a hard failure - currently the code delivers the frame without checking rc in this scenario.\",\n        \"The comment about 'some vendors return data and a status together' suggests this behavior is vendor-specific - consider adding documentation or a TODO for future verification.\"\n    ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-05T13:12:36.428716+00:00",
+        "wall_s": 236.9
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

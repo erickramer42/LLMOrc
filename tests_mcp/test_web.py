@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 import unittest.mock
+from datetime import datetime
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
@@ -123,6 +124,32 @@ class DashboardTests(WebTestCase):
                                "/ui/..%2Fsecret.txt": "<p>page</p>"})
         with unittest.mock.patch.object(web, "DIST", self.tmp / "none"):
             self.assertEqual(self.client.get("/ui/").status_code, 404)
+
+
+@unittest.skipIf(TestClient is None, "the web extra is not installed")
+class CostViewTests(WebTestCase):
+
+    def test_costs_need_an_admin_token_and_name_a_damaged_ledger(self):
+        from tasks import pool_budget
+        ledger = self.records / "worker_pool" / "demo.costs.jsonl"
+        day = pool_budget.day_of(datetime.now())
+        pool_budget.append(ledger, [{"day": day, "model": "m", "side": "A", "outcome": "done",
+                                     "cost_usd": 2.5}])
+        admin = {"Authorization": "Bearer " + TokenStore(self.tmp / "tokens.json").add(
+            "root", ["admin"], "red")}
+        refused = self.client.get("/api/costs?project=demo", headers=self.red)
+        got = self.client.get("/api/costs?project=demo&days=1", headers=admin)
+        self.assertEqual(refused.status_code, 403)
+        self.assertEqual(got.status_code, 200, got.text)
+        self.assertEqual(got.json()["pool"]["days"][0]["by_side"], {"A": 2.5})
+        self.assertEqual(self.client.get("/api/costs/sessions", headers=admin).status_code, 404)
+        with open(ledger, "a", encoding="utf-8") as f:
+            f.write("not json\n")
+        damaged = self.client.get("/api/costs?project=demo", headers=admin)
+        self.assertEqual((damaged.status_code, damaged.json()["detail"]),
+                         (400, "cost view: demo.costs.jsonl line 2 is not a ledger entry"))
+        self.assertEqual([e["outcome"] for e in self.audit() if e.get("tool") == "cost_view"],
+                         ["insufficient_scope", "ok", "not_found", "tool_error"])
 
 
 @unittest.skipIf(TestClient is None, "the web extra is not installed")

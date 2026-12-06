@@ -1,0 +1,78 @@
+"""Dismisses the account's own earlier REQUEST_CHANGES once a later read finds no blocker (ADR-0013); GitHub through pr_github's client."""
+
+from pathlib import Path
+from typing import Dict, List
+
+from tasks import pr_pair, pr_review
+from tasks.board import DONE, Board, TaskError, _now
+from tasks.pr_github import GitHub
+from tasks.projects import Project
+
+MESSAGE = ("Superseded by review {id} ({event}) at {head}, a later review that found no "
+           "blocker standing.")
+
+
+def _read_clear(board: Board, proj: Project, record: dict) -> bool:
+    """Whether the head's review is not a REQUEST_CHANGES and rests on a done
+    read that names every changed file as read; an escalated COMMENT, whose
+    blockers may stand, never does (ADR-0034)."""
+    review = record.get("review") or {}
+    if (review.get("event") == pr_review.REQUEST_CHANGES or not review.get("id")
+            or not record.get("task_id") or review.get("escalated")):
+        return False
+    view = pr_pair.view(board, proj, record)
+    result = view.get("result") or {}
+    return view["state"] == DONE and not result.get("unread")
+
+
+def _stale(board: Board, repo: str, number: int, record: dict) -> Dict[int, str]:
+    """Each REQUEST_CHANGES the records hold, at any head, posted before the
+    head's review: its id and head."""
+    posted = record["review"]["posted_utc"]
+    out = {}
+    for _, other in pr_review.pr_records(board, repo, number):
+        for review in [other.get("review") or {}] + list(other.get("earlier") or []):
+            if (review.get("event") == pr_review.REQUEST_CHANGES and review.get("id")
+                    and review["posted_utc"] < posted):
+                out[int(review["id"])] = other["head"]
+    return out
+
+
+def _dismiss(gh: GitHub, number: int, record: dict, stale: Dict[int, str],
+             done: List[dict]) -> None:
+    """Dismisses each stale review GitHub still lists as CHANGES_REQUESTED
+    by the account that posted the head's review, appending it to done."""
+    review = record["review"]
+    listed = gh.reviews(number)
+    me = next(((r.get("user") or {}).get("login") for r in listed
+               if r.get("id") == review["id"]), None)
+    if not me:
+        raise TaskError(f"review {review['id']} is not listed on #{number}")
+    message = MESSAGE.format(id=review["id"], event=review["event"], head=record["head"][:12])
+    for r in listed:
+        if (r.get("id") in stale and r.get("state") == "CHANGES_REQUESTED"
+                and (r.get("user") or {}).get("login") == me):
+            gh.dismiss_review(number, r["id"], message)
+            done.append({"id": r["id"], "head": stale[r["id"]], "dismissed_utc": _now()})
+
+
+def step(board: Board, proj: Project, gh: GitHub, number: int, path: Path,
+         record: dict) -> str:
+    """pr-watch's step for a reviewed head: once a read at the head finds no
+    blocker, dismisses this account's earlier REQUEST_CHANGES, never
+    posting a review. Returns the suffix for the pass's line, "" when none
+    was due; a failure is named there and tried again next pass."""
+    review = record.get("review") or {}
+    if "dismissed" in review or not _read_clear(board, proj, record):
+        return ""
+    stale = _stale(board, proj.github, number, record)
+    if not stale:
+        return ""
+    done: List[dict] = []
+    try:
+        _dismiss(gh, number, record, stale, done)
+    except TaskError as exc:
+        return f" (dismissal failed: {exc})"
+    review["dismissed"] = done
+    pr_review._save(path, record)
+    return f" (dismissed {', '.join(str(d['id']) for d in done)})" if done else ""

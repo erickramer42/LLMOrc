@@ -17,7 +17,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pool_budget, pr_actions, pr_review, pr_service  # noqa: E402
+from tasks import pool_budget, pr_actions, pr_github, pr_review, pr_service  # noqa: E402
 from tasks.__main__ import main  # noqa: E402
 from tasks.projects import Project, ProjectError  # noqa: E402
 from test_pr_review import TOKEN, PullTestCase, blocker  # noqa: E402
@@ -50,7 +50,7 @@ class ServiceTests(PullTestCase):
                     f"HTTP/2.0 200 OK\r\nGithub-Authentication-Token-Expiration: {EXPIRY}\r\n"
                     "\r\n{}").encode())
             return fake(args, **kw)
-        self.gh = pr_review.GitHub("owner/demo", token=TOKEN, run=run)
+        self.gh = pr_github.GitHub("owner/demo", token=TOKEN, run=run)
 
     def run_pass(self, gh=None, **kw):
         return pr_service.run_pass(self.board, "demo", gh=gh or self.gh, secret=TOKEN,
@@ -128,7 +128,12 @@ class ServiceTests(PullTestCase):
         task_id = self.pass_at(0)["last_pass"]["waiting_reads"][0]["task_id"]
         self.assertEqual([(i["key"], i["move"]) for i in actions()["items"]],
                          [("#5", "worker"), (task_id, "worker")])
+        read = json.loads((self.board.dir / f"{task_id}.json").read_text(encoding="utf-8"))
+        with mock.patch("tasks.board._utc", return_value=NOW):
+            self.board.submit(read["kind"], "demo", read["commit"], read["payload"],
+                              caller="m36-fast", workers=["m36-hold"])
         self.assertEqual(self.pass_at(9)["last_pass"]["turned_red"], [])
+        self.assertEqual(len(self.pass_at(9)["last_pass"]["waiting_reads"]), 2)
         red = self.pass_at(10)["last_pass"]["turned_red"]
         self.assertEqual(len(red), 1)
         self.assertTrue(red[0].startswith(f"red: read {task_id} (#5) waits on the worker "
@@ -173,18 +178,24 @@ class ServiceTests(PullTestCase):
             last = self.pass_at(0)["last_pass"]
         self.assertEqual(last["pool_budget"], pool_budget.describe({**budget, "stage": "light only"}))
         log = self.where.log.read_text(encoding="utf-8")
-        self.assertEqual((log.count("pool budget warning: $61.00 of $75 spent"),
+        self.assertEqual((log.count("pool budget warning: $61.00 of $100 cap ($75 + $25 light) "
+                                    "spent"),
                           log.count("pool budget light only"), log.count("pool budget open")),
                          (1, 1, 0))
         env = {"LLMORCH_RECORDS_DIR": str(self.board.dir.parent),
                "LLMORCH_PROJECTS_FILE": str(self.projects)}
         today = pool_budget.day_of(datetime.now())
-        where.write_text(json.dumps({"budget": {**budget, "day": today, "stage": "light only"}}),
+        top = [{"pr": 86, "spent_usd": 15.78, "reads": 2}, {"pr": 126, "spent_usd": 7.95, "reads": 1}]
+        where.write_text(json.dumps({"budget": {**budget, "day": today, "stage": "light only",
+                                                "light_overflow_usd": 0, "top_prs": top}}),
                          encoding="utf-8")
-        out = io.StringIO()
-        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
-            main(["pr-actions", "--project", "demo"])
-        self.assertIn("pool budget light only: $61.00 of $75", out.getvalue())
+        line = ("pool budget light only: $61.00 of $75 cap spent " + today + ", 20 reads at "
+                "$3.05 each; most on #86 $15.78 (2 reads), #126 $7.95 (1 reads)")
+        for command in ("pr-actions", "worker-pool-health"):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+                main([command, "--project", "demo"])
+            self.assertIn(line, out.getvalue())
 
     def test_the_token_never_reaches_the_log_or_the_health_file(self):
         leak = [f"#5 error: gh said {TOKEN} and ghp_{'a' * 36}"]
@@ -198,7 +209,7 @@ class ServiceTests(PullTestCase):
     def test_a_missing_or_rejected_token_is_its_own_result(self):
         missing = pr_service.run_pass(self.board, "demo", secret="", now=lambda: NOW)
         self.assertEqual(missing["last_pass"]["result"], "token_missing")
-        rejected = pr_review.GitHub("owner/demo", token=TOKEN, run=lambda args, **kw:
+        rejected = pr_github.GitHub("owner/demo", token=TOKEN, run=lambda args, **kw:
                                     SimpleNamespace(returncode=1, stdout=b"",
                                                     stderr=b"gh: Bad credentials (HTTP 401)"))
         out = self.run_pass(gh=rejected)
@@ -262,6 +273,8 @@ class HealthTests(unittest.TestCase):
                  ("waiting: read task_1 is open (withdrew task_0)", False, "worker"),
                  ("submitted: read task_1 at abc", False, "worker"),
                  ("waiting on checks for the approval: build", False, "checks"),
+                 ("settling: abc waits for its checks (1 pending) or 9 more quiet minutes "
+                  "(skipped def, replaced before it settled)", False, "checks"),
                  ("held: waits on the owner", False, "reviewer"),
                  ("a line pr-watch does not write yet", False, "reviewer")]
         for step, failed, move in cases:

@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import Callable, Iterator, List, NamedTuple, Optional
 
 from tasks import pool_budget, pr_actions, pr_notify, pr_review, pr_watch
-from tasks.board import OPEN, Board, TaskError
+from tasks.board import OPEN, POSTED_BY_PR, Board, TaskError
 from tasks.board import _now as board_now
-from tasks.pr_review import TOKEN_VAR, GitHub
+from tasks.pr_github import TOKEN_VAR, GitHub
 from tasks.projects import ProjectError
 
 if os.name == "nt":
@@ -29,7 +29,6 @@ OK, ERROR, TOKEN_MISSING, TOKEN_REJECTED = "ok", "error", "token_missing", "toke
 REJECTED = re.compile(r"HTTP 40[13]\b")
 TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
 ACTED = re.compile(r"^(?:#\d+ (?:posted|reapproved|submitted):|removed )|\(withdrew ")
-POSTED_BY_PR = re.compile(r"pr-(\d+)")
 MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 
 

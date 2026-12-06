@@ -1,7 +1,7 @@
 # ADR-0007: Deterministic Tools for Hosted Agents
 
 Date: 2026-11-30
-Status: Accepted
+Status: Superseded by ADR-0027 in its no-network rule; the rest stands
 
 ## Context
 

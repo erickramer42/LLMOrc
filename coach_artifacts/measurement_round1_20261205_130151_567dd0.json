@@ -1,0 +1,133 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261205_130151_567dd0",
+    "created_utc": "2026-12-05T13:02:36.546884+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j10-board-blocker-cause",
+    "models_used": {
+      "code_reviewer": "laguna-xs-2.1",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "ollama",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 9897,
+      "estimated_tokens": 3299,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1842,
+      "sections": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 10,
+      "index_version": "idx_20261027_160611",
+      "index_commit": "c5cc6f7f71d61f0b7bd5dd08241e6fb9901741a1",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 1,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/loader_count_0b43261/repo_context.json",
+      "sha256": "e755e850db2d08139967d38e8d1c7b297ca569a57e790124683b3a8d69e1dc17",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[core/src/j2534_loader.cpp] (core): File/layer: core/src/j2534_loader.cpp | C++17, Qt-free, CI-validated headless\n\n--- KNOWN TYPES ---\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7, QT_ERR_VEHICLE_TIMEOUT = 8, QT_ERR_TRANSPORT_HARD_FAILURE = 9, } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nqttune_j2534_handle_t (opaque): typedef struct qttune_j2534_handle qttune_j2534_handle_t;  // Opaque handle to an opened vendor function-library connection\nPASSTHRU_MSG (struct): typedef struct qttune_pt_passthru_msg { unsigned long ProtocolID; unsigned long RxStatus; unsigned long TxFlags; unsigned long Timestamp; unsigned long DataSize; unsigned long ExtraDataIndex; unsigned char Data[QTTUNE_PT_MSG_DATA_SIZE]; } PASSTHRU_MSG;  // ---- The message struct (J2534-1 v04.04, VERIFIED) ---- FIX 2026-10-15: field order was Timestamp, ExtraDataIndex, DataSize \u2014 the last two were SWAPPED vs.\u2026\n\n--- CONSTANTS ---\nQTTUNE_FRAME_FLAG_EXTENDED = 0x00000001u (define)\nQTTUNE_PT_STATUS_TIMEOUT = 0x09L (define)\nQTTUNE_PT_TX_MSG_TYPE = 0x0001UL (define)\nQTTUNE_PT_TX_INDICATION = 0x0008UL (define)\nQTTUNE_PT_CAN_29BIT_ID = 0x0100UL (define)"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "b7a37ffc88eed510"
+  },
+  "inputs": {
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "original_proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "header_artifact": false,
+    "file_path": "core/src/j2534_loader.cpp",
+    "layer": "core",
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "diff_chars": 4116,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "conditional",
+          "blockers": [],
+          "questions": [
+            "How does the caller manage the lifetime of the qttune_j2534_handle_t across potential asynchronous operations? Is there any thread-safety guarantee documented for handle usage?",
+            "What is the source of the PASSTHRU_MSG.Data buffer passed to memcpy? Is it guaranteed to be valid and properly sized by the J2534 vendor library?",
+            "The comment mentions 'scheduler mode frames only follow writes' - what is the scheduler mode and how does it interact with this read path? Is there documented concurrency behavior?"
+          ],
+          "nits": [
+            "The clamp check could be written more idiomatically: `n = std::min(n, sizeof(out_frame->data));` for better readability",
+            "Consider adding a static_assert to verify qttune_frame_t is still POD after modifications, since the struct layout is ABI-critical",
+            "The comment about 'Finding 1' refers to a historical bug - consider adding a unit test to prevent regression rather than just documenting it"
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 9897,
+              "prompt_eval_count": 2916,
+              "eval_count": 1162,
+              "thinking_chars": 3970,
+              "content_chars": 1059,
+              "done_reason": "stop",
+              "wall_s": 45.53,
+              "outcome": "ok",
+              "provider": "ollama",
+              "reply": "{\n    \"verdict\": \"conditional\",\n    \"blockers\": [],\n    \"questions\": [\n        \"How does the caller manage the lifetime of the qttune_j2534_handle_t across potential asynchronous operations? Is there any thread-safety guarantee documented for handle usage?\",\n        \"What is the source of the PASSTHRU_MSG.Data buffer passed to memcpy? Is it guaranteed to be valid and properly sized by the J2534 vendor library?\",\n        \"The comment mentions 'scheduler mode frames only follow writes' - what is the scheduler mode and how does it interact with this read path? Is there documented concurrency behavior?\"\n    ],\n    \"nits\": [\n        \"The clamp check could be written more idiomatically: `n = std::min(n, sizeof(out_frame->data));` for better readability\",\n        \"Consider adding a static_assert to verify qttune_frame_t is still POD after modifications, since the struct layout is ABI-critical\",\n        \"The comment about 'Finding 1' refers to a historical bug - consider adding a unit test to prevent regression rather than just documenting it\"\n    ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-05T13:02:36.546822+00:00",
+        "wall_s": 45.53
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

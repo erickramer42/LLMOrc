@@ -10,6 +10,7 @@ import {
   listReviews,
   submitReview,
 } from "./api";
+import { Costs } from "./Costs";
 
 const RULES: Record<string, string> = {
   APPROVED_FOR_MERGE: "Neither agent holds a blocker or an open item.",
@@ -34,21 +35,31 @@ function useToken(): [string, (t: string) => void] {
   return [token, save];
 }
 
+function usePage(): [string, (p: string) => void] {
+  const [page, setPage] = useState(() => (location.hash === "#costs" ? "costs" : "reviews"));
+  const go = (p: string) => {
+    location.hash = p === "costs" ? "costs" : "";
+    setPage(p);
+  };
+  return [page, go];
+}
+
 export function App() {
   const [token, setToken] = useToken();
+  const [page, setPage] = usePage();
   const [rows, setRows] = useState<ReviewRow[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
-    if (!token) return;
+    if (!token || page !== "reviews") return;
     listReviews(token)
       .then((r) => {
         setRows(r);
         setError(null);
       })
       .catch((e: ApiError) => setError(`${e.status}: ${e.message}`));
-  }, [token]);
+  }, [token, page]);
 
   useEffect(() => {
     refresh();
@@ -59,7 +70,12 @@ export function App() {
   return (
     <main>
       <header>
-        <h1>Reviews</h1>
+        <nav>
+          {["reviews", "costs"].map((p) => (
+            <button key={p} className={p === page ? "chosen" : ""} onClick={() => setPage(p)}>
+              {p === "costs" ? "Costs" : "Reviews"}</button>
+          ))}
+        </nav>
         <input
           type="password"
           placeholder="Bearer token"
@@ -67,8 +83,9 @@ export function App() {
           onChange={(e) => setToken(e.target.value.trim())}
         />
       </header>
-      {error && <p className="error">{error}</p>}
-      <div className="layout">
+      {page === "costs" && <Costs token={token} />}
+      {page === "reviews" && error && <p className="error">{error}</p>}
+      {page === "reviews" && <div className="layout">
         <section>
           <Submit token={token} onSubmitted={(id) => { setSelected(id); refresh(); }} />
           <table>
@@ -89,7 +106,7 @@ export function App() {
           </table>
         </section>
         {selected && <Detail key={selected} token={token} id={selected} onChange={refresh} />}
-      </div>
+      </div>}
     </main>
   );
 }

@@ -1,0 +1,16 @@
+﻿2026-12-05T01:33:53.7625522Z Current runner version: '2.338.2'
+2026-12-05T01:33:53.7652290Z ##[group]Runner Image Provisioner
+2026-12-05T01:33:53.7653260Z Hosted Compute Agent
+2026-12-05T01:33:55.9712189Z ##[group]Run python3 -P scripts/ci_result.py "47459985143" --skip ci-result
+2026-12-05T01:33:55.9714313Z [36;1mpython3 -P scripts/ci_result.py "47459985143" --skip ci-result[0m
+2026-12-05T01:33:55.9743759Z shell: /usr/bin/bash -e {0}
+2026-12-05T01:33:55.9744803Z env:
+2026-12-05T01:33:55.9745630Z   CMAKE_BUILD_PARALLEL_LEVEL: 4
+2026-12-05T01:33:55.9746988Z   CTEST_PARALLEL_LEVEL: 4
+2026-12-05T01:33:55.9747981Z   HAVNE_WARNINGS_AS_ERRORS: ON
+2026-12-05T01:33:55.9757995Z   GH_TOKEN: ***
+2026-12-05T01:33:55.9758854Z ##[endgroup]
+2026-12-05T01:33:57.0711387Z FAILED   macos-build (2/2): completed failure
+2026-12-05T01:33:57.0712369Z FAILED   win-build (1/2): completed failure
+2026-12-05T01:33:57.0712821Z ci_result: run 47459985143 fails (25 jobs)
+2026-12-05T01:33:57.0778848Z ##[error]Process completed with exit code 1.

@@ -2,8 +2,10 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("main_pull", ROOT / "scripts" / "main_pull.py")
 main_pull = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(main_pull)
+from tasks import pr_service  # noqa: E402
 
 HEAD, TARGET = "a" * 40, "b" * 40
 GREEN = [{"databaseId": 7, "status": "completed", "conclusion": "success", "headSha": TARGET}]
@@ -56,6 +59,22 @@ class FakeRun:
         return [env for args, env in self.calls if tuple(args[:len(prefix)]) == prefix]
 
 
+class FakeHold:
+    """Stands in for the pool locks: refuses as a running pass, or records
+    the commands run while held."""
+
+    def __init__(self, run, busy=False):
+        self.run, self.busy, self.inside = run, busy, None
+
+    @contextlib.contextmanager
+    def __call__(self):
+        if self.busy:
+            raise main_pull.Refused("a worker-pool pass for havne is running")
+        start = len(self.run.calls)
+        yield
+        self.inside = [args[:3] for args, _ in self.run.calls[start:]]
+
+
 class MainPullTests(unittest.TestCase):
     def test_pulls_only_when_safe(self):
         mcp_change = (0, "mcp_server/task_tools.py\ndebate.py\nREADME.md")
@@ -86,11 +105,14 @@ class MainPullTests(unittest.TestCase):
             ("refused: gh failed", {("gh", "run"): (1, "")}, "gh run list failed"),
             ("refused: gh missing", {("gh", "run"): (OSError("no gh"), "")}, "gh run list could not run"),
             ("refused: gh garbage", {("gh", "run"): (0, "not json")}, "printed no JSON"),
-            ("refused: server claimed", {("git", "diff"): mcp_change, ("tasks", "list"): claimed},
-             "debate.py, mcp_server/task_tools.py change while tasks are claimed: "
-             "task_20261203_000000_abcdef (stdio)"),
-            ("refused: board claimed", {("git", "diff"): board_change, ("tasks", "list"): claimed},
-             "tasks/board.py change while"),
+            ("server claimed", {("git", "diff"): mcp_change, ("tasks", "list"): claimed},
+             "claimed now: task_20261203_000000_abcdef (stdio): restart a server once its "
+             "worker's claims end"),
+            ("board claimed", {("git", "diff"): board_change, ("tasks", "list"): claimed},
+             "servers reload it; claimed now: task_20261203_000000_abcdef (stdio): each worker "
+             "claims again to answer under the new board code"),
+            ("refused: board in a pool pass", {("git", "diff"): board_change},
+             "a worker-pool pass for havne is running"),
             ("refused: claims unreadable", {("git", "diff"): board_change,
                                             ("tasks", "list"): (1, "")}, "list failed"),
             ("refused: claims malformed", {("git", "diff"): board_change,
@@ -101,9 +123,10 @@ class MainPullTests(unittest.TestCase):
             with self.subTest(name):
                 run = FakeRun()
                 run.replies.update(over)
+                hold = FakeHold(run, busy=name == "refused: board in a pool pass")
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
-                    code = main_pull.main([], run)
+                    code = main_pull.main([], run, hold)
                 line = out.getvalue()
                 self.assertEqual(line.count("\n"), 1, line)
                 self.assertIn(expected, line)
@@ -112,6 +135,25 @@ class MainPullTests(unittest.TestCase):
                 merges = run.ran("git", "merge", "--ff-only")
                 tried = name == "refused: merge failed" or not refused and name != "up to date"
                 self.assertEqual([e["LLMORC_MAIN_PULL"] for e in merges], ["1"] if tried else [])
+                if name in ("board reloads", "board claimed"):
+                    self.assertEqual(hold.inside[-1], ["git", "merge", "--ff-only"])
+                else:
+                    self.assertIsNone(hold.inside)
+
+    def test_the_pool_locks_refuse_a_pull_while_a_pass_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            projects = Path(tmp) / "projects.json"
+            projects.write_text(json.dumps({"projects": {"havne": {"pool": {"workers": "p-"}},
+                                                         "toy": {"root": "."}}}), encoding="utf-8")
+            folder = Path(tmp) / "worker_pool"
+            with mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(projects),
+                                              "LLMORCH_RECORDS_DIR": tmp}):
+                with main_pull.hold_pools():
+                    self.assertEqual(sorted(p.name for p in folder.iterdir()), ["havne.lock"])
+                with pr_service.lock(folder / "havne.lock"):
+                    with self.assertRaisesRegex(main_pull.Refused, "pass for havne is running"):
+                        with main_pull.hold_pools():
+                            pass
 
     def test_board_code_matches_the_board_hash(self):
         from tasks import board

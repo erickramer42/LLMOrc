@@ -59,15 +59,9 @@ fingerprint.
 
 ## What to keep
 
-These are the parts that make the output trustworthy; the reasons are
-in [design.md](design.md).
-
-- **Derived verdicts:** never use a model's self-reported verdict.
-- **Evidence-quoted blockers,** checked against the diff.
-- **Hedged blockers become questions.**
-- **Fail closed:** an unusable reply or input ends in manual review.
-- **Versioned prompts and judge rules,** stamped into every record.
-- **Multi-sample measurement:** single runs are anecdotes.
+Derived verdicts, evidence-quoted blockers, hedge demotion, failing
+closed, versioned prompts and multi-sample measurement make the output
+trustworthy; the reasons are in [design.md](design.md).
 
 ## Validating a new setup
 

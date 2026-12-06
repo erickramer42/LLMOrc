@@ -1,12 +1,15 @@
-"""The next safe step for each open pull request (ADR-0013); GitHub only through pr_review's gh."""
+"""The next safe step for each open pull request (ADR-0013); GitHub only through pr_github's client."""
 
 import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import pr_reread, pr_review
-from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
-from tasks.pr_review import Attributed, GitHub, NotEligible, NotGreen
+from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_pair, pr_reapprove, pr_reread,
+                   pr_review, pr_settle, pr_verify)
+from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
+from tasks.pr_github import GitHub, NotGreen
+from tasks.pr_reapprove import NotEligible
+from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
 
 
@@ -57,7 +60,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         lines.append(f"#{pull['number']} {step}")
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
-    return lines + pr_review.prune_worktrees(board, proj)
+    return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
 
 
 def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
@@ -70,9 +73,24 @@ def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, s
     if pull["draft"] and not drafts:
         return f"skipped: a draft{after}"
     try:
-        return _next(board, proj, gh, number, head) + after
+        line = _next(board, proj, gh, number, head) + after
     except Attributed as exc:
-        return _attributed(board, proj, gh, number, head, exc.matches) + after
+        line = _attributed(board, proj, gh, number, head, exc.matches) + after
+    return _escalation_hold(board, proj, number, head, line)
+
+
+def _escalation_hold(board: Board, proj: Project, number: int, head: str, line: str) -> str:
+    """Holds the pull request once per head for an escalated review there
+    (pr_escalate), naming the hold first on the pass's line."""
+    path = pr_review.record_path(board, proj.github, number, head)
+    record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    reason = pr_escalate.reason(record)
+    if reason is None:
+        return line
+    hold(board, proj.name, number, reason)
+    record["review"]["escalated"]["held_utc"] = _now()
+    pr_review._save(path, record)
+    return f"held: {reason}; {line}"
 
 
 def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
@@ -86,19 +104,11 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
     if record["review"]:
-        if record["review"]["event"] == pr_review.APPROVE:
-            try:
-                acted = pr_review.recheck(gh, proj, number, head, path, record)
-            except NotGreen as exc:
-                return _not_green("the approval again", exc)
-            if acted:
-                return acted
-        else:
-            acted = pr_reread.step(board, proj, gh, number, path, record)
-            if acted:
-                return acted
-        return f"reviewed: {record['review']['event']} at {head[:12]}"
-    view = board.peek(record["task_id"])
+        dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
+        return _reviewed(board, proj, gh, number, head, path, record) + dismissed
+    view = pr_pair.view(board, proj, record)
+    if view["state"] in (OPEN, CLAIMED) and "sides" in view:
+        return "waiting: " + pr_pair.waiting(view)
     if view["state"] in (OPEN, CLAIMED):
         by = f" by {view['worker']}" if view.get("worker") else ""
         return f"waiting: read {record['task_id']} is {view['state']}{by}{_reopened(view)}"
@@ -108,11 +118,37 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return _submitted(out, head) + f", replacing {record['task_id']} ({view['state']})"
     if view["state"] == WITHDRAWN:
         return f"stopped: the read at {head[:12]} was withdrawn; nothing to post"
+    checking = pr_verify.step(board, proj, record, view, pr_verify.pool(board, proj),
+                              lambda: pr_review._save(path, record))
+    if checking:
+        return checking
     try:
         out = pr_review.review(board, proj.name, number, gh, require_checks=True)
     except NotGreen as exc:
         return _not_green("the approval", exc)
     return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
+
+
+def _reviewed(board: Board, proj: Project, gh: GitHub, number: int, head: str, path: Path,
+            record: dict) -> str:
+    try:
+        acted = pr_full_read.step(board, proj, gh, number, path, record)
+    except NotGreen as exc:
+        return _not_green("the approval after the full read", exc)
+    if acted:
+        return acted
+    if record["review"]["event"] == pr_review.APPROVE:
+        try:
+            acted = pr_review.recheck(gh, proj, number, head, path, record)
+        except NotGreen as exc:
+            return _not_green("the approval again", exc)
+        if acted:
+            return acted
+    else:
+        acted = pr_reread.step(board, proj, gh, number, path, record)
+        if acted:
+            return acted
+    return f"reviewed: {record['review']['event']} at {head[:12]}"
 
 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
@@ -131,15 +167,20 @@ def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
 
 
 def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
+    first_seen, skipped = pr_settle.seen(board, proj, number, head)
+    note = f" ({'; '.join(skipped)})" if skipped else ""
     try:
-        out = pr_review.reapprove(board, proj.name, number, gh)
+        out = pr_reapprove.reapprove(board, proj.name, number, gh)
         return (f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}"
-                + _noted(out))
+                + _noted(out) + note)
     except NotGreen as exc:
-        return _not_green("a re-approval", exc)
+        return _not_green("a re-approval", exc) + note
     except NotEligible:
         pass
-    return _submitted(pr_review.submit(board, proj.name, number, gh), head)
+    settling = pr_settle.wait(board, proj, gh, number, head, first_seen)
+    if settling:
+        return settling + note
+    return _submitted(pr_review.submit(board, proj.name, number, gh), head) + note
 
 
 
@@ -171,14 +212,20 @@ def _not_green(what: str, exc: NotGreen) -> str:
 
 
 def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) -> List[str]:
-    """Withdraws this pull request's open reads at older heads."""
+    """Withdraws this pull request's open reads at older heads: side B of a
+    measured pair only with side A, either of two first readers alone, a
+    full read of the files a reviewed read had in part, and the checks of
+    its blockers."""
     out = []
     for _, record in pr_review.pr_records(board, proj.github, number):
-        if record["head"] == head or not record.get("task_id") or record.get("review"):
+        if record["head"] == head or not record.get("task_id"):
             continue
-        if board.peek(record["task_id"])["state"] not in (OPEN, CLAIMED):
-            continue
-        for task_id in filter(None, (record["task_id"], record.get("pair_task"))):
+        ids = [(record.get("full_read") or {}).get("task_id")]
+        ids += [c["task_id"] for c in (record.get("checks") or {}).get("items", [])]
+        if not record.get("review") and (pr_pair.is_union(record) or board.peek(
+                record["task_id"])["state"] in (OPEN, CLAIMED)):
+            ids += [record["task_id"], record.get("pair_task")]
+        for task_id in filter(None, ids):
             if board.peek(task_id)["state"] in (OPEN, CLAIMED):
                 board.withdraw(task_id, f"pull request #{number} moved on to {head[:12]}")
                 out.append(task_id)

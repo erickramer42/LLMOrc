@@ -112,7 +112,8 @@ def _with_web(app, server, settings: Settings, allowed_hosts: List[str]):
         from mcp_server.web import build_web_app
     except ImportError:
         return app
-    return WebRoutes(app, build_web_app(server, TokenStore(settings.tokens_path)), allowed_hosts)
+    return WebRoutes(app, build_web_app(server, TokenStore(settings.tokens_path),
+                                        settings.transcripts_dir), allowed_hosts)
 
 
 def serve(opts: HttpOptions) -> None:

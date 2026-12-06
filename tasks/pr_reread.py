@@ -1,10 +1,10 @@
-"""A re-read of a review's concerns when the pull request's author replies (ADR-0013); reaches GitHub through pr_review's client."""
+"""A re-read of a review's concerns when the pull request's author replies (ADR-0013); reaches GitHub through pr_github's client."""
 
 import json
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from tasks import kinds, pr_review, pr_rules
+from tasks import kinds, pr_answers, pr_github, pr_pair, pr_review, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.projects import Project
 
@@ -14,16 +14,16 @@ QUESTION = ("The pull request's author replied to these findings after the revie
 
 
 def concerns(board: Board, proj: Project, record: dict, view: dict) -> Optional[List[dict]]:
-    """The concerns that hold the review at the head under review rules r2,
-    less those refuted since, in finding order; None when a blocker holds it
-    or the read is not done."""
+    """The concerns that hold the review at the head under the review rules,
+    less those refuted since, in finding order; None when a blocker not
+    refuted by hand holds it or the read is not done."""
     if view["state"] != DONE:
         return None
     labeled = bool(pr_review.FULL_READ_LABELS.intersection(record.get("labels") or []))
-    result = pr_rules.apply(board, proj, record, view, labeled, set())[0]["result"]
-    if result.get("blockers"):
-        return None
+    result = pr_verify.apply(board, proj, record, view, labeled, set())[0]["result"]
     gone = {r["finding"] for r in (record["review"] or {}).get("refuted") or []}
+    if any(b["finding"] not in gone for b in result.get("blockers") or []):
+        return None
     return sorted((c for c in result.get("concerns") or [] if c["finding"] not in gone),
                   key=lambda c: c["finding"])
 
@@ -48,7 +48,7 @@ def _audit(board: Board, repo: str, number: int, record: dict, entry: dict,
                 "posted_utc": record["review"]["posted_utc"]}, ensure_ascii=False) + "\n")
 
 
-def _settle(board: Board, proj: Project, gh: pr_review.GitHub, number: int, record: dict,
+def _settle(board: Board, proj: Project, gh: pr_github.GitHub, number: int, record: dict,
             entry: dict) -> Optional[str]:
     """The step for the latest re-read while it is unsettled, or None once
     it failed or was withdrawn (marked so in the record)."""
@@ -68,19 +68,16 @@ def _settle(board: Board, proj: Project, gh: pr_review.GitHub, number: int, reco
             f"{entry['task_id']}, {len(dropped)} of {len(sent)} concerns dropped")
 
 
-def _new_replies(gh: pr_review.GitHub, number: int, record: dict) -> List[dict]:
+def _new_replies(gh: pr_github.GitHub, number: int, record: dict) -> List[dict]:
     """The author's replies since the first review at the head that no
     re-read took, so a reply sent while a re-read ran still counts."""
     author = gh.pull(number).get("author")
     if not author:
         return []
-    taken = {i for e in record.get("rereads") or [] for i in e["replies"]}
-    since = min(r["posted_utc"] for r in (record.get("earlier") or []) + [record["review"]])
-    return [r for r in gh.replies(number, author)
-            if r["created_utc"] > since and r["id"] not in taken]
+    return pr_answers.unanswered(record, gh.replies(number, author))
 
 
-def step(board: Board, proj: Project, gh: pr_review.GitHub, number: int, path: Path,
+def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: Path,
          record: dict) -> Optional[str]:
     """pr-watch's step for a head whose review is not an approval: settle the
     latest re-read, or post one for the author's new replies, or None when
@@ -93,7 +90,7 @@ def step(board: Board, proj: Project, gh: pr_review.GitHub, number: int, path: P
         if line is not None:
             return line
         pr_review._save(path, record)
-    view = board.get(record["task_id"])
+    view = pr_pair.view(board, proj, record, board.get)
     items = concerns(board, proj, record, view)
     labeled = pr_review.FULL_READ_LABELS.intersection(record.get("labels") or [])
     if not items or (labeled and pr_review._read_in_part(view)):

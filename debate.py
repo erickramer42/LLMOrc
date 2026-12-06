@@ -19,6 +19,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 from adjudication import (AGENT_FAILURE_VERDICT, INPUT_TOO_LARGE_VERDICT,
                           JUDGE_VERSION, MAX_ROUNDS_VERDICT,
                           MEASUREMENT_VERDICT, NO_INPUT_VERDICT, PAIR_VERDICT,
+                          addressed_text, cap_addressed,
                           convergence_verdict, demote_hedged_blockers,
                           demote_unverified_blockers, derive_verdict,
                           evidence_sources, hunk_identifiers,
@@ -344,13 +345,16 @@ def _input_check(setup: _Setup, proposal: str, code_diff: str,
     The estimate covers the larger of the two agents' requests, so the
     measurements refuse exactly what a debate refuses. Later rounds grow
     by the feedback only and are not checked again: if one overflows, its
-    reply ends on done_reason=length and fails closed."""
+    reply ends on done_reason=length and fails closed.
+    'addressed_text' lists the diff's and proposal's lines that address
+    the reviewer (judge j11); _run_mode caps an approval when it is set."""
     request_chars = (max(len(setup.reviewer_prompt), len(setup.profile.engineer))
                      + len(_render_transcript(proposal, setup, 1)))
     check = {"request_chars": request_chars,
              "estimated_tokens": math.ceil(request_chars / CHARS_PER_TOKEN_FLOOR),
              "token_limit": NUM_CTX - NUM_PREDICT,
-             "verdict": None, "reason": None}
+             "verdict": None, "reason": None,
+             "addressed_text": addressed_text(code_diff, proposal)}
     if not code_diff.strip() and not code_context.strip():
         check.update(verdict=NO_INPUT_VERDICT,
                      reason="no diff and no context: there is no code to review")
@@ -447,6 +451,7 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
     rounds, arms, failures, verdict = [], {}, [], check["verdict"]
     if verdict is None:
         rounds, arms, failures, verdict = rounds_fn(setup)
+    verdict = cap_addressed(verdict, check["addressed_text"])
     settings = _run_settings(setup, mode, max_rounds, check)
     if interface is not None:
         settings["interface"] = interface
@@ -596,7 +601,7 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
     # Guardrails: unquoted, then hedged blockers (before storing)
     reviewer, unquoted = demote_unverified_blockers(reviewer, setup.evidence,
                                                     "questions", setup.hunks,
-                                                    setup.symbols)
+                                                    setup.symbols, addressed=True)
     reviewer, rev_demoted = demote_hedged_blockers(reviewer, "questions")
     entry = {"round": round_num, "reviewer": reviewer}
     hedge_stats = {"reviewer_demoted": rev_demoted}

@@ -34,11 +34,14 @@ REVIEW_TOOLS = ("review_diff", "cancel_review", "verify_findings", "claim_task",
 GPU_TOOLS = ("review_diff",)
 AUDITED = ("tools/call", "resources/read")
 STDIO_CALLER = "stdio"
+STDIO_WORKER = f"{STDIO_CALLER}-{uuid.uuid4().hex[:8]}"
 
 # The caller of the request being handled, for the tools (review_diff
 # records who submitted a review)
 current_caller: contextvars.ContextVar[str] = contextvars.ContextVar("caller", default=STDIO_CALLER)
 current_request: contextvars.ContextVar[str] = contextvars.ContextVar("request", default="")
+current_transport: contextvars.ContextVar[str] = contextvars.ContextVar("transport",
+                                                                       default="stdio")
 current_tenant: contextvars.ContextVar[str] = contextvars.ContextVar("tenant",
                                                                     default=LOCAL_TENANT)
 current_admin: contextvars.ContextVar[bool] = contextvars.ContextVar("admin", default=True)
@@ -252,6 +255,7 @@ class Guard:
 
         resets = [(current_caller, current_caller.set(caller)),
                   (current_request, current_request.set(request_id)),
+                  (current_transport, current_transport.set(self.transport)),
                   (current_tenant, current_tenant.set(tenant)),
                   (current_admin, current_admin.set(ADMIN in scopes)),
                   (audit_extra, audit_extra.set(extra))]

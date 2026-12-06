@@ -1,5 +1,6 @@
 """Tests of pr-watch (ADR-0013): each open pull request's next safe step, against a fake gh."""
 
+import itertools
 import json
 import sys
 import unittest
@@ -11,7 +12,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_review, pr_watch  # noqa: E402
+from tasks import pr_actions, pr_notify, pr_reapprove, pr_review, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
@@ -220,7 +221,7 @@ class WatchTests(PullTestCase):
         self.fake.commits.append({"sha": fix, "commit": {
             "message": "Fix the count\n\nrobot-session: someone@example.com"}})
         with self.assertRaisesRegex(pr_review.Attributed, f"commit {fix[:12]} line 3: robot-sess"):
-            pr_review.reapprove(self.board, "demo", 5, self.gh)
+            pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
         self.assertEqual(self.watch(), [f"#5 blocked: refused text in commit {fix[:12]} line 3; "
                                         f"posted COMMENT at {fix[:12]}"])
         self.assertIn("someone&#64;example.com", self.fake.posted[-1]["body"])
@@ -271,6 +272,173 @@ class WatchTests(PullTestCase):
     def answer_as(self, task_id, worker, items, note="Read core/a.cpp (full)."):
         self.board.claim(task_id, worker)
         self.board.submit_result(task_id, worker, items, note)
+
+
+class DismissTests(PullTestCase):
+    """A later review from a read that finds no blocker dismisses this
+    account's earlier REQUEST_CHANGES on the next pass, and nothing else."""
+
+    FIXED = {"earlier": 0, "verdict": "fixed", "file": "core/a.cpp", "quote": "int fixed = 1;",
+             "reason": "fixed bounds every tick."}
+
+    def setUp(self):
+        super().setUp()
+        clock = (f"2026-12-04T00:{i // 60:02d}:{i % 60:02d}Z" for i in itertools.count())
+        self.enterContext(mock.patch.object(pr_review, "_now", side_effect=clock))
+
+    def watch(self):
+        return pr_watch.watch_once(self.board, "demo", self.gh)
+
+    def read(self, items, note="Read core/a.cpp (full)."):
+        line, = self.watch()
+        self.answer(line.split()[3], items, note)
+        return line.split()[3]
+
+    def requested_then_pushed(self):
+        """Review 7, a REQUEST_CHANGES at the first head, then a push."""
+        self.read([blocker()])
+        self.assertEqual(self.watch(), [f"#5 posted: REQUEST_CHANGES at {self.head[:12]}"])
+        fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
+        self.fake.pull["head"]["sha"] = fix
+        return fix
+
+    def listings(self):
+        return sum("pulls/5/reviews?" in p for p in self.fake.paths)
+
+    def test_a_later_read_with_no_blocker_dismisses_the_earlier_request_changes_once(self):
+        self.fake.threads["pulls/5/reviews"] += [
+            {"id": 1000 + n, "user": {"login": "someone"}, "state": "COMMENTED", "body": "x",
+             "submitted_at": "2099-01-01T00:00:00Z"} for n in range(100)]
+        fix = self.requested_then_pushed()
+        replaced = {"event": "REQUEST_CHANGES", "id": 6, "posted_utc": "2026-12-03T00:00:00Z"}
+        first = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        first.write_text(json.dumps({**json.loads(first.read_text(encoding="utf-8")),
+                                     "earlier": [replaced]}), encoding="utf-8")
+        self.fake.threads["pulls/5/reviews"].insert(100, {
+            "id": 6, "user": {"login": "reviewer-bot"}, "state": "CHANGES_REQUESTED", "body": "x",
+            "submitted_at": "2099-01-01T00:00:00Z"})
+        self.read([self.FIXED])
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {fix[:12]}"])
+        self.fake.dismiss_error = "HTTP 403: Must have admin rights"
+        self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {fix[:12]} (dismissal failed: "
+                                        "gh api PUT pulls/5/reviews/6/dismissals failed: "
+                                        "HTTP 403: Must have admin rights)"])
+        self.fake.dismiss_error = None
+        self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {fix[:12]} (dismissed 6, 7)"])
+        message = (f"Superseded by review 8 (APPROVE) at {fix[:12]}, a later review that found "
+                   "no blocker standing.")
+        self.assertEqual(self.fake.dismissed, [(n, {"message": message, "event": "DISMISS"})
+                                               for n in (6, 7)])
+        self.assertEqual([p["event"] for p in self.fake.posted], ["REQUEST_CHANGES", "APPROVE"])
+        listed = self.listings()
+        self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {fix[:12]}"])
+        self.assertEqual(self.listings(), listed)
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, fix)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual([(d["id"], d["head"]) for d in record["review"]["dismissed"]],
+                         [(6, self.head), (7, self.head)])
+
+    def test_nothing_is_dismissed_without_a_later_clear_read(self):
+        def standing_blocker(fix):
+            self.read([blocker(quote="int fixed = 1;", claim="fixed is never read.")])
+
+        def failed_read(fix):
+            task_id = self.watch()[0].split()[3]
+            self.board.claim(task_id, "lumo")
+            for answer in ("nope", [{"verdict": "maybe"}]):
+                self.board.submit_result(task_id, "lumo", answer)
+            pr_review.review(self.board, "demo", 5, self.gh)
+
+        def unread_file(fix):
+            task_id = self.read([self.FIXED], note="Read the change.")
+            self.board.submit_result(task_id, "lumo", [self.FIXED], "Read the change.")
+
+        def another_account(fix):
+            self.fake.threads["pulls/5/reviews"][0]["user"]["login"] = "someone"
+            self.read([self.FIXED])
+
+        def a_reapproval(fix):
+            self.read([self.FIXED, blocker(severity="concern", quote="int fixed = 1;",
+                                           claim="fixed is never read.")])
+            self.watch()
+            self.fake.pull["head"]["sha"] = self.commit_on(fix, "core/a.cpp", "int read = fixed;\n")
+
+        def dismissed_already(fix):
+            self.fake.threads["pulls/5/reviews"][0]["state"] = "DISMISSED"
+            self.read([self.FIXED])
+
+        for case in (standing_blocker, failed_read, unread_file, another_account, a_reapproval,
+                     dismissed_already):
+            with self.subTest(case.__name__):
+                self.tearDown()
+                self.setUp()
+                case(self.requested_then_pushed())
+                self.watch()
+                line, = self.watch()
+                self.assertRegex(line, r"^#5 reviewed: (APPROVE|COMMENT|REQUEST_CHANGES) at \w+$")
+                self.assertEqual(self.fake.dismissed, [])
+
+    def test_a_request_changes_replaced_at_its_own_head_is_dismissed(self):
+        self.read([blocker()])
+        self.assertEqual(self.watch(), [f"#5 posted: REQUEST_CHANGES at {self.head[:12]}"])
+        pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "count is bounded"})
+        self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {self.head[:12]} (dismissed 7)"])
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual([(d["id"], d["head"]) for d in record["review"]["dismissed"]],
+                         [(7, self.head)])
+
+    def test_a_review_posted_after_the_head_s_own_is_not_dismissed(self):
+        fix = self.requested_then_pushed()
+        self.read([self.FIXED])
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {fix[:12]}"])
+        self.fake.pull["head"]["sha"] = self.commit_on(fix, "core/a.cpp", "int later = 2;\n")
+        self.read([blocker(quote="int later = 2;", claim="later is never read.")])
+        self.assertRegex(self.watch()[0], "^#5 posted: REQUEST_CHANGES at ")
+        self.fake.pull["head"]["sha"] = fix
+        self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {fix[:12]} (dismissed 7)"])
+        self.assertEqual([d for d, _ in self.fake.dismissed], [7])
+
+
+class EscalateTests(PullTestCase):
+    """After two REQUEST_CHANGES rounds the next requesting review is a COMMENT
+    for the owner, and pr-watch holds the pull request until it is released."""
+
+    def watch(self):
+        return pr_watch.watch_once(self.board, "demo", self.gh)
+
+    def round(self, line=None):
+        """Pushes the line, when given, answers the read with the blocker
+        again, and returns the next pass's line."""
+        if line:
+            self.fake.pull["head"]["sha"] = self.commit_on(self.fake.pull["head"]["sha"],
+                                                           "core/a.cpp", line)
+        read, = self.watch()
+        self.answer(read.split()[3], [blocker()])
+        return self.watch()[0]
+
+    def test_a_third_request_for_changes_goes_to_the_owner_and_holds_until_released(self):
+        self.assertRegex(self.round(), "^#5 posted: REQUEST_CHANGES at ")
+        self.assertRegex(self.round("int alpha = 1;\n"), "^#5 posted: REQUEST_CHANGES at ")
+        line = self.round("int beta = 2;\n")
+        head = self.fake.pull["head"]["sha"][:12]
+        reason = (f"for the owner: changes were requested at 2 earlier heads; review 9 at "
+                  f"{head} lists the items")
+        self.assertEqual(line, f"#5 held: {reason}; posted: COMMENT at {head}")
+        self.assertIn("Changes were requested at 2 earlier heads of this pull request",
+                      self.fake.posted[-1]["body"])
+        self.assertIn("Blockers:", self.fake.posted[-1]["body"])
+        self.assertEqual(self.watch(), [f"#5 held: {reason}"])
+        move, need = pr_actions.classify(line[3:])
+        self.assertEqual(move, pr_actions.OWNER)
+        self.assertNotIn(pr_notify.MERGE_READY, pr_notify.message(
+            {"pr": 5, "head": head, "move": move, "need": need, "state": line[3:]}))
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {head}"])
+        self.assertEqual(self.fake.dismissed, [])
+        self.assertRegex(self.round("int gamma = 3;\n"), "^#5 posted: REQUEST_CHANGES at ")
+        self.assertEqual([p["event"] for p in self.fake.posted],
+                         ["REQUEST_CHANGES", "REQUEST_CHANGES", "COMMENT", "REQUEST_CHANGES"])
 
 
 if __name__ == "__main__":

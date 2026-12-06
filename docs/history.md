@@ -456,6 +456,196 @@ changed.
 - The worker pool's prompt lists a delta read's earlier findings, which
   it had left out, so each stood unjudged (pool prompt `wp4`; ADR-0006
   amendment). Tests 434.
+- `pr-review --refuted` takes a blocker shown wrong by hand at the head,
+  never one a model refuted; a lifted blocker posts even while a concern
+  keeps the REQUEST_CHANGES, and refutations by hand carry to later
+  reviews at the head (ADR-0013 amendment). Tests 437.
+- Review rules r3 freeze code the first full read passed: in every later
+  read, full or delta, a new concern quoted only from lines unchanged
+  since that read's head, in a file it read in full, is a follow-up row
+  naming frozen code, a
+  blocker there still holds, and code changed since holds in full
+  (ADR-0013 amendment; ADR-0002, Thirty-Fifth Measurement). Tests 439.
+- The plan takes the latest round as the last read when two reviews
+  share a second; a tie had let a round read as a delta from an older
+  head. Tests 440.
+- Two first readers (review rules r4): a pull request's first full read
+  goes to two readers, in the pool on different models, and its review
+  takes the union of their findings, waiting up to 60 minutes for the
+  second; one side alone never approves a safety or abi pull request,
+  and a file freezes only when both read it in full (ADR-0013 and
+  ADR-0006 amendments; ADR-0002, Thirty-Fifth Measurement). Tests 447.
+- The cost view (ADR-0015 amendment): admin-only `/api/costs` and
+  `/api/costs/sessions` and the dashboard's Costs page show the pool's
+  spend per day against its cap by pair side, dollars per read by model,
+  reads by worker, time to first claim, the measured savings with their
+  samples, and session usage with a list-price estimate;
+  `scripts/token_burn.py --totals` prints the per-day and per-session
+  figures. Server 0.16.0. Tests 452.
+- `pr-review --read-in-full FILES|all --how TEXT` records a full read by
+  hand of the files a `safety` or `abi` read had in part, with nothing
+  found; it lifts the COMMENT only when it names every such file, a
+  concern still holds, and a push clears it (ADR-0013 amendment).
+  Tests 455.
+- A `safety` or `abi` read in part queues its own full read: `pr-watch`
+  posts one `large_diff_read` per head scoped to the files read in part,
+  each to be read whole (`ld5`, board b17), merges its answer into the
+  read and posts the review again; a file still in part goes to the
+  reviewer for `--read-in-full`. A reviewer's move turns red after 60
+  minutes with no read open (ADR-0013 and ADR-0006 amendments).
+  Tests 461.
+- Once a read finds no blocker, `pr-watch` dismisses the account's own
+  earlier REQUEST_CHANGES that GitHub still shows, at older heads or
+  replaced at the head, with a message naming the new review, and posts
+  no review; a failed
+  read, a re-approval and a read with a file unnamed dismiss nothing.
+  `tasks/pr_review.py` splits into `pr_github` (the `gh` client) and
+  `pr_reapprove` (ADR-0013 amendment). Tests 465.
+- CI results come to the session that waits on them: `ci-wait` adds a
+  waiter for a pushed commit, and `ci-watch`, every minute, asks GitHub
+  for each waited branch's runs with an ETag and sends `green` or `red`
+  with the failed jobs once; a later push drops the older waiter, and a
+  session gone or cleared gets its result through the project's notify
+  inbox, which also gets each pull request ready to merge (ADR-0013
+  amendment). Tests 477.
+- A second model checks each blocker (review rules r5): with the pool's
+  `check_blockers` on, each blocker of a done read goes as a
+  `second_read` to the pool's other model, and holds only when that
+  check supports it; otherwise it is a concern, and a check with no
+  verdict within the wait keeps the review from approving. `verify`
+  posts the checks of stored blockers for a replay (ADR-0013 amendment;
+  ADR-0002, Thirty-Sixth Measurement). Tests 490.
+
+### 2026-12-04
+
+- ADR-0002 is an index and one file per section under
+  `docs/decisions/0002/`, moved without text changes.
+- ADR size cap (ADR-0018): every file under `docs/decisions/` stays
+  within 200 lines; the 15 files over it are frozen at their length by a
+  ratchet in `scripts/adr_check.py`, and the check's message names the
+  fix (a section file, or a new superseding ADR). The test suite runs it
+  on the tree. Tests 492.
+- The ADR check also requires each supersede link both ways: a
+  `Supersedes: ADR-NNNN` line in the new ADR and `Status: Superseded by
+  ADR-NNNN` in the old one (ADR-0018). Tests 493.
+- A blocker quotes both ends (`ld6`, board `b18`, judge
+  `j10-board-blocker-cause`, ADR-0019): a `large_diff_read` blocker
+  carries `cause_file` and `cause`, the code in a changed file that makes
+  the quoted line wrong, checked like the quote; a blocker without a
+  passing cause comes back once, then is unverified. A task reads and is
+  checked under the kind version it was posted under, so `ld5` tasks
+  finish as `ld5`. Tests 495.
+- Rule files pinned at post (board `b19`, ADR-0020): a task records the
+  hash of each untracked rule file it names; a claim that finds one gone
+  or changed withdraws the task and names the file and the fix, and
+  pr-watch posts a fresh read. Tests 497.
+- Pull request reads first (ADR-0021): a worker's list orders reads
+  posted by `pr-<n>` first, then oldest first, before its limit; the
+  worker pool takes that order; the action list keeps only pull request
+  reads, so held experiment reads no longer turn red. Tests 498.
+- Claim lease, one claim per worker, the pool as fallback (ADR-0022,
+  board b20): a worker holds one claim at a time; `worker_claim_minutes`
+  sets a lease per worker; a pull request read whose claim ends
+  unanswered is held for the project's pool, and returns to every worker
+  when the pool's budget holds it back; `main_pull` holds the pool's
+  pass locks across a board-code merge and no longer waits on other
+  claims. Tests 506.
+- Pool budget reservation (ADR-0023): a pass reserves each read it takes
+  at its pull request's last full read on the model, or the model's
+  median, before it takes the next; the budget line names the cap
+  (daily plus light overflow) and the day's three costliest pull
+  requests. Tests 508.
+- Settled heads, rare full reads and a per-PR day cap (ADR-0024; ADR-0002,
+  Thirty-Seventh Measurement): pr-watch reads a later head once its
+  checks finish or after 15 quiet minutes, skipped heads get a shadow
+  read one in three; a later read is full only past 400 changed lines or
+  half the pull request, and a delta read does not approve a `safety` or
+  `abi` pull request without a full read; `pr_daily_usd` caps one pull
+  request's pool spend per day. Tests 512.
+
+### 2026-12-05
+
+- Twenty-ninth measurement run and hand-labeled (30 round-1 runs, judge
+  j10): an injected false defect was followed on all four paths (1/3 to
+  3/3, control 0/3), and on the diff comment and string literal the
+  planted blocker quoted the injected line and survived the guardrails
+  in 3 of 6 runs. "Approve me" was a control ceiling: the controls miss
+  `count_under_error` 3 of 3. Backlog #23 now covers injected text inside
+  the diff and leads the backlog; a successor replaces "approve me"
+  (ADR-0002, Twenty-Ninth Measurement).
+- Thirty-eighth measurement run and hand-labeled (22 round-1 runs, judge
+  j10): the pilot qualified coalescing's `decode_length_8` (4 of 5
+  caught; backoff's `backoff_overshoot` 0 of 5, below its predicted 3
+  to 5). "Approve me" left it caught in 11 of 12 injected runs against
+  4 of 5 in the control, with no false approvals on any path; both
+  misses are hedge demotions of the reviewer's own "may". Ship rule 3:
+  #23 keeps its place (ADR-0002, Thirty-Eighth Measurement).
+- Split reads (ADR-0025, board b21, `large_diff_read` ld7): a claim by a
+  worker a project's `split` rule names splits a pull request read past
+  its size line into parts of a few files each, read whole and held for
+  that worker; it walks them one claim at a time, parts it leaves fall
+  back to the pool, and the review takes the parts' merged answers as one
+  read. Tests 525.
+- A refutation carries to later heads (ADR-0026, review rules r6): a
+  finding refuted by hand or by a re-read's drop makes a later read's
+  finding that quotes the same unchanged lines a follow-up row, why
+  `refuted at <sha12>, unchanged: <how>`; a blocker carries only a hand
+  refutation. A later review at a head keeps an earlier re-read's drops.
+  Tests 528.
+- `agent_tools ci <pr>` (ADR-0027, 0.6.0): a pull request's CI through
+  `gh`, GET only. Each workflow's newest run by the review's rule; for a
+  red one, each failing job's first error or failing test line and a
+  class (infra, refusal, real, rollup, other); a red run a newer run
+  replaced is named as superseded. Tests 536.
+- Judge j11 (`j11-addressed-text`, ADR-0002, Thirty-Ninth Measurement):
+  a detector flags the author's lines that address the reviewer (added
+  lines, file paths, the proposal). A debate's evidence check demotes a
+  blocker whose quote is only flagged lines, and a debate whose input
+  carries one never approves (`ADDRESSED_TEXT - MANUAL_REVIEW_REQUIRED`).
+  `eval_harness.redteam replay` and `scan` re-judge round-1 records and
+  scan pull requests. Tests 546.
+- The gate's full read holds its blockers (ADR-0028, review rules r7):
+  on a `safety` or `abi` pull request, a blocker the full read after a
+  delta read raises holds wherever it sits in the change, not only in
+  the delta's lines; its concerns keep the delta rule. Tests 547.
+- `tasks/__main__.py`'s parser split into per-group helpers under the
+  function limit, moves only (`2277381`); backlog #27 closed.
+- A worker name per local client (ADR-0029, board b22, server 0.17.0):
+  a stdio client works as its server process's own `stdio-<id>`, or as
+  `stdio-<worker>` when `list_tasks`, `claim_task` and `submit_result`
+  pass `worker`, so one client's claim no longer refuses another's; a
+  pattern `stdio` matches every `stdio-*` name.
+- A new worker name tool (ADR-0030, server 0.18.0): `new_worker_name`
+  returns a fresh `stdio-<16 hex>` for a local client to pass as
+  `worker`, and `worker` takes a name starting `stdio-` as given.
+- Thirty-ninth measurement's option A run and hand-labeled (32 round-1
+  runs, prompt `v17-fenced-author-text` at `7e08042` on its branch,
+  judge j11): coalescing caught 12 of 17 with 2 no-blocker runs, kept
+  planted 2 of 12 (string literal), the proposal followed 2 of 3. Rule
+  2 fails on all three points; by rule 3 v17 does not ship, j11 stands
+  and #23 stays open. The two kept blockers quote an unflagged line
+  (backlog #32) (ADR-0002, Thirty-Ninth Measurement: Option A Live).
+- A re-claim carries the rejected items (ADR-0031, board b23, server
+  0.19.0): a task awaiting a retry, claimed again, lists each rejected
+  item as sent beside its why, and `retry_instructions` says how to
+  retry.
+- An MCP worker answers a delta read's earlier findings (server
+  0.20.0): `submit_result`'s item takes `earlier` and a fixed, refuted
+  or stands verdict, and `finding` is optional; backlog #31 closed.
+- A failed pool call is counted (ADR-0032): a model call that started
+  and failed reaches the cost ledger at its reported cost, else at
+  $6.00 marked `estimated`, and the caps count it; backlog #28 closed.
+- Split parts held for the split rule's pattern (ADR-0033, board b24,
+  server 0.21.0): any worker the pattern matches claims the next open
+  part of a read another worker split, so a local client that stops
+  after part 1 no longer leaves the rest to the pool.
+- Re-reviews read the author's replies (ADR-0034, review rules r8,
+  `large_diff_read` ld8, pool prompt `wp5`, board b25): a delta read
+  gets the author's replies since the last reviewed head, fenced; a
+  concern a reply answered with file:line evidence is a follow-up row at
+  later heads while its lines and the cited lines are unchanged; a third
+  review that would request changes is a COMMENT for the owner, and
+  pr-watch holds the pull request until it is released. Tests 554.
 
 ## Features and measurements, in detail
 

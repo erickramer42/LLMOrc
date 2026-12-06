@@ -11,6 +11,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools mutants <plan.json> --worktree W [--no-baseline]
     python -m agent_tools mutants --recover --worktree W
     python -m agent_tools where <symbol> [--repo R] [--commit HEAD]
+    python -m agent_tools ci <pr> [--repo .] [--superseded]
     python -m agent_tools usage [--since YYYY-MM-DD]
 
 ctest reads the build directory from the log's "Test project" line unless
@@ -28,6 +29,12 @@ where names a symbol's definitions, callers and tests with file:line at the
 commit (C, C++, QML and Python, from git objects, no checkout needed); it
 exits 1 when nothing at the commit defines the symbol, and 2 when the
 repository or commit cannot be read.
+ci reads a pull request's CI through gh, GET only: each workflow's newest
+run, and for a red one each failing job with its first error line and a
+class (infra, refusal, real, rollup, other); a red run a newer run
+superseded is named, its jobs read only with --superseded or while the
+newer run is still running. It exits 1 when a workflow's newest run is
+red, and 2 when gh fails or the branch has no workflow runs.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what); usage counts it.
 From any directory, `python <repo>/agent_tools` works the same.
@@ -45,7 +52,7 @@ _PACKAGE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
-from agent_tools import (VERSION, build_log, ctest_log, findings, mutants,  # noqa: E402
+from agent_tools import (VERSION, build_log, ci, ctest_log, findings, mutants,  # noqa: E402
                          ninja_state, pytest_log, unittest_log, usage_log, where)
 from agent_tools.logtext import read_log  # noqa: E402
 
@@ -292,6 +299,30 @@ def where_command(args) -> int:
     return status
 
 
+def ci_command(args) -> int:
+    try:
+        gh = ci.Gh(args.repo)
+    except ci.CiError as exc:
+        print(f"cannot read CI: {exc}", file=sys.stderr)
+        return 2
+    try:
+        rep = ci.report(gh, args.pr, args.superseded)
+    except (ci.CiError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        print(f"cannot read CI: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes
+    if not rep.flows:
+        print(f"no workflow runs on {rep.branch}", file=sys.stderr)
+        return 2
+    out = ci.describe(rep)
+    status = 1 if any(f.red_now for f in rep.flows) else 0
+    if args.json:
+        return _json(ci.as_json(rep) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
 def usage_command(args) -> int:
     path = usage_log.log_path()
     if path is None:
@@ -353,9 +384,14 @@ def parse(argv=None) -> argparse.Namespace:
     w.add_argument("symbol", help="a name, Class::name or Class.name")
     w.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
     w.add_argument("--commit", default="HEAD")
+    g = sub.add_parser("ci", help="A pull request's failing CI jobs, through gh, read-only")
+    g.add_argument("pr", type=int)
+    g.add_argument("--repo", default=".", help="a checkout, or OWNER/NAME (default: here)")
+    g.add_argument("--superseded", action="store_true",
+                   help="also read the jobs of a red run a newer run superseded")
     u = sub.add_parser("usage", help="Calls counted in the local usage log")
     u.add_argument("--since", default="", help="a UTC date, YYYY-MM-DD")
-    for p in (c, b, t, s, f, m, w, u):
+    for p in (c, b, t, s, f, m, w, g, u):
         p.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
@@ -371,7 +407,7 @@ def dispatch(args) -> int:
         return 2
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
-            "where": where_command, "usage": usage_command}[args.command](args)
+            "where": where_command, "ci": ci_command, "usage": usage_command}[args.command](args)
 
 
 def main(argv=None) -> int:
@@ -379,11 +415,14 @@ def main(argv=None) -> int:
 
 
 def _input_bytes(args) -> int:
+    if args is None:
+        return 0
+    read = getattr(args, "read_bytes", 0)
     name = getattr(args, "log", None) or getattr(args, "source", None) or getattr(args, "plan", None)
     try:
-        return os.path.getsize(name) if name and name != "-" else 0
+        return read + (os.path.getsize(name) if name and name != "-" else 0)
     except OSError:
-        return 0
+        return read
 
 
 def _exit_status(code) -> int:
@@ -401,10 +440,10 @@ def run(argv=None) -> int:
     streams = (sys.stdin, sys.stdout, sys.stderr)
     counted = [usage_log.Counted(stream) if stream is not None else None for stream in streams]
     sys.stdin, sys.stdout, sys.stderr = (c or s for c, s in zip(counted, streams))
-    command, in_bytes, raised, started = (argv[:1] or [None])[0], 0, None, time.monotonic()
+    command, args, raised, started = (argv[:1] or [None])[0], None, None, time.monotonic()
     try:
         args = parse(argv)
-        command, in_bytes = args.command, _input_bytes(args)
+        command = args.command
         status = dispatch(args)
     except SystemExit as exc:
         status = _exit_status(exc.code)
@@ -415,7 +454,7 @@ def run(argv=None) -> int:
     finally:
         sys.stdin, sys.stdout, sys.stderr = streams
         usage_log.append(usage_log.entry(
-            command, in_bytes + (counted[0].bytes if counted[0] else 0), counted[1].bytes,
+            command, _input_bytes(args) + (counted[0].bytes if counted[0] else 0), counted[1].bytes,
             counted[2].bytes, status, time.monotonic() - started, VERSION, raised),
             usage_log.log_path())
     return status

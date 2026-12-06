@@ -1,19 +1,98 @@
-"""The worker pool's cost ledger and the stage of a local day's spend (ADR-0006); files only, no network."""
+"""The worker pool's entry in projects.json, its cost ledger and the stage of a local day's spend (ADR-0006); files only, no network."""
 
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import List, NamedTuple, Optional
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from tasks.board import Board, TaskError
+from tasks.projects import ProjectError, projects_path
 
 OPEN, WARNING, LIGHT_ONLY, REACHED = "open", "warning", "light only", "budget reached"
 WARN_SHARE = 0.8
+MODEL_SLOT = "{model}"
+TOP_PRS = 3
 
 
 class Limits(NamedTuple):
     daily_usd: float
     light_overflow_usd: float
+    pr_daily_usd: Optional[float] = None
+
+    @property
+    def cap_usd(self) -> float:
+        return self.daily_usd + self.light_overflow_usd
+
+
+def _dollars(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def limits(project: str, entry: dict) -> Limits:
+    """The pool entry's day cap, light overflow and per pull request day cap
+    (none when absent); raises ProjectError."""
+    daily, overflow = entry.get("daily_usd"), entry.get("light_overflow_usd", 0)
+    if not all(_dollars(v) for v in (daily, overflow)) or daily <= 0 or overflow < 0:
+        raise ProjectError(f"project {project!r}: pool takes daily_usd, a positive number of "
+                           "dollars, and light_overflow_usd, zero or more")
+    per_pr = entry.get("pr_daily_usd")
+    if per_pr is not None and (not _dollars(per_pr) or per_pr <= 0):
+        raise ProjectError(f"project {project!r}: pool.pr_daily_usd takes a positive number "
+                           "of dollars, or leave it out for no per pull request cap")
+    return Limits(float(daily), float(overflow), None if per_pr is None else float(per_pr))
+
+
+class PoolSpec(NamedTuple):
+    """A project's pool from projects.json: the command, with MODEL_SLOT
+    where the model goes; the strong and light models; the paths that take
+    the strong one; the prefix of each worker's name; the day's limits; and
+    whether a second model checks each blocker (pr_verify)."""
+    command: Tuple[str, ...]
+    strong: str
+    light: str
+    strong_paths: Tuple[str, ...]
+    prefix: str
+    limits: Limits
+    check_blockers: bool = False
+
+
+def pool_spec(board: Board, project: str) -> PoolSpec:
+    """The project's pool entry, checked; raises ProjectError."""
+    path = Path(board.projects_file or projects_path())
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8"))["projects"][project]["pool"]
+    except (OSError, ValueError, KeyError, TypeError):
+        entry = None
+    if entry is None:
+        raise ProjectError(f"project {project!r} has no pool in {path.name}")
+    command = entry.get("command") if isinstance(entry, dict) else None
+    if (not isinstance(command, list) or not command
+            or not all(isinstance(a, str) for a in command)
+            or sum(a.count(MODEL_SLOT) for a in command) != 1):
+        raise ProjectError(f"project {project!r}: pool.command takes a list of strings "
+                           f"with {MODEL_SLOT} once")
+    texts = [entry.get(k) for k in ("strong_model", "light_model", "workers")]
+    if not all(isinstance(t, str) and t.strip() for t in texts):
+        raise ProjectError(f"project {project!r}: pool takes strong_model, light_model and "
+                           "workers, each a non-empty string")
+    strong_paths = entry.get("strong_paths", [])
+    if not isinstance(strong_paths, list) or not all(isinstance(p, str) for p in strong_paths):
+        raise ProjectError(f"project {project!r}: pool.strong_paths takes a list of paths")
+    check = entry.get("check_blockers", False)
+    if not isinstance(check, bool):
+        raise ProjectError(f"project {project!r}: pool.check_blockers takes true or false")
+    return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
+                    limits(project, entry), check)
+
+
+def configured(projects_file: Path, project: str) -> Optional[Limits]:
+    """The project's pool limits in the projects file; None when it has no
+    pool; raises ProjectError on a pool whose limits are not numbers."""
+    try:
+        entry = json.loads(projects_file.read_text(encoding="utf-8"))["projects"][project]["pool"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return limits(project, entry) if isinstance(entry, dict) else None
 
 
 def folder(board: Board) -> Path:
@@ -33,13 +112,16 @@ def day_of(when: datetime) -> str:
 
 
 def entry(read: dict, when: datetime) -> dict:
-    """The ledger line for one read: its calls' turns, cost and time summed."""
+    """The ledger line for one read: its calls' turns, cost and time summed,
+    estimated when a failed call's cost was not reported."""
     calls = read.get("calls") or []
     return {"time": when.astimezone().isoformat(timespec="seconds"), "day": day_of(when),
             "task_id": read["task_id"], "pr": read["pr"], "poster": read.get("poster"),
+            "side": read.get("side"),
             "worker": read["worker"], "model": read.get("model"), "outcome": read["outcome"],
             "calls": len(calls), "turns": sum(c.get("num_turns") or 0 for c in calls),
             "cost_usd": round(sum(c["total_cost_usd"] for c in calls), 4),
+            "estimated": any(c.get("estimated") for c in calls),
             "duration_ms": sum(c.get("duration_ms") or 0 for c in calls),
             "secs": read.get("secs")}
 
@@ -52,26 +134,47 @@ def append(path: Path, entries: List[dict]) -> None:
         f.writelines(json.dumps(e, ensure_ascii=False) + "\n" for e in entries)
 
 
-def spent(path: Path, day: str) -> tuple:
-    """(dollars, reads) the ledger holds for the day; raises TaskError on a
-    line that is not a ledger entry, so an unreadable ledger claims nothing."""
-    total, reads = 0.0, 0
+def entries(path: Path) -> List[dict]:
+    """Every ledger entry, cost as a float; raises TaskError on a line that
+    is not a ledger entry, so an unreadable ledger claims nothing."""
+    rows = []
     if not path.is_file():
-        return total, reads
+        return rows
     for n, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         try:
             item = json.loads(text)
-            cost = float(item["cost_usd"])
-            same_day = item["day"] == day
+            item["cost_usd"] = float(item["cost_usd"])
+            if not isinstance(item["day"], str):
+                raise TypeError
         except (ValueError, KeyError, TypeError):
             raise TaskError(f"{path.name} line {n} is not a ledger entry") from None
-        if same_day:
-            total, reads = total + cost, reads + 1
-    return round(total, 4), reads
+        rows.append(item)
+    return rows
+
+
+def spent_by_pr(rows: List[dict], when: datetime) -> Dict[int, float]:
+    """Each pull request's dollars on the day of when, from ledger rows."""
+    day, out = day_of(when), {}
+    for e in rows:
+        if e["day"] == day and isinstance(e.get("pr"), int):
+            out[e["pr"]] = out.get(e["pr"], 0.0) + e["cost_usd"]
+    return out
+
+
+def costliest(rows: List[dict], n: int = TOP_PRS) -> List[dict]:
+    """The n pull requests the rows spent most on, each with its dollars and reads."""
+    per_pr: dict = {}
+    for e in rows:
+        if isinstance(e.get("pr"), int):
+            dollars, reads = per_pr.get(e["pr"], (0.0, 0))
+            per_pr[e["pr"]] = (dollars + e["cost_usd"], reads + 1)
+    top = sorted(per_pr.items(), key=lambda kv: (-kv[1][0], kv[0]))[:n]
+    return [{"pr": pr, "spent_usd": round(dollars, 2), "reads": reads}
+            for pr, (dollars, reads) in top]
 
 
 def stage(dollars: float, limits: Limits) -> str:
-    if dollars >= limits.daily_usd + limits.light_overflow_usd:
+    if dollars >= limits.cap_usd:
         return REACHED
     if dollars >= limits.daily_usd:
         return LIGHT_ONLY
@@ -81,21 +184,27 @@ def stage(dollars: float, limits: Limits) -> str:
 
 
 def today(path: Path, when: datetime, limits: Limits) -> dict:
-    """The day's spend, reads, dollars per read and stage, for the health file."""
+    """The day's spend, reads, dollars per read, stage, limits and costliest
+    pull requests, for the health file."""
     day = day_of(when)
-    dollars, reads = spent(path, day)
+    rows = [e for e in entries(path) if e["day"] == day]
+    dollars, reads = round(sum(e["cost_usd"] for e in rows), 4), len(rows)
     return {"day": day, "spent_usd": dollars, "reads": reads,
             "usd_per_read": round(dollars / reads, 2) if reads else None,
             "stage": stage(dollars, limits), "daily_usd": limits.daily_usd,
-            "light_overflow_usd": limits.light_overflow_usd}
+            "light_overflow_usd": limits.light_overflow_usd, "top_prs": costliest(rows)}
 
 
 def describe(budget: dict) -> str:
+    """The budget line: the cap is the daily cap plus the light overflow."""
+    daily, light = budget["daily_usd"], budget["light_overflow_usd"]
+    top = budget.get("top_prs") or []
     return (f"pool budget {budget['stage']}: ${budget['spent_usd']:.2f} of "
-            f"${budget['daily_usd']:g} spent {budget['day']}, {budget['reads']} reads"
+            f"${daily + light:g} cap" + (f" (${daily:g} + ${light:g} light)" if light else "")
+            + f" spent {budget['day']}, {budget['reads']} reads"
             + (f" at ${budget['usd_per_read']:.2f} each" if budget["usd_per_read"] else "")
-            + (f", light reads to ${budget['daily_usd'] + budget['light_overflow_usd']:g}"
-               if budget["stage"] == LIGHT_ONLY else ""))
+            + ("; most on " + ", ".join(f"#{p['pr']} ${p['spent_usd']:.2f} ({p['reads']} reads)"
+                                         for p in top) if top else ""))
 
 
 def current(board: Board, project: str, when: datetime) -> Optional[dict]:
