@@ -7,14 +7,32 @@ handling work on any diff. What belongs to one codebase is a profile
 files under `profiles/` holding the reviewer's standards, the engineer's
 domain, the transcript's header and the layer rules. Adding a codebase
 means adding a folder and naming it in `projects.json`; no Python
-changes. `profiles/havne/` is Havne's; `profiles/toy/` reviews the small
-Python repository in `examples/toy/` and is the one to copy.
+changes, and one command drafts both. `profiles/havne/` is Havne's;
+`profiles/toy/` reviews the small Python repository in `examples/toy/`
+and is the template drafts are made from.
+
+## Draft a profile
+
+```sh
+python -m tasks profile-init <repo> --name <name>
+```
+
+drafts the whole setup from the repository, with no network and no
+model ([ADR-0051](decisions/0051-profile-init.md)): `profiles/<name>/`
+with one layer per top-level source directory and a fallback, the
+toy's output rules, the index built as `--no-llm` would, and the
+`projects.json` entry. The README's first paragraph becomes the domain
+line in the reviewer's and the engineer's texts, behind a
+`[DRAFT: ...]` mark; reviews refuse the profile until that line is
+edited and the mark deleted. A taken name exits 2, and any failure
+writes nothing. Then refine the draft as below: the layer notes start
+generic, and a layer's own rules are where reviews gain most.
 
 ## Add a profile
 
-1. Copy `profiles/toy/` to `profiles/<name>/` and set `name` and
-   `prompt_version` in its `profile.json`. Records compare only within
-   one profile and version.
+1. Draft it as above, or copy `profiles/toy/` to `profiles/<name>/` and
+   set `name` and `prompt_version` in its `profile.json`. Records
+   compare only within one profile and version.
 2. Write the texts `profile.json` names under `texts`:
 
    | Text | What it holds |

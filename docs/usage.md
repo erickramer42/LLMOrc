@@ -33,6 +33,7 @@ python orchestrator.py --proposal "Describe the change" --diff change.diff [--pr
 python orchestrator.py --proposal "Describe the header" --context header.h --header
 python orchestrator.py --golden                     # 3 model fixtures, 7 guardrail units
 python orchestrator.py --index ../qttune --no-llm   # build the context index; --index-out PATH for another tree
+python -m tasks profile-init <repo> --name <name>   # draft a profile, its index and its projects.json entry
 ```
 
 Exit status: 0 approved, 1 blockers stand, 2 usage error, 3 no decision

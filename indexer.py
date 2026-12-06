@@ -533,6 +533,12 @@ def _listed(root: Path, source_commit: Optional[str]) -> List[Path]:
                   if p.is_file() and not _skipped(p.relative_to(root).parts))
 
 
+def listed_paths(target_root: Path) -> List[str]:
+    """The paths, relative to the root, of the files an index of it reads."""
+    root = Path(target_root).resolve()
+    return [p.relative_to(root).as_posix() for p in _listed(root, _git_source(root)[0])]
+
+
 def build_index(target_root: str, use_llm: bool = True,
                 profile: Optional[profiles.Profile] = None) -> dict:
     """Harvest the target repo's context index in the profile's language

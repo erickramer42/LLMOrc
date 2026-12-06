@@ -34,6 +34,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks stranded [--minutes 30]
     python -m tasks hand-off <task_id> --to helper [--minutes 30] [--reason "..."]
         [--scratch DIR]
+    python -m tasks profile-init <repo> --name NAME
 
 findings.json is a list of {claim, file, quote?, line?}; --files lists more
 files the worker should read (a test, a caller). A large_diff_read task
@@ -76,7 +77,10 @@ and each open part held for patterns no worker that claimed or answered
 within --minutes matches. hand-off takes a pull request read's unfinished
 tasks (a split read's parts, else the read): it withdraws each claim idle
 past --minutes, reserves the tasks for <to>-<pr>a, b, ..., about four
-each, and prints a brief per worker (ADR-0042).
+each, and prints a brief per worker (ADR-0042). profile-init drafts
+profiles/NAME/ from a repository, builds its index without a model and names
+it in projects.json; it exits 2 when the name is taken and writes nothing
+on any failure (ADR-0051).
 """
 
 import argparse
@@ -88,12 +92,13 @@ from datetime import datetime
 from pathlib import Path
 
 from tasks import (board_handoff, pool_budget, pr_actions, pr_ci, pr_notify, pr_reapprove, pr_review, pr_verify,
-                   pr_service, pr_watch, worker_pool)
+                   pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
 from tasks.pr_github import GitHub
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
+from profiles import ProfileError
 
 
 def _load(path: str):
@@ -111,7 +116,24 @@ def _parser() -> argparse.ArgumentParser:
     _session_parsers(sub)
     _pool_parsers(sub)
     _hand_off_parsers(sub)
+    pi = sub.add_parser("profile-init", help="Draft a profile, its index and its projects.json "
+                        "entry from a repository")
+    pi.add_argument("repo", help="the repository's folder")
+    pi.add_argument("--name", required=True, help="the profile's and the project's name")
     return parser
+
+
+def _profile_init(args) -> int:
+    try:
+        out = profile_init.init(args.repo, args.name)
+    except profile_init.NameTaken as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 2
+    except (profile_init.InitError, ProjectError, ProfileError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 0
 
 
 def _board_parsers(sub) -> None:
@@ -426,6 +448,8 @@ def _inbox(board: Board, project: str, to=None) -> int:
 
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "profile-init":
+        return _profile_init(args)
 
     board = Board()
     if args.command == "pr-watch":

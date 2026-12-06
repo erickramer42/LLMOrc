@@ -10,6 +10,7 @@ from typing import Optional, Tuple
 DEFAULT = Path(__file__).resolve().parent / "profiles" / "havne"
 TEXTS = ("reviewer", "impl_scope", "header_scope", "engineer", "transcript_header")
 INDEX_LANGUAGES = ("c", "python")
+DRAFT_MARK = "[DRAFT:"
 
 
 class ProfileError(ValueError):
@@ -86,16 +87,31 @@ def _index(folder: Path, spec: dict) -> dict:
             "index_file": (folder / str(spec.get("index_file", "repo_context.json"))).resolve()}
 
 
+def _refuse_drafts(folder: Path, spec: dict, texts: dict, layers: tuple, fallback: Layer) -> None:
+    """ProfileError naming each text or note that still holds a draft line."""
+    marked = ([spec["texts"][key] for key in TEXTS if DRAFT_MARK in texts[key]]
+              + [entry["note"] for entry, layer in zip(spec["layers"], layers)
+                 if DRAFT_MARK in layer.note]
+              + ([spec["fallback"]["note"]] if DRAFT_MARK in fallback.note else []))
+    if marked:
+        raise ProfileError(f"{folder.name}: {', '.join(marked)} still hold a line marked "
+                           f"{DRAFT_MARK}: edit it and delete the mark")
+
+
 @functools.lru_cache(maxsize=None)
-def load(folder: Optional[Path] = None) -> Profile:
-    """The profile in the folder (profiles/havne by default)."""
+def load(folder: Optional[Path] = None, drafts: bool = False) -> Profile:
+    """The profile in the folder (profiles/havne by default); one with a
+    draft line only with drafts."""
     folder = Path(folder or DEFAULT).resolve()
     try:
         spec = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
         texts = {key: read_text(folder / spec["texts"][key]) for key in TEXTS}
+        layers = tuple(_layer(folder, e) for e in spec["layers"])
+        fallback = _layer(folder, spec["fallback"], patterns=False)
+        if not drafts:
+            _refuse_drafts(folder, spec, texts, layers, fallback)
         return Profile(name=str(spec["name"]), prompt_version=str(spec["prompt_version"]),
-                       layers=tuple(_layer(folder, e) for e in spec["layers"]),
-                       fallback=_layer(folder, spec["fallback"], patterns=False),
+                       layers=layers, fallback=fallback,
                        folder=folder, **_index(folder, spec), **texts)
     except (OSError, json.JSONDecodeError) as exc:
         raise ProfileError(f"cannot read {folder / 'profile.json'}: {exc}") from None

@@ -726,6 +726,11 @@ changed.
   request reads, and any other task posted 4 hours ago or more, ahead of
   the rest, each oldest first, so an experiment read waits behind newer
   pull request reads for at most 4 hours. Tests 641.
+- A drafted profile in one command (ADR-0051): `python -m tasks
+  profile-init <repo> --name NAME` writes the profile folder, one layer
+  per top-level source directory, the index and the `projects.json`
+  entry, or nothing; the README's domain line is marked, and the loader
+  refuses a profile holding the mark. Tests 646.
 
 ## Features and measurements, in detail
 
