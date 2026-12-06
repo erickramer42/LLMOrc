@@ -53,7 +53,10 @@ MCP tool descriptions do not change.
 
 ## Consequences
 
-- A reader that walks every part reads the always files once.
+- A reader that walks every part reads the always files once. The
+  saving comes only when one worker takes several parts: a local client
+  that gets a fresh worker name per part, as a Lumo chat does, still
+  reads them on every part.
 - A reader that takes a later part alone reads them when it chooses to;
   the instruction asks it to.
 - The pool pays for the always files on every part it reads, as before.
