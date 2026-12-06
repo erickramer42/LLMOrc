@@ -735,6 +735,10 @@ changed.
   answer sent under a name that does not hold the claim is told to use
   the exact name it claimed with, never a new one, and to check with
   `claim_task`; the holder is never named. Tests 646.
+- The usage log names its caller (ADR-0053, agent tools 0.14.0): each
+  line holds `--caller`, else `AGENT_TOOLS_CALLER`, else the git
+  repository's name, and a misuse's first error line; `usage` counts
+  per caller and `--caller` keeps one. Tests 654.
 
 ## Features and measurements, in detail
 

@@ -1,4 +1,4 @@
-"""The local usage log: one JSON line per call with sizes, exit status and time, never arguments or text."""
+"""The local usage log: one JSON line per call with its caller, sizes, exit status, time and a misuse's first error line."""
 
 import json
 import os
@@ -9,6 +9,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ENV = "AGENT_TOOLS_USAGE_LOG"
+CALLER_ENV = "AGENT_TOOLS_CALLER"
+UNKNOWN = "unknown"
+MISUSE = 2
+KEEP_ERR_CHARS = 4096
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "logs" / "agent_tools_usage.jsonl"
 COMMANDS = ("ctest", "build", "tests", "stale", "findings", "mutants", "where", "ci", "run")
 
@@ -21,16 +25,65 @@ def log_path() -> Path | None:
     return Path(value) if value else DEFAULT_PATH
 
 
+def repo_name(start: Path) -> str | None:
+    """The name of the git repository holding `start`: a worktree reads as its main checkout's name."""
+    try:
+        for folder in (start, *start.parents):
+            dot = folder / ".git"
+            if dot.is_dir():
+                return folder.name
+            if dot.is_file():
+                return _linked_name(folder, dot.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+    return None
+
+
+def _linked_name(folder: Path, text: str) -> str:
+    line = text.strip()
+    if not line.startswith("gitdir:"):
+        return folder.name
+    gitdir = Path(line[len("gitdir:"):].strip())
+    gitdir = gitdir if gitdir.is_absolute() else folder / gitdir
+    if gitdir.parent.name != "worktrees":
+        return folder.name
+    common = gitdir.parent.parent
+    return common.parent.name if common.name == ".git" else common.name.removesuffix(".git")
+
+
+def caller(flag: str | None = None, cwd: Path | None = None) -> str:
+    """--caller, else $AGENT_TOOLS_CALLER, else the cwd's git repository's name, else "unknown"."""
+    for value in (flag, os.environ.get(CALLER_ENV)):
+        if value and value.strip():
+            return value.strip()
+    return repo_name(Path.cwd() if cwd is None else cwd) or UNKNOWN
+
+
+def misuse_line(err: str) -> str:
+    """The first line of a misuse's stderr, past argparse's usage block."""
+    in_usage = False
+    for line in err.splitlines():
+        if line.startswith("usage:"):
+            in_usage = True
+        elif not (in_usage and line[:1].isspace()) and line.strip():
+            return line.strip()[:300]
+    return ""
+
+
 class Counted:
     """A text stream that passes everything through and counts the UTF-8 bytes written or read."""
 
-    def __init__(self, stream):
+    def __init__(self, stream, keep: int = 0):
         self._stream = stream
         self.bytes = 0
+        self._keep = keep
+        self.head = ""
 
     def _count(self, text):
         if isinstance(text, str):
             self.bytes += len(text.encode("utf-8", "replace"))
+            if len(self.head) < self._keep:
+                self.head += text[:self._keep - len(self.head)]
         return text
 
     def write(self, text):
@@ -51,13 +104,17 @@ class Counted:
 
 
 def entry(command, in_bytes: int, out_bytes: int, err_bytes: int, status: int,
-          secs: float, version: str, raised: str | None = None) -> dict:
+          secs: float, version: str, raised: str | None = None, who: str = UNKNOWN,
+          err: str = "") -> dict:
     row = {"utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "command": command if command in COMMANDS else None, "in_bytes": in_bytes,
-           "out_bytes": out_bytes, "err_bytes": err_bytes, "exit": status,
+           "caller": who, "command": command if command in COMMANDS else None,
+           "in_bytes": in_bytes, "out_bytes": out_bytes, "err_bytes": err_bytes, "exit": status,
            "secs": round(secs, 3), "version": version}
     if raised:
         row["raised"] = raised
+    line = misuse_line(err) if status == MISUSE else ""
+    if line:
+        row["error"] = line
     return row
 
 
@@ -83,17 +140,18 @@ class Tally:
     secs: list = field(default_factory=list)
 
 
-def read(path: Path, since: str = "") -> tuple[dict[str, Tally], int]:
-    """Each command's tally of the lines on or after `since` (a UTC date prefix), and the unreadable lines."""
-    tallies: dict[str, Tally] = {}
+def read(path: Path, since: str = "", only: str = "") -> tuple[dict[str, dict[str, Tally]], int]:
+    """Each caller's tally per command of the lines on or after `since` (a UTC date prefix), and the unreadable lines."""
+    tallies: dict[str, dict[str, Tally]] = {}
     bad = 0
     with open(path, encoding="utf-8", errors="replace") as log:
         for line in log:
             try:
                 row = json.loads(line)
-                if row["utc"] < since:
+                who = row.get("caller") or UNKNOWN
+                if row["utc"] < since or (only and who != only):
                     continue
-                tally = tallies.setdefault(row["command"] or "unknown", Tally())
+                tally = tallies.setdefault(who, {}).setdefault(row["command"] or UNKNOWN, Tally())
                 tally.calls += 1
                 tally.exits[int(row["exit"])] += 1
                 tally.out_bytes.append(int(row["out_bytes"]))
@@ -104,22 +162,30 @@ def read(path: Path, since: str = "") -> tuple[dict[str, Tally], int]:
     return tallies, bad
 
 
-def describe(tallies: dict[str, Tally], bad: int, path: Path, since: str) -> list[str]:
-    calls = sum(t.calls for t in tallies.values())
+def _calls(commands: dict[str, Tally]) -> int:
+    return sum(t.calls for t in commands.values())
+
+
+def describe(tallies: dict[str, dict[str, Tally]], bad: int, path: Path, since: str) -> list[str]:
+    calls = sum(_calls(commands) for commands in tallies.values())
     head = f"usage {path}: {calls} calls" + (f" since {since}" if since else "")
     out = [head + (f", {bad} unreadable lines" if bad else "")]
-    for name, t in sorted(tallies.items(), key=lambda kv: (-kv[1].calls, kv[0])):
-        exits = ", ".join(f"{code}: {n}" for code, n in sorted(t.exits.items()))
-        out.append(f"{name}: {t.calls} calls (exit {exits}), output median "
-                   f"{statistics.median(t.out_bytes) / 1024:.1f} KB, max "
-                   f"{max(t.out_bytes) / 1024:.1f} KB, input {t.in_bytes / 1024:.0f} KB, "
-                   f"median {statistics.median(t.secs):.2f} s")
+    for who, commands in sorted(tallies.items(), key=lambda kv: (-_calls(kv[1]), kv[0])):
+        out.append(f"caller {who}: {_calls(commands)} calls")
+        for name, t in sorted(commands.items(), key=lambda kv: (-kv[1].calls, kv[0])):
+            exits = ", ".join(f"{code}: {n}" for code, n in sorted(t.exits.items()))
+            out.append(f"  {name}: {t.calls} calls (exit {exits}), output median "
+                       f"{statistics.median(t.out_bytes) / 1024:.1f} KB, max "
+                       f"{max(t.out_bytes) / 1024:.1f} KB, input {t.in_bytes / 1024:.0f} KB, "
+                       f"median {statistics.median(t.secs):.2f} s")
     return out
 
 
-def as_json(tallies: dict[str, Tally]) -> dict:
-    return {name: {"calls": t.calls, "exits": {str(k): v for k, v in sorted(t.exits.items())},
-                   "out_bytes_median": statistics.median(t.out_bytes),
-                   "out_bytes_max": max(t.out_bytes), "in_bytes": t.in_bytes,
-                   "secs_median": statistics.median(t.secs)}
-            for name, t in tallies.items()}
+def as_json(tallies: dict[str, dict[str, Tally]]) -> dict:
+    return {who: {name: {"calls": t.calls,
+                         "exits": {str(k): v for k, v in sorted(t.exits.items())},
+                         "out_bytes_median": statistics.median(t.out_bytes),
+                         "out_bytes_max": max(t.out_bytes), "in_bytes": t.in_bytes,
+                         "secs_median": statistics.median(t.secs)}
+                  for name, t in commands.items()}
+            for who, commands in tallies.items()}

@@ -1,4 +1,4 @@
-"""Tests of the agent tools' usage log: what one call writes, what it never writes, and the usage count."""
+"""Tests of the agent tools' usage log: what one call writes, what it never writes, its caller, and the usage count."""
 
 import contextlib
 import io
@@ -29,6 +29,7 @@ class UsageLogTest(unittest.TestCase):
         env = mock.patch.dict(os.environ, {usage_log.ENV: str(self.log)})
         env.start()
         self.addCleanup(env.stop)
+        os.environ.pop(usage_log.CALLER_ENV, None)
 
     def call(self, argv, entry=cli.run, stdin=""):
         out, err = io.StringIO(), io.StringIO()
@@ -54,8 +55,8 @@ class UsageLogTest(unittest.TestCase):
         log = self.build_log()
         status, out, err = self.call(["build", str(log)])
         [row] = self.rows()
-        self.assertEqual(set(row), {"utc", "command", "in_bytes", "out_bytes", "err_bytes",
-                                    "exit", "secs", "version"})
+        self.assertEqual(set(row), {"utc", "caller", "command", "in_bytes", "out_bytes",
+                                    "err_bytes", "exit", "secs", "version"})
         self.assertEqual((row["command"], row["exit"], row["version"]), ("build", status, VERSION))
         self.assertEqual(row["in_bytes"], log.stat().st_size)
         self.assertEqual(row["out_bytes"], len(out.encode("utf-8")))
@@ -96,7 +97,54 @@ class UsageLogTest(unittest.TestCase):
         self.assertEqual((first["command"], first["exit"]), (None, 2))
         self.assertEqual((second["command"], second["exit"], second["raised"]),
                          ("stale", 1, "RuntimeError"))
-        self.assertNotIn(SECRET, self.log.read_text(encoding="utf-8"))
+        self.assertNotIn(SECRET, json.dumps(second))
+
+    def test_a_misuse_logs_its_first_error_line_and_no_other_exit_does(self):
+        missing = self.dir / "missing.log"
+        status, _, _ = self.call(["build"])
+        self.assertEqual(status, 2)
+        self.call(["build", str(missing)])
+        parse, tool = self.rows()
+        self.assertTrue(parse["error"].endswith("error: the following arguments are required: log"))
+        self.assertEqual((tool["exit"], tool["error"]), (2, f"no such log: {missing}"))
+        failed = usage_log.entry("build", 0, 0, 9, 1, 0.0, VERSION, err="boom\n")
+        self.assertNotIn("error", failed)
+
+    def in_dir(self, folder: Path):
+        here = Path.cwd()
+        os.chdir(folder)
+        self.addCleanup(os.chdir, here)
+
+    def linked_worktree(self) -> Path:
+        common = self.dir / "main" / ".git"
+        (common / "worktrees" / "lane").mkdir(parents=True)
+        lane = self.dir / "lane-checkout"
+        (lane / "src").mkdir(parents=True)
+        (lane / ".git").write_text(f"gitdir: {common / 'worktrees' / 'lane'}\n", encoding="utf-8")
+        return lane / "src"
+
+    def test_the_caller_is_the_flag_else_the_env_else_the_repo_name_else_unknown(self):
+        lane = self.linked_worktree()
+        cases = [(["--caller", "lane-a"], "lane-b", lane, "lane-a"),
+                 (["--caller=lane-a"], "", lane, "lane-a"),
+                 ([], "lane-b", lane, "lane-b"),
+                 ([], " ", lane, "main"),
+                 ([], "", self.dir, "unknown")]
+        for flag, env, cwd, _ in cases:
+            with mock.patch.dict(os.environ, {usage_log.CALLER_ENV: env}):
+                self.in_dir(cwd)
+                self.call(["stale", "--build-dir", str(self.dir), *flag])
+        self.assertEqual([row["caller"] for row in self.rows()], [c[-1] for c in cases])
+
+    def test_a_failed_parse_still_names_its_flagged_caller(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            cli.run(["nosuch", "--caller", "lane-a"])
+        self.assertEqual(self.rows()[0]["caller"], "lane-a")
+
+    def test_a_plain_checkout_reads_as_its_folder_name_not_its_path(self):
+        (self.dir / "proj" / ".git").mkdir(parents=True)
+        (self.dir / "proj" / "a" / "b").mkdir(parents=True)
+        self.assertEqual(usage_log.caller(cwd=self.dir / "proj" / "a" / "b"), "proj")
 
     def test_usage_counts_each_command_since_a_date(self):
         lines = [usage_log.entry("where", 0, 4096, 0, 0, 0.4, VERSION),
@@ -110,13 +158,27 @@ class UsageLogTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(out.splitlines(), [
             f"usage {self.log}: 3 calls since 2026-06-01, 1 unreadable lines",
-            "where: 2 calls (exit 0: 1, 1: 1), output median 2.5 KB, max 4.0 KB, "
+            "caller unknown: 3 calls",
+            "  where: 2 calls (exit 0: 1, 1: 1), output median 2.5 KB, max 4.0 KB, "
             "input 0 KB, median 0.30 s",
-            "unknown: 1 calls (exit 2: 1), output median 0.0 KB, max 0.0 KB, "
+            "  unknown: 1 calls (exit 2: 1), output median 0.0 KB, max 0.0 KB, "
             "input 0 KB, median 0.00 s"])
         status, out, _ = self.call(["usage", "--json"])
-        self.assertEqual(json.loads(out)["commands"]["ctest"]["in_bytes"], 9000)
+        self.assertEqual(json.loads(out)["callers"]["unknown"]["ctest"]["in_bytes"], 9000)
         self.assertEqual(len(self.log.read_text(encoding="utf-8").splitlines()), 5)
+
+    def test_usage_groups_by_caller_reads_old_lines_as_unknown_and_filters_one(self):
+        old = usage_log.entry("where", 0, 0, 0, 0, 0.1, VERSION)
+        del old["caller"]
+        lines = [old, usage_log.entry("ci", 0, 0, 0, 0, 0.1, VERSION, who="havne1"),
+                 usage_log.entry("ci", 0, 0, 0, 1, 0.1, VERSION, who="havne1")]
+        self.log.write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="utf-8")
+        _, out, _ = self.call(["usage"])
+        self.assertEqual([line for line in out.splitlines() if line.startswith("caller")],
+                         ["caller havne1: 2 calls", "caller unknown: 1 calls"])
+        _, out, _ = self.call(["usage", "--caller", "unknown", "--json"])
+        self.assertEqual(json.loads(out)["callers"], {"unknown": mock.ANY})
+        self.assertEqual(list(json.loads(out)["callers"]["unknown"]), ["where"])
 
 
 if __name__ == "__main__":

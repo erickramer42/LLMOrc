@@ -12,7 +12,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools mutants --recover --worktree W
     python -m agent_tools where <symbol> [--repo R] [--commit HEAD]
     python -m agent_tools ci <pr> [--repo .] [--superseded] [--errors]
-    python -m agent_tools usage [--since YYYY-MM-DD]
+    python -m agent_tools usage [--since YYYY-MM-DD] [--caller C]
     python -m agent_tools run [--log F] [--cwd D] [--timeout 1800] -- <command> [args ...]
     python -m agent_tools review <pr> [--project P] [--head SHA]
     python -m agent_tools affected <base>..<head> [--repo R]
@@ -96,7 +96,8 @@ excuses left out) and pending count, the last recorded review and
 whether it is at the head, and any pr-hold. gh is read only. It exits 0,
 or 2 when gh, the records or the project cannot answer.
 Each call but usage appends one line to a local usage log (usage_log.py
-says where and what); usage counts it.
+says where and what), naming its caller: --caller, else $AGENT_TOOLS_CALLER,
+else the git repository's name; usage counts it per caller.
 From any directory, `python <repo>/agent_tools` works the same.
 """
 
@@ -410,14 +411,14 @@ def usage_command(args) -> int:
         print(f"usage {path}: no calls logged")
         return 0
     try:
-        tallies, bad = usage_log.read(path, args.since)
+        tallies, bad = usage_log.read(path, args.since, args.caller or "")
     except OSError as exc:
         print(f"cannot read the usage log: {exc}", file=sys.stderr)
         return 2
     out = usage_log.describe(tallies, bad, path, args.since)
     if args.json:
         return _json({"log": str(path), "unreadable_lines": bad,
-                      "commands": usage_log.as_json(tallies), "digest": out}, 0)
+                      "callers": usage_log.as_json(tallies), "digest": out}, 0)
     print("\n".join(out))
     return 0
 
@@ -616,6 +617,7 @@ def parse(argv=None) -> argparse.Namespace:
                    help="each failed job's step and a few lines around its first error")
     u = sub.add_parser("usage", help="Calls counted in the local usage log")
     u.add_argument("--since", default="", help="a UTC date, YYYY-MM-DD")
+    u.add_argument("--caller", help="count this caller's calls alone")
     r = sub.add_parser("run", help="Run a build or test command: its log to a file, a summary")
     r.add_argument("--log", help="the log file (default: a new file under logs/agent_tools_run)")
     r.add_argument("--cwd", help="the directory to run in (default: here)")
@@ -649,6 +651,9 @@ def parse(argv=None) -> argparse.Namespace:
     where.add_argument("--project", help="the projects.json project (default: the one with github)")
     for p in (c, b, t, s, f, m, w, g, u, r, v, a, o, k, q):
         p.add_argument("--json", action="store_true")
+    for p in (c, b, t, s, f, m, w, g, r, v, a, o, k, q):
+        p.add_argument("--caller", help=f"who calls, for the usage log (default: ${usage_log.CALLER_ENV}, "
+                                        "else the git repository's name)")
     return parser.parse_args(argv)
 
 
@@ -690,6 +695,16 @@ def _exit_status(code) -> int:
     return code if isinstance(code, int) else 1
 
 
+def _caller_flag(argv: list[str]) -> str | None:
+    words = argv[:argv.index("--")] if "--" in argv else argv
+    for i, word in enumerate(words):
+        if word == "--caller" and i + 1 < len(words):
+            return words[i + 1]
+        if word.startswith("--caller="):
+            return word.split("=", 1)[1]
+    return None
+
+
 def run(argv=None) -> int:
     """main, with one usage log line per call; the log never changes the output or the status."""
     argv = sys.argv[1:] if argv is None else list(argv)
@@ -697,7 +712,8 @@ def run(argv=None) -> int:
             hasattr(stream, "write") for stream in (sys.stdout, sys.stderr))):
         return main(argv)
     streams = (sys.stdin, sys.stdout, sys.stderr)
-    counted = [usage_log.Counted(stream) if stream is not None else None for stream in streams]
+    counted = [usage_log.Counted(stream, keep) if stream is not None else None
+               for stream, keep in zip(streams, (0, 0, usage_log.KEEP_ERR_CHARS))]
     sys.stdin, sys.stdout, sys.stderr = (c or s for c, s in zip(counted, streams))
     command, args, raised, started = (argv[:1] or [None])[0], None, None, time.monotonic()
     try:
@@ -714,7 +730,8 @@ def run(argv=None) -> int:
         sys.stdin, sys.stdout, sys.stderr = streams
         usage_log.append(usage_log.entry(
             command, _input_bytes(args) + (counted[0].bytes if counted[0] else 0), counted[1].bytes,
-            counted[2].bytes, status, time.monotonic() - started, VERSION, raised),
+            counted[2].bytes, status, time.monotonic() - started, VERSION, raised,
+            usage_log.caller(_caller_flag(argv)), counted[2].head),
             usage_log.log_path())
     return status
 
