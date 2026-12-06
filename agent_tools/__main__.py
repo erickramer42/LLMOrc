@@ -16,6 +16,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools run [--log F] [--cwd D] [--timeout 1800] -- <command> [args ...]
     python -m agent_tools review <pr> [--project P] [--head SHA]
     python -m agent_tools affected <base>..<head> [--repo R]
+    python -m agent_tools moves <base>..<head> [--repo R] [--ignore-whitespace] [--max-new N]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -64,6 +65,15 @@ add_test whose command names the file, or by being a test file itself (a
 pytest file, a conftest, a C or C++ file with TEST macros). A file that
 names none is listed as such, never guessed at. It exits 1 when a changed
 file names no test, and 2 when the repository or range cannot be read.
+moves says whether a git range only moves lines: each removed line must
+be added back somewhere in the range (a line multiset, whitespace kept,
+blank-only lines not counted; --ignore-whitespace trims ends and
+collapses runs), a removed binary file's blob must be added back. It
+lists each removed line not added back (base file:line), each mode
+change and each added line that is new (head file:line), grouped by
+file, about 1 KB. It exits 1 when a removed line is not added back, or
+when more lines are new than --max-new allows, and 2 when the repository
+or range cannot be read.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what); usage counts it.
 From any directory, `python <repo>/agent_tools` works the same.
@@ -82,7 +92,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, build_log, ci, ctest_log, findings,  # noqa: E402
-                         mutants, ninja_state, pytest_log, review, runlog, unittest_log, usage_log,
+                         moves, mutants, ninja_state, pytest_log, review, runlog, unittest_log, usage_log,
                          where)
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 
@@ -425,6 +435,26 @@ def affected_command(args) -> int:
     return status
 
 
+def moves_command(args) -> int:
+    if args.max_new is not None and args.max_new < 0:
+        print("--max-new must be 0 or more", file=sys.stderr)
+        return 2
+    try:
+        answer = moves.find(args.repo, args.range, args.ignore_whitespace)
+    except moves.MovesError as exc:
+        print(f"cannot check moves: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if moves.failed(answer, args.max_new) else 0
+    head, body = moves.describe(answer, args.max_new)
+    out, cut = runlog.fit(head, body)
+    if cut:
+        out.append(f"... {cut} more lines (--json lists each)")
+    if args.json:
+        return _json(moves.as_json(answer, args.max_new) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
 def _run_digest(log: Path, lines: list[str], ok: bool) -> tuple[str, list[str], bool]:
     """The digest command that fits the log, its lines, and whether they name a failure."""
     ctest_run = ctest_log.parse(lines)
@@ -540,7 +570,13 @@ def parse(argv=None) -> argparse.Namespace:
     a = sub.add_parser("affected", help="The tests a git range's changed files name")
     a.add_argument("range", help="base..head, or base...head from their merge base")
     a.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
-    for p in (c, b, t, s, f, m, w, g, u, r, v, a):
+    o = sub.add_parser("moves", help="Whether a git range only moves lines, and its new lines")
+    o.add_argument("range", help="base..head, or base...head from their merge base")
+    o.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    o.add_argument("--ignore-whitespace", action="store_true",
+                   help="match lines with their ends trimmed and inner runs of whitespace as one")
+    o.add_argument("--max-new", type=int, help="exit 1 when more added lines than this are new")
+    for p in (c, b, t, s, f, m, w, g, u, r, v, a, o):
         p.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
@@ -558,7 +594,7 @@ def dispatch(args) -> int:
             "stale": stale_command, "findings": findings_command,
             "where": where_command, "ci": ci_command, "usage": usage_command,
             "run": run_command, "review": review_command,
-            "affected": affected_command}[args.command](args)
+            "affected": affected_command, "moves": moves_command}[args.command](args)
 
 
 def main(argv=None) -> int:
