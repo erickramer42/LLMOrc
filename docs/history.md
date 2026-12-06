@@ -713,6 +713,10 @@ changed.
   from the finding and run at its head (ADR-0002, Fortieth Measurement:
   F5 Run): the tests fail for all 9 real blockers and for 2 of the 3
   false ones, so F5 does not ship and the judge stays j11.
+- Approve at green watches until the checks settle (ADR-0048):
+  `approve_at_green.py` drops `--fail-fast` and watches again, up to 20
+  times, while the checks at the checked head or a clean merge of main
+  into it are neither green nor failed.
 
 ## Features and measurements, in detail
 

@@ -108,12 +108,24 @@ class ApproveAtGreenTests(PullTestCase):
                          {"checked_head": self.head, "merged_main": self.main_tip})
         self.assertEqual(self.sent, [])
 
-    def test_a_merged_head_with_checks_running_gets_one_more_watch(self):
-        merged = self.merge(self.head, self.main_tip)
-        self.on_watch = [self.move(merged, "pending"), lambda: self.status("success")]
-        self.assertEqual(self.go(), 0)
-        self.assertEqual(self.watches, 2)
-        self.assertEqual([p["commit_id"] for p in self.fake.posted], [merged])
+    def test_checks_still_running_get_another_watch_at_the_checked_or_merged_head(self):
+        for name, merged in (("the checked head", False), ("a merged head", True)):
+            with self.subTest(name):
+                self.setUp()
+                head = self.merge(self.head, self.main_tip) if merged else self.head
+                self.on_watch = [self.move(head, "pending"), lambda: self.status("success")]
+                self.assertEqual(self.go(), 0)
+                self.assertEqual(self.watches, 2)
+                self.assertEqual([p["commit_id"] for p in self.fake.posted], [head])
+                self.assertEqual(self.sent, [])
+
+    def test_checks_pending_through_every_watch_call_back(self):
+        self.status("pending")
+        self.assertEqual(self.go(), 1)
+        self.assertEqual((self.watches, self.fake.posted), (aag.MAX_WATCHES, []))
+        [(to, text)] = self.sent
+        self.assertEqual(to, "reviewer.json")
+        self.assertIn("pending", text)
 
     def test_any_other_head_move_calls_back_and_approves_nothing(self):
         root = self.tmp / "proj"
@@ -148,7 +160,6 @@ class ApproveAtGreenTests(PullTestCase):
             return None
 
         cases = {
-            "checks still pending": (nothing, lambda: self.status("pending"), None, "pending"),
             "an error in the watch": (nothing, raises, None, "gh exploded"),
             "a REQUEST_CHANGES at the head": (changes_requested, nothing, None, REQUEST_CHANGES),
             "an empty body": (lambda: self.body.write_text(" \n", encoding="utf-8"), nothing,

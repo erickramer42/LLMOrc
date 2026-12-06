@@ -1,7 +1,7 @@
 # ADR-0044: Approve at Green After a Hand Check
 
 Date: 2026-12-05
-Status: Accepted
+Status: Superseded by ADR-0048 in its single watch; the rest stands
 
 This ADR adds a script; ADR-0013's reviews and re-approvals stand.
 

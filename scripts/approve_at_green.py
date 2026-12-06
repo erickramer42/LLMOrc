@@ -1,4 +1,4 @@
-"""Approves a pull request at a hand-checked head once its checks pass (ADR-0044); runs gh, the project's git and agent_tools ci, writes the board's review record, and tells sessions through pr_notify."""
+"""Approves a pull request at a hand-checked head once its checks pass (ADR-0044, ADR-0048); runs gh, the project's git and agent_tools ci, writes the board's review record, and tells sessions through pr_notify."""
 
 import argparse
 import json
@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
@@ -22,6 +23,7 @@ from tasks.projects import Project, ProjectError, projects_path  # noqa: E402
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 WATCH_INTERVAL_S = 30
+MAX_WATCHES = 20
 Watch = Callable[[str, int], None]
 Errors = Callable[[str, int], str]
 Send = Callable[[Path, str], str]
@@ -43,13 +45,16 @@ def _gh_env() -> dict:
 
 
 def watch(repo: str, number: int) -> None:
-    """One `gh pr checks --watch`; its exit status is not read, the checks are read again."""
+    """One `gh pr checks --watch` of at least WATCH_INTERVAL_S; its exit status
+    is not read, the checks are read again."""
+    start = time.monotonic()
     try:
         subprocess.run(["gh", "pr", "checks", str(number), "--repo", repo, "--watch",
-                        "--fail-fast", "--interval", str(WATCH_INTERVAL_S)],
+                        "--interval", str(WATCH_INTERVAL_S)],
                        env=_gh_env(), capture_output=True, check=False)
     except OSError as exc:
         raise CallBack(f"gh pr checks could not run: {exc}") from None
+    time.sleep(max(0.0, WATCH_INTERVAL_S - (time.monotonic() - start)))
 
 
 def ci_errors(repo: str, number: int) -> str:
@@ -87,20 +92,16 @@ def _main_of(proj: Project, checked: str, pull: dict) -> Optional[str]:
 
 def settle(gh: GitHub, proj: Project, number: int, checked: str,
            wait: Watch) -> Tuple[dict, Optional[str], Checks]:
-    """The pull request after the watch, the main commit its head merges in
-    (None at the checked head), and the head's checks. A merged head whose
-    checks are still running gets one more watch."""
-    wait(proj.github, number)
-    pull = _open_pull(gh, number)
-    main = _main_of(proj, checked, pull)
-    got = gh.checks(pull["head"], proj.unrun_cancels)
-    if main and not got.green and not got.failed:
+    """The pull request after the watches, the main commit its head merges in
+    (None at the checked head), and the head's checks. Checks neither green
+    nor failed get another watch, up to MAX_WATCHES in all."""
+    for _ in range(MAX_WATCHES):
         wait(proj.github, number)
-        again = _open_pull(gh, number)
-        if again["head"] != pull["head"]:
-            raise CallBack(f"the head moved again, from {pull['head'][:12]} to "
-                           f"{again['head'][:12]}")
+        pull = _open_pull(gh, number)
+        main = _main_of(proj, checked, pull)
         got = gh.checks(pull["head"], proj.unrun_cancels)
+        if got.green or got.failed:
+            break
     return pull, main, got
 
 
@@ -218,10 +219,10 @@ def main(argv: Optional[List[str]] = None, board: Optional[Board] = None,
          gh: Optional[GitHub] = None, wait: Watch = watch, errors: Errors = ci_errors,
          send: Send = tell) -> int:
     parser = argparse.ArgumentParser(
-        description="Wait once on a pull request's checks after a hand check, then approve "
+        description="Wait on a pull request's checks after a hand check, then approve "
                     "the checked head with the body when green and unmoved (or moved only by "
                     "a clean merge of main), send a red head's CI errors to the author's "
-                    "session, and call the reviewing session back for anything else (ADR-0044).")
+                    "session, and call the reviewing session back for anything else (ADR-0044, ADR-0048).")
     parser.add_argument("pr", type=int)
     parser.add_argument("--head", required=True, help="the full commit id the hand check read")
     parser.add_argument("--body-file", type=Path, required=True, help="the approval's body")
