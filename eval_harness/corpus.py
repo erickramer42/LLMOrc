@@ -92,6 +92,15 @@ def manifest_name(path: Path) -> Optional[str]:
         return path.as_posix()
 
 
+def other_manifest(rec: dict, manifest: dict) -> Optional[str]:
+    """Why a record run on another manifest than this one is excluded
+    (metadata.corpus_manifest, absent for v1), or None for its own."""
+    named = rec["metadata"].get("corpus_manifest")
+    if named == manifest.get("name"):
+        return None
+    return f"run on {named}" if named else "names no manifest, a v1 run"
+
+
 def default_labels(manifest: dict, role: str) -> Path:
     """The hand labels the manifest's records are scored with when
     --labels is not given, for role 'reviewer' or 'auto_engineer'."""
@@ -197,10 +206,9 @@ def score_records(records: List[tuple], manifest: dict, role: str = "reviewer") 
         if fixture is None:
             excluded.append((record_id, "not a corpus diff"))
             continue
-        named = rec["metadata"].get("corpus_manifest")
-        if named != manifest.get("name"):
-            excluded.append((record_id, f"run on {named}" if named
-                             else "names no manifest, a v1 run"))
+        other = other_manifest(rec, manifest)
+        if other:
+            excluded.append((record_id, other))
             continue
         rounds = rec["outputs"]["round_history"]
         if not rounds:

@@ -385,6 +385,25 @@ class ReplayTests(unittest.TestCase):
         # one 2-of-2 vote over r1 and r2: nothing recurs, nothing kept
         self.assertEqual(out["results"]["vote 2-of-2 @j7"]["fx"]["blockers"], 0)
 
+    def test_corpus_replay_keeps_only_its_manifests_records(self):
+        v2 = "docs/fixtures/corpus_v2.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            diff_path = Path(tmp) / "x.diff"
+            diff_path.write_text(REPLAY_DIFF, encoding="utf-8")
+            v1_rec = round1_record("v1", [], diff=REPLAY_DIFF)
+            v2_rec = round1_record("v2", [], diff=REPLAY_DIFF)
+            v2_rec["metadata"]["corpus_manifest"] = v2
+            labels = {"records": {"v1": {"labels": {}}, "v2": {"labels": {}}}}
+            for name, kept, excluded in (
+                    (None, 1, [("v2", f"run on {v2}")]),
+                    (v2, 1, [("v1", "names no manifest, a v1 run")])):
+                manifest = {"name": name, "fixtures": [
+                    {"id": "fx", "kind": "clean", "diff_path": diff_path}]}
+                out = replay.replay_corpus([("a", v1_rec), ("b", v2_rec)],
+                                           manifest, labels, n=1, k=1)
+                self.assertEqual(out["excluded"], excluded)
+                self.assertEqual(out["results"]["j7"]["fx"]["reviews"], kept)
+
     def test_vote_keeps_groups_that_recur_across_samples(self):
         def kept(claim, quote, label):
             b = self.blocker(claim, quote)

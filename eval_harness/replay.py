@@ -4,8 +4,8 @@ deterministic judge variants (ADR-0002, thirteenth measurement). No model.
 
     python -m eval_harness.replay --diff FILE [--labels FILE] [--n 3 --k 2]
         RECORD_OR_GLOB...
-    python -m eval_harness.replay --corpus [--labels FILE] [--n 3 --k 2]
-        RECORD_OR_GLOB...
+    python -m eval_harness.replay --corpus [--manifest FILE] [--labels FILE]
+        [--n 3 --k 2] RECORD_OR_GLOB...
 
 Each record's round 1 is rebuilt as the reviewer's raw blockers: the
 stored ones (#n) and those the evidence check (#en) and the hedge check
@@ -65,6 +65,7 @@ from adjudication import claim_identifiers as _judge_claim_identifiers
 from debate import text_sha256
 from eval_harness.common import (demoted_tail, load_records, parse_blocker,
                                  read_input, reviewer_status)
+from eval_harness.corpus import MANIFEST, load_manifest, other_manifest
 
 LABELS_PATH = Path(__file__).with_name("labels.json")
 CORPUS_LABELS_PATH = Path(__file__).with_name("corpus_labels.json")
@@ -384,7 +385,8 @@ def pool_corpus(per_fixture: Dict[str, dict], kinds: Dict[str, str]) -> dict:
 def replay_corpus(records: List[tuple], manifest: dict, label_doc: dict,
                   n: int = 3, k: int = 2) -> dict:
     """replay, for the corpus: each record judged against its fixture's
-    diff, scored with corpus labels, voted within its fixture."""
+    diff, scored with corpus labels, voted within its fixture. Records
+    run on another manifest are excluded, as in corpus score."""
     by_hash = {text_sha256(read_input(str(f["diff_path"]))): f
                for f in manifest["fixtures"]}
     valid_classes = set(label_doc.get("valid", []))
@@ -396,6 +398,8 @@ def replay_corpus(records: List[tuple], manifest: dict, label_doc: dict,
         fixture = by_hash.get(rec.get("inputs", {}).get("diff_sha256"))
         if fixture is None:
             excluded.append((sample, "not a corpus diff"))
+        elif other := other_manifest(rec, manifest):
+            excluded.append((sample, other))
         elif not rec["outputs"].get("round_history"):
             excluded.append((sample, "no round"))
         elif reviewer_status(rec["outputs"]["round_history"][0]) != "first":
@@ -550,7 +554,6 @@ def main() -> None:
     labels = args.labels or str(CORPUS_LABELS_PATH if args.corpus else LABELS_PATH)
     label_doc = json.loads(Path(labels).read_text(encoding="utf-8"))
     if args.corpus:
-        from eval_harness.corpus import MANIFEST, load_manifest
         manifest = load_manifest(Path(args.manifest or MANIFEST))
         print_corpus_report(replay_corpus(load_records(args.records), manifest,
                                           label_doc, args.n, args.k))
