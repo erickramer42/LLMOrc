@@ -55,7 +55,7 @@ def _code_hash() -> str:
     """A hash of the code that decides a claim and checks an answer, as on disk."""
     here = Path(__file__).resolve().parent
     files = [here / "board.py", here / "board_split.py", here / "board_records.py",
-             here / "board_files.py", here / "kinds.py",
+             here / "board_files.py", here / "board_context.py", here / "kinds.py",
              here / "projects.py", here / "quotes.py", Path(adjudication.__file__),
              Path(diff_reader.__file__)]
     digest = hashlib.sha256()
