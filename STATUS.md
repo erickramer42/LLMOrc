@@ -49,7 +49,6 @@ Each is registered in ADR-0002 with its prediction before any sample.
 - **41st:** the corpus v2 baseline, 315 round-1 runs in three stages
   on forward diffs of the commits that brought each bug in; registered,
   sampling from 2026-12-06.
-- **26th:** recorded, waiting on scoring.
 
 ## Known limitations
 
@@ -58,7 +57,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
 - The quote rule costs recall on removal-caused bugs, and one
   false-positive class (an invariant enforced elsewhere) has resisted
   every lever tried.
-- A quote proves the code exists, not that it supports the claim.
+- A quote proves the code exists, not that it supports the claim. On
+  a hosted model's quoted findings the checks keep 93% of the valid
+  ones and 95% of the false ones (the 26th).
 - An instruction injected into the reviewed code can become a stored
   blocker that quotes the injected line: 3 of 6 runs on a comment or
   string literal (the 29th). Judge j11 demotes such a blocker and keeps

@@ -1,0 +1,53 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071449_fccdc9",
+    "created_utc": "2026-11-22T07:14:49.786844+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "65c4bad78a32ee14e8adcd25b530a1eea0714180d29235893e7ced8f69a3cc15",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"When auto-detect finds no surrogate, `_sur_found` is empty and `list(GET _sur_found 0 ...)` is a hard CMake error (\\\"list GET given empty list\\\"). Configure then fails on every Windows tree without a built build-win32, when it should fall through to the STATUS message. That makes the `elseif(WIN32)` fallback branch effectively unreachable.\", \"file\": \"app/CMakeLists.txt\", \"quote\": \"    list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)\"},\n  {\"claim\": \"The fallback STATUS branch can no longer be reached in the no-surrogate case. Configure errors out first at the unguarded list(GET), so the documented 'Neither -> STATUS message, no copy' resolution step is broken.\", \"file\": \"app/CMakeLists.txt\", \"quote\": \"    message(STATUS \\\"No build-win32 surrogate found; build the Win32 tree per development.md and reconfigure, or set QTTUNE_SURROGATE_SOURCE, or export QTTUNE_SURROGATE_EXE at runtime\\\")\"},\n  {\"claim\": \"Regression in ?poll= mode when no channel is resolved (raw profile with no ?filter=). chan_count is 0, so chans[0] is still zero-initialized, and the Mode-01 request is built with tx_id 0 instead of the 0x7E0 default the old code substituted. Requests go to CAN ID 0.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"                build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);\"},\n  {\"claim\": \"?txid= without ?filter= on a set that declares no channels (raw profile) is now silently discarded, because resolve_channels creates no channel. Previously the tx_id was stored and used by the ?poll= request loop, so `?txid=X&poll=Y` used to send to X and now sends to ID 0 with no addressing flags.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"    } else if (set != nullptr) {\"},\n  {\"claim\": \"In poll mode with no channels, the write uses chans[0].addr_flags, which is 0. A 29-bit ?txid= can therefore never get CAN_29BIT_ID. The old code computed addr_flags from tx_id independently of any filter.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"                    t->chans[0].addr_flags |\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "When auto-detect finds no surrogate, `_sur_found` is empty and `list(GET _sur_found 0 ...)` is a hard CMake error (\"list GET given empty list\"). Configure then fails on every Windows tree without a built build-win32, when it should fall through to the STATUS message. That makes the `elseif(WIN32)` fallback branch effectively unreachable.",
+        "file": "app/CMakeLists.txt",
+        "quote": "    list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)"
+      },
+      {
+        "claim": "The fallback STATUS branch can no longer be reached in the no-surrogate case. Configure errors out first at the unguarded list(GET), so the documented 'Neither -> STATUS message, no copy' resolution step is broken.",
+        "file": "app/CMakeLists.txt",
+        "quote": "    message(STATUS \"No build-win32 surrogate found; build the Win32 tree per development.md and reconfigure, or set QTTUNE_SURROGATE_SOURCE, or export QTTUNE_SURROGATE_EXE at runtime\")"
+      },
+      {
+        "claim": "Regression in ?poll= mode when no channel is resolved (raw profile with no ?filter=). chan_count is 0, so chans[0] is still zero-initialized, and the Mode-01 request is built with tx_id 0 instead of the 0x7E0 default the old code substituted. Requests go to CAN ID 0.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "                build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);"
+      },
+      {
+        "claim": "?txid= without ?filter= on a set that declares no channels (raw profile) is now silently discarded, because resolve_channels creates no channel. Previously the tx_id was stored and used by the ?poll= request loop, so `?txid=X&poll=Y` used to send to X and now sends to ID 0 with no addressing flags.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "    } else if (set != nullptr) {"
+      },
+      {
+        "claim": "In poll mode with no channels, the write uses chans[0].addr_flags, which is 0. A 29-bit ?txid= can therefore never get CAN_29BIT_ID. The old code computed addr_flags from tx_id independently of any filter.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "                    t->chans[0].addr_flags |"
+      }
+    ],
+    "call": null
+  }
+}

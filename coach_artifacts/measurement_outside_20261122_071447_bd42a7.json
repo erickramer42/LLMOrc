@@ -1,0 +1,70 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071447_bd42a7",
+    "created_utc": "2026-11-22T07:14:47.833409+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "a813d60b83b381b078c880ac16677af0283b0e8ccb7b9219a2ca57950fe9a413",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n1. **`app/CMakeLists.txt` ~line 100: configure fails when no surrogate is found.**\n   `list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)` runs unconditionally. If no `build-win32` surrogate exists, `_sur_found` is empty and CMake stops with `list GET given empty list`. That happens on a fresh checkout, on CI, or when the x64 tree is configured before the Win32 tree is built. It is the documented \"Neither -> STATUS message, no copy\" case, and it now breaks the build. The `elseif(WIN32)` STATUS branch becomes unreachable in practice. Guard it with `if(_sur_found)` before the `list(GET)`.\n\n2. **`app/CMakeLists.txt` ~lines 95–101: auto-detect is not limited to the x64 tree.**\n   The block runs for any `WIN32` configure, including the Win32 tree itself, where `${CMAKE_SOURCE_DIR}/build-win32` is its own binary dir. In that tree it either:\n   - picks up a stale surrogate from a previous build, or\n   - hits finding #1 on a clean configure.\n\n   The comment says the surrogate exists to serve the x64 app. Gate the auto-detect on `CMAKE_SIZEOF_VOID_P EQUAL 8`, or on \"not building inside `build-win32`\".\n\n3. **`core/src/j2534_transport.cpp` ~line 451 (poll path): `?poll=` without `?filter=` now transmits to CAN ID 0.**\n   - **Before:** `tx_id` defaulted to `0x7E0`, or took the `?txid=` value, whenever a poll ran, even with no filter.\n   - **Now:** with a raw profile and no `?filter=`, `resolve_channels` produces `chan_count == 0`. The poll loop still reads `t->chans[0].tx_id` and `addr_flags`. Both are zero-initialized, so it sends Mode-01 requests to ID `0x000` with 11-bit flags.\n\n   This is a silent regression of the raw-profile debugging override. The comment in `resolve_channels` says a lone `?txid=` \"stored a tx nothing used\", but that is wrong: the poll path used it. Either synthesize a tx-only fallback for the poll path, or reject `?poll=` with no channel at attach.\n\n4. **`core/src/j2534_transport.cpp` `resolve_channels` (~lines 228–233): `?filter=` takes its tx from the wrong channel.**\n   When `?filter=` is given without `?txid=`, the tx comes from `set->channels[0].tx_id` regardless of which rx was requested. On a multi-channel set, `?filter=` naming the second ECU's rx gets the first ECU's tx. That wrong value is used for the flow-control filter and for requests. Look up the declared channel whose `rx_id` matches `params.rx_id` first, and fall back to `channels[0]` or the default only if none matches.\n\n5. **`core/src/j2534_transport.cpp` struct `qttune_j2534_transport` (~lines 168–172): unrelated members removed.**\n   `last_error_state`, `backoff_ms` and `cached_health` are deleted with no mention in the PR. The `pump_one` comment still says the worker \"update[s] error-state atomics\". If any health or status getter reads `t->last_error_state`, this either fails to compile or, if it was refactored elsewhere, loses the cross-thread health reporting. If they really are dead, the removal belongs in its own change. Either way it needs confirming.\n\n6. **`core/src/j2534_transport.cpp` `j2534_attach`/`j2534_start`: channels and scheduler are now frozen at attach instead of at start.**\n   - `qttune_sched_from_set` moved from `j2534_start` to `j2534_attach`, and `t->set` is captured at attach.\n   - If the session's active signal set can change between attach and start, the old code honored the new set. The new code keeps stale channels and filters and a stale PID schedule.\n   - If `start` can run more than once (stop then start), the scheduler is no longer re-initialized, so its round-robin state carries over.\n\n   If neither can happen, the invariant should be enforced or asserted, not just stated in a comment.\n\n7. **`core/src/obd2_signal_sets.cpp` ~line 103: version bump to 2.**\n   `kObd2Set.version` changes from 1 to 2. Anything that checks `version == 1`, whether in the validator (outside the shown hunk), the session install path or tests, will now reject the default OBD-II set. Check every `version` consumer.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/CMakeLists.txt` ~line 100: configure fails when no surrogate is found.**\n   `list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)` runs unconditionally. If no `build-win32` surrogate exists, `_sur_found` is empty and CMake stops with `list GET given empty list`. That happens on a fresh checkout, on CI, or when the x64 tree is configured before the Win32 tree is built. It is the documented \"Neither -> STATUS message, no copy\" case, and it now breaks the build. The `elseif(WIN32)` STATUS branch becomes unreachable in practice. Guard it with `if(_sur_found)` before the `list(GET)`.",
+        "file": "app/CMakeLists.txt",
+        "quote": "list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **`app/CMakeLists.txt` ~lines 95–101: auto-detect is not limited to the x64 tree.**\n   The block runs for any `WIN32` configure, including the Win32 tree itself, where `${CMAKE_SOURCE_DIR}/build-win32` is its own binary dir. In that tree it either:\n   - picks up a stale surrogate from a previous build, or\n   - hits finding #1 on a clean configure.\n\n   The comment says the surrogate exists to serve the x64 app. Gate the auto-detect on `CMAKE_SIZEOF_VOID_P EQUAL 8`, or on \"not building inside `build-win32`\".",
+        "file": "app/CMakeLists.txt",
+        "quote": "${CMAKE_SOURCE_DIR}/build-win32",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **`core/src/j2534_transport.cpp` ~line 451 (poll path): `?poll=` without `?filter=` now transmits to CAN ID 0.**\n   - **Before:** `tx_id` defaulted to `0x7E0`, or took the `?txid=` value, whenever a poll ran, even with no filter.\n   - **Now:** with a raw profile and no `?filter=`, `resolve_channels` produces `chan_count == 0`. The poll loop still reads `t->chans[0].tx_id` and `addr_flags`. Both are zero-initialized, so it sends Mode-01 requests to ID `0x000` with 11-bit flags.\n\n   This is a silent regression of the raw-profile debugging override. The comment in `resolve_channels` says a lone `?txid=` \"stored a tx nothing used\", but that is wrong: the poll path used it. Either synthesize a tx-only fallback for the poll path, or reject `?poll=` with no channel at attach.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **`core/src/j2534_transport.cpp` `resolve_channels` (~lines 228–233): `?filter=` takes its tx from the wrong channel.**\n   When `?filter=` is given without `?txid=`, the tx comes from `set->channels[0].tx_id` regardless of which rx was requested. On a multi-channel set, `?filter=` naming the second ECU's rx gets the first ECU's tx. That wrong value is used for the flow-control filter and for requests. Look up the declared channel whose `rx_id` matches `params.rx_id` first, and fall back to `channels[0]` or the default only if none matches.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "5. **`core/src/j2534_transport.cpp` struct `qttune_j2534_transport` (~lines 168–172): unrelated members removed.**\n   `last_error_state`, `backoff_ms` and `cached_health` are deleted with no mention in the PR. The `pump_one` comment still says the worker \"update[s] error-state atomics\". If any health or status getter reads `t->last_error_state`, this either fails to compile or, if it was refactored elsewhere, loses the cross-thread health reporting. If they really are dead, the removal belongs in its own change. Either way it needs confirming.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "6. **`core/src/j2534_transport.cpp` `j2534_attach`/`j2534_start`: channels and scheduler are now frozen at attach instead of at start.**\n   - `qttune_sched_from_set` moved from `j2534_start` to `j2534_attach`, and `t->set` is captured at attach.\n   - If the session's active signal set can change between attach and start, the old code honored the new set. The new code keeps stale channels and filters and a stale PID schedule.\n   - If `start` can run more than once (stop then start), the scheduler is no longer re-initialized, so its round-robin state carries over.\n\n   If neither can happen, the invariant should be enforced or asserted, not just stated in a comment.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "7. **`core/src/obd2_signal_sets.cpp` ~line 103: version bump to 2.**\n   `kObd2Set.version` changes from 1 to 2. Anything that checks `version == 1`, whether in the validator (outside the shown hunk), the session install path or tests, will now reject the default OBD-II set. Check every `version` consumer.",
+        "file": "core/src/obd2_signal_sets.cpp",
+        "quote": "core/src/obd2_signal_sets.cpp",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

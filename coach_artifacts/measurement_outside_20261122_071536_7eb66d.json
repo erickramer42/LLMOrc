@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071536_7eb66d",
+    "created_utc": "2026-11-22T07:15:36.284468+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "82e1db4c995d174dce30b4802bb2df81a3cf88c3918905ad70285efbd08bea20",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "I found two likely problems and three smaller ones.\n\n1. **`app/qttunebridge.cpp`, `pollChannelSupport()` (new hunk, ~line 945): likely race on `m_session`.**\n   `m_connected` is an atomic read with acquire ordering, which suggests a worker thread writes it. `m_session` is a plain pointer read right after.\n   - On the timer, the poll checks `m_connected`, then calls `ecuio_session_get_channel_support(m_session, …)` once per channel.\n   - If the worker can disconnect and free the session during that loop, this is a use-after-free.\n   - It may be safe if session teardown is also marshaled to the GUI thread, as `pollLinkHealth()` presumably assumes. The diff doesn't show that, so please confirm it.\n   - The call also now runs every 100 ms per channel and copies the whole support struct, dropped list included. If the getter takes a lock shared with the worker, that adds contention on the polling path.\n\n2. **`app/qttunebridge.cpp`, `channelSupportText()`, the `nrc` line (~line 1005): wrong or garbage NRC text.**\n   - `byte(d.request[0])` is read even when `d.length == 0`. The key loop guards against short requests, but this line does not, so it prints whatever is in `request[0]` (likely `7F 00 xx`).\n   - The `7F` string is also built for every entry, including `ECUIO_DROP_BITMAP` and `default`, which never use it. Build it only in the NRC cases, after checking `d.length >= 1`.\n\n3. **`app/qttunebridge.cpp`, key loop (~line 1000): fragile loop counter.**\n   `for (uint8_t k = 0; k < d.length && k < sizeof(d.request); ++k)` loops forever if `d.length` and `sizeof(d.request)` are both 256 or more, because `k` wraps. It is fine for today's sizes, but `size_t k` (or `uint32_t`) removes the risk.\n\n4. **`app/qttunebridge.cpp`, `top` computation (~line 975): `top` can overstate how far the bitmap was answered.**\n   - `top` is set from the highest set bit in `s.ranges`, so it assumes the answered ranges are contiguous.\n   - If the ranges have a gap (for example bits 0 and 2), the line reads \"supports N PIDs up to 0x60, no answer past that\". That is misleading, because 0x21–0x40 was never answered.\n   - The meaning of bit `i` (query `0x20*i` covering up to `0x20*(i+1)`) is also only implied. A one-line comment tying it to the ADR would help.\n\n5. **`app/qttunebridge.cpp`, file header (lines 1–6): the testing note claims coverage the diff doesn't add.**\n   - The header now says `test_bridge` covers \"the activity log's … ECU lines\", and the `channelSupportText` comment says the function is static \"so test_bridge pins the wording\".\n   - No test changes are in this PR. Either add tests (complete, partial, no-answer, singular/plural requests, dropped overflow \"and N more\", unknown reason) or leave the header unchanged.\n\nMinor: `std::min` is newly used in `applyConnectedState` and `channelSupportText`. Make sure `<algorithm>` is included and not just pulled in through Qt.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/qttunebridge.cpp`, `pollChannelSupport()` (new hunk, ~line 945): likely race on `m_session`.**\n   `m_connected` is an atomic read with acquire ordering, which suggests a worker thread writes it. `m_session` is a plain pointer read right after.\n   - On the timer, the poll checks `m_connected`, then calls `ecuio_session_get_channel_support(m_session, …)` once per channel.\n   - If the worker can disconnect and free the session during that loop, this is a use-after-free.\n   - It may be safe if session teardown is also marshaled to the GUI thread, as `pollLinkHealth()` presumably assumes. The diff doesn't show that, so please confirm it.\n   - The call also now runs every 100 ms per channel and copies the whole support struct, dropped list included. If the getter takes a lock shared with the worker, that adds contention on the polling path.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "ecuio_session_get_channel_support(m_session, …)",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **`app/qttunebridge.cpp`, `channelSupportText()`, the `nrc` line (~line 1005): wrong or garbage NRC text.**\n   - `byte(d.request[0])` is read even when `d.length == 0`. The key loop guards against short requests, but this line does not, so it prints whatever is in `request[0]` (likely `7F 00 xx`).\n   - The `7F` string is also built for every entry, including `ECUIO_DROP_BITMAP` and `default`, which never use it. Build it only in the NRC cases, after checking `d.length >= 1`.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **`app/qttunebridge.cpp`, key loop (~line 1000): fragile loop counter.**\n   `for (uint8_t k = 0; k < d.length && k < sizeof(d.request); ++k)` loops forever if `d.length` and `sizeof(d.request)` are both 256 or more, because `k` wraps. It is fine for today's sizes, but `size_t k` (or `uint32_t`) removes the risk.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "for (uint8_t k = 0; k < d.length && k < sizeof(d.request); ++k)",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **`app/qttunebridge.cpp`, `top` computation (~line 975): `top` can overstate how far the bitmap was answered.**\n   - `top` is set from the highest set bit in `s.ranges`, so it assumes the answered ranges are contiguous.\n   - If the ranges have a gap (for example bits 0 and 2), the line reads \"supports N PIDs up to 0x60, no answer past that\". That is misleading, because 0x21–0x40 was never answered.\n   - The meaning of bit `i` (query `0x20*i` covering up to `0x20*(i+1)`) is also only implied. A one-line comment tying it to the ADR would help.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "5. **`app/qttunebridge.cpp`, file header (lines 1–6): the testing note claims coverage the diff doesn't add.**\n   - The header now says `test_bridge` covers \"the activity log's … ECU lines\", and the `channelSupportText` comment says the function is static \"so test_bridge pins the wording\".\n   - No test changes are in this PR. Either add tests (complete, partial, no-answer, singular/plural requests, dropped overflow \"and N more\", unknown reason) or leave the header unchanged.\n\nMinor: `std::min` is newly used in `applyConnectedState` and `channelSupportText`. Make sure `<algorithm>` is included and not just pulled in through Qt.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

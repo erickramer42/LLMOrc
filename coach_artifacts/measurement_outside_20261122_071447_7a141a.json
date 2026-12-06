@@ -1,0 +1,76 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071447_7a141a",
+    "created_utc": "2026-11-22T07:14:47.805220+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "a813d60b83b381b078c880ac16677af0283b0e8ccb7b9219a2ca57950fe9a413",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n1. **`app/CMakeLists.txt`: the `list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)` line, inside the auto-detect `if`.**\n   - If no `build-win32` surrogate exists, the glob returns an empty list.\n   - `list(GET <empty> 0 ...)` is a hard CMake error (\"list GET given empty list\"). On a fresh checkout, Windows configure now fails outright.\n   - The new `elseif(WIN32)` \"No build-win32 surrogate found\" STATUS branch can never be reached, even though the comment promises it (\"Neither -> STATUS message, no copy\").\n   - Fix: guard with `if(_sur_found)` before the `list(GET)`.\n\n2. **`app/CMakeLists.txt`: the auto-detect glob.**\n   - The pattern `build-win32/surrogate/*/qttune-j2534-surrogate.exe` only matches multi-config layouts (Release/Debug subdirectories).\n   - A single-config Win32 tree (Ninja or NMake) places the exe at `build-win32/surrogate/qttune-j2534-surrogate.exe`, which is never found.\n   - The path is also rooted at `CMAKE_SOURCE_DIR/build-win32`. That is a child of the source tree, not the \"sibling\" tree the comment describes. If the documented layout really is a sibling, detection never fires.\n   - Minor: the comment block is duplicated (the old \"Resolution order\" text plus the new \"--- Deploy ...\" block).\n\n3. **`core/src/j2534_transport.cpp`: the poll loop in `j2534_worker`, `build_mode01_request(req, t->chans[0].tx_id, t->poll_pid)`. This is a regression.**\n   - For a raw profile using `?poll=` without `?filter=` (optionally with `?txid=`), `resolve_channels` produces `chan_count == 0`.\n   - `chans[0]` therefore stays value-initialized: `tx_id == 0` and `addr_flags == 0`.\n   - Before this change, the poll request went to `?txid=` or the default `0x7E0`, with `CAN_29BIT_ID` set when the tx was more than 11 bits. Now it goes to CAN ID 0, with no 29-bit flag.\n   - The `resolve_channels` comment says a lone `?txid=` \"stored a tx nothing used\". That is wrong, because the poll path used it.\n   - The `j2534_uri_params::tx_id` comment (\"attach substitutes 0x7E0\") is also now false.\n\n4. **`core/src/j2534_transport.cpp`: `resolve_channels`, the `?filter=` branch.**\n   - When `?filter=` is given without `?txid=`, the tx comes from `set->channels[0].tx_id`, even if the user's rx has nothing to do with channel 0's rx.\n   - Example: `?filter=0x7E9` under obd2 gets flow-control and requests aimed at 0x7E0, not the 0x7E1 pairing.\n   - The flow-control frame and all requests can target the wrong ECU. It should either look up the matching rx in the set or fall back to the default only.\n\n5. **`core/src/j2534_transport.cpp`: `j2534_attach` / `t->set`, with `qttune_sched_from_set` moved from start into attach.**\n   - The scheduler and `t->set` are now frozen at attach, not at `j2534_start`.\n   - If the session's active signal set changes between attach and start, start uses a stale scheduler and channel table.\n   - Worse, the worker thread dereferences `t->set->defs` lock-free in `rx_for_pid` on every request. If the set is replaced and freed (for example by a future plugin-provided set, which the header calls \"the seed of the v0.5.0 plugin filter surface\"), that is a use-after-free or data race.\n   - Previously the set was only read at start, on the calling thread.\n\n6. **`core/src/j2534_transport.cpp`: `qttune_j2534_transport` struct, removed members.**\n   - `last_error_state`, `backoff_ms` and `cached_health` are deleted with no mention in the description.\n   - The `pump_one` doc still says the worker uses its return \"to update error-state atomics\". Any health or status accessor outside the shown hunks that reads `t->last_error_state` will either fail to compile or have silently lost its source of truth.\n   - Confirm the removal is intended and that nothing reads these members.\n\n7. **`core/include/qttune/signals.h`: `QttuneSignalSet` gains `channel_count` and `channels`. This is an ABI and layout change.**\n   - `qttune_validate_signal_set` (`core/src/signal_sets.cpp`) now reads `channel_count` and `channels` unconditionally, without checking `set->version`.\n   - Any set built against the old three-member layout (for example an externally compiled plugin or an old binary) would be read past its end.\n   - The version bump to `2u` in obd2 suggests version is meant to gate this, but neither the validator nor the transport checks it.\n\n8. **`core/src/signal_sets.cpp`: channel validation.**\n   - The 11-bit versus 29-bit consistency is not checked: an rx of `0x7E8` paired with a 29-bit tx is accepted, and `resolve_channels` then forces `CAN_29BIT_ID` onto the 11-bit filter pattern.\n   - `rx == tx` is also not rejected.\n   - The validator therefore accepts declarations that will register a filter which can never match.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/CMakeLists.txt`: the `list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)` line, inside the auto-detect `if`.**\n   - If no `build-win32` surrogate exists, the glob returns an empty list.\n   - `list(GET <empty> 0 ...)` is a hard CMake error (\"list GET given empty list\"). On a fresh checkout, Windows configure now fails outright.\n   - The new `elseif(WIN32)` \"No build-win32 surrogate found\" STATUS branch can never be reached, even though the comment promises it (\"Neither -> STATUS message, no copy\").\n   - Fix: guard with `if(_sur_found)` before the `list(GET)`.",
+        "file": "app/CMakeLists.txt",
+        "quote": "list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **`app/CMakeLists.txt`: the auto-detect glob.**\n   - The pattern `build-win32/surrogate/*/qttune-j2534-surrogate.exe` only matches multi-config layouts (Release/Debug subdirectories).\n   - A single-config Win32 tree (Ninja or NMake) places the exe at `build-win32/surrogate/qttune-j2534-surrogate.exe`, which is never found.\n   - The path is also rooted at `CMAKE_SOURCE_DIR/build-win32`. That is a child of the source tree, not the \"sibling\" tree the comment describes. If the documented layout really is a sibling, detection never fires.\n   - Minor: the comment block is duplicated (the old \"Resolution order\" text plus the new \"--- Deploy ...\" block).",
+        "file": "app/CMakeLists.txt",
+        "quote": "build-win32/surrogate/*/qttune-j2534-surrogate.exe",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **`core/src/j2534_transport.cpp`: the poll loop in `j2534_worker`, `build_mode01_request(req, t->chans[0].tx_id, t->poll_pid)`. This is a regression.**\n   - For a raw profile using `?poll=` without `?filter=` (optionally with `?txid=`), `resolve_channels` produces `chan_count == 0`.\n   - `chans[0]` therefore stays value-initialized: `tx_id == 0` and `addr_flags == 0`.\n   - Before this change, the poll request went to `?txid=` or the default `0x7E0`, with `CAN_29BIT_ID` set when the tx was more than 11 bits. Now it goes to CAN ID 0, with no 29-bit flag.\n   - The `resolve_channels` comment says a lone `?txid=` \"stored a tx nothing used\". That is wrong, because the poll path used it.\n   - The `j2534_uri_params::tx_id` comment (\"attach substitutes 0x7E0\") is also now false.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "build_mode01_request(req, t->chans[0].tx_id, t->poll_pid)",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **`core/src/j2534_transport.cpp`: `resolve_channels`, the `?filter=` branch.**\n   - When `?filter=` is given without `?txid=`, the tx comes from `set->channels[0].tx_id`, even if the user's rx has nothing to do with channel 0's rx.\n   - Example: `?filter=0x7E9` under obd2 gets flow-control and requests aimed at 0x7E0, not the 0x7E1 pairing.\n   - The flow-control frame and all requests can target the wrong ECU. It should either look up the matching rx in the set or fall back to the default only.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`core/src/j2534_transport.cpp`: `j2534_attach` / `t->set`, with `qttune_sched_from_set` moved from start into attach.**\n   - The scheduler and `t->set` are now frozen at attach, not at `j2534_start`.\n   - If the session's active signal set changes between attach and start, start uses a stale scheduler and channel table.\n   - Worse, the worker thread dereferences `t->set->defs` lock-free in `rx_for_pid` on every request. If the set is replaced and freed (for example by a future plugin-provided set, which the header calls \"the seed of the v0.5.0 plugin filter surface\"), that is a use-after-free or data race.\n   - Previously the set was only read at start, on the calling thread.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **`core/src/j2534_transport.cpp`: `qttune_j2534_transport` struct, removed members.**\n   - `last_error_state`, `backoff_ms` and `cached_health` are deleted with no mention in the description.\n   - The `pump_one` doc still says the worker uses its return \"to update error-state atomics\". Any health or status accessor outside the shown hunks that reads `t->last_error_state` will either fail to compile or have silently lost its source of truth.\n   - Confirm the removal is intended and that nothing reads these members.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "7. **`core/include/qttune/signals.h`: `QttuneSignalSet` gains `channel_count` and `channels`. This is an ABI and layout change.**\n   - `qttune_validate_signal_set` (`core/src/signal_sets.cpp`) now reads `channel_count` and `channels` unconditionally, without checking `set->version`.\n   - Any set built against the old three-member layout (for example an externally compiled plugin or an old binary) would be read past its end.\n   - The version bump to `2u` in obd2 suggests version is meant to gate this, but neither the validator nor the transport checks it.",
+        "file": "core/include/qttune/signals.h",
+        "quote": "core/include/qttune/signals.h",
+        "cites_line": false
+      },
+      {
+        "claim": "8. **`core/src/signal_sets.cpp`: channel validation.**\n   - The 11-bit versus 29-bit consistency is not checked: an rx of `0x7E8` paired with a 29-bit tx is accepted, and `resolve_channels` then forces `CAN_29BIT_ID` onto the 11-bit filter pattern.\n   - `rx == tx` is also not rejected.\n   - The validator therefore accepts declarations that will register a filter which can never match.",
+        "file": "core/src/signal_sets.cpp",
+        "quote": "core/src/signal_sets.cpp",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

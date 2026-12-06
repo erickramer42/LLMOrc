@@ -1,0 +1,33 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070138_6e8f71",
+    "created_utc": "2026-11-22T07:01:38.517534+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "Q",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "{\n  \"findings\": [\n    {\n      \"claim\": \"read_frame tests num before rc: the status checks run only inside the num == 0 branch, so a read_msgs call that returns a hard-error status with num still nonzero is delivered as a frame. num starts at 1, so a vendor that leaves pNumMsgs untouched on error turns the zero-filled msg into a delivered frame and the link reads as healthy.\",\n      \"file\": \"core/src/j2534_loader.cpp\",\n      \"quote\": \"    if (num == 0) {\"\n    }\n  ]\n}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "read_frame tests num before rc: the status checks run only inside the num == 0 branch, so a read_msgs call that returns a hard-error status with num still nonzero is delivered as a frame. num starts at 1, so a vendor that leaves pNumMsgs untouched on error turns the zero-filled msg into a delivered frame and the link reads as healthy.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "    if (num == 0) {"
+      }
+    ],
+    "call": null
+  }
+}

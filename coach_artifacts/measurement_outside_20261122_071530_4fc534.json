@@ -1,0 +1,27 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071530_4fc534",
+    "created_utc": "2026-11-22T07:15:30.839123+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "init_noops_cf03331",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "5fc3e3e287db3dda64612b472af0fbb5cef458231b6e92339ece24e2fb5322dc",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "c7f100e43777336ffe89556909ad413c5e2f9c4ebe38847b8877678cfc57450e",
+    "proposal": "refactor(core): ecuio_init and ecuio_shutdown are optional no-ops"
+  },
+  "outputs": {
+    "reply": "No findings.\n\nThe refactor preserves behavior. The old `ecuio_init` ignored its `compare_exchange_strong` result and always returned `ECUIO_OK`, so `m_initialized` was always `true`. That means every `Bridge.coreInitialized` guard in QML was already a constant `true`, and the \"Core init failed\" branch could never be reached. Removing those guards changes nothing, and calling `ecuio_shutdown()` unconditionally in the destructor is safe because it is now an empty function.\n\nThe diff alone can't confirm that no other references remain to `Bridge.coreInitialized`, `coreInitializedChanged`, or `g_initialized`, for example in other QML files, tests, or the rest of `core.cpp`. A leftover QML binding would evaluate to `undefined` and silently disable a control. A leftover C++ reference would fail to compile. A quick grep before merging would rule both out.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [],
+    "call": null
+  }
+}

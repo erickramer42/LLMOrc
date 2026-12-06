@@ -1,0 +1,27 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071534_1eff8f",
+    "created_utc": "2026-11-22T07:15:34.557444+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "init_noops_cf03331",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "ed810f773c3271a9a402b056b7ef1ed980f4358c22b4108b294532ea95e51091",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "c7f100e43777336ffe89556909ad413c5e2f9c4ebe38847b8877678cfc57450e",
+    "proposal": "refactor(core): ecuio_init and ecuio_shutdown are optional no-ops"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": []}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [],
+    "call": null
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071436_74d0d2",
+    "created_utc": "2026-11-22T07:14:36.517199+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "74baa0a3f27dfdf9053f139118b485a027a1e5afb1028935804d94118ae18a15",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n**1. `core/src/j2534_loader.cpp:540` and `:560–563`: hard failures are lost, and uninitialized data can be delivered as a frame.**\nThe hard-failure branch now only runs when `num == 0`. But `num` starts at `1` (line 537), and many J2534 drivers return an error such as `ERR_DEVICE_NOT_CONNECTED`, `ERR_INVALID_CHANNEL_ID` or `ERR_FAILED` without writing `*pNumMsgs`. In that case `num` is still 1, so:\n- `QT_ERR_TRANSPORT_HARD_FAILURE` is never returned. The ADR-0013 degrade-vs-fail decision never fires, and the poll loop keeps spinning on a dead device.\n- The code then reads `msg`, which the driver never filled. `DataSize`, `Data`, `RxStatus` and `Timestamp` are stale or uninitialized. The clamp prevents an overflow, but garbage is still reported with `*got_frame = true` and `QT_OK`.\n\nEven when a driver does set `num > 0`, returning `QT_OK` for a hard-error `rc` hides the error. Only `kPtStatusNoError` and `ERR_TIMEOUT` (a partial read) should be allowed to pass data through. Other codes should either be returned after the frame is delivered or treated as failure. Separately, `num` should be reset (or `msg` zeroed) before the call so you can trust that the driver actually wrote a message.\n\n**2. `core/src/j2534_loader.cpp:564–570`: an indication drop can swallow an error status.**\nWhen `num > 0` and `RxStatus` has `TX_INDICATION` or `TX_MSG_TYPE` set, the function returns `QT_OK` no matter what `rc` is. A hard error that arrives alongside an echo or indication is silently thrown away. This follows from finding 1, but it is a separate path that needs the same `rc` check.\n\n**3. `core/src/j2534_loader.cpp:564–565`: the indication filter is incomplete or too broad.**\n- Other non-data indications are not filtered. For example, ISO 15765 `START_OF_MESSAGE` first-frame indications usually have `DataSize` equal to the header only. These are now delivered as real frames.\n- Filtering on `TX_MSG_TYPE` drops every loopback echo unconditionally. If any caller enables `LOOPBACK` on purpose, that is a silent behavior change.\n\nThe comment says this matches \"the surrogate child's filter\", but no child-side code is in this diff, so that claim can't be checked here.\n\n**4. `core/src/j2534_loader.cpp:548–556`: `ERR_BUFFER_EMPTY` is treated as idle only when `num == 0`.**\nThis is fine as written. However, because of finding 1, a driver that leaves `num == 1` with `ERR_BUFFER_EMPTY` takes the delivery path and reports a phantom frame built from an unfilled `msg`. This is exactly the case \"Finding 1\" claims to fix.\n\n**5. The PR description does not match the diff.**\nThe description says \"retire shared ring, single-thread child over pipe\", but the diff only changes the J2534 read-status handling in the in-process loader. Either the surrogate and pipe changes are missing from this PR, or this behavior change is shipping under an unrelated title and won't get the review it needs.\n\n**6. `core/src/j2534_loader.cpp:571–582`: design-rationale comments were removed (minor, not a bug).**\nThe comments that were deleted explained why `arbitration_id` is hard-coded to 0 (the message-ID gate deliberately never matches on this path), why timestamps are vendor units passed through untranslated, and why the clamp exists. Without them, a hard-coded `arbitration_id = 0` looks like a bug to the next reader. Unlike the ADR comment that was dropped, these explain behavior that is still present.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "**1. `core/src/j2534_loader.cpp:540` and `:560–563`: hard failures are lost, and uninitialized data can be delivered as a frame.**\nThe hard-failure branch now only runs when `num == 0`. But `num` starts at `1` (line 537), and many J2534 drivers return an error such as `ERR_DEVICE_NOT_CONNECTED`, `ERR_INVALID_CHANNEL_ID` or `ERR_FAILED` without writing `*pNumMsgs`. In that case `num` is still 1, so:\n- `QT_ERR_TRANSPORT_HARD_FAILURE` is never returned. The ADR-0013 degrade-vs-fail decision never fires, and the poll loop keeps spinning on a dead device.\n- The code then reads `msg`, which the driver never filled. `DataSize`, `Data`, `RxStatus` and `Timestamp` are stale or uninitialized. The clamp prevents an overflow, but garbage is still reported with `*got_frame = true` and `QT_OK`.\n\nEven when a driver does set `num > 0`, returning `QT_OK` for a hard-error `rc` hides the error. Only `kPtStatusNoError` and `ERR_TIMEOUT` (a partial read) should be allowed to pass data through. Other codes should either be returned after the frame is delivered or treated as failure. Separately, `num` should be reset (or `msg` zeroed) before the call so you can trust that the driver actually wrote a message.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:540",
+        "cites_line": true
+      },
+      {
+        "claim": "**2. `core/src/j2534_loader.cpp:564–570`: an indication drop can swallow an error status.**\nWhen `num > 0` and `RxStatus` has `TX_INDICATION` or `TX_MSG_TYPE` set, the function returns `QT_OK` no matter what `rc` is. A hard error that arrives alongside an echo or indication is silently thrown away. This follows from finding 1, but it is a separate path that needs the same `rc` check.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:564–570",
+        "cites_line": true
+      },
+      {
+        "claim": "**3. `core/src/j2534_loader.cpp:564–565`: the indication filter is incomplete or too broad.**\n- Other non-data indications are not filtered. For example, ISO 15765 `START_OF_MESSAGE` first-frame indications usually have `DataSize` equal to the header only. These are now delivered as real frames.\n- Filtering on `TX_MSG_TYPE` drops every loopback echo unconditionally. If any caller enables `LOOPBACK` on purpose, that is a silent behavior change.\n\nThe comment says this matches \"the surrogate child's filter\", but no child-side code is in this diff, so that claim can't be checked here.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:564–565",
+        "cites_line": true
+      },
+      {
+        "claim": "**4. `core/src/j2534_loader.cpp:548–556`: `ERR_BUFFER_EMPTY` is treated as idle only when `num == 0`.**\nThis is fine as written. However, because of finding 1, a driver that leaves `num == 1` with `ERR_BUFFER_EMPTY` takes the delivery path and reports a phantom frame built from an unfilled `msg`. This is exactly the case \"Finding 1\" claims to fix.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:548–556",
+        "cites_line": true
+      },
+      {
+        "claim": "**5. The PR description does not match the diff.**\nThe description says \"retire shared ring, single-thread child over pipe\", but the diff only changes the J2534 read-status handling in the in-process loader. Either the surrogate and pipe changes are missing from this PR, or this behavior change is shipping under an unrelated title and won't get the review it needs.",
+        "file": "",
+        "quote": "",
+        "cites_line": false
+      },
+      {
+        "claim": "**6. `core/src/j2534_loader.cpp:571–582`: design-rationale comments were removed (minor, not a bug).**\nThe comments that were deleted explained why `arbitration_id` is hard-coded to 0 (the message-ID gate deliberately never matches on this path), why timestamps are vendor units passed through untranslated, and why the clamp exists. Without them, a hard-coded `arbitration_id = 0` looks like a bug to the next reader. Unlike the ADR comment that was dropped, these explain behavior that is still present.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:571–582",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

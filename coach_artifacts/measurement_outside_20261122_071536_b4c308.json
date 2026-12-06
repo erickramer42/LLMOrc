@@ -1,0 +1,52 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071536_b4c308",
+    "created_utc": "2026-11-22T07:15:36.287653+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "82e1db4c995d174dce30b4802bb2df81a3cf88c3918905ad70285efbd08bea20",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "Most of the new code is sound: the channel count is clamped before indexing `m_supportGeneration`, the dropped list is bounded by `ECUIO_SUPPORT_MAX_DROPPED`, and the key loop is bounded by `sizeof(d.request)`. The findings below are mostly comment and robustness issues.\n\n1. **app/qttunebridge.cpp:4–6. The comment claims tests that the diff doesn't add.** The header comment now says test_bridge covers \"the activity log's session and ECU lines\". The comment above `channelSupportText` (~line 958) also says it is static \"so test_bridge pins the wording\". But the PR adds no test, and there is no `BridgeTest.*` case for `channelSupportText`. Either add the tests (probed/complete/partial/no-answer, dropped overflow, each drop reason) or don't claim the coverage.\n\n2. **app/qttunebridge.cpp:939–955. Polling can skip updates, contrary to the doc comment.** The comment promises a log line \"once per update: the probe's walk ending, and each request it drops\". But `pollChannelSupport` only compares against the last generation it saw, on a 100 ms tick. If the generation advances more than once between ticks, only the final snapshot is logged. Examples are the walk finishing and a drop landing in the same window, or several drops in a burst. Nothing is lost from the final state, because each line re-lists all drops. However, the log does not record each update or its order. Either reword the comment (\"the latest state, when it changes\") or have the library queue or notify per update.\n\n3. **app/qttunebridge.cpp:~1011. The NRC text is built from `d.request[0]` even when `d.length == 0`.** The key loop correctly respects `d.length`, but the NRC string always reads `request[0]`. A zero-length entry would print an empty key followed by `\" (… 7F 00 xx)\"`, which is misleading. This happens for every reason, including `ECUIO_DROP_BITMAP`, where `nrc` is unused but still built. Build `nrc` only when `d.length > 0` and the reason uses it.\n\n4. **app/qttunebridge.cpp:516–521. If `ecuio_session_get_info` fails, support logging is silently off for the whole session.** `m_channelCount` stays 0, so `pollChannelSupport` never queries any channel, and nothing tells the user why the ECU lines are missing. The failure is otherwise ignored here too (pre-existing behavior), but the new feature now depends on it. At least log the failure, or fall back to a sensible channel count.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **app/qttunebridge.cpp:4–6. The comment claims tests that the diff doesn't add.** The header comment now says test_bridge covers \"the activity log's session and ECU lines\". The comment above `channelSupportText` (~line 958) also says it is static \"so test_bridge pins the wording\". But the PR adds no test, and there is no `BridgeTest.*` case for `channelSupportText`. Either add the tests (probed/complete/partial/no-answer, dropped overflow, each drop reason) or don't claim the coverage.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "channelSupportText",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **app/qttunebridge.cpp:939–955. Polling can skip updates, contrary to the doc comment.** The comment promises a log line \"once per update: the probe's walk ending, and each request it drops\". But `pollChannelSupport` only compares against the last generation it saw, on a 100 ms tick. If the generation advances more than once between ticks, only the final snapshot is logged. Examples are the walk finishing and a drop landing in the same window, or several drops in a burst. Nothing is lost from the final state, because each line re-lists all drops. However, the log does not record each update or its order. Either reword the comment (\"the latest state, when it changes\") or have the library queue or notify per update.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "pollChannelSupport",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **app/qttunebridge.cpp:~1011. The NRC text is built from `d.request[0]` even when `d.length == 0`.** The key loop correctly respects `d.length`, but the NRC string always reads `request[0]`. A zero-length entry would print an empty key followed by `\" (… 7F 00 xx)\"`, which is misleading. This happens for every reason, including `ECUIO_DROP_BITMAP`, where `nrc` is unused but still built. Build `nrc` only when `d.length > 0` and the reason uses it.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "ECUIO_DROP_BITMAP",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **app/qttunebridge.cpp:516–521. If `ecuio_session_get_info` fails, support logging is silently off for the whole session.** `m_channelCount` stays 0, so `pollChannelSupport` never queries any channel, and nothing tells the user why the ECU lines are missing. The failure is otherwise ignored here too (pre-existing behavior), but the new feature now depends on it. At least log the failure, or fall back to a sensible channel count.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "ecuio_session_get_info",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

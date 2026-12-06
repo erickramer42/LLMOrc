@@ -1,0 +1,33 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070138_e0f015",
+    "created_utc": "2026-11-22T07:01:38.611979+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "Q",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "{\n  \"findings\": [\n    {\n      \"claim\": \"j2534_worker sets sched_mode whenever t->sched.count is nonzero and tests it before t->poll_pid, so under a profile with mux defs a ?poll= request is silently ignored: the scheduler branch always wins and the URI's poll_pid is never requested on its own.\",\n      \"file\": \"core/src/j2534_transport.cpp\",\n      \"quote\": \"    const bool sched_mode = (t->sched.count > 0);\"\n    }\n  ]\n}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "j2534_worker sets sched_mode whenever t->sched.count is nonzero and tests it before t->poll_pid, so under a profile with mux defs a ?poll= request is silently ignored: the scheduler branch always wins and the URI's poll_pid is never requested on its own.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "    const bool sched_mode = (t->sched.count > 0);"
+      }
+    ],
+    "call": null
+  }
+}

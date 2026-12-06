@@ -768,6 +768,11 @@ changed.
   is done, ready, waiting, red or skipped. Its state file under the
   records makes a rerun idempotent; nothing is written to git or
   GitHub. Tests 685.
+- The twenty-sixth measurement scored (ADR-0002, Twenty-Sixth
+  Measurement: The Checks Do Not Separate a Strong Reviewer's
+  Findings): the claim rule fails for both outside reviewers except
+  `gpt-oss:20b`'s quoted findings, and the line-number trigger does not
+  fire, so nothing ships. Its 158 records are committed.
 
 ## Features and measurements, in detail
 

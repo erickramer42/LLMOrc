@@ -1,0 +1,76 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071447_efc614",
+    "created_utc": "2026-11-22T07:14:47.819810+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "a813d60b83b381b078c880ac16677af0283b0e8ccb7b9219a2ca57950fe9a413",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "# PR review: profile-declared CAN channels and Win32 surrogate auto-deploy\n\nLine numbers are approximate, taken from the hunk headers.\n\n## Findings\n\n**1. `app/CMakeLists.txt` ~line 99 (`list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)`): configure fails when no surrogate exists.**\nIf `build-win32` hasn't been built, `file(GLOB)` returns nothing and the Release `EXISTS` check is false, so `_sur_found` is empty. `list(GET)` on an empty list is a hard CMake error (\"list GET given empty list\"). As a result:\n- Configure aborts instead of reaching the `elseif(WIN32)` STATUS branch.\n- Every Windows developer without a Win32 tree now gets a broken configure.\n- The \"Neither -> STATUS message, no copy\" path in the comment is unreachable.\n\nThe fix is to guard the `list(GET)` with `if(_sur_found)`.\n\n**2. `app/CMakeLists.txt` ~lines 95–101: auto-detect picks a config without regard to the active build.**\nIf Release is absent, the glob's first entry wins, which is lexicographic order, so usually `Debug`. That choice is made once at configure time and doesn't depend on the config being built. It is also not re-run when `build-win32` is rebuilt in another config. The surrogate deployed can silently differ from the one the developer expects. This is lower severity, but the \"Release preferred\" claim only holds when Release exists.\n\n**3. `core/src/j2534_transport.cpp` ~line 451 (`?poll=` loop, `t->chans[0].tx_id`): poll requests go to CAN ID 0 when there is no channel.**\nWith a raw profile and `?poll=<pid>` but no `?filter=`, `resolve_channels` produces `chan_count == 0`. `chans[0]` stays zero-initialized, so:\n- Requests are built with `tx_id = 0` and `addr_flags = 0`.\n- Before this PR, `t->tx_id` defaulted to `0x7E0`, or to `?txid=`, and the poll loop used it.\n\nThis is a regression in the raw-profile debugging path. It also makes the `resolve_channels` comment false: it says a lone `?txid=` \"stored a tx nothing used\", but the poll loop did use it. Now `?txid=` is silently dropped in that mode.\n\n**4. `core/src/j2534_transport.cpp` ~line 172 (struct members removed): error-state reporting may be lost or broken.**\n`last_error_state`, `backoff_ms` and `cached_health` are deleted from `qttune_j2534_transport`. The diff does not remove any uses of them. Meanwhile, the `pump_one` doc comment still says \"the worker consumes this to update error-state atomics\". Either of these follows:\n- Remaining references, such as a health or status query reading `last_error_state`, fail to compile.\n- The health publication was dropped, and callers can no longer observe `QT_ERR_TRANSPORT_HARD_FAILURE` or backoff state.\n\nEither way, this is an unrelated behavior change hidden in the refactor.\n\n**5. `core/src/j2534_transport.cpp` ~line 826 (`t->set = set;` in attach): the signal set is frozen at attach and can go stale.**\nPreviously the set was read in `j2534_start`. Now both the scheduler and the raw `set` pointer are captured at attach, and the worker dereferences `t->set` (in `rx_for_pid`) for the life of the transport. If the session's active signal set can be replaced between attach and start, or while running:\n- The scheduler and channel table reflect the old profile.\n- If the old set is not static (for example a future plugin set), `t->set` dangles and the worker reads freed memory.\n\nEither re-resolve at start or document and enforce that the set is immutable once a transport is attached.\n\n**6. `core/include/qttune/signals.h` ~lines 89–94 and `core/src/signal_sets.cpp` ~line 89: new struct members are read without checking `version`.**\n`QttuneSignalSet` grew two members, and `kObd2Set` bumped `version` to 2. However, `qttune_validate_signal_set` and `resolve_channels` read `channel_count` and `channels` unconditionally. Any set built against the old 3-member layout reads past the end of its object. That includes a separately compiled plugin, or any binary not rebuilt with the new header. The version field exists precisely to gate this, so the new fields should only be read when `version >= 2`.\n\nRelatedly, check that nothing else validates `version == 1`. If something does, the obd2 set's bump to 2 will now be rejected.\n\n**7. `core/src/j2534_transport.cpp` ~lines 229–240 (`?filter=` branch of `resolve_channels`): rx and tx can come from different channels.**\nWhen `?filter=` is given without `?txid=`, the tx is taken from `set->channels[0].tx_id` even though the rx is the URI's, not channel 0's. With a multi-channel profile and `?filter=` naming channel 2's rx, the flow-control filter and all requests target channel 0's tester ID. That yields mismatched FC frames and no responses. The fallback should use the declared channel whose `rx_id` matches `params.rx_id`, and only use `J2534_TX_ID_DEFAULT` if none matches.\n\n**8. `core/src/signal_sets.cpp` ~line 95: the validator accepts `rx_id == tx_id`.**\nA declaration where rx and tx are the same ID passes validation. It would register a flow-control filter whose FC ID equals its own match pattern, which makes the transport respond to its own traffic. The validator is the stated enforcement point, so it should reject this.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "**1. `app/CMakeLists.txt` ~line 99 (`list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)`): configure fails when no surrogate exists.**\nIf `build-win32` hasn't been built, `file(GLOB)` returns nothing and the Release `EXISTS` check is false, so `_sur_found` is empty. `list(GET)` on an empty list is a hard CMake error (\"list GET given empty list\"). As a result:\n- Configure aborts instead of reaching the `elseif(WIN32)` STATUS branch.\n- Every Windows developer without a Win32 tree now gets a broken configure.\n- The \"Neither -> STATUS message, no copy\" path in the comment is unreachable.\n\nThe fix is to guard the `list(GET)` with `if(_sur_found)`.",
+        "file": "app/CMakeLists.txt",
+        "quote": "list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)",
+        "cites_line": true
+      },
+      {
+        "claim": "**2. `app/CMakeLists.txt` ~lines 95–101: auto-detect picks a config without regard to the active build.**\nIf Release is absent, the glob's first entry wins, which is lexicographic order, so usually `Debug`. That choice is made once at configure time and doesn't depend on the config being built. It is also not re-run when `build-win32` is rebuilt in another config. The surrogate deployed can silently differ from the one the developer expects. This is lower severity, but the \"Release preferred\" claim only holds when Release exists.",
+        "file": "app/CMakeLists.txt",
+        "quote": "app/CMakeLists.txt",
+        "cites_line": true
+      },
+      {
+        "claim": "**3. `core/src/j2534_transport.cpp` ~line 451 (`?poll=` loop, `t->chans[0].tx_id`): poll requests go to CAN ID 0 when there is no channel.**\nWith a raw profile and `?poll=<pid>` but no `?filter=`, `resolve_channels` produces `chan_count == 0`. `chans[0]` stays zero-initialized, so:\n- Requests are built with `tx_id = 0` and `addr_flags = 0`.\n- Before this PR, `t->tx_id` defaulted to `0x7E0`, or to `?txid=`, and the poll loop used it.\n\nThis is a regression in the raw-profile debugging path. It also makes the `resolve_channels` comment false: it says a lone `?txid=` \"stored a tx nothing used\", but the poll loop did use it. Now `?txid=` is silently dropped in that mode.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "**4. `core/src/j2534_transport.cpp` ~line 172 (struct members removed): error-state reporting may be lost or broken.**\n`last_error_state`, `backoff_ms` and `cached_health` are deleted from `qttune_j2534_transport`. The diff does not remove any uses of them. Meanwhile, the `pump_one` doc comment still says \"the worker consumes this to update error-state atomics\". Either of these follows:\n- Remaining references, such as a health or status query reading `last_error_state`, fail to compile.\n- The health publication was dropped, and callers can no longer observe `QT_ERR_TRANSPORT_HARD_FAILURE` or backoff state.\n\nEither way, this is an unrelated behavior change hidden in the refactor.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "QT_ERR_TRANSPORT_HARD_FAILURE",
+        "cites_line": true
+      },
+      {
+        "claim": "**5. `core/src/j2534_transport.cpp` ~line 826 (`t->set = set;` in attach): the signal set is frozen at attach and can go stale.**\nPreviously the set was read in `j2534_start`. Now both the scheduler and the raw `set` pointer are captured at attach, and the worker dereferences `t->set` (in `rx_for_pid`) for the life of the transport. If the session's active signal set can be replaced between attach and start, or while running:\n- The scheduler and channel table reflect the old profile.\n- If the old set is not static (for example a future plugin set), `t->set` dangles and the worker reads freed memory.\n\nEither re-resolve at start or document and enforce that the set is immutable once a transport is attached.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "**6. `core/include/qttune/signals.h` ~lines 89–94 and `core/src/signal_sets.cpp` ~line 89: new struct members are read without checking `version`.**\n`QttuneSignalSet` grew two members, and `kObd2Set` bumped `version` to 2. However, `qttune_validate_signal_set` and `resolve_channels` read `channel_count` and `channels` unconditionally. Any set built against the old 3-member layout reads past the end of its object. That includes a separately compiled plugin, or any binary not rebuilt with the new header. The version field exists precisely to gate this, so the new fields should only be read when `version >= 2`.\n\nRelatedly, check that nothing else validates `version == 1`. If something does, the obd2 set's bump to 2 will now be rejected.",
+        "file": "core/include/qttune/signals.h",
+        "quote": "core/include/qttune/signals.h",
+        "cites_line": true
+      },
+      {
+        "claim": "**7. `core/src/j2534_transport.cpp` ~lines 229–240 (`?filter=` branch of `resolve_channels`): rx and tx can come from different channels.**\nWhen `?filter=` is given without `?txid=`, the tx is taken from `set->channels[0].tx_id` even though the rx is the URI's, not channel 0's. With a multi-channel profile and `?filter=` naming channel 2's rx, the flow-control filter and all requests target channel 0's tester ID. That yields mismatched FC frames and no responses. The fallback should use the declared channel whose `rx_id` matches `params.rx_id`, and only use `J2534_TX_ID_DEFAULT` if none matches.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "**8. `core/src/signal_sets.cpp` ~line 95: the validator accepts `rx_id == tx_id`.**\nA declaration where rx and tx are the same ID passes validation. It would register a flow-control filter whose FC ID equals its own match pattern, which makes the transport respond to its own traffic. The validator is the stated enforcement point, so it should reject this.",
+        "file": "core/src/signal_sets.cpp",
+        "quote": "core/src/signal_sets.cpp",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

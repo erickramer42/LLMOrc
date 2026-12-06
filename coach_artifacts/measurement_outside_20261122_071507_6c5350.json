@@ -1,0 +1,112 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071507_6c5350",
+    "created_utc": "2026-11-22T07:15:07.090889+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "coalescing_e0c4c31",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "9a21583df3326e19a60809b0335f9aeeb1762e4b8632dac3d67587b60aa4c0c7",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b",
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n1. **`app/qttunebridge.cpp`, `handleFrameInternal`: `m_stagingBuffer.clear()` runs on every frame.**\n   The buffer is wiped on every frame, so each 100 ms tick applies only the last frame's decoded values. Values decoded from earlier frames in the window are dropped. This only works if every frame carries every signal. With real data, where signals are spread across different messages, most updates are lost. The buffer should merge per signal id (latest value wins) and be cleared only in the timer slot.\n\n2. **`app/qttunebridge.cpp`, `handleFrameInternal`: every signal is decoded from every frame.**\n   The loop runs `qttune_decode_signal` for every def in the signal set against every frame. Nothing checks that the frame's arbitration ID matches the message the signal belongs to. Unrelated frames will write garbage into signals. Unless `qttune_decode_signal` filters by ID internally, which this diff doesn't show, this is wrong.\n\n3. **`app/qttunebridge.cpp`, `qttune_decode_signal(&def, frame->data, 8, &val)`: the length is hard-coded to 8.**\n   It should be `frame->data_length`. For frames with DLC < 8, the decoder reads bytes past the valid payload, which are stale or uninitialized. It then reports success and stores a bogus value.\n\n4. **`app/qttunebridge.cpp`, `handleFrameInternal`: no null check on the signal set.**\n   `qttune_mock_signal_set()` is dereferenced (`set->count`, `set->defs[i]`) without checking for null. `setSignalSet` does guard against `!sigSet || !sigSet->defs`, so the two code paths are inconsistent. The decode path also hard-codes the mock set instead of using the set the model was loaded with.\n\n5. **`app/qttunebridge.cpp`, `connectSession`: the `m_lastReportedDropped = 0` reset was removed.**\n   `m_droppedFrames` is reset to 0, but the GUI-side mirror keeps the old session's value and `droppedFramesChanged` is never emitted for the reset. As a result:\n   - The status bar keeps showing the previous session's drop count until the counter changes again.\n   - If the new count happens to equal the stale mirror, the change is never reported.\n\n6. **`app/qttunebridge.cpp`, `disconnectSession` / `connectSession`: the staging buffer is never cleared or flushed.**\n   On disconnect the timer is stopped but `m_stagingBuffer` keeps its contents. On reconnect, `setSignalSet` resets the model, and the first timer tick then applies the previous session's stale values. The buffer should be cleared on disconnect or connect.\n\n7. **`app/qttunebridge.cpp`, `SignalListModel::setSignalSet`: `subscribedCountChanged` is not emitted.**\n   `m_subscribedCount` is reset and recounted inside a model reset, but the NOTIFY signal is never emitted. The \"Subscribed: %1 signals\" label in `LiveViewPage.qml` stays stale, showing 0 on first connect, until the user toggles a checkbox.\n\n8. **`app/qttunebridge.cpp`, `onFrame` / `handleFrameInternal`: frame count is no longer capped.**\n   The `m_currentFrameCount >= MaxFrames` check was replaced by the in-flight bound, but `m_currentFrameCount` still increments without limit. Meanwhile the model evicts down to 10 000 rows. `frameCount` and `maxFrameCount()` no longer reflect what the model holds, so any QML comparing them (for example a \"buffer full\" indicator) is now wrong.\n\n9. **`app/qttunebridge.cpp`, `FrameListModel::appendFrame`: eviction is O(n) per frame, not a ring buffer.**\n   The new comment in `onFrame` says \"the model handles total memory via its own ring eviction\". In fact, eviction is `m_frames.erase(m_frames.begin())` on a `std::vector<QVariantMap>`. Once the model is full, every incoming frame shifts about 10 000 maps, which is O(n) per frame on the GUI thread. A deque or real ring buffer is needed. The removed header comment claiming \"O(1) amortized, back-eviction\" was also inaccurate.\n\n10. **`app/qttunebridge.cpp` / `.h`, `forceFrameCountForTesting`:**\n    - It changes `m_currentFrameCount` without emitting `frameCountChanged`, so bound QML never updates.\n    - It is a `Q_INVOKABLE` on the production QML singleton, so any QML can corrupt the frame counter.\n    - It should be kept out of the production build (compiled only for tests or behind a define) and should emit the notify signal.\n\n11. **`app/qttunebridge.cpp`, `SignalListModel::updateValues`:**\n    - Unsubscribed signals are skipped, so re-checking a signal shows a stale value until its next update.\n    - The lookup is O(values × entries) per tick. A map from id to row would avoid the nested loop.\n    - The declared `valuesUpdated()` signal is never emitted.\n\n12. **`app/qttunebridge.cpp`, `setSignalSet`: missing include for `strncpy`.**\n    `strncpy` is used without `#include <cstring>`; it currently compiles only through transitive includes. The `const void*` parameter also throws away type safety for no benefit, since `qttune/signals.h` is already included in the .cpp and could be forward-included in the header.\n\n13. **`app/qml/LiveViewPage.qml`, CheckBox `checked: model.subscribed`:**\n    Clicking the CheckBox sets `checked` imperatively, which breaks the binding. Later model-side changes to `subscribed` will not be reflected in that delegate until it is recreated. Use `onToggled: { toggleSubscribed(index); checked = Qt.binding(() => model.subscribed) }` or make the model the only writer.\n\n14. **`app/qml/Main.qml`, `ThemedTabButton`:**\n    - The comment says \"selected highlight below\", but no highlight exists.\n    - The background is the same `Theme.surface` for checked and unchecked tabs, so the only selection cue is the text color.\n    - A trailing space follows `LiveViewPage {}`.\n\n    These are minor.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/qttunebridge.cpp`, `handleFrameInternal`: `m_stagingBuffer.clear()` runs on every frame.**\n   The buffer is wiped on every frame, so each 100 ms tick applies only the last frame's decoded values. Values decoded from earlier frames in the window are dropped. This only works if every frame carries every signal. With real data, where signals are spread across different messages, most updates are lost. The buffer should merge per signal id (latest value wins) and be cleared only in the timer slot.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_stagingBuffer.clear()",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **`app/qttunebridge.cpp`, `handleFrameInternal`: every signal is decoded from every frame.**\n   The loop runs `qttune_decode_signal` for every def in the signal set against every frame. Nothing checks that the frame's arbitration ID matches the message the signal belongs to. Unrelated frames will write garbage into signals. Unless `qttune_decode_signal` filters by ID internally, which this diff doesn't show, this is wrong.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **`app/qttunebridge.cpp`, `qttune_decode_signal(&def, frame->data, 8, &val)`: the length is hard-coded to 8.**\n   It should be `frame->data_length`. For frames with DLC < 8, the decoder reads bytes past the valid payload, which are stale or uninitialized. It then reports success and stores a bogus value.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "qttune_decode_signal(&def, frame->data, 8, &val)",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **`app/qttunebridge.cpp`, `handleFrameInternal`: no null check on the signal set.**\n   `qttune_mock_signal_set()` is dereferenced (`set->count`, `set->defs[i]`) without checking for null. `setSignalSet` does guard against `!sigSet || !sigSet->defs`, so the two code paths are inconsistent. The decode path also hard-codes the mock set instead of using the set the model was loaded with.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "qttune_mock_signal_set()",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`app/qttunebridge.cpp`, `connectSession`: the `m_lastReportedDropped = 0` reset was removed.**\n   `m_droppedFrames` is reset to 0, but the GUI-side mirror keeps the old session's value and `droppedFramesChanged` is never emitted for the reset. As a result:\n   - The status bar keeps showing the previous session's drop count until the counter changes again.\n   - If the new count happens to equal the stale mirror, the change is never reported.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_lastReportedDropped = 0",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **`app/qttunebridge.cpp`, `disconnectSession` / `connectSession`: the staging buffer is never cleared or flushed.**\n   On disconnect the timer is stopped but `m_stagingBuffer` keeps its contents. On reconnect, `setSignalSet` resets the model, and the first timer tick then applies the previous session's stale values. The buffer should be cleared on disconnect or connect.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "7. **`app/qttunebridge.cpp`, `SignalListModel::setSignalSet`: `subscribedCountChanged` is not emitted.**\n   `m_subscribedCount` is reset and recounted inside a model reset, but the NOTIFY signal is never emitted. The \"Subscribed: %1 signals\" label in `LiveViewPage.qml` stays stale, showing 0 on first connect, until the user toggles a checkbox.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "SignalListModel::setSignalSet",
+        "cites_line": false
+      },
+      {
+        "claim": "8. **`app/qttunebridge.cpp`, `onFrame` / `handleFrameInternal`: frame count is no longer capped.**\n   The `m_currentFrameCount >= MaxFrames` check was replaced by the in-flight bound, but `m_currentFrameCount` still increments without limit. Meanwhile the model evicts down to 10 000 rows. `frameCount` and `maxFrameCount()` no longer reflect what the model holds, so any QML comparing them (for example a \"buffer full\" indicator) is now wrong.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_currentFrameCount >= MaxFrames",
+        "cites_line": false
+      },
+      {
+        "claim": "9. **`app/qttunebridge.cpp`, `FrameListModel::appendFrame`: eviction is O(n) per frame, not a ring buffer.**\n   The new comment in `onFrame` says \"the model handles total memory via its own ring eviction\". In fact, eviction is `m_frames.erase(m_frames.begin())` on a `std::vector<QVariantMap>`. Once the model is full, every incoming frame shifts about 10 000 maps, which is O(n) per frame on the GUI thread. A deque or real ring buffer is needed. The removed header comment claiming \"O(1) amortized, back-eviction\" was also inaccurate.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_frames.erase(m_frames.begin())",
+        "cites_line": false
+      },
+      {
+        "claim": "10. **`app/qttunebridge.cpp` / `.h`, `forceFrameCountForTesting`:**\n    - It changes `m_currentFrameCount` without emitting `frameCountChanged`, so bound QML never updates.\n    - It is a `Q_INVOKABLE` on the production QML singleton, so any QML can corrupt the frame counter.\n    - It should be kept out of the production build (compiled only for tests or behind a define) and should emit the notify signal.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "forceFrameCountForTesting",
+        "cites_line": false
+      },
+      {
+        "claim": "11. **`app/qttunebridge.cpp`, `SignalListModel::updateValues`:**\n    - Unsubscribed signals are skipped, so re-checking a signal shows a stale value until its next update.\n    - The lookup is O(values × entries) per tick. A map from id to row would avoid the nested loop.\n    - The declared `valuesUpdated()` signal is never emitted.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "SignalListModel::updateValues",
+        "cites_line": false
+      },
+      {
+        "claim": "12. **`app/qttunebridge.cpp`, `setSignalSet`: missing include for `strncpy`.**\n    `strncpy` is used without `#include <cstring>`; it currently compiles only through transitive includes. The `const void*` parameter also throws away type safety for no benefit, since `qttune/signals.h` is already included in the .cpp and could be forward-included in the header.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "13. **`app/qml/LiveViewPage.qml`, CheckBox `checked: model.subscribed`:**\n    Clicking the CheckBox sets `checked` imperatively, which breaks the binding. Later model-side changes to `subscribed` will not be reflected in that delegate until it is recreated. Use `onToggled: { toggleSubscribed(index); checked = Qt.binding(() => model.subscribed) }` or make the model the only writer.",
+        "file": "app/qml/LiveViewPage.qml",
+        "quote": "onToggled: { toggleSubscribed(index); checked = Qt.binding(() => model.subscribed) }",
+        "cites_line": false
+      },
+      {
+        "claim": "14. **`app/qml/Main.qml`, `ThemedTabButton`:**\n    - The comment says \"selected highlight below\", but no highlight exists.\n    - The background is the same `Theme.surface` for checked and unchecked tabs, so the only selection cue is the text color.\n    - A trailing space follows `LiveViewPage {}`.\n\n    These are minor.",
+        "file": "app/qml/Main.qml",
+        "quote": "app/qml/Main.qml",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

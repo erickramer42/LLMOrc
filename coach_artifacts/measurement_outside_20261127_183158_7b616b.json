@@ -1,0 +1,38 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_183158_7b616b",
+    "created_utc": "2026-11-27T18:31:58.272211+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "**Findings**\n\n| # | File | Approx. line | Issue | Explanation |\n|---|------|--------------|-------|-------------|\n| 1 | `core/src/j2534_transport.cpp` | ~56 | **Missing `channel` field in transport struct** | The `qttune_j2534_transport` struct no longer contains a `channel` member, yet later code refers to `t->channel` (e.g. filter registration, write_frame, disconnect). This will result in a compile‑time error and, if compiled, undefined behavior. |\n| 2 | `core/src/j2534_transport.cpp` | ~648 | **Use of undefined `t->channel` in filter registration** | In `j2534_start`, the loop that registers message filters calls `qttune_j2534_start_msg_filter(t->handle, t->channel, …)`. Because `t->channel` does not exist, this is a compile error. |\n| 3 | `core/src/j2534_transport.cpp` | ~654 | **Use of undefined `t->channel` in write_frame** | The worker uses `qttune_j2534_write_frame(t->handle, t->channel, …)` in both the scheduler and raw‑poll branches. This again depends on a missing `channel` member. |\n| 4 | `core/src/j2534_transport.cpp` | ~720 | **Channel value never stored after connect** | In `j2534_attach`, after `qttune_j2534_connect_channel(handle, …, &channel)`, the local `channel` value is never copied into the transport instance (`t->channel`). Consequently, any later use of `t->channel` would be zero/uninitialized. |\n| 5 | `core/src/j2534_transport.cpp` | ~380 | **Raw‑poll uses potentially zero TX ID** | In the raw‑poll branch of `j2534_worker`, the code builds a Mode‑01 request with `t->chans[0].tx_id`. When no channels are declared (`chan_count == 0`), `t->chans[0].tx_id` remains `0`, causing the request to be sent with an invalid arbitration ID. The code should fall back to `J2534_TX_ID_DEFAULT` or `OBD2_TESTER_ARB_ID` when no channel exists. |\n| 6 | `core/src/j2534_transport.cpp` | ~650 | **Potential misuse of `t->chan_count` during filter registration** | The code registers a filter for each channel using a loop over `t->chan_count`. If `chan_count` is incorrectly set or zero, the loop will be skipped, leaving the device without any filters. While this matches the intended “no‑channel” mode, it still relies on the missing `channel` field and may lead to a silent configuration error. |\n| 7 | `core/src/j2534_transport.cpp` | ~654 | **Worker thread may run with uninitialized `t->channel`** | Because `t->channel` is never set, the worker thread will attempt to write/read using an uninitialized handle, leading to undefined behavior or crashes. |\n\n**Summary**\n\nThe primary problems are the removal of the `channel` member from the transport struct without updating the code that uses it, and the lack of assignment of the actual channel ID after connecting. These compile‑time errors also break runtime behavior, especially for raw polling where a zero TX ID is used. Addressing these issues requires adding a `channel` member back into the struct, storing the channel ID after `qttune_j2534_connect_channel`, and guarding the raw‑poll branch to use a default TX ID when no channel is present. No other functional regressions were detected.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 7923,
+      "eval_count": 6553,
+      "thinking_chars": 21882,
+      "wall_s": 144.4
+    }
+  }
+}

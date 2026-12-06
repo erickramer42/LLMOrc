@@ -1,0 +1,76 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071444_61fdd5",
+    "created_utc": "2026-11-22T07:14:44.579597+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "9cd47876ddd2ee0571336f85ecc256ed7ac918a7d59c773537af8163e7057102",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n**1. `core/src/j2534_transport.cpp`, `j2534_worker`: the return value of `qttune_sched_next` is discarded.**\nThe call `(void)qttune_sched_next(&t->sched, &pid);` ignores the result. If it fails, `pid` stays `0` and the worker still builds and sends a Mode-01 request for PID 0x00 (supported-PIDs bitmap) on every failing cycle. `count > 0` is checked once before the loop, but nothing in this diff guarantees `next` cannot fail later. The worker should skip the write (or `continue` to the deadline sleep) when `next` fails.\n\n**2. `j2534_start`, the `qttune_sched_from_set(&t->sched, t->session->active_signal_set)` line: it dereferences `t->session` without a null check and ignores the `session` parameter.**\n- The function's `session` parameter is still commented out (`/*session*/`), and the code reads through `t->session` instead.\n- The comment relies on the \"store-before-attach reorder\" in `session_create` to make this pointer valid. Any other creation path, or a transport started before attach, dereferences null.\n- If the two pointers can ever differ, the scheduler is enrolled from the wrong session.\n\nEither use the parameter or assert and check `t->session` (and `active_signal_set`) before dereferencing.\n\n**3. `j2534_start`, the same line: `active_signal_set` is read without the session's lock, and the snapshot is frozen.**\nThe worker is lock-free because `sched` is frozen before the thread starts. But the read of `t->session->active_signal_set` is itself not synchronized against a concurrent profile registration or set swap on another thread. Separately, if the obd2 profile registers after `start`, the transport stays in POLL or PASSIVE mode until a stop and restart, with no error or signal. The second point may be intended, but the code does not document or enforce it.\n\n**4. `j2534_worker`, the drain loop: it does not check `stop_requested`, so the worst case is longer than the comment claims.**\nA full drain costs up to `J2534_DRAIN_BUDGET × J2534_DRAIN_READ_TIMEOUT_MS` = 10 × 20 ms = 200 ms of blocking reads. The deadline sleep adds nothing in that case, but stop/detach latency becomes up to about 200 ms plus the write. The constants comment says \"the cycle is never shorter than the 100 ms deadline\", which is true, but the cycle can be twice as long. That lowers the effective request rate under bursts, so the \"8 PIDs every 800 ms\" figure is not a ceiling. Checking `stop_requested` inside the drain loop would bound the shutdown latency.\n\n**5. `J2534_DRAIN_READ_TIMEOUT_MS = 20` is below ISO 15765-4 P2CAN (50 ms).**\nThe comment says 20 ms \"accommodates slow ECUs answering the request we just sent.\" A compliant ECU may take up to 50 ms. Late responses are not lost, since the next cycle's drain picks them up. However:\n- They are consistently dispatched one cycle (about 100 ms) late.\n- The \"first empty read ends the drain\" rule means a slow-but-compliant ECU's response is never read in the cycle it belongs to.\n\nThis is a timing and behaviour mismatch with the stated rationale, not a crash.\n\n**6. `pump_one` (new free function) has external linkage.**\n`bool pump_one(...)` is not `static` and, as far as the diff shows, not in an anonymous namespace. A generic name like that risks an ODR or link collision with other transports, such as a mock or socketcan transport using the same helper name. Make it `static` or put it in an anonymous namespace, matching the file's other internal helpers if they use one.\n\n**7. The scheduler path has no tests, but the header comment says it does.**\nThe file header says the scheduler and drain path is \"covered end-to-end by the Phase 5 obd2 harness tests.\" The `j2534_start` comment says this path is \"inert until Phase 5.\" So this PR ships the round-robin, drain budget, deadline sleep and the new `QT_ERR_NO_TRANSPORT` rejection with no coverage. None of the existing fake-driver tests can enter `sched_mode`. The header should say coverage is pending, or a fake-driver test should be added that populates a signal set.\n\n**8. `j2534_start`: the `QT_ERR_NO_TRANSPORT` early return leaves `t->sched` populated.**\nThis is harmless today, because the next `start` calls `qttune_sched_init` again and the worker never runs. But a failed `start` leaves the transport looking like it is in scheduler mode (`sched.count > 0`). Anything that inspects `sched` (diagnostics, or a future stop path) would be misled. Reset it before returning the error.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "**1. `core/src/j2534_transport.cpp`, `j2534_worker`: the return value of `qttune_sched_next` is discarded.**\nThe call `(void)qttune_sched_next(&t->sched, &pid);` ignores the result. If it fails, `pid` stays `0` and the worker still builds and sends a Mode-01 request for PID 0x00 (supported-PIDs bitmap) on every failing cycle. `count > 0` is checked once before the loop, but nothing in this diff guarantees `next` cannot fail later. The worker should skip the write (or `continue` to the deadline sleep) when `next` fails.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "(void)qttune_sched_next(&t->sched, &pid);",
+        "cites_line": false
+      },
+      {
+        "claim": "**2. `j2534_start`, the `qttune_sched_from_set(&t->sched, t->session->active_signal_set)` line: it dereferences `t->session` without a null check and ignores the `session` parameter.**\n- The function's `session` parameter is still commented out (`/*session*/`), and the code reads through `t->session` instead.\n- The comment relies on the \"store-before-attach reorder\" in `session_create` to make this pointer valid. Any other creation path, or a transport started before attach, dereferences null.\n- If the two pointers can ever differ, the scheduler is enrolled from the wrong session.\n\nEither use the parameter or assert and check `t->session` (and `active_signal_set`) before dereferencing.",
+        "file": "",
+        "quote": "qttune_sched_from_set(&t->sched, t->session->active_signal_set)",
+        "cites_line": false
+      },
+      {
+        "claim": "**3. `j2534_start`, the same line: `active_signal_set` is read without the session's lock, and the snapshot is frozen.**\nThe worker is lock-free because `sched` is frozen before the thread starts. But the read of `t->session->active_signal_set` is itself not synchronized against a concurrent profile registration or set swap on another thread. Separately, if the obd2 profile registers after `start`, the transport stays in POLL or PASSIVE mode until a stop and restart, with no error or signal. The second point may be intended, but the code does not document or enforce it.",
+        "file": "",
+        "quote": "t->session->active_signal_set",
+        "cites_line": false
+      },
+      {
+        "claim": "**4. `j2534_worker`, the drain loop: it does not check `stop_requested`, so the worst case is longer than the comment claims.**\nA full drain costs up to `J2534_DRAIN_BUDGET × J2534_DRAIN_READ_TIMEOUT_MS` = 10 × 20 ms = 200 ms of blocking reads. The deadline sleep adds nothing in that case, but stop/detach latency becomes up to about 200 ms plus the write. The constants comment says \"the cycle is never shorter than the 100 ms deadline\", which is true, but the cycle can be twice as long. That lowers the effective request rate under bursts, so the \"8 PIDs every 800 ms\" figure is not a ceiling. Checking `stop_requested` inside the drain loop would bound the shutdown latency.",
+        "file": "",
+        "quote": "J2534_DRAIN_BUDGET × J2534_DRAIN_READ_TIMEOUT_MS",
+        "cites_line": false
+      },
+      {
+        "claim": "**5. `J2534_DRAIN_READ_TIMEOUT_MS = 20` is below ISO 15765-4 P2CAN (50 ms).**\nThe comment says 20 ms \"accommodates slow ECUs answering the request we just sent.\" A compliant ECU may take up to 50 ms. Late responses are not lost, since the next cycle's drain picks them up. However:\n- They are consistently dispatched one cycle (about 100 ms) late.\n- The \"first empty read ends the drain\" rule means a slow-but-compliant ECU's response is never read in the cycle it belongs to.\n\nThis is a timing and behaviour mismatch with the stated rationale, not a crash.",
+        "file": "",
+        "quote": "J2534_DRAIN_READ_TIMEOUT_MS = 20",
+        "cites_line": false
+      },
+      {
+        "claim": "**6. `pump_one` (new free function) has external linkage.**\n`bool pump_one(...)` is not `static` and, as far as the diff shows, not in an anonymous namespace. A generic name like that risks an ODR or link collision with other transports, such as a mock or socketcan transport using the same helper name. Make it `static` or put it in an anonymous namespace, matching the file's other internal helpers if they use one.",
+        "file": "",
+        "quote": "bool pump_one(...)",
+        "cites_line": false
+      },
+      {
+        "claim": "**7. The scheduler path has no tests, but the header comment says it does.**\nThe file header says the scheduler and drain path is \"covered end-to-end by the Phase 5 obd2 harness tests.\" The `j2534_start` comment says this path is \"inert until Phase 5.\" So this PR ships the round-robin, drain budget, deadline sleep and the new `QT_ERR_NO_TRANSPORT` rejection with no coverage. None of the existing fake-driver tests can enter `sched_mode`. The header should say coverage is pending, or a fake-driver test should be added that populates a signal set.",
+        "file": "",
+        "quote": "QT_ERR_NO_TRANSPORT",
+        "cites_line": false
+      },
+      {
+        "claim": "**8. `j2534_start`: the `QT_ERR_NO_TRANSPORT` early return leaves `t->sched` populated.**\nThis is harmless today, because the next `start` calls `qttune_sched_init` again and the worker never runs. But a failed `start` leaves the transport looking like it is in scheduler mode (`sched.count > 0`). Anything that inspects `sched` (diagnostics, or a future stop path) would be misled. Reset it before returning the error.",
+        "file": "",
+        "quote": "QT_ERR_NO_TRANSPORT",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

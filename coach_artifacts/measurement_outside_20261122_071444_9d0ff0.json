@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071444_9d0ff0",
+    "created_utc": "2026-11-22T07:14:44.560388+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "9cd47876ddd2ee0571336f85ecc256ed7ac918a7d59c773537af8163e7057102",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "1. **core/src/j2534_transport.cpp:212**: The return value of `qttune_sched_next` is thrown away with `(void)`. If the call fails, `pid` stays `0`, and the worker builds and sends a Mode-01 request for PID 0x00 (the \"supported PIDs\" query) without any sign that something went wrong. `sched.count > 0` makes this unlikely, but the result should be checked and the cycle skipped on failure rather than sending a request nobody asked for.\n\n2. **core/src/j2534_transport.cpp:228–242 (and the constant comment at ~35–52)**: The drain does not fit inside the 100 ms cycle.\n   - Each `pump_one` can block for up to `J2534_DRAIN_READ_TIMEOUT_MS` (20 ms). With `J2534_DRAIN_BUDGET` = 10, a trickling burst can keep the worker in the drain for about 200 ms plus the write.\n   - In that case `target > now` is false, the sleep is skipped, and the request cadence stretches.\n   - The comments say \"drain cost does not accumulate as cadence drift\" and call an overrun something that happens only \"somehow\". That is wrong: an overrun is reachable whenever frames arrive less than 20 ms apart.\n   - The 100 reads/s ceiling still holds. The per-PID refresh guarantee (800 ms) does not.\n   - Either the drain should also stop at the cycle deadline, or the comment should state the real worst case.\n\n3. **core/src/j2534_transport.cpp:228–232**: The drain loop never checks `stop_requested`. Combined with finding 2, a stop request can wait through a full drain plus the remaining sleep, roughly 200 ms or more. That is twice the legacy worst case. A `stop_requested.load()` check inside the loop would fix it.\n\n4. **core/src/j2534_transport.cpp:524–526**: The scheduler is filled from `t->session->active_signal_set`, but `j2534_start` ignores its own `session` parameter (`/*session*/`) and goes through the stored `t->session` pointer.\n   - Nothing visible guards against `t->session` being null.\n   - `active_signal_set` is read with no lock or other synchronization. If another thread can register or replace the set (for example, the obd2 profile registering), this is a data race.\n   - The set is captured once, at start. A profile that registers after `j2534_start` never enables the scheduler until a stop/start cycle.\n   - The comment presents this ordering as something Phase 5 will rely on, but nothing enforces it.\n\n5. **core/src/j2534_transport.cpp:527–528**: When the scheduler is active but `?filter=` is missing, the function returns `QT_ERR_NO_TRANSPORT`. Two problems:\n   - This is a configuration error, not a missing transport, so callers cannot tell it apart from a real attach or driver failure.\n   - `t->sched` is left populated on that failure path. It's harmless today because the worker never starts, but it's stale state that a later start silently overwrites.\n\n6. **core/src/j2534_transport.cpp:7–9 (test coverage)**: The header says the new scheduler and drain path is \"covered end-to-end by the Phase 5 obd2 harness tests\". The start-time comment, however, says the path is inert until Phase 5. So this PR ships the scheduler branch, the drain budget, the deadline sleep, and the new filter-requirement error with no tests that exercise them.\n   - The fake-device seam already supports tests for round-robin PID order, budget capping, and the new `QT_ERR_NO_TRANSPORT` path.\n   - Those tests could be added now instead of deferred.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **core/src/j2534_transport.cpp:212**: The return value of `qttune_sched_next` is thrown away with `(void)`. If the call fails, `pid` stays `0`, and the worker builds and sends a Mode-01 request for PID 0x00 (the \"supported PIDs\" query) without any sign that something went wrong. `sched.count > 0` makes this unlikely, but the result should be checked and the cycle skipped on failure rather than sending a request nobody asked for.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "qttune_sched_next",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **core/src/j2534_transport.cpp:228–242 (and the constant comment at ~35–52)**: The drain does not fit inside the 100 ms cycle.\n   - Each `pump_one` can block for up to `J2534_DRAIN_READ_TIMEOUT_MS` (20 ms). With `J2534_DRAIN_BUDGET` = 10, a trickling burst can keep the worker in the drain for about 200 ms plus the write.\n   - In that case `target > now` is false, the sleep is skipped, and the request cadence stretches.\n   - The comments say \"drain cost does not accumulate as cadence drift\" and call an overrun something that happens only \"somehow\". That is wrong: an overrun is reachable whenever frames arrive less than 20 ms apart.\n   - The 100 reads/s ceiling still holds. The per-PID refresh guarantee (800 ms) does not.\n   - Either the drain should also stop at the cycle deadline, or the comment should state the real worst case.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "J2534_DRAIN_READ_TIMEOUT_MS",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **core/src/j2534_transport.cpp:228–232**: The drain loop never checks `stop_requested`. Combined with finding 2, a stop request can wait through a full drain plus the remaining sleep, roughly 200 ms or more. That is twice the legacy worst case. A `stop_requested.load()` check inside the loop would fix it.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "stop_requested.load()",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **core/src/j2534_transport.cpp:524–526**: The scheduler is filled from `t->session->active_signal_set`, but `j2534_start` ignores its own `session` parameter (`/*session*/`) and goes through the stored `t->session` pointer.\n   - Nothing visible guards against `t->session` being null.\n   - `active_signal_set` is read with no lock or other synchronization. If another thread can register or replace the set (for example, the obd2 profile registering), this is a data race.\n   - The set is captured once, at start. A profile that registers after `j2534_start` never enables the scheduler until a stop/start cycle.\n   - The comment presents this ordering as something Phase 5 will rely on, but nothing enforces it.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "t->session->active_signal_set",
+        "cites_line": true
+      },
+      {
+        "claim": "5. **core/src/j2534_transport.cpp:527–528**: When the scheduler is active but `?filter=` is missing, the function returns `QT_ERR_NO_TRANSPORT`. Two problems:\n   - This is a configuration error, not a missing transport, so callers cannot tell it apart from a real attach or driver failure.\n   - `t->sched` is left populated on that failure path. It's harmless today because the worker never starts, but it's stale state that a later start silently overwrites.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "QT_ERR_NO_TRANSPORT",
+        "cites_line": true
+      },
+      {
+        "claim": "6. **core/src/j2534_transport.cpp:7–9 (test coverage)**: The header says the new scheduler and drain path is \"covered end-to-end by the Phase 5 obd2 harness tests\". The start-time comment, however, says the path is inert until Phase 5. So this PR ships the scheduler branch, the drain budget, the deadline sleep, and the new filter-requirement error with no tests that exercise them.\n   - The fake-device seam already supports tests for round-robin PID order, budget capping, and the new `QT_ERR_NO_TRANSPORT` path.\n   - Those tests could be added now instead of deferred.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "QT_ERR_NO_TRANSPORT",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

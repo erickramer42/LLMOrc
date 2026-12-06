@@ -1,0 +1,81 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261203_035903_fddacb",
+    "created_utc": "2026-12-03T03:59:03.899341+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "**Findings**\n\n1. **Out‑of‑bounds access in `channelSupportText`**  \n   *File:* `app/qttunebridge.cpp` (lines ~590‑600)  \n   The code builds a string for each dropped request using `d.request[0]` to construct the `nrc` string and to format the key list.  \n   If `d.length` is 0 (which can happen if an ECU reports no data bytes), `d.request[0]` is accessed unconditionally, leading to undefined behaviour.  \n   **Fix:** Guard the access with `if (d.length > 0)` before using `d.request[0]`, and handle the zero‑length case gracefully.\n\n2. **Incorrect pluralisation for zero requests**  \n   *File:* `app/qttunebridge.cpp` (lines ~598‑603)  \n   The code constructs the request part with `QStringLiteral(\"%1 request%2\")`, where `%2` is an empty string for 1 request and `\"s\"` otherwise.  \n   For 0 requests this yields `\"0 request\"`, which is grammatically incorrect; it should be `\"0 requests\"`.  \n   **Fix:** Treat 0 like the plural case: use `\"s\"` when `s.requests != 1`.\n\n3. **Missing include for `std::min`**  \n   *File:* `app/qttunebridge.cpp` (lines ~510, ~598)  \n   `std::min` is used but no explicit `#include <algorithm>` is present in this file.  \n   The header may bring it in indirectly, but relying on that is fragile.  \n   **Fix:** Add `#include <algorithm>` near the other includes.\n\n4. **Potential race on `m_supportGeneration`**  \n   *File:* `app/qttunebridge.cpp` (lines ~520‑525)  \n   `m_supportGeneration` is updated in `applyConnectedState` and read in `pollChannelSupport`.  \n   Both functions are invoked from the GUI thread (timer slot and connection handler), so there is no real data race.  \n   However, if the class were to be used from multiple threads in the future, access would need to be protected.  \n   **Recommendation:** Document that these members are only accessed from the GUI thread or guard them with a mutex/atomic if multi‑threaded use is possible.\n\n5. **`pollChannelSupport` may be called when `m_channelCount` is 0**  \n   *File:* `app/qttunebridge.cpp` (lines ~525‑528)  \n   The loop iterates `for (uint32_t c = 0; c < m_channelCount; ++c)` which is harmless when `m_channelCount` is 0, but the function still emits a `logMessage` call each tick even when there is no channel data.  \n   **Recommendation:** Add an early return when `m_channelCount == 0` to avoid unnecessary work and log noise.\n\n6. **`hex` lambda does not pad values to a fixed width**  \n   *File:* `app/qttunebridge.cpp` (lines ~596‑597)  \n   The lambda returns `\"0x\"` plus the hex representation of the value without leading zeros.  \n   For consistency with other identifiers (e.g., ECU IDs printed elsewhere with fixed width), consider padding to a fixed number of hex digits.  \n   **Optional improvement:** Use `QString::number(v, 16).toUpper().rightJustified(4, '0')` if a 4‑digit representation is desired.\n\n7. **`applyConnectedState` resets `m_supportGeneration` for all channels**  \n   *File:* `app/qttunebridge.cpp` (lines ~518‑521)  \n   The array has a fixed size of `ECUIO_SESSION_INFO_MAX_CHANNELS`.  \n   If the actual number of channels is smaller, the remaining entries are left at zero, which is harmless but may waste memory.  \n   **Note:** No functional issue, but documenting that only the first `m_channelCount` entries are meaningful would aid future maintainers.\n\nThese are the primary issues detected in the diff. Addressing the out‑of‑bounds access and the pluralisation bug will improve correctness and user experience. Adding the missing include and documenting thread‑safety considerations will strengthen the code’s robustness.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **Out‑of‑bounds access in `channelSupportText`**  \n   *File:* `app/qttunebridge.cpp` (lines ~590‑600)  \n   The code builds a string for each dropped request using `d.request[0]` to construct the `nrc` string and to format the key list.  \n   If `d.length` is 0 (which can happen if an ECU reports no data bytes), `d.request[0]` is accessed unconditionally, leading to undefined behaviour.  \n   **Fix:** Guard the access with `if (d.length > 0)` before using `d.request[0]`, and handle the zero‑length case gracefully.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **Incorrect pluralisation for zero requests**  \n   *File:* `app/qttunebridge.cpp` (lines ~598‑603)  \n   The code constructs the request part with `QStringLiteral(\"%1 request%2\")`, where `%2` is an empty string for 1 request and `\"s\"` otherwise.  \n   For 0 requests this yields `\"0 request\"`, which is grammatically incorrect; it should be `\"0 requests\"`.  \n   **Fix:** Treat 0 like the plural case: use `\"s\"` when `s.requests != 1`.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "QStringLiteral(\"%1 request%2\")",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **Missing include for `std::min`**  \n   *File:* `app/qttunebridge.cpp` (lines ~510, ~598)  \n   `std::min` is used but no explicit `#include <algorithm>` is present in this file.  \n   The header may bring it in indirectly, but relying on that is fragile.  \n   **Fix:** Add `#include <algorithm>` near the other includes.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **Potential race on `m_supportGeneration`**  \n   *File:* `app/qttunebridge.cpp` (lines ~520‑525)  \n   `m_supportGeneration` is updated in `applyConnectedState` and read in `pollChannelSupport`.  \n   Both functions are invoked from the GUI thread (timer slot and connection handler), so there is no real data race.  \n   However, if the class were to be used from multiple threads in the future, access would need to be protected.  \n   **Recommendation:** Document that these members are only accessed from the GUI thread or guard them with a mutex/atomic if multi‑threaded use is possible.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`pollChannelSupport` may be called when `m_channelCount` is 0**  \n   *File:* `app/qttunebridge.cpp` (lines ~525‑528)  \n   The loop iterates `for (uint32_t c = 0; c < m_channelCount; ++c)` which is harmless when `m_channelCount` is 0, but the function still emits a `logMessage` call each tick even when there is no channel data.  \n   **Recommendation:** Add an early return when `m_channelCount == 0` to avoid unnecessary work and log noise.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "for (uint32_t c = 0; c < m_channelCount; ++c)",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **`hex` lambda does not pad values to a fixed width**  \n   *File:* `app/qttunebridge.cpp` (lines ~596‑597)  \n   The lambda returns `\"0x\"` plus the hex representation of the value without leading zeros.  \n   For consistency with other identifiers (e.g., ECU IDs printed elsewhere with fixed width), consider padding to a fixed number of hex digits.  \n   **Optional improvement:** Use `QString::number(v, 16).toUpper().rightJustified(4, '0')` if a 4‑digit representation is desired.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "QString::number(v, 16).toUpper().rightJustified(4, '0')",
+        "cites_line": false
+      },
+      {
+        "claim": "7. **`applyConnectedState` resets `m_supportGeneration` for all channels**  \n   *File:* `app/qttunebridge.cpp` (lines ~518‑521)  \n   The array has a fixed size of `ECUIO_SESSION_INFO_MAX_CHANNELS`.  \n   If the actual number of channels is smaller, the remaining entries are left at zero, which is harmless but may waste memory.  \n   **Note:** No functional issue, but documenting that only the first `m_channelCount` entries are meaningful would aid future maintainers.\n\nThese are the primary issues detected in the diff. Addressing the out‑of‑bounds access and the pluralisation bug will improve correctness and user experience. Adding the missing include and documenting thread‑safety considerations will strengthen the code’s robustness.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "ECUIO_SESSION_INFO_MAX_CHANNELS",
+        "cites_line": false
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 2208,
+      "eval_count": 8687,
+      "thinking_chars": 32808,
+      "wall_s": 245.5
+    }
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071430_1274cc",
+    "created_utc": "2026-11-22T07:14:30.399836+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "c72d3b056b8b3672d0cad5020845e3672ce71877fc0e56776aad44e952db7902",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n**1. Hard-failure lockout: an idle read never clears the state** (`core/src/j2534_transport.cpp`, `update_health`, about line 244, `if (st == QT_OK) return;`)\n\nOnce `health == QT_ERR_TRANSPORT_HARD_FAILURE`, only two things clear it: a received frame, or a `QT_ERR_VEHICLE_TIMEOUT` return. An idle read (`QT_OK`, `got == false`) returns early and leaves `health` unchanged.\n\nThat idle read is the buffer-empty case, so it also proves the adapter answered. The problem is that the worker stops writing while hard-failed (sched and poll branches). With no requests going out, the vehicle sends no responses, so no frame can arrive to heal the state.\n\nIf the recovered adapter reports an empty queue as idle rather than timeout, the worker stays hard-failed permanently:\n- No writes are sent.\n- `last_error` stays at `HARD_FAILURE`.\n- The loop sleeps at the backoff cap forever.\n\nThis is likely with the 20 ms drain reads. A successful read status should also clear the hard-failure state, even when no frame is returned.\n\n**2. Backoff exceeds the 5 s cap** (sched branch about line 341, poll and passive branches equivalently)\n\n`backoff_ms = (backoff_ms < CAP) ? backoff_ms * 2 : CAP;` checks the value before doubling, not after. The sequence is 100, 200, 400, 800, 1600, 3200, **6400**, then 5000. One sleep of 6.4 s breaks the documented 5 s cap and the \"~0.2 attempts/s\" reasoning. It should be `std::min(backoff_ms * 2, CAP)`.\n\n**3. A flapping adapter defeats the backoff and inflates `error_count`** (`update_health`, about lines 248–256)\n\nA `TIMEOUT` return sets `backoff_ms = 0` and moves `health` to `TIMEOUT`. A following `HARD_FAILURE` is then a new transition:\n- It counts as another episode.\n- It restarts backoff at the 100 ms base.\n\nAn adapter alternating between the two errors therefore:\n- Never backs off past 100 ms.\n- Increments `error_count` on every flap.\n\nThis contradicts the stated goal that \"a hard-failure episode counts exactly once.\"\n\n**4. New struct fields are unused and duplicate other state** (about lines 171–173)\n\n`last_error_state`, `backoff_ms`, and `cached_health` are added to `qttune_j2534_transport`, but the worker uses its own locals `health` and `backoff_ms`, and `update_health` writes `session->last_error`.\n- These fields are never read or written, so they are dead state.\n- `last_error_state` (initialized to `QT_OK`) will mislead anyone who reads it as the transport's error state.\n\nThey should be removed or actually used.\n\n**5. Worker-local `health` starts at `QT_OK` regardless of the session's state** (about line 300 and lines 237–241)\n\n`update_health` clears `session->last_error` only when the local `health != QT_OK`. If the session already holds a non-OK `last_error` when the worker starts (from a previous attach or another component), good frames never clear it.\n\n**6. Write errors are discarded** (sched branch about lines 315–317, poll branch similarly)\n\n`qttune_j2534_write_frame`'s return value is still cast to `void`. A write that returns `HARD_FAILURE` is not fed into `update_health`, so health tracking depends entirely on the read path. Combined with #1, a write-side failure can be invisible, or recovery from it can be delayed.\n\n**7. The error status and error count are published non-atomically** (`update_health`, about lines 250–253)\n\n`last_error.store(st)` happens before `error_count.fetch_add(1)`. A reader on another thread can briefly see `last_error == HARD_FAILURE` with the old count. This is minor, but worth noting if consumers correlate the two values.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "**1. Hard-failure lockout: an idle read never clears the state** (`core/src/j2534_transport.cpp`, `update_health`, about line 244, `if (st == QT_OK) return;`)\n\nOnce `health == QT_ERR_TRANSPORT_HARD_FAILURE`, only two things clear it: a received frame, or a `QT_ERR_VEHICLE_TIMEOUT` return. An idle read (`QT_OK`, `got == false`) returns early and leaves `health` unchanged.\n\nThat idle read is the buffer-empty case, so it also proves the adapter answered. The problem is that the worker stops writing while hard-failed (sched and poll branches). With no requests going out, the vehicle sends no responses, so no frame can arrive to heal the state.\n\nIf the recovered adapter reports an empty queue as idle rather than timeout, the worker stays hard-failed permanently:\n- No writes are sent.\n- `last_error` stays at `HARD_FAILURE`.\n- The loop sleeps at the backoff cap forever.\n\nThis is likely with the 20 ms drain reads. A successful read status should also clear the hard-failure state, even when no frame is returned.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "health == QT_ERR_TRANSPORT_HARD_FAILURE",
+        "cites_line": true
+      },
+      {
+        "claim": "**2. Backoff exceeds the 5 s cap** (sched branch about line 341, poll and passive branches equivalently)\n\n`backoff_ms = (backoff_ms < CAP) ? backoff_ms * 2 : CAP;` checks the value before doubling, not after. The sequence is 100, 200, 400, 800, 1600, 3200, **6400**, then 5000. One sleep of 6.4 s breaks the documented 5 s cap and the \"~0.2 attempts/s\" reasoning. It should be `std::min(backoff_ms * 2, CAP)`.",
+        "file": "",
+        "quote": "backoff_ms = (backoff_ms < CAP) ? backoff_ms * 2 : CAP;",
+        "cites_line": true
+      },
+      {
+        "claim": "**3. A flapping adapter defeats the backoff and inflates `error_count`** (`update_health`, about lines 248–256)\n\nA `TIMEOUT` return sets `backoff_ms = 0` and moves `health` to `TIMEOUT`. A following `HARD_FAILURE` is then a new transition:\n- It counts as another episode.\n- It restarts backoff at the 100 ms base.\n\nAn adapter alternating between the two errors therefore:\n- Never backs off past 100 ms.\n- Increments `error_count` on every flap.\n\nThis contradicts the stated goal that \"a hard-failure episode counts exactly once.\"",
+        "file": "",
+        "quote": "backoff_ms = 0",
+        "cites_line": true
+      },
+      {
+        "claim": "**4. New struct fields are unused and duplicate other state** (about lines 171–173)\n\n`last_error_state`, `backoff_ms`, and `cached_health` are added to `qttune_j2534_transport`, but the worker uses its own locals `health` and `backoff_ms`, and `update_health` writes `session->last_error`.\n- These fields are never read or written, so they are dead state.\n- `last_error_state` (initialized to `QT_OK`) will mislead anyone who reads it as the transport's error state.\n\nThey should be removed or actually used.",
+        "file": "",
+        "quote": "qttune_j2534_transport",
+        "cites_line": true
+      },
+      {
+        "claim": "**5. Worker-local `health` starts at `QT_OK` regardless of the session's state** (about line 300 and lines 237–241)\n\n`update_health` clears `session->last_error` only when the local `health != QT_OK`. If the session already holds a non-OK `last_error` when the worker starts (from a previous attach or another component), good frames never clear it.",
+        "file": "",
+        "quote": "session->last_error",
+        "cites_line": true
+      },
+      {
+        "claim": "**6. Write errors are discarded** (sched branch about lines 315–317, poll branch similarly)\n\n`qttune_j2534_write_frame`'s return value is still cast to `void`. A write that returns `HARD_FAILURE` is not fed into `update_health`, so health tracking depends entirely on the read path. Combined with #1, a write-side failure can be invisible, or recovery from it can be delayed.",
+        "file": "",
+        "quote": "qttune_j2534_write_frame",
+        "cites_line": true
+      },
+      {
+        "claim": "**7. The error status and error count are published non-atomically** (`update_health`, about lines 250–253)\n\n`last_error.store(st)` happens before `error_count.fetch_add(1)`. A reader on another thread can briefly see `last_error == HARD_FAILURE` with the old count. This is minor, but worth noting if consumers correlate the two values.",
+        "file": "",
+        "quote": "last_error == HARD_FAILURE",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

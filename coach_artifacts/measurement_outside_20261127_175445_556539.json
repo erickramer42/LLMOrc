@@ -1,0 +1,51 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_175445_556539",
+    "created_utc": "2026-11-27T17:54:45.470039+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "**Findings**\n\n1. **`got_frame` not cleared on generic hard‑failure path**  \n   In the block that handles `num == 0` and `rc` values that are not `kPtStatusNoError`, `QTTUNE_PT_STATUS_TIMEOUT`, or `QTTUNE_PT_STATUS_BUFFER_EMPTY`, the code returns `QT_ERR_TRANSPORT_HARD_FAILURE` without setting `*got_frame` to `false`.  \n   If the caller had a stale value in `got_frame` from a previous successful read, it will incorrectly believe a frame was received after a hard failure.  \n   *File:* `core/src/j2534_loader.cpp`  \n   *Line:* 552‑560 (the `return QT_ERR_TRANSPORT_HARD_FAILURE;` line)\n\n   **Fix** – Add `*got_frame = false;` before returning the error.\n\n2. **Potential compile error if `QTTUNE_PT_STATUS_BUFFER_EMPTY` is undefined**  \n   The new code references `QTTUNE_PT_STATUS_BUFFER_EMPTY`, which was not present in the original diff. If this macro is not defined in the vendor headers, the compilation will fail.  \n   *File:* `core/src/j2534_loader.cpp`  \n   *Line:* 554 (the `if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY)` block)\n\n   **Fix** – Ensure that `QTTUNE_PT_STATUS_BUFFER_EMPTY` is defined in the included headers or guard its usage with an `#ifdef`.\n\nNo other race conditions, missing checks, or incorrect behavior were found in the modified section.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`got_frame` not cleared on generic hard‑failure path**  \n   In the block that handles `num == 0` and `rc` values that are not `kPtStatusNoError`, `QTTUNE_PT_STATUS_TIMEOUT`, or `QTTUNE_PT_STATUS_BUFFER_EMPTY`, the code returns `QT_ERR_TRANSPORT_HARD_FAILURE` without setting `*got_frame` to `false`.  \n   If the caller had a stale value in `got_frame` from a previous successful read, it will incorrectly believe a frame was received after a hard failure.  \n   *File:* `core/src/j2534_loader.cpp`  \n   *Line:* 552‑560 (the `return QT_ERR_TRANSPORT_HARD_FAILURE;` line)\n\n   **Fix** – Add `*got_frame = false;` before returning the error.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "return QT_ERR_TRANSPORT_HARD_FAILURE;",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **Potential compile error if `QTTUNE_PT_STATUS_BUFFER_EMPTY` is undefined**  \n   The new code references `QTTUNE_PT_STATUS_BUFFER_EMPTY`, which was not present in the original diff. If this macro is not defined in the vendor headers, the compilation will fail.  \n   *File:* `core/src/j2534_loader.cpp`  \n   *Line:* 554 (the `if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY)` block)\n\n   **Fix** – Ensure that `QTTUNE_PT_STATUS_BUFFER_EMPTY` is defined in the included headers or guard its usage with an `#ifdef`.\n\nNo other race conditions, missing checks, or incorrect behavior were found in the modified section.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY)",
+        "cites_line": false
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 1254,
+      "eval_count": 6030,
+      "thinking_chars": 23236,
+      "wall_s": 150.3
+    }
+  }
+}

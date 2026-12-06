@@ -1,0 +1,49 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_175215_6433a5",
+    "created_utc": "2026-11-27T17:52:15.165934+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "Q",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "b6a9cb261f927cefb69e4fbe04f23c31cf4d641f8be70e99e3dbb308b9eacc0d",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "{\"findings\":[{\"claim\":\"The code references the constant `QTTUNE_PT_STATUS_BUFFER_EMPTY`, which was not used in the original implementation and may not be defined in the included headers. This can lead to a compile‑time error or unintended behaviour if the constant is misspelled or missing.\",\"file\":\"core/src/j2534_loader.cpp\",\"quote\":\"if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY) {\\n            return QT_OK;   /* queue drained — quiet, not failed.\\n             * Finding 1: this return previously hit\\n             * the hard-failure arm and permanently\\n             * silenced the poll loop, because only a\\n             * good frame healed it — and in scheduler\\n             * mode frames only follow writes. */\\n        }\"},{\"claim\":\"The updated logic now delivers a frame whenever `num > 0`, regardless of the value of `rc`. If the vendor reports an error status (e.g., a CRC error or other transport error) but still returns data, the function will happily forward that data to the caller. This can expose corrupted or incomplete frames to higher layers, violating the expected contract that a non‑zero status indicates a failure.\",\"file\":\"core/src/j2534_loader.cpp\",\"quote\":\"    /* num > 0: DELIVER even under a nonzero status — some vendors\\n+     * return data and a status together; the review's PEAK source\\n+     * documents RxStatus-bearing reads with success codes. */\"}]}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The code references the constant `QTTUNE_PT_STATUS_BUFFER_EMPTY`, which was not used in the original implementation and may not be defined in the included headers. This can lead to a compile‑time error or unintended behaviour if the constant is misspelled or missing.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY) {\n            return QT_OK;   /* queue drained — quiet, not failed.\n             * Finding 1: this return previously hit\n             * the hard-failure arm and permanently\n             * silenced the poll loop, because only a\n             * good frame healed it — and in scheduler\n             * mode frames only follow writes. */\n        }"
+      },
+      {
+        "claim": "The updated logic now delivers a frame whenever `num > 0`, regardless of the value of `rc`. If the vendor reports an error status (e.g., a CRC error or other transport error) but still returns data, the function will happily forward that data to the caller. This can expose corrupted or incomplete frames to higher layers, violating the expected contract that a non‑zero status indicates a failure.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "    /* num > 0: DELIVER even under a nonzero status — some vendors\n+     * return data and a status together; the review's PEAK source\n+     * documents RxStatus-bearing reads with success codes. */"
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 1318,
+      "eval_count": 3554,
+      "thinking_chars": 13950,
+      "wall_s": 81.9
+    }
+  }
+}

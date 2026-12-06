@@ -1,0 +1,52 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071536_983a2a",
+    "created_utc": "2026-11-22T07:15:36.280565+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "82e1db4c995d174dce30b4802bb2df81a3cf88c3918905ad70285efbd08bea20",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "No correctness bugs stood out. The bounds are handled: the channel count is clamped to the array size, the dropped list is clamped to `ECUIO_SUPPORT_MAX_DROPPED`, and the key loop is limited by `sizeof(d.request)`. The generation reset on connect is also right. What's left is minor:\n\n1. **app/qttunebridge.cpp:1011.** The `7F <SID> <NRC>` string always reads `d.request[0]`, even when `d.length == 0`. In that case the key list printed before it is empty, but the NRC text still shows a service byte, which is whatever is in the struct (probably zero). It only matters for the three NRC-based reasons. Build `nrc` only when `d.length > 0`, or print a placeholder.\n\n2. **app/qttunebridge.cpp:1008.** If `d.length` is larger than `sizeof(d.request)`, the key is cut short without any sign. A length that big means the library reported something inconsistent, so the log line looks complete when it isn't. Consider adding a \"…\" marker.\n\n3. **app/qttunebridge.cpp:989 and 991.** \"PIDs\" is always plural, so you get \"supports 1 PIDs\". The requests line just below does handle singular vs. plural, so the wording is inconsistent. Since `test_bridge` pins this text, fix it before the tests lock it in.\n\n4. **app/qttunebridge.cpp:332 and 947–955.** `pollChannelSupport()` calls `ecuio_session_get_channel_support` for every channel on every 100 ms coalesce tick, even when nothing has changed. When the call fails (line 949), it skips the channel without logging and tries again on the next tick, so a persistent error never appears in the log. It isn't wrong, but it is a constant per-tick cost into the library. This is fine if that call is cheap and lock-free, like `pollLinkHealth`'s; worth confirming.\n\nOne assumption I can't check from the diff: `m_channelCount` and `m_supportGeneration` are plain, non-atomic members. They are written in `applyConnectedState` and read in the timer slot. This is only safe if `applyConnectedState` always runs on the GUI thread. The emits there suggest it does, but `m_connected` being atomic implies some other thread is involved.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **app/qttunebridge.cpp:1011.** The `7F <SID> <NRC>` string always reads `d.request[0]`, even when `d.length == 0`. In that case the key list printed before it is empty, but the NRC text still shows a service byte, which is whatever is in the struct (probably zero). It only matters for the three NRC-based reasons. Build `nrc` only when `d.length > 0`, or print a placeholder.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "7F <SID> <NRC>",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **app/qttunebridge.cpp:1008.** If `d.length` is larger than `sizeof(d.request)`, the key is cut short without any sign. A length that big means the library reported something inconsistent, so the log line looks complete when it isn't. Consider adding a \"…\" marker.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "sizeof(d.request)",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **app/qttunebridge.cpp:989 and 991.** \"PIDs\" is always plural, so you get \"supports 1 PIDs\". The requests line just below does handle singular vs. plural, so the wording is inconsistent. Since `test_bridge` pins this text, fix it before the tests lock it in.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "test_bridge",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **app/qttunebridge.cpp:332 and 947–955.** `pollChannelSupport()` calls `ecuio_session_get_channel_support` for every channel on every 100 ms coalesce tick, even when nothing has changed. When the call fails (line 949), it skips the channel without logging and tries again on the next tick, so a persistent error never appears in the log. It isn't wrong, but it is a constant per-tick cost into the library. This is fine if that call is cheap and lock-free, like `pollLinkHealth`'s; worth confirming.\n\nOne assumption I can't check from the diff: `m_channelCount` and `m_supportGeneration` are plain, non-atomic members. They are written in `applyConnectedState` and read in the timer slot. This is only safe if `applyConnectedState` always runs on the GUI thread. The emits there suggest it does, but `m_connected` being atomic implies some other thread is involved.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "ecuio_session_get_channel_support",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

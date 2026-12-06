@@ -1,0 +1,53 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071501_3a0fa0",
+    "created_utc": "2026-11-22T07:15:01.280244+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "e805d352c659c25ac767112345bbcd0795a9a33adeaea4dec5470d9a8b52e173",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"If the bridge is destroyed after the worker has created a session but before the queued completion runs, the session is leaked. The destructor joins the thread, but the queued completion is discarded when `this` dies. So applyConnectedState never runs and m_session stays null. The `m_session != nullptr` check then skips destroySessionLocked. The started session is never stopped or destroyed, and its frame callback still holds the destroyed `this`, so onFrame can run on freed memory.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"if (m_session != nullptr) {\"},\n  {\"claim\": \"The queued completion is the only thing that takes ownership of a successful worker-created session. Qt drops a queued functor whose context object has been destroyed, so the session pointer it captures (registered and started) is lost with no cleanup path.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"QMetaObject::invokeMethod(this, [this, uri, err, session]() {\"},\n  {\"claim\": \"The frame callback is registered and the session started on the worker thread before applyConnectedState runs on the GUI thread. Frames can therefore be delivered to onFrame while m_connected is false and m_session is null. applyConnectedState then resets m_currentFrameCount and m_droppedFrames and emits framesReset, which races with frames already posted or counted.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"rc = qttune_register_frame_callback(session, &QtTuneBridge::onFrame, this);\"},\n  {\"claim\": \"The destructor's join can block for the full vendor handshake. If the worker finished successfully during that time, its posted completion can never run (see the leak above). The join gives no ownership handoff for the session, so 'join before tearing the session' does not actually make teardown safe.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_connectThread.join();\"},\n  {\"claim\": \"Behavior change in the sync path: currentUri is no longer set or announced when start fails, although the old code deliberately updated the display value 'even if start fails'. The UI loses that feedback on failure.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"applyConnectedState(session, uri);\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "If the bridge is destroyed after the worker has created a session but before the queued completion runs, the session is leaked. The destructor joins the thread, but the queued completion is discarded when `this` dies. So applyConnectedState never runs and m_session stays null. The `m_session != nullptr` check then skips destroySessionLocked. The started session is never stopped or destroyed, and its frame callback still holds the destroyed `this`, so onFrame can run on freed memory.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "if (m_session != nullptr) {"
+      },
+      {
+        "claim": "The queued completion is the only thing that takes ownership of a successful worker-created session. Qt drops a queued functor whose context object has been destroyed, so the session pointer it captures (registered and started) is lost with no cleanup path.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "QMetaObject::invokeMethod(this, [this, uri, err, session]() {"
+      },
+      {
+        "claim": "The frame callback is registered and the session started on the worker thread before applyConnectedState runs on the GUI thread. Frames can therefore be delivered to onFrame while m_connected is false and m_session is null. applyConnectedState then resets m_currentFrameCount and m_droppedFrames and emits framesReset, which races with frames already posted or counted.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "rc = qttune_register_frame_callback(session, &QtTuneBridge::onFrame, this);"
+      },
+      {
+        "claim": "The destructor's join can block for the full vendor handshake. If the worker finished successfully during that time, its posted completion can never run (see the leak above). The join gives no ownership handoff for the session, so 'join before tearing the session' does not actually make teardown safe.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_connectThread.join();"
+      },
+      {
+        "claim": "Behavior change in the sync path: currentUri is no longer set or announced when start fails, although the old code deliberately updated the display value 'even if start fails'. The UI loses that feedback on failure.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "applyConnectedState(session, uri);"
+      }
+    ],
+    "call": null
+  }
+}

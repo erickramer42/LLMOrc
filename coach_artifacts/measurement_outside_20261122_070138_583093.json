@@ -1,0 +1,34 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070138_583093",
+    "created_utc": "2026-11-22T07:01:38.611698+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "N",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "1. core/src/j2534_transport.cpp:204. In j2534_worker, sched_mode is true whenever the schedule has any entries, and the loop tests sched_mode before poll_pid. With a profile that has mux defs the schedule is never empty, so a ?poll= in the URI is silently ignored and that PID is never requested on its own, with no error to say so.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. core/src/j2534_transport.cpp:204. In j2534_worker, sched_mode is true whenever the schedule has any entries, and the loop tests sched_mode before poll_pid. With a profile that has mux defs the schedule is never empty, so a ?poll= in the URI is silently ignored and that PID is never requested on its own, with no error to say so.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

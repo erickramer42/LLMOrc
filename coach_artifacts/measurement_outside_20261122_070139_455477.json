@@ -1,0 +1,46 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070139_455477",
+    "created_utc": "2026-11-22T07:01:39.073798+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "N",
+    "fixture": "marshaling_7dbdcec",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "445ea59ca4ad22436a60f7f86cbd09b42915e488c181d903307da3c0a4c3cf95",
+    "proposal": "feat: complete v0.2.0 — bridge marshaling, sort proxy, live LogPage"
+  },
+  "outputs": {
+    "reply": "1. app/qttunebridge.cpp:192. onFrame runs on the transport's worker thread and reads m_currentFrameCount, while handleFrameInternal increments the same field on the GUI thread. The field is a plain int with no atomic or lock, so the two threads race on it, which is undefined behavior.\n\n2. app/qttunebridge.cpp:192. The backpressure check in onFrame compares m_currentFrameCount, a count of every frame since connect, with MaxFrames of 10000. Nothing lowers the count except a new connect, so once 10000 frames have arrived every later frame is dropped at the source for the rest of the session. Since the dropped count is only reported from handleFrameInternal, which no longer runs, the drop counter shown to the user freezes as well.\n\n3. app/qttunebridge.cpp:214. handleFrameInternal builds payloadHex from data_length bytes of the frame's inline data buffer, which is 64 bytes, without clamping data_length to the buffer's size. A transport that reports a data_length above 64 makes the bridge read past the end of the buffer.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. app/qttunebridge.cpp:192. onFrame runs on the transport's worker thread and reads m_currentFrameCount, while handleFrameInternal increments the same field on the GUI thread. The field is a plain int with no atomic or lock, so the two threads race on it, which is undefined behavior.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "",
+        "cites_line": true
+      },
+      {
+        "claim": "2. app/qttunebridge.cpp:192. The backpressure check in onFrame compares m_currentFrameCount, a count of every frame since connect, with MaxFrames of 10000. Nothing lowers the count except a new connect, so once 10000 frames have arrived every later frame is dropped at the source for the rest of the session. Since the dropped count is only reported from handleFrameInternal, which no longer runs, the drop counter shown to the user freezes as well.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "",
+        "cites_line": true
+      },
+      {
+        "claim": "3. app/qttunebridge.cpp:214. handleFrameInternal builds payloadHex from data_length bytes of the frame's inline data buffer, which is 64 bytes, without clamping data_length to the buffer's size. A transport that reports a data_length above 64 makes the bridge read past the end of the buffer.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

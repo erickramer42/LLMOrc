@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071440_a72440",
+    "created_utc": "2026-11-22T07:14:40.754560+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "0d576787a8356833d1434598da9ba2d9ea393425549e4bd63828b7a126744430",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [{\"claim\": \"When num > 0, the return code is ignored entirely. `num` is initialized to 1 before the call, and many J2534 drivers leave the NumMsgs out-parameter unchanged when they fail. A timeout or a hard failure (such as a device disconnect) then skips the error arm. The code delivers the stale or uninitialized `msg` as a valid frame with `got_frame = true` and returns QT_OK. Timeouts and transport failures go unreported, and garbage data reaches the caller.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"if (num == 0) {\"}, {\"claim\": \"On the num > 0 path, any nonzero vendor status, including fatal ones, is turned into QT_OK. A hard failure that comes back with data, or that leaves num nonzero, is never reported as QT_ERR_TRANSPORT_HARD_FAILURE. This undoes the degrade-vs-fail distinction the removed code existed to provide. The vendor-quirk allowance should be limited to known benign status codes.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"/* num > 0: DELIVER even under a nonzero status — some vendors\"}, {\"claim\": \"When an indication or loopback message is dropped, the function returns QT_OK even if rc was a timeout or hard-failure code. The error is silently lost.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"        *got_frame = false;\\n        return QT_OK;\\n    }\"}, {\"claim\": \"`*out_frame` is now wiped before the indication check. A read that delivers no frame (a dropped TX indication) still clobbers the caller's output frame. Previously the frame was only zeroed when a frame was actually delivered.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"*out_frame = qttune_frame_t{};\"}]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "When num > 0, the return code is ignored entirely. `num` is initialized to 1 before the call, and many J2534 drivers leave the NumMsgs out-parameter unchanged when they fail. A timeout or a hard failure (such as a device disconnect) then skips the error arm. The code delivers the stale or uninitialized `msg` as a valid frame with `got_frame = true` and returns QT_OK. Timeouts and transport failures go unreported, and garbage data reaches the caller.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "if (num == 0) {"
+      },
+      {
+        "claim": "On the num > 0 path, any nonzero vendor status, including fatal ones, is turned into QT_OK. A hard failure that comes back with data, or that leaves num nonzero, is never reported as QT_ERR_TRANSPORT_HARD_FAILURE. This undoes the degrade-vs-fail distinction the removed code existed to provide. The vendor-quirk allowance should be limited to known benign status codes.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "/* num > 0: DELIVER even under a nonzero status — some vendors"
+      },
+      {
+        "claim": "When an indication or loopback message is dropped, the function returns QT_OK even if rc was a timeout or hard-failure code. The error is silently lost.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "        *got_frame = false;\n        return QT_OK;\n    }"
+      },
+      {
+        "claim": "`*out_frame` is now wiped before the indication check. A read that delivers no frame (a dropped TX indication) still clobbers the caller's output frame. Previously the frame was only zeroed when a frame was actually delivered.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "*out_frame = qttune_frame_t{};"
+      }
+    ],
+    "call": null
+  }
+}

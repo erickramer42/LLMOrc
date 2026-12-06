@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071445_ed3965",
+    "created_utc": "2026-11-22T07:14:45.777033+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "ebf22aa738112e2ed98ee030fc144b34388860bdd4372fa52a34e9c15c305982",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"The return value of qttune_sched_next is discarded. If it fails or yields nothing, `pid` stays 0 and the worker still builds and writes a Mode-01 request for PID 0x00 every cycle, instead of skipping the send.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"(void)qttune_sched_next(&t->sched, &pid);\"},\n  {\"claim\": \"The drain loop is not bounded by the cycle deadline. Each read can block up to J2534_DRAIN_READ_TIMEOUT_MS, and a frame that trickles in just before each timeout keeps the drain going, so worst-case drain time is 10 × 20 ms = 200 ms. That is twice the 100 ms cycle, so the 'absolute deadline' cadence can still overrun and drift. The overrun case is treated as an unlikely 'somehow' but is structurally reachable. The drain should also stop when the cycle target is reached.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"for (uint32_t i = 0; i < J2534_DRAIN_BUDGET; ++i) {\"},\n  {\"claim\": \"pump_one is declared with external linkage and a generic name. Unless it sits in an anonymous namespace, it can collide with another transport's helper at link time. It should be static or placed in an anonymous namespace, like the other file-local helpers.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"bool pump_one(qttune_j2534_transport* t, uint32_t timeout_ms)\"},\n  {\"claim\": \"j2534_start reads t->session->active_signal_set directly, while ignoring the session parameter it receives, and takes no session lock. If the active signal set can be replaced concurrently, for example by profile registration on another thread, this read is a data race. Scheduler adoption also depends on whether t->session is valid at this point.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"qttune_sched_from_set(&t->sched, t->session->active_signal_set);\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The return value of qttune_sched_next is discarded. If it fails or yields nothing, `pid` stays 0 and the worker still builds and writes a Mode-01 request for PID 0x00 every cycle, instead of skipping the send.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "(void)qttune_sched_next(&t->sched, &pid);"
+      },
+      {
+        "claim": "The drain loop is not bounded by the cycle deadline. Each read can block up to J2534_DRAIN_READ_TIMEOUT_MS, and a frame that trickles in just before each timeout keeps the drain going, so worst-case drain time is 10 × 20 ms = 200 ms. That is twice the 100 ms cycle, so the 'absolute deadline' cadence can still overrun and drift. The overrun case is treated as an unlikely 'somehow' but is structurally reachable. The drain should also stop when the cycle target is reached.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "for (uint32_t i = 0; i < J2534_DRAIN_BUDGET; ++i) {"
+      },
+      {
+        "claim": "pump_one is declared with external linkage and a generic name. Unless it sits in an anonymous namespace, it can collide with another transport's helper at link time. It should be static or placed in an anonymous namespace, like the other file-local helpers.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "bool pump_one(qttune_j2534_transport* t, uint32_t timeout_ms)"
+      },
+      {
+        "claim": "j2534_start reads t->session->active_signal_set directly, while ignoring the session parameter it receives, and takes no session lock. If the active signal set can be replaced concurrently, for example by profile registration on another thread, this read is a data race. Scheduler adoption also depends on whether t->session is valid at this point.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "qttune_sched_from_set(&t->sched, t->session->active_signal_set);"
+      }
+    ],
+    "call": null
+  }
+}

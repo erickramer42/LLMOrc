@@ -1,0 +1,38 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261203_043948_602ecc",
+    "created_utc": "2026-12-03T04:39:48.517091+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "marshaling_7dbdcec",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "445ea59ca4ad22436a60f7f86cbd09b42915e488c181d903307da3c0a4c3cf95",
+    "proposal": "feat: complete v0.2.0 — bridge marshaling, sort proxy, live LogPage"
+  },
+  "outputs": {
+    "reply": "",
+    "usable": false,
+    "unusable_reason": "hit the output cap",
+    "findings": [],
+    "call": {
+      "error": null,
+      "done_reason": "length",
+      "prompt_eval_count": 5929,
+      "eval_count": 12288,
+      "thinking_chars": 52591,
+      "wall_s": 279.2
+    }
+  }
+}

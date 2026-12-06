@@ -1,0 +1,75 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_180021_3e19e1",
+    "created_utc": "2026-11-27T18:00:21.738027+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "**Findings**\n\n1. **Mismatched braces / compilation error**  \n   The `while (!t->stop_requested.load())` loop ends with a `}` that is immediately followed by an `else if (t->poll_pid != 0)` block.  \n   In C++ an `else` must be attached to an `if` that is still in scope; here it is attached to the `while`.  \n   This causes a syntax error and the file will not compile.  \n   The intended structure was an `if (sched_mode) { … } else if (t->poll_pid != 0) { … } else { … }` chain inside the loop.\n\n2. **Logic bug – drain and sleep always executed**  \n   Because of the misplaced closing brace, the drain loop (`for (uint32_t i = 0; …) { … }`) and the absolute‑deadline sleep (`std::this_thread::sleep_until(target)`) are executed **for every iteration**, even when `sched_mode` is false.  \n   Consequently, the legacy polling and passive paths (`else if (t->poll_pid != 0)` and the final `else`) are unreachable.  \n   The worker will keep sending scheduled requests, draining frames, and sleeping 100 ms on every cycle, ignoring the intended 20 ms passive sleep or the 100 ms poll cadence.\n\n3. **Redundant initial frame read in scheduler mode**  \n   In scheduler mode the code still performs a `qttune_j2534_read_frame(..., J2534_READ_TIMEOUT_MS, &got)` before the drain loop.  \n   This read is unnecessary (and potentially blocks for up to 100 ms) because the drain loop already performs the timed reads.  \n   It can also consume a frame that would otherwise be processed by the drain loop, leading to missed or duplicated callbacks.\n\n4. **Potential confusion in `pump_one` when frame is too short**  \n   If `t->rx_id != 0` but the frame’s data length is less than `J2534_ADDR_LEN`, `pump_one` returns `true` without dispatching.  \n   The caller (the drain loop) treats this as a successful read and continues draining.  \n   This means frames that are too short are silently ignored but still consume a budget slot.  \n   While not a functional bug, it may lead to under‑reporting of valid frames if many small frames are received.\n\n5. **Missing check for scheduler initialization failure**  \n   `qttune_sched_from_set(&t->sched, t->session->active_signal_set)` returns a boolean, but the code only uses it to check `t->rx_id == 0`.  \n   If the scheduler fails to initialize (e.g., due to an empty signal set), the code still proceeds, potentially leaving `t->sched` in an invalid state.  \n   A defensive check or early return would make the behavior clearer.\n\n6. **Inconsistent timeout usage**  \n   The worker uses `J2534_READ_TIMEOUT_MS` (100 ms) for the initial read in all modes, but the drain loop uses `J2534_DRAIN_READ_TIMEOUT_MS` (20 ms).  \n   In scheduler mode this double‑read with different timeouts can lead to uneven pacing.  \n   Ideally the initial read should use the same short timeout as the drain loop, or be removed entirely.\n\n**Summary**\n\nThe most critical issue is the mismatched braces that cause a compile‑time error and render the polling and passive modes unreachable. After fixing the brace placement, the logic should be revised so that the drain loop and deadline sleep are executed only in scheduler mode, and the redundant initial read removed. Additional defensive checks for scheduler initialization and clearer timeout handling would improve robustness.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **Mismatched braces / compilation error**  \n   The `while (!t->stop_requested.load())` loop ends with a `}` that is immediately followed by an `else if (t->poll_pid != 0)` block.  \n   In C++ an `else` must be attached to an `if` that is still in scope; here it is attached to the `while`.  \n   This causes a syntax error and the file will not compile.  \n   The intended structure was an `if (sched_mode) { … } else if (t->poll_pid != 0) { … } else { … }` chain inside the loop.",
+        "file": "",
+        "quote": "if (sched_mode) { … } else if (t->poll_pid != 0) { … } else { … }",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **Logic bug – drain and sleep always executed**  \n   Because of the misplaced closing brace, the drain loop (`for (uint32_t i = 0; …) { … }`) and the absolute‑deadline sleep (`std::this_thread::sleep_until(target)`) are executed **for every iteration**, even when `sched_mode` is false.  \n   Consequently, the legacy polling and passive paths (`else if (t->poll_pid != 0)` and the final `else`) are unreachable.  \n   The worker will keep sending scheduled requests, draining frames, and sleeping 100 ms on every cycle, ignoring the intended 20 ms passive sleep or the 100 ms poll cadence.",
+        "file": "",
+        "quote": "std::this_thread::sleep_until(target)",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **Redundant initial frame read in scheduler mode**  \n   In scheduler mode the code still performs a `qttune_j2534_read_frame(..., J2534_READ_TIMEOUT_MS, &got)` before the drain loop.  \n   This read is unnecessary (and potentially blocks for up to 100 ms) because the drain loop already performs the timed reads.  \n   It can also consume a frame that would otherwise be processed by the drain loop, leading to missed or duplicated callbacks.",
+        "file": "",
+        "quote": "qttune_j2534_read_frame(..., J2534_READ_TIMEOUT_MS, &got)",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **Potential confusion in `pump_one` when frame is too short**  \n   If `t->rx_id != 0` but the frame’s data length is less than `J2534_ADDR_LEN`, `pump_one` returns `true` without dispatching.  \n   The caller (the drain loop) treats this as a successful read and continues draining.  \n   This means frames that are too short are silently ignored but still consume a budget slot.  \n   While not a functional bug, it may lead to under‑reporting of valid frames if many small frames are received.",
+        "file": "",
+        "quote": "J2534_ADDR_LEN",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **Missing check for scheduler initialization failure**  \n   `qttune_sched_from_set(&t->sched, t->session->active_signal_set)` returns a boolean, but the code only uses it to check `t->rx_id == 0`.  \n   If the scheduler fails to initialize (e.g., due to an empty signal set), the code still proceeds, potentially leaving `t->sched` in an invalid state.  \n   A defensive check or early return would make the behavior clearer.",
+        "file": "",
+        "quote": "qttune_sched_from_set(&t->sched, t->session->active_signal_set)",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **Inconsistent timeout usage**  \n   The worker uses `J2534_READ_TIMEOUT_MS` (100 ms) for the initial read in all modes, but the drain loop uses `J2534_DRAIN_READ_TIMEOUT_MS` (20 ms).  \n   In scheduler mode this double‑read with different timeouts can lead to uneven pacing.  \n   Ideally the initial read should use the same short timeout as the drain loop, or be removed entirely.\n\n**Summary**\n\nThe most critical issue is the mismatched braces that cause a compile‑time error and render the polling and passive modes unreachable. After fixing the brace placement, the logic should be revised so that the drain loop and deadline sleep are executed only in scheduler mode, and the redundant initial read removed. Additional defensive checks for scheduler initialization and clearer timeout handling would improve robustness.",
+        "file": "",
+        "quote": "J2534_DRAIN_READ_TIMEOUT_MS",
+        "cites_line": false
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 3467,
+      "eval_count": 7119,
+      "thinking_chars": 27210,
+      "wall_s": 181.6
+    }
+  }
+}

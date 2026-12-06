@@ -1,0 +1,27 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071539_b1b356",
+    "created_utc": "2026-11-22T07:15:39.266157+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "938857cff2286dc45bb4d83b735e4f2ce40729c863767c87dc00e0d09d1188e1",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "{\"findings\": []}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [],
+    "call": null
+  }
+}

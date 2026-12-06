@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071449_dc4737",
+    "created_utc": "2026-11-22T07:14:49.783583+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "65c4bad78a32ee14e8adcd25b530a1eea0714180d29235893e7ced8f69a3cc15",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"When auto-detect finds no build-win32 surrogate, file(GLOB) leaves _sur_found empty and list(GET _sur_found 0 ...) raises a CMake error ('list index 0 out of range'). Configure fails on every Windows tree without a build-win32 surrogate, and the 'No build-win32 surrogate found' STATUS branch is unreachable. The GET needs to be guarded on a non-empty list.\", \"file\": \"app/CMakeLists.txt\", \"quote\": \"list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)\"},\n  {\"claim\": \"?poll= regression on profiles without channels (raw profile, no ?filter=): resolve_channels yields chan_count 0, so chans[0] stays zero-initialized. The poll loop then builds Mode-01 requests addressed to CAN ID 0 instead of the 0x7E0 default, and any ?txid= is silently ignored. Previously tx_id defaulted to 0x7E0 or the ?txid= value.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);\"},\n  {\"claim\": \"The worker-health fields last_error_state, backoff_ms and cached_health were removed from the transport struct, but the surrounding code is still documented as updating error-state atomics. Any health/status query that read last_error_state either no longer compiles or no longer reflects worker health.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"std::atomic<bool> stop_requested{false};\"},\n  {\"claim\": \"Two new members were appended to the public C struct QttuneSignalSet, and set->channel_count / set->channels are read unconditionally without checking set->version. A set built against the old 3-member layout (e.g. a plugin or older binary, version 1) would have garbage read past its end. The version bump to 2 is never consulted.\", \"file\": \"core/src/signal_sets.cpp\", \"quote\": \"if (set->channel_count > 0) {\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "When auto-detect finds no build-win32 surrogate, file(GLOB) leaves _sur_found empty and list(GET _sur_found 0 ...) raises a CMake error ('list index 0 out of range'). Configure fails on every Windows tree without a build-win32 surrogate, and the 'No build-win32 surrogate found' STATUS branch is unreachable. The GET needs to be guarded on a non-empty list.",
+        "file": "app/CMakeLists.txt",
+        "quote": "list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)"
+      },
+      {
+        "claim": "?poll= regression on profiles without channels (raw profile, no ?filter=): resolve_channels yields chan_count 0, so chans[0] stays zero-initialized. The poll loop then builds Mode-01 requests addressed to CAN ID 0 instead of the 0x7E0 default, and any ?txid= is silently ignored. Previously tx_id defaulted to 0x7E0 or the ?txid= value.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);"
+      },
+      {
+        "claim": "The worker-health fields last_error_state, backoff_ms and cached_health were removed from the transport struct, but the surrounding code is still documented as updating error-state atomics. Any health/status query that read last_error_state either no longer compiles or no longer reflects worker health.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "std::atomic<bool> stop_requested{false};"
+      },
+      {
+        "claim": "Two new members were appended to the public C struct QttuneSignalSet, and set->channel_count / set->channels are read unconditionally without checking set->version. A set built against the old 3-member layout (e.g. a plugin or older binary, version 1) would have garbage read past its end. The version bump to 2 is never consulted.",
+        "file": "core/src/signal_sets.cpp",
+        "quote": "if (set->channel_count > 0) {"
+      }
+    ],
+    "call": null
+  }
+}

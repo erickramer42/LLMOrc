@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071539_94a438",
+    "created_utc": "2026-11-22T07:15:39.268785+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "938857cff2286dc45bb4d83b735e4f2ce40729c863767c87dc00e0d09d1188e1",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"The NRC text always reads d.request[0], even when d.length is 0. An entry with no request bytes then prints an empty key and a made-up service ID in the \\\"7F xx yy\\\" text. The read should be guarded on d.length > 0.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"const QString nrc = QStringLiteral(\\\"7F %1 %2\\\").arg(byte(d.request[0]),\"},\n  {\"claim\": \"If ecuio_session_get_info fails, m_channelCount stays 0, so pollChannelSupport never queries any channel. No ECU support line is ever logged, and nothing says why. The failure is silent and lasts the whole session.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_channelCount = 0;\"},\n  {\"claim\": \"pollChannelSupport is called on every coalesce-timer tick (100 ms) on the GUI thread. Each tick makes one ecuio_session_get_channel_support call per channel and copies a full support struct each time. This polls far more often than support changes, and it can contend with the worker thread for the session, all just to detect a changed generation.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"pollChannelSupport();\"},\n  {\"claim\": \"Every generation bump re-logs the channel's entire dropped list. Dropping one more request repeats all earlier drops in a new line, so the activity log fills with duplicates instead of showing only the request that was just dropped, as the comment ('each request it drops') implies.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"requests += QStringLiteral(\\\", %1 dropped: \\\").arg(s.dropped) +\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The NRC text always reads d.request[0], even when d.length is 0. An entry with no request bytes then prints an empty key and a made-up service ID in the \"7F xx yy\" text. The read should be guarded on d.length > 0.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "const QString nrc = QStringLiteral(\"7F %1 %2\").arg(byte(d.request[0]),"
+      },
+      {
+        "claim": "If ecuio_session_get_info fails, m_channelCount stays 0, so pollChannelSupport never queries any channel. No ECU support line is ever logged, and nothing says why. The failure is silent and lasts the whole session.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_channelCount = 0;"
+      },
+      {
+        "claim": "pollChannelSupport is called on every coalesce-timer tick (100 ms) on the GUI thread. Each tick makes one ecuio_session_get_channel_support call per channel and copies a full support struct each time. This polls far more often than support changes, and it can contend with the worker thread for the session, all just to detect a changed generation.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "pollChannelSupport();"
+      },
+      {
+        "claim": "Every generation bump re-logs the channel's entire dropped list. Dropping one more request repeats all earlier drops in a new line, so the activity log fills with duplicates instead of showing only the request that was just dropped, as the comment ('each request it drops') implies.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "requests += QStringLiteral(\", %1 dropped: \").arg(s.dropped) +"
+      }
+    ],
+    "call": null
+  }
+}

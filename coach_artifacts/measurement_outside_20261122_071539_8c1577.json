@@ -1,0 +1,38 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071539_8c1577",
+    "created_utc": "2026-11-22T07:15:39.267656+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "938857cff2286dc45bb4d83b735e4f2ce40729c863767c87dc00e0d09d1188e1",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [{\"claim\": \"The NRC text always reads d.request[0] as the service ID, even when d.length is 0 and no request bytes are valid. A drop entry with an empty request still yields a '7F xx NN' string built from an unset byte, and the key part of the line is empty.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"const QString nrc = QStringLiteral(\\\"7F %1 %2\\\").arg(byte(d.request[0]),\"}, {\"claim\": \"When range bit 7 (PIDs 0xE1–0xFF) is the highest answered range, top becomes 0x20*8 = 0x100. That is not a valid OBD PID, so the incomplete-walk line reports 'up to 0x100', past the 0xFF PID space.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"top = 0x20u * (i + 1);\"}]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The NRC text always reads d.request[0] as the service ID, even when d.length is 0 and no request bytes are valid. A drop entry with an empty request still yields a '7F xx NN' string built from an unset byte, and the key part of the line is empty.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "const QString nrc = QStringLiteral(\"7F %1 %2\").arg(byte(d.request[0]),"
+      },
+      {
+        "claim": "When range bit 7 (PIDs 0xE1–0xFF) is the highest answered range, top becomes 0x20*8 = 0x100. That is not a valid OBD PID, so the incomplete-walk line reports 'up to 0x100', past the 0xFF PID space.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "top = 0x20u * (i + 1);"
+      }
+    ],
+    "call": null
+  }
+}

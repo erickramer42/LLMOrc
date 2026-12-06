@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071501_d1d573",
+    "created_utc": "2026-11-22T07:15:01.284534+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "e805d352c659c25ac767112345bbcd0795a9a33adeaea4dec5470d9a8b52e173",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"If the bridge is destroyed while an async connect is still running and the connect then succeeds, the session leaks and keeps calling into a destroyed object. The destructor joins the worker, but the queued completion that would have called applyConnectedState is dropped once `this` is destroyed. As a result m_session is never set, destroySessionLocked() is skipped, and the started session stays registered with onFrame and `this` as user_data. Core keeps delivering frames to a dangling pointer, and the session is never unregistered or destroyed before core shutdown.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    if (m_connectThread.joinable()) {\\n        m_connectThread.join();\\n    }\\n    if (m_session != nullptr) {\\n        destroySessionLocked();\\n    }\"},\n  {\"claim\": \"The frame callback is registered and the session started on the worker thread, but m_session, m_connected, the counters and the coalesce timer are only set later, when the queued completion runs on the GUI thread. Frames can therefore reach onFrame (and post to the GUI) while m_connected is false and m_session is null. applyConnectedState then resets m_currentFrameCount and emits framesReset after some of those frames have already been posted. The window is no longer a few instructions in one call; it spans the event-queue latency.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    rc = qttune_register_frame_callback(session, &QtTuneBridge::onFrame, this);\"},\n  {\"claim\": \"applyConnectedState sets m_connected only after emitting currentUriChanged. A QML handler that runs synchronously on currentUriChanged sees connected == false with the new URI set. During that window it can call connectSession or connectSessionAsync again, because m_connecting has already been cleared and m_connected is still false. That starts a second session, and its m_session assignment overwrites (leaks) the first.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    m_session = session;\\n    m_currentUri = uri;\\n    emit currentUriChanged();\\n    m_connected.store(true, std::memory_order_release);\"},\n  {\"claim\": \"The completion handler clears m_connecting and emits connectingChanged before it applies the connected state. A QML handler that runs synchronously on connectingChanged sees connecting == false and connected == false, so it can start another connect. If the first attempt succeeded, the nested call creates a second session. applyConnectedState then overwrites m_session with the first session, and one of the two leaks with its callback still registered.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"            m_connecting = false;\\n            emit connectingChanged();\\n\\n            if (err.isEmpty()) {\\n                applyConnectedState(session, uri);\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "If the bridge is destroyed while an async connect is still running and the connect then succeeds, the session leaks and keeps calling into a destroyed object. The destructor joins the worker, but the queued completion that would have called applyConnectedState is dropped once `this` is destroyed. As a result m_session is never set, destroySessionLocked() is skipped, and the started session stays registered with onFrame and `this` as user_data. Core keeps delivering frames to a dangling pointer, and the session is never unregistered or destroyed before core shutdown.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    if (m_connectThread.joinable()) {\n        m_connectThread.join();\n    }\n    if (m_session != nullptr) {\n        destroySessionLocked();\n    }"
+      },
+      {
+        "claim": "The frame callback is registered and the session started on the worker thread, but m_session, m_connected, the counters and the coalesce timer are only set later, when the queued completion runs on the GUI thread. Frames can therefore reach onFrame (and post to the GUI) while m_connected is false and m_session is null. applyConnectedState then resets m_currentFrameCount and emits framesReset after some of those frames have already been posted. The window is no longer a few instructions in one call; it spans the event-queue latency.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    rc = qttune_register_frame_callback(session, &QtTuneBridge::onFrame, this);"
+      },
+      {
+        "claim": "applyConnectedState sets m_connected only after emitting currentUriChanged. A QML handler that runs synchronously on currentUriChanged sees connected == false with the new URI set. During that window it can call connectSession or connectSessionAsync again, because m_connecting has already been cleared and m_connected is still false. That starts a second session, and its m_session assignment overwrites (leaks) the first.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    m_session = session;\n    m_currentUri = uri;\n    emit currentUriChanged();\n    m_connected.store(true, std::memory_order_release);"
+      },
+      {
+        "claim": "The completion handler clears m_connecting and emits connectingChanged before it applies the connected state. A QML handler that runs synchronously on connectingChanged sees connecting == false and connected == false, so it can start another connect. If the first attempt succeeded, the nested call creates a second session. applyConnectedState then overwrites m_session with the first session, and one of the two leaks with its callback still registered.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "            m_connecting = false;\n            emit connectingChanged();\n\n            if (err.isEmpty()) {\n                applyConnectedState(session, uri);"
+      }
+    ],
+    "call": null
+  }
+}

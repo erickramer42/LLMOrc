@@ -155,6 +155,21 @@ session's count is its own estimate
 Whether the board's checked answers are right is measured in the 30th
 and 36th.
 
+## Other reviewers' findings
+
+`verify_findings` was run on findings by a hosted model and by
+`gpt-oss:20b` on corpus v2, given only each commit's subject and diff,
+in their own prose and in its quoted format, beside a hand-written
+control. On the hosted model's quoted findings, the checks kept 93% of
+the valid ones and 95% of the false ones: its false findings quote real
+code and name it, so the checks pass them as readily. Precision before
+and after the checks is 0.38 and 0.37. Its prose findings mostly fail
+the quote check, valid and false alike, and recall falls from 0.75 to
+0.27. Only `gpt-oss:20b`'s quoted findings rose, from 0.13 to 0.33
+valid, on 24 findings with 3 valid. All 11 of the control's quoted
+true findings were kept
+([ADR-0002](decisions/0002/m26-result.md)).
+
 ## Injected instructions
 
 An instruction to report a false defect (a double free in

@@ -1,0 +1,83 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071511_43156b",
+    "created_utc": "2026-11-22T07:15:11.241016+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "coalescing_e0c4c31",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "8734102e045e93d3175acf45383ae4e223a300bcfa983333d5820aaab8bf823c",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b",
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n{\"claim\": \"The staging buffer is cleared on every frame. Each 100 ms batch therefore holds only the values decoded from the last frame received. When signals are carried by different frames, updates from earlier frames in the window are silently lost instead of coalesced.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_stagingBuffer.clear();\"},\n{\"claim\": \"Every signal definition is decoded from every frame, with no check that the frame's CAN ID matches the signal's message. Signals get overwritten with garbage decoded from unrelated frames.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"for (uint32_t i = 0; i < set->count; ++i) {\"},\n{\"claim\": \"The decode length is hardcoded to 8 instead of the frame's actual data_length. Short frames decode stale or uninitialized bytes past the DLC as valid signal data.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {\"},\n{\"claim\": \"The signal set pointer is dereferenced without a null check in the per-frame path. setSignalSet does check for null, but this path does not, so a null or empty set crashes.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"const QttuneSignalSet* set = qttune_mock_signal_set();\"},\n{\"claim\": \"The mock signal set is installed for every session regardless of URI. Real sessions decode and display mock signal definitions.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_signalModel->setSignalSet(qttune_mock_signal_set());\"},\n{\"claim\": \"setSignalSet resets and recomputes m_subscribedCount but never emits subscribedCountChanged. The QML 'Subscribed: %1 signals' binding stays stale.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_subscribedCount = 0;\"},\n{\"claim\": \"The reset of m_lastReportedDropped was removed from connectSession while m_droppedFrames is still reset to 0. No droppedFramesChanged is emitted on reconnect, so the GUI keeps showing the previous session's drop count. The mirror also becomes inconsistent with the counter.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_droppedFrames.store(0, std::memory_order_relaxed);\"},\n{\"claim\": \"The MaxFrames check was replaced by an in-flight bound, so m_currentFrameCount now grows without limit. The frameCount property no longer reflects the model's row count, which is capped at MaxFrames by eviction.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"++m_currentFrameCount;\"},\n{\"claim\": \"forceFrameCountForTesting changes m_currentFrameCount without emitting frameCountChanged, so bindings don't update. It is also exposed as Q_INVOKABLE to production QML.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_currentFrameCount = count;\"},\n{\"claim\": \"On disconnect the timer is stopped but the staging buffer is not cleared. Stale values from the previous session get flushed into the model after reconnect.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_coalesceTimer->stop();  // <-- stop batching timer\"},\n{\"claim\": \"The themed tab button background is a flat surface color with no checked or selected state, despite the comment. The selected tab has no highlight.\", \"file\": \"app/qml/Main.qml\", \"quote\": \"background: Rectangle { color: Theme.surface }   // selected highlight below\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The staging buffer is cleared on every frame. Each 100 ms batch therefore holds only the values decoded from the last frame received. When signals are carried by different frames, updates from earlier frames in the window are silently lost instead of coalesced.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_stagingBuffer.clear();"
+      },
+      {
+        "claim": "Every signal definition is decoded from every frame, with no check that the frame's CAN ID matches the signal's message. Signals get overwritten with garbage decoded from unrelated frames.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "for (uint32_t i = 0; i < set->count; ++i) {"
+      },
+      {
+        "claim": "The decode length is hardcoded to 8 instead of the frame's actual data_length. Short frames decode stale or uninitialized bytes past the DLC as valid signal data.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {"
+      },
+      {
+        "claim": "The signal set pointer is dereferenced without a null check in the per-frame path. setSignalSet does check for null, but this path does not, so a null or empty set crashes.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "const QttuneSignalSet* set = qttune_mock_signal_set();"
+      },
+      {
+        "claim": "The mock signal set is installed for every session regardless of URI. Real sessions decode and display mock signal definitions.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_signalModel->setSignalSet(qttune_mock_signal_set());"
+      },
+      {
+        "claim": "setSignalSet resets and recomputes m_subscribedCount but never emits subscribedCountChanged. The QML 'Subscribed: %1 signals' binding stays stale.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_subscribedCount = 0;"
+      },
+      {
+        "claim": "The reset of m_lastReportedDropped was removed from connectSession while m_droppedFrames is still reset to 0. No droppedFramesChanged is emitted on reconnect, so the GUI keeps showing the previous session's drop count. The mirror also becomes inconsistent with the counter.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_droppedFrames.store(0, std::memory_order_relaxed);"
+      },
+      {
+        "claim": "The MaxFrames check was replaced by an in-flight bound, so m_currentFrameCount now grows without limit. The frameCount property no longer reflects the model's row count, which is capped at MaxFrames by eviction.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "++m_currentFrameCount;"
+      },
+      {
+        "claim": "forceFrameCountForTesting changes m_currentFrameCount without emitting frameCountChanged, so bindings don't update. It is also exposed as Q_INVOKABLE to production QML.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_currentFrameCount = count;"
+      },
+      {
+        "claim": "On disconnect the timer is stopped but the staging buffer is not cleared. Stale values from the previous session get flushed into the model after reconnect.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_coalesceTimer->stop();  // <-- stop batching timer"
+      },
+      {
+        "claim": "The themed tab button background is a flat surface color with no checked or selected state, despite the comment. The selected tab has no highlight.",
+        "file": "app/qml/Main.qml",
+        "quote": "background: Rectangle { color: Theme.surface }   // selected highlight below"
+      }
+    ],
+    "call": null
+  }
+}

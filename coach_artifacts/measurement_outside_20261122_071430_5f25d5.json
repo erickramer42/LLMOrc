@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071430_5f25d5",
+    "created_utc": "2026-11-22T07:14:30.541776+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "c72d3b056b8b3672d0cad5020845e3672ce71877fc0e56776aad44e952db7902",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "1. **`core/src/j2534_transport.cpp` ~341 (repeated in the poll and passive branches): the backoff cap is overshot.**\n   `backoff_ms = (backoff_ms < CAP) ? backoff_ms * 2 : CAP` checks the value *before* doubling. The sequence is 100, 200, 400, 800, 1600, 3200, **6400**, then 5000. One interval of 6.4 s exceeds the documented 5 s cap. It should be `std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS)`. The same three-line expression is copied into all three branches and should be factored out.\n\n2. **`core/src/j2534_transport.cpp` ~245–247 (`update_health`) with ~309 and the poll-mode write guard: the worker can stay hard-failed after the adapter recovers.**\n   While `health == QT_ERR_TRANSPORT_HARD_FAILURE`, sched and poll modes stop writing requests. Only two things clear the state: a received frame, or a `QT_ERR_VEHICLE_TIMEOUT` read result. An idle read (`QT_OK`, `got == false`) returns early and changes nothing, even though `pump_one` documents it as a real outcome (\"idle = QT_OK\"). It also proves the adapter is answering. If the adapter recovers and the loader reports an empty read as `QT_OK`/`!got`, nothing ever arrives because no requests are sent. The worker then stays stuck:\n   - writes are suppressed,\n   - `last_error` stays HARD_FAILURE,\n   - backoff sits at the cap.\n\n   An adapter-OK read with no frame should also heal the hard-failure state.\n\n3. **`core/src/j2534_transport.cpp` ~323–330 (drain loop) with `update_health` ~237–258: `last_error` flaps on a healthy bus.**\n   The drain always ends with an empty read. If the loader reports that read as `QT_ERR_VEHICLE_TIMEOUT` (which the constants comment implies), every healthy cycle does two things:\n   - a good frame stores `QT_OK`,\n   - the drain-ending read then stores `VEHICLE_TIMEOUT`.\n\n   So `last_error` is written twice per cycle, and it reads VEHICLE_TIMEOUT most of the time while data is flowing normally. This breaks the stated rule that a steady timeout costs nothing, and observers get a false timeout state. Either findings 2 or 3 applies, depending on how the loader reports an empty read. The empty-read status needs to be pinned down, and a drain-terminating empty read after a frame in the same cycle should not count as a timeout.\n\n4. **`core/src/j2534_transport.cpp` ~171–173 (struct): the new fields are dead.**\n   `last_error_state`, `backoff_ms` and `cached_health` are added to `qttune_j2534_transport` but never read or written. The worker uses the locals `health` and `backoff_ms` instead. `cached_health` is described as a \"worker-local snapshot\" but is never updated. Any future reader of these fields would see permanently stale `QT_OK`/`0` values. They should be removed, or actually maintained.\n\n5. **`core/src/j2534_transport.cpp` ~315 and the poll-mode write: write failures are ignored.**\n   The result of `qttune_j2534_write_frame` is still discarded. A write that returns `QT_ERR_TRANSPORT_HARD_FAILURE` never enters `update_health`, so in poll mode a dead write path is only detected if the following read also fails. The old comment explaining why failures were ignored was deleted, but the behavior was kept. Writes should either feed into the health logic, or the comment should be restored.\n\n6. **`core/src/j2534_transport.cpp` `pump_one`, elided middle section: possible wrong return values.**\n   The return type changed from `bool` to `qttune_status_t`. Any early `return true;` or `return false;` left in the unchanged filter/strip section (the runt or mismatched-header drop paths) would now either fail to compile (if it's an enum) or return status `0`/`1` (if it's an integer typedef). A dropped frame would then be misreported to `update_health`. Those paths should be checked to confirm they return `QT_OK`, with `*out_got` set as intended.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`core/src/j2534_transport.cpp` ~341 (repeated in the poll and passive branches): the backoff cap is overshot.**\n   `backoff_ms = (backoff_ms < CAP) ? backoff_ms * 2 : CAP` checks the value *before* doubling. The sequence is 100, 200, 400, 800, 1600, 3200, **6400**, then 5000. One interval of 6.4 s exceeds the documented 5 s cap. It should be `std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS)`. The same three-line expression is copied into all three branches and should be factored out.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "backoff_ms = (backoff_ms < CAP) ? backoff_ms * 2 : CAP",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **`core/src/j2534_transport.cpp` ~245–247 (`update_health`) with ~309 and the poll-mode write guard: the worker can stay hard-failed after the adapter recovers.**\n   While `health == QT_ERR_TRANSPORT_HARD_FAILURE`, sched and poll modes stop writing requests. Only two things clear the state: a received frame, or a `QT_ERR_VEHICLE_TIMEOUT` read result. An idle read (`QT_OK`, `got == false`) returns early and changes nothing, even though `pump_one` documents it as a real outcome (\"idle = QT_OK\"). It also proves the adapter is answering. If the adapter recovers and the loader reports an empty read as `QT_OK`/`!got`, nothing ever arrives because no requests are sent. The worker then stays stuck:\n   - writes are suppressed,\n   - `last_error` stays HARD_FAILURE,\n   - backoff sits at the cap.\n\n   An adapter-OK read with no frame should also heal the hard-failure state.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "health == QT_ERR_TRANSPORT_HARD_FAILURE",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **`core/src/j2534_transport.cpp` ~323–330 (drain loop) with `update_health` ~237–258: `last_error` flaps on a healthy bus.**\n   The drain always ends with an empty read. If the loader reports that read as `QT_ERR_VEHICLE_TIMEOUT` (which the constants comment implies), every healthy cycle does two things:\n   - a good frame stores `QT_OK`,\n   - the drain-ending read then stores `VEHICLE_TIMEOUT`.\n\n   So `last_error` is written twice per cycle, and it reads VEHICLE_TIMEOUT most of the time while data is flowing normally. This breaks the stated rule that a steady timeout costs nothing, and observers get a false timeout state. Either findings 2 or 3 applies, depending on how the loader reports an empty read. The empty-read status needs to be pinned down, and a drain-terminating empty read after a frame in the same cycle should not count as a timeout.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **`core/src/j2534_transport.cpp` ~171–173 (struct): the new fields are dead.**\n   `last_error_state`, `backoff_ms` and `cached_health` are added to `qttune_j2534_transport` but never read or written. The worker uses the locals `health` and `backoff_ms` instead. `cached_health` is described as a \"worker-local snapshot\" but is never updated. Any future reader of these fields would see permanently stale `QT_OK`/`0` values. They should be removed, or actually maintained.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`core/src/j2534_transport.cpp` ~315 and the poll-mode write: write failures are ignored.**\n   The result of `qttune_j2534_write_frame` is still discarded. A write that returns `QT_ERR_TRANSPORT_HARD_FAILURE` never enters `update_health`, so in poll mode a dead write path is only detected if the following read also fails. The old comment explaining why failures were ignored was deleted, but the behavior was kept. Writes should either feed into the health logic, or the comment should be restored.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "QT_ERR_TRANSPORT_HARD_FAILURE",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **`core/src/j2534_transport.cpp` `pump_one`, elided middle section: possible wrong return values.**\n   The return type changed from `bool` to `qttune_status_t`. Any early `return true;` or `return false;` left in the unchanged filter/strip section (the runt or mismatched-header drop paths) would now either fail to compile (if it's an enum) or return status `0`/`1` (if it's an integer typedef). A dropped frame would then be misreported to `update_health`. Those paths should be checked to confirm they return `QT_OK`, with `*out_got` set as intended.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

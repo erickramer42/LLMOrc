@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071536_9423a4",
+    "created_utc": "2026-11-22T07:15:36.286134+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "82e1db4c995d174dce30b4802bb2df81a3cf88c3918905ad70285efbd08bea20",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "The diff has no clear correctness bugs. The bitmap indexing, the clamp on `m_channelCount`, the generation reset on connect, and the `dropped_list` bounds are all sound. These are the weaker spots, from most to least significant. Several depend on code the diff doesn't show.\n\n1. **`app/qttunebridge.cpp`, `pollChannelSupport()` (~line 944–950): possible use of a freed session.** The function checks `m_connected` and `m_session`, then calls `ecuio_session_get_channel_support(m_session, …)` on the GUI thread. The flag is an atomic with acquire ordering, which suggests a worker thread also writes it. If that thread can tear down or free the session, the check and the use race, and the session could be freed between them. This is only safe if session teardown also runs on the GUI thread, or if `pollLinkHealth` already relies on the same guarantee. Please confirm which one holds.\n\n2. **`app/qttunebridge.cpp`, the `nrc` line (~line 1009): reads `request[0]` even when `d.length == 0`.** The key loop guards against `d.length`, but `byte(d.request[0])` doesn't. A zero-length entry would put a stale or zero service byte into \"7F xx yy\". The string is also built for `ECUIO_DROP_BITMAP` and the default case, which never use it. Building it only in the three NRC cases, and only when `d.length > 0`, would fix both.\n\n3. **`app/qttunebridge.cpp`, the `top` loop (~line 985–990): can print \"up to 0x100\".** If bit 7 of `ranges` is set, `top` becomes `0x20 * 8 = 0x100`, which is past the largest PID (0xFF). It only shows in the incomplete branch, so it's unlikely, but the line would be wrong. Using `0x20u * (i + 1) - 1`, or clamping to 0xFF, would avoid it.\n\n4. **`app/qttunebridge.cpp`, coalesce-timer hook (~line 331): the last update before a disconnect is lost.** Support is only polled on the 100 ms tick, and it stops once `m_connected` is false. If the probe finishes, or a request is dropped, less than one tick before the link goes down, that line never reaches the activity log. A final `pollChannelSupport()` on the disconnect path, before the session is released, would catch it.\n\n5. **`app/qttunebridge.h` (~line 230, 349): unverified includes.** The header now needs `ecuio_channel_support_t` and `ECUIO_SESSION_INFO_MAX_CHANNELS`, and the .cpp now uses `std::min`. These probably come in through the headers already included for `ecuio_session_info_t`. If they don't, add the ecuio header and `<algorithm>` explicitly.\n\n6. **`app/qttunebridge.cpp` (~line 978–979): garbled comment.** \"as the first vehicle's sheet counts them\" doesn't parse. It's unclear whether it means the sheet counts the range PIDs or leaves them out. Rewording it would help, since the comment is the only rationale for the `pid % 0x20` exclusion.\n\nThere's also a testing gap. The file header now says test_bridge covers the ECU lines, but this diff adds no tests. Unless they're in another commit, `channelSupportText` needs cases for the complete, partial, and no-answer outputs, singular and plural requests, and the \"and N more\" overflow.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/qttunebridge.cpp`, `pollChannelSupport()` (~line 944–950): possible use of a freed session.** The function checks `m_connected` and `m_session`, then calls `ecuio_session_get_channel_support(m_session, …)` on the GUI thread. The flag is an atomic with acquire ordering, which suggests a worker thread also writes it. If that thread can tear down or free the session, the check and the use race, and the session could be freed between them. This is only safe if session teardown also runs on the GUI thread, or if `pollLinkHealth` already relies on the same guarantee. Please confirm which one holds.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "ecuio_session_get_channel_support(m_session, …)",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **`app/qttunebridge.cpp`, the `nrc` line (~line 1009): reads `request[0]` even when `d.length == 0`.** The key loop guards against `d.length`, but `byte(d.request[0])` doesn't. A zero-length entry would put a stale or zero service byte into \"7F xx yy\". The string is also built for `ECUIO_DROP_BITMAP` and the default case, which never use it. Building it only in the three NRC cases, and only when `d.length > 0`, would fix both.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **`app/qttunebridge.cpp`, the `top` loop (~line 985–990): can print \"up to 0x100\".** If bit 7 of `ranges` is set, `top` becomes `0x20 * 8 = 0x100`, which is past the largest PID (0xFF). It only shows in the incomplete branch, so it's unlikely, but the line would be wrong. Using `0x20u * (i + 1) - 1`, or clamping to 0xFF, would avoid it.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **`app/qttunebridge.cpp`, coalesce-timer hook (~line 331): the last update before a disconnect is lost.** Support is only polled on the 100 ms tick, and it stops once `m_connected` is false. If the probe finishes, or a request is dropped, less than one tick before the link goes down, that line never reaches the activity log. A final `pollChannelSupport()` on the disconnect path, before the session is released, would catch it.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "5. **`app/qttunebridge.h` (~line 230, 349): unverified includes.** The header now needs `ecuio_channel_support_t` and `ECUIO_SESSION_INFO_MAX_CHANNELS`, and the .cpp now uses `std::min`. These probably come in through the headers already included for `ecuio_session_info_t`. If they don't, add the ecuio header and `<algorithm>` explicitly.",
+        "file": "app/qttunebridge.h",
+        "quote": "ECUIO_SESSION_INFO_MAX_CHANNELS",
+        "cites_line": true
+      },
+      {
+        "claim": "6. **`app/qttunebridge.cpp` (~line 978–979): garbled comment.** \"as the first vehicle's sheet counts them\" doesn't parse. It's unclear whether it means the sheet counts the range PIDs or leaves them out. Rewording it would help, since the comment is the only rationale for the `pid % 0x20` exclusion.\n\nThere's also a testing gap. The file header now says test_bridge covers the ECU lines, but this diff adds no tests. Unless they're in another commit, `channelSupportText` needs cases for the complete, partial, and no-answer outputs, singular and plural requests, and the \"and N more\" overflow.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

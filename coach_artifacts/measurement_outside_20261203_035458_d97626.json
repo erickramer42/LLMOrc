@@ -1,0 +1,49 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261203_035458_d97626",
+    "created_utc": "2026-12-03T03:54:58.316006+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "Q",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "b6a9cb261f927cefb69e4fbe04f23c31cf4d641f8be70e99e3dbb308b9eacc0d",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "{\"findings\":[{\"claim\":\"Race condition: `m_supportGeneration` is reset after `pollChannelSupport` may run concurrently, causing missed or stale log entries.\",\"file\":\"app/qttunebridge.cpp\",\"quote\":\"    for (uint32_t& g : m_supportGeneration) {\\n        g = 0;\\n     }\"},{\"claim\":\"Missing include: `std::min` is used in `channelSupportText` but `<algorithm>` is not included in this file, which may lead to a compile error.\",\"file\":\"app/qttunebridge.cpp\",\"quote\":\"    const uint32_t listed = std::min<uint32_t>(s.dropped, ECUIO_SUPPORT_MAX_DROPPED);\"}]}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "Race condition: `m_supportGeneration` is reset after `pollChannelSupport` may run concurrently, causing missed or stale log entries.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    for (uint32_t& g : m_supportGeneration) {\n        g = 0;\n     }"
+      },
+      {
+        "claim": "Missing include: `std::min` is used in `channelSupportText` but `<algorithm>` is not included in this file, which may lead to a compile error.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    const uint32_t listed = std::min<uint32_t>(s.dropped, ECUIO_SUPPORT_MAX_DROPPED);"
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 2272,
+      "eval_count": 5886,
+      "thinking_chars": 23996,
+      "wall_s": 151.1
+    }
+  }
+}

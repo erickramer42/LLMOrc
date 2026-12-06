@@ -1,0 +1,76 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071444_9817cb",
+    "created_utc": "2026-11-22T07:14:44.555975+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "9cd47876ddd2ee0571336f85ecc256ed7ac918a7d59c773537af8163e7057102",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "Findings are ordered by severity. Line numbers are approximate post-change positions, worked out from the hunk headers.\n\n1. **`core/src/j2534_transport.cpp` ~L525–527 (`j2534_start`): `active_signal_set` is read without synchronization, and the snapshot is never refreshed.**\n   - `t->session->active_signal_set` is read directly off the session. No lock is taken and nothing is copied defensively.\n   - If the session can change or replace its active set from another thread (e.g., a profile registering while `start` runs), this is a data race. It can also be a use-after-free if the set is replaced and freed while `qttune_sched_from_set` iterates it.\n   - Even without a race, the scheduler is frozen at `start`. A set changed afterwards is silently ignored until stop/start, so the worker keeps polling the old PIDs.\n   - The diff doesn't show whether `qttune_sched_from_set` tolerates a null set. If the raw/mock path leaves it null, that needs to be guaranteed.\n\n2. **`core/src/j2534_transport.cpp` ~L210–211 (`j2534_worker`, scheduler branch): the return value of `qttune_sched_next` is discarded.**\n   - `pid` is initialized to 0. If `sched_next` ever fails, the worker silently sends a Mode-01 PID 0x00 (\"supported PIDs\") request every cycle, and nothing indicates an error.\n   - `count > 0` probably makes failure impossible today. Even so, the result should be checked (skip the write on failure) rather than relying on an implicit invariant.\n\n3. **`core/src/j2534_transport.cpp` ~L208 / ~L127–131 (mode selection): a user-supplied `?poll=` is silently ignored in scheduler mode.**\n   - Scheduler mode now outranks `poll_pid`, so a URI with `?poll=` under the obd2 profile accepts the token and then never uses it. Nothing is reported to the user.\n   - The struct comment calls `?poll=` the \"raw-profile debugging override\", but under obd2 it overrides nothing.\n   - Either reject the combination in `j2534_start`, alongside the filter check, or log or document that it is ignored.\n\n4. **`core/src/j2534_transport.cpp` ~L527–529: wrong error code for a configuration error.**\n   - A missing `?filter=` with a scheduling profile returns `QT_ERR_NO_TRANSPORT`. That is a URI/configuration problem, not a missing transport.\n   - Callers and users will misdiagnose it. Use the same invalid-argument status that `parse_query` returns for `?poll=` without `?filter=`.\n\n5. **`core/src/j2534_transport.cpp` ~L223–228 and the constants comment ~L42–49: the 20 ms drain timeout is below the typical ECU response window.**\n   - ISO 15765-4 allows P2 of up to 50 ms, so a response often won't arrive within 20 ms of the write.\n   - When it doesn't, the first empty read ends the drain, and the response is consumed at the start of the *next* cycle's drain.\n   - The result is a steady one-cycle lag on delivered values. Under jitter, a cycle can also deliver zero frames and then two.\n   - This won't corrupt data, since responses are self-describing by PID. But the \"accommodates slow ECUs\" claim is optimistic and should be validated on the bench, as the comment itself suggests.\n\n6. **`core/src/j2534_transport.cpp` constants comment ~L42–43: the read-rate figure in the comment is wrong.**\n   - \"One response per request: about 10 reads/s\" undercounts. Every cycle that drains fewer than `DRAIN_BUDGET` frames ends with an extra *empty* read, which can block for up to 20 ms on a real device.\n   - The normal case is therefore about 20 `ReadMsgs` calls/s, with up to roughly 20 ms of blocking per cycle spent waiting for silence.\n   - The 100 reads/s ceiling still holds, but the description of the normal case doesn't.\n\n7. **`core/src/j2534_transport.cpp` L7–9 (file header): the test-coverage claim doesn't match the code.**\n   - The header says the scheduler and drain path is \"covered end-to-end by the Phase 5 obd2 harness tests\". But `j2534_start`'s own comment says the path is \"inert until Phase 5\" because no profile populates the set yet.\n   - As merged, the new scheduler branch, the drain budget, the deadline sleep and the new `start` error path have no test coverage.\n   - A fake-backed unit test that seeds a signal set would close this gap. Otherwise, the header should say coverage is pending.\n\n8. **`core/src/j2534_transport.cpp` ~L158 (`pump_one`): new non-`static` free function at namespace scope.**\n   - Unless the file wraps these definitions in an anonymous namespace (not visible in the diff), `pump_one` has external linkage under a generic name. That risks an ODR/link collision with other transports.\n   - Make it `static`, or move it into the file's anonymous namespace, matching how the other helpers in this file are scoped.\n\nLower-confidence note: under sustained traffic of more than 10 matching frames per cycle, the excess accumulates in the driver queue indefinitely, and latency grows. The rx filter makes this unlikely on 7E8, so I'm noting it rather than flagging it as a bug.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`core/src/j2534_transport.cpp` ~L525–527 (`j2534_start`): `active_signal_set` is read without synchronization, and the snapshot is never refreshed.**\n   - `t->session->active_signal_set` is read directly off the session. No lock is taken and nothing is copied defensively.\n   - If the session can change or replace its active set from another thread (e.g., a profile registering while `start` runs), this is a data race. It can also be a use-after-free if the set is replaced and freed while `qttune_sched_from_set` iterates it.\n   - Even without a race, the scheduler is frozen at `start`. A set changed afterwards is silently ignored until stop/start, so the worker keeps polling the old PIDs.\n   - The diff doesn't show whether `qttune_sched_from_set` tolerates a null set. If the raw/mock path leaves it null, that needs to be guaranteed.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "t->session->active_signal_set",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **`core/src/j2534_transport.cpp` ~L210–211 (`j2534_worker`, scheduler branch): the return value of `qttune_sched_next` is discarded.**\n   - `pid` is initialized to 0. If `sched_next` ever fails, the worker silently sends a Mode-01 PID 0x00 (\"supported PIDs\") request every cycle, and nothing indicates an error.\n   - `count > 0` probably makes failure impossible today. Even so, the result should be checked (skip the write on failure) rather than relying on an implicit invariant.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **`core/src/j2534_transport.cpp` ~L208 / ~L127–131 (mode selection): a user-supplied `?poll=` is silently ignored in scheduler mode.**\n   - Scheduler mode now outranks `poll_pid`, so a URI with `?poll=` under the obd2 profile accepts the token and then never uses it. Nothing is reported to the user.\n   - The struct comment calls `?poll=` the \"raw-profile debugging override\", but under obd2 it overrides nothing.\n   - Either reject the combination in `j2534_start`, alongside the filter check, or log or document that it is ignored.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **`core/src/j2534_transport.cpp` ~L527–529: wrong error code for a configuration error.**\n   - A missing `?filter=` with a scheduling profile returns `QT_ERR_NO_TRANSPORT`. That is a URI/configuration problem, not a missing transport.\n   - Callers and users will misdiagnose it. Use the same invalid-argument status that `parse_query` returns for `?poll=` without `?filter=`.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`core/src/j2534_transport.cpp` ~L223–228 and the constants comment ~L42–49: the 20 ms drain timeout is below the typical ECU response window.**\n   - ISO 15765-4 allows P2 of up to 50 ms, so a response often won't arrive within 20 ms of the write.\n   - When it doesn't, the first empty read ends the drain, and the response is consumed at the start of the *next* cycle's drain.\n   - The result is a steady one-cycle lag on delivered values. Under jitter, a cycle can also deliver zero frames and then two.\n   - This won't corrupt data, since responses are self-describing by PID. But the \"accommodates slow ECUs\" claim is optimistic and should be validated on the bench, as the comment itself suggests.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **`core/src/j2534_transport.cpp` constants comment ~L42–43: the read-rate figure in the comment is wrong.**\n   - \"One response per request: about 10 reads/s\" undercounts. Every cycle that drains fewer than `DRAIN_BUDGET` frames ends with an extra *empty* read, which can block for up to 20 ms on a real device.\n   - The normal case is therefore about 20 `ReadMsgs` calls/s, with up to roughly 20 ms of blocking per cycle spent waiting for silence.\n   - The 100 reads/s ceiling still holds, but the description of the normal case doesn't.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "7. **`core/src/j2534_transport.cpp` L7–9 (file header): the test-coverage claim doesn't match the code.**\n   - The header says the scheduler and drain path is \"covered end-to-end by the Phase 5 obd2 harness tests\". But `j2534_start`'s own comment says the path is \"inert until Phase 5\" because no profile populates the set yet.\n   - As merged, the new scheduler branch, the drain budget, the deadline sleep and the new `start` error path have no test coverage.\n   - A fake-backed unit test that seeds a signal set would close this gap. Otherwise, the header should say coverage is pending.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "8. **`core/src/j2534_transport.cpp` ~L158 (`pump_one`): new non-`static` free function at namespace scope.**\n   - Unless the file wraps these definitions in an anonymous namespace (not visible in the diff), `pump_one` has external linkage under a generic name. That risks an ODR/link collision with other transports.\n   - Make it `static`, or move it into the file's anonymous namespace, matching how the other helpers in this file are scoped.\n\nLower-confidence note: under sustained traffic of more than 10 matching frames per cycle, the excess accumulates in the driver queue indefinitely, and latency grows. The rx filter makes this unlikely on 7E8, so I'm noting it rather than flagging it as a bug.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

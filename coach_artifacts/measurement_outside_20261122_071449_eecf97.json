@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071449_eecf97",
+    "created_utc": "2026-11-22T07:14:49.781683+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "65c4bad78a32ee14e8adcd25b530a1eea0714180d29235893e7ced8f69a3cc15",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"When no build-win32 surrogate exists, the glob returns an empty list and `list(GET)` on an empty list is a CMake error. Configure aborts instead of reaching the documented 'neither -> STATUS message, no copy' fallback, and the `elseif(WIN32)` branch becomes unreachable.\", \"file\": \"app/CMakeLists.txt\", \"quote\": \"    list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)\"},\n  {\"claim\": \"Poll mode (`?poll=`) without `?filter=` on a set that declares no channels leaves `chan_count` at 0. The request is then built from the zero-initialized `chans[0]`, so it goes to CAN ID 0 instead of the old 0x7E0 default. A `?txid=` supplied in this case is silently ignored, and the 29-bit flag is never derived from it. This is a regression from the old `t->tx_id` defaulting.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"                build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);\"},\n  {\"claim\": \"With `?filter=` and no `?txid=`, the tx id is always taken from the set's channel 0, even when the filtered rx belongs to a different declared channel. The flow-control id and request destination can therefore be mismatched with the filtered ECU (for example, filtering 0x7E9 on a multi-ECU set would still pair it with channel 0's tx).\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"            tx = set->channels[0].tx_id;\"},\n  {\"claim\": \"`resolve_channels` dereferences `set->channels` whenever `channel_count > 0` without a null or bounds check. It relies on the validator having run, but nothing on this path confirms the session's set was validated, so a malformed set causes a null dereference.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"        if (tx == 0 && set != nullptr && set->channel_count > 0) {\"},\n  {\"claim\": \"The set pointer, channel table, and scheduler are now frozen at attach rather than at start. If the session's signal set is replaced between attach and start, or while running, the transport keeps a stale and possibly dangling `t->set` pointer, which the worker dereferences in `rx_for_pid`. The old code read the set at start.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"    t->set = set;\"},\n  {\"claim\": \"`last_error_state`, `backoff_ms` and `cached_health` were removed from the transport struct, but the diff shows no removal of their uses. pump_one's contract still says the worker updates error-state atomics. Health reporting that reads `last_error_state` would either fail to compile or lose state publication to the session.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"    std::atomic<bool> stop_requested{false};\\n    std::thread worker;\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "When no build-win32 surrogate exists, the glob returns an empty list and `list(GET)` on an empty list is a CMake error. Configure aborts instead of reaching the documented 'neither -> STATUS message, no copy' fallback, and the `elseif(WIN32)` branch becomes unreachable.",
+        "file": "app/CMakeLists.txt",
+        "quote": "    list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)"
+      },
+      {
+        "claim": "Poll mode (`?poll=`) without `?filter=` on a set that declares no channels leaves `chan_count` at 0. The request is then built from the zero-initialized `chans[0]`, so it goes to CAN ID 0 instead of the old 0x7E0 default. A `?txid=` supplied in this case is silently ignored, and the 29-bit flag is never derived from it. This is a regression from the old `t->tx_id` defaulting.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "                build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);"
+      },
+      {
+        "claim": "With `?filter=` and no `?txid=`, the tx id is always taken from the set's channel 0, even when the filtered rx belongs to a different declared channel. The flow-control id and request destination can therefore be mismatched with the filtered ECU (for example, filtering 0x7E9 on a multi-ECU set would still pair it with channel 0's tx).",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "            tx = set->channels[0].tx_id;"
+      },
+      {
+        "claim": "`resolve_channels` dereferences `set->channels` whenever `channel_count > 0` without a null or bounds check. It relies on the validator having run, but nothing on this path confirms the session's set was validated, so a malformed set causes a null dereference.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "        if (tx == 0 && set != nullptr && set->channel_count > 0) {"
+      },
+      {
+        "claim": "The set pointer, channel table, and scheduler are now frozen at attach rather than at start. If the session's signal set is replaced between attach and start, or while running, the transport keeps a stale and possibly dangling `t->set` pointer, which the worker dereferences in `rx_for_pid`. The old code read the set at start.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "    t->set = set;"
+      },
+      {
+        "claim": "`last_error_state`, `backoff_ms` and `cached_health` were removed from the transport struct, but the diff shows no removal of their uses. pump_one's contract still says the worker updates error-state atomics. Health reporting that reads `last_error_state` would either fail to compile or lose state publication to the session.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "    std::atomic<bool> stop_requested{false};\n    std::thread worker;"
+      }
+    ],
+    "call": null
+  }
+}

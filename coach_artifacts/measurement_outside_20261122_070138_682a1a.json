@@ -1,0 +1,34 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070138_682a1a",
+    "created_utc": "2026-11-22T07:01:38.919283+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "N",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "1. app/qttunebridge.cpp:367. connectCoreOnly starts the session with qttune_session_start while still on the connect thread, before the queued completion posted with invokeMethod gives the session to the GUI thread. If the bridge is destroyed while a connect is in flight, the destructor joins m_connectThread, but m_session is not yet set and the queued completion is dropped, so nothing stops or destroys the started session. Its worker keeps calling onFrame with a pointer to the freed bridge, a use-after-free.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. app/qttunebridge.cpp:367. connectCoreOnly starts the session with qttune_session_start while still on the connect thread, before the queued completion posted with invokeMethod gives the session to the GUI thread. If the bridge is destroyed while a connect is in flight, the destructor joins m_connectThread, but m_session is not yet set and the queued completion is dropped, so nothing stops or destroys the started session. Its worker keeps calling onFrame with a pointer to the freed bridge, a use-after-free.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}
