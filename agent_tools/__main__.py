@@ -19,6 +19,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools moves <base>..<head> [--repo R] [--ignore-whitespace] [--max-new N]
     python -m agent_tools conflicts <pr|branch> [--onto main] [--repo R] [--resolve-changelog]
     python -m agent_tools prs [--repo OWNER/NAME | --project P]
+    python -m agent_tools release [--project P] [--version X.Y.Z] [--config F]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -95,6 +96,17 @@ its red checks (each workflow's newest run, a canceled run the project
 excuses left out) and pending count, the last recorded review and
 whether it is at the head, and any pr-hold. gh is read only. It exits 0,
 or 2 when gh, the records or the project cannot answer.
+release is a dry run of a release (ADR-0057): from the project's release
+config (profiles/<project>/release.json unless --config names one), its
+roadmap and gh, read-only, whether the trigger holds (the release's
+roadmap section has no open items, no "Before the tag" follow-up is left,
+no pull request to the trunk is open but drafts and the release's own,
+and the trunk is green) and each step with what it would do and whether
+it is done, ready, waiting, red or skipped. It writes only its state
+file under the records' releases folder, and only when it changed;
+nothing to git or GitHub. It exits 0 when a step is ready or every step
+is done, 1 when the next step waits or is red, and 2 when the config,
+the roadmap, gh or the records cannot answer.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what), naming its caller: --caller, else $AGENT_TOOLS_CALLER,
 else the git repository's name; usage counts it per caller.
@@ -114,8 +126,9 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, build_log, ci, conflicts, ctest_log,  # noqa: E402
-                         findings, moves, mutants, ninja_state, prs, pytest_log, review, runlog,
-                         unittest_log, usage_log, where)
+                         findings, moves, mutants, ninja_state, prs, pytest_log, release,
+                         release_plan, review, runlog, unittest_log, usage_log, where)
+from tasks.board import records_dir  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -458,6 +471,26 @@ def prs_command(args) -> int:
     return 0
 
 
+def release_command(args) -> int:
+    gh = None
+    try:
+        proj = review.project(args.project)
+        cfg = release.load_config(proj.name, args.config)
+        gh = release.Gh(proj.github)
+        plan = release_plan.build(gh, cfg, proj.name, args.version, records_dir())
+    except (release.ReleaseError, review.ReviewError, OSError, ValueError, KeyError,
+            TypeError) as exc:
+        print(f"cannot plan the release: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    status = release_plan.exit_status(plan)
+    if args.json:
+        return _json(release_plan.as_json(plan) | {"digest": release_plan.describe(plan)}, status)
+    print("\n".join(release_plan.describe(plan)))
+    return status
+
+
 def affected_command(args) -> int:
     try:
         answer = affected.find(args.repo, args.range)
@@ -658,6 +691,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     where = q.add_mutually_exclusive_group()
     where.add_argument("--repo", help="OWNER/NAME (default: the project's)")
     where.add_argument("--project", help="the projects.json project (default: the one with github)")
+    e = sub.add_parser("release", help="A release's trigger and steps, a dry run: no git or GitHub "
+                                       "writes")
+    e.add_argument("--project", help="the projects.json project (default: the one with github)")
+    e.add_argument("--version", help="X.Y.Z (default: the roadmap's first untagged release)")
+    e.add_argument("--config", help="the release config (default: profiles/<project>/release.json)")
     _add_common(sub)
     return parser, tuple(sub.choices)
 
@@ -680,7 +718,8 @@ def dispatch(args) -> int:
             "where": where_command, "ci": ci_command, "usage": usage_command,
             "run": run_command, "review": review_command,
             "affected": affected_command, "moves": moves_command,
-            "conflicts": conflicts_command, "prs": prs_command}[args.command](args)
+            "conflicts": conflicts_command, "prs": prs_command,
+            "release": release_command}[args.command](args)
 
 
 def main(argv=None) -> int:

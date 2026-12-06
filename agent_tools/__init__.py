@@ -6,15 +6,16 @@ jobs, a build or test command run with its log kept and summarized,
 a pull request's open review items checked at its head, the tests
 a git range's changed files name, whether a range only moves lines,
 a merge's conflicts, dry-run, and each open pull request's checks, last
-review, hold and whose move. No model; only ci, review and prs use the
-network through gh, read-only, and conflicts fetches a pull request's
+review, hold and whose move, and a release's dry run. No model; only ci,
+review, prs and release use the network through gh, read-only, and conflicts fetches a pull request's
 commits (no ref written). Only the mutant runner writes in the project
 (the mutated file, always restored); run writes its log and runs what it
-is given; conflicts writes a CHANGELOG union under logs/; the rest only read. Each call appends one line to the tools' own usage
+is given; conflicts writes a CHANGELOG union under logs/; release writes
+its state file under the records; the rest only read. Each call appends one line to the tools' own usage
 log (usage_log.py).
 
 Every output is short plain text (or JSON with --json) meant to stay under
 about 2,000 tokens; what a digest leaves out it says it left out.
 """
 
-VERSION = "0.14.0"
+VERSION = "0.15.0"

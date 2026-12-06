@@ -174,7 +174,8 @@ Short answers with no model ([ADR-0007](decisions/0007-agent-tools.md),
 [ADR-0041](decisions/0041-agent-tools-affected.md) for `affected`,
 [ADR-0046](decisions/0046-agent-tools-moves.md) for `moves`,
 [ADR-0047](decisions/0047-agent-tools-conflicts.md) for `conflicts`,
-[ADR-0049](decisions/0049-agent-tools-prs.md) for `prs`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0049](decisions/0049-agent-tools-prs.md) for `prs`,
+[ADR-0057](decisions/0057-release-dry-run.md) for `release`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -193,6 +194,7 @@ python -m agent_tools affected <base>..<head> [--repo <clone>]   # the ctest -R 
 python -m agent_tools moves <base>..<head> [--repo <clone>] [--ignore-whitespace] [--max-new N]   # whether every removed line is added back, and the new lines, about 1 KB
 python -m agent_tools conflicts <pr|branch> [--onto main] [--repo <clone>] [--resolve-changelog]   # a merge's conflicts, dry-run, one line a file; a CHANGELOG union file
 python -m agent_tools prs [--repo OWNER/NAME | --project <name>]   # one line per open pull request: head, whose move, merge state, red and pending checks, last review, hold
+python -m agent_tools release [--project <name>] [--version X.Y.Z]   # a release's trigger and each step, a dry run: nothing written to git or GitHub
 ```
 
 ## Measurements

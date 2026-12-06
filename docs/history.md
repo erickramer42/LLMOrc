@@ -761,6 +761,13 @@ changed.
   `tribunal*`, posted as `shadow-pr-<n>`; the record keeps why either
   way. A copy never joins the review, a hold, the action list, the pool
   or the per pull request flag. Tests 671.
+- A release's dry run (ADR-0057): `python -m agent_tools release`
+  reads the project's release config, its roadmap and GitHub, says
+  whether the release may start and prints each step from the release
+  pull request to the post steps with what it would do and whether it
+  is done, ready, waiting, red or skipped. Its state file under the
+  records makes a rerun idempotent; nothing is written to git or
+  GitHub. Tests 685.
 
 ## Features and measurements, in detail
 

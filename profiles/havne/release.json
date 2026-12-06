@@ -1,0 +1,28 @@
+{
+  "trunk": "main",
+  "roadmap": "$HAVNE_STATE_DIR/roadmap.md",
+  "section": "^### v(?P<version>\\d+\\.\\d+\\.\\d+):",
+  "open_item": "^- ",
+  "before_tag": "^- Before the tag\\b",
+  "ci_workflow": "ci.yml",
+  "tested_job": "core-and-tests",
+  "release_workflow": "release.yml",
+  "release_branch": "chore/release-v{version}",
+  "release_title": "chore(release): v{version}",
+  "rc_tag": "v{version}-rc1",
+  "tag": "v{version}",
+  "version_file": "CMakeLists.txt",
+  "version_pattern": "project\\(Havne\\s+VERSION\\s+(\\d+\\.\\d+\\.\\d+)",
+  "fragments": "changelog.d",
+  "keep_branches": ["main", "dev"],
+  "apk": "$HAVNE_EVIDENCE_DIR/release/{tag}/havne-{tag_version}-android-arm64-v8a.apk",
+  "retest": {"repo": "AppImage/appimage.github.io", "issue": 12844, "comment": "/retest"},
+  "commands": {
+    "prepare": "bash .claude/skills/release/release.sh prepare {version}",
+    "fold": "python -P scripts/changelog.py fold",
+    "counts": "bash scripts/verify.sh",
+    "verify": "bash .claude/skills/release/release.sh verify {tag}",
+    "phone_install": "bash .claude/skills/phone/phone.sh install {apk}",
+    "device_check": ["adb", "devices"]
+  }
+}
