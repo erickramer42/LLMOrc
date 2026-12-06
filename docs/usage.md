@@ -109,6 +109,7 @@ python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch 
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
 python scripts/main_pull.py                                                   # CI-gated pull of the serving checkout
 python scripts/main_pull.py --when-green --session <inbox>                  # detached: wait on CI, pull if green and unclaimed, tell the session
+python scripts/approve_at_green.py <n> --head <sha> --body-file <f> --session <inbox>   # detached, after a hand check: approve at green
 ```
 
 Finding numbers in `--refuted` are 0-based; a delta read's earlier

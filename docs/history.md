@@ -683,6 +683,11 @@ changed.
 - Main pull when green (ADR-0043): `main_pull.py --when-green` waits
   once on origin/dev's newest CI run, pulls only when it passed and no
   task is claimed, and sends the session a pulled, red or deferred line.
+- Approve at green (ADR-0044): `approve_at_green.py` waits once on a
+  hand-checked pull request's checks, approves the checked head, or a
+  clean merge of main into it, with the body and a board record, sends a
+  red head's CI errors to the author's session, and calls the reviewing
+  session back for anything else.
 
 ## Features and measurements, in detail
 
