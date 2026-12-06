@@ -112,6 +112,7 @@ python -m tasks pr-review --project <name> --pr <n> --confirmed "N=how" | --comm
 python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap
 python -m tasks worker-pool-health --project <name>                          # exit 1 with the problems; the budget line
+python -m tasks tribunal-worker --project <name>                             # a local debate answers one read held for tribunal*
 python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a second model's check of stored blockers
 python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook

@@ -1,0 +1,173 @@
+"""The local tribunal as a board worker (ADR-0055): claims a large diff read held for a tribunal worker, runs the debate on its diff and sends the adjudicated answer."""
+
+import json
+import re
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+import debate
+import profiles
+from adjudication import (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS, MAX_ROUNDS_VERDICT,
+                          evidence_sources, quote_location)
+from config import MODELS
+from diff_reader import diff_paths
+from tasks.board import OPEN, Board, TaskError
+from tasks.kinds import LARGE_DIFF_READ
+from tasks.projects import ProjectError, load_project
+
+PREFIX = "tribunal"
+PROPOSAL = "Review the change in the diff."
+APPROVALS = (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS)
+MAX_ROWS = 1_000_000
+FIELDS = ("claim", "file", "quote")
+NEXT_FIELD = re.compile(r"; (?=[A-Za-z_]\w*: )")
+
+
+def worker_id(task_id: str) -> str:
+    return f"{PREFIX}-{task_id.rsplit('_', 1)[-1]}"
+
+
+def held(board: Board, project: str) -> List[dict]:
+    """The project's open large diff reads held for a tribunal worker pattern,
+    in the board's claim order; an unheld read is left to other workers."""
+    rows = board.list(OPEN, limit=MAX_ROWS, worker=f"{PREFIX}-0")
+    return [r for r in rows if r["project"] == project and r["kind"] == LARGE_DIFF_READ
+            and any(p.startswith(PREFIX) for p in r.get("workers") or [])]
+
+
+def profile_of(board: Board, project: str) -> profiles.Profile:
+    return profiles.load(load_project(project, board.projects_file).profile)
+
+
+def _task(board: Board, task_id: str) -> dict:
+    return json.loads((board.dir / f"{task_id}.json").read_text(encoding="utf-8"))
+
+
+def diff_of(board: Board, task: dict) -> str:
+    return (board.dir / task["diff"]["path"]).read_text(encoding="utf-8")
+
+
+def proposal_of(task: dict) -> str:
+    return task["payload"].get("question") or PROPOSAL
+
+
+def note(changed: List[str], result: dict) -> str:
+    """The answer's note: the debate and its verdict, and each changed file,
+    read in part, as the debate sees the diff and not the whole files."""
+    return (f"Local tribunal debate {result['debate_id']}, verdict {result['final_verdict']}. "
+            "Read from the diff alone: " + ", ".join(f"{p} (part)" for p in changed) + ".")
+
+
+def final_blockers(result: dict) -> List[str]:
+    """The reviewer's blockers in the debate's last round, as its record keeps
+    them: each quoted, verified against the diff and unhedged, as text."""
+    record = json.loads(Path(result["decision_record_path"]).read_text(encoding="utf-8"))
+    rounds = record["outputs"]["round_history"]
+    return list(rounds[-1]["reviewer"].get("blockers") or []) if rounds else []
+
+
+def fields(blocker: str, sources: dict) -> Optional[dict]:
+    """A blocker's claim, file and quote, read back from the text the record
+    keeps ("claim: ...; file: ...; quote: ..."), with file the diff's path
+    its quote is found in; None when the text holds other fields or the
+    quote read back is not found in the diff."""
+    out = {}
+    for part in NEXT_FIELD.split(blocker):
+        key, sep, value = part.partition(": ")
+        if not sep or key in out:
+            return None
+        out[key] = value
+    if sorted(out) != sorted(FIELDS):
+        return None
+    found = quote_location(out, sources)
+    return {**out, "file": found[0]} if found else None
+
+
+def answer(result: dict, diff: str) -> Tuple[Optional[list], str]:
+    """(items, note) from the debate's verdict, or (None, why) when the
+    verdict gives no answer: an approval sends no items; blockers still
+    standing after the last round go as blockers, quotes verbatim, each its
+    own cause; any other verdict, or a blocker not read back whole, sends
+    nothing."""
+    verdict = result["final_verdict"]
+    if verdict in APPROVALS:
+        return [], note(diff_paths(diff), result)
+    blockers = final_blockers(result) if verdict == MAX_ROUNDS_VERDICT else []
+    if not blockers:
+        return None, f"the debate gave no answer to send: {verdict}"
+    sources = evidence_sources(diff)
+    read = [fields(b, sources) for b in blockers]
+    if None in read:
+        return None, (f"{read.count(None)} of the debate's {len(read)} blockers could not "
+                      "be read back as claim, file and quote")
+    items = [{"finding": i, "severity": "blocker", **b, "cause_file": b["file"],
+              "cause": b["quote"]} for i, b in enumerate(read)]
+    return items, note(diff_paths(diff), result)
+
+
+def _release(board: Board, task_id: str, why: str) -> str:
+    try:
+        board.release(task_id, why)
+        return why
+    except TaskError as exc:
+        return f"{why}; the claim was not released: {exc}"
+
+
+def read_one(board: Board, row: dict, profile: profiles.Profile,
+             records_dir: Path, run: Callable = debate.run_debate) -> dict:
+    """Claims the read and answers it from a debate; on a failure, an
+    exception or a verdict with no answer it sends nothing and releases the
+    claim. An answer the board sends back for a retry is not sent again: the
+    board finishes the read on it, its rejected items unverified, when the
+    claim's lease ends."""
+    task_id, worker = row["task_id"], worker_id(row["task_id"])
+    out = {"task_id": task_id, "worker": worker}
+    try:
+        task = _task(board, task_id)
+        diff, proposal = diff_of(board, task), proposal_of(task)
+        board.claim(task_id, worker)
+    except (TaskError, OSError, KeyError, ValueError) as exc:
+        return {**out, "outcome": "skipped", "why": str(exc)}
+    try:
+        result = run(proposal, diff, "", records_dir=records_dir, profile=profile,
+                     interface={"name": "tribunal-worker", "task_id": task_id, "worker": worker})
+        out.update(debate_id=result["debate_id"], verdict=result["final_verdict"])
+        items, text = answer(result, diff)
+        if items is None:
+            return {**out, "outcome": "released", "why": _release(board, task_id, text)}
+        view = board.submit_result(task_id, worker, items, text,
+                                   model=f"{MODELS['code_reviewer']}+{MODELS['auto_engineer']}")
+    except Exception as exc:  # noqa: BLE001
+        why = f"{type(exc).__name__}: {exc}"
+        return {**out, "outcome": "released", "why": _release(board, task_id, why)}
+    if view.get("status") == "retry":
+        return {**out, "outcome": "retry", "rejected": view["rejected"]}
+    found = view.get("result") or {}
+    return {**out, "outcome": view["state"],
+            **{k: len(found.get(k) or []) for k in ("blockers", "concerns", "unverified")}}
+
+
+def run_once(board: Board, project: str, records_dir: Optional[Path] = None,
+             run: Callable = debate.run_debate) -> dict:
+    """Answers the first held read whose diff passes the debate's input check;
+    a read that fails it is left unclaimed and listed with the reason."""
+    try:
+        profile = profile_of(board, project)
+    except (ProjectError, profiles.ProfileError) as exc:
+        return {"project": project, "error": str(exc), "left": [], "read": None}
+    records_dir = Path(records_dir or board.dir.parent / "tribunal")
+    left = []
+    for row in held(board, project):
+        try:
+            task = _task(board, row["task_id"])
+            check = debate.check_input(proposal_of(task), diff_of(board, task), "",
+                                       profile=profile)
+        except (OSError, KeyError, ValueError) as exc:
+            left.append({"task_id": row["task_id"], "why": str(exc)})
+            continue
+        if check["verdict"] is not None:
+            left.append({"task_id": row["task_id"], "why": check["reason"]})
+            continue
+        return {"project": project, "left": left,
+                "read": read_one(board, row, profile, records_dir, run)}
+    return {"project": project, "left": left, "read": None}

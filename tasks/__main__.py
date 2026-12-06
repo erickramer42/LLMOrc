@@ -30,6 +30,7 @@ done, 1 refused or failed, 2 usage error.
     python -m tasks rules --project havne <path> [<path> ...]
     python -m tasks worker-pool --project havne [--max 2] [--timeout 1800]
     python -m tasks worker-pool-health --project havne [--stale-minutes 60] [--errors 3]
+    python -m tasks tribunal-worker --project havne
     python -m tasks verify --project havne <task_id> [<task_id> ...] [--caller verify]
     python -m tasks stranded [--minutes 30]
     python -m tasks hand-off <task_id> --to helper [--minutes 30] [--reason "..."]
@@ -69,6 +70,10 @@ replaces a read at the head that failed or was withdrawn, twice at most.
 worker-pool runs one locked, logged pass that claims open large diff reads
 (unpaired or side A, any poster) and answers each with the project's model command;
 worker-pool-health exits 1 and says why when its health file shows a problem.
+tribunal-worker answers one open large diff read held for a tribunal*
+worker with a local debate, if its diff passes the debate's input check;
+it exits 1 when the debate gave no answer and the claim was released
+(ADR-0055).
 verify posts a second model's check of each blocker stored in the given done
 large diff reads, as pr-watch posts one before a review when the pool's
 check_blockers is on; the pool answers it (ADR-0013).
@@ -252,6 +257,9 @@ def _pool_parsers(sub) -> None:
                     help="alert when the last good pass is older than this")
     wh.add_argument("--errors", type=int, default=pr_service.ERRORS_IN_A_ROW,
                     help="alert after this many failed passes in a row")
+    tw = sub.add_parser("tribunal-worker", help="Answer one read held for a tribunal worker "
+                        "with a local debate")
+    tw.add_argument("--project", required=True)
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
@@ -447,6 +455,14 @@ def _inbox(board: Board, project: str, to=None) -> int:
     return 0
 
 
+def _tribunal(board: Board, project: str) -> int:
+    from tasks import tribunal_worker
+    out = tribunal_worker.run_once(board, project)
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    read = out["read"] or {}
+    return 1 if out.get("error") or read.get("outcome") in ("released", "skipped") else 0
+
+
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "profile-init":
@@ -461,6 +477,8 @@ def main(argv=None) -> int:
         return _health(board, args)
     if args.command == "worker-pool":
         return _pool(board, args)
+    if args.command == "tribunal-worker":
+        return _tribunal(board, args.project)
     if args.command == "pr-notify-inbox":
         return _inbox(board, args.project, args.to)
     if args.command in ("ci-wait", "ci-watch"):

@@ -744,6 +744,11 @@ changed.
   (ADR-0054, review rules r11): `pr-review --read-in-full` that names
   every such file approves any pull request where nothing else holds.
   Tests 656.
+- The local tribunal as a board worker, in shadow (ADR-0055): `python
+  -m tasks tribunal-worker` answers one open large diff read held for
+  `tribunal*` whose diff passes the debate's input check; the answer
+  follows the adjudicated verdict, and a debate with no answer sends
+  nothing and releases the claim. Nothing posts or gates. Tests 661.
 
 ## Features and measurements, in detail
 
