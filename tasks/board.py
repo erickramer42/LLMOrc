@@ -43,7 +43,7 @@ from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_B
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b25"
+BOARD_VERSION = "b26"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
@@ -259,7 +259,9 @@ class Board:
                 "cost": {"submit_chars": _chars(payload), "result_chars": 0,
                          "caller_tokens": None, "claim_chars": 0, "worker_chars": 0}}
         if part:
-            task["part"] = part
+            shared = ([f for f in proj.always if f not in cited + named]
+                      if part["number"] > 1 else [])
+            task["part"] = {**part, "shared": shared} if shared else part
         self.dir.mkdir(parents=True, exist_ok=True)
         if diff is not None:
             diff["path"] = f"{task_id}/diff.patch"

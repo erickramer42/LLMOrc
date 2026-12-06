@@ -98,7 +98,10 @@ def _bundle(task: dict, directory: Path) -> dict:
     if task.get("diff"):
         bundle["diff"] = {"read_from": str(directory / task["diff"]["path"]),
                           **_diff_stats(task["diff"])}
-    bundle["files"] = task["claim"]["files"]
+    shared = (task.get("part") or {}).get("shared") or []
+    bundle["files"] = [f for f in task["claim"]["files"] if f["path"] not in shared]
+    if shared:
+        bundle["shared"] = [f for f in task["claim"]["files"] if f["path"] in shared]
     if "findings" in task["payload"]:
         bundle["findings"] = [{"index": i, **f}
                               for i, f in enumerate(task["payload"]["findings"])]

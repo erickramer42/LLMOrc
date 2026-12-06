@@ -10,7 +10,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import board_split, kinds, pr_review, pr_verify, pr_watch  # noqa: E402
+from tasks import (board_split, kinds, pr_review, pr_verify, pr_watch,  # noqa: E402
+                   worker_pool)
 from tasks.board import Board, TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402
@@ -97,6 +98,27 @@ class SplitTests(SplitTestCase):
         self.assertEqual([r["task_id"] for r in self.board.list("open", worker="pool-1")], [])
         with self.assertRaisesRegex(TaskError, f"you hold task {parts[0]}"):
             self.board.claim(parts[1], "stdio")
+
+    def test_a_later_part_names_the_always_files_under_shared_and_an_older_part_lists_them(self):
+        self.configure(split={**RULE, "part_files": 1}, always=["README.md", "core/b.cpp"])
+        read, first, parts = self.split()
+        old = self.board._read(parts[2])
+        old["part"].pop("shared")
+        self.board._write({**old, "kind_version": "ld8"})
+        bundles = [first]
+        for k, path in enumerate(("core/a.cpp", "core/b.cpp")):
+            self.board.submit_result(parts[k], "stdio", [], f"Read {path} (full).")
+            bundles.append(self.board.claim(read, "stdio"))
+        seen = [([f["path"] for f in b["files"]], [f["path"] for f in b.get("shared", [])],
+                 b["kind_version"]) for b in bundles]
+        self.assertEqual(seen, [
+            (["core/a.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld9"),
+            (["core/b.cpp", "rules/core.md"], ["README.md"], "ld9"),
+            (["core/c.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld8")])
+        self.assertEqual(bundles[2]["instructions"], kinds.LD8_INSTRUCTIONS)
+        self.assertIn("=== FILE README.md ===\nA counter.", worker_pool.prompt(bundles[1], ""))
+        self.assertEqual(worker_pool.unquoted(bundles[1], [concern(0, "README.md", README,
+                                                                   README_CONCERN)]), [])
 
     def test_only_a_pull_request_read_past_the_line_claimed_by_a_rule_worker_splits(self):
         under = {**RULE, "files": 4, "lines": 4}

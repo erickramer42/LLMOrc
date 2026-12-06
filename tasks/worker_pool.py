@@ -177,7 +177,7 @@ def prompt(bundle: dict, diff: Optional[str]) -> str:
                                                  ensure_ascii=False), "=== REPLIES ==="]
         parts += [f"{r['author']} at {r['created_utc']}:\n{r['text']}"
                   for r in bundle.get("replies") or []]
-    for f in bundle["files"]:
+    for f in bundle["files"] + bundle.get("shared", []):
         parts += [f"=== FILE {f['path']} ===", _read(f["read_from"])]
     return "\n".join(parts) + "\n"
 
@@ -189,7 +189,7 @@ def _squashed(text: str) -> List[str]:
 def unquoted(bundle: dict, items: list) -> List[dict]:
     """The items whose quote is not, line for line with whitespace collapsed,
     in the listed file it names, each with why."""
-    texts = {f["path"]: f["read_from"] for f in bundle["files"]}
+    texts = {f["path"]: f["read_from"] for f in bundle["files"] + bundle.get("shared", [])}
     out = []
     for item in items:
         if not isinstance(item, dict) or not str(item.get("quote") or "").strip():

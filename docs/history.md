@@ -654,6 +654,11 @@ changed.
   approval's checks line counts the checks passed and names only those
   excused; follow-up rows the last review kept are counted with a link
   to it, while the record and the follow-up rows file keep every row.
+- A split read's later parts name the always files once (ADR-0037,
+  `large_diff_read` ld9, board b26): part 1 lists the project's always
+  files; a later part names them under `shared`, still checks quotes
+  from them, and keeps the rules that cover its own files; the pool
+  inlines them on every part.
 
 ## Features and measurements, in detail
 
