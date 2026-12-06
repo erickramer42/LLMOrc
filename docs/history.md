@@ -689,6 +689,13 @@ changed.
   red head's CI errors to the author's session, and calls the reviewing
   session back for anything else.
 
+### 2026-12-06
+
+- The main checkout took `d27ac60` (ADR-0034 to ADR-0044) to put
+  ADR-0035 into service, and the Thirty-Seventh Measurement's sample
+  restarts at 2026-12-07 00:00 local for seven days (ADR-0002,
+  Thirty-Seventh Measurement: The Sample Restarts).
+
 ## Features and measurements, in detail
 
 Each entry is dated. Newer entries supersede older ones where they
