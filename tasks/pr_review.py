@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import re
 import time
 from pathlib import Path
@@ -12,6 +13,7 @@ from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.projects import STDIO, Project, ProjectError, load_project, worker_matches
 
+log = logging.getLogger(__name__)
 APPROVE, REQUEST_CHANGES, COMMENT = "APPROVE", "REQUEST_CHANGES", "COMMENT"
 QUESTION = "Pull request #{n}. Report the defects this change brings in."
 MENTION = re.compile(r"@(?=[A-Za-z0-9])")
@@ -378,10 +380,31 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         record["task_id"] = out["task_id"]
         if made:
             record["worktree"] = str(made)
+        record.update(_tribunal_shadow(board, proj, number, record, old))
     if old is not None:
         _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _tribunal_shadow(board: Board, proj: Project, number: int, record: dict,
+                     old: Optional[dict]) -> dict:
+    """The record's tribunal_shadow entry (ADR-0056): none when the project's
+    switch is off; the replaced read's entry when it posted a copy at this
+    head; else tribunal_worker.shadow's, the copy's task id or None and the
+    reason. A failure is logged as the entry's error and never stops the read."""
+    if not proj.tribunal_shadow:
+        return {}
+    kept = (old or {}).get("tribunal_shadow") or {}
+    if kept.get("task_id"):
+        return {"tribunal_shadow": kept}
+    try:
+        from tasks import tribunal_worker
+        entry = tribunal_worker.shadow(board, proj.name, number, record["task_id"])
+    except Exception as exc:  # noqa: BLE001
+        entry = {"task_id": None, "error": f"{type(exc).__name__}: {exc}"}
+        log.warning("#%s: no tribunal shadow copy: %s", number, entry["error"])
+    return {"tribunal_shadow": {**entry, "checked_utc": _now()}}
 
 
 def _author_replies(gh: GitHub, number: int, pull: dict, records: List[dict],

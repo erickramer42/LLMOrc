@@ -1,7 +1,7 @@
 # ADR-0055: The Local Tribunal as a Board Worker, in Shadow
 
 Date: 2026-12-06
-Status: Accepted
+Status: Superseded by ADR-0056 in pr-watch posting shadow copies; the rest stands
 
 This ADR adds a worker to ADR-0006's task board. ADR-0006 is frozen
 (ADR-0018), so the change is recorded here; ADR-0006 and its amendments

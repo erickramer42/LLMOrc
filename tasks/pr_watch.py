@@ -192,7 +192,17 @@ def _submitted(out: dict, head: str) -> str:
         return f"posted: COMMENT at {head[:12]}, over the review cap"
     tree = f" in {Path(out['worktree']).name}" if out.get("worktree") else ""
     paired = f", paired with {out['pair_task']}" if out.get("pair_task") else ""
-    return f"submitted: read {out['task_id']} at {head[:12]}{tree}{paired}"
+    return f"submitted: read {out['task_id']} at {head[:12]}{tree}{paired}{_shadowed(out)}"
+
+
+def _shadowed(record: dict) -> str:
+    """Names the read's tribunal shadow copy, or why none was posted (ADR-0056)."""
+    entry = record.get("tribunal_shadow")
+    if not entry:
+        return ""
+    if entry.get("task_id"):
+        return f"; tribunal shadow {entry['task_id']}"
+    return f"; no tribunal shadow: {entry.get('error') or entry.get('why')}"
 
 
 def _reopened(view: dict) -> str:

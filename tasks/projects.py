@@ -98,6 +98,7 @@ class Project:
     follow_up_paths: Tuple[str, ...] = FOLLOW_UP_PATHS
     test_paths: Tuple[str, ...] = TEST_PATHS
     index_reads: bool = False
+    tribunal_shadow: bool = False
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -325,7 +326,9 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                                           "follow_up_paths", name),
                    test_paths=_texts(entry.get("test_paths", list(TEST_PATHS)), "test_paths",
                                      name),
-                   index_reads=_flag(entry.get("index_reads", False), "index_reads", name))
+                   index_reads=_flag(entry.get("index_reads", False), "index_reads", name),
+                   tribunal_shadow=_flag(entry.get("tribunal_shadow", False), "tribunal_shadow",
+                                         name))
 
 
 def _flag(value, key: str, name: str) -> bool:

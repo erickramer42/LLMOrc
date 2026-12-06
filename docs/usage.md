@@ -81,7 +81,10 @@ read the definitions and callers of the names its changed hunks call or
 define, from the symbol index, as files it may quote (24 at most, listed
 by name under `index_context` in the claim), and splits a read by
 connection: hunks that call each other share a part of at most 400
-changed lines.
+changed lines. `"tribunal_shadow": true` (off by default,
+[ADR-0056](decisions/0056-tribunal-shadow-copies.md)) has pr-watch post
+a copy of each pull request read whose diff passes the debate's input
+check, held for `tribunal*` as `shadow-pr-<n>`, outside the review.
 
 ```sh
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--workers <pattern>]

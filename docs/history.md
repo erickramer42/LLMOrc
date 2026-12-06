@@ -755,6 +755,12 @@ changed.
   Measurement: The Mode A/B Result): on the 11 baseline reads Lumo's
   thinking mode stored no blocker and raised none of the 5 known valid
   ones; fast mode stored 7, 2 of them valid. Neither mode ships.
+- pr-watch posts shadow copies for the tribunal (ADR-0056): with a
+  project's `tribunal_shadow` on (off by default), each pull request
+  read whose diff passes the debate's input check gets a copy held for
+  `tribunal*`, posted as `shadow-pr-<n>`; the record keeps why either
+  way. A copy never joins the review, a hold, the action list, the pool
+  or the per pull request flag. Tests 671.
 
 ## Features and measurements, in detail
 

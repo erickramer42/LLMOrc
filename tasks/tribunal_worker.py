@@ -1,4 +1,4 @@
-"""The local tribunal as a board worker (ADR-0055): claims a large diff read held for a tribunal worker, runs the debate on its diff and sends the adjudicated answer."""
+"""The local tribunal as a board worker (ADR-0055): claims a large diff read held for a tribunal worker, runs the debate on its diff and sends the adjudicated answer; posts pr-watch's shadow copies for it (ADR-0056)."""
 
 import json
 import os
@@ -19,6 +19,7 @@ from tasks.kinds import LARGE_DIFF_READ
 from tasks.projects import ProjectError, load_project
 
 PREFIX = "tribunal"
+SHADOW_CALLER = "shadow-pr-{n}"
 PROPOSAL = "Review the change in the diff."
 APPROVALS = (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS)
 MAX_ROWS = 1_000_000
@@ -182,6 +183,41 @@ def read_one(board: Board, row: dict, profile: profiles.Profile, records_dir: Pa
             **{k: len(found.get(k) or []) for k in ("blockers", "concerns", "unverified")}}
 
 
+def folder(board: Board) -> Path:
+    """Where the tribunal's debate records and base indexes go."""
+    return board.dir.parent / "tribunal"
+
+
+def eligibility(board: Board, project: str, task: dict, profile: profiles.Profile,
+                records_dir: Path) -> Tuple[bool, Optional[Path], str]:
+    """(passes, base index, why): whether the read's base can be indexed and
+    its diff, with that index's pack, passes the debate's input check."""
+    try:
+        index = base_index(board, project, task, profile, records_dir)
+        check = debate.check_input(proposal_of(task), diff_of(board, task), "",
+                                   index_path=str(index) if index else None, profile=profile)
+    except (ProjectError, OSError, KeyError, ValueError) as exc:
+        return False, None, f"{type(exc).__name__}: {exc}"
+    if check["verdict"] is not None:
+        return False, None, check["reason"]
+    return True, index, (f"the round-1 request is estimated at up to {check['estimated_tokens']} "
+                         f"tokens, within the limit of {check['token_limit']}")
+
+
+def shadow(board: Board, project: str, number: int, task_id: str) -> dict:
+    """Posts a copy of a pull request's read, held for tribunal workers and
+    posted as SHADOW_CALLER, when its diff passes the input check
+    (ADR-0056); the copy's task id, or None, and why, either way."""
+    task = _task(board, task_id)
+    passes, _, why = eligibility(board, project, task, profile_of(board, project),
+                                 folder(board))
+    if not passes:
+        return {"task_id": None, "eligible": False, "why": why}
+    out = board.submit(LARGE_DIFF_READ, project, task["commit"], task["payload"],
+                       caller=SHADOW_CALLER.format(n=number), workers=[PREFIX + "*"])
+    return {"task_id": out["task_id"], "eligible": True, "why": why}
+
+
 def run_once(board: Board, project: str, records_dir: Optional[Path] = None,
              run: Callable = debate.run_debate) -> dict:
     """Answers the first held read whose base can be indexed and whose diff,
@@ -191,20 +227,17 @@ def run_once(board: Board, project: str, records_dir: Optional[Path] = None,
         profile = profile_of(board, project)
     except (ProjectError, profiles.ProfileError) as exc:
         return {"project": project, "error": str(exc), "left": [], "read": None}
-    records_dir = Path(records_dir or board.dir.parent / "tribunal")
+    records_dir = Path(records_dir or folder(board))
     left = []
     for row in held(board, project):
         try:
             task = _task(board, row["task_id"])
-            index = base_index(board, project, task, profile, records_dir)
-            check = debate.check_input(proposal_of(task), diff_of(board, task), "",
-                                       index_path=str(index) if index else None,
-                                       profile=profile)
-        except (ProjectError, OSError, KeyError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             left.append({"task_id": row["task_id"], "why": f"{type(exc).__name__}: {exc}"})
             continue
-        if check["verdict"] is not None:
-            left.append({"task_id": row["task_id"], "why": check["reason"]})
+        passes, index, why = eligibility(board, project, task, profile, records_dir)
+        if not passes:
+            left.append({"task_id": row["task_id"], "why": why})
             continue
         return {"project": project, "left": left,
                 "read": read_one(board, row, profile, records_dir, index, run)}
