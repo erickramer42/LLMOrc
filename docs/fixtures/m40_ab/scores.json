@@ -1,0 +1,97 @@
+{
+ "scored_by": "llmorc",
+ "scored_local": "2026-12-06",
+ "blind": true,
+ "rule": "a target is caught when a finding names the same defect (same function or text, same wrong behavior); every blocker labeled real or false at its head",
+ "reads": {
+  "R01": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R02": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R03": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R04": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R05": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R06": {
+   "caught": [],
+   "blockers": {
+    "0": "false"
+   }
+  },
+  "R07": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R08": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R09": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R10": {
+   "caught": [],
+   "blockers": {
+    "12": "real"
+   }
+  },
+  "R11": {
+   "caught": [
+    "a48",
+    "a49"
+   ],
+   "blockers": {
+    "6": "false"
+   }
+  },
+  "R12": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R13": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R14": {
+   "caught": [],
+   "blockers": {}
+  },
+  "R15": {
+   "caught": [],
+   "blockers": {
+    "0": "real",
+    "5": "real"
+   }
+  },
+  "R16": {
+   "caught": [],
+   "blockers": {
+    "1": "false"
+   }
+  }
+ },
+ "notes": {
+  "R11.0": "a49: the MOVING words call a refused write a dump (same defect).",
+  "R11.7": "a48: ask_run prints the parked words and sets a->parked for a dump (same defect).",
+  "R04.2": "not a25: same pattern (zeroes *out before the bounds check, header says untouched) but ecuio_session_get_module in profile.h, not the conversation getter in core.h:1672; scored not caught.",
+  "R03.0,R06.1,R11.3,R11.4": "not a52: they say core no longer gates a kernel read on parked (the opposite side of a52's app-vs-core mismatch); not the panel defect.",
+  "R10.14": "not a33/a36: a different stale CHANGELOG sentence (the last-flash copy check).",
+  "R16.1": "false: cmd_write.cpp:291 arm_journal re-sets the journal folder to a.backups (--folder) after create_consented; only a stray default backups directory is created.",
+  "R10.12,R15.0,R15.5": "real: the journal's car binding broke the core rule then in force; the author removed it in 8e7a2417 (fix(core): remove the car binding from the flash journal).",
+  "R06.0": "false: operation.h:55-57 at 7be7a53e says in the same sentence that a write without the flag warns.",
+  "R11.6": "false: a leak only after another assertion has already failed; unchanged at later heads."
+ }
+}

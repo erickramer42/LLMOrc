@@ -704,6 +704,11 @@ changed.
   Replayed): the quoted-text check drops 4 real findings and the
   unread-name check demotes 16, so neither ships and the judge stays
   j11.
+- The Fortieth Measurement's F1 and F4, built behind `index_reads` and
+  re-read at four first-read heads against a control (ADR-0002,
+  Fortieth Measurement: F1 and F4 Re-Read): the control catches 2 of
+  the 8 targets and the F1 and F4 arm none, so neither ships and the
+  switch stays off.
 
 ## Features and measurements, in detail
 

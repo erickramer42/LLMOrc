@@ -38,8 +38,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
   connection splits, unread-code and quoted-text checks, a failing test
   for a `safety`/`abi` code blocker), replayed on 47 audited findings;
   the quoted-text and unread-code checks ran and do not ship (4 and 16
-  real findings lost); index context, connection splits and the
-  failing test not run.
+  real findings lost); index context and connection splits re-read
+  against a control and do not ship (0 of 8 targets caught, the
+  control 2; `index_reads` off); the failing test not run.
 - **35th:** two first readers and frozen code against review churn
   (live after the 37th's sample ends).
 - **36th:** two quotes per blocker and a second model's check against

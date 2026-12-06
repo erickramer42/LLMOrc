@@ -1,0 +1,713 @@
+{
+ "note": "Each read's findings in shuffled order; unverified items carry the board's reason. The arm key is apart.",
+ "targets": [
+  "a11",
+  "a21",
+  "a25",
+  "a33",
+  "a36",
+  "a48",
+  "a49",
+  "a52"
+ ],
+ "reads": [
+  {
+   "head": "#124 194cfccb",
+   "read": "R02",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "core/src/elm327_worker.cpp",
+     "quote": "constexpr size_t kLineHashMin = 3 * (ECUIO_ACCESS_KEPT + ECUIO_CUT_HASH_MIN);",
+     "claim": "The line threshold assumes three characters per byte (spaces on), so a 16-byte key's 53-character line falls under 54 and is not hashed while access_cut.h hashes a cut of 16, and spaceless output hashes only at 27 bytes; no test in this change pins the log_line cut or the new cut < ECUIO_CUT_HASH_MIN rule."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_core_conversation.cpp",
+     "quote": "uint64_t salted_vehicle(const std::string& store, const std::string& identity)",
+     "claim": "salted_vehicle makes a <store>.salt file beside the temp store through store_salt_of, but TempStore's destructor removes only the store path, so a stale salt file stays in the temp directory across runs."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/security_store.cpp",
+     "quote": "            std::random_device random;",
+     "claim": "The store's salt comes only from std::random_device, which is deterministic on some standard libraries, and the catch of std::exception also reports a bad_alloc as refused instead of out_of_memory."
+    }
+   ]
+  },
+  {
+   "head": "#124 194cfccb",
+   "read": "R05",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "cli/session_lines.cpp",
+     "quote": "        why = \"no settings folder is known: the flash journals are kept in \"",
+     "claim": "create_within refuses every live session when settings_home() is empty, even when the caller names its own folders (cmd_write's --backups, cmd_unlock's --security-store), so the commands' own no-settings-folder workarounds become unreachable."
+    }
+   ]
+  },
+  {
+   "head": "#124 194cfccb",
+   "read": "R14",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "docs/adr/0066-conversation-tier-and-write-gates.md",
+     "quote": "  from its SHA-256 by trying every value: the hash ties a capture to the",
+     "claim": "The section 5 text still says a 4-byte seed's SHA-256 is written to captures, while the new 2026-12-04 note says a cut under 16 bytes keeps its length alone with no hash, so the two passages disagree unless the old one is read as superseded."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/elm327_worker.cpp",
+     "quote": "constexpr size_t kLineHashMin = 3 * (ECUIO_ACCESS_KEPT + ECUIO_CUT_HASH_MIN);",
+     "claim": "The log line threshold of 54 characters is off by one against the PDU rule (cut >= 16 is hashed): an 18-byte reply spelled as spaced hex is 53 characters, so it is logged without a SHA-256 although access_cut.h would hash its 16 cut bytes."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/conversation.cpp",
+     "quote": "    if (u == conv_unlock::unlocked) {",
+     "claim": "The other_level_open guard is removed, so ecuio_engine_unlocked now runs (counting an unlock and releasing dropped requests) on every level unlock even when another level was already open, a behavior change unrelated to the hashing and vehicle-store purpose of this change."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/security_store.cpp",
+     "quote": "            std::random_device random;",
+     "claim": "The salt comes from std::random_device alone, which on some MinGW toolchains is a deterministic engine, so the salt could repeat across machines and fail to keep a passed-on store from being matched against a serial range."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/security_store_owner.cpp",
+     "quote": "        there->failed = (std::max)(there->failed, e.failed);",
+     "claim": "When a salted entry already exists the old entry's failed count is merged by max rather than added, so counts an unsalted entry held are partly forgotten although the header says none is dropped."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/security_store_owner.cpp",
+     "quote": "        (void)store_save(path_, &store_, &ignored);",
+     "claim": "A failed save after rekey_held moves entries is ignored and the entries stay moved only in memory, so the file keeps the old number and a crash before the next save reverts the migration silently."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_core_conversation.cpp",
+     "quote": "    ~TempStore() { std::remove(path.c_str()); }",
+     "claim": "The TempStore destructor and constructor remove only the store file, but the new salted_vehicle calls and the binds create a sibling path + \".salt\" file that is never removed, so the salt persists across runs and the cases do not start from a fresh store."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_elm327_conversation.cpp",
+     "quote": "    ecuio_sim_security_key(l->seed, l->bytes, key);\n    std::string seed_spaced;",
+     "claim": "The key buffer is filled here but no longer read in this test now that the SHA-256 hex_of expectation was removed, leaving dead setup."
+    },
+    {
+     "severity": "concern",
+     "file": "cli/session_lines.cpp",
+     "quote": "        why = \"no settings folder is known: the flash journals are kept in \"",
+     "claim": "name_journal_folder refuses every live connect when no settings folder is known, including a flash given an explicit --folder, which cmd_write_args.cpp's pick_folder accepts without a settings home."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_j2534_conversation.cpp",
+     "quote": "#include \"sha256.h\"       /* core/src */",
+     "claim": "The change removed every ecuio_sha256::hex_of use from this file, so the sha256.h include is now unused (same in test_elm327_conversation.cpp)."
+    }
+   ]
+  },
+  {
+   "head": "#124 194cfccb",
+   "read": "R16",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "core/src/security_store.cpp",
+     "quote": "            std::random_device random;",
+     "claim": "store_salt_of makes a new salt whenever the salt file is absent without checking whether the store holds salted entries, while .claude/rules/core.md says a lost salt file beside a store with salted entries is refused with no new salt and the counts kept."
+    },
+    {
+     "severity": "blocker",
+     "file": "cli/session_lines.cpp",
+     "quote": "        const std::string folder = home + \"/backups\";",
+     "claim": "name_journal_folder always names the settings home's backups folder and creates it, so flash, restore and recover run through create_consented keep the default folder even when --folder names another (cmd_write_args sets a->backups from --folder) and create an unwanted directory there.",
+     "cause_file": "cli/session_lines.cpp",
+     "cause": "        std::filesystem::create_directories(std::filesystem::u8path(folder),"
+    },
+    {
+     "severity": "concern",
+     "file": "cli/session_lines.cpp",
+     "quote": "    if (home.empty()) {",
+     "claim": "When cli::settings_home() returns empty, name_journal_folder destroys a live session and returns ECUIO_ERR_INVALID_ARGUMENT, so every live connect is refused even for a command given its own backups folder."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_elm327_conversation.cpp",
+     "quote": "#include \"sha256.h\"       /* core/src */",
+     "claim": "The change removes the only use of ecuio_sha256 from this test, so the sha256.h include is now dead."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_elm327_conversation.cpp",
+     "quote": "    ecuio_sim_security_key(l->seed, l->bytes, key);",
+     "claim": "The expected SHA-256 of the key was the only reader of key in this test, so computing key is now dead code."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_j2534_conversation.cpp",
+     "quote": "#include \"sha256.h\"       /* core/src */",
+     "claim": "The change removes the only ecuio_sha256 use from this test, so the sha256.h include is now dead."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/elm327_worker.cpp",
+     "quote": "constexpr size_t kLineHashMin = 3 * (ECUIO_ACCESS_KEPT + ECUIO_CUT_HASH_MIN);",
+     "claim": "The wire-log line threshold counts characters of the whole line (3 per byte) while the PDU threshold counts the bytes after the sub-function, so a line carrying a header and PCI bytes can reach 54 characters with fewer than ECUIO_CUT_HASH_MIN unknown bytes and still be hashed."
+    },
+    {
+     "severity": "concern",
+     "file": ".claude/rules/core.md",
+     "quote": "- A security access's bytes past the sub-function are zeroed (`access_cut.h`: one rule for the recorder, the ELM327 wire log and the surrogate's log). A 63's or 76's line names no hash: a short chunk is found from one by trying every value.",
+     "claim": "The rule still says only a 63's or 76's line names no hash, but this change also makes a 27 or 67 line under ECUIO_CUT_HASH_MIN bytes name no hash, so the rule no longer states the threshold."
+    }
+   ]
+  },
+  {
+   "head": "#134 a71aa37b",
+   "read": "R04",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "core/src/sim.cpp",
+     "quote": "    if (rec.full) {",
+     "claim": "loaded_whole adds a refusal for rec.full that the replaced inline checks did not have, so a recording whose replies reach the store max now fails to load where it was loaded truncated before, and the message hardcodes 4 GiB while bytes_max is a settable field."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_armed_recorder.cpp",
+     "quote": "TEST(ArmedRecorderTest, ANoteAfterAClearedWindowsEndIsInNoWindow)",
+     "claim": "Three distinct scenarios (a note after a cleared end, a firing reaching back to a window's end, a longer before moving the start) are folded into one TEST under braces, so a failure in one no longer names its case and the removed test names stop documenting the behaviors."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_getters.cpp",
+     "quote": "    *out = ecuio_channel_decl_t{};\n    if (index >= session->info.module_count) {",
+     "claim": "ecuio_session_get_module now zeroes *out before the index check, so an out-of-range index leaves zeros, while its declaration in core/include/ecuio/profile.h still documents INVALID_ARGUMENT as out untouched."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/store_file.cpp",
+     "quote": "(void)fchmod(fileno(f.get()), mode);",
+     "claim": "The fchmod result is discarded and the new mode copying (existing file's bits, else 0600) in write_beside has no test in this change, so a failed or wrong mode preservation goes unnoticed."
+    }
+   ]
+  },
+  {
+   "head": "#134 a71aa37b",
+   "read": "R01",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "core/src/store_file.cpp",
+     "quote": "    (void)fchmod(fileno(f.get()), mode);",
+     "claim": "The fchmod result is cast to void, so when it fails the file keeps its creation mode instead of the mode taken from stat or the 0600 fallback, and the narrowing only happens after the file exists."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/export_events.cpp",
+     "quote": "            if (!c.present) {\n                ++events_left_;",
+     "claim": "A signals.json or conditions.json over its size cap is cleared and counted in files_left_out by mask_copy, and this new branch counts its head line in events_left_ as well, so one left-out file is reported twice."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_j2534_health_overflow.cpp",
+     "quote": "TEST_F(J2534HealthTest, AReconnectedChannelStartsWithNoLoss)",
+     "claim": "The test named for a reconnected channel now also holds the former AVendorThatReturnsMoreThanAskedFlagsTheLoss case as a second block, so its name no longer says what it pins and an ASSERT failing in the first block returns from the test before the over-report block runs."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_recorder_sessions.cpp",
+     "quote": "        m.at(1, ECUIO_SESSION_STATE_REFUSED, 0x12);",
+     "claim": "The close-writes-carried-states case is folded into the full-ring test as a second block, so a fatal ASSERT_NE in the first block returns from the test and the second case's behavior is never checked, and its separate name is lost."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_armed_recorder.cpp",
+     "quote": "TEST(ArmedRecorderTest, ANoteAfterAClearedWindowsEndIsInNoWindow)",
+     "claim": "The test now holds three unrelated scenarios (a note after the end, a firing reaching back to the end, a longer before moving the start) in one body under the first scenario's name, so a failure no longer names its case and the removed tests' names are lost."
+    }
+   ]
+  },
+  {
+   "head": "#134 a71aa37b",
+   "read": "R07",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "core/src/recorder_control.cpp",
+     "quote": "                r->take_carried();",
+     "claim": "The armed close writes the carried module, session and operation lines only when the window is open-ended, so a window ended by its own end drops them while take_carried's lines carry host times that may fall past that end."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_j2534_health_overflow.cpp",
+     "quote": "TEST_F(J2534HealthTest, AReconnectedChannelStartsWithNoLoss)",
+     "claim": "The merge folds the over-returning-vendor case into this test as a second block, so the name covers only the first block and a failed ASSERT in the first block skips the second block's check of the clamp loss flag."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_armed_recorder.cpp",
+     "quote": "TEST(ArmedRecorderTest, AStaleInputEndsAWindowAndItsReturnOpensAnother)",
+     "claim": "The gap-window scenario is now a second block in the stale-input test, so the name no longer describes it and a failure in the first block hides the second."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_armed_recorder.cpp",
+     "quote": "TEST(ArmedRecorderTest, ANoteAfterAClearedWindowsEndIsInNoWindow)",
+     "claim": "Three unrelated scenarios (note after a window end, firing reaching back to the end, longer before moving the start) are folded into one test under a name that describes only the first, and a fatal ASSERT in an earlier block skips the later blocks."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/store_file.cpp",
+     "quote": "    (void)fchmod(fileno(f.get()), mode);",
+     "claim": "A failed fchmod is ignored, so a new security or consent store that the change means to make owner-only can be left with the default umask mode with no error."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_recorder_sessions.cpp",
+     "quote": "TEST(RecorderSessionTest, AFullRingCarriesEachModulesLatestState)",
+     "claim": "The close-writes-carried-states case is merged into this test as a second block, so it loses its own name and its own pass or fail result."
+    }
+   ]
+  },
+  {
+   "head": "#134 a71aa37b",
+   "read": "R08",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "tests/test_armed_recorder.cpp",
+     "quote": "TEST(ArmedRecorderTest, ANoteAfterAClearedWindowsEndIsInNoWindow)",
+     "claim": "The test name states one behavior but the body now runs three unrelated scenarios (a window reaching back to an end exactly, and a longer before moving the start) in brace blocks, so a fatal ASSERT in the first block skips the other two and a failure names the wrong behavior."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_export_vin_messages.cpp",
+     "quote": "TEST(ExportTest, AJoinsFramesAlreadyLeftOutAreCountedOnce)",
+     "claim": "Two former tests (a join's frames counted once, and a kept join's no-CAN-frame frame counted once) are folded into one TEST with two scoped blocks, so a failure in the first block hides the second and the second case loses its own name."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_armed_recorder.cpp",
+     "quote": "TEST(ArmedRecorderTest, AStaleInputEndsAWindowAndItsReturnOpensAnother)",
+     "claim": "The test name covers only the stale-input case but the body also holds the window-around-a-gap case in a second block, so an ASSERT failure in the first hides the second and the gap behavior has no test name."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_j2534_health_overflow.cpp",
+     "quote": "TEST_F(J2534HealthTest, AReconnectedChannelStartsWithNoLoss)",
+     "claim": "The case now holds two distinct behaviors in scoped blocks (a reconnect carrying no loss, and a vendor returning more than asked flagging the loss) under the first one's name, so a failed ASSERT in the first block skips the second and a failure of the second reads as a reconnect failure."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_recorder_sessions.cpp",
+     "quote": "TEST(RecorderSessionTest, AFullRingCarriesEachModulesLatestState)",
+     "claim": "The test name covers only the full-ring carry but the body also holds the close-writes-states-still-carried case in a second block, so that behavior lost its own name and a first-block fatal failure skips it."
+    }
+   ]
+  },
+  {
+   "head": "#139 e492457b",
+   "read": "R10",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "core/src/request_setup.h",
+     "quote": "        e.chans[c].part_written = false;",
+     "claim": "The worker-side identity publish now calls ecuio_recovery_judge, which copies two std::strings and takes support_mutex, and on a different car drops the part-written hold so a half-flashed module is no longer refused."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_operation_flash.cpp",
+     "quote": "\"another car or module: recover it where it was \"",
+     "claim": "recovery_car refuses a recovery as 'another car' and as 'too soon' until the VIN is read, a VIN wait and cross-car hold that core.md's never-tied-to-the-car rule says core must not have."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/fake_j2534_write.cpp",
+     "quote": "            std::strlen(nb) == 17) {",
+     "claim": "A VIN knob that is not exactly 17 characters silently falls back to the default kVin instead of failing, so a test with a mistyped VIN runs against the wrong car."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_session_restore.cpp",
+     "quote": "    speak(b);\n",
+     "claim": "The assertion that recovery_of(b).flags equals ECUIO_RECOVERY_COPY_PINNED was removed after speak(b), and the copy-pinned journal is now built by hand in stopped_with_copy, leaving the pinned-copy recovery path without a pin on its flag."
+    },
+    {
+     "severity": "concern",
+     "file": "fuzz/seeds_flash.py",
+     "quote": "\"flash_against_current_dfi\": flash(start=1, dfi=True, mask=1),",
+     "claim": "The against-current start mode is gone (start 1 now maps to a fresh whole flash in plan_from), so the flash_against_current* seeds keep their names and mask args but only duplicate the whole-flash case, leaving stale seeds and no distinct coverage."
+    },
+    {
+     "severity": "concern",
+     "file": "core/include/ecuio/operation.h",
+     "quote": " * words. Beside start_from's refusals, INVALID_ARGUMENT with words for a plan",
+     "claim": "The restore doc inherits start_from's refusals, which now list 'no own restore confirmed', yet a restore and a recover are refused when ECUIO_OPERATION_OWN_RESTORE is set and never need it, so the inherited list misstates what restore requires."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_conversation.cpp",
+     "quote": "const ecuio_journal_car* key = held ? held_key(s, c) : nullptr;",
+     "claim": "identity_of now stands a held module's journal VIN and serial in for its identity, so the journal's car data feeds the security store key, against the rule that the journal carries no VIN or serial."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_session_recovery_image.cpp",
+     "quote": "    ASSERT_EQ(std::remove(gone.c_str()), 0);",
+     "claim": "The new case calls std::remove but the file includes no <cstdio>, so it builds only through transitive includes."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/qml/tst_operation.qml",
+     "quote": "        verify(ask.copy === undefined, \"a flash takes no copy\")",
+     "claim": "The assertion passes for any ask because ask() never sets a copy key, so it replaces the removed ask.own check with one that pins nothing about the flash source."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/operation_journal.cpp",
+     "quote": "    if (!h.vin.empty()) {",
+     "claim": "journal_text writes the car block only when h.vin is non-empty, so a head with a serial and no vin loses the serial on disk and car_of requires a vin on read."
+    },
+    {
+     "severity": "concern",
+     "file": "app/qml/OperationPanel.qml",
+     "quote": "            out.push({ key: \"own\", name: \"\", label: qsTr(\"I hold a restore of this module: a copy in Backups or a file of my own\") })",
+     "claim": "The app's flash 'asks' for the user's word that a restore is held only through a one-entry combo box that is selected by default, so the own-restore consent is given without any act and no file can be chosen though the label offers one."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_operation_flash.cpp",
+     "quote": "journal_car_of(s, p.rx_id, &h.vin, &h.serial, &why);",
+     "claim": "The flash journal now records the car's VIN and serial and can refuse the start on it, which core.md's rule 'A flash is never tied to the car' (no VIN or serial in the journal, no VIN wait, no cross-car hold) forbids."
+    },
+    {
+     "severity": "blocker",
+     "file": "core/src/session.h",
+     "quote": "    std::string vin;",
+     "claim": "ecuio_journal_car stores the VIN and serial a held journal was begun on, and ecuio_recovery_judge (called from ecuio_publish_identity) uses them to clear a module's part_written hold when the car differs, which ties a flash to the car against the rule that the journal carries no VIN or serial and a held module stays held in that session.",
+     "cause_file": "core/src/request_setup.h",
+     "cause": "    if (ecuio_recovery_judge(session, c)) {"
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_session_operation_flash.cpp",
+     "quote": "#include <ctime>",
+     "claim": "The only std::time user in this file was removed with the copy-age case, so this include is now unused."
+    },
+    {
+     "severity": "concern",
+     "file": "CHANGELOG.md",
+     "quote": "- **After a failed flash, recover with any flashable file, and a module's last flash is never forgotten:** the journal now records the file being flashed (a raw file by its path and SHA-256) and how far the write got. A recovery takes that same file again while it is unchanged (a copy in the folder is offered as a session starts; a raw file is checked only when the recovery runs, so a start never reaches a network drive), and takes any other file too: an earlier copy, a dump, or a raw file you pick, on a car as well, with a warning when the file can't be matched to the module's hardware ids, and a copy holding a VIN waits for the car's VIN while a module may still give it. A file holding the same images as the one that failed goes over only the sectors not yet written; any other file goes over every sector. The check that refuses a copy older than the module's last flash now survives a later flash that stops before it writes, a refused unlock and a disconnect. Two programs can no longer write over each other's journal.",
+     "claim": "The entry still says the check that refuses a copy older than the module's last flash survives later stopped flashes, but no code in the tree holds that check or its message any longer and its test file is deleted."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/operation_identity.cpp",
+     "quote": "    const car_vin car = car_vin_locked(s);\n    if (car.state == vin_state::none) {",
+     "claim": "journal_car_of reads the car's VIN and the module serial into the flash journal and refuses the start with ECUIO_ERR_TOO_SOON or NOT_IMPLEMENTED when they are missing, which breaks core.md's rule that a flash is never tied to the car (no VIN or serial in the journal, no VIN wait)."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/operation_identity.cpp",
+     "quote": "        return vin_can_come_locked(s) ? car_is::unsettled : car_is::unchecked;",
+     "claim": "journal_car_is compares a journal's VIN and serial against the session and can return car_is::other, which lets recovery drop a held module's state on a car change, contradicting core.md's no cross-car hold rule that a held module stays held in that session."
+    }
+   ]
+  },
+  {
+   "head": "#139 e492457b",
+   "read": "R15",
+   "findings": [
+    {
+     "severity": "blocker",
+     "file": "core/src/request_setup.h",
+     "quote": "    if (ecuio_recovery_judge(session, c)) {\n        e.chans[c].part_written = false;",
+     "claim": "ecuio_publish_identity lifts a module's part-written hold when ecuio_recovery_judge finds the journal was begun on another car, which ties a flash to the car through the vin and serial stored in ecuio_journal_car, against the core rule that a journal holds no VIN or serial and a held module stays held in that session.",
+     "cause_file": "core/src/session.h",
+     "cause": "    std::string vin;\n    std::string serial;"
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/request_flash.h",
+     "quote": "    if (written || !held) {",
+     "claim": "Since held is only true when written is false, this reduces to !held, so a recover run that has not erased (held through o.recover) no longer takes own_leave where the old flash_erase_out test did, which changes the closing for recoveries and is not covered by the diff."
+    },
+    {
+     "severity": "concern",
+     "file": "app/operationflow.cpp",
+     "quote": "        r.flags |= ECUIO_OPERATION_OWN_RESTORE |",
+     "claim": "A flash now sets the own-restore flag unconditionally, so the user's word that they hold a restore is taken from the single preselected dropdown entry in OperationPanel rather than from a separate explicit act."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/operation_identity.cpp",
+     "quote": "        *why = \"the car's VIN isn't read yet: a flash is kept against it, \"",
+     "claim": "journal_car_of makes a flash start wait with ECUIO_ERR_TOO_SOON until the VIN is read, a VIN wait the core rule says a flash never has."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_conversation.cpp",
+     "quote": "/* Channel c's module's identity for the store, under support_mutex */",
+     "claim": "The doc comment for identity_of now sits above the new held_key comment and function, so identity_of has lost its description and held_key carries two stacked comments."
+    },
+    {
+     "severity": "blocker",
+     "file": "core/src/operation_identity.cpp",
+     "quote": "    *vin = car.text;",
+     "claim": "journal_car_of copies the car's VIN and the serial from module_serial_locked into the flash journal head, which breaks the core rule that a flash is never tied to the car and the journal holds no VIN or serial.",
+     "cause_file": "core/src/operation_identity.cpp",
+     "cause": "    const module_serial mine = module_serial_locked(s, rx);"
+    },
+    {
+     "severity": "concern",
+     "file": "app/qml/OperationPanel.qml",
+     "quote": "            out.push({ key: \"own\", name: \"\", label: qsTr(\"I hold a restore of this module: a copy in Backups or a file of my own\") })",
+     "claim": "The flash choice says the user may hold a file of their own, but ask() sets no image for a flash, so the app flash can only run without a raw file and the label promises a path the app does not offer."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/operation_identity.cpp",
+     "quote": "        return vin_can_come_locked(s) ? car_is::unsettled : car_is::unchecked;",
+     "claim": "journal_car_is adds a VIN wait and a cross-car check on a journal (unsettled, other), which the core rule forbids: no VIN wait or VIN lock and no cross-car hold."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_recovery.cpp",
+     "quote": "s, s->module_rx[c], car.vin, car.serial);",
+     "claim": "ecuio_recovery_judge reads s->module_rx[c] and calls journal_car_is outside support_mutex while the same function takes the lock only around the journal_car copy, so the pending flag cleared later under the lock can be set from a judgment made on stale identity state."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_session_identity.cpp",
+     "quote": "    for (const char c : std::string(ECUIO_SIM_HARDWARE_TEXT)) {",
+     "claim": "The new a_flash_journals_the_hardware_id_it_reads case builds the hex string with an snprintf loop over ECUIO_SIM_HARDWARE_TEXT, which duplicates the shared hardware_line() helper other cases use."
+    }
+   ]
+  },
+  {
+   "head": "#139 e492457b",
+   "read": "R09",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "app/operationflow.cpp",
+     "quote": "        r.flags |= ECUIO_OPERATION_OWN_RESTORE |",
+     "claim": "The app's flash sets ECUIO_OPERATION_OWN_RESTORE unconditionally, so the person's word that they hold a restore is now implied by the single preselected combo entry and the Confirm click rather than a distinct choice, which weakens the own-restore confirmation the C API describes as the person's word."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/operation_identity.cpp",
+     "quote": "            if (it.outcome == ECUIO_IDENTITY_UNASKED) {\n                out.state = serial_state::unasked;",
+     "claim": "module_serial_locked loops every channel with the same rx and overwrites state per item, so with two identity entries for one rx an unasked or answered later entry overrides the earlier one and the result depends on channel order."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/request_flash.h",
+     "quote": "                      \"the module's own check of what was written \"",
+     "claim": "The branch for CHECK_FAILED with no floor (nothing was written) is removed, so a check failure before any erase (flash_begin starts at flash_stage::check when chosen is 0) now says what was written failed and to recover the module, though held is false and nothing was written.",
+     "unverified": "the claim names only code outside the changed part the quote is from"
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/request_flash.h",
+     "quote": "    if (written || !held) {",
+     "claim": "The leave condition changed from `written || !flash_erase_out(f)` to `written || !held`, and since held is `!written && (flash_erase_out(f) || o.recover)` a recover run that ended with no erase sent now skips own_leave and sets own to left, so the module may stay in its programming session."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/fake_j2534_write.cpp",
+     "quote": "                std::memcpy(vin, nb, sizeof vin);",
+     "claim": "The static vin buffer is rewritten in place while fake_ecu::vin_answer() may already point at it and a worker thread read it with strlen, so a changed ECUIO_FAKE_VIN between runs in one process races with readers."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/operation_identity.cpp",
+     "quote": "    return mine.state == serial_state::in && mine.text != serial ? car_is::other\n                                                                 : car_is::same;",
+     "claim": "A journal that recorded a module serial is judged the same module when the module now answers no serial (state none), so a swapped module with a blank or zero F18C passes journal_car_is as car_is::same."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_conversation.cpp",
+     "quote": "/* Channel c's module's identity for the store, under support_mutex */\n/* A held module is asked nothing: its journal's serial and VIN, the key",
+     "claim": "The identity_of doc comment now sits above held_key's own comment, so identity_of is left undocumented and held_key carries two comments, which the one-comment rule discourages."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_recovery.cpp",
+     "quote": "        s->recovery[c] = ecuio_module_recovery_t{};",
+     "claim": "When the journal's car is another car the hold and report are dropped, but the unfinished journal file is not removed or marked, so a later flash start on this car still meets it as unfinished and is refused as in use."
+    }
+   ]
+  },
+  {
+   "head": "#139 e492457b",
+   "read": "R13",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "core/src/request_flash.h",
+     "quote": "    } else if (end == ECUIO_OPERATION_END_CHECK_FAILED) {",
+     "claim": "The removed branch told the owner nothing was written when the check failed before the floor moved, but the remaining CHECK_FAILED branch always says what was written failed and to recover the module, which is wrong if no erase went out."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_recovery.cpp",
+     "quote": "        s->journal_car[c].pending = false;",
+     "claim": "A held module whose serial is still unasked is judged car_is::same via held_locked, so pending is cleared and the journal's serial is never compared to the module's before the hold stays."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_conversation.cpp",
+     "quote": "/* Channel c's module's identity for the store, under support_mutex */",
+     "claim": "The comment that documents identity_of was left above the new held_key comment and function, so identity_of lost its doc and held_key sits under a stale one-line header."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/core_operation_flash.cpp",
+     "quote": "        return refuse(ECUIO_ERR_IN_USE, found.why);",
+     "claim": "After ecuio_recovery_judge lifts the hold and clears the recovery for a journal begun on another car, any flash on that module still finds the unfinished journal file and is refused IN_USE, so the lifted hold may not free the module."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/request_flash.h",
+     "quote": "    if (written || !held) {",
+     "claim": "held is defined as !written && (...), so written is already excluded and the condition reduces to !held; also a recover run that sent no erase is now held where it previously was left via own_leave, which is a behavior change to check."
+    },
+    {
+     "severity": "concern",
+     "file": "app/qml/OperationPanel.qml",
+     "quote": "            out.push({ key: \"own\", name: \"\", label: qsTr(\"I hold a restore of this module: a copy in Backups or a file of my own\") })",
+     "claim": "The flash source's only option promises a restore file of the person's own, but ask() sets no image for a flash and no picker is offered for the key own, so the app can never send a raw own restore file and the single preselected option gives the word of holding a restore with no separate choice."
+    }
+   ]
+  },
+  {
+   "head": "#146 7be7a53e",
+   "read": "R03",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "core/src/core_operation.cpp",
+     "quote": "    if (flash && (flags & ECUIO_OPERATION_PARKED) == 0) {",
+     "claim": "The added `flash &&` in this ECUIO_OPERATION_PARKED check excludes a kernel plan, so a kernel-class write no longer needs the parked word and, with stops_moving false, no longer stops on a moving vehicle, although the changelog says a write keeps both refusals."
+    }
+   ]
+  },
+  {
+   "head": "#146 7be7a53e",
+   "read": "R12",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "cli/usage.cpp",
+     "quote": "        \"         voltage, warn and the read goes on. Every module's codes are read\n\"",
+     "claim": "The reflowed usage line is 86 columns, the only line in usage.cpp past 80, so the help text wraps unevenly where the other lines stay inside the block width."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/test_session_operation_checks.cpp",
+     "quote": "    ecuio_test_operation_write_class(0);",
+     "claim": "The write class is switched on and off by hand around ASSERT_EQ(b.begin(), ...) and b.start(), so an early return leaves the global write class on for later cases, where test_session_operation_write.cpp uses the WriteClass RAII guard for the same switch."
+    },
+    {
+     "severity": "concern",
+     "file": "CHANGELOG.md",
+     "quote": "`ECUIO_OPERATION_BATTERY_SUPPORT` is ignored.",
+     "claim": "The entry says the flag is ignored while the same entry says a write without battery support confirmed warns, and the app's launch still sets ECUIO_OPERATION_BATTERY_SUPPORT from the battery box, so the sentence contradicts itself."
+    },
+    {
+     "severity": "concern",
+     "file": "app/operationflow.cpp",
+     "quote": "    m_warned = 0;",
+     "claim": "Resetting m_warned here does not rebuild m_state, so the previous run's warnings stay in m_state[\"warnings\"] and show in the panel until the next state change."
+    }
+   ]
+  },
+  {
+   "head": "#146 7be7a53e",
+   "read": "R11",
+   "findings": [
+    {
+     "severity": "concern",
+     "file": "cli/operation_words.h",
+     "quote": "        return \"the vehicle is moving (\" + std::to_string(s.kmh) +",
+     "claim": "The MOVING warning text says a dump belongs on a parked vehicle, but checks_of sets ECUIO_OPERATION_CHECK_MOVING for any run whose check ended moving, so a refused write is also described as a dump."
+    },
+    {
+     "severity": "concern",
+     "file": "app/operationflow.cpp",
+     "quote": "        m_warned |= shownChecks(s.checks);",
+     "claim": "A warning bit stays in m_warned once seen, but its words are rebuilt from the latest state s each poll, so a latched volts_low or volts_sag line can show a later voltage that no longer matches the condition that raised it."
+    },
+    {
+     "severity": "concern",
+     "file": "tests/qml/tst_operation.qml",
+     "quote": "        verify(start.enabled, \"a dump only warns when it is not parked\")",
+     "claim": "The change drops the check that a finished run leaves Start disabled (no second run from one click) and the case no longer pins that behavior, so a regression allowing a double start would go unnoticed."
+    },
+    {
+     "severity": "concern",
+     "file": "docs/security-assurance.md",
+     "quote": "the person's word that the vehicle is parked (a write; a dump warns)",
+     "claim": "The row says the parked word is needed for a write, but judge_gates requires it only for a flash (write and no kernel), so a kernel read in the write class only warns, which the new parenthetical does not say."
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/request_operation_steps.h",
+     "quote": "    } else if (k.result == check_end::moving && k.stops_moving) {",
+     "claim": "stops_moving is set as write && !has_kernel, so a kernel (RAM-only) write no longer stops on a moving vehicle, which contradicts the new ADR note that a write keeps both the moving and not-parked refusals."
+    },
+    {
+     "severity": "concern",
+     "file": "app/operationflow.cpp",
+     "quote": "            out << QString::fromStdString(cli::dump_warning_words(d.bit, s));",
+     "claim": "The panel calls dump_warning_words with its default write=false for every kind, so a flash or restore run shows dump-only wording (the moving line says a dump belongs on a parked vehicle, the awake line says during the read) where the CLI passes w->write."
+    },
+    {
+     "severity": "blocker",
+     "file": "tests/test_session_operation_checks.cpp",
+     "quote": "    ecuio_test_operation_write_class(1);",
+     "claim": "The write class is switched on by a bare call and only switched off by ecuio_test_operation_write_class(0) after until_ended, so a failing ASSERT_NO_FATAL_FAILURE(b.start()) or ASSERT_EQ(b.begin(), ECUIO_OK) returns early and leaves the global write class on for later cases, unlike the WriteClass RAII guard used in test_session_operation_write.cpp.",
+     "cause_file": "tests/test_session_operation_checks.cpp",
+     "cause": "    ASSERT_EQ(b.begin(), ECUIO_OK) << ecuio_last_error_detail();"
+    },
+    {
+     "severity": "concern",
+     "file": "cli/operation_run.cpp",
+     "quote": "        std::fprintf(stderr, \"havne-cli: %s.\n\", kParkedWords);",
+     "claim": "ask_run still prints the parked words and then sets a->parked = true for a dump, although a dump without the parked word now only warns, so the terminal answer hides the NOT_PARKED warning the header promises.",
+     "unverified": "the quote is not in cli/operation_run.cpp at 7be7a53e0e42"
+    }
+   ]
+  },
+  {
+   "head": "#146 7be7a53e",
+   "read": "R06",
+   "findings": [
+    {
+     "severity": "blocker",
+     "file": "core/include/ecuio/operation.h",
+     "quote": " * mode. Ignored since v0.9.1: a write without it warns",
+     "claim": "The header says ECUIO_OPERATION_BATTERY_SUPPORT is ignored, but start() in core_operation.cpp reads that flag to decide whether to raise ECUIO_OPERATION_CHECK_NO_BATTERY_SUPPORT, so a caller who drops the flag on the word 'ignored' gets a warning.",
+     "cause_file": "core/src/core_operation.cpp",
+     "cause": "                      (q.flags & ECUIO_OPERATION_BATTERY_SUPPORT) == 0"
+    },
+    {
+     "severity": "concern",
+     "file": "core/src/request_operation.h",
+     "quote": "    o->k.stops_moving = o->write && !o->p->has_kernel;",
+     "claim": "A write-class kernel read (has_kernel) no longer stops on a moving vehicle and is not gated on the parked word either, although the docs and the changelog describe only a dump as warning and a write as keeping both refusals."
+    }
+   ]
+  }
+ ]
+}
