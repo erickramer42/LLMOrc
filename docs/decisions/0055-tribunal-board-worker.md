@@ -36,10 +36,24 @@ left unclaimed and listed with the reason. The first read that passes is
 claimed as `tribunal-<task id suffix>` and answered; one read per pass,
 as the GPU runs one debate at a time.
 
+**The index is the read's base.** A profile's committed index is built
+at one old commit (Havne's at `e0c4c31`), so for a later diff its pack
+may describe another version of the changed files, and the debate only
+warns on that mismatch. So before the
+input check, the worker builds an index of the read's base commit
+without a model (`--index --no-llm`, as each corpus fixture's index is
+built), from a detached worktree of the project's repository at the
+base, removed after. It is kept per commit under
+`tribunal/indexes/<base>.json` and reused, and both the input check and
+the debate read it. A read whose base cannot be indexed is left
+unclaimed with the reason, so nothing is sent; no debate runs on the
+committed index. A profile with no index has no pack, as before.
+
 **The debate.** `debate.run_debate` runs unchanged on the task's diff,
-with no code context, the task's question as the proposal (else a fixed
-line), the project's profile, and its record under the board's records
-folder, `tribunal/`, stamped with the task and worker. No prompt,
+with no code context, the base index, the task's question as the
+proposal (else a fixed line), the project's profile, and its record
+under the board's records folder, `tribunal/`, stamped with the task and
+worker. No prompt,
 template or layer note changes: the debate fingerprint stays
 `8e76794ac4946aab`, and `PROMPT_VERSION` and `JUDGE_VERSION` stay.
 

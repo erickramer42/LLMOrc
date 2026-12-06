@@ -748,7 +748,9 @@ changed.
   -m tasks tribunal-worker` answers one open large diff read held for
   `tribunal*` whose diff passes the debate's input check; the answer
   follows the adjudicated verdict, and a debate with no answer sends
-  nothing and releases the claim. Nothing posts or gates. Tests 661.
+  nothing and releases the claim. Each debate reads an index of the
+  read's base, built without a model and kept per commit. Nothing posts
+  or gates. Tests 663.
 
 ## Features and measurements, in detail
 

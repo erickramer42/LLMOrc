@@ -15,10 +15,11 @@ for p in (TESTS.parent, TESTS):
 import requests  # noqa: E402
 
 import debate  # noqa: E402
+import indexer  # noqa: E402
 from support import ENGINEER_CLEAN, REVIEWER_CLEAN, NoSleep, fake_ollama  # noqa: E402
 from tasks import __main__ as cli, kinds, tribunal_worker  # noqa: E402
 from test_pr_review import NEW_LINE  # noqa: E402
-from test_tasks import BoardTestCase  # noqa: E402
+from test_tasks import BoardTestCase, _git  # noqa: E402
 
 CLAIM = "tick() lets count pass its limit check"
 BLOCKER = {"claim": CLAIM, "file": "core/a.cpp", "quote": NEW_LINE}
@@ -59,6 +60,33 @@ class TribunalWorkerTests(BoardTestCase, NoSleep):
                       task["result"]["note"])
         record = json.loads(next(self.records.glob("decision_*.json")).read_text(encoding="utf-8"))
         self.assertEqual(record["metadata"]["interface"]["task_id"], task_id)
+
+    def test_each_debate_reads_the_pack_of_an_index_of_its_base_built_once(self):
+        first, second = self.post(), self.post()
+        for _ in (first, second):
+            self.run_once(REVIEWER_CLEAN, ENGINEER_CLEAN)
+        cached = self.records / "indexes" / f"{self.base}.json"
+        packs = [json.loads(r.read_text(encoding="utf-8"))["metadata"]["repo_context_pack"]
+                 for r in sorted(self.records.glob("decision_*.json"))]
+        self.assertEqual([p["index_commit"] for p in packs], [self.base, self.base])
+        self.assertEqual(json.loads(cached.read_text(encoding="utf-8"))["source_commit"],
+                         self.base)
+        with mock.patch.object(indexer, "build_index") as build:
+            self.post()
+            self.run_once(REVIEWER_CLEAN, ENGINEER_CLEAN)
+        build.assert_not_called()
+        self.assertNotIn("base", _git(self.tmp / "proj", "worktree", "list"))
+
+    def test_a_read_whose_base_cannot_be_indexed_is_left_unclaimed(self):
+        task_id = self.post()
+        with mock.patch.object(indexer, "build_index", side_effect=OSError("disk full")):
+            out, post = self.run_once()
+        self.assertEqual(post.call_count, 0)
+        self.assertIsNone(out["read"])
+        self.assertEqual(out["left"], [{"task_id": task_id, "why": "OSError: disk full"}])
+        task = self.record(task_id)
+        self.assertEqual((task["state"], task["claim"], task["attempts"]), ("open", None, []))
+        self.assertFalse((self.records / "indexes" / f"{self.base}.json").exists())
 
     def test_blockers_standing_after_the_last_round_are_sent_verbatim(self):
         task_id = self.post()

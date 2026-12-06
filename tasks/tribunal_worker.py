@@ -1,7 +1,10 @@
 """The local tribunal as a board worker (ADR-0055): claims a large diff read held for a tribunal worker, runs the debate on its diff and sends the adjudicated answer."""
 
 import json
+import os
 import re
+import secrets
+import tempfile
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -105,6 +108,37 @@ def answer(result: dict, diff: str) -> Tuple[Optional[list], str]:
     return items, note(diff_paths(diff), result)
 
 
+def base_index(board: Board, project: str, task: dict, profile: profiles.Profile,
+               folder: Path) -> Optional[Path]:
+    """The index of the read's base commit built without a model, from a
+    detached worktree of the project's repository at the base that is
+    removed after, kept under folder per commit; None for a profile that
+    uses no index. Raises ProjectError, OSError or ValueError when it
+    cannot be built."""
+    if not profile.index:
+        return None
+    base = task["diff"]["base"]
+    out = folder / "indexes" / f"{base}.json"
+    if out.is_file():
+        return out
+    import indexer
+    proj = load_project(project, board.projects_file)
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / "base"
+        proj.git("worktree", "add", "--detach", str(tree), base)
+        try:
+            index = indexer.build_index(str(tree), use_llm=False, profile=profile)
+        finally:
+            proj.git("worktree", "remove", "--force", str(tree))
+    if index.get("source_commit") != base:
+        raise ValueError(f"the index of {base[:12]} names commit {index.get('source_commit')}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    part = out.with_suffix(f".{secrets.token_hex(4)}.tmp")
+    indexer.save_index(index, part)
+    os.replace(part, out)
+    return out
+
+
 def _release(board: Board, task_id: str, why: str) -> str:
     try:
         board.release(task_id, why)
@@ -113,8 +147,8 @@ def _release(board: Board, task_id: str, why: str) -> str:
         return f"{why}; the claim was not released: {exc}"
 
 
-def read_one(board: Board, row: dict, profile: profiles.Profile,
-             records_dir: Path, run: Callable = debate.run_debate) -> dict:
+def read_one(board: Board, row: dict, profile: profiles.Profile, records_dir: Path,
+             index: Optional[Path], run: Callable = debate.run_debate) -> dict:
     """Claims the read and answers it from a debate; on a failure, an
     exception or a verdict with no answer it sends nothing and releases the
     claim. An answer the board sends back for a retry is not sent again: the
@@ -129,7 +163,8 @@ def read_one(board: Board, row: dict, profile: profiles.Profile,
     except (TaskError, OSError, KeyError, ValueError) as exc:
         return {**out, "outcome": "skipped", "why": str(exc)}
     try:
-        result = run(proposal, diff, "", records_dir=records_dir, profile=profile,
+        result = run(proposal, diff, "", index_path=str(index) if index else None,
+                     records_dir=records_dir, profile=profile,
                      interface={"name": "tribunal-worker", "task_id": task_id, "worker": worker})
         out.update(debate_id=result["debate_id"], verdict=result["final_verdict"])
         items, text = answer(result, diff)
@@ -149,8 +184,9 @@ def read_one(board: Board, row: dict, profile: profiles.Profile,
 
 def run_once(board: Board, project: str, records_dir: Optional[Path] = None,
              run: Callable = debate.run_debate) -> dict:
-    """Answers the first held read whose diff passes the debate's input check;
-    a read that fails it is left unclaimed and listed with the reason."""
+    """Answers the first held read whose base can be indexed and whose diff,
+    with that index's pack, passes the debate's input check; a read that
+    fails either is left unclaimed and listed with the reason."""
     try:
         profile = profile_of(board, project)
     except (ProjectError, profiles.ProfileError) as exc:
@@ -160,14 +196,16 @@ def run_once(board: Board, project: str, records_dir: Optional[Path] = None,
     for row in held(board, project):
         try:
             task = _task(board, row["task_id"])
+            index = base_index(board, project, task, profile, records_dir)
             check = debate.check_input(proposal_of(task), diff_of(board, task), "",
+                                       index_path=str(index) if index else None,
                                        profile=profile)
-        except (OSError, KeyError, ValueError) as exc:
-            left.append({"task_id": row["task_id"], "why": str(exc)})
+        except (ProjectError, OSError, KeyError, ValueError) as exc:
+            left.append({"task_id": row["task_id"], "why": f"{type(exc).__name__}: {exc}"})
             continue
         if check["verdict"] is not None:
             left.append({"task_id": row["task_id"], "why": check["reason"]})
             continue
         return {"project": project, "left": left,
-                "read": read_one(board, row, profile, records_dir, run)}
+                "read": read_one(board, row, profile, records_dir, index, run)}
     return {"project": project, "left": left, "read": None}
