@@ -150,7 +150,8 @@ on AC power unless that condition is cleared.
 ## Agent tools
 
 Short answers with no model ([ADR-0007](decisions/0007-agent-tools.md),
-[ADR-0027](decisions/0027-agent-tools-ci.md) for `ci`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0027](decisions/0027-agent-tools-ci.md) and
+[ADR-0038](decisions/0038-agent-tools-ci-errors.md) for `ci`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -161,6 +162,7 @@ python -m agent_tools findings <file> --repo <clone> [--commit <sha>]
 python -m agent_tools mutants <plan.json> --worktree <dir>   # --recover after a run that died
 python -m agent_tools where <symbol> [--repo <clone>] [--commit <sha>]
 python -m agent_tools ci <pr> [--repo .] [--superseded]   # failing jobs of each workflow's newest run, via gh
+python -m agent_tools ci <pr> --errors   # also each job's failing step and a few lines around its first error, about 1 KB
 python -m agent_tools usage [--since YYYY-MM-DD]
 ```
 

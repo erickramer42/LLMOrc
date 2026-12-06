@@ -659,6 +659,11 @@ changed.
   files; a later part names them under `shared`, still checks quotes
   from them, and keeps the rules that cover its own files; the pool
   inlines them on every part.
+- `agent_tools ci <pr> --errors` (ADR-0038, 0.7.0): each failing job's
+  line also names its failing step, with up to three lines of context
+  from the same log (a build error's source line, a test's next
+  assertions, a refusal's numbers), about 1 KB in all; job lines are
+  never cut, and the digest counts the jobs whose context was.
 
 ## Features and measurements, in detail
 

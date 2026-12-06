@@ -11,7 +11,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools mutants <plan.json> --worktree W [--no-baseline]
     python -m agent_tools mutants --recover --worktree W
     python -m agent_tools where <symbol> [--repo R] [--commit HEAD]
-    python -m agent_tools ci <pr> [--repo .] [--superseded]
+    python -m agent_tools ci <pr> [--repo .] [--superseded] [--errors]
     python -m agent_tools usage [--since YYYY-MM-DD]
 
 ctest reads the build directory from the log's "Test project" line unless
@@ -33,8 +33,10 @@ ci reads a pull request's CI through gh, GET only: each workflow's newest
 run, and for a red one each failing job with its first error line and a
 class (infra, refusal, real, rollup, other); a red run a newer run
 superseded is named, its jobs read only with --superseded or while the
-newer run is still running. It exits 1 when a workflow's newest run is
-red, and 2 when gh fails or the branch has no workflow runs.
+newer run is still running. With --errors each such job also names its
+failing step and gives a few lines of context around its first error,
+about 1 KB in all. It exits 1 when a workflow's newest run is red, and 2
+when gh fails or the branch has no workflow runs.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what); usage counts it.
 From any directory, `python <repo>/agent_tools` works the same.
@@ -315,10 +317,12 @@ def ci_command(args) -> int:
     if not rep.flows:
         print(f"no workflow runs on {rep.branch}", file=sys.stderr)
         return 2
-    out = ci.describe(rep)
+    if args.errors:
+        ci.fit_context(rep, ci.ERRORS_BYTES)
+    out = ci.describe(rep, args.errors)
     status = 1 if any(f.red_now for f in rep.flows) else 0
     if args.json:
-        return _json(ci.as_json(rep) | {"digest": out}, status)
+        return _json(ci.as_json(rep, args.errors) | {"digest": out}, status)
     print("\n".join(out))
     return status
 
@@ -389,6 +393,8 @@ def parse(argv=None) -> argparse.Namespace:
     g.add_argument("--repo", default=".", help="a checkout, or OWNER/NAME (default: here)")
     g.add_argument("--superseded", action="store_true",
                    help="also read the jobs of a red run a newer run superseded")
+    g.add_argument("--errors", action="store_true",
+                   help="each failed job's step and a few lines around its first error")
     u = sub.add_parser("usage", help="Calls counted in the local usage log")
     u.add_argument("--since", default="", help="a UTC date, YYYY-MM-DD")
     for p in (c, b, t, s, f, m, w, g, u):
