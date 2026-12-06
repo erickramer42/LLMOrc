@@ -602,6 +602,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if record["review"]:
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = view.get("worker")
+    rows["seen"] = pr_rules.last_followups(proj.github,
+                                           [r for _, r in pr_records(board, proj.github, number)])
     extra = pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
     record["review"] = _post(gh, proj, number, head, event,
                              render(view, event, why, show, checked, gone, extra, reread, kept))

@@ -24,7 +24,10 @@ class Checks(NamedTuple):
         return bool(self.passed) and not self.pending and not self.failed
 
     def passed_text(self) -> str:
-        out = f"every check at this head passed ({', '.join(self.passed)})"
+        """A green head's checks line: the count passed, and by name only
+        those excused, which did not pass (ADR-0036)."""
+        n = len(self.passed)
+        out = f"every check at this head passed ({n} check{'s' * (n != 1)})"
         if self.excused:
             out += (f", apart from {', '.join(self.excused)}, canceled before a runner "
                     "took it")

@@ -227,6 +227,26 @@ class FlowTests(PullTestCase):
         self.assertEqual([json.loads(r)["claim"] for r in rows.splitlines()],
                          ["tick() is never called."])
 
+    def test_a_later_review_lists_only_the_follow_ups_the_last_review_did_not(self):
+        seen = blocker(quote="tick(42);", claim="tick() is never called.")
+        fresh = blocker(finding=1, quote="tock(7);", claim="tock() is never called.")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [seen])
+        self.board.submit_result(rec["task_id"], "lumo", [seen], "Read core/a.cpp (full).")
+        pr_review.review(self.board, "demo", 5, self.gh)
+        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int f = 1;\n")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [seen, fresh])
+        self.board.submit_result(rec["task_id"], "lumo", [seen, fresh], "Read core/a.cpp (full).")
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        body = out["review"]["body"]
+        self.assertEqual([f["claim"] for f in out["review"]["followups"]],
+                         [seen["claim"], fresh["claim"]])
+        self.assertIn("tock() is never called.", body)
+        self.assertNotIn("tick() is never called.", body)
+        self.assertIn("Follow-ups found again from the last review: 1, listed at "
+                      "https://github.com/owner/demo/pull/5#pullrequestreview-7", body)
+
     def test_a_comment_reason_lowers_an_approval_and_never_raises_an_event(self):
         clean = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
         cases = [(clean, COMMENT), (blocker(), REQUEST_CHANGES)]
@@ -411,7 +431,7 @@ class FlowTests(PullTestCase):
         out = pr_review.review(self.board, "demo", 5, self.gh, require_checks=True)
         self.assertEqual((out["review"]["event"], out["worker"]), (APPROVE, "lumo"))
         self.assertIn("in 1 files, read by `lumo`.\n\nEvery check at this head passed "
-                      "(ci-result=success).", out["review"]["body"])
+                      "(1 check).", out["review"]["body"])
         self.assertEqual(len(self.fake.posted), 2)
 
     def test_a_cancel_before_any_runner_is_excused_only_where_configured(self):
@@ -437,7 +457,7 @@ class FlowTests(PullTestCase):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(rec["task_id"], [blocker(severity="concern")])
         out = pr_review.review(self.board, "demo", 5, self.gh, require_checks=True)
-        self.assertIn("Every check at this head passed (CI-result=success), apart from "
+        self.assertIn("Every check at this head passed (1 check), apart from "
                       "ios-build / build, canceled before a runner took it.",
                       out["review"]["body"])
 

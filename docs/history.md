@@ -650,6 +650,10 @@ changed.
   (ADR-0035, review rules r9): a standing concern there posts a COMMENT
   for the owner, the action list's `owner` move, in place of
   REQUEST_CHANGES; the full-read rule and re-reads are unchanged.
+- A review lists only what is new (ADR-0036, review rules r10): an
+  approval's checks line counts the checks passed and names only those
+  excused; follow-up rows the last review kept are counted with a link
+  to it, while the record and the follow-up rows file keep every row.
 
 ## Features and measurements, in detail
 
