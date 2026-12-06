@@ -23,7 +23,7 @@ tool. I built it without an agent framework, on one 12 GB GPU.
 - On the first real diff, valid blockers rose from 2 of 12 (17%) to 30
   of 32 (94%, 19 samples), and the reviewer found two bugs Havne had
   shipped ([results](docs/results.md#two-real-bugs-found-from-a-diff-alone)).
-- 36 measurements registered so far, each with its prediction and ship
+- 40 measurements registered so far, each with its prediction and ship
   rule written before the first sample, misses published with wins
   ([ADR-0002](docs/decisions/0002-adjudication-and-fp-remediation.md)).
 - An MCP server runs reviews on Ollama or any OpenAI-compatible endpoint,

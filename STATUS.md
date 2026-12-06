@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-05.
+Last updated: 2026-12-06.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -16,7 +16,7 @@ file in [file-map.md](docs/file-map.md), the history in
 | Judge | `j11-addressed-text` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (an OpenAI-compatible server per role is built, not yet run live; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 551 regression tests and 82 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 640 regression tests and 82 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.21.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs, web dashboard with a cost view ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03: 57 pull requests, 153 posted reviews by 2026-12-04 ([ADR-0013](docs/decisions/0013-pr-reviews.md)) |
 
@@ -34,19 +34,12 @@ Each is registered in ADR-0002 with its prediction before any sample.
   was a cap) against pool spend; built (ADR-0024), sample restarted at
   `d27ac60`: 2026-12-07
   00:00 to 12-14 00:00 local, shadow reads on one in three skipped heads.
-- **40th:** deterministic fixes for read accuracy (index context,
-  connection splits, unread-code and quoted-text checks, a failing test
-  for a `safety`/`abi` code blocker), replayed on 47 audited findings;
-  the quoted-text and unread-code checks ran and do not ship (4 and 16
-  real findings lost); index context and connection splits re-read
-  against a control and do not ship (0 of 8 targets caught, the
-  control 2; `index_reads` off); the failing test does not ship
-  (it fails for 2 of 3 false blockers as well as all 9 real ones).
 - **35th:** two first readers and frozen code against review churn
   (live after the 37th's sample ends).
 - **36th:** two quotes per blocker and a second model's check against
   Lumo's false blockers; 18 baseline blockers labeled (12 false), with
   Lumo's fast and thinking modes compared on them.
+- **31st:** ended early at 10 pairs (3 Lumo blockers); labels pending.
 - **30th, 32nd, 33rd, 34th:** pull request read precision, Havne's
   context per call, delta re-reads, re-read refutations; samples
   accruing.

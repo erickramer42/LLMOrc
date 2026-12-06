@@ -46,8 +46,10 @@ to the reviewer. Nothing unreadable reads as an approval.
   ([ADR-0003](decisions/0003-mcp-server.md),
   [ADR-0005](decisions/0005-verify-findings.md)).
 - **The agent tools** answer what needs no model: log digests, stale
-  binaries, a findings pre-check, mutants, `where`
-  ([ADR-0007](decisions/0007-agent-tools.md)).
+  binaries, a findings pre-check, mutants, `where`, CI errors, whether
+  a range only moves lines, a merge's conflicts dry-run, and one line
+  per open pull request
+  ([ADR-0007](decisions/0007-agent-tools.md), ADR-0038 to ADR-0041, ADR-0046, ADR-0047, ADR-0049).
 
 ## The layers
 

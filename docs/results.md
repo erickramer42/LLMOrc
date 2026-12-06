@@ -137,6 +137,7 @@ the reasons are in ADR-0002.
 | 22nd | Another local reviewer (`qwen3-coder:30b`) | Mean recall 0.09 against laguna's 0.42 |
 | 23rd | `gpt-oss:20b` as the engineer | 0.24 false blockers per review against a bar of 0.10 |
 | 24th | `gpt-oss:20b` as the reviewer | Mean recall 0.31 against laguna's 0.44 |
+| 40th | Deterministic fixes for pull request reads, on 47 audited findings: a quoted-text check, an unread-name check, index context and connection splits, a failing test per blocker | The checks lose 4 and 16 real findings; the context arm catches 0 of 8 targets, the control 2; the tests also fail for 2 of 3 false blockers |
 
 **What these taught:** facts placed in front of a small model are not
 facts it uses; a request that keeps an agent's role gets that role's
