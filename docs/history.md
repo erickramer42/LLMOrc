@@ -699,6 +699,11 @@ changed.
   Measurement: The Cap Is a Flag): the pool reads a pull request past
   `pr_daily_usd` and flags it once a day in its log and to the project's
   inbox.
+- The Fortieth Measurement's F2 and F3, replayed on its 47 audited
+  findings with no model (ADR-0002, Fortieth Measurement: F2 and F3
+  Replayed): the quoted-text check drops 4 real findings and the
+  unread-name check demotes 16, so neither ships and the judge stays
+  j11.
 
 ## Features and measurements, in detail
 

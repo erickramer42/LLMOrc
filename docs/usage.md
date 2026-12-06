@@ -190,5 +190,6 @@ python -m eval_harness.redteam plan|build        # the injection fixtures; --man
 python -m eval_harness.redteam replay <records>  # round-1 records re-judged under j10 and j11
 python -m eval_harness.redteam scan <prs.json> <dir>   # the addressed-text detector over gh pr bodies and <number>.diff files
 python -m eval_harness.outside ...               # other reviewers' findings
+python -m eval_harness.m40_replay --repo <clone> --tasks <board tasks dir>   # the 40th's F2 and F3 over its audit fixture, no model
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
 ```
