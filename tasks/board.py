@@ -43,7 +43,7 @@ from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_B
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b26"
+BOARD_VERSION = "b27"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
@@ -387,7 +387,8 @@ class Board:
         return _view(task)
 
     def reserve(self, task_id: str, workers: List[str]) -> dict:
-        """Holds an open task for the workers whose names match a pattern."""
+        """Holds an open task for the workers whose names match a pattern,
+        from now (reserved_utc)."""
         workers = _patterns(workers)
         if not workers:
             raise TaskError("name at least one worker pattern")
@@ -396,9 +397,30 @@ class Board:
                 raise TaskError(f"task {task_id} is {task['state']}")
             if _fallback(task):
                 _end_fallback(task, f"reserved for {', '.join(workers)}")
-            task["workers"] = workers
+            task["workers"], task["reserved_utc"] = workers, _now()
             self._write(task)
         return {"task_id": task_id, "workers": workers}
+
+    def release(self, task_id: str, reason: str) -> dict:
+        """Ends a claim with no answer sent: the task reopens, the claim kept
+        in withdrawn_claims with the reason, so its worker's answer is
+        refused; a claim whose answer waits on a retry stays, to finish on
+        that answer when its lease ends."""
+        if not reason.strip():
+            raise TaskError("say why the claim is withdrawn")
+        with self._locked(task_id) as task:
+            if self._lapse(task):
+                self._write(task)
+            if task["state"] != CLAIMED:
+                raise TaskError(f"task {task_id} is {task['state']}")
+            if task["attempts"]:
+                raise TaskError(f"task {task_id}: {task['claim']['worker']} sent an answer "
+                                f"that waits on a retry; its claim finishes on that answer at "
+                                f"{self._due(task).strftime(STAMP)}")
+            task["claim"].update(withdrawn_utc=_now(), reason=reason.strip())
+            _release(task, "withdrawn_claims")
+            self._write(task)
+        return _view(task)
 
     def end_fallback(self, task_id: str, why: str) -> bool:
         """Returns an open pull request read held for the pool after an
@@ -528,6 +550,10 @@ class Board:
                 self._write(task)
             if task["state"] == WITHDRAWN:
                 raise TaskError(f"task {task_id} is withdrawn")
+            taken = _withdrawn_claim(task, worker)
+            if taken:
+                raise TaskError(f"task {task_id}: your claim was withdrawn at "
+                                f"{taken['withdrawn_utc']}: {taken['reason']}")
             late = _expired_claim(task, worker)
             if late:
                 now = {OPEN: "claim it again", CLAIMED: "another worker holds it now"}
@@ -639,6 +665,16 @@ class Board:
                 out.append({"finding": None, "outcome": "rejected", "item": None,
                             "why": "the note " + why.format(", ".join(paths))})
         return out
+
+
+def _withdrawn_claim(task: dict, worker: str) -> Optional[dict]:
+    """The worker's latest claim on the task, when it was withdrawn and the
+    worker holds no claim on the task now."""
+    if task["claim"] and task["claim"]["worker"] == worker:
+        return None
+    mine = sorted((c for c in [*(task.get("claims") or []), *(task.get("withdrawn_claims") or [])]
+                   if c["worker"] == worker), key=lambda c: c["claimed_utc"])
+    return mine[-1] if mine and mine[-1].get("withdrawn_utc") else None
 
 
 def _expired_claim(task: dict, worker: str) -> Optional[dict]:

@@ -153,6 +153,10 @@ def _view(task: dict) -> dict:
     if task.get("claims"):
         view["expired_claims"] = [{k: c[k] for k in ("worker", "claimed_utc", "expired_utc")}
                                   for c in task["claims"]]
+    if task.get("withdrawn_claims"):
+        view["withdrawn_claims"] = [{k: c[k] for k in ("worker", "claimed_utc", "withdrawn_utc",
+                                                       "reason")}
+                                    for c in task["withdrawn_claims"]]
     if task.get("superseded_claims"):
         view["superseded_claims"] = [{k: c.get(k) for k in ("worker", "claimed_utc", "code",
                                                             "superseded_utc")}

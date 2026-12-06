@@ -675,6 +675,11 @@ changed.
   left out or delta read dropped), each marked holding at the head with
   file:line or not, about 1 KB; the head through gh, the files through
   the project's git.
+- Stranded tasks and hand-off (ADR-0042, board b27): `tasks stranded`
+  lists claims and split parts idle past N minutes that no live worker
+  takes; `tasks hand-off` withdraws a read's idle claims, keeping the
+  task, reserves its unfinished tasks for named workers, about
+  four each, and prints a brief per worker.
 
 ## Features and measurements, in detail
 

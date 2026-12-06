@@ -83,6 +83,8 @@ python -m tasks list --state open [--claimable-by <worker>] [--finished-since <U
 python -m tasks claim <task_id> --worker <name>
 python -m tasks submit-result <task_id> items.json --worker <name> --note "..."
 python -m tasks withdraw|reserve <task_id> ...
+python -m tasks stranded [--minutes 30]                  # claims and split parts no worker is moving
+python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfinished tasks, print a brief per worker
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
