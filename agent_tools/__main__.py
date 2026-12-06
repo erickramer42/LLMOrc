@@ -17,6 +17,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools review <pr> [--project P] [--head SHA]
     python -m agent_tools affected <base>..<head> [--repo R]
     python -m agent_tools moves <base>..<head> [--repo R] [--ignore-whitespace] [--max-new N]
+    python -m agent_tools conflicts <pr|branch> [--onto main] [--repo R] [--resolve-changelog]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -74,6 +75,19 @@ change and each added line that is new (head file:line), grouped by
 file, about 1 KB. It exits 1 when a removed line is not added back, or
 when more lines are new than --max-new allows, and 2 when the repository
 or range cannot be read.
+conflicts dry-runs merging a pull request's head (fetched from the remote,
+with --onto's branch, writing no ref and no FETCH_HEAD) or a local branch
+(onto <remote>/<onto>, else <onto>) with git merge-tree: no checkout, no
+worktree. One line per conflicted file: its kind (content, modify/delete,
+...), its conflict hunks, each side's last commit on it since the merge base
+and how many, and whether only Markdown conflicts. --resolve-changelog
+writes each conflicted CHANGELOG.md's union to a file under
+logs/agent_tools_conflicts (--out-dir): the Unreleased bullets of both
+sides less what either removed, exact repeats dropped, near repeats kept
+side by side inside conflict markers for a person to pick; it refuses when
+both sides change text outside those bullets. It exits 0 when the merge is
+clean, 1 when it conflicts, and 2 when the repository, pull request or
+commits cannot be read.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what); usage counts it.
 From any directory, `python <repo>/agent_tools` works the same.
@@ -91,9 +105,9 @@ _PACKAGE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
-from agent_tools import (VERSION, affected, build_log, ci, ctest_log, findings,  # noqa: E402
-                         moves, mutants, ninja_state, pytest_log, review, runlog, unittest_log, usage_log,
-                         where)
+from agent_tools import (VERSION, affected, build_log, ci, conflicts, ctest_log,  # noqa: E402
+                         findings, moves, mutants, ninja_state, pytest_log, review, runlog,
+                         unittest_log, usage_log, where)
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -455,6 +469,26 @@ def moves_command(args) -> int:
     return status
 
 
+def conflicts_command(args) -> int:
+    try:
+        head, onto = conflicts.sides(args.repo, args.target, args.onto, args.remote)
+        answer = conflicts.dry_run(args.repo, head, onto)
+        if args.resolve_changelog:
+            conflicts.resolve_changelogs(args.repo, answer, Path(args.out_dir))
+    except (conflicts.ConflictsError, where.WhereError, OSError) as exc:
+        print(f"cannot dry-run the merge: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if answer.conflicts else 0
+    head_lines, body = conflicts.describe(answer)
+    out, cut = runlog.fit(head_lines, body, 1536)
+    if cut:
+        out.append(f"... {cut} more lines (--json lists each file)")
+    if args.json:
+        return _json(conflicts.as_json(answer) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
 def _run_digest(log: Path, lines: list[str], ok: bool) -> tuple[str, list[str], bool]:
     """The digest command that fits the log, its lines, and whether they name a failure."""
     ctest_run = ctest_log.parse(lines)
@@ -576,7 +610,15 @@ def parse(argv=None) -> argparse.Namespace:
     o.add_argument("--ignore-whitespace", action="store_true",
                    help="match lines with their ends trimmed and inner runs of whitespace as one")
     o.add_argument("--max-new", type=int, help="exit 1 when more added lines than this are new")
-    for p in (c, b, t, s, f, m, w, g, u, r, v, a, o):
+    k = sub.add_parser("conflicts", help="A merge's conflicts, dry-run with git merge-tree")
+    k.add_argument("target", help="a pull request number (fetched) or a local branch or commit")
+    k.add_argument("--onto", default="main", help="the branch merged in (default: main)")
+    k.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    k.add_argument("--remote", default="origin")
+    k.add_argument("--resolve-changelog", action="store_true",
+                   help="write each conflicted CHANGELOG.md's Unreleased union to a file")
+    k.add_argument("--out-dir", default=str(conflicts.DEFAULT_DIR))
+    for p in (c, b, t, s, f, m, w, g, u, r, v, a, o, k):
         p.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
@@ -594,7 +636,8 @@ def dispatch(args) -> int:
             "stale": stale_command, "findings": findings_command,
             "where": where_command, "ci": ci_command, "usage": usage_command,
             "run": run_command, "review": review_command,
-            "affected": affected_command, "moves": moves_command}[args.command](args)
+            "affected": affected_command, "moves": moves_command,
+            "conflicts": conflicts_command}[args.command](args)
 
 
 def main(argv=None) -> int:

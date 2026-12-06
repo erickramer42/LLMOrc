@@ -167,7 +167,8 @@ Short answers with no model ([ADR-0007](decisions/0007-agent-tools.md),
 [ADR-0039](decisions/0039-agent-tools-run.md) for `run`,
 [ADR-0040](decisions/0040-agent-tools-review.md) for `review`,
 [ADR-0041](decisions/0041-agent-tools-affected.md) for `affected`,
-[ADR-0046](decisions/0046-agent-tools-moves.md) for `moves`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0046](decisions/0046-agent-tools-moves.md) for `moves`,
+[ADR-0047](decisions/0047-agent-tools-conflicts.md) for `conflicts`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -184,6 +185,7 @@ python -m agent_tools run [--log <file>] [--cwd <dir>] [--timeout 1800] -- <comm
 python -m agent_tools review <pr> [--project <name>] [--head <sha>]   # open review items, each holding at the head or not, about 1 KB
 python -m agent_tools affected <base>..<head> [--repo <clone>]   # the ctest -R pattern and pytest node ids the changed files name
 python -m agent_tools moves <base>..<head> [--repo <clone>] [--ignore-whitespace] [--max-new N]   # whether every removed line is added back, and the new lines, about 1 KB
+python -m agent_tools conflicts <pr|branch> [--onto main] [--repo <clone>] [--resolve-changelog]   # a merge's conflicts, dry-run, one line a file; a CHANGELOG union file
 ```
 
 ## Measurements
