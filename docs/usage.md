@@ -79,10 +79,11 @@ size line into parts of a few files each
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--workers <pattern>]
 python -m tasks submit --project <name> --kind second_read --commit <sha> --findings findings.json
 python -m tasks get <task_id> --wait 600
-python -m tasks list --state open [--claimable-by <worker>]
+python -m tasks list --state open [--claimable-by <worker>] [--finished-since <UTC>] [--poster <pattern>]
 python -m tasks claim <task_id> --worker <name>
 python -m tasks submit-result <task_id> items.json --worker <name> --note "..."
 python -m tasks withdraw|reserve <task_id> ...
+python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
 ## Pull request reviews
@@ -91,7 +92,9 @@ python -m tasks withdraw|reserve <task_id> ...
 
 ```sh
 python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews
-python -m tasks pr-actions --project <name> [--red]          # whose move each pull request waits on
+python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post a read of a pull request
+python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files
+python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on
 python -m tasks pr-watch-health --project <name>             # exit 1 with the problems
 python -m tasks pr-review --project <name> --pr <n> --refuted "N=how"        # a finding shown wrong by hand
 python -m tasks pr-review --project <name> --pr <n> --read-in-full all --how "..."
