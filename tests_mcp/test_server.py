@@ -646,6 +646,26 @@ class TaskToolTests(ServerTestCase):
         note = [e for e in logged if e.get("tool") == "submit_result"][-1]["arguments"]["note"]
         self.assertEqual(set(note), {"sha256", "chars"})
 
+    def test_a_delta_read_answers_its_earlier_findings_by_index(self):
+        earlier = [{"severity": "concern", "file": "core/a.cpp", "quote": "int count = 0;",
+                    "claim": "count never resets."}] * 2
+        task_id = self.board.submit("large_diff_read", "demo", self.head,
+                                    {"base": self.base, "earlier": earlier})["task_id"]
+        items = [{"earlier": 0, "verdict": "fixed", "file": "core/a.cpp",
+                  "quote": "void tick() { if (count < 10) count++; }",
+                  "reason": "tick() now checks its limit."},
+                 {"earlier": 1, "verdict": "stands", "reason": "Nothing changed it."}]
+        _, answered = self.calls(
+            ("claim_task", {"task_id": task_id}),
+            ("submit_result", {"task_id": task_id, "items": items,
+                               "note": "Read core/a.cpp (full)."}))
+        self.assertFalse(answered.is_error, answered.content[0].text if answered.content else "")
+        self.assertEqual({v: [i["earlier"] for i in found] for v, found
+                          in answered.structured_content["result"]["earlier"].items()},
+                         {"fixed": [0], "refuted": [], "stands": [1]})
+        self.assertEqual(json.loads((self.records / "tasks" / f"{task_id}.json")
+                                    .read_text(encoding="utf-8"))["attempts"][0]["items"], items)
+
 
 class BoardReloadTests(TaskToolTests):
     """The server's board code against the disk's (ADR-0006, board b10)."""

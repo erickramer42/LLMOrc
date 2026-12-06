@@ -629,6 +629,9 @@ changed.
   0.19.0): a task awaiting a retry, claimed again, lists each rejected
   item as sent beside its why, and `retry_instructions` says how to
   retry.
+- An MCP worker answers a delta read's earlier findings (server
+  0.20.0): `submit_result`'s item takes `earlier` and a fixed, refuted
+  or stands verdict, and `finding` is optional; backlog #31 closed.
 
 ## Features and measurements, in detail
 

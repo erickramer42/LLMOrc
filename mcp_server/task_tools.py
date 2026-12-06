@@ -18,7 +18,8 @@ from pydantic import BaseModel, Field
 from mcp_server.board_code import BoardCode
 from mcp_server.guard import (STDIO_CALLER, STDIO_WORKER, current_caller, current_transport,
                               note_audit)
-from tasks.kinds import MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES, VERDICTS
+from tasks.kinds import (EARLIER_VERDICTS, MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES,
+                         VERDICTS)
 
 MAX_PATHS = 500
 WORKER_NAME = re.compile(rf"(?:{STDIO_CALLER}-)?([A-Za-z0-9][A-Za-z0-9._-]{{0,39}})")
@@ -33,18 +34,26 @@ WRITES = ToolAnnotations(read_only_hint=False, destructive_hint=False,
 
 class AnswerItem(BaseModel):
     """One item of an answer: a second_read item gives a verdict and a
-    reason, a large_diff_read item a severity and a claim."""
-    finding: int = Field(ge=0, description="second_read: the finding's index; "
-                                           "large_diff_read: your own number for the finding")
-    verdict: Literal[VERDICTS + ("",)] = Field(
-        "", description="second_read: supported, refuted or unclear")
+    reason, a large_diff_read item a severity and a claim, and an earlier
+    finding's item its index as earlier, a verdict and a reason."""
+    finding: int | None = Field(None, ge=0,
+                                description="second_read: the finding's index; "
+                                            "large_diff_read: your own number for the finding; "
+                                            "none on an earlier finding's item")
+    earlier: int | None = Field(None, ge=0,
+                                description="an earlier finding's item: the earlier finding's "
+                                            "index")
+    verdict: Literal[tuple(dict.fromkeys(VERDICTS + EARLIER_VERDICTS)) + ("",)] = Field(
+        "", description="second_read: supported, refuted or unclear; an earlier finding's "
+                        "item: fixed, refuted or stands")
     severity: Literal[SEVERITIES + ("",)] = Field(
         "", description="large_diff_read: blocker or concern")
     file: str = Field("", max_length=1000, description="the listed path the quote is from")
     quote: str = Field("", max_length=MAX_TEXT,
                        description="code copied exactly from that file, whole lines")
     reason: str = Field("", max_length=MAX_TEXT,
-                        description="second_read: one plain sentence on what the quote shows, "
+                        description="second_read or an earlier finding's item: one plain "
+                                    "sentence on what the quote shows, "
                                     "no hedge words; for an unclear item, what the listed "
                                     "files leave open")
     claim: str = Field("", max_length=MAX_TEXT,
@@ -187,4 +196,4 @@ def register(server: MCPServer, code: BoardCode) -> None:
 
 def _fields(item: AnswerItem) -> dict:
     """The item without its empty fields, so the record keeps each kind's own shape."""
-    return {k: v for k, v in item.model_dump().items() if v != ""}
+    return {k: v for k, v in item.model_dump().items() if v != "" and v is not None}
