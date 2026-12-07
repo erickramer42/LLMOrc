@@ -1,7 +1,7 @@
 # ADR-0058: A Pull Request's Fix Plan, Dry Run First
 
 Date: 2026-12-06
-Status: Accepted
+Status: Superseded by ADR-0059 in its read-only rule, for --apply; the rest stands
 
 This ADR adds a command to ADR-0007's `agent_tools`; ADR-0007 and its
 no-model rule stand. It is the first slice of a pull request fixer: it

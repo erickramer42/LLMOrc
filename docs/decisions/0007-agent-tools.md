@@ -1,8 +1,7 @@
 # ADR-0007: Deterministic Tools for Hosted Agents
 
 Date: 2026-11-30
-Status: Superseded by ADR-0027 in its no-network rule and ADR-0053 in its
-usage log's no-text rule; the rest stands
+Status: Superseded by ADR-0027 in its no-network rule, ADR-0053 in its usage log's no-text rule and ADR-0059 in its no-model rule for fix-pr --apply; the rest stands
 
 ## Context
 

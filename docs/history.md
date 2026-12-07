@@ -780,6 +780,13 @@ changed.
   review item, then the gate and the push. Each step names its rule or
   what a model would be given; a log line under the records counts
   both. No model call, push or write to git or GitHub. Tests 694.
+- A pull request's fix, applied (ADR-0059): `fix-pr <pr> --apply` runs
+  the plan in a kept fix worktree: the trunk merged, each conflict by
+  its rule or one pool call given a trimmed window of the hunk, each
+  review item and red job by a call that answers edits, then the gate
+  and a push with no force. A step over the input cap, a reply that
+  does not apply or a red gate stops it before the push; its log line
+  keeps rule and model steps apart. Tests 698.
 
 ## Features and measurements, in detail
 

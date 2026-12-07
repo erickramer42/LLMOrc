@@ -20,7 +20,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools conflicts <pr|branch> [--onto main] [--repo R] [--resolve-changelog]
     python -m agent_tools prs [--repo OWNER/NAME | --project P]
     python -m agent_tools release [--project P] [--version X.Y.Z] [--config F]
-    python -m agent_tools fix-pr <pr> [--project P] [--config F]
+    python -m agent_tools fix-pr <pr> [--project P] [--config F] [--apply]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -119,6 +119,13 @@ would be given. It calls no model, pushes nothing and writes only a log
 line under the records' fix_pr folder. It exits 0 when nothing needs
 fixing, 1 when steps are planned, and 2 when the config, gh, git or the
 records cannot answer.
+fix-pr --apply runs the plan (ADR-0059), the one command here that calls
+a model and writes to git: in the config's fix worktree it merges the
+trunk, settles each step by its rule or one capped call of the project's
+pool command, runs the gate and pushes the branch (no force, never a
+merge on GitHub). A step over the input cap, a failed reply or a red gate
+stops it before the push. Its log line keeps rule and model steps apart.
+It exits 0 when it pushed or nothing changed, 1 when it stopped.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what), naming its caller: --caller, else $AGENT_TOOLS_CALLER,
 else the git repository's name; usage counts it per caller.
@@ -505,6 +512,32 @@ def release_command(args) -> int:
     return status
 
 
+def _apply_fix(proj, cfg, facts, steps, args) -> int:
+    from tasks import fix_pr_apply as apply
+    from tasks.projects import ProjectError
+
+    try:
+        run = apply.Run(Path(proj.root), facts, cfg, steps, apply.pool_ask(records_dir(), proj.name),
+                        [], records_dir() / "fix_pr" / "logs")
+        run.shell = apply.shell_of(cfg)
+        run.repo = apply.prepare(Path(proj.root), cfg, facts.head)
+    except (apply.Stop, ProjectError, OSError) as exc:
+        print(f"cannot apply the fix: {exc}", file=sys.stderr)
+        return 2
+    pushed = stopped = None
+    try:
+        pushed = apply.apply(run, proj.github)
+    except apply.Stop as exc:
+        stopped = str(exc)
+    apply.log(records_dir() / "fix_pr", proj.name, run, pushed, stopped, datetime.now())
+    out = apply.describe(run, pushed, stopped)
+    if args.json:
+        return _json({"pr": facts.pr, "head": facts.head, "pushed": pushed, "stopped": stopped,
+                      "model_calls": run.calls, "digest": out}, 1 if stopped else 0)
+    print("\n".join(out))
+    return 1 if stopped else 0
+
+
 def fix_pr_command(args) -> int:
     gh = None
     try:
@@ -520,6 +553,8 @@ def fix_pr_command(args) -> int:
         return 2
     finally:
         args.read_bytes = gh.read_bytes if gh else 0
+    if args.apply:
+        return _apply_fix(proj, cfg, facts, steps, args)
     status = fix_pr_plan.exit_status(steps)
     out = fix_pr_plan.describe(facts, steps, note)
     if args.json:
@@ -738,6 +773,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     x.add_argument("pr", type=int)
     x.add_argument("--project", help="the projects.json project (default: the one with github)")
     x.add_argument("--config", help="the fix-pr config (default: profiles/<project>/fix_pr.json)")
+    x.add_argument("--apply", action="store_true", help="run the plan, gate it and push (ADR-0059)")
     _add_common(sub)
     return parser, tuple(sub.choices)
 

@@ -180,7 +180,7 @@ def merge_steps(f: Facts, cfg: dict) -> list[Step]:
     return [s for item in answer.conflicts for s in _conflict_steps(f, cfg, item)]
 
 
-def _fixes(job: ci.Job, cfg: dict) -> list[str]:
+def fixes_for(job: ci.Job, cfg: dict) -> list[str]:
     commands = {e["test"]: e["command"] for e in cfg["autofix"]}
     return list(dict.fromkeys(commands[t] for t in job.tests)) if job.tests and all(
         t in commands for t in job.tests) else []
@@ -196,7 +196,7 @@ def job_step(job: ci.Job, cfg: dict, waived: dict, today: str) -> Step:
     if job.tests and all(t in waived and waived[t][0] >= today for t in job.tests):
         ids = ", ".join(sorted({waived[t][1] for t in job.tests}))
         return Step(CI, job.name, "flake-rerun", f"rerun: each failed test is a known flake ({ids})")
-    fixes = _fixes(job, cfg)
+    fixes = fixes_for(job, cfg)
     if fixes:
         return Step(CI, job.name, "autofix", "run " + "; ".join(fixes))
     excerpt = len(job.line) + sum(len(x) + 1 for x in job.context)
@@ -238,14 +238,18 @@ def review_steps(f: Facts) -> tuple[list[Step], str]:
     return steps, f"{event} at the head: {len(items)} items" if items else f"{event} names no file item"
 
 
-def gate_step(f: Facts, cfg: dict) -> Step:
+def gate_command(f: Facts, cfg: dict) -> tuple[str, str]:
+    """(the gate's command, why): the tests the changed files name, else build only."""
     regex = affected.ctest_regex(f.tests.ctest)
     none = len(affected.unmapped(f.tests))
     if regex:
-        command = cfg["gate"]["tests"].format(regex=regex)
-        why = f"the tests the changed files name{f'; {none} files name none' if none else ''}"
-    else:
-        command, why = cfg["gate"]["build_only"], "the changed files name no test: build only"
+        return (cfg["gate"]["tests"].format(regex=regex),
+                f"the tests the changed files name{f'; {none} files name none' if none else ''}")
+    return cfg["gate"]["build_only"], "the changed files name no test: build only"
+
+
+def gate_step(f: Facts, cfg: dict) -> Step:
+    command, why = gate_command(f, cfg)
     return Step(GATE, "build and test", "gate", f"{command} ({why}); a failure stops before the push")
 
 

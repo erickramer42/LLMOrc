@@ -195,29 +195,36 @@ class FakeGh:
         return subprocess.CompletedProcess(args, 0, json.dumps(body).encode(), b"")
 
 
+def make_repos(test: unittest.TestCase, cfg: dict) -> None:
+    """A source repository whose topic branch and main conflict in core/a.cpp (a
+    whitespace hunk and a real one), its bare remote with refs/pull/7/head, a clone of
+    main as the project root, and the records, projects file and config test.env names."""
+    test.dir = Path(tempfile.mkdtemp())
+    test.addCleanup(shutil.rmtree, test.dir, ignore_errors=True)
+    src = test.dir / "src"
+    git(test.dir, "init", "-q", "-b", "main", str(src))
+    commit(src, {"core/a.cpp": "a\nf(x,y);\nm\nn\no\np\ng(1);\nz\n",
+                 "flakes.txt": "QmlTest.phone  2026-12-08  w1\n"}, "base")
+    git(src, "checkout", "-q", "-b", "topic")
+    test.head = commit(src, {"core/a.cpp": "a\nf(x, y);\nm\nn\no\np\ng(2);\nz\n"}, "feat: topic")
+    git(src, "checkout", "-q", "main")
+    commit(src, {"core/a.cpp": "a\nf(x,  y);\nm\nn\no\np\ng(3);\nz\n"}, "fix: main")
+    test.remote = test.dir / "remote.git"
+    git(test.dir, "clone", "-q", "--bare", str(src), str(test.remote))
+    git(test.remote, "update-ref", "refs/pull/7/head", test.head)
+    test.clone = test.dir / "clone"
+    git(test.dir, "clone", "-q", "--single-branch", "-b", "main", str(test.remote), str(test.clone))
+    test.records = test.dir / "records"
+    projects = test.dir / "projects.json"
+    projects.write_text(json.dumps({"projects": {"app": {
+        "root": str(test.clone), "github": GITHUB}}}), encoding="utf-8")
+    (test.dir / "fix_pr.json").write_text(json.dumps(cfg), encoding="utf-8")
+    test.env = {"LLMORCH_RECORDS_DIR": str(test.records), "LLMORCH_PROJECTS_FILE": str(projects)}
+
+
 class DryRunTest(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
-        src = self.dir / "src"
-        git(self.dir, "init", "-q", "-b", "main", str(src))
-        commit(src, {"core/a.cpp": "a\nf(x,y);\nm\nn\no\np\ng(1);\nz\n",
-                     "flakes.txt": "QmlTest.phone  2026-12-08  w1\n"}, "base")
-        git(src, "checkout", "-q", "-b", "topic")
-        self.head = commit(src, {"core/a.cpp": "a\nf(x, y);\nm\nn\no\np\ng(2);\nz\n"}, "feat: topic")
-        git(src, "checkout", "-q", "main")
-        commit(src, {"core/a.cpp": "a\nf(x,  y);\nm\nn\no\np\ng(3);\nz\n"}, "fix: main")
-        remote = self.dir / "remote.git"
-        git(self.dir, "clone", "-q", "--bare", str(src), str(remote))
-        git(remote, "update-ref", "refs/pull/7/head", self.head)
-        self.clone = self.dir / "clone"
-        git(self.dir, "clone", "-q", "--single-branch", "-b", "main", str(remote), str(self.clone))
-        self.records = self.dir / "records"
-        projects = self.dir / "projects.json"
-        projects.write_text(json.dumps({"projects": {"app": {
-            "root": str(self.clone), "github": GITHUB}}}), encoding="utf-8")
-        (self.dir / "fix_pr.json").write_text(json.dumps(CFG), encoding="utf-8")
-        self.env = {"LLMORCH_RECORDS_DIR": str(self.records), "LLMORCH_PROJECTS_FILE": str(projects)}
+        make_repos(self, CFG)
 
     def test_a_dry_run_reads_only_and_logs_each_step_rule_or_model(self):
         gh = FakeGh({"pulls/7": {"state": "open", "mergeable_state": "dirty",

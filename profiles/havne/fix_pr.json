@@ -6,6 +6,11 @@
              "command": "clang-format -i {file}"},
   "flakes": "scripts/known-flakes.txt",
   "autofix": [{"test": "PythonTest.test_declarations", "command": "python3 scripts/ctypes_gen.py"}],
-  "gate": {"tests": "bash scripts/verify.sh --no-cross -R '{regex}'",
-           "build_only": "bash scripts/verify.sh --build-only --no-cross"}
+  "gate": {"tests": "bash scripts/verify-turn.sh --no-cross -R '{regex}'",
+           "build_only": "bash scripts/verify-turn.sh --build-only --no-cross"},
+  "worktree": "../havne-fix-pr",
+  "prepare": [{"unless": "build/CMakeCache.txt",
+               "command": "cmake -B build -DCMAKE_PREFIX_PATH=\"${HAVNE_QT_PREFIX:?set HAVNE_QT_PREFIX to the Qt kit}\""}],
+  "input_cap": 16384,
+  "max_model_calls": 12
 }

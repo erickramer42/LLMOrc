@@ -44,6 +44,8 @@ class Facts:
     tests: affected.Answer
     waivers: dict
     files_at_head: dict
+    title: str = ""
+    head_repo: str = ""
 
 
 def config_path(project: str, given: str | None = None) -> Path:
@@ -167,4 +169,5 @@ def gather(gh: ci.Gh, cfg: dict, proj, number: int, records: Path) -> Facts:
                  pull.get("mergeable_state") or "unknown", action_item(records, proj.name, number),
                  record, ci.report(gh, number), answer, hunks, texts, diffs, tests,
                  waivers(_show(repo, head_sha, cfg["flakes"])),
-                 _review_files(repo, head_sha, record))
+                 _review_files(repo, head_sha, record), pull.get("title") or "",
+                 ((pull.get("head") or {}).get("repo") or {}).get("full_name") or "")
