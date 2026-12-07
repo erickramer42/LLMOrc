@@ -773,6 +773,13 @@ changed.
   Findings): the claim rule fails for both outside reviewers except
   `gpt-oss:20b`'s quoted findings, and the line-number trigger does not
   fire, so nothing ships. Its 158 records are committed.
+- A pull request's fix plan, dry run (ADR-0058): `python -m agent_tools
+  fix-pr <pr>` reads the pull request's pr-actions item, its last
+  recorded review, its CI and a merge dry run onto the trunk, and
+  prints one step per conflict hunk or whole-file conflict, red job and
+  review item, then the gate and the push. Each step names its rule or
+  what a model would be given; a log line under the records counts
+  both. No model call, push or write to git or GitHub. Tests 694.
 
 ## Features and measurements, in detail
 

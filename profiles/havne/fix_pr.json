@@ -1,0 +1,11 @@
+{
+  "trunk": "main",
+  "append_only": ["changelog.d/*.txt", "scripts/known-flakes.txt"],
+  "generated": {"python/havne/_ecuio.py": "python3 scripts/ctypes_gen.py"},
+  "format": {"suffixes": [".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"],
+             "command": "clang-format -i {file}"},
+  "flakes": "scripts/known-flakes.txt",
+  "autofix": [{"test": "PythonTest.test_declarations", "command": "python3 scripts/ctypes_gen.py"}],
+  "gate": {"tests": "bash scripts/verify.sh --no-cross -R '{regex}'",
+           "build_only": "bash scripts/verify.sh --build-only --no-cross"}
+}

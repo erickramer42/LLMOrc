@@ -81,6 +81,8 @@ class JobDigestTest(unittest.TestCase):
                 self.assertTrue(got.line.startswith(line), got.line)
                 self.assertEqual(got.context[0][:len(context)] if got.context else None, context)
                 self.assertLessEqual(len(got.context), ci.CONTEXT_LINES)
+                named = line.split(":")[0].split()[1:] if line.startswith(("Failed ", "Timeout ")) else []
+                self.assertEqual(got.tests[:1], named)
 
     def test_infra_failures_are_told_from_the_step_or_its_text(self):
         stamp = "2026-12-05T01:00:00.0000000Z "

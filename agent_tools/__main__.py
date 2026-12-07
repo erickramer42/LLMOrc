@@ -20,6 +20,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools conflicts <pr|branch> [--onto main] [--repo R] [--resolve-changelog]
     python -m agent_tools prs [--repo OWNER/NAME | --project P]
     python -m agent_tools release [--project P] [--version X.Y.Z] [--config F]
+    python -m agent_tools fix-pr <pr> [--project P] [--config F]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -107,6 +108,17 @@ file under the records' releases folder, and only when it changed;
 nothing to git or GitHub. It exits 0 when a step is ready or every step
 is done, 1 when the next step waits or is red, and 2 when the config,
 the roadmap, gh or the records cannot answer.
+fix-pr is a dry run of fixing a pull request (ADR-0058): from its
+pr-actions item, its last recorded review, its CI (gh, read-only) and a
+merge-tree dry run onto the trunk (objects fetched, no ref written), one
+step per thing to fix: each conflict hunk or whole-file conflict, each
+red job, each file:line item of a review at the head that asks for
+changes, then the build-and-test gate and the push. Each step names the
+rule that settles it, or is marked for a model with what that model
+would be given. It calls no model, pushes nothing and writes only a log
+line under the records' fix_pr folder. It exits 0 when nothing needs
+fixing, 1 when steps are planned, and 2 when the config, gh, git or the
+records cannot answer.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what), naming its caller: --caller, else $AGENT_TOOLS_CALLER,
 else the git repository's name; usage counts it per caller.
@@ -119,6 +131,7 @@ import json
 import os
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 _PACKAGE = Path(__file__).resolve().parent
@@ -126,8 +139,9 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, build_log, ci, conflicts, ctest_log,  # noqa: E402
-                         findings, moves, mutants, ninja_state, prs, pytest_log, release,
-                         release_plan, review, runlog, unittest_log, usage_log, where)
+                         findings, fix_pr, fix_pr_plan, moves, mutants, ninja_state, prs,
+                         pytest_log, release, release_plan, review, runlog, unittest_log,
+                         usage_log, where)
 from tasks.board import records_dir  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 
@@ -491,6 +505,29 @@ def release_command(args) -> int:
     return status
 
 
+def fix_pr_command(args) -> int:
+    gh = None
+    try:
+        proj = review.project(args.project)
+        cfg = fix_pr.load_config(proj.name, args.config)
+        gh = ci.Gh(proj.github)
+        facts = fix_pr.gather(gh, cfg, proj, args.pr, records_dir())
+        steps, note = fix_pr_plan.plan(facts, cfg, datetime.now().strftime("%Y-%m-%d"))
+        fix_pr_plan.log(records_dir() / "fix_pr", proj.name, facts, steps, datetime.now())
+    except (fix_pr.FixPrError, ci.CiError, review.ReviewError, OSError, ValueError, KeyError,
+            TypeError) as exc:
+        print(f"cannot plan the fix: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    status = fix_pr_plan.exit_status(steps)
+    out = fix_pr_plan.describe(facts, steps, note)
+    if args.json:
+        return _json(fix_pr_plan.as_json(facts, steps, note) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
 def affected_command(args) -> int:
     try:
         answer = affected.find(args.repo, args.range)
@@ -696,6 +733,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     e.add_argument("--project", help="the projects.json project (default: the one with github)")
     e.add_argument("--version", help="X.Y.Z (default: the roadmap's first untagged release)")
     e.add_argument("--config", help="the release config (default: profiles/<project>/release.json)")
+    x = sub.add_parser("fix-pr", help="A pull request's fix plan, a dry run: each step's rule "
+                                      "or model input, no model call and no push")
+    x.add_argument("pr", type=int)
+    x.add_argument("--project", help="the projects.json project (default: the one with github)")
+    x.add_argument("--config", help="the fix-pr config (default: profiles/<project>/fix_pr.json)")
     _add_common(sub)
     return parser, tuple(sub.choices)
 
@@ -719,7 +761,7 @@ def dispatch(args) -> int:
             "run": run_command, "review": review_command,
             "affected": affected_command, "moves": moves_command,
             "conflicts": conflicts_command, "prs": prs_command,
-            "release": release_command}[args.command](args)
+            "release": release_command, "fix-pr": fix_pr_command}[args.command](args)
 
 
 def main(argv=None) -> int:
