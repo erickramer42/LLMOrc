@@ -21,7 +21,9 @@ to be known on fresh diffs no prompt was tuned on.
   at `5e71165` or later, which is after the thirty-seventh's sample ends
   (2026-12-14 00:00 local), with `tribunal_shadow` on for havne.
   `tribunal-worker` runs one pass every 10 minutes from the main
-  checkout, never while another run holds the GPU.
+  checkout, only from 00:00 to 08:00 local (the reviewer model spills
+  into host RAM that daytime Havne builds need), and never while
+  another run holds the GPU.
 - **Conditions.** Prompt `v11.1-critiques-feedback` (fingerprint
   `8e76794ac4946aab`), judge `j11-addressed-text`, reviewer
   `laguna-xs-2.1`, engineer `gemma4:12b`, `NUM_CTX` 24576, Ollama with
