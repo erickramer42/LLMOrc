@@ -1,3 +1,4 @@
 profiles/** text eol=lf
 examples/** text eol=lf
 docs/fixtures/toy/** text eol=lf
+docs/fixtures/agent_run_remote/** binary

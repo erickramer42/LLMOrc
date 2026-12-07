@@ -189,6 +189,7 @@ python -m agent_tools ci <pr> [--repo .] [--superseded]   # failing jobs of each
 python -m agent_tools ci <pr> --errors   # also each job's failing step and a few lines around its first error, about 1 KB
 python -m agent_tools usage [--since YYYY-MM-DD] [--caller C]   # calls per caller; a tool's --caller C or AGENT_TOOLS_CALLER names it, else the git repository's name
 python -m agent_tools run [--log <file>] [--cwd <dir>] [--timeout 1800] -- <command> [args]   # full log to a file, about 1 KB of summary
+python -m agent_tools run -- ssh <host> "cd <build> && timeout 1700 ctest --output-on-failure"   # the digest is the same as on the host, with or without -tt; --timeout stops only the local ssh
 python -m agent_tools review <pr> [--project <name>] [--head <sha>]   # open review items, each holding at the head or not, about 1 KB
 python -m agent_tools affected <base>..<head> [--repo <clone>]   # the ctest -R pattern and pytest node ids the changed files name
 python -m agent_tools moves <base>..<head> [--repo <clone>] [--ignore-whitespace] [--max-new N]   # whether every removed line is added back, and the new lines, about 1 KB

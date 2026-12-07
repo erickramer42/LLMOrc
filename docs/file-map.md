@@ -23,7 +23,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `scripts/` | `run_tasks.py`, `main_pull.py`, `approve_at_green.py`, `token_burn.py`, `comment_check.py`, `adr_check.py`, the pr-watch alert |
 | `tests/`, `tests_mcp/` | The regression suite (a fake model at the HTTP layer) and the server's tests |
 | `docs/decisions/` | The ADRs; ADR-0002 is the measurement log |
-| `docs/fixtures/` | Fixtures behind committed records: the bridge diff, corpora, red-team inputs, judge cases, recorded CI answers and job logs (`agent_ci/`) |
+| `docs/fixtures/` | Fixtures behind committed records: the bridge diff, corpora, red-team inputs, judge cases, recorded CI answers and job logs (`agent_ci/`), ninja and ctest logs from a Linux host and through a terminal (`agent_run_remote/`) |
 | `coach_artifacts/`, `probe_logs/` | Committed decision and measurement records |
 | `examples/toy/` | A small Python repo for the toy profile |
 | `web/` | The dashboard (React, TypeScript, Vite) |
