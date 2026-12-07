@@ -49,6 +49,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
 - **41st:** the corpus v2 baseline, 315 round-1 runs in three stages
   on forward diffs of the commits that brought each bug in; registered,
   sampling from 2026-12-06.
+- **42nd:** the local tribunal's shadow reads of 30 Havne pull request
+  heads, scored against the pool's reads of the same heads; registered,
+  sampling after the 37th's sample ends.
 
 ## Known limitations
 
