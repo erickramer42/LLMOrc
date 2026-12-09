@@ -101,3 +101,6 @@ history is in [history.md](docs/history.md)).
 - **#32** j11's evidence check passes a planted claim whose quote is a
   line the detector does not flag, or a flagged and an unflagged line
   together (the 39th: fba6fc, 94a87f).
+- **#33** pr-watch withdraws a pull request's reads only when a later
+  head supersedes them, and lists only open pull requests, so a closed
+  pull request's open reads stay on the board until withdrawn by hand.
