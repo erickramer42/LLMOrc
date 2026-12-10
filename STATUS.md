@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-06.
+Last updated: 2026-12-10.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -52,6 +52,10 @@ Each is registered in ADR-0002 with its prediction before any sample.
 - **42nd:** the local tribunal's shadow reads of 30 Havne pull request
   heads, scored against the pool's reads of the same heads; registered,
   sampling after the 37th's sample ends.
+- **43rd:** would Lumo alone have approved a bug? Lumo's reads of
+  unlabeled Havne pull requests in the 37th's window, scored from
+  records against later fix commits; registered, scoring from
+  2026-12-17. Ships only with no miss in at least 20 pull requests.
 
 ## Known limitations
 
