@@ -1,7 +1,7 @@
 # ADR-0013: Reviews of Pull Requests from the Board
 
 Date: 2026-12-02
-Status: Superseded by ADR-0024 in its full-read cadence, ADR-0026 in how far a refutation reaches, ADR-0028 in the delta rule for the gate full read's blockers, ADR-0034 in a delta read's inputs, a third REQUEST_CHANGES and dismissals, ADR-0035 in the labeled concern hold, ADR-0036 in the checks an approval names and the follow-up rows a review lists, and ADR-0054 in a full read by hand lifting the unnamed-files COMMENT; the rest stands
+Status: Superseded by ADR-0024 in its full-read cadence, ADR-0026 in how far a refutation reaches, ADR-0028 in the delta rule for the gate full read's blockers, ADR-0034 in a delta read's inputs, a third REQUEST_CHANGES and dismissals, ADR-0035 in the labeled concern hold, ADR-0036 in the checks an approval names and the follow-up rows a review lists, and ADR-0054 in a full read by hand lifting the unnamed-files COMMENT, and ADR-0062 in what a pass withdraws; the rest stands
 
 ## Context
 

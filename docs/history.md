@@ -801,6 +801,13 @@ changed.
   default; `--apply` pushes a fresh branch name with no force and opens a
   pull request with the old title and body, and names the old one to close.
   Tests 726.
+- A merged or closed pull request's board work withdrawn (ADR-0062): a
+  pass asks GitHub about each pull request it no longer sees open that
+  still has open or claimed tasks posted as `pr-<n>`, and withdraws them
+  with the reason `#<n> merged at <sha>` or `closed at <sha>`; a failed
+  call withdraws nothing. A read still claimed at an older head after a
+  hand review is withdrawn too. `pr-actions` drops the pull request and
+  its reads in the same pass. Tests 732.
 
 ## Features and measurements, in detail
 

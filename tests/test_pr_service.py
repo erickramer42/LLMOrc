@@ -84,7 +84,9 @@ class ServiceTests(PullTestCase):
         with board_at(2), mock.patch.object(self.board, "list", side_effect=OSError("disk")):
             failed = self.run_pass()
         self.assertEqual((failed["last_pass"]["result"], failed["last_pass"]["errors"]),
-                         ("error", ["error: finished tasks: disk", "error: waiting reads: disk"]))
+                         ("error", ["error: finished tasks: disk",
+                                    "error: ended pull requests' board work: disk",
+                                    "error: waiting reads: disk"]))
         with board_at(3):
             named = self.run_pass()["last_pass"]["finished_tasks"]
         with board_at(4):
@@ -166,6 +168,20 @@ class ServiceTests(PullTestCase):
             with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
                 self.assertEqual(main(["pr-actions", "--project", "demo", "--move", *moves]), 0)
             self.assertIn(shown, out.getvalue())
+
+    def test_a_merged_pull_request_leaves_the_action_list_with_its_reads(self):
+        actions = lambda: pr_actions.read(pr_actions.path(self.board, "demo"))
+        task_id = self.pass_at(0)["last_pass"]["waiting_reads"][0]["task_id"]
+        self.assertEqual(len(actions()["items"]), 2)
+        self.fake.pull.update(state="closed", merged_at="2026-12-03T11:00:00Z",
+                              merge_commit_sha="b" * 40)
+        with mock.patch.object(pr_github.GitHub, "pulls", return_value=[]):
+            last = self.pass_at(1)["last_pass"]
+        self.assertEqual(actions()["items"], [])
+        self.assertEqual(last["waiting_reads"], [])
+        self.assertEqual(last["actions"], [f"#5 merged at {'b' * 12} (withdrew {task_id})"])
+        self.assertEqual(self.board.peek(task_id)["withdrawn"]["reason"],
+                         f"#5 merged at {'b' * 12}")
 
     def test_the_pool_budget_past_its_warning_share_is_logged_once_per_stage(self):
         where = pool_budget.health_path(self.board, "demo")
