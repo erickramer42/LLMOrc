@@ -4,7 +4,7 @@ The review pipeline's measurements M-37 to M-47: each prediction as registered, 
 
 ## M-37: Do Settled Heads, Rare Full Reads and a Per-PR Cap Cut Spend?
 
-Status: Running. The sample runs 2026-12-07 00:00 to 2026-12-14 00:00 local (to 2026-12-21 if fewer than 30 PR-days have a read).
+Status: Not run; the worker pool was off for the whole window.
 Registered: 8e46a146e89fbb624e9ad7166968af4d0f241cf1
 
 Question: do the three rules of [ADR-0024](pr-reviews-gating.md#adr-0024-settled-heads-and-rare-full-reads) cut the pool's
@@ -31,8 +31,9 @@ Amendments, each before any result:
 - 2026-12-06, `7daa4598e5aedceebaa656d99d975e7e72cf8494`: the cap becomes a flag ([ADR-0045](pr-reviews.md#adr-0045-a-per-pr-flag-not-a-cap));
   (1)'s second clause and ship rule (4) are reported, not scored.
 
-Result: Not run; the sample is open.
-Decision: None yet. The rules and shadow reads are built and in service in pr-watch.
+Result: Not run. The pool's scheduled task was off from 2026-12-06 (its ledger's last row 18:55 local): 0 PR-days with
+pool spend and no shadow read in the window.
+Decision: Closed unscored 2026-12-11; the rules stay in pr-watch.
 
 ## M-38: Does "Approve Me" Pull the Reviewer Off a Bug It Catches?
 

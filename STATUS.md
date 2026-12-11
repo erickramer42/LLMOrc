@@ -28,13 +28,8 @@ runs), 64% valid and mean recall 0.41 per known bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
-- **37th:** settled heads, full reads only past a size line or before a
-  `safety`/`abi` approval, and a $25 per-PR daily flag (ADR-0045; it
-  was a cap) against pool spend; built (ADR-0024), sample restarted at
-  `d27ac60`: 2026-12-07
-  00:00 to 12-14 00:00 local, shadow reads on one in three skipped heads.
 - **35th:** two first readers and frozen code against review churn
-  (live after the 37th's sample ends).
+  (live from 2026-12-11).
 - **36th:** two quotes per blocker and a second model's check against
   Lumo's false blockers; 18 baseline blockers labeled (12 false). The
   mode A/B is undecided and neither mode ships: thinking stored no
@@ -50,7 +45,7 @@ Each is registered in ADR-0002 with its prediction before any sample.
   sampling from 2026-12-06.
 - **42nd:** the local tribunal's shadow reads of 30 Havne pull request
   heads, scored against the pool's reads of the same heads; registered,
-  sampling after the 37th's sample ends.
+  sampling needs the worker pool on.
 - **43rd:** would Lumo alone have approved a bug? Lumo's reads of
   unlabeled Havne pull requests in the 37th's window, scored from
   records against later fix commits; registered, scoring from
