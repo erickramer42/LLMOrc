@@ -1,0 +1,16 @@
+2026-12-10T18:22:51.2886549Z ##[group]Run python3 -P scripts/ci_result.py "48609762174" --skip ci-result
+2026-12-10T18:22:51.2888952Z [36;1mpython3 -P scripts/ci_result.py "48609762174" --skip ci-result[0m
+2026-12-10T18:22:51.2931381Z shell: /usr/bin/bash -e {0}
+2026-12-10T18:22:51.2932515Z env:
+2026-12-10T18:22:51.2933719Z   CMAKE_BUILD_PARALLEL_LEVEL: 4
+2026-12-10T18:22:51.2934926Z   CTEST_PARALLEL_LEVEL: 4
+2026-12-10T18:22:51.2935998Z   HAVNE_WARNINGS_AS_ERRORS: ON
+2026-12-10T18:22:51.2937102Z   ECUIO_SEAMS_REQUIRED: 1
+2026-12-10T18:22:51.2947897Z   GH_TOKEN: ***
+2026-12-10T18:22:51.2948815Z ##[endgroup]
+2026-12-10T18:22:53.0323527Z excused  macos-build (1/2): canceled
+2026-12-10T18:22:53.0325143Z excused  ios-build / build: canceled
+2026-12-10T18:22:53.0325724Z FAILED   win-coverage (ctest-1, 1/3): completed failure
+2026-12-10T18:22:53.0326274Z excused  macos-app / build: canceled
+2026-12-10T18:22:53.0326777Z ci_result: run 48609762174 fails (37 jobs)
+2026-12-10T18:22:53.0389716Z ##[error]Process completed with exit code 1.

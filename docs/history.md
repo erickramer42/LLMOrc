@@ -787,6 +787,12 @@ changed.
   and a push with no force. A step over the input cap, a reply that
   does not apply or a red gate stops it before the push; its log line
   keeps rule and model steps apart. Tests 698.
+- A test's or job's CI history (ADR-0060): `python -m agent_tools
+  flake-history <case|job>` reads a branch's recent push runs through gh
+  and gives each commit's pass or fail (a job's matrix legs together, a
+  case from the failed jobs' ctest logs), the first red, whether pull
+  request CI runs the job at all, and one `scripts/known-flakes.txt` line
+  drafted with a 7-day expiry. It writes nothing. Tests 716.
 
 ## Features and measurements, in detail
 

@@ -1,0 +1,232 @@
+{
+ "jobs": [
+  {
+   "id": 149545735134,
+   "name": "scope",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940253,
+   "name": "win-cross",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940327,
+   "name": "linux-build (2/2)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940387,
+   "name": "core-and-tests",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940394,
+   "name": "linux-appimage (aarch64)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940419,
+   "name": "build-vs",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940483,
+   "name": "macos-build (1/2)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940504,
+   "name": "cited-tests",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940521,
+   "name": "linux-appimage (x86_64)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940526,
+   "name": "clang-tidy",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940530,
+   "name": "linux-build (1/2)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940614,
+   "name": "win-coverage (gtest, gtest)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940635,
+   "name": "tla",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940636,
+   "name": "workflow-check",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940646,
+   "name": "linux-packages (x86_64)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940657,
+   "name": "win-coverage (ctest-2, 2/3)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940694,
+   "name": "linux-packages (aarch64)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940695,
+   "name": "win-coverage (ctest-3, 3/3)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940719,
+   "name": "fuzz",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940735,
+   "name": "core-sanitizers (1/2)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940760,
+   "name": "core-sanitizers (2/2)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940792,
+   "name": "win-build (2/4)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940827,
+   "name": "macos-build (2/2)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940855,
+   "name": "win-coverage (ctest-1, 1/3)",
+   "status": "completed",
+   "conclusion": "failure"
+  },
+  {
+   "id": 149545940906,
+   "name": "win-build (3/4)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940924,
+   "name": "win-build (1/4)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545940931,
+   "name": "win-build (4/4)",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545941401,
+   "name": "win-load",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545941961,
+   "name": "ios-build / build",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545942174,
+   "name": "macos-app / build",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149545942531,
+   "name": "ios-simulator-smoke",
+   "status": "completed",
+   "conclusion": "skipped"
+  },
+  {
+   "id": 149548545549,
+   "name": "linux-build-prune",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149550412386,
+   "name": "android-build",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149552794191,
+   "name": "fuzz-prune",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149554565150,
+   "name": "win-build-prune",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149557679911,
+   "name": "macos-build-prune",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149559531356,
+   "name": "macos-smoke",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "id": 149560056378,
+   "name": "ci-result",
+   "status": "completed",
+   "conclusion": "failure"
+  }
+ ]
+}

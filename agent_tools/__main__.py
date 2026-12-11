@@ -21,6 +21,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools prs [--repo OWNER/NAME | --project P]
     python -m agent_tools release [--project P] [--version X.Y.Z] [--config F]
     python -m agent_tools fix-pr <pr> [--project P] [--config F] [--apply]
+    python -m agent_tools flake-history <case|job> [--branch main] [--runs 10] [--project P]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -126,6 +127,15 @@ pool command, runs the gate and pushes the branch (no force, never a
 merge on GitHub). A step over the input cap, a failed reply or a red gate
 stops it before the push. Its log line keeps rule and model steps apart.
 It exits 0 when it pushed or nothing changed, 1 when it stopped.
+flake-history reads a branch's push CI through gh, GET only (ADR-0060): for a
+CI job (matrix legs together) or a ctest case, each of the last N commits'
+pass, fail, skipped or canceled, the oldest red, whether the history is
+intermittent, and whether pull request CI runs the job at all (a leg that
+only the branch runs is skipped there). A case is read from the failed jobs'
+ctest logs; for a case it also drafts one scripts/known-flakes.txt line, added
+today by the local clock and expiring in 7 days, and writes nothing. It exits
+0 with no red in the window, 1 with a red, and 2 when gh fails or nothing
+named so ran on the branch.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what), naming its caller: --caller, else $AGENT_TOOLS_CALLER,
 else the git repository's name; usage counts it per caller.
@@ -146,7 +156,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, build_log, ci, conflicts, ctest_log,  # noqa: E402
-                         findings, fix_pr, fix_pr_plan, moves, mutants, ninja_state, prs,
+                         findings, fix_pr, flake_history, fix_pr_plan, moves, mutants, ninja_state, prs,
                          pytest_log, release, release_plan, review, runlog, unittest_log,
                          usage_log, where)
 from tasks.board import records_dir  # noqa: E402
@@ -673,6 +683,29 @@ def run_command(args) -> int:
     return 1 if failed else 0
 
 
+def flake_history_command(args) -> int:
+    gh = None
+    if not 1 <= args.runs <= flake_history.MAX_RUNS:
+        print(f"--runs is 1 to {flake_history.MAX_RUNS}", file=sys.stderr)
+        return 2
+    try:
+        gh = ci.Gh(review.project(args.project).github)
+        hist = flake_history.find(gh, args.target, args.branch, args.runs, args.kind)
+    except (flake_history.FlakeError, ci.CiError, review.ReviewError, json.JSONDecodeError,
+            KeyError, TypeError) as exc:
+        print(f"cannot read the history: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    today = datetime.now().date()
+    status = 1 if flake_history.first_red(hist.points) else 0
+    out = flake_history.describe(hist, today)
+    if args.json:
+        return _json(flake_history.as_json(hist, today) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
 def _json(payload: dict, status: int) -> int:
     payload["version"] = VERSION
     print(json.dumps(payload, indent=1, default=str))
@@ -774,6 +807,15 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     x.add_argument("--project", help="the projects.json project (default: the one with github)")
     x.add_argument("--config", help="the fix-pr config (default: profiles/<project>/fix_pr.json)")
     x.add_argument("--apply", action="store_true", help="run the plan, gate it and push (ADR-0059)")
+    h = sub.add_parser("flake-history", help="A ctest case's or CI job's pass or fail on each recent "
+                                             "commit of a branch, and a drafted flake line")
+    h.add_argument("target", help="a ctest case, or a CI job's name (a matrix leg's too)")
+    h.add_argument("--branch", default="main")
+    h.add_argument("--runs", type=int, default=flake_history.DEFAULT_RUNS,
+                   help=f"commits to read, 1 to {flake_history.MAX_RUNS} (default "
+                        f"{flake_history.DEFAULT_RUNS})")
+    h.add_argument("--project", help="the projects.json project (default: the one with github)")
+    h.add_argument("--kind", choices=("auto", "job", "case"), default="auto")
     _add_common(sub)
     return parser, tuple(sub.choices)
 
@@ -797,7 +839,8 @@ def dispatch(args) -> int:
             "run": run_command, "review": review_command,
             "affected": affected_command, "moves": moves_command,
             "conflicts": conflicts_command, "prs": prs_command,
-            "release": release_command, "fix-pr": fix_pr_command}[args.command](args)
+            "release": release_command, "fix-pr": fix_pr_command,
+            "flake-history": flake_history_command}[args.command](args)
 
 
 def main(argv=None) -> int:

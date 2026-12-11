@@ -113,3 +113,6 @@ history is in [history.md](docs/history.md)).
 - **#33** pr-watch withdraws a pull request's reads only when a later
   head supersedes them, and lists only open pull requests, so a closed
   pull request's open reads stay on the board until withdrawn by hand.
+- **#34** `fix_pr.waivers` reads known-flakes lines as case, until, id;
+  Havne's file is now case, added, expiry, root cause, so it takes the
+  added date as the date waived until (ADR-0060).

@@ -1,0 +1,83 @@
+2026-12-10T22:02:51.4958386Z coverage    ok     258 s  64.1% of lines (39002/60870); no gtest summary; ctest 99% tests passed, 1 tests failed out of 118
+2026-12-10T22:02:51.5068253Z   app               63.0%   7854/12461
+2026-12-10T22:02:51.5068603Z   core/include      39.2%     31/79
+2026-12-10T22:02:51.5068906Z   core/src          64.4%  30823/47895
+2026-12-10T22:02:51.5069173Z   surrogate         67.6%    294/435
+2026-12-10T22:02:51.5261876Z 	 88 - CliDumpTest.ARunOnTheEmulatorKeepsRefusesAndLeaves (Failed)
+2026-12-10T22:02:51.5262334Z Errors while running CTest
+2026-12-10T22:02:51.5262620Z [error] Your program stop with error code: 8
+2026-12-10T22:02:51.5562206Z   5/118 Test  #43: CliElm327RunTest.PythonObdReadsIt .............................***Skipped   0.15 sec
+2026-12-10T22:02:51.5562764Z         Start  10: FuzzSeedsTest.fuzz_operation_journal
+2026-12-10T22:02:51.5563253Z 101/118 Test #274: PythonTest.test_consent .......................................***Skipped   0.04 sec
+2026-12-10T22:02:51.5563726Z         Start 277: PythonTest.test_export
+2026-12-10T22:02:51.5566000Z 102/118 Test #277: PythonTest.test_export ........................................***Skipped   0.03 sec
+2026-12-10T22:02:51.5566461Z         Start 280: PythonTest.test_health
+2026-12-10T22:02:51.5566903Z 103/118 Test #280: PythonTest.test_health ........................................***Skipped   0.03 sec
+2026-12-10T22:02:51.5567313Z         Start 283: PythonTest.test_j2534
+2026-12-10T22:02:51.5567614Z 104/118 Test #283: PythonTest.test_j2534 .........................................***Skipped   0.03 sec
+2026-12-10T22:02:51.5567894Z         Start 286: PythonTest.test_module_codes
+2026-12-10T22:02:51.5568197Z 105/118 Test #286: PythonTest.test_module_codes ..................................***Skipped   0.04 sec
+2026-12-10T22:02:51.5568472Z         Start 289: PythonTest.test_plugin
+2026-12-10T22:02:51.5568752Z 106/118 Test #289: PythonTest.test_plugin ........................................***Skipped   0.03 sec
+2026-12-10T22:02:51.5569181Z         Start 292: PythonTest.test_recording_aids
+2026-12-10T22:02:51.5569467Z 107/118 Test #292: PythonTest.test_recording_aids ................................***Skipped   0.03 sec
+2026-12-10T22:02:51.5569770Z         Start 295: PythonTest.test_signal_file
+2026-12-10T22:02:51.5570047Z 108/118 Test #295: PythonTest.test_signal_file ...................................***Skipped   0.03 sec
+2026-12-10T22:02:51.5570342Z         Start 298: PythonTest.test_version
+2026-12-10T22:02:51.5570616Z 109/118 Test #298: PythonTest.test_version .......................................***Skipped   0.03 sec
+2026-12-10T22:02:51.5570940Z         Start 301: RequiredTest.ThePythonTestsAreRegistered
+2026-12-10T22:02:51.5571272Z 118/118 Test  #88: CliDumpTest.ARunOnTheEmulatorKeepsRefusesAndLeaves ............***Failed  161.53 sec
+2026-12-10T22:02:51.5574966Z FAIL  saved: saved: exit 4 [{'type': 'dump', 'end': 'unlock_refused', 'words': "the module's level stayed locked: nothing was read", 'step': 0, 'name': None, 'path': None, 'sha256': None, 'bytes': 2048, 'verified': None, 'nrc': None, 'differ_offset': None, 'routine_status': None, 'volts_mv': 13800, 'volts_min_mv': 13800, 'rpm': 0, 'kmh': 0}] "havne-cli: no flash journal was checked: the settings folder has no backups folder\nhavne-cli: A diagnostic session, and above all the programming session, can stop the module's normal work: an engine or transmission module may stop controlling the vehicle until the session ends or the vehicle is reset. Do this only with the vehicle parked, and never while it is moving.\nhavne-cli: The unlock sends a key a plugin computed. A wrong key counts toward a lockout, and some modules lock for a long time, or for good, after a few wrong keys. Havne never retries an unlock by itself.\nhavne-cli: This run will make 1 unlock attempts, one for each session it reads or writes in. This module has 0 failed attempts on record.\nhavne-cli: Keep the vehicle's power steady while Havne reads. A read draws little, but a power loss mid-read can leave a module in a session it doesn't leave by itself.\nhavne-cli: A saved original copy isn't a restore on its own. Putting it back needs a plugin whose plan fits this module, and a module another tool has flashed since, or replaced, may not take it. Havne can't check that this plugin's plan restores this vehicle.\nhavne-cli: Emissions law: reading changes nothing.\nhavne-cli: A read may leave a record in the module.\nhavne-cli: The copy holds identifying data.\nhavne-cli: To the extent the law allows, Havne's authors accept no responsibility for damage, warranty refusals or legal consequences from this write. The plugin's publisher answers for what the plugin contains and causes to be sent; read its terms below. You're responsible for the vehicle and for the law where you drive it.\nhavne-cli: checking\nhavne-cli: 0%\nhavne-cli: preconditions\nhavne-cli: unlocking\nhavne-cli: saving\nhavne-cli: 0%\nhavne-cli: the dump ended (unlock_refused): the module's level stayed locked: nothing was read\n"
+2026-12-10T22:02:51.5578856Z ok    refusals
+2026-12-10T22:02:51.5579008Z ok    abort
+2026-12-10T22:02:51.5579455Z ok    before
+2026-12-10T22:02:51.5579602Z ok    late
+2026-12-10T22:02:51.5579965Z ok    late-out
+2026-12-10T22:02:51.5580136Z ok    clear
+2026-12-10T22:02:51.5580285Z ok    kernel
+2026-12-10T22:02:51.5580387Z
+2026-12-10T22:02:51.5580390Z
+2026-12-10T22:02:51.5580482Z 99% tests passed, 1 tests failed out of 118
+2026-12-10T22:02:51.5580603Z
+2026-12-10T22:02:51.5580684Z Label Time Summary:
+2026-12-10T22:02:51.5580878Z abi       =   0.49 sec*proc (2 tests)
+2026-12-10T22:02:51.5581073Z python    =   0.33 sec*proc (10 tests)
+2026-12-10T22:02:51.5581264Z qt        = 558.60 sec*proc (17 tests)
+2026-12-10T22:02:51.5581387Z
+2026-12-10T22:02:51.5581486Z Total Test time (real) = 252.91 sec
+2026-12-10T22:02:51.5581612Z
+2026-12-10T22:02:51.5581703Z The following tests did not run:
+2026-12-10T22:02:51.5581925Z 	 43 - CliElm327RunTest.PythonObdReadsIt (Skipped)
+2026-12-10T22:02:51.5582207Z 	274 - PythonTest.test_consent (Skipped)
+2026-12-10T22:02:51.5582430Z 	277 - PythonTest.test_export (Skipped)
+2026-12-10T22:02:51.5582632Z 	280 - PythonTest.test_health (Skipped)
+2026-12-10T22:02:51.5582848Z 	283 - PythonTest.test_j2534 (Skipped)
+2026-12-10T22:02:51.5583046Z 	286 - PythonTest.test_module_codes (Skipped)
+2026-12-10T22:02:51.5583274Z 	289 - PythonTest.test_plugin (Skipped)
+2026-12-10T22:02:51.5583477Z 	292 - PythonTest.test_recording_aids (Skipped)
+2026-12-10T22:02:51.5583717Z 	295 - PythonTest.test_signal_file (Skipped)
+2026-12-10T22:02:51.5583928Z 	298 - PythonTest.test_version (Skipped)
+2026-12-10T22:02:51.5584059Z
+2026-12-10T22:02:51.5584124Z The following tests FAILED:
+2026-12-10T22:02:51.5584383Z 	 88 - CliDumpTest.ARunOnTheEmulatorKeepsRefusesAndLeaves (Failed)
+2026-12-10T22:02:51.5584629Z Errors while running CTest
+2026-12-10T22:02:51.5584833Z [error] Your program stop with error code: 8
+2026-12-10T22:02:51.5622532Z slowest cases:
+2026-12-10T22:02:51.6193900Z   161.53 CliDumpTest.ARunOnTheEmulatorKeepsRefusesAndLeaves
+2026-12-10T22:02:51.6194347Z   61.24 QmlTest.phone
+2026-12-10T22:02:51.6194596Z   53.42 QmlTest.dashedit
+2026-12-10T22:02:51.6194917Z   26.97 CliLogRunTest.PickRankedAsksTheRankedSignals
+2026-12-10T22:02:51.6195251Z   26.05 QmlTest.driveview_sheet
+2026-12-10T22:02:51.6195553Z   21.52 QmlTest.liveview_pause
+2026-12-10T22:02:51.6195813Z   19.51 QmlTest.settings_computed
+2026-12-10T22:02:51.6196084Z   19.50 QmlTest.recordings_export
+2026-12-10T22:02:51.6196274Z   18.32 QmlTest.settings_own
+2026-12-10T22:02:51.6196475Z   15.90 QmlTest.recordings_panes
+2026-12-10T22:02:51.6196657Z   12.87 QmlTest.diagnostics
+2026-12-10T22:02:51.6196856Z   12.16 CliGoldenTest.ConditionsCheckReadsAFile
+2026-12-10T22:02:51.6197094Z   11.55 QmlTest.recordings_baseline
+2026-12-10T22:02:51.6197307Z   11.19 CliViewRunTest.AnInterruptEndsEachSearch
+2026-12-10T22:02:51.6197590Z   8.61 CliKeysRunTest.ViewAndExportTakeAKeyOrANameOneSignalHas
+2026-12-10T22:02:51.6249868Z report: D:/a/_temp/havne-logs/coverage/cobertura.xml
+2026-12-10T22:02:51.6250230Z FAIL: cases failed: ctest rc 8, binaries: none
+2026-12-10T22:02:51.6511495Z ##[error]Process completed with exit code 1.
