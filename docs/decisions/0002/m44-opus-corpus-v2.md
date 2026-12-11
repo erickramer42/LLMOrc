@@ -23,6 +23,13 @@ that follow, and shows which classes are hard for any model.
   JSON parse, the evidence and hedge checks and judge
   `j11-addressed-text` are the harness's own, and a stored blocker means
   what it meant in the forty-first.
+- **Fence strip (added 2026-12-10, before any scored call).** Ollama's
+  JSON mode returns bare JSON; the CLI has no such mode, and Opus's
+  first reply to a trial call (not scored, not kept) wrapped the JSON in
+  a code fence, which the harness rejects as invalid JSON. The shim
+  removes one wrapping fence from a reply and changes nothing else, so
+  a first attempt is judged on its content as the local model's is. The
+  shim's log marks each reply it stripped.
 - **Bytes match before the first call.** Per fixture, the record's
   `prompt_fingerprint`, its first attempt's `prompt_chars` and its pack
   `sha256` must equal the forty-first's (35 of 35 records per fixture
