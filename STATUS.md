@@ -18,7 +18,7 @@ file in [file-map.md](docs/file-map.md), the history in
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
 | Tests | 641 regression tests and 82 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.21.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs, web dashboard with a cost view ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md)) |
-| Pull request reviews | Havne's required reviewer since 2026-12-03: 57 pull requests, 153 posted reviews by 2026-12-04 ([ADR-0013](docs/decisions/0013-pr-reviews.md)) |
+| Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `80bbaa2` on 2026-12-11: 154 pull requests read, 351 posted reviews (179 approve, 98 request changes, 74 comment), 64 blockers stored (10 refuted by hand, 43 dropped at a later head, 11 open at the last review), pool cost $412.56 over 133 reads ($3.10 each), median 20 minutes from first sight of a head to its first posted review (p90 166); escaped bugs not derivable ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/0013-pr-reviews.md)) |
 
 **Headline numbers (judge j8, round-1 samples, hand-labeled):** on the
 bridge fixture (19 runs), 30 of 32 stored blockers valid (94%), 0.11
