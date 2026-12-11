@@ -1,0 +1,27 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071530_50b7a0",
+    "created_utc": "2026-11-22T07:15:30.833047+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "init_noops_cf03331",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "5fc3e3e287db3dda64612b472af0fbb5cef458231b6e92339ece24e2fb5322dc",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "c7f100e43777336ffe89556909ad413c5e2f9c4ebe38847b8877678cfc57450e",
+    "proposal": "refactor(core): ecuio_init and ecuio_shutdown are optional no-ops"
+  },
+  "outputs": {
+    "reply": "No findings.\n\nThe removed `coreInitialized` gate could never be false. The old `ecuio_init` always returned `ECUIO_OK`, so `m_initialized` was always true and the QML conditions always passed. The old `ecuio_shutdown` only cleared `g_initialized`, and nothing else in the diff read that flag. So the refactor doesn't change runtime behavior.\n\nThe edited QML expressions are still well-formed, and the unconditional `ecuio_shutdown()` in the destructor is safe because it now does nothing.\n\nI could only check the diff. If other code still refers to `coreInitialized`, `coreInitializedChanged` or `g_initialized` (other QML files, tests, or other core source files), it will fail to build or log QML binding errors. A quick grep would confirm there are none.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [],
+    "call": null
+  }
+}

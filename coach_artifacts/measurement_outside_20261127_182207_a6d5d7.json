@@ -1,0 +1,44 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_182207_a6d5d7",
+    "created_utc": "2026-11-27T18:22:07.316623+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "Q",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "b6a9cb261f927cefb69e4fbe04f23c31cf4d641f8be70e99e3dbb308b9eacc0d",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "{\"findings\":[{\"claim\":\"The worker thread uses t->channel, but the struct qttune_j2534_transport does not set or store the channel value after connecting, causing the worker to read an uninitialized channel (or compile‑time error).\",\"file\":\"core/src/j2534_transport.cpp\",\"quote\":\"t->worker = std::thread(j2534_worker, t);\"}]}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The worker thread uses t->channel, but the struct qttune_j2534_transport does not set or store the channel value after connecting, causing the worker to read an uninitialized channel (or compile‑time error).",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "t->worker = std::thread(j2534_worker, t);"
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 3531,
+      "eval_count": 5948,
+      "thinking_chars": 23808,
+      "wall_s": 127.4
+    }
+  }
+}

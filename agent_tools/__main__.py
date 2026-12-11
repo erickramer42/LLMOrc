@@ -1,97 +1,4 @@
-"""Short answers for agents about builds, tests and findings. Text on
-stdout (JSON with --json). Exit status: 0 nothing failed (or nothing stale,
-no mutant survived), 1 failures, stale binaries or survivors found, 2 usage
-error or unreadable input, 3 a mutated file could not be restored.
-
-    python -m agent_tools ctest <log> [--build-dir B] [--config Release] [--no-stale]
-    python -m agent_tools build <log> [--build-dir B]
-    python -m agent_tools tests <log>
-    python -m agent_tools stale --build-dir B [--config Release] [target ...]
-    python -m agent_tools findings <file or -> --repo R [--commit HEAD]
-    python -m agent_tools mutants <plan.json> --worktree W [--no-baseline]
-    python -m agent_tools mutants --recover --worktree W
-    python -m agent_tools where <symbol> [--repo R] [--commit HEAD]
-    python -m agent_tools ci <pr> [--repo .] [--superseded] [--errors]
-    python -m agent_tools usage [--since YYYY-MM-DD]
-    python -m agent_tools run [--log F] [--cwd D] [--timeout 1800] -- <command> [args ...]
-    python -m agent_tools review <pr> [--project P] [--head SHA]
-    python -m agent_tools affected <base>..<head> [--repo R]
-    python -m agent_tools moves <base>..<head> [--repo R] [--ignore-whitespace] [--max-new N]
-    python -m agent_tools conflicts <pr|branch> [--onto main] [--repo R] [--resolve-changelog]
-
-ctest reads the build directory from the log's "Test project" line unless
---build-dir is given, and checks each failed test's binary for staleness.
-ctest and build also digest any Python unittest and pytest runs in the log;
-tests reads those alone, for a project without ctest, and exits 2 when the
-log holds none.
-stale takes test names or binary paths; with none, every test binary of the
-config. findings checks each finding's quote and backticked names against
-the repository at the commit (text whose cites read path:line followed by
-a backticked quote, or a JSON list of {claim, file, line, quote}). mutants
-runs a plan (agent_tools/mutants.py says its format and rules) and is the
-one command that writes in the project: the mutated file, always restored.
-where names a symbol's definitions, callers and tests with file:line at the
-commit (C, C++, QML and Python, from git objects, no checkout needed); it
-exits 1 when nothing at the commit defines the symbol, and 2 when the
-repository or commit cannot be read.
-ci reads a pull request's CI through gh, GET only: each workflow's newest
-run, and for a red one each failing job with its first error line and a
-class (infra, refusal, real, rollup, other); a red run a newer run
-superseded is named, its jobs read only with --superseded or while the
-newer run is still running. With --errors each such job also names its
-failing step and gives a few lines of context around its first error,
-about 1 KB in all. It exits 1 when a workflow's newest run is red, and 2
-when gh fails or the branch has no workflow runs.
-run runs one command (no shell, stdin closed) with its whole output in a
-log file, a new one under logs/agent_tools_run unless --log names one (the
-newest 50 there are kept), and prints about 1 KB: the exit code, the time,
-the log's path and size, and the digest of ctest, tests or build that fits
-the log, or its last lines when the command failed and none fits. A
-timeout kills the command's whole process tree. It exits 1 when the
-command failed or timed out or the digest names a failure, and 2 when
-the command cannot start.
-review lists a pull request's open review items from the PR review
-records: what stands on the latest review, and each earlier standing item
-no later review refuted, no later full read left out and no later delta
-read dropped (reviews posted outside the records are not seen). Each is
-marked holding at the head (its quote is in its file there, with
-file:line) or not (quote gone, file gone), about 1 KB. The head comes from gh unless
---head names it; the files from the project's clone. It exits 1 when an
-item holds at the head, and 2 when there is no posted review or gh, the
-records or git cannot answer.
-affected lists the tests a git range's changed files name, about 1 KB: one
-ctest -R pattern and the pytest node ids. A file names a test through its
-Testing: header (at the head, or the base for a deleted file), a CMake
-add_test whose command names the file, or by being a test file itself (a
-pytest file, a conftest, a C or C++ file with TEST macros). A file that
-names none is listed as such, never guessed at. It exits 1 when a changed
-file names no test, and 2 when the repository or range cannot be read.
-moves says whether a git range only moves lines: each removed line must
-be added back somewhere in the range (a line multiset, whitespace kept,
-blank-only lines not counted; --ignore-whitespace trims ends and
-collapses runs), a removed binary file's blob must be added back. It
-lists each removed line not added back (base file:line), each mode
-change and each added line that is new (head file:line), grouped by
-file, about 1 KB. It exits 1 when a removed line is not added back, or
-when more lines are new than --max-new allows, and 2 when the repository
-or range cannot be read.
-conflicts dry-runs merging a pull request's head (fetched from the remote,
-with --onto's branch, writing no ref and no FETCH_HEAD) or a local branch
-(onto <remote>/<onto>, else <onto>) with git merge-tree: no checkout, no
-worktree. One line per conflicted file: its kind (content, modify/delete,
-...), its conflict hunks, each side's last commit on it since the merge base
-and how many, and whether only Markdown conflicts. --resolve-changelog
-writes each conflicted CHANGELOG.md's union to a file under
-logs/agent_tools_conflicts (--out-dir): the Unreleased bullets of both
-sides less what either removed, exact repeats dropped, near repeats kept
-side by side inside conflict markers for a person to pick; it refuses when
-both sides change text outside those bullets. It exits 0 when the merge is
-clean, 1 when it conflicts, and 2 when the repository, pull request or
-commits cannot be read.
-Each call but usage appends one line to a local usage log (usage_log.py
-says where and what); usage counts it.
-From any directory, `python <repo>/agent_tools` works the same.
-"""
+"""The agent_tools command line, one subcommand per tool."""
 
 import argparse
 import dataclasses
@@ -99,6 +6,7 @@ import json
 import os
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 _PACKAGE = Path(__file__).resolve().parent
@@ -106,8 +14,10 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, build_log, ci, conflicts, ctest_log,  # noqa: E402
-                         findings, moves, mutants, ninja_state, pytest_log, review, runlog,
-                         unittest_log, usage_log, where)
+                         findings, fix_pr, flake_history, fix_pr_plan, moves, mutants, ninja_state, prs,
+                         pytest_log, release, release_plan, restack, review, runlog, unittest_log,
+                         usage_log, where)
+from tasks.board import records_dir  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -403,14 +313,14 @@ def usage_command(args) -> int:
         print(f"usage {path}: no calls logged")
         return 0
     try:
-        tallies, bad = usage_log.read(path, args.since)
+        tallies, bad = usage_log.read(path, args.since, args.caller or "")
     except OSError as exc:
         print(f"cannot read the usage log: {exc}", file=sys.stderr)
         return 2
     out = usage_log.describe(tallies, bad, path, args.since)
     if args.json:
         return _json({"log": str(path), "unreadable_lines": bad,
-                      "commands": usage_log.as_json(tallies), "digest": out}, 0)
+                      "callers": usage_log.as_json(tallies), "digest": out}, 0)
     print("\n".join(out))
     return 0
 
@@ -429,6 +339,95 @@ def review_command(args) -> int:
     if args.json:
         return _json(review.as_json(rep) | {"digest": review.describe(rep)}, status)
     print("\n".join(review.describe(rep)))
+    return status
+
+
+def prs_command(args) -> int:
+    gh = None
+    try:
+        github, proj = prs.resolve(args.repo, args.project)
+        gh = prs.Gh(github)
+        rep = prs.report(gh, proj)
+    except (prs.PrsError, review.ReviewError, prs.TaskError, OSError, ValueError, KeyError,
+            TypeError) as exc:
+        print(f"cannot list pull requests: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    if args.json:
+        return _json(prs.as_json(rep) | {"digest": prs.describe(rep)}, 0)
+    print("\n".join(prs.describe(rep)))
+    return 0
+
+
+def release_command(args) -> int:
+    gh = None
+    try:
+        proj = review.project(args.project)
+        cfg = release.load_config(proj.name, args.config)
+        gh = release.Gh(proj.github)
+        plan = release_plan.build(gh, cfg, proj.name, args.version, records_dir())
+    except (release.ReleaseError, review.ReviewError, OSError, ValueError, KeyError,
+            TypeError) as exc:
+        print(f"cannot plan the release: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    status = release_plan.exit_status(plan)
+    if args.json:
+        return _json(release_plan.as_json(plan) | {"digest": release_plan.describe(plan)}, status)
+    print("\n".join(release_plan.describe(plan)))
+    return status
+
+
+def _apply_fix(proj, cfg, facts, steps, args) -> int:
+    from tasks import fix_pr_apply as apply
+    from tasks.projects import ProjectError
+
+    try:
+        run = apply.Run(Path(proj.root), facts, cfg, steps, apply.pool_ask(records_dir(), proj.name),
+                        [], records_dir() / "fix_pr" / "logs")
+        run.shell = apply.shell_of(cfg)
+        run.repo = apply.prepare(Path(proj.root), cfg, facts.head)
+    except (apply.Stop, ProjectError, OSError) as exc:
+        print(f"cannot apply the fix: {exc}", file=sys.stderr)
+        return 2
+    pushed = stopped = None
+    try:
+        pushed = apply.apply(run, proj.github)
+    except apply.Stop as exc:
+        stopped = str(exc)
+    apply.log(records_dir() / "fix_pr", proj.name, run, pushed, stopped, datetime.now())
+    out = apply.describe(run, pushed, stopped)
+    if args.json:
+        return _json({"pr": facts.pr, "head": facts.head, "pushed": pushed, "stopped": stopped,
+                      "model_calls": run.calls, "digest": out}, 1 if stopped else 0)
+    print("\n".join(out))
+    return 1 if stopped else 0
+
+
+def fix_pr_command(args) -> int:
+    gh = None
+    try:
+        proj = review.project(args.project)
+        cfg = fix_pr.load_config(proj.name, args.config)
+        gh = ci.Gh(proj.github)
+        facts = fix_pr.gather(gh, cfg, proj, args.pr, records_dir())
+        steps, note = fix_pr_plan.plan(facts, cfg, datetime.now().strftime("%Y-%m-%d"))
+        fix_pr_plan.log(records_dir() / "fix_pr", proj.name, facts, steps, datetime.now())
+    except (fix_pr.FixPrError, ci.CiError, review.ReviewError, OSError, ValueError, KeyError,
+            TypeError) as exc:
+        print(f"cannot plan the fix: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    if args.apply:
+        return _apply_fix(proj, cfg, facts, steps, args)
+    status = fix_pr_plan.exit_status(steps)
+    out = fix_pr_plan.describe(facts, steps, note)
+    if args.json:
+        return _json(fix_pr_plan.as_json(facts, steps, note) | {"digest": out}, status)
+    print("\n".join(out))
     return status
 
 
@@ -542,13 +541,70 @@ def run_command(args) -> int:
     return 1 if failed else 0
 
 
+def flake_history_command(args) -> int:
+    gh = None
+    if not 1 <= args.runs <= flake_history.MAX_RUNS:
+        print(f"--runs is 1 to {flake_history.MAX_RUNS}", file=sys.stderr)
+        return 2
+    try:
+        gh = ci.Gh(review.project(args.project).github)
+        hist = flake_history.find(gh, args.target, args.branch, args.runs, args.kind)
+    except (flake_history.FlakeError, ci.CiError, review.ReviewError, json.JSONDecodeError,
+            KeyError, TypeError) as exc:
+        print(f"cannot read the history: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    today = datetime.now().date()
+    status = 1 if flake_history.first_red(hist.points) else 0
+    out = flake_history.describe(hist, today)
+    if args.json:
+        return _json(flake_history.as_json(hist, today) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
+def restack_command(args) -> int:
+    gh = None
+    try:
+        proj = review.project(args.project)
+        gh = ci.Gh(proj.github)
+        plan = restack.build(str(proj.root), gh, proj.github, args.branch, args.onto, args.name, "origin")
+        if args.apply and plan.tip:
+            plan.pushed = restack.push(str(proj.root), plan, "origin")
+            try:
+                plan.opened = restack.open_pull(proj.github, plan) if plan.old else ""
+            except restack.RestackError as exc:
+                plan.opened_error = str(exc)
+    except (restack.RestackError, ci.CiError, review.ReviewError, OSError, KeyError, TypeError,
+            json.JSONDecodeError) as exc:
+        print(f"cannot restack: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    out = restack.describe(plan, args.apply)
+    if args.json:
+        return _json(restack.as_json(plan) | {"digest": out}, restack.status(plan))
+    print("\n".join(out))
+    return restack.status(plan)
+
+
 def _json(payload: dict, status: int) -> int:
     payload["version"] = VERSION
     print(json.dumps(payload, indent=1, default=str))
     return status
 
 
-def parse(argv=None) -> argparse.Namespace:
+def _add_common(sub) -> None:
+    for name, p in sub.choices.items():
+        p.add_argument("--json", action="store_true")
+        if name != "usage":
+            p.add_argument("--caller", help=f"who calls, for the usage log (default: "
+                                            f"${usage_log.CALLER_ENV}, else the git repository's name)")
+
+
+def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
+    """The command line's parser and its subcommands' names."""
     parser = argparse.ArgumentParser(prog="python -m agent_tools",
                                      description="Short answers about builds, tests, findings, "
                                                  "mutants and symbols.")
@@ -591,6 +647,7 @@ def parse(argv=None) -> argparse.Namespace:
                    help="each failed job's step and a few lines around its first error")
     u = sub.add_parser("usage", help="Calls counted in the local usage log")
     u.add_argument("--since", default="", help="a UTC date, YYYY-MM-DD")
+    u.add_argument("--caller", help="count this caller's calls alone")
     r = sub.add_parser("run", help="Run a build or test command: its log to a file, a summary")
     r.add_argument("--log", help="the log file (default: a new file under logs/agent_tools_run)")
     r.add_argument("--cwd", help="the directory to run in (default: here)")
@@ -618,9 +675,43 @@ def parse(argv=None) -> argparse.Namespace:
     k.add_argument("--resolve-changelog", action="store_true",
                    help="write each conflicted CHANGELOG.md's Unreleased union to a file")
     k.add_argument("--out-dir", default=str(conflicts.DEFAULT_DIR))
-    for p in (c, b, t, s, f, m, w, g, u, r, v, a, o, k):
-        p.add_argument("--json", action="store_true")
-    return parser.parse_args(argv)
+    q = sub.add_parser("prs", help="Each open pull request's checks, review, hold and whose move")
+    where = q.add_mutually_exclusive_group()
+    where.add_argument("--repo", help="OWNER/NAME (default: the project's)")
+    where.add_argument("--project", help="the projects.json project (default: the one with github)")
+    e = sub.add_parser("release", help="A release's trigger and steps, a dry run: no git or GitHub "
+                                       "writes")
+    e.add_argument("--project", help="the projects.json project (default: the one with github)")
+    e.add_argument("--version", help="X.Y.Z (default: the roadmap's first untagged release)")
+    e.add_argument("--config", help="the release config (default: profiles/<project>/release.json)")
+    x = sub.add_parser("fix-pr", help="A pull request's fix plan, a dry run: each step's rule "
+                                      "or model input, no model call and no push")
+    x.add_argument("pr", type=int)
+    x.add_argument("--project", help="the projects.json project (default: the one with github)")
+    x.add_argument("--config", help="the fix-pr config (default: profiles/<project>/fix_pr.json)")
+    x.add_argument("--apply", action="store_true", help="run the plan, gate it and push (ADR-0059)")
+    h = sub.add_parser("flake-history", help="A ctest case's or CI job's pass or fail on each recent "
+                                             "commit of a branch, and a drafted flake line")
+    h.add_argument("target", help="a ctest case, or a CI job's name (a matrix leg's too)")
+    h.add_argument("--branch", default="main")
+    h.add_argument("--runs", type=int, default=flake_history.DEFAULT_RUNS,
+                   help=f"commits to read, 1 to {flake_history.MAX_RUNS} (default "
+                        f"{flake_history.DEFAULT_RUNS})")
+    h.add_argument("--project", help="the projects.json project (default: the one with github)")
+    h.add_argument("--kind", choices=("auto", "job", "case"), default="auto")
+    r = sub.add_parser("restack", help="Replay a branch onto its target without the commits a squash "
+                                       "merge already put there; a dry run unless --apply")
+    r.add_argument("branch", help="the stacked branch, pushed to origin or local")
+    r.add_argument("--onto", default="main", help="the target branch (default main)")
+    r.add_argument("--name", help="the fresh branch --apply pushes (default <branch>-restack)")
+    r.add_argument("--project", help="the projects.json project (default: the one with github)")
+    r.add_argument("--apply", action="store_true", help="push the fresh branch (no force) and open its pull request")
+    _add_common(sub)
+    return parser, tuple(sub.choices)
+
+
+def parse(argv=None) -> argparse.Namespace:
+    return build_parser()[0].parse_args(argv)
 
 
 def dispatch(args) -> int:
@@ -637,7 +728,9 @@ def dispatch(args) -> int:
             "where": where_command, "ci": ci_command, "usage": usage_command,
             "run": run_command, "review": review_command,
             "affected": affected_command, "moves": moves_command,
-            "conflicts": conflicts_command}[args.command](args)
+            "conflicts": conflicts_command, "prs": prs_command,
+            "release": release_command, "fix-pr": fix_pr_command,
+            "flake-history": flake_history_command, "restack": restack_command}[args.command](args)
 
 
 def main(argv=None) -> int:
@@ -661,6 +754,16 @@ def _exit_status(code) -> int:
     return code if isinstance(code, int) else 1
 
 
+def _caller_flag(argv: list[str]) -> str | None:
+    words = argv[:argv.index("--")] if "--" in argv else argv
+    for i, word in enumerate(words):
+        if word == "--caller" and i + 1 < len(words):
+            return words[i + 1]
+        if word.startswith("--caller="):
+            return word.split("=", 1)[1]
+    return None
+
+
 def run(argv=None) -> int:
     """main, with one usage log line per call; the log never changes the output or the status."""
     argv = sys.argv[1:] if argv is None else list(argv)
@@ -668,12 +771,14 @@ def run(argv=None) -> int:
             hasattr(stream, "write") for stream in (sys.stdout, sys.stderr))):
         return main(argv)
     streams = (sys.stdin, sys.stdout, sys.stderr)
-    counted = [usage_log.Counted(stream) if stream is not None else None for stream in streams]
+    counted = [usage_log.Counted(stream, keep) if stream is not None else None
+               for stream, keep in zip(streams, (0, 0, usage_log.KEEP_ERR_CHARS))]
     sys.stdin, sys.stdout, sys.stderr = (c or s for c, s in zip(counted, streams))
-    command, args, raised, started = (argv[:1] or [None])[0], None, None, time.monotonic()
+    parser, names = build_parser()
+    command = argv[0] if argv[:1] and argv[0] in names else None
+    args, raised, started = None, None, time.monotonic()
     try:
-        args = parse(argv)
-        command = args.command
+        args = parser.parse_args(argv)
         status = dispatch(args)
     except SystemExit as exc:
         status = _exit_status(exc.code)
@@ -685,7 +790,8 @@ def run(argv=None) -> int:
         sys.stdin, sys.stdout, sys.stderr = streams
         usage_log.append(usage_log.entry(
             command, _input_bytes(args) + (counted[0].bytes if counted[0] else 0), counted[1].bytes,
-            counted[2].bytes, status, time.monotonic() - started, VERSION, raised),
+            counted[2].bytes, status, time.monotonic() - started, VERSION, raised,
+            usage_log.caller(_caller_flag(argv)), counted[2].head),
             usage_log.log_path())
     return status
 

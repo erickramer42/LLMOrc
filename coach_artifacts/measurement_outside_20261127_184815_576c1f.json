@@ -1,0 +1,44 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_184815_576c1f",
+    "created_utc": "2026-11-27T18:48:15.826369+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "Q",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "b6a9cb261f927cefb69e4fbe04f23c31cf4d641f8be70e99e3dbb308b9eacc0d",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "{\"findings\":[{\"claim\":\"The destructor may destroy the QtTuneBridge object and the session before the async connect completion lambda runs, causing a use‑after‑free when the lambda accesses `this` and the `session` pointer.\",\"file\":\"app/qttunebridge.cpp\",\"quote\":\"QtTuneBridge::~QtTuneBridge()\\n{\\n    if (m_connectThread.joinable()) {\\n        m_connectThread.join();\\n    }\\n    if (m_session != nullptr) {\\n        destroySessionLocked();\\n    }\\n    ...\\n}\\n...\\nQMetaObject::invokeMethod(this, [this, uri, err, session]() {\\n    if (m_connectThread.joinable()) {\\n        m_connectThread.join();\\n    }\\n    m_connecting = false;\\n    emit connectingChanged();\\n    if (err.isEmpty()) {\\n        applyConnectedState(session, uri);\\n        emit logMessage(QStringLiteral(\\\"Connected: %1\\\").arg(uri));\\n        emit connectResult(uri, {});\\n    } else {\\n        emit logMessage(QStringLiteral(\\\"Connect failed: %1 (%2)\\\")\\n                        .arg(uri, err));\\n        emit connectResult(uri, err);\\n    }\\n}, Qt::QueuedConnection);\"}]}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The destructor may destroy the QtTuneBridge object and the session before the async connect completion lambda runs, causing a use‑after‑free when the lambda accesses `this` and the `session` pointer.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "QtTuneBridge::~QtTuneBridge()\n{\n    if (m_connectThread.joinable()) {\n        m_connectThread.join();\n    }\n    if (m_session != nullptr) {\n        destroySessionLocked();\n    }\n    ...\n}\n...\nQMetaObject::invokeMethod(this, [this, uri, err, session]() {\n    if (m_connectThread.joinable()) {\n        m_connectThread.join();\n    }\n    m_connecting = false;\n    emit connectingChanged();\n    if (err.isEmpty()) {\n        applyConnectedState(session, uri);\n        emit logMessage(QStringLiteral(\"Connected: %1\").arg(uri));\n        emit connectResult(uri, {});\n    } else {\n        emit logMessage(QStringLiteral(\"Connect failed: %1 (%2)\")\n                        .arg(uri, err));\n        emit connectResult(uri, err);\n    }\n}, Qt::QueuedConnection);"
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 2359,
+      "eval_count": 4354,
+      "thinking_chars": 20022,
+      "wall_s": 98.0
+    }
+  }
+}

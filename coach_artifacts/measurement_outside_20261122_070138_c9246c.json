@@ -1,0 +1,34 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070138_c9246c",
+    "created_utc": "2026-11-22T07:01:38.486770+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "N",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "1. core/src/j2534_transport.cpp:341. The backoff step checks backoff_ms against J2534_BACKOFF_CAP_MS before it doubles it, so starting from J2534_BACKOFF_BASE_MS of 100 the sequence reaches 3200, which is under the cap and doubles to 6400 ms, above the 5000 ms cap. Only the next step clamps it. The same expression is repeated in all three worker modes, so each of them overshoots the cap once.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. core/src/j2534_transport.cpp:341. The backoff step checks backoff_ms against J2534_BACKOFF_CAP_MS before it doubles it, so starting from J2534_BACKOFF_BASE_MS of 100 the sequence reaches 3200, which is under the cap and doubles to 6400 ms, above the 5000 ms cap. Only the next step clamps it. The same expression is repeated in all three worker modes, so each of them overshoots the cap once.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_191836_3598a4",
+    "created_utc": "2026-11-27T19:18:36.181411+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "Q",
+    "fixture": "coalescing_e0c4c31",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "b6a9cb261f927cefb69e4fbe04f23c31cf4d641f8be70e99e3dbb308b9eacc0d",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b",
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)"
+  },
+  "outputs": {
+    "reply": "",
+    "usable": false,
+    "unusable_reason": "hit the output cap",
+    "findings": [],
+    "call": {
+      "error": null,
+      "done_reason": "length",
+      "prompt_eval_count": 6663,
+      "eval_count": 12288,
+      "thinking_chars": 53397,
+      "wall_s": 251.4
+    }
+  }
+}

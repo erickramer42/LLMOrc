@@ -1,0 +1,44 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_180716_bac427",
+    "created_utc": "2026-11-27T18:07:16.370618+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "Q",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "b6a9cb261f927cefb69e4fbe04f23c31cf4d641f8be70e99e3dbb308b9eacc0d",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "{\"findings\": [{\"claim\": \"The channel returned by qttune_j2534_connect_channel is never stored in the transport struct, so the worker will read/write on channel 0 instead of the correct channel.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"unsigned long channel = 0;\\n     qttune_status_t st = qttune_j2534_connect_channel(t->handle,\\n                                                       t->baud, t->flags,\\n                                                       &channel);\\n     if (st != QT_OK) {\\n         return st;\\n     }\"}]}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The channel returned by qttune_j2534_connect_channel is never stored in the transport struct, so the worker will read/write on channel 0 instead of the correct channel.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "unsigned long channel = 0;\n     qttune_status_t st = qttune_j2534_connect_channel(t->handle,\n                                                       t->baud, t->flags,\n                                                       &channel);\n     if (st != QT_OK) {\n         return st;\n     }"
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 3531,
+      "eval_count": 12114,
+      "thinking_chars": 47673,
+      "wall_s": 414.6
+    }
+  }
+}

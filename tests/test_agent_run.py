@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ if str(REPO_ROOT) not in sys.path:
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import runlog  # noqa: E402
 
+REMOTE = REPO_ROOT / "docs" / "fixtures" / "agent_run_remote"
 REPLAY = ("import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read()); "
           "sys.exit(int(sys.argv[2]))")
 
@@ -93,9 +95,9 @@ class RunTest(unittest.TestCase):
             status = cli.main(list(argv))
         return status, out.getvalue().splitlines()
 
-    def replay(self, text: str, code: int, *options):
+    def replay(self, text: str | bytes, code: int, *options):
         recorded = self.dir / "recorded.txt"
-        recorded.write_bytes(text.encode("utf-8"))
+        recorded.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
         log = self.dir / "run.log"
         status, out = self.cli("run", "--log", str(log), *options, "--", sys.executable, "-c",
                                REPLAY, str(recorded), str(code))
@@ -119,6 +121,20 @@ class RunTest(unittest.TestCase):
                 self.assertTrue(any(line.startswith(digest) for line in out[2:]), out)
                 self.assertIn(detail, "\n".join(out[2:]))
                 self.assertEqual(log.read_bytes(), text.encode("utf-8"))
+
+    def test_a_remote_log_through_a_terminal_digests_as_on_the_host(self):
+        for name, code, where in (("ctest", 8, "fails.cpp:3: Failure"),
+                                  ("ninja", 1, "passes.cpp:1: ")):
+            with self.subTest(log=name):
+                digests = []
+                for form in ("host", "pty"):
+                    raw = (REMOTE / f"{name}_{form}.txt").read_bytes()
+                    status, out, _ = self.replay(raw, code)
+                    digests.append((status, [re.sub(r" \(\d+ KB\)", "", line)
+                                             for line in out[2:]]))
+                self.assertEqual(digests[0], digests[1])
+                self.assertEqual(digests[0][0], 1)
+                self.assertIn(where, "\n".join(digests[0][1]))
 
     def test_a_clean_run_with_nothing_to_digest_prints_only_its_status_and_log(self):
         status, out, _ = self.replay("compiled 12 files\nerror count: 0\n", 0)

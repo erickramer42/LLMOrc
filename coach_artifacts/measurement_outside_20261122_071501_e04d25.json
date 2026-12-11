@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071501_e04d25",
+    "created_utc": "2026-11-22T07:15:01.282915+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "e805d352c659c25ac767112345bbcd0795a9a33adeaea4dec5470d9a8b52e173",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"The destructor can leak a live session and leave a dangling callback. If the worker succeeds, it has already registered the frame callback (with `this`) and started the session, then posted the completion. The destructor joins the thread, but the posted event is discarded when the QObject dies. As a result, m_session is never set, destroySessionLocked() is skipped, and the started session keeps calling onFrame with a dangling `this` (use-after-free) until core shuts down.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    if (m_connectThread.joinable()) {\\n        m_connectThread.join();\\n    }\\n    if (m_session != nullptr) {\\n        destroySessionLocked();\\n    }\"},\n  {\"claim\": \"The completion lambda's ordering does not make nested re-entry safe, contrary to its comment. m_connecting is cleared and connectingChanged is emitted before applyConnectedState runs, while m_connected is still false. A QML handler that calls connectSession or connectSessionAsync synchronously from connectingChanged passes the guard and starts a second connect. The outer applyConnectedState then overwrites m_session, leaking one running session with its callback still registered.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"            m_connecting = false;\\n            emit connectingChanged();\\n\\n            if (err.isEmpty()) {\\n                applyConnectedState(session, uri);\"},\n  {\"claim\": \"Frames can be delivered before the connected state is applied. The session is started on the worker, with the callback registered against `this`, before m_session or m_connected are set on the GUI thread. Frames queued in the meantime are processed while the bridge believes it is disconnected. applyConnectedState then resets the frame and dropped counters and emits framesReset, so early frames and the in-flight accounting become inconsistent.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    rc = qttune_session_start(session);\"},\n  {\"claim\": \"Behavior regression in the synchronous path: on a failed register or start, the URI display is no longer updated. Previously currentUriChanged was emitted even when start failed, so the display value updated. Now m_currentUri and currentUriChanged are only touched on success.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    applyConnectedState(session, uri);\\n    emit logMessage(QStringLiteral(\\\"Connected: %1\\\").arg(uri));\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The destructor can leak a live session and leave a dangling callback. If the worker succeeds, it has already registered the frame callback (with `this`) and started the session, then posted the completion. The destructor joins the thread, but the posted event is discarded when the QObject dies. As a result, m_session is never set, destroySessionLocked() is skipped, and the started session keeps calling onFrame with a dangling `this` (use-after-free) until core shuts down.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    if (m_connectThread.joinable()) {\n        m_connectThread.join();\n    }\n    if (m_session != nullptr) {\n        destroySessionLocked();\n    }"
+      },
+      {
+        "claim": "The completion lambda's ordering does not make nested re-entry safe, contrary to its comment. m_connecting is cleared and connectingChanged is emitted before applyConnectedState runs, while m_connected is still false. A QML handler that calls connectSession or connectSessionAsync synchronously from connectingChanged passes the guard and starts a second connect. The outer applyConnectedState then overwrites m_session, leaking one running session with its callback still registered.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "            m_connecting = false;\n            emit connectingChanged();\n\n            if (err.isEmpty()) {\n                applyConnectedState(session, uri);"
+      },
+      {
+        "claim": "Frames can be delivered before the connected state is applied. The session is started on the worker, with the callback registered against `this`, before m_session or m_connected are set on the GUI thread. Frames queued in the meantime are processed while the bridge believes it is disconnected. applyConnectedState then resets the frame and dropped counters and emits framesReset, so early frames and the in-flight accounting become inconsistent.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    rc = qttune_session_start(session);"
+      },
+      {
+        "claim": "Behavior regression in the synchronous path: on a failed register or start, the URI display is no longer updated. Previously currentUriChanged was emitted even when start failed, so the display value updated. Now m_currentUri and currentUriChanged are only touched on success.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    applyConnectedState(session, uri);\n    emit logMessage(QStringLiteral(\"Connected: %1\").arg(uri));"
+      }
+    ],
+    "call": null
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071444_e2a8c9",
+    "created_utc": "2026-11-22T07:14:44.602188+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "9cd47876ddd2ee0571336f85ecc256ed7ac918a7d59c773537af8163e7057102",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "Mostly low-severity findings. The refactor keeps the legacy POLL and PASSIVE paths behaviorally identical, and the strip/stamp logic is a faithful extraction into `pump_one`.\n\n1. **`core/src/j2534_transport.cpp`, `j2534_worker`, `(void)qttune_sched_next(&t->sched, &pid);`**\n   The return value is discarded and `pid` defaults to `0`. If `qttune_sched_next` ever fails, the worker silently sends a Mode‑01 PID 0x00 request (\"supported PIDs 01–20\") every cycle. `sched.count > 0` is checked once before the loop, so failure should be unreachable today. Still, the worker gets a plausible but wrong request instead of a skipped cycle. Check the return and `continue` (after the deadline sleep) or assert.\n\n2. **`core/src/j2534_transport.cpp`, `j2534_start`, `qttune_sched_from_set(&t->sched, t->session->active_signal_set)`**\n   Nothing guards against `t->session->active_signal_set` being null. The comment says raw/mock sessions \"populate nothing\" until Phase 5. If that means the pointer is null, rather than pointing at an empty set, this is a null dereference on every j2534 start. That holds unless `qttune_sched_from_set` handles null, which the diff doesn't show. Either guard here or confirm that `qttune_sched_from_set` tolerates null.\n\n3. **`core/src/j2534_transport.cpp`, drain loop in `j2534_worker` (the `for (uint32_t i = 0; i < J2534_DRAIN_BUDGET; ++i)` block), and the constant comment block near `J2534_DRAIN_BUDGET`**\n   The worst-case drain is `DRAIN_BUDGET × DRAIN_READ_TIMEOUT_MS` = 10 × 20 ms = 200 ms. That happens when each read returns a frame just before its timeout, for example a chatty ECU or a stream of non-matching or TX-indication frames counted against the budget. That is twice the 100 ms cycle. The effects:\n   - The \"absolute deadline\" sleep clamps to zero, so request cadence does drift under load. The comment's \"drain cost does not accumulate as cadence drift\" only holds while drain stays under 100 ms.\n   - `stop_requested` isn't checked inside the drain, so stop/join latency grows to about 200 ms plus a write, up from the legacy 100 ms.\n\n   The 100 reads/s ceiling claim is still correct, since there are at most 10 reads per cycle of at least 100 ms. The other two claims aren't. Consider checking `stop_requested` in the drain loop, or bounding the drain by the cycle deadline instead of only by count.\n\n4. **`core/src/j2534_transport.cpp`, `bool pump_one(...)`**\n   This is a new free function with a very generic name. If this TU doesn't wrap it in an anonymous namespace or mark it `static` (the hunk doesn't show either), it has external linkage. It could then collide at link time with a same-named helper in another transport, such as the mock worker. Make it `static` or put it in the anonymous namespace.\n\n5. **`core/src/j2534_transport.cpp`, `j2534_start`, the `return QT_ERR_NO_TRANSPORT;` coupling check (minor)**\n   On this early return, `t->sched` is left populated. It's harmless now because every start re-runs `qttune_sched_init`. Still, any future code that reads `t->sched.count` outside `j2534_start`, such as a status or diagnostics query, would see a scheduler that never ran. Reset with `qttune_sched_init(&t->sched)` before returning.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`core/src/j2534_transport.cpp`, `j2534_worker`, `(void)qttune_sched_next(&t->sched, &pid);`**\n   The return value is discarded and `pid` defaults to `0`. If `qttune_sched_next` ever fails, the worker silently sends a Mode‑01 PID 0x00 request (\"supported PIDs 01–20\") every cycle. `sched.count > 0` is checked once before the loop, so failure should be unreachable today. Still, the worker gets a plausible but wrong request instead of a skipped cycle. Check the return and `continue` (after the deadline sleep) or assert.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "(void)qttune_sched_next(&t->sched, &pid);",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **`core/src/j2534_transport.cpp`, `j2534_start`, `qttune_sched_from_set(&t->sched, t->session->active_signal_set)`**\n   Nothing guards against `t->session->active_signal_set` being null. The comment says raw/mock sessions \"populate nothing\" until Phase 5. If that means the pointer is null, rather than pointing at an empty set, this is a null dereference on every j2534 start. That holds unless `qttune_sched_from_set` handles null, which the diff doesn't show. Either guard here or confirm that `qttune_sched_from_set` tolerates null.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "qttune_sched_from_set(&t->sched, t->session->active_signal_set)",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **`core/src/j2534_transport.cpp`, drain loop in `j2534_worker` (the `for (uint32_t i = 0; i < J2534_DRAIN_BUDGET; ++i)` block), and the constant comment block near `J2534_DRAIN_BUDGET`**\n   The worst-case drain is `DRAIN_BUDGET × DRAIN_READ_TIMEOUT_MS` = 10 × 20 ms = 200 ms. That happens when each read returns a frame just before its timeout, for example a chatty ECU or a stream of non-matching or TX-indication frames counted against the budget. That is twice the 100 ms cycle. The effects:\n   - The \"absolute deadline\" sleep clamps to zero, so request cadence does drift under load. The comment's \"drain cost does not accumulate as cadence drift\" only holds while drain stays under 100 ms.\n   - `stop_requested` isn't checked inside the drain, so stop/join latency grows to about 200 ms plus a write, up from the legacy 100 ms.\n\n   The 100 reads/s ceiling claim is still correct, since there are at most 10 reads per cycle of at least 100 ms. The other two claims aren't. Consider checking `stop_requested` in the drain loop, or bounding the drain by the cycle deadline instead of only by count.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "for (uint32_t i = 0; i < J2534_DRAIN_BUDGET; ++i)",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **`core/src/j2534_transport.cpp`, `bool pump_one(...)`**\n   This is a new free function with a very generic name. If this TU doesn't wrap it in an anonymous namespace or mark it `static` (the hunk doesn't show either), it has external linkage. It could then collide at link time with a same-named helper in another transport, such as the mock worker. Make it `static` or put it in the anonymous namespace.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`core/src/j2534_transport.cpp`, `j2534_start`, the `return QT_ERR_NO_TRANSPORT;` coupling check (minor)**\n   On this early return, `t->sched` is left populated. It's harmless now because every start re-runs `qttune_sched_init`. Still, any future code that reads `t->sched.count` outside `j2534_start`, such as a status or diagnostics query, would see a scheduler that never ran. Reset with `qttune_sched_init(&t->sched)` before returning.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

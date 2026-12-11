@@ -1,0 +1,9 @@
+[0/4] Building CXX object CMakeFiles/passes.dir/passes.cpp.o[K[0/4] Building CXX object CMakeFiles/fails.dir/fails.cpp.o[K[1/4] Building CXX object CMakeFiles/passes.dir/passes.cpp.o[K
+[31mFAILED: [code=1] [0mCMakeFiles/passes.dir/passes.cpp.o 
+/usr/bin/c++   -fdiagnostics-color=always -MD -MT CMakeFiles/passes.dir/passes.cpp.o -MF CMakeFiles/passes.dir/passes.cpp.o.d -o CMakeFiles/passes.dir/passes.cpp.o -c /tmp/item14-broken/src/passes.cpp
+[01m[K/tmp/item14-broken/src/passes.cpp:[m[K In function ‘[01m[Kint[01;32m[K main[m[K()[m[K’:
+[01m[K/tmp/item14-broken/src/passes.cpp:1:21:[m[K [01;31m[Kerror: [m[K‘[01m[Kn[m[K’ was not declared in this scope
+    1 | int main() { return [01;31m[Kn[m[K; }
+      |                     [01;31m[K^[m[K
+[2/4] Building CXX object CMakeFiles/fails.dir/fails.cpp.o[K
+ninja: build stopped: subcommand failed.

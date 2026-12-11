@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071449_507dd7",
+    "created_utc": "2026-11-22T07:14:49.785788+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "65c4bad78a32ee14e8adcd25b530a1eea0714180d29235893e7ced8f69a3cc15",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "{\"findings\": [{\"claim\": \"When no surrogate is found, file(GLOB) returns an empty list and `list(GET _sur_found 0 ...)` raises a hard CMake error on an empty list. Every Windows configure without a build-win32 tree now fails, instead of reaching the intended `elseif(WIN32)` STATUS-message branch.\", \"file\": \"app/CMakeLists.txt\", \"quote\": \"    list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)\"}, {\"claim\": \"Poll mode (`?poll=`) without `?filter=` on a set that declares no channels leaves `chan_count == 0`, so `chans[0]` is zero-initialized. The Mode-01 request is then built with tx_id 0 and no 29-bit flags, where it used to default to 0x7E0 (or the `?txid=` value). This regresses raw-profile polling: requests go to CAN ID 0, and a lone `?txid=` is silently ignored.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"                build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);\"}, {\"claim\": \"resolve_channels claims to defend against malformed sets, but it dereferences `set->channels` whenever `channel_count > 0` without checking for null. A set that skipped validation (or has count > 0 with a null pointer) crashes at attach rather than being skipped.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"            const uint32_t rx = set->channels[i].rx_id;\"}, {\"claim\": \"In the `?filter=` branch, the tx fallback reads `set->channels[0].tx_id` without checking that `set->channels` is non-null, so a malformed set causes a null dereference here too.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"            tx = set->channels[0].tx_id;\"}]}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "When no surrogate is found, file(GLOB) returns an empty list and `list(GET _sur_found 0 ...)` raises a hard CMake error on an empty list. Every Windows configure without a build-win32 tree now fails, instead of reaching the intended `elseif(WIN32)` STATUS-message branch.",
+        "file": "app/CMakeLists.txt",
+        "quote": "    list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)"
+      },
+      {
+        "claim": "Poll mode (`?poll=`) without `?filter=` on a set that declares no channels leaves `chan_count == 0`, so `chans[0]` is zero-initialized. The Mode-01 request is then built with tx_id 0 and no 29-bit flags, where it used to default to 0x7E0 (or the `?txid=` value). This regresses raw-profile polling: requests go to CAN ID 0, and a lone `?txid=` is silently ignored.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "                build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);"
+      },
+      {
+        "claim": "resolve_channels claims to defend against malformed sets, but it dereferences `set->channels` whenever `channel_count > 0` without checking for null. A set that skipped validation (or has count > 0 with a null pointer) crashes at attach rather than being skipped.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "            const uint32_t rx = set->channels[i].rx_id;"
+      },
+      {
+        "claim": "In the `?filter=` branch, the tx fallback reads `set->channels[0].tx_id` without checking that `set->channels` is non-null, so a malformed set causes a null dereference here too.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "            tx = set->channels[0].tx_id;"
+      }
+    ],
+    "call": null
+  }
+}

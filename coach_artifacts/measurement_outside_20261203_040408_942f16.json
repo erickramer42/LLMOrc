@@ -1,0 +1,54 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261203_040408_942f16",
+    "created_utc": "2026-12-03T04:04:08.415594+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "Q",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "b6a9cb261f927cefb69e4fbe04f23c31cf4d641f8be70e99e3dbb308b9eacc0d",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "{\"findings\":[{\"claim\":\"Missing include for std::min, which may cause compile errors if <algorithm> is not already included in the file.\",\"file\":\"app/qttunebridge.cpp\",\"quote\":\"m_channelCount = std::min<uint32_t>(info.channel_count, ECUIO_SESSION_INFO_MAX_CHANNELS);\"},{\"claim\":\"The pollChannelSupport logic treats a generation value of 0 as unchanged and will never log support for a channel whose generation is 0, which could hide initial support information if the protocol ever reports a 0 generation.\",\"file\":\"app/qttunebridge.cpp\",\"quote\":\"if (ecuio_session_get_channel_support(m_session, c, &s) != ECUIO_OK || s.generation == m_supportGeneration[c]) { continue; }\"},{\"claim\":\"In channelSupportText, the dropped request handling accesses d.request[0] unconditionally to format the service ID and NRC, even if d.length is 0, potentially reading beyond the request buffer.\",\"file\":\"app/qttunebridge.cpp\",\"quote\":\"const QString nrc = QStringLiteral(\\\"7F %1 %2\\\").arg(byte(d.request[0]), byte(d.nrc));\"}]}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "Missing include for std::min, which may cause compile errors if <algorithm> is not already included in the file.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_channelCount = std::min<uint32_t>(info.channel_count, ECUIO_SESSION_INFO_MAX_CHANNELS);"
+      },
+      {
+        "claim": "The pollChannelSupport logic treats a generation value of 0 as unchanged and will never log support for a channel whose generation is 0, which could hide initial support information if the protocol ever reports a 0 generation.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "if (ecuio_session_get_channel_support(m_session, c, &s) != ECUIO_OK || s.generation == m_supportGeneration[c]) { continue; }"
+      },
+      {
+        "claim": "In channelSupportText, the dropped request handling accesses d.request[0] unconditionally to format the service ID and NRC, even if d.length is 0, potentially reading beyond the request buffer.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "const QString nrc = QStringLiteral(\"7F %1 %2\").arg(byte(d.request[0]), byte(d.nrc));"
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 2272,
+      "eval_count": 10869,
+      "thinking_chars": 44883,
+      "wall_s": 304.5
+    }
+  }
+}

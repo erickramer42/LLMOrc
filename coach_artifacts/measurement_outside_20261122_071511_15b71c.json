@@ -1,0 +1,108 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071511_15b71c",
+    "created_utc": "2026-11-22T07:15:11.245316+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "coalescing_e0c4c31",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "8734102e045e93d3175acf45383ae4e223a300bcfa983333d5820aaab8bf823c",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b",
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n{\"claim\": \"The staging buffer is cleared on every frame. Each 100 ms flush therefore holds only the decoded values of the last frame received, and values decoded from earlier frames in the window are thrown away. This is overwriting, not coalescing.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    m_stagingBuffer.clear();\"},\n{\"claim\": \"Every signal definition is decoded against every frame, whatever the frame's CAN ID. Signals belonging to other messages get garbage values written into them.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    for (uint32_t i = 0; i < set->count; ++i) {\"},\n{\"claim\": \"The decode is passed a hardcoded length of 8 instead of frame->data_length. Frames with a smaller DLC are decoded from bytes outside the valid payload.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"        if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {\"},\n{\"claim\": \"The signal set pointer is dereferenced without a null check in handleFrameInternal, although setSignalSet guards against a null set.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    const QttuneSignalSet* set = qttune_mock_signal_set();\"},\n{\"claim\": \"The mock signal set is installed for every URI, so a non-mock session would show and decode mock signal definitions.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    m_signalModel->setSignalSet(qttune_mock_signal_set());\"},\n{\"claim\": \"On disconnect the timer is stopped but the staging buffer is not cleared or flushed. The pending values are lost, and on reconnect the stale buffer from the old session is applied to the freshly reset model at the first tick.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    m_coalesceTimer->stop();  // <-- stop batching timer\"},\n{\"claim\": \"The reset of m_lastReportedDropped on connect was removed while m_droppedFrames is still reset to 0. After a reconnect the GUI mirror is stale: when the new drop count reaches the old mirrored value, droppedFramesChanged is suppressed, and the reset to 0 is never signalled until a frame arrives.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    m_droppedFrames.store(0, std::memory_order_relaxed);\"},\n{\"claim\": \"The MaxFrames cap check was removed, so m_currentFrameCount now grows without bound while the model is capped at 10000 rows. frameCount no longer matches the model contents or maxFrameCount.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    ++m_currentFrameCount;\"},\n{\"claim\": \"With the cap removed, every frame past 10000 triggers a front erase of a std::vector<QVariantMap>. That is an O(n) shift plus a remove-rows notification on the GUI thread for every frame.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"        m_frames.erase(m_frames.begin());\"},\n{\"claim\": \"setSignalSet resets m_subscribedCount but never emits subscribedCountChanged, so the QML 'Subscribed: %1 signals' label shows a stale count after connect.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    m_subscribedCount = 0;\"},\n{\"claim\": \"setSignalSet silently returns on a null set or null defs and keeps the previous session's entries.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    if (!sigSet || !sigSet->defs) return;\"},\n{\"claim\": \"The in-flight check and the increment are separate non-atomic steps, so the bound is not enforced if callbacks come from more than one thread.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    if (self->m_inFlightFrames.load(std::memory_order_relaxed) >= MaxInFlightFrames) {\"},\n{\"claim\": \"A test-only mutator is exposed to QML as Q_INVOKABLE in production code. It also changes frameCount without emitting frameCountChanged, so bindings go stale.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    m_currentFrameCount = count;\"},\n{\"claim\": \"The valuesUpdated signal is declared but never emitted.\", \"file\": \"app/qttunebridge.h\", \"quote\": \"    void valuesUpdated();\"},\n{\"claim\": \"Unsubscribing a signal stops its updates but leaves its last value displayed (only dimmed). There is no indication that the value is stale.\", \"file\": \"app/qml/LiveViewPage.qml\", \"quote\": \"                        color: model.subscribed ? Theme.primary : Theme.textDim\"},\n{\"claim\": \"The tab button background is identical for checked and unchecked states, despite the comment promising a selected highlight. The only cue for the selected tab is the text color.\", \"file\": \"app/qml/Main.qml\", \"quote\": \"            background: Rectangle { color: Theme.surface }   // selected highlight below\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The staging buffer is cleared on every frame. Each 100 ms flush therefore holds only the decoded values of the last frame received, and values decoded from earlier frames in the window are thrown away. This is overwriting, not coalescing.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    m_stagingBuffer.clear();"
+      },
+      {
+        "claim": "Every signal definition is decoded against every frame, whatever the frame's CAN ID. Signals belonging to other messages get garbage values written into them.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    for (uint32_t i = 0; i < set->count; ++i) {"
+      },
+      {
+        "claim": "The decode is passed a hardcoded length of 8 instead of frame->data_length. Frames with a smaller DLC are decoded from bytes outside the valid payload.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "        if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {"
+      },
+      {
+        "claim": "The signal set pointer is dereferenced without a null check in handleFrameInternal, although setSignalSet guards against a null set.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    const QttuneSignalSet* set = qttune_mock_signal_set();"
+      },
+      {
+        "claim": "The mock signal set is installed for every URI, so a non-mock session would show and decode mock signal definitions.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    m_signalModel->setSignalSet(qttune_mock_signal_set());"
+      },
+      {
+        "claim": "On disconnect the timer is stopped but the staging buffer is not cleared or flushed. The pending values are lost, and on reconnect the stale buffer from the old session is applied to the freshly reset model at the first tick.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    m_coalesceTimer->stop();  // <-- stop batching timer"
+      },
+      {
+        "claim": "The reset of m_lastReportedDropped on connect was removed while m_droppedFrames is still reset to 0. After a reconnect the GUI mirror is stale: when the new drop count reaches the old mirrored value, droppedFramesChanged is suppressed, and the reset to 0 is never signalled until a frame arrives.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    m_droppedFrames.store(0, std::memory_order_relaxed);"
+      },
+      {
+        "claim": "The MaxFrames cap check was removed, so m_currentFrameCount now grows without bound while the model is capped at 10000 rows. frameCount no longer matches the model contents or maxFrameCount.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    ++m_currentFrameCount;"
+      },
+      {
+        "claim": "With the cap removed, every frame past 10000 triggers a front erase of a std::vector<QVariantMap>. That is an O(n) shift plus a remove-rows notification on the GUI thread for every frame.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "        m_frames.erase(m_frames.begin());"
+      },
+      {
+        "claim": "setSignalSet resets m_subscribedCount but never emits subscribedCountChanged, so the QML 'Subscribed: %1 signals' label shows a stale count after connect.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    m_subscribedCount = 0;"
+      },
+      {
+        "claim": "setSignalSet silently returns on a null set or null defs and keeps the previous session's entries.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    if (!sigSet || !sigSet->defs) return;"
+      },
+      {
+        "claim": "The in-flight check and the increment are separate non-atomic steps, so the bound is not enforced if callbacks come from more than one thread.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    if (self->m_inFlightFrames.load(std::memory_order_relaxed) >= MaxInFlightFrames) {"
+      },
+      {
+        "claim": "A test-only mutator is exposed to QML as Q_INVOKABLE in production code. It also changes frameCount without emitting frameCountChanged, so bindings go stale.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    m_currentFrameCount = count;"
+      },
+      {
+        "claim": "The valuesUpdated signal is declared but never emitted.",
+        "file": "app/qttunebridge.h",
+        "quote": "    void valuesUpdated();"
+      },
+      {
+        "claim": "Unsubscribing a signal stops its updates but leaves its last value displayed (only dimmed). There is no indication that the value is stale.",
+        "file": "app/qml/LiveViewPage.qml",
+        "quote": "                        color: model.subscribed ? Theme.primary : Theme.textDim"
+      },
+      {
+        "claim": "The tab button background is identical for checked and unchecked states, despite the comment promising a selected highlight. The only cue for the selected tab is the text color.",
+        "file": "app/qml/Main.qml",
+        "quote": "            background: Rectangle { color: Theme.surface }   // selected highlight below"
+      }
+    ],
+    "call": null
+  }
+}

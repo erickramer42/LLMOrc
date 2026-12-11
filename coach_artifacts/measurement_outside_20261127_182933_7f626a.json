@@ -1,0 +1,59 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_182933_7f626a",
+    "created_utc": "2026-11-27T18:29:33.903979+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "Q",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "b6a9cb261f927cefb69e4fbe04f23c31cf4d641f8be70e99e3dbb308b9eacc0d",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "{\"findings\":[{\"claim\":\"The poll PID request is sent unconditionally, even when the URI does not specify a poll PID, causing an invalid request with PID 0 to be transmitted.\",\"file\":\"core/src/j2534_transport.cpp\",\"quote\":\"if (health != QT_ERR_TRANSPORT_HARD_FAILURE) {\\n    uint8_t req[6];\\n    build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);\"},{\"claim\":\"When no channels are declared (t->chan_count == 0) the worker still accesses t->chans[0] to transmit a poll request, leading to out‑of‑bounds array access and undefined behavior.\",\"file\":\"core/src/j2534_transport.cpp\",\"quote\":\"build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);\"},{\"claim\":\"If no channels are declared but a poll PID is set, the worker will transmit a request with tx_id 0 and no filter registered, which is semantically incorrect and may break the vehicle interface.\",\"file\":\"core/src/j2534_transport.cpp\",\"quote\":\"build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);\"},{\"claim\":\"The code assumes every signal set defines the new fields channel_count and channels; if any existing set omits them, compilation will fail.\",\"file\":\"core/src/signal_sets.cpp\",\"quote\":\"int qttune_validate_signal_set(const QttuneSignalSet* set) \\n    {\\n        int rc = qttune_validate_signal(&set->defs[i]);\\n        if (rc != 0) return rc;\\n    }\\n    /* N3 ... */\"}]}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The poll PID request is sent unconditionally, even when the URI does not specify a poll PID, causing an invalid request with PID 0 to be transmitted.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "if (health != QT_ERR_TRANSPORT_HARD_FAILURE) {\n    uint8_t req[6];\n    build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);"
+      },
+      {
+        "claim": "When no channels are declared (t->chan_count == 0) the worker still accesses t->chans[0] to transmit a poll request, leading to out‑of‑bounds array access and undefined behavior.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);"
+      },
+      {
+        "claim": "If no channels are declared but a poll PID is set, the worker will transmit a request with tx_id 0 and no filter registered, which is semantically incorrect and may break the vehicle interface.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);"
+      },
+      {
+        "claim": "The code assumes every signal set defines the new fields channel_count and channels; if any existing set omits them, compilation will fail.",
+        "file": "core/src/signal_sets.cpp",
+        "quote": "int qttune_validate_signal_set(const QttuneSignalSet* set) \n    {\n        int rc = qttune_validate_signal(&set->defs[i]);\n        if (rc != 0) return rc;\n    }\n    /* N3 ... */"
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 7987,
+      "eval_count": 7978,
+      "thinking_chars": 28240,
+      "wall_s": 176.6
+    }
+  }
+}

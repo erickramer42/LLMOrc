@@ -1,0 +1,43 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071445_62de49",
+    "created_utc": "2026-11-22T07:14:45.774238+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "ebf22aa738112e2ed98ee030fc144b34388860bdd4372fa52a34e9c15c305982",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"The return value of qttune_sched_next is discarded. If it fails, for example because the scheduler is exhausted or in an invalid state, `pid` stays 0 and the worker silently sends a Mode-01 request for PID 0x00 (supported-PIDs bitmap) every cycle instead of a scheduled PID. A failed next() should skip the write or end scheduler mode.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"(void)qttune_sched_next(&t->sched, &pid);\"},\n  {\"claim\": \"j2534_start reads the session's active_signal_set through t->session with no lock or other synchronization. The comment depends on the profile registering later (Phase 5). If a profile registration or signal-set change happens concurrently with start, this read races. A change made after start is also never seen, because the scheduler is frozen at start.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"qttune_sched_from_set(&t->sched, t->session->active_signal_set);\"},\n  {\"claim\": \"The drain loop does not check stop_requested. Worst-case drain time (10 reads x 20 ms timeout, about 200 ms) is longer than the 100 ms cycle, so one cycle can overrun the cadence the comments call a hard pacing guarantee. Each overrun shifts the next cycle_start, which is cumulative drift the absolute-deadline design is meant to prevent. Shutdown can also be delayed by a full drain plus the sleep.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"for (uint32_t i = 0; i < J2534_DRAIN_BUDGET; ++i) {\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The return value of qttune_sched_next is discarded. If it fails, for example because the scheduler is exhausted or in an invalid state, `pid` stays 0 and the worker silently sends a Mode-01 request for PID 0x00 (supported-PIDs bitmap) every cycle instead of a scheduled PID. A failed next() should skip the write or end scheduler mode.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "(void)qttune_sched_next(&t->sched, &pid);"
+      },
+      {
+        "claim": "j2534_start reads the session's active_signal_set through t->session with no lock or other synchronization. The comment depends on the profile registering later (Phase 5). If a profile registration or signal-set change happens concurrently with start, this read races. A change made after start is also never seen, because the scheduler is frozen at start.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "qttune_sched_from_set(&t->sched, t->session->active_signal_set);"
+      },
+      {
+        "claim": "The drain loop does not check stop_requested. Worst-case drain time (10 reads x 20 ms timeout, about 200 ms) is longer than the 100 ms cycle, so one cycle can overrun the cadence the comments call a hard pacing guarantee. Each overrun shifts the next cycle_start, which is cumulative drift the absolute-deadline design is meant to prevent. Shutdown can also be delayed by a full drain plus the sleep.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "for (uint32_t i = 0; i < J2534_DRAIN_BUDGET; ++i) {"
+      }
+    ],
+    "call": null
+  }
+}

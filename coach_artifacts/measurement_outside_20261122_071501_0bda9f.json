@@ -1,0 +1,53 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071501_0bda9f",
+    "created_utc": "2026-11-22T07:15:01.285453+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "e805d352c659c25ac767112345bbcd0795a9a33adeaea4dec5470d9a8b52e173",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"If the object is destroyed while an async connect is in flight, the destructor joins the worker, but the queued completion never runs because Qt drops posted events for a deleted QObject. On a successful connect, the started session is never stored in m_session, so it is never destroyed and leaks. Its frame callback is still registered with `this` as user_data, so the vendor/core thread can call onFrame on a destroyed object (use-after-free).\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"// Async connect worker first: it calls core and posts a queued\"},\n  {\"claim\": \"The completion clears m_connecting and emits connectingChanged before applyConnectedState sets m_connected. A QML handler that runs synchronously inside connectingChanged (the case the comment says is safe) sees connected=false and connecting=false, so it can call connectSessionAsync or connectSession again and start a second connect. applyConnectedState then runs for the first session, and the second connect later overwrites m_session. The first session leaks with its callback still registered. The UI also briefly sees a state that is neither connecting nor connected.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_connecting = false;\"},\n  {\"claim\": \"The frame callback is registered and the session started on the worker thread, well before the queued applyConnectedState runs on the GUI thread. onFrame can fire and post frames while m_connected is still false and m_session is null. applyConnectedState then resets m_currentFrameCount and m_droppedFrames and emits framesReset, which corrupts the counters and in-flight accounting for frames already delivered. The async path makes this window much longer than before.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"rc = qttune_register_frame_callback(session, &QtTuneBridge::onFrame, this);\"},\n  {\"claim\": \"The session (vendor DLL load and PassThruOpen) is created and started on a short-lived worker thread, but it is later destroyed (PassThruClose) on the GUI thread, after the creating thread has exited. Many J2534 vendor DLLs are thread-affine or keep per-thread state, so moving create and destroy to different threads can fail or crash with real vendors.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"const QString err = connectCoreOnly(uri, &session);\"},\n  {\"claim\": \"The failure paths now call qttune_session_destroy directly instead of destroySessionLocked. This skips whatever locking or bookkeeping destroySessionLocked does to synchronise with onFrame. Once register succeeds, a callback could race with the destroy.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"qttune_session_destroy(session);\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "If the object is destroyed while an async connect is in flight, the destructor joins the worker, but the queued completion never runs because Qt drops posted events for a deleted QObject. On a successful connect, the started session is never stored in m_session, so it is never destroyed and leaks. Its frame callback is still registered with `this` as user_data, so the vendor/core thread can call onFrame on a destroyed object (use-after-free).",
+        "file": "app/qttunebridge.cpp",
+        "quote": "// Async connect worker first: it calls core and posts a queued"
+      },
+      {
+        "claim": "The completion clears m_connecting and emits connectingChanged before applyConnectedState sets m_connected. A QML handler that runs synchronously inside connectingChanged (the case the comment says is safe) sees connected=false and connecting=false, so it can call connectSessionAsync or connectSession again and start a second connect. applyConnectedState then runs for the first session, and the second connect later overwrites m_session. The first session leaks with its callback still registered. The UI also briefly sees a state that is neither connecting nor connected.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_connecting = false;"
+      },
+      {
+        "claim": "The frame callback is registered and the session started on the worker thread, well before the queued applyConnectedState runs on the GUI thread. onFrame can fire and post frames while m_connected is still false and m_session is null. applyConnectedState then resets m_currentFrameCount and m_droppedFrames and emits framesReset, which corrupts the counters and in-flight accounting for frames already delivered. The async path makes this window much longer than before.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "rc = qttune_register_frame_callback(session, &QtTuneBridge::onFrame, this);"
+      },
+      {
+        "claim": "The session (vendor DLL load and PassThruOpen) is created and started on a short-lived worker thread, but it is later destroyed (PassThruClose) on the GUI thread, after the creating thread has exited. Many J2534 vendor DLLs are thread-affine or keep per-thread state, so moving create and destroy to different threads can fail or crash with real vendors.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "const QString err = connectCoreOnly(uri, &session);"
+      },
+      {
+        "claim": "The failure paths now call qttune_session_destroy directly instead of destroySessionLocked. This skips whatever locking or bookkeeping destroySessionLocked does to synchronise with onFrame. Once register succeeds, a callback could race with the destroy.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "qttune_session_destroy(session);"
+      }
+    ],
+    "call": null
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_190548_7bb8d6",
+    "created_utc": "2026-11-27T19:05:48.772062+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "coalescing_e0c4c31",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b",
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)"
+  },
+  "outputs": {
+    "reply": "**1. SignalListModel::setSignalSet – missing null‑termination**\n\n```cpp\nstrncpy(e.name, sigSet->defs[i].name, sizeof(e.name) - 1);\nstrncpy(e.unit, sigSet->defs[i].unit, sizeof(e.unit) - 1);\n```\n\n`strncpy` does **not** guarantee that the destination buffer is null‑terminated if the source string length equals or exceeds the copy length. The subsequent `QString::fromUtf8(e.name)` and `QString::fromUtf8(e.unit)` therefore may read past the end of the buffer, leading to undefined behaviour or crashes.  \n**Fix**: Zero‑terminate the buffers after copying, e.g.:\n\n```cpp\nstd::memcpy(e.name, sigSet->defs[i].name, sizeof(e.name)-1);\ne.name[sizeof(e.name)-1] = '\\0';\nstd::memcpy(e.unit, sigSet->defs[i].unit, sizeof(e.unit)-1);\ne.unit[sizeof(e.unit)-1] = '\\0';\n```\n\n---\n\n**2. SignalListModel::setSignalSet – no notification of initial subscribed count**\n\n`SignalListModel` emits `subscribedCountChanged()` only when an individual signal is toggled.  \nAfter `setSignalSet()` the model is reset and `m_subscribedCount` is set to the number of signals, but no `subscribedCountChanged()` signal is emitted. Any QML bindings that rely on the initial value will not update until a toggle occurs.  \n**Fix**: Emit `subscribedCountChanged()` after `endResetModel()`.\n\n```cpp\nendResetModel();\nemit subscribedCountChanged();\n```\n\n---\n\n**3. QtTuneBridge::handleFrameInternal – staging buffer is cleared each frame**\n\n```cpp\nm_stagingBuffer.clear();\nfor (uint32_t i = 0; i < set->count; ++i) { … }\n```\n\nThe buffer is cleared before adding the decoded values from the current frame. The coalescing timer therefore only processes the *last* frame seen in the 100 ms window, discarding earlier frames. This defeats the intent of batching updates.  \n**Fix**: Remove the `clear()` call from `handleFrameInternal` (or move it to the timer callback after `updateValues`). The buffer should accumulate values until the timer fires.\n\n---\n\n**4. QtTuneBridge::connectSession – guiNotifyCount is not reset**\n\n`m_guiNotifyCount` is incremented per frame but never reset when a new session is opened. If a user disconnects and reconnects, the UI will continue to display the old notification count, which is misleading.  \n**Fix**: Reset `m_guiNotifyCount` to `0` in `connectSession()` (and optionally emit `notifyCountChanged(0)`).\n\n```cpp\nm_guiNotifyCount = 0;\nemit notifyCountChanged(m_guiNotifyCount);\n```\n\n---\n\n**5. QtTuneBridge::connectSession – signalBatchCount is not reset**\n\n`m_signalBatchCount` tracks how many batched updates have been emitted. Like the notify counter, it is never cleared on reconnection, so the displayed batch count reflects all batches since the application started.  \n**Fix**: Reset `m_signalBatchCount` to `0` in `connectSession()` and emit `signalBatchChanged()` if necessary.\n\n```cpp\nm_signalBatchCount = 0;\nemit signalBatchChanged();\n```\n\n---\n\n**6. Minor – potential stale UI when switching sessions**\n\nBecause `m_guiNotifyCount` and `m_signalBatchCount` are not cleared on reconnect, the UI may show stale values. The above fixes address this, but the code should also consider resetting `m_droppedFrames` and `m_lastReportedDropped` for consistency.\n\n---\n\n**No other critical bugs or races were found.**",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "**1. SignalListModel::setSignalSet – missing null‑termination**\n\n\n`strncpy` does **not** guarantee that the destination buffer is null‑terminated if the source string length equals or exceeds the copy length. The subsequent `QString::fromUtf8(e.name)` and `QString::fromUtf8(e.unit)` therefore may read past the end of the buffer, leading to undefined behaviour or crashes.  \n**Fix**: Zero‑terminate the buffers after copying, e.g.:\n\n\n---",
+        "file": "",
+        "quote": "strncpy(e.name, sigSet->defs[i].name, sizeof(e.name) - 1);\nstrncpy(e.unit, sigSet->defs[i].unit, sizeof(e.unit) - 1);",
+        "cites_line": false
+      },
+      {
+        "claim": "**2. SignalListModel::setSignalSet – no notification of initial subscribed count**\n\n`SignalListModel` emits `subscribedCountChanged()` only when an individual signal is toggled.  \nAfter `setSignalSet()` the model is reset and `m_subscribedCount` is set to the number of signals, but no `subscribedCountChanged()` signal is emitted. Any QML bindings that rely on the initial value will not update until a toggle occurs.  \n**Fix**: Emit `subscribedCountChanged()` after `endResetModel()`.\n\n\n---",
+        "file": "",
+        "quote": "endResetModel();\nemit subscribedCountChanged();",
+        "cites_line": false
+      },
+      {
+        "claim": "**3. QtTuneBridge::handleFrameInternal – staging buffer is cleared each frame**\n\n\nThe buffer is cleared before adding the decoded values from the current frame. The coalescing timer therefore only processes the *last* frame seen in the 100 ms window, discarding earlier frames. This defeats the intent of batching updates.  \n**Fix**: Remove the `clear()` call from `handleFrameInternal` (or move it to the timer callback after `updateValues`). The buffer should accumulate values until the timer fires.\n\n---",
+        "file": "",
+        "quote": "m_stagingBuffer.clear();\nfor (uint32_t i = 0; i < set->count; ++i) { … }",
+        "cites_line": false
+      },
+      {
+        "claim": "**4. QtTuneBridge::connectSession – guiNotifyCount is not reset**\n\n`m_guiNotifyCount` is incremented per frame but never reset when a new session is opened. If a user disconnects and reconnects, the UI will continue to display the old notification count, which is misleading.  \n**Fix**: Reset `m_guiNotifyCount` to `0` in `connectSession()` (and optionally emit `notifyCountChanged(0)`).\n\n\n---",
+        "file": "",
+        "quote": "m_guiNotifyCount = 0;\nemit notifyCountChanged(m_guiNotifyCount);",
+        "cites_line": false
+      },
+      {
+        "claim": "**5. QtTuneBridge::connectSession – signalBatchCount is not reset**\n\n`m_signalBatchCount` tracks how many batched updates have been emitted. Like the notify counter, it is never cleared on reconnection, so the displayed batch count reflects all batches since the application started.  \n**Fix**: Reset `m_signalBatchCount` to `0` in `connectSession()` and emit `signalBatchChanged()` if necessary.\n\n\n---",
+        "file": "",
+        "quote": "m_signalBatchCount = 0;\nemit signalBatchChanged();",
+        "cites_line": false
+      },
+      {
+        "claim": "**6. Minor – potential stale UI when switching sessions**\n\nBecause `m_guiNotifyCount` and `m_signalBatchCount` are not cleared on reconnect, the UI may show stale values. The above fixes address this, but the code should also consider resetting `m_droppedFrames` and `m_lastReportedDropped` for consistency.\n\n---\n\n**No other critical bugs or races were found.**",
+        "file": "",
+        "quote": "m_lastReportedDropped",
+        "cites_line": false
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 6599,
+      "eval_count": 8636,
+      "thinking_chars": 34329,
+      "wall_s": 190.5
+    }
+  }
+}

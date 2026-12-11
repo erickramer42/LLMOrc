@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071436_0d080c",
+    "created_utc": "2026-11-22T07:14:36.486724+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "74baa0a3f27dfdf9053f139118b485a027a1e5afb1028935804d94118ae18a15",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "**Findings**\n\n1. **`core/src/j2534_loader.cpp`, the `if (num == 0)` branch (new line ~540): the error path now depends on an output parameter that is not reset on failure.**\n   `num` is initialized to `1` before the `read_msgs` call. J2534-1 does not require a driver to write `*pNumMsgs` when it returns an error, and many vendor DLLs leave it untouched on `ERR_DEVICE_NOT_CONNECTED`, `ERR_INVALID_CHANNEL_ID`, and similar codes. In that case `num` stays `1`, so the `num == 0` error arm is skipped. The code then falls through to the delivery path. The result:\n   - A hard failure is reported as `QT_OK` with `*got_frame = true`.\n   - The \"frame\" is built from `msg` contents the driver never wrote. That means a stale or uninitialized `DataSize`, `Data`, `RxStatus` and `Timestamp`. The clamp limits the copy length, but the bytes are still garbage.\n   - `ERR_TIMEOUT` can be swallowed the same way, which breaks the degrade-vs-fail logic the old code supported. The old code's removed comment says ADR-0013 depends on that distinction.\n\n   Fix: set `num = 0` when `rc` indicates failure, or branch on `rc` first. Trust `num > 0` only for status codes known to carry data.\n\n2. **Same file, the `/* num > 0: DELIVER even under a nonzero status */` block (new line ~559): a nonzero `rc` is discarded whenever data comes back.**\n   Even when `num > 0` is real, statuses such as `ERR_BUFFER_OVERFLOW` (messages lost), `ERR_DEVICE_NOT_CONNECTED`, or a fatal channel error are dropped without any trace. The caller gets `QT_OK` and never learns the transport is degraded or dead. It will only find out on a later call, and per item 1 maybe not even then. The comment justifies this with vendors that return data alongside a *success-class* or `RxStatus` indication. That does not justify ignoring every nonzero `rc`. Deliver the frame, but also surface or latch the status (log it, set a sticky error, or return a distinct code). At minimum, keep the hard-failure classification for codes outside an allowlist.\n\n3. **Same file, the indication filter `msg.RxStatus & (QTTUNE_PT_TX_INDICATION | QTTUNE_PT_TX_MSG_TYPE)` (new line ~564): `START_OF_MESSAGE` indications are not filtered.**\n   On ISO 15765 channels, J2534 also produces receive-side indication messages with `RxStatus & START_OF_MESSAGE` (0x02). These carry only the header and no payload. They pass this filter and are delivered as real frames with `got_frame = true` and a near-empty payload. The comment claims \"one semantics\" with the surrogate child's filter, but that filter is not in this diff. If the child also lets these through, both backends are wrong. If it filters them, the backends now disagree.\n\n4. **Same file, the indication-drop path (new line ~563): the caller's frame is overwritten even when no frame is returned.**\n   `*out_frame = qttune_frame_t{};` runs before the indication check. A dropped indication therefore zeroes the caller's buffer while reporting `got_frame = false`. The `num == 0` path leaves `out_frame` untouched, so callers now see inconsistent behavior. Move the wipe below the filter.\n\n5. **The PR description does not match the diff.**\n   The title says \"retire shared ring, single-thread child over pipe\", but the diff only changes `qttune_j2534_read_frame` status handling. Nothing here touches the ring or the surrogate child. Either the surrogate changes are missing from the PR, or this behavioral change to the direct J2534 path is going in under an unrelated \"refactor\" label. Item 2 in particular changes error semantics and should be reviewed as a fix, not a refactor.\n\n6. **Same file, removed comments (old lines ~558–590): rationale that nothing else records has been deleted.**\n   The removed comments explained why `arbitration_id = 0` is intentional, why the clamp exists (the documented overflow vector), and that the timestamp units are vendor-defined. Without them, `arbitration_id = 0` reads like a bug and the clamp looks removable. Nothing replaces them, and the new in-code \"Finding 1\" note refers to a review that a future reader will not have. Restore the old rationale, and replace the review reference with a self-contained explanation.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`core/src/j2534_loader.cpp`, the `if (num == 0)` branch (new line ~540): the error path now depends on an output parameter that is not reset on failure.**\n   `num` is initialized to `1` before the `read_msgs` call. J2534-1 does not require a driver to write `*pNumMsgs` when it returns an error, and many vendor DLLs leave it untouched on `ERR_DEVICE_NOT_CONNECTED`, `ERR_INVALID_CHANNEL_ID`, and similar codes. In that case `num` stays `1`, so the `num == 0` error arm is skipped. The code then falls through to the delivery path. The result:\n   - A hard failure is reported as `QT_OK` with `*got_frame = true`.\n   - The \"frame\" is built from `msg` contents the driver never wrote. That means a stale or uninitialized `DataSize`, `Data`, `RxStatus` and `Timestamp`. The clamp limits the copy length, but the bytes are still garbage.\n   - `ERR_TIMEOUT` can be swallowed the same way, which breaks the degrade-vs-fail logic the old code supported. The old code's removed comment says ADR-0013 depends on that distinction.\n\n   Fix: set `num = 0` when `rc` indicates failure, or branch on `rc` first. Trust `num > 0` only for status codes known to carry data.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **Same file, the `/* num > 0: DELIVER even under a nonzero status */` block (new line ~559): a nonzero `rc` is discarded whenever data comes back.**\n   Even when `num > 0` is real, statuses such as `ERR_BUFFER_OVERFLOW` (messages lost), `ERR_DEVICE_NOT_CONNECTED`, or a fatal channel error are dropped without any trace. The caller gets `QT_OK` and never learns the transport is degraded or dead. It will only find out on a later call, and per item 1 maybe not even then. The comment justifies this with vendors that return data alongside a *success-class* or `RxStatus` indication. That does not justify ignoring every nonzero `rc`. Deliver the frame, but also surface or latch the status (log it, set a sticky error, or return a distinct code). At minimum, keep the hard-failure classification for codes outside an allowlist.",
+        "file": "",
+        "quote": "/* num > 0: DELIVER even under a nonzero status */",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **Same file, the indication filter `msg.RxStatus & (QTTUNE_PT_TX_INDICATION | QTTUNE_PT_TX_MSG_TYPE)` (new line ~564): `START_OF_MESSAGE` indications are not filtered.**\n   On ISO 15765 channels, J2534 also produces receive-side indication messages with `RxStatus & START_OF_MESSAGE` (0x02). These carry only the header and no payload. They pass this filter and are delivered as real frames with `got_frame = true` and a near-empty payload. The comment claims \"one semantics\" with the surrogate child's filter, but that filter is not in this diff. If the child also lets these through, both backends are wrong. If it filters them, the backends now disagree.",
+        "file": "",
+        "quote": "msg.RxStatus & (QTTUNE_PT_TX_INDICATION | QTTUNE_PT_TX_MSG_TYPE)",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **Same file, the indication-drop path (new line ~563): the caller's frame is overwritten even when no frame is returned.**\n   `*out_frame = qttune_frame_t{};` runs before the indication check. A dropped indication therefore zeroes the caller's buffer while reporting `got_frame = false`. The `num == 0` path leaves `out_frame` untouched, so callers now see inconsistent behavior. Move the wipe below the filter.",
+        "file": "",
+        "quote": "*out_frame = qttune_frame_t{};",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **The PR description does not match the diff.**\n   The title says \"retire shared ring, single-thread child over pipe\", but the diff only changes `qttune_j2534_read_frame` status handling. Nothing here touches the ring or the surrogate child. Either the surrogate changes are missing from the PR, or this behavioral change to the direct J2534 path is going in under an unrelated \"refactor\" label. Item 2 in particular changes error semantics and should be reviewed as a fix, not a refactor.",
+        "file": "",
+        "quote": "qttune_j2534_read_frame",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **Same file, removed comments (old lines ~558–590): rationale that nothing else records has been deleted.**\n   The removed comments explained why `arbitration_id = 0` is intentional, why the clamp exists (the documented overflow vector), and that the timestamp units are vendor-defined. Without them, `arbitration_id = 0` reads like a bug and the clamp looks removable. Nothing replaces them, and the new in-code \"Finding 1\" note refers to a review that a future reader will not have. Restore the old rationale, and replace the review reference with a self-contained explanation.",
+        "file": "",
+        "quote": "arbitration_id = 0",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

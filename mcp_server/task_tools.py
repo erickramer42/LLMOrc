@@ -108,7 +108,8 @@ def register(server: MCPServer, code: BoardCode) -> None:
                          finished_since: str = "", poster: str = "",
                          worker: str = "") -> dict[str, Any]:
         """Tasks on the board, newest first; the tasks you may claim come pull
-        request reads first, then oldest first: id, kind, project, commit, state
+        request reads and tasks posted 4 hours ago or more first, then the
+        rest, each oldest first: id, kind, project, commit, state
         (open, claimed, done, failed or withdrawn), poster, the worker
         patterns a held task is held for, a paired task's side, and a part
         of a split read (2 of 5 of its read's id). Claim an open one with

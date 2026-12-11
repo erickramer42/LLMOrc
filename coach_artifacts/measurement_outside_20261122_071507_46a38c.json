@@ -1,0 +1,124 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071507_46a38c",
+    "created_utc": "2026-11-22T07:15:07.087776+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "coalescing_e0c4c31",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "9a21583df3326e19a60809b0335f9aeeb1762e4b8632dac3d67587b60aa4c0c7",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b",
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n1. **`app/qttunebridge.cpp`, `handleFrameInternal`, `m_stagingBuffer.clear()`.** The staging buffer is cleared on every frame, so only the last frame before each 100 ms tick is ever published. Updates carried by earlier frames in the window are silently lost. Once different frames carry different signals, any signal not in the final frame of the window never updates. Correct coalescing would merge into the buffer, for example last value per signal id, and clear it only in the timer flush.\n\n2. **`app/qttunebridge.cpp`, `handleFrameInternal`, decode loop.** Every signal definition is decoded from every frame, regardless of which frame ID the frame has. Each frame overwrites every signal with a value decoded from unrelated payload bytes. The loop needs to filter signal definitions by the frame's CAN ID.\n\n3. **`app/qttunebridge.cpp`, `qttune_decode_signal(&def, frame->data, 8, &val)`.** The length is hardcoded to 8 instead of `frame->data_length`.\n   - For frames with DLC < 8, signals are decoded from bytes past the valid payload.\n   - Those bytes are stale or uninitialized memory in the copied struct.\n   - The function still returns success, so garbage values are published.\n\n4. **`app/qttunebridge.cpp`, `handleFrameInternal`, `set->count` / `set->defs`.** `qttune_mock_signal_set()` is dereferenced without a null check. `setSignalSet` explicitly guards against a null set and null `defs`, so the code admits this case can happen. Here it would crash.\n\n5. **`app/qttunebridge.cpp`, `connectSession`, `setSignalSet(qttune_mock_signal_set())`.** The mock signal set is hardcoded no matter what URI is connected. The decoder in `handleFrameInternal` is also hardcoded to the mock set. Any non-mock session shows mock signal names and decodes with mock definitions.\n\n6. **`app/qttunebridge.cpp`, `SignalListModel::setSignalSet`.** This function resets `m_subscribedCount` and sets every entry back to subscribed, but never emits `subscribedCountChanged()`. The \"Subscribed: %1 signals\" label in `LiveViewPage.qml` keeps showing the stale count after a reconnect, for example a count lowered by earlier toggles.\n\n7. **`app/qttunebridge.cpp`, `disconnectSession`.** The timer is stopped but `m_stagingBuffer` is not cleared. On the next `connectSession`, the first timer tick flushes values decoded from the previous session into the freshly reset model.\n\n8. **`app/qttunebridge.cpp`, `disconnectSession` and `connectSession`.** Old-session frames can leak into a new session.\n   - Posted lambdas from the old session may still be queued when `disconnectSession` returns.\n   - If `connectSession` runs before the event loop drains them (for example, both are triggered back-to-back from QML/C++), `m_connected` is true again.\n   - Those old frames then pass the guard in `handleFrameInternal` and are appended and decoded into the new session.\n   \n   A session generation counter captured in the lambda would close this.\n\n9. **`app/qttunebridge.cpp`, `onFrame` and `handleFrameInternal`.** The old `m_currentFrameCount >= MaxFrames` guard was removed, so `m_currentFrameCount` now grows without bound. The model, however, evicts at 10000. `frameCount` (shown as `frames:%1`, and likely compared against `maxFrameCount()` in QML) no longer reflects the number of rows. It will report values above the maximum.\n\n10. **`app/qttunebridge.cpp` / `qttunebridge.h`, `forceFrameCountForTesting`.** This is a test hook exposed as `Q_INVOKABLE` on the production QML singleton, so any QML can corrupt the counter. It also changes `m_currentFrameCount` without emitting `frameCountChanged()`, so bindings don't update even in tests.\n\n11. **`app/qttunebridge.cpp`, `SignalListModel::updateValues`.** The nested loop is O(values × entries) on the GUI thread every tick.\n   - The comment claims \"one contiguous range\", but the range `firstRow..lastRow` also covers unchanged rows.\n   - Unsubscribed rows inside that range are notified too.\n   \n   A map from id to row would fix the cost. This is minor today but scales poorly with real signal sets.\n\n12. **`app/qttunebridge.cpp`, `setSignalSet`, `strncpy(..., sigSet->defs[i].name, ...)`.**\n   - `name` and `unit` are not null-checked; a definition with a null unit crashes.\n   - `<cstring>` is not included.\n   - Names longer than 31 or 15 bytes are silently truncated and may cut a UTF-8 sequence mid-character, which `QString::fromUtf8` then renders as U+FFFD.\n\n13. **`app/qttunebridge.h`, `SignalListModel`.**\n   - The `valuesUpdated()` signal is declared but never emitted.\n   - `setSignalSet(const void*)` throws away type safety: any pointer compiles, and a wrong one is silently reinterpreted. The header should forward-declare or include the signal-set type instead.\n\n14. **`app/qttunebridge.cpp`, `connectSession`.** `m_signalBatchCount` is never reset on connect, while frame and drop counters are. The `batch:%3` diagnostic mixes counts across sessions.\n\n15. **`app/qml/Main.qml`, `ThemedTabButton`.**\n   - `contentItem` binds through `parent.text` and `parent.checked`. Before reparenting, `parent` can be null, which produces TypeError warnings. Use an `id` on the button or `control` instead.\n   - The comment says \"selected highlight below\", but no highlight exists: the background is the same `Theme.surface` whether or not the tab is checked.\n\n16. **`app/qml/LiveViewPage.qml`, `CheckBox { checked: model.subscribed; onToggled: ... }`.** When the user clicks, the control sets `checked` itself, which breaks the `model.subscribed` binding. Later changes made from C++ to `subscribed` that don't reset the model will no longer be reflected in the checkbox.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/qttunebridge.cpp`, `handleFrameInternal`, `m_stagingBuffer.clear()`.** The staging buffer is cleared on every frame, so only the last frame before each 100 ms tick is ever published. Updates carried by earlier frames in the window are silently lost. Once different frames carry different signals, any signal not in the final frame of the window never updates. Correct coalescing would merge into the buffer, for example last value per signal id, and clear it only in the timer flush.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_stagingBuffer.clear()",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **`app/qttunebridge.cpp`, `handleFrameInternal`, decode loop.** Every signal definition is decoded from every frame, regardless of which frame ID the frame has. Each frame overwrites every signal with a value decoded from unrelated payload bytes. The loop needs to filter signal definitions by the frame's CAN ID.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **`app/qttunebridge.cpp`, `qttune_decode_signal(&def, frame->data, 8, &val)`.** The length is hardcoded to 8 instead of `frame->data_length`.\n   - For frames with DLC < 8, signals are decoded from bytes past the valid payload.\n   - Those bytes are stale or uninitialized memory in the copied struct.\n   - The function still returns success, so garbage values are published.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "qttune_decode_signal(&def, frame->data, 8, &val)",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **`app/qttunebridge.cpp`, `handleFrameInternal`, `set->count` / `set->defs`.** `qttune_mock_signal_set()` is dereferenced without a null check. `setSignalSet` explicitly guards against a null set and null `defs`, so the code admits this case can happen. Here it would crash.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "qttune_mock_signal_set()",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`app/qttunebridge.cpp`, `connectSession`, `setSignalSet(qttune_mock_signal_set())`.** The mock signal set is hardcoded no matter what URI is connected. The decoder in `handleFrameInternal` is also hardcoded to the mock set. Any non-mock session shows mock signal names and decodes with mock definitions.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "setSignalSet(qttune_mock_signal_set())",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **`app/qttunebridge.cpp`, `SignalListModel::setSignalSet`.** This function resets `m_subscribedCount` and sets every entry back to subscribed, but never emits `subscribedCountChanged()`. The \"Subscribed: %1 signals\" label in `LiveViewPage.qml` keeps showing the stale count after a reconnect, for example a count lowered by earlier toggles.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "SignalListModel::setSignalSet",
+        "cites_line": false
+      },
+      {
+        "claim": "7. **`app/qttunebridge.cpp`, `disconnectSession`.** The timer is stopped but `m_stagingBuffer` is not cleared. On the next `connectSession`, the first timer tick flushes values decoded from the previous session into the freshly reset model.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "8. **`app/qttunebridge.cpp`, `disconnectSession` and `connectSession`.** Old-session frames can leak into a new session.\n   - Posted lambdas from the old session may still be queued when `disconnectSession` returns.\n   - If `connectSession` runs before the event loop drains them (for example, both are triggered back-to-back from QML/C++), `m_connected` is true again.\n   - Those old frames then pass the guard in `handleFrameInternal` and are appended and decoded into the new session.\n   \n   A session generation counter captured in the lambda would close this.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "9. **`app/qttunebridge.cpp`, `onFrame` and `handleFrameInternal`.** The old `m_currentFrameCount >= MaxFrames` guard was removed, so `m_currentFrameCount` now grows without bound. The model, however, evicts at 10000. `frameCount` (shown as `frames:%1`, and likely compared against `maxFrameCount()` in QML) no longer reflects the number of rows. It will report values above the maximum.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_currentFrameCount >= MaxFrames",
+        "cites_line": false
+      },
+      {
+        "claim": "10. **`app/qttunebridge.cpp` / `qttunebridge.h`, `forceFrameCountForTesting`.** This is a test hook exposed as `Q_INVOKABLE` on the production QML singleton, so any QML can corrupt the counter. It also changes `m_currentFrameCount` without emitting `frameCountChanged()`, so bindings don't update even in tests.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "forceFrameCountForTesting",
+        "cites_line": false
+      },
+      {
+        "claim": "11. **`app/qttunebridge.cpp`, `SignalListModel::updateValues`.** The nested loop is O(values × entries) on the GUI thread every tick.\n   - The comment claims \"one contiguous range\", but the range `firstRow..lastRow` also covers unchanged rows.\n   - Unsubscribed rows inside that range are notified too.\n   \n   A map from id to row would fix the cost. This is minor today but scales poorly with real signal sets.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "SignalListModel::updateValues",
+        "cites_line": false
+      },
+      {
+        "claim": "12. **`app/qttunebridge.cpp`, `setSignalSet`, `strncpy(..., sigSet->defs[i].name, ...)`.**\n   - `name` and `unit` are not null-checked; a definition with a null unit crashes.\n   - `<cstring>` is not included.\n   - Names longer than 31 or 15 bytes are silently truncated and may cut a UTF-8 sequence mid-character, which `QString::fromUtf8` then renders as U+FFFD.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "strncpy(..., sigSet->defs[i].name, ...)",
+        "cites_line": false
+      },
+      {
+        "claim": "13. **`app/qttunebridge.h`, `SignalListModel`.**\n   - The `valuesUpdated()` signal is declared but never emitted.\n   - `setSignalSet(const void*)` throws away type safety: any pointer compiles, and a wrong one is silently reinterpreted. The header should forward-declare or include the signal-set type instead.",
+        "file": "app/qttunebridge.h",
+        "quote": "setSignalSet(const void*)",
+        "cites_line": false
+      },
+      {
+        "claim": "14. **`app/qttunebridge.cpp`, `connectSession`.** `m_signalBatchCount` is never reset on connect, while frame and drop counters are. The `batch:%3` diagnostic mixes counts across sessions.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "15. **`app/qml/Main.qml`, `ThemedTabButton`.**\n   - `contentItem` binds through `parent.text` and `parent.checked`. Before reparenting, `parent` can be null, which produces TypeError warnings. Use an `id` on the button or `control` instead.\n   - The comment says \"selected highlight below\", but no highlight exists: the background is the same `Theme.surface` whether or not the tab is checked.",
+        "file": "app/qml/Main.qml",
+        "quote": "app/qml/Main.qml",
+        "cites_line": false
+      },
+      {
+        "claim": "16. **`app/qml/LiveViewPage.qml`, `CheckBox { checked: model.subscribed; onToggled: ... }`.** When the user clicks, the control sets `checked` itself, which breaks the `model.subscribed` binding. Later changes made from C++ to `subscribed` that don't reset the model will no longer be reflected in the checkbox.",
+        "file": "app/qml/LiveViewPage.qml",
+        "quote": "CheckBox { checked: model.subscribed; onToggled: ... }",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

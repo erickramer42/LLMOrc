@@ -1,7 +1,7 @@
 # ADR-0018: ADR Size Cap
 
 Date: 2026-12-04
-Status: Accepted
+Status: Superseded by ADR-0067
 
 ## Context
 

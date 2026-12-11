@@ -1,0 +1,46 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071536_a4e8ea",
+    "created_utc": "2026-11-22T07:15:36.282948+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "82e1db4c995d174dce30b4802bb2df81a3cf88c3918905ad70285efbd08bea20",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "I found one definite problem and two conditional ones that depend on code outside the diff.\n\n1. **`app/qttunebridge.cpp:4-6`: the header claims tests that aren't in this PR.**\n   The comment now says `test_bridge` covers \"the activity log's session and ECU lines.\" The diff adds no test, and `channelSupportText` is new. The comment also says the function is static \"so test_bridge pins the wording without an adapter,\" but nothing pins it yet. So the wording, the PID count, the `top` calculation and the \"and N more\" truncation are all untested. Either add the tests or leave the header as it was.\n\n2. **`app/qttunebridge.cpp`, `pollChannelSupport()`: possible race on `m_session` at disconnect.**\n   The function checks `m_connected` (an acquire load) and `m_session != nullptr`, then calls `ecuio_session_get_channel_support(m_session, …)` for every channel on each 100 ms tick. The atomic suggests the connected state can change on another thread. If the worker can clear the flag and close the session between that check and the calls, this is a use-after-free. The window spans the whole channel loop, so it is wider than in a single-call poll. If `pollLinkHealth()` already relies on the same guarantee (the session is only torn down on the GUI thread), this is fine. Otherwise, the session needs a lock or a reference held across the loop.\n\n3. **`app/qttunebridge.cpp`, `channelSupportText()`, `nrc`: misleading output when `d.length == 0`.**\n   `nrc` is built from `d.request[0]` unconditionally. It is also built for `ECUIO_DROP_BITMAP`, where no NRC is used. If a dropped entry ever arrives with length 0, the key prints as empty, e.g. `\" (not supported: 7F 00 31)\"`, and the service byte is a stale or zero array element rather than an echoed SID. This stays in bounds, so it's not a crash. Building `nrc` only in the NRC cases, and only when `d.length > 0`, would avoid the bad line.\n\nThe rest looks correct:\n- The bitmap indexing stays within 32 bytes.\n- `% 0x20` correctly excludes the chain PIDs.\n- `top` is derived correctly from `ranges`.\n- The `dropped` count is clamped to `ECUIO_SUPPORT_MAX_DROPPED`.\n- `m_channelCount` is clamped to `ECUIO_SESSION_INFO_MAX_CHANNELS`.\n- Generations are reset on each connect.\n\nOne small point: `std::min` needs `<algorithm>`. Confirm it's included and not just pulled in through Qt headers.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/qttunebridge.cpp:4-6`: the header claims tests that aren't in this PR.**\n   The comment now says `test_bridge` covers \"the activity log's session and ECU lines.\" The diff adds no test, and `channelSupportText` is new. The comment also says the function is static \"so test_bridge pins the wording without an adapter,\" but nothing pins it yet. So the wording, the PID count, the `top` calculation and the \"and N more\" truncation are all untested. Either add the tests or leave the header as it was.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp:4-6",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **`app/qttunebridge.cpp`, `pollChannelSupport()`: possible race on `m_session` at disconnect.**\n   The function checks `m_connected` (an acquire load) and `m_session != nullptr`, then calls `ecuio_session_get_channel_support(m_session, …)` for every channel on each 100 ms tick. The atomic suggests the connected state can change on another thread. If the worker can clear the flag and close the session between that check and the calls, this is a use-after-free. The window spans the whole channel loop, so it is wider than in a single-call poll. If `pollLinkHealth()` already relies on the same guarantee (the session is only torn down on the GUI thread), this is fine. Otherwise, the session needs a lock or a reference held across the loop.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "ecuio_session_get_channel_support(m_session, …)",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **`app/qttunebridge.cpp`, `channelSupportText()`, `nrc`: misleading output when `d.length == 0`.**\n   `nrc` is built from `d.request[0]` unconditionally. It is also built for `ECUIO_DROP_BITMAP`, where no NRC is used. If a dropped entry ever arrives with length 0, the key prints as empty, e.g. `\" (not supported: 7F 00 31)\"`, and the service byte is a stale or zero array element rather than an echoed SID. This stays in bounds, so it's not a crash. Building `nrc` only in the NRC cases, and only when `d.length > 0`, would avoid the bad line.\n\nThe rest looks correct:\n- The bitmap indexing stays within 32 bytes.\n- `% 0x20` correctly excludes the chain PIDs.\n- `top` is derived correctly from `ranges`.\n- The `dropped` count is clamped to `ECUIO_SUPPORT_MAX_DROPPED`.\n- `m_channelCount` is clamped to `ECUIO_SESSION_INFO_MAX_CHANNELS`.\n- Generations are reset on each connect.\n\nOne small point: `std::min` needs `<algorithm>`. Confirm it's included and not just pulled in through Qt headers.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "ECUIO_SESSION_INFO_MAX_CHANNELS",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

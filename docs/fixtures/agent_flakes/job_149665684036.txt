@@ -1,0 +1,83 @@
+2026-12-11T01:43:46.1373595Z coverage    ok     275 s  64.0% of lines (39260/61340); no gtest summary; ctest 99% tests passed, 1 tests failed out of 118
+2026-12-11T01:43:46.1515751Z   app               63.0%   7854/12461
+2026-12-11T01:43:46.1516173Z   core/include      39.2%     31/79
+2026-12-11T01:43:46.1516478Z   core/src          64.3%  31081/48365
+2026-12-11T01:43:46.1516792Z   surrogate         67.6%    294/435
+2026-12-11T01:43:46.1734484Z 	 88 - CliDumpTest.ARunOnTheEmulatorKeepsRefusesAndLeaves (Failed)
+2026-12-11T01:43:46.1735006Z Errors while running CTest
+2026-12-11T01:43:46.1735308Z [error] Your program stop with error code: 8
+2026-12-11T01:43:46.2030222Z   5/118 Test  #43: CliElm327RunTest.PythonObdReadsIt .............................***Skipped   0.12 sec
+2026-12-11T01:43:46.2031172Z         Start  10: FuzzSeedsTest.fuzz_operation_journal
+2026-12-11T01:43:46.2031841Z 101/118 Test #274: PythonTest.test_consent .......................................***Skipped   0.05 sec
+2026-12-11T01:43:46.2032320Z         Start 277: PythonTest.test_export
+2026-12-11T01:43:46.2034918Z 102/118 Test #277: PythonTest.test_export ........................................***Skipped   0.04 sec
+2026-12-11T01:43:46.2035432Z         Start 280: PythonTest.test_health
+2026-12-11T01:43:46.2035837Z 103/118 Test #280: PythonTest.test_health ........................................***Skipped   0.03 sec
+2026-12-11T01:43:46.2036267Z         Start 283: PythonTest.test_j2534
+2026-12-11T01:43:46.2036687Z 104/118 Test #283: PythonTest.test_j2534 .........................................***Skipped   0.04 sec
+2026-12-11T01:43:46.2037166Z         Start 286: PythonTest.test_module_codes
+2026-12-11T01:43:46.2037541Z 105/118 Test #286: PythonTest.test_module_codes ..................................***Skipped   0.05 sec
+2026-12-11T01:43:46.2038047Z         Start 289: PythonTest.test_plugin
+2026-12-11T01:43:46.2038494Z 106/118 Test #289: PythonTest.test_plugin ........................................***Skipped   0.04 sec
+2026-12-11T01:43:46.2038970Z         Start 292: PythonTest.test_recording_aids
+2026-12-11T01:43:46.2039312Z 107/118 Test #292: PythonTest.test_recording_aids ................................***Skipped   0.59 sec
+2026-12-11T01:43:46.2039633Z         Start 295: PythonTest.test_signal_file
+2026-12-11T01:43:46.2039983Z 108/118 Test #295: PythonTest.test_signal_file ...................................***Skipped   0.03 sec
+2026-12-11T01:43:46.2040291Z         Start 298: PythonTest.test_version
+2026-12-11T01:43:46.2040715Z 109/118 Test #298: PythonTest.test_version .......................................***Skipped   0.04 sec
+2026-12-11T01:43:46.2041061Z         Start 301: RequiredTest.ThePythonTestsAreRegistered
+2026-12-11T01:43:46.2041455Z 118/118 Test  #88: CliDumpTest.ARunOnTheEmulatorKeepsRefusesAndLeaves ............***Failed  174.70 sec
+2026-12-11T01:43:46.2041784Z ok    saved
+2026-12-11T01:43:46.2041969Z ok    refusals
+2026-12-11T01:43:46.2042136Z ok    abort
+2026-12-11T01:43:46.2042293Z ok    before
+2026-12-11T01:43:46.2052762Z FAIL  late: late identity: exit 4 [{'type': 'start', 'schema': 1, 'core': '0.9.1'}, {'type': 'session', 'backend': 'elm327', 'profile': 'plugin.talker.base', 'protocol_id': 6, 'baud': 500000, 'channels': [{'rx': '0x7E8', 'tx': '0x7E0'}], 'vbatt_mv': 13800, 'firmware': 'ELM327 v1.4b', 'dll_version': '', 'api_version': '', 'awake': False, 'consent': {'fingerprint': '73dba04a5d3397aa24fe65c70c48545fe7afc02fa719abfced33c36bc684f488', 'given_utc': 1796953364}}, {'type': 'operation', 'package': 0, 'id': 'copy', 'kind': 'dump', 'class': 'read', 'title': 'Copy', 'ecu': 'pcm', 'level': '01', 'leave': None, 'unlock_sessions': 1, 'image_bytes': 2048, 'services': [{'sid': '23', 'name': 'read memory by address'}, {'sid': '27', 'name': 'security access'}], 'ident': [{'did': 'D220', 'role': 'hardware'}, {'did': 'D221', 'role': 'software'}], 'steps': [{'step': 'read', 'name': 'low', 'session': 'extended', 'address': '010000', 'bytes': 2048, 'chunk': 128}]}, {'type': 'conversation', 'ecu': '0x7E8', 'state': 'talking', 'level': None, 'unlock': 'none', 'nrc': None, 'failed': 0, 'delay_left_ms': 0, 'kept': True}, {'type': 'confirm', 'line': 'engine-state', 'words': "A diagnostic session, and above all the programming session, can stop the module's normal work: an engine or transmission module may stop controlling the vehicle until the session ends or the vehicle is reset. Do this only with the vehicle parked, and never while it is moving."}, {'type': 'confirm', 'line': 'lockout', 'words': 'The unlock sends a key a plugin computed. A wrong key counts toward a lockout, and some modules lock for a long time, or for good, after a few wrong keys. Havne never retries an unlock by itself.'}, {'type': 'confirm', 'line': 'lockout-count', 'words': 'This run will make 1 unlock attempts, one for each session it reads or writes in. This module has 0 failed attempts on record.'}, {'type': 'confirm', 'line': 'power-read', 'words': "Keep the vehicle's power steady while Havne reads. A read draws little, but a power loss mid-read can leave a module in a session it doesn't leave by itself."}, {'type': 'confirm', 'line': 'restore-limits', 'words': "A saved original copy isn't a restore on its own. Putting it back needs a plugin whose plan fits this module, and a module another tool has flashed since, or replaced, may not take it. Havne can't check that this plugin's plan restores this vehicle."}, {'type': 'confirm', 'line': 'emissions-read', 'words': 'Emissions law: reading changes nothing.'}, {'type': 'confirm', 'line': 'warranty-read', 'words': 'A read may leave a record in the module.'}, {'type': 'confirm', 'line': 'copy-data', 'words': 'The copy holds identifying data.'}, {'type': 'confirm', 'line': 'own-risk', 'words': "To the extent the law allows, Havne's authors accept no responsibility for damage, warranty refusals or legal consequences from this write. The plugin's publisher answers for what the plugin contains and causes to be sent; read its terms below. You're responsible for the vehicle and for the law where you drive it."}, {'type': 'phase', 'phase': 'checking', 'step': 0, 'name': None, 'pass': 0}, {'type': 'progress', 'bytes_done': 0, 'bytes_total': 2048, 'percent': 0, 'waiting_ms': 0}, {'type': 'phase', 'phase': 'preconditions', 'step': 0, 'name': None, 'pass': 0}, {'type': 'phase', 'phase': 'unlocking', 'step': 0, 'name': None, 'pass': 0}, {'type': 'phase', 'phase': 'saving', 'step': 0, 'name': None, 'pass': 0}, {'type': 'progress', 'bytes_done': 0, 'bytes_total': 2048, 'percent': 0, 'waiting_ms': 0}, {'type': 'phase', 'phase': 'done', 'step': 0, 'name': None, 'pass': 0}, {'type': 'dump', 'end': 'unlock_refused', 'words': "the module's level stayed locked: nothing was read", 'step': 0, 'name': None, 'path': None, 'sha256': None, 'bytes': 2048, 'verified': None, 'nrc': None, 'differ_offset': None, 'routine_status': None, 'volts_mv': 13800, 'volts_min_mv': 13800, 'rpm': 0, 'kmh': 0}, {'type': 'end', 'reason': 'unlock_refused'}] "havne-cli: no flash journal was checked: the settings folder has no backups folder\nhavne-cli: A diagnostic session, and above all the programming session, can stop the module's normal work: an engine or transmission module may stop controlling the vehicle until the session ends or the vehicle is reset. Do this only with the vehicle parked, and never while it is moving.\nhavne-cli: The unlock sends a key a plugin computed. A wrong key counts toward a lockout, and some modules lock for a long time, or for good, after a few wrong keys. Havne never retries an unlock by itself.\nhavne-cli: This run will make 1 unlock attempts, one for each session it reads or writes in. This module has 0 failed attempts on record.\nhavne-cli: Keep the vehicle's power steady while Havne reads. A read draws little, but a power loss mid-read can leave a module in a session it doesn't leave by itself.\nhavne-cli: A saved original copy isn't a restore on its own. Putting it back needs a plugin whose plan fits this module, and a module another tool has flashed since, or replaced, may not take it. Havne can't check that this plugin's plan restores this vehicle.\nhavne-cli: Emissions law: reading changes nothing.\nhavne-cli: A read may leave a record in the module.\nhavne-cli: The copy holds identifying data.\nhavne-cli: To the extent the law allows, Havne's authors accept no responsibility for damage, warranty refusals or legal consequences from this write. The plugin's publisher answers for what the plugin contains and causes to be sent; read its terms below. You're responsible for the vehicle and for the law where you drive it.\nhavne-cli: waiting for the module's identity\nhavne-cli: checking\nhavne-cli: 0%\nhavne-cli: preconditions\nhavne-cli: unlocking\nhavne-cli: saving\nhavne-cli: 0%\nhavne-cli: the dump ended (unlock_refused): the module's level stayed locked: nothing was read\n"
+2026-12-11T01:43:46.2067917Z ok    late-out
+2026-12-11T01:43:46.2068115Z ok    clear
+2026-12-11T01:43:46.2068277Z ok    kernel
+2026-12-11T01:43:46.2068384Z
+2026-12-11T01:43:46.2068386Z
+2026-12-11T01:43:46.2068470Z 99% tests passed, 1 tests failed out of 118
+2026-12-11T01:43:46.2068628Z
+2026-12-11T01:43:46.2068837Z Label Time Summary:
+2026-12-11T01:43:46.2069030Z abi       =   1.11 sec*proc (2 tests)
+2026-12-11T01:43:46.2069266Z python    =   0.95 sec*proc (10 tests)
+2026-12-11T01:43:46.2069473Z qt        = 583.59 sec*proc (17 tests)
+2026-12-11T01:43:46.2069609Z
+2026-12-11T01:43:46.2069703Z Total Test time (real) = 267.86 sec
+2026-12-11T01:43:46.2069843Z
+2026-12-11T01:43:46.2069930Z The following tests did not run:
+2026-12-11T01:43:46.2070191Z 	 43 - CliElm327RunTest.PythonObdReadsIt (Skipped)
+2026-12-11T01:43:46.2070440Z 	274 - PythonTest.test_consent (Skipped)
+2026-12-11T01:43:46.2070689Z 	277 - PythonTest.test_export (Skipped)
+2026-12-11T01:43:46.2070909Z 	280 - PythonTest.test_health (Skipped)
+2026-12-11T01:43:46.2071639Z 	283 - PythonTest.test_j2534 (Skipped)
+2026-12-11T01:43:46.2071885Z 	286 - PythonTest.test_module_codes (Skipped)
+2026-12-11T01:43:46.2072111Z 	289 - PythonTest.test_plugin (Skipped)
+2026-12-11T01:43:46.2072357Z 	292 - PythonTest.test_recording_aids (Skipped)
+2026-12-11T01:43:46.2072597Z 	295 - PythonTest.test_signal_file (Skipped)
+2026-12-11T01:43:46.2072839Z 	298 - PythonTest.test_version (Skipped)
+2026-12-11T01:43:46.2072962Z
+2026-12-11T01:43:46.2073105Z The following tests FAILED:
+2026-12-11T01:43:46.2073504Z 	 88 - CliDumpTest.ARunOnTheEmulatorKeepsRefusesAndLeaves (Failed)
+2026-12-11T01:43:46.2073919Z Errors while running CTest
+2026-12-11T01:43:46.2074125Z [error] Your program stop with error code: 8
+2026-12-11T01:43:46.2074351Z slowest cases:
+2026-12-11T01:43:46.2599869Z   174.70 CliDumpTest.ARunOnTheEmulatorKeepsRefusesAndLeaves
+2026-12-11T01:43:46.2600542Z   61.95 QmlTest.phone
+2026-12-11T01:43:46.2600811Z   53.91 QmlTest.dashedit
+2026-12-11T01:43:46.2601218Z   29.08 CliLogRunTest.PickRankedAsksTheRankedSignals
+2026-12-11T01:43:46.2601578Z   26.34 QmlTest.driveview_sheet
+2026-12-11T01:43:46.2601910Z   24.00 QmlTest.liveview_pause
+2026-12-11T01:43:46.2602351Z   22.47 QmlTest.settings_computed
+2026-12-11T01:43:46.2602690Z   20.71 QmlTest.settings_own
+2026-12-11T01:43:46.2602996Z   19.22 QmlTest.recordings_export
+2026-12-11T01:43:46.2603314Z   16.30 QmlTest.recordings_panes
+2026-12-11T01:43:46.2603637Z   14.15 CliGoldenTest.ConditionsCheckReadsAFile
+2026-12-11T01:43:46.2603988Z   14.05 QmlTest.recordings_baseline
+2026-12-11T01:43:46.2604453Z   13.30 QmlTest.diagnostics
+2026-12-11T01:43:46.2604761Z   12.56 CliViewRunTest.AnInterruptEndsEachSearch
+2026-12-11T01:43:46.2605226Z   10.28 CliKeysRunTest.ViewAndExportTakeAKeyOrANameOneSignalHas
+2026-12-11T01:43:46.2645209Z report: D:/a/_temp/havne-logs/coverage/cobertura.xml
+2026-12-11T01:43:46.2645519Z FAIL: cases failed: ctest rc 8, binaries: none
+2026-12-11T01:43:46.2940073Z ##[error]Process completed with exit code 1.

@@ -6,7 +6,8 @@ from typing import Dict, List, Optional
 
 from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_pair, pr_reapprove, pr_reread,
                    pr_review, pr_settle, pr_verify)
-from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
+from tasks.board import (CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError,
+                         _now)
 from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_reapprove import NotEligible
 from tasks.pr_review import Attributed
@@ -44,7 +45,8 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
                drafts: bool = False, fetch: bool = False,
                steps: Optional[Dict[int, dict]] = None) -> List[str]:
     """One pass over the open pull requests: one line per pull request saying
-    what was done or what it waits on, then one per worktree pruned. With
+    what was done or what it waits on, one per merged or closed pull request
+    whose board work was withdrawn, then one per worktree pruned. With
     fetch, the heads and bases the clone lacks are fetched first. steps, when
     given, gets each pull request's head, draft flag and step text."""
     proj = pr_review.github_project(board, project)
@@ -60,6 +62,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         lines.append(f"#{pull['number']} {step}")
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
+    lines += _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
     return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
 
 
@@ -192,7 +195,17 @@ def _submitted(out: dict, head: str) -> str:
         return f"posted: COMMENT at {head[:12]}, over the review cap"
     tree = f" in {Path(out['worktree']).name}" if out.get("worktree") else ""
     paired = f", paired with {out['pair_task']}" if out.get("pair_task") else ""
-    return f"submitted: read {out['task_id']} at {head[:12]}{tree}{paired}"
+    return f"submitted: read {out['task_id']} at {head[:12]}{tree}{paired}{_shadowed(out)}"
+
+
+def _shadowed(record: dict) -> str:
+    """Names the read's tribunal shadow copy, or why none was posted (ADR-0056)."""
+    entry = record.get("tribunal_shadow")
+    if not entry:
+        return ""
+    if entry.get("task_id"):
+        return f"; tribunal shadow {entry['task_id']}"
+    return f"; no tribunal shadow: {entry.get('error') or entry.get('why')}"
 
 
 def _reopened(view: dict) -> str:
@@ -215,18 +228,56 @@ def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) ->
     """Withdraws this pull request's open reads at older heads: side B of a
     measured pair only with side A, either of two first readers alone, a
     full read of the files a reviewed read had in part, and the checks of
-    its blockers."""
+    its blockers; a read still open or claimed after its review was posted
+    (a hand review) goes too."""
     out = []
     for _, record in pr_review.pr_records(board, proj.github, number):
         if record["head"] == head or not record.get("task_id"):
             continue
         ids = [(record.get("full_read") or {}).get("task_id")]
         ids += [c["task_id"] for c in (record.get("checks") or {}).get("items", [])]
-        if not record.get("review") and (pr_pair.is_union(record) or board.peek(
-                record["task_id"])["state"] in (OPEN, CLAIMED)):
+        if pr_pair.is_union(record) or board.peek(record["task_id"])["state"] in (OPEN, CLAIMED):
             ids += [record["task_id"], record.get("pair_task")]
         for task_id in filter(None, ids):
             if board.peek(task_id)["state"] in (OPEN, CLAIMED):
                 board.withdraw(task_id, f"pull request #{number} moved on to {head[:12]}")
                 out.append(task_id)
     return out
+
+
+def _withdraw_ended(board: Board, proj: Project, gh: GitHub, live: set) -> List[str]:
+    """Withdraws the open and claimed board work posted for a pull request that
+    is no longer open (ADR-0013); a pull request gh cannot answer for keeps its
+    work and gets an error line."""
+    mine: Dict[int, List[str]] = {}
+    try:
+        rows = board.list(limit=1_000_000, poster="pr-*")
+    except (TaskError, OSError, json.JSONDecodeError) as exc:
+        return [f"error: ended pull requests' board work: {exc}"]
+    for row in rows:
+        posted = POSTED_BY_PR.fullmatch(row["poster"])
+        if posted and row["project"] == proj.name and row["state"] in (OPEN, CLAIMED):
+            mine.setdefault(int(posted[1]), []).append(row["task_id"])
+    lines = []
+    for number, ids in sorted(mine.items()):
+        if number in live:
+            continue
+        try:
+            pull = gh.pull(number)
+        except TaskError as exc:
+            lines.append(f"#{number} error: {exc}")
+            continue
+        if pull["state"] == "open":
+            continue
+        how, sha = ("merged", pull["merge_sha"] or pull["head"]) if pull["merged"] else (
+            "closed", pull["head"])
+        gone = []
+        for task_id in ids:
+            try:
+                board.withdraw(task_id, f"#{number} {how} at {sha[:12]}")
+                gone.append(task_id)
+            except TaskError:
+                continue
+        if gone:
+            lines.append(f"#{number} {how} at {sha[:12]} (withdrew {', '.join(gone)})")
+    return lines

@@ -1,0 +1,38 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_175622_debc3a",
+    "created_utc": "2026-11-27T17:56:22.598159+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "**Finding 1 – Error status is ignored when frames are available**  \n*File:* `core/src/j2534_loader.cpp`  \n*Lines:* ~537–558  \n\nThe original implementation treated any non‑zero status (`rc != kPtStatusNoError`) as a hard failure regardless of whether a frame was actually returned. This ensured that a corrupt or disconnected channel could not produce spurious frames.  \n\nThe refactor removed that check and only examined `rc` when `num == 0`. Consequently, if the vendor driver reports an error status but still supplies a frame (`num > 0`), the function will silently deliver that frame and return `QT_OK`. This can mask serious transport problems (e.g., device disconnect, corrupted channel) and lead to undefined behaviour downstream.  \n\n**Fix** – Re‑introduce a status check before processing the frame:\n\n```cpp\nif (rc != kPtStatusNoError) {\n    *got_frame = false;\n    if (rc == QTTUNE_PT_STATUS_TIMEOUT) return QT_ERR_VEHICLE_TIMEOUT;\n    if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY) return QT_OK;\n    return QT_ERR_TRANSPORT_HARD_FAILURE;\n}\n```\n\nPlace this before the `num == 0` handling, or keep the original logic and simply add the missing `rc` check when `num > 0`.\n\n**Finding 2 – Unnecessary reliance on vendor‑specific status values**  \n*File:* `core/src/j2534_loader.cpp`  \n*Lines:* ~551–559  \n\nThe code now treats `QTTUNE_PT_STATUS_BUFFER_EMPTY` as a normal condition when `num == 0`. However, when `num > 0` the status is ignored entirely. This asymmetry can lead to inconsistent behaviour across different J2534 backends that may set this status flag in different circumstances. The original logic was simpler and more uniform.  \n\n**Fix** – Handle all status codes consistently, regardless of `num`. If a particular status should be considered benign only when no data is returned, document that explicitly and enforce it in a dedicated helper function.\n\n**Finding 3 – Potential stale fields in `out_frame` when RxStatus indicates an indication**  \n*File:* `core/src/j2534_loader.cpp`  \n*Lines:* ~562–566  \n\nWhen the vendor indicates a TX indication (`QTTUNE_PT_TX_INDICATION | QTTUNE_PT_TX_MSG_TYPE`), the function sets `*got_frame = false` and returns `QT_OK`. However, the frame has already been zeroed earlier, so this is safe. If the zeroing were ever removed or moved, stale data could remain in fields not explicitly overwritten. The original code zeroed the struct before populating it, which prevented this issue.  \n\n**Recommendation** – Keep the zeroing (`*out_frame = qttune_frame_t{};`) immediately before any field assignments, and consider adding a comment reminding future maintainers that this must happen before any conditional returns that may leave the struct partially filled.\n\n**Finding 4 – No race or concurrency issues detected**  \nThe function is purely single‑threaded and operates on the provided pointers. No shared mutable state is accessed, so there are no race conditions introduced by the refactor.\n\n**Conclusion**  \nThe primary concern is the omission of the error‑status check for cases where frames are returned. This can allow corrupted data to be passed to higher layers and undermine the reliability guarantees of the J2534 loader. The other issues are minor and relate to consistency and documentation rather than outright bugs.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 1254,
+      "eval_count": 2563,
+      "thinking_chars": 7348,
+      "wall_s": 61.4
+    }
+  }
+}

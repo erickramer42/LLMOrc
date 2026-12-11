@@ -1,0 +1,46 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070138_0feea4",
+    "created_utc": "2026-11-22T07:01:38.984119+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "N",
+    "fixture": "coalescing_e0c4c31",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b",
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)"
+  },
+  "outputs": {
+    "reply": "1. app/qttunebridge.cpp:340. handleFrameInternal passes a hardcoded length of 8 to qttune_decode_signal rather than the frame's data_length. A frame shorter than 8 bytes is decoded from bytes past its payload, and a CAN FD frame longer than 8 bytes never has the signals beyond byte 8 decoded.\n\n2. app/qttunebridge.cpp:336. handleFrameInternal clears m_stagingBuffer before decoding each frame. The buffer is meant to accumulate values until the coalescing tick flushes it, so clearing it per frame means each flush holds only the last frame's signals, and every earlier frame in the 100 ms window is discarded.\n\n3. app/qttunebridge.cpp:349. Dropped frames are counted in onFrame once m_inFlightFrames reaches MaxInFlightFrames, but the comparison with m_lastReportedDropped and the droppedFramesChanged signal happen only in handleFrameInternal. While the backlog is saturated, frames are being dropped instead of queued, so handleFrameInternal does not run for them and the drop count is not reported until the backlog drains.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. app/qttunebridge.cpp:340. handleFrameInternal passes a hardcoded length of 8 to qttune_decode_signal rather than the frame's data_length. A frame shorter than 8 bytes is decoded from bytes past its payload, and a CAN FD frame longer than 8 bytes never has the signals beyond byte 8 decoded.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "",
+        "cites_line": true
+      },
+      {
+        "claim": "2. app/qttunebridge.cpp:336. handleFrameInternal clears m_stagingBuffer before decoding each frame. The buffer is meant to accumulate values until the coalescing tick flushes it, so clearing it per frame means each flush holds only the last frame's signals, and every earlier frame in the 100 ms window is discarded.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "",
+        "cites_line": true
+      },
+      {
+        "claim": "3. app/qttunebridge.cpp:349. Dropped frames are counted in onFrame once m_inFlightFrames reaches MaxInFlightFrames, but the comparison with m_lastReportedDropped and the droppedFramesChanged signal happen only in handleFrameInternal. While the backlog is saturated, frames are being dropped instead of queued, so handleFrameInternal does not run for them and the drop count is not reported until the backlog drains.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

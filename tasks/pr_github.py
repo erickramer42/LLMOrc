@@ -55,6 +55,7 @@ class NotGreen(TaskError):
 
 def _pull(data: dict) -> dict:
     return {"number": data.get("number"), "state": data["state"], "draft": bool(data.get("draft")),
+            "merged": bool(data.get("merged_at")), "merge_sha": data.get("merge_commit_sha"),
             "head": data["head"]["sha"], "base": data["base"]["sha"],
             "labels": [label["name"] for label in data.get("labels") or []],
             "author": (data.get("user") or {}).get("login")}

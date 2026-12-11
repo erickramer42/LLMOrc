@@ -1,0 +1,76 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071444_ad552d",
+    "created_utc": "2026-11-22T07:14:44.558371+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "9cd47876ddd2ee0571336f85ecc256ed7ac918a7d59c773537af8163e7057102",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n1. **`core/src/j2534_transport.cpp:207` and `:234–240`: the cadence is not actually absolute-deadline.** `cycle_start` is re-sampled from `steady_clock::now()` at the top of every iteration, so each deadline is relative to when that iteration began, not chained from the previous deadline. This absorbs drain cost within a single cycle, but two kinds of delay still accumulate:\n   - `sleep_until` oversleep. On Windows, timer granularity is often about 15.6 ms, which is the primary target.\n   - Any cycle that overruns 100 ms.\n\n   Each such delay permanently pushes back every later request, so the cadence drifts, which is what the comment says cannot happen. Use `deadline += 100ms` (with resync on large overrun) for a true absolute schedule.\n\n2. **`core/src/j2534_transport.cpp:211`: the return value of `qttune_sched_next` is ignored.** If it fails, `pid` stays `0` and the worker sends a Mode 01 PID 0x00 request (\"supported PIDs\") every cycle. Nothing indicates the failure. The worker should check the return value and skip the write, or treat the failure as fatal.\n\n3. **`core/src/j2534_transport.cpp:211–221`: the scheduler advances even when the write fails.** The retained comment says \"A failed send retries next cycle.\" In scheduler mode that is false: `sched_next` has already rotated, so the next cycle requests a different PID. A transient write failure silently skips that PID for a whole rotation (about 800 ms with 8 PIDs). Either advance only on a successful write or fix the comment.\n\n4. **`core/src/j2534_transport.cpp:526`: lock-free read of `t->session->active_signal_set`.** The read happens at start time, and the comment relies on the set being \"frozen\" and on the session_create reorder. Nothing in this diff enforces that the set cannot change, for example when a profile registers later or the set is swapped on a running session. If the session guards that field with a lock elsewhere, this read is a data race. Also, `j2534_start` receives `session` but ignores it in favor of `t->session`, so the two could diverge.\n\n5. **`core/src/j2534_transport.cpp:527–528`: misleading error for a configuration problem.** A missing `?filter=` with a scheduling profile returns `QT_ERR_NO_TRANSPORT`. That code reads as a device or driver absence, not a configuration error. The caller gets no hint that `?filter=` is required (no last-error or log). An invalid-argument or config status would be more accurate.\n\n6. **`core/src/j2534_transport.cpp:229` (drain loop): late responses are mis-paced.** With a 20 ms drain timeout and break-on-first-empty, an ECU answering after 20 ms has its response read in the next cycle's drain. By then the next PID's request has already gone out. Callbacks dispatch by frame content, so data isn't corrupted. However, the comment's \"one response per request\" model doesn't hold, and responses can queue up under steady slow-ECU conditions. This is worth noting as a BENCH item rather than assuming 20 ms is enough.\n\n7. **`core/src/j2534_transport.cpp:158`: `pump_one` may have external linkage.** It is declared as a plain non-static function. Unless it sits inside an anonymous namespace (not visible in the diff), that generic name risks ODR or link collisions with other translation units. Make it `static` or put it in the anonymous namespace.\n\n8. **`core/src/j2534_transport.cpp:7–9` and `:510–515`: no tests cover the new paths.** Scheduler mode, the drain budget, and the rx-filter coupling check have no tests in this PR. Coverage is deferred to \"Phase 5 obd2 harness tests,\" and the start path is described as inert until then. Findings 1–3 would go undetected until then. At minimum, add a fake-driven test that populates a signal set and asserts PID rotation, the drain cap, and the `QT_ERR_*` return when there is no filter.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`core/src/j2534_transport.cpp:207` and `:234–240`: the cadence is not actually absolute-deadline.** `cycle_start` is re-sampled from `steady_clock::now()` at the top of every iteration, so each deadline is relative to when that iteration began, not chained from the previous deadline. This absorbs drain cost within a single cycle, but two kinds of delay still accumulate:\n   - `sleep_until` oversleep. On Windows, timer granularity is often about 15.6 ms, which is the primary target.\n   - Any cycle that overruns 100 ms.\n\n   Each such delay permanently pushes back every later request, so the cadence drifts, which is what the comment says cannot happen. Use `deadline += 100ms` (with resync on large overrun) for a true absolute schedule.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:207",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **`core/src/j2534_transport.cpp:211`: the return value of `qttune_sched_next` is ignored.** If it fails, `pid` stays `0` and the worker sends a Mode 01 PID 0x00 request (\"supported PIDs\") every cycle. Nothing indicates the failure. The worker should check the return value and skip the write, or treat the failure as fatal.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:211",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **`core/src/j2534_transport.cpp:211–221`: the scheduler advances even when the write fails.** The retained comment says \"A failed send retries next cycle.\" In scheduler mode that is false: `sched_next` has already rotated, so the next cycle requests a different PID. A transient write failure silently skips that PID for a whole rotation (about 800 ms with 8 PIDs). Either advance only on a successful write or fix the comment.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:211–221",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **`core/src/j2534_transport.cpp:526`: lock-free read of `t->session->active_signal_set`.** The read happens at start time, and the comment relies on the set being \"frozen\" and on the session_create reorder. Nothing in this diff enforces that the set cannot change, for example when a profile registers later or the set is swapped on a running session. If the session guards that field with a lock elsewhere, this read is a data race. Also, `j2534_start` receives `session` but ignores it in favor of `t->session`, so the two could diverge.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:526",
+        "cites_line": true
+      },
+      {
+        "claim": "5. **`core/src/j2534_transport.cpp:527–528`: misleading error for a configuration problem.** A missing `?filter=` with a scheduling profile returns `QT_ERR_NO_TRANSPORT`. That code reads as a device or driver absence, not a configuration error. The caller gets no hint that `?filter=` is required (no last-error or log). An invalid-argument or config status would be more accurate.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:527–528",
+        "cites_line": true
+      },
+      {
+        "claim": "6. **`core/src/j2534_transport.cpp:229` (drain loop): late responses are mis-paced.** With a 20 ms drain timeout and break-on-first-empty, an ECU answering after 20 ms has its response read in the next cycle's drain. By then the next PID's request has already gone out. Callbacks dispatch by frame content, so data isn't corrupted. However, the comment's \"one response per request\" model doesn't hold, and responses can queue up under steady slow-ECU conditions. This is worth noting as a BENCH item rather than assuming 20 ms is enough.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:229",
+        "cites_line": true
+      },
+      {
+        "claim": "7. **`core/src/j2534_transport.cpp:158`: `pump_one` may have external linkage.** It is declared as a plain non-static function. Unless it sits inside an anonymous namespace (not visible in the diff), that generic name risks ODR or link collisions with other translation units. Make it `static` or put it in the anonymous namespace.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:158",
+        "cites_line": true
+      },
+      {
+        "claim": "8. **`core/src/j2534_transport.cpp:7–9` and `:510–515`: no tests cover the new paths.** Scheduler mode, the drain budget, and the rx-filter coupling check have no tests in this PR. Coverage is deferred to \"Phase 5 obd2 harness tests,\" and the start path is described as inert until then. Findings 1–3 would go undetected until then. At minimum, add a fake-driven test that populates a signal set and asserts PID rotation, the drain cap, and the `QT_ERR_*` return when there is no filter.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:7–9",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

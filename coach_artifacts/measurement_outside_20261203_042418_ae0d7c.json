@@ -1,0 +1,38 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261203_042418_ae0d7c",
+    "created_utc": "2026-12-03T04:24:18.786423+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "init_noops_cf03331",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "c7f100e43777336ffe89556909ad413c5e2f9c4ebe38847b8877678cfc57450e",
+    "proposal": "refactor(core): ecuio_init and ecuio_shutdown are optional no-ops"
+  },
+  "outputs": {
+    "reply": "No findings.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 2581,
+      "eval_count": 9122,
+      "thinking_chars": 41529,
+      "wall_s": 201.8
+    }
+  }
+}

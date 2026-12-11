@@ -1,0 +1,99 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_181013_b9e981",
+    "created_utc": "2026-11-27T18:10:13.313042+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "scheduler_8305420",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "proposal": "feat: ADR-0013 slice 2 — obd2 profile with multi-PID scheduler"
+  },
+  "outputs": {
+    "reply": "**1. Mismatched braces in `j2534_worker` – compile‑time syntax error**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~179 (after the `while` loop).  \nThe `else if (t->poll_pid != 0)` and the following `else` clauses are placed *outside* the `while` loop, so they are not attached to any `if`. This results in a syntax error and makes the poll‑mode and passive‑mode code unreachable. The intended logic (poll and passive handling) should be inside the loop, not after it.\n\n**2. Unreachable poll‑mode and passive‑mode logic**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~182–200.  \nBecause the `else if` chain is outside the loop, the code that sends a Mode‑01 request when `poll_pid` is set, or that simply pumps frames in passive mode, will never execute. In practice, when `sched_mode` is false the worker will only run the drain loop and the 100 ms sleep, ignoring any `poll_pid` configuration.\n\n**3. Missing handling of `poll_pid` when scheduler is not active**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~150–170.  \nThe worker currently only considers `sched_mode`. When `sched_mode` is false, there is no code path that reads a frame in response to a `poll_pid` request. This is a functional regression – a transport started with `?poll=` will not behave as expected.\n\n**4. Incorrect placement of the drain loop for scheduler mode**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~165–175.  \nThe drain loop is executed unconditionally for every cycle, even when `sched_mode` is false. While this does not break functionality (it just wastes reads), it is semantically incorrect and may mask bugs in other modes.\n\n**5. Potential race condition on `t->sched.count`**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~151.  \n`const bool sched_mode = (t->sched.count > 0);` is evaluated once before the loop. If the scheduler configuration could change after the transport starts (e.g., by attaching a new signal set), the worker would not react to the change. While the current design never changes the scheduler after startup, the code is fragile and could misbehave if that assumption ever changes.\n\n**6. Lack of error handling for `pump_one` failures in the drain loop**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~170–175.  \nThe drain loop stops on the first `pump_one` that returns `false`. A `false` can indicate a timeout or a read error. The comment suggests that the first empty read should end the drain, but a read error should likely be handled differently (e.g., log or retry) rather than silently breaking the loop.\n\n**7. `pump_one` does not set `frame.arbitration_id` for unfiltered frames**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~131–141.  \nWhen `t->rx_id == 0`, the frame is dispatched verbatim, but its `arbitration_id` remains zero. This matches the legacy behavior but may be confusing for consumers that expect `arbitration_id` to reflect the CAN ID. It is not a bug per se, but documenting this behavior would help avoid misunderstandings.\n\n**8. `pump_one` ignores frames shorter than the address header**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~135–140.  \nFrames whose data length is less than `J2534_ADDR_LEN` are silently dropped. While this is intentional for ISO‑15765 framing, it may lead to missing frames in test scenarios that purposely send short frames. If the intention is to drop only non‑matching frames, the length check should be part of the filter condition, not a hard skip.\n\n**9. `j2534_start` performs scheduler initialization after connecting**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~426–435.  \nThe scheduler is initialized **after** the J2534 channel is connected. If the connection fails, the scheduler will still be initialized, which is harmless. However, if the scheduler initialization or `sched_from_set` is expensive or could fail, doing it after a successful connect may be suboptimal. The order is not a bug, but it could be clarified.\n\n**10. `j2534_start` does not validate `t->rx_id` before starting the worker**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~432–438.  \nThe code checks `if (sched_mode && t->rx_id == 0)` and returns an error. This guard is correct, but it is only evaluated once. If the transport is later reconfigured to enable scheduling without setting a filter, the worker would start with an invalid configuration. Adding a runtime check inside the worker before dispatch would make the implementation more robust.\n\n---\n\n**Summary**  \nThe most critical issue is the mismatched braces that make the poll and passive modes unreachable, leading to incorrect runtime behavior and a compile error. The other points are either design regressions or potential improvements that should be addressed before merging.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "**1. Mismatched braces in `j2534_worker` – compile‑time syntax error**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~179 (after the `while` loop).  \nThe `else if (t->poll_pid != 0)` and the following `else` clauses are placed *outside* the `while` loop, so they are not attached to any `if`. This results in a syntax error and makes the poll‑mode and passive‑mode code unreachable. The intended logic (poll and passive handling) should be inside the loop, not after it.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "**2. Unreachable poll‑mode and passive‑mode logic**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~182–200.  \nBecause the `else if` chain is outside the loop, the code that sends a Mode‑01 request when `poll_pid` is set, or that simply pumps frames in passive mode, will never execute. In practice, when `sched_mode` is false the worker will only run the drain loop and the 100 ms sleep, ignoring any `poll_pid` configuration.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "**3. Missing handling of `poll_pid` when scheduler is not active**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~150–170.  \nThe worker currently only considers `sched_mode`. When `sched_mode` is false, there is no code path that reads a frame in response to a `poll_pid` request. This is a functional regression – a transport started with `?poll=` will not behave as expected.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "**4. Incorrect placement of the drain loop for scheduler mode**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~165–175.  \nThe drain loop is executed unconditionally for every cycle, even when `sched_mode` is false. While this does not break functionality (it just wastes reads), it is semantically incorrect and may mask bugs in other modes.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "**5. Potential race condition on `t->sched.count`**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~151.  \n`const bool sched_mode = (t->sched.count > 0);` is evaluated once before the loop. If the scheduler configuration could change after the transport starts (e.g., by attaching a new signal set), the worker would not react to the change. While the current design never changes the scheduler after startup, the code is fragile and could misbehave if that assumption ever changes.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "const bool sched_mode = (t->sched.count > 0);",
+        "cites_line": false
+      },
+      {
+        "claim": "**6. Lack of error handling for `pump_one` failures in the drain loop**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~170–175.  \nThe drain loop stops on the first `pump_one` that returns `false`. A `false` can indicate a timeout or a read error. The comment suggests that the first empty read should end the drain, but a read error should likely be handled differently (e.g., log or retry) rather than silently breaking the loop.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "**7. `pump_one` does not set `frame.arbitration_id` for unfiltered frames**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~131–141.  \nWhen `t->rx_id == 0`, the frame is dispatched verbatim, but its `arbitration_id` remains zero. This matches the legacy behavior but may be confusing for consumers that expect `arbitration_id` to reflect the CAN ID. It is not a bug per se, but documenting this behavior would help avoid misunderstandings.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "**8. `pump_one` ignores frames shorter than the address header**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~135–140.  \nFrames whose data length is less than `J2534_ADDR_LEN` are silently dropped. While this is intentional for ISO‑15765 framing, it may lead to missing frames in test scenarios that purposely send short frames. If the intention is to drop only non‑matching frames, the length check should be part of the filter condition, not a hard skip.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "**9. `j2534_start` performs scheduler initialization after connecting**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~426–435.  \nThe scheduler is initialized **after** the J2534 channel is connected. If the connection fails, the scheduler will still be initialized, which is harmless. However, if the scheduler initialization or `sched_from_set` is expensive or could fail, doing it after a successful connect may be suboptimal. The order is not a bug, but it could be clarified.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "**10. `j2534_start` does not validate `t->rx_id` before starting the worker**  \nFile: `core/src/j2534_transport.cpp`  \nLine: ~432–438.  \nThe code checks `if (sched_mode && t->rx_id == 0)` and returns an error. This guard is correct, but it is only evaluated once. If the transport is later reconfigured to enable scheduling without setting a filter, the worker would start with an invalid configuration. Adding a runtime check inside the worker before dispatch would make the implementation more robust.\n\n---\n\n**Summary**  \nThe most critical issue is the mismatched braces that make the poll and passive modes unreachable, leading to incorrect runtime behavior and a compile error. The other points are either design regressions or potential improvements that should be addressed before merging.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "if (sched_mode && t->rx_id == 0)",
+        "cites_line": false
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 3467,
+      "eval_count": 7650,
+      "thinking_chars": 27207,
+      "wall_s": 176.9
+    }
+  }
+}

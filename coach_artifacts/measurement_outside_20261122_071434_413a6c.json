@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071434_413a6c",
+    "created_utc": "2026-11-22T07:14:34.017619+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "8da43f7db70e4ab7ba9939821ac0133e72bcc043d46c28b84263c66d50b21f18",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"The backoff can exceed the 5 s cap. The check runs before the multiply, so 3200 ms doubles to 6400 ms and that full interval is slept before the value is clamped. The sequence is 100, 200, 400, 800, 1600, 3200, 6400, then 5000. The same code appears in all three worker branches.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"backoff_ms = (backoff_ms < J2534_BACKOFF_CAP_MS)\\n                              ? backoff_ms * 2 : J2534_BACKOFF_CAP_MS;\"},\n  {\"claim\": \"The hard-failure state can get stuck permanently. Only a good frame or a TIMEOUT status clears it, and an idle read (QT_OK with got=false) leaves health at HARD_FAILURE. While hard-failed, scheduler and poll modes stop writing requests, so no responses can arrive. If a recovered adapter then reports idle reads as QT_OK instead of TIMEOUT, writes never resume and the worker stays in a 5 s backoff forever.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"if (st == QT_OK) {\\n        return;   /* idle — nothing to report */\\n    }\"},\n  {\"claim\": \"Hard-failure gating also suppresses the writes whose responses are needed for recovery. In poll and scheduler modes, a good frame can only heal the state if one arrives unsolicited, so recovery depends entirely on the adapter returning a TIMEOUT status.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"if (health != QT_ERR_TRANSPORT_HARD_FAILURE) {\"},\n  {\"claim\": \"Write results are still discarded, so a hard failure returned by the write path never reaches the health state machine. Only read failures are consumed, which leaves the tri-state handling incomplete.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"(void)qttune_j2534_write_frame(t->handle, t->channel, req,\\n                                               sizeof(req), write_flags,\\n                                               0, &written);\"},\n  {\"claim\": \"These new struct fields are never read or written. The worker uses local `health` and `backoff_ms` variables instead. The fields are dead state, and their comments suggest a shared snapshot that does not exist; anyone reading `last_error_state` would always see QT_OK.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"std::atomic<int32_t> last_error_state{QT_OK};\"},\n  {\"claim\": \"A session-level last_error of TIMEOUT is never cleared by idle reads, and a good frame clears last_error only when the worker-local health differs from QT_OK. If last_error was set elsewhere, or health and the session value diverge, the stale error is never cleared.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"if (health != QT_OK) {\\n            t->session->last_error.store(QT_OK);\\n            health = QT_OK;\\n        }\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The backoff can exceed the 5 s cap. The check runs before the multiply, so 3200 ms doubles to 6400 ms and that full interval is slept before the value is clamped. The sequence is 100, 200, 400, 800, 1600, 3200, 6400, then 5000. The same code appears in all three worker branches.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "backoff_ms = (backoff_ms < J2534_BACKOFF_CAP_MS)\n                              ? backoff_ms * 2 : J2534_BACKOFF_CAP_MS;"
+      },
+      {
+        "claim": "The hard-failure state can get stuck permanently. Only a good frame or a TIMEOUT status clears it, and an idle read (QT_OK with got=false) leaves health at HARD_FAILURE. While hard-failed, scheduler and poll modes stop writing requests, so no responses can arrive. If a recovered adapter then reports idle reads as QT_OK instead of TIMEOUT, writes never resume and the worker stays in a 5 s backoff forever.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "if (st == QT_OK) {\n        return;   /* idle — nothing to report */\n    }"
+      },
+      {
+        "claim": "Hard-failure gating also suppresses the writes whose responses are needed for recovery. In poll and scheduler modes, a good frame can only heal the state if one arrives unsolicited, so recovery depends entirely on the adapter returning a TIMEOUT status.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "if (health != QT_ERR_TRANSPORT_HARD_FAILURE) {"
+      },
+      {
+        "claim": "Write results are still discarded, so a hard failure returned by the write path never reaches the health state machine. Only read failures are consumed, which leaves the tri-state handling incomplete.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "(void)qttune_j2534_write_frame(t->handle, t->channel, req,\n                                               sizeof(req), write_flags,\n                                               0, &written);"
+      },
+      {
+        "claim": "These new struct fields are never read or written. The worker uses local `health` and `backoff_ms` variables instead. The fields are dead state, and their comments suggest a shared snapshot that does not exist; anyone reading `last_error_state` would always see QT_OK.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "std::atomic<int32_t> last_error_state{QT_OK};"
+      },
+      {
+        "claim": "A session-level last_error of TIMEOUT is never cleared by idle reads, and a good frame clears last_error only when the worker-local health differs from QT_OK. If last_error was set elsewhere, or health and the session value diverge, the stale error is never cleared.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "if (health != QT_OK) {\n            t->session->last_error.store(QT_OK);\n            health = QT_OK;\n        }"
+      }
+    ],
+    "call": null
+  }
+}

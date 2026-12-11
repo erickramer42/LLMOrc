@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071436_a9cd85",
+    "created_utc": "2026-11-22T07:14:36.515715+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "74baa0a3f27dfdf9053f139118b485a027a1e5afb1028935804d94118ae18a15",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n**1. `core/src/j2534_loader.cpp:537-540, 559-580`: on an error return, `num` is never written, so failures are reported as frames.**\n`num` is set to 1 before the call (line 537). Many J2534 drivers leave `*pNumMsgs` unchanged when they fail with errors such as `ERR_DEVICE_NOT_CONNECTED`, `ERR_INVALID_CHANNEL_ID` or `ERR_FAILED`. The new code only branches on `num == 0`, so in those cases `num` is still 1 and the error branch is skipped. The function then copies whatever `msg` holds (uninitialized or stale data), sets `*got_frame = true` and returns `QT_OK`. The old `rc != kPtStatusNoError` check caught this. Set `num = 0` before the call only if the spec guarantees the driver writes it. More robustly, also treat any `rc` other than no-error, timeout or buffer-empty as a hard failure, whatever `num` says.\n\n**2. `core/src/j2534_loader.cpp:559-580`: real errors are swallowed whenever a message is delivered.**\nEven when `num > 0` is genuine, a nonzero `rc` is thrown away and the caller gets `QT_OK`. A hard failure that comes back with a final message, such as a disconnect, is never reported to the probe or poll loop. This breaks the ADR-0013 degrade-vs-fail distinction that the deleted comment said this function exists to provide. At minimum, a hard-failure `rc` should be kept and returned on the next call, or returned together with the frame.\n\n**3. `core/src/j2534_loader.cpp:559-561`: the stated reason does not support the behavior.**\nThe comment cites PEAK documenting \"RxStatus-bearing reads with success codes\". That backs delivering frames whose `RxStatus` bits are set when `rc == STATUS_NOERROR`. It does not back delivering frames when `rc` is an error code, which is what the code now does for every nonzero `rc`. The only nonzero status where the spec allows data to come back with it is `ERR_TIMEOUT` on a partial read. Accepting data should be limited to `rc ∈ {NOERROR, ERR_TIMEOUT}`.\n\n**4. `core/src/j2534_loader.cpp:563-569`: the indication filter is incomplete and also hides errors.**\n- It drops only `TX_INDICATION` and `TX_MSG_TYPE` (loopback echo). Other non-data indications still reach callers as zero-length or partial frames with `got_frame = true`. Examples are `START_OF_MESSAGE` / ISO 15765 first-frame indications and TX-done style indications. That contradicts the \"same rule as the surrogate child's filter\" claim unless the child also lets these through. That cannot be checked from this diff.\n- When an indication is dropped under a nonzero `rc`, the function returns `QT_OK` with no frame, which hides the error (same root cause as finding 2).\n- An indication returns `QT_OK` with `got_frame = false`, the same result as an idle bus. A caller that backs off on \"no frame\" will wait a full poll interval even though more data may already be queued.\n\n**5. `core/src/j2534_loader.cpp:570`: the documentation for `arbitration_id = 0` was deleted while the behavior stayed.**\nThe removed comment explained that `arbitration_id` is deliberately 0, so the bridge's message-ID gate never matches J2534 frames. The code still does this, and it now looks like a bug or placeholder. The same applies to the removed notes on vendor-defined `timestamp_us` units (line 574) and on why the clamp at line 576 exists. These comments were the \"documented, not silent\" record of deliberate v0.3.0 decisions. Removing them in a refactor is a regression in reviewability, not a cleanup.\n\n**6. PR description vs. diff mismatch.**\nThe description says the shared ring is retired and the surrogate child becomes single-threaded over a pipe. The diff contains none of that: it only changes `qttune_j2534_read_frame` error handling in the direct loader. Either the surrogate changes are missing from the PR, or this behavior change (buffer-empty handling, deliver-under-error, the indication filter) is going in under an unrelated title, which will mislead anyone bisecting later.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "**1. `core/src/j2534_loader.cpp:537-540, 559-580`: on an error return, `num` is never written, so failures are reported as frames.**\n`num` is set to 1 before the call (line 537). Many J2534 drivers leave `*pNumMsgs` unchanged when they fail with errors such as `ERR_DEVICE_NOT_CONNECTED`, `ERR_INVALID_CHANNEL_ID` or `ERR_FAILED`. The new code only branches on `num == 0`, so in those cases `num` is still 1 and the error branch is skipped. The function then copies whatever `msg` holds (uninitialized or stale data), sets `*got_frame = true` and returns `QT_OK`. The old `rc != kPtStatusNoError` check caught this. Set `num = 0` before the call only if the spec guarantees the driver writes it. More robustly, also treat any `rc` other than no-error, timeout or buffer-empty as a hard failure, whatever `num` says.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:537-540, 559-580",
+        "cites_line": true
+      },
+      {
+        "claim": "**2. `core/src/j2534_loader.cpp:559-580`: real errors are swallowed whenever a message is delivered.**\nEven when `num > 0` is genuine, a nonzero `rc` is thrown away and the caller gets `QT_OK`. A hard failure that comes back with a final message, such as a disconnect, is never reported to the probe or poll loop. This breaks the ADR-0013 degrade-vs-fail distinction that the deleted comment said this function exists to provide. At minimum, a hard-failure `rc` should be kept and returned on the next call, or returned together with the frame.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:559-580",
+        "cites_line": true
+      },
+      {
+        "claim": "**3. `core/src/j2534_loader.cpp:559-561`: the stated reason does not support the behavior.**\nThe comment cites PEAK documenting \"RxStatus-bearing reads with success codes\". That backs delivering frames whose `RxStatus` bits are set when `rc == STATUS_NOERROR`. It does not back delivering frames when `rc` is an error code, which is what the code now does for every nonzero `rc`. The only nonzero status where the spec allows data to come back with it is `ERR_TIMEOUT` on a partial read. Accepting data should be limited to `rc ∈ {NOERROR, ERR_TIMEOUT}`.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:559-561",
+        "cites_line": true
+      },
+      {
+        "claim": "**4. `core/src/j2534_loader.cpp:563-569`: the indication filter is incomplete and also hides errors.**\n- It drops only `TX_INDICATION` and `TX_MSG_TYPE` (loopback echo). Other non-data indications still reach callers as zero-length or partial frames with `got_frame = true`. Examples are `START_OF_MESSAGE` / ISO 15765 first-frame indications and TX-done style indications. That contradicts the \"same rule as the surrogate child's filter\" claim unless the child also lets these through. That cannot be checked from this diff.\n- When an indication is dropped under a nonzero `rc`, the function returns `QT_OK` with no frame, which hides the error (same root cause as finding 2).\n- An indication returns `QT_OK` with `got_frame = false`, the same result as an idle bus. A caller that backs off on \"no frame\" will wait a full poll interval even though more data may already be queued.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:563-569",
+        "cites_line": true
+      },
+      {
+        "claim": "**5. `core/src/j2534_loader.cpp:570`: the documentation for `arbitration_id = 0` was deleted while the behavior stayed.**\nThe removed comment explained that `arbitration_id` is deliberately 0, so the bridge's message-ID gate never matches J2534 frames. The code still does this, and it now looks like a bug or placeholder. The same applies to the removed notes on vendor-defined `timestamp_us` units (line 574) and on why the clamp at line 576 exists. These comments were the \"documented, not silent\" record of deliberate v0.3.0 decisions. Removing them in a refactor is a regression in reviewability, not a cleanup.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:570",
+        "cites_line": true
+      },
+      {
+        "claim": "**6. PR description vs. diff mismatch.**\nThe description says the shared ring is retired and the surrogate child becomes single-threaded over a pipe. The diff contains none of that: it only changes `qttune_j2534_read_frame` error handling in the direct loader. Either the surrogate changes are missing from the PR, or this behavior change (buffer-empty handling, deliver-under-error, the indication filter) is going in under an unrelated title, which will mislead anyone bisecting later.",
+        "file": "",
+        "quote": "qttune_j2534_read_frame",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

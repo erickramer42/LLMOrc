@@ -15,15 +15,16 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `indexer.py`, `index_symbols.py`, `index_python.py`, `retrieval.py` | The repo context index and the review-time context pack (`PACK_FORMAT_VERSION`) |
 | `golden_tests.py`, `review_fixtures.py` | The golden suite and its snippets |
 | `repo_context.json` | Havne's committed index, built from the bridge fixture's base `e0c4c31` |
-| `profiles/` | Per-project model-facing texts and layers (`havne`, `toy`) |
+| `profiles/` | Per-project model-facing texts and layers (`havne`, `toy`), and a project's release and fix-pr configs |
 | `mcp_server/` | The MCP server: review and board tools, HTTP with tokens, tenants, audit, metrics, traces, durable jobs, the web API |
-| `tasks/` | The task board (`board.py`, `board_split.py`, `board_context.py`, `board_records.py`, `board_files.py`, `board_handoff.py`, `kinds.py`, `projects.py`), pull request reviews (`pr_*.py`), the worker pool and its budget (`worker_pool.py`, `pool_budget.py`), the cost view |
-| `agent_tools/` | No-model tools for coding agents: log digests, stale binaries, findings checks, mutants, `where`, `ci`, `run`, `review`, `affected`, `moves`, `conflicts` |
+| `tasks/` | The task board (`board.py`, `board_split.py`, `board_context.py`, `board_records.py`, `board_files.py`, `board_handoff.py`, `kinds.py`, `projects.py`), pull request reviews (`pr_*.py`), the worker pool and its budget (`worker_pool.py`, `pool_budget.py`), the local tribunal as a worker (`tribunal_worker.py`), the cost view, drafting a profile (`profile_init.py`), running a pull request's fix plan (`fix_pr_apply.py`, `fix_pr_resolve.py`, `fix_pr_prompts.py`) |
+| `agent_tools/` | No-model tools for coding agents: log digests, stale binaries, findings checks, mutants, `where`, `ci`, `run`, `review`, `affected`, `moves`, `conflicts`, `prs`, `release`, `fix-pr`, `flake-history`, `restack` |
 | `eval_harness/` | The measurement runners, scorers and hand labels behind ADR-0002 |
-| `scripts/` | `run_tasks.py`, `main_pull.py`, `approve_at_green.py`, `token_burn.py`, `comment_check.py`, `adr_check.py`, the pr-watch alert |
+| `scripts/` | `run_tasks.py`, `main_pull.py`, `approve_at_green.py` and its launcher `aag_launch.ps1`, `token_burn.py`, `comment_check.py`, `adr_check.py`, `docs_size.py`, the pr-watch alert |
 | `tests/`, `tests_mcp/` | The regression suite (a fake model at the HTTP layer) and the server's tests |
-| `docs/decisions/` | The ADRs; ADR-0002 is the measurement log |
-| `docs/fixtures/` | Fixtures behind committed records: the bridge diff, corpora, red-team inputs, judge cases, recorded CI answers and job logs (`agent_ci/`) |
+| `docs/decisions/` | The ADRs, as area files and numbered files not yet folded, and their README index; `repo-process.md` holds how the repository records decisions; ADR-0002 is the measurement log |
+| `docs/approval-rules/` | Each project's standing approval rule, in a commit signed by the pinned key (ADR-0063) |
+| `docs/fixtures/` | Fixtures behind committed records: the bridge diff, corpora, red-team inputs, judge cases, recorded CI answers and job logs (`agent_ci/`, `agent_flakes/`), ninja and ctest logs from a Linux host and through a terminal (`agent_run_remote/`) |
 | `coach_artifacts/`, `probe_logs/` | Committed decision and measurement records |
 | `examples/toy/` | A small Python repo for the toy profile |
 | `web/` | The dashboard (React, TypeScript, Vite) |
@@ -39,6 +40,6 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 then `retrieval`, then `debate`, then `golden_tests`, then
 `orchestrator`. `indexer` sits on `index_python`, `index_symbols`,
 `profiles`, `retrieval` and `agent_client`, and only `orchestrator
---index` imports it. `eval_harness`, `tasks` and `agent_tools` sit on
+--index` and `tasks profile-init` import it. `eval_harness`, `tasks` and `agent_tools` sit on
 the core; `mcp_server` on all of them, and nothing in the core imports
 it. `tests/` sits on top.

@@ -1,7 +1,8 @@
-"""Tests of scripts/adr_check.py: the ADR size cap and the ratchet on the files over it."""
+"""Tests of scripts/adr_check.py: ADRs as numbered files and as area-file entries, the measurement shas and the README index."""
 import contextlib
 import importlib.util
 import io
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,8 +12,16 @@ _SPEC = importlib.util.spec_from_file_location("adr_check", ROOT / "scripts" / "
 adr_check = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(adr_check)
 
-OLD = "docs/decisions/0001-old.md"
-SUB = "docs/decisions/0002/m01-section.md"
+D = "docs/decisions/"
+OLD = D + "0001-old.md"
+NEW = D + "0002-new.md"
+AREA = D + "area.md"
+OTHER = D + "other.md"
+MEAS = D + "measurements.md"
+INDEX = D + "README.md"
+ROWS = "| # | Decision | Status |\n|---|---|---|\n"
+ROW1 = "| [0001](0001-old.md) | Old | Accepted |\n"
+SHA = "a" * 40
 
 
 def adr(status="Accepted", supersedes=None):
@@ -22,34 +31,78 @@ def adr(status="Accepted", supersedes=None):
     return "\n".join(head) + "\n"
 
 
+def entry(num, status="Accepted", supersedes=None, title="Title"):
+    lines = [f"## ADR-{num}: {title}", "", f"Status: {status}", "Date: 2026-12-11"]
+    if supersedes:
+        lines.append(f"Supersedes: {supersedes}")
+    return "\n".join(lines) + "\n\nWhy.\n\n"
+
+
+def area(*entries, name="Area"):
+    return f"# {name}\n\nScope.\n\n" + "".join(entries)
+
+
+def measurement(num, status="Accepted", registered=SHA):
+    lines = [f"## M-{num}: Title", "", f"Status: {status}"]
+    if registered is not None:
+        lines.append(f"Registered: {registered}")
+    return "\n".join(lines) + "\n\nPrediction.\n\n"
+
+
+def section(name, *bullets):
+    return f"## [{name.title()}]({name}.md)\n\nScope.\n\n" + "".join(f"- {b}\n" for b in bullets) + "\n"
+
+
 class AdrCheckTests(unittest.TestCase):
-    def tree(self, sizes):
+    def tree(self, files):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         (root / "docs" / "decisions").mkdir(parents=True)
-        for rel, n in sizes.items():
+        for rel, text in files.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (root / rel).write_text("x\n" * n, encoding="utf-8")
+            (root / rel).write_text(text, encoding="utf-8")
         return root
 
-    def test_size_cap_and_ratchet(self):
+    def check(self, func, files, want):
+        got = func(self.tree(files))
+        self.assertEqual(len(got), len(want), got)
+        for part in want:
+            self.assertTrue(any(part in line for line in got), (part, got))
+
+    def test_every_number_appears_once(self):
         cases = [
-            ("new file at the cap", {OLD: 10}, {}, []),
-            ("new file over the cap", {OLD: 11}, {}, ["over the 10-line cap"]),
-            ("section file over the cap", {SUB: 11}, {}, ["over the 10-line cap"]),
-            ("ratcheted file at its record", {OLD: 15}, {OLD: 15}, []),
-            ("ratcheted file grown", {OLD: 16}, {OLD: 15}, ["over its ratchet of 15"]),
-            ("ratcheted file shrunk", {OLD: 12}, {OLD: 15}, ["set its RATCHET entry in scripts/adr_check.py to 12"]),
-            ("ratcheted file within the cap", {OLD: 9}, {OLD: 15}, ["remove its RATCHET entry"]),
-            ("ratchet entry of no file", {}, {OLD: 15}, ["not an ADR file"]),
+            ("numbered and area", {OLD: adr(), AREA: area(entry("0002"))}, []),
+            ("two areas", {AREA: area(entry("0002")), OTHER: area(entry("0003"))}, []),
+            ("numbered file and entry", {OLD: adr(), AREA: area(entry("0001"))},
+             ["ADR-0001 appears 2 times, in 0001-old.md, area.md: keep one"]),
+            ("two entries in two areas", {AREA: area(entry("0002")), OTHER: area(entry("0002"))},
+             ["ADR-0002 appears 2 times, in area.md, other.md"]),
+            ("two entries in one area", {AREA: area(entry("0002"), entry("0002"))},
+             ["ADR-0002 appears 2 times, in area.md, area.md"]),
+            ("two measurements", {MEAS: area(measurement("01"), measurement("01"))},
+             ["M-01 appears 2 times"]),
+            ("a prose heading is not an entry", {AREA: area("## Notes\n\nADR-0001: text\n")}, []),
         ]
-        for name, sizes, ratchet, want in cases:
+        for name, files, want in cases:
             with self.subTest(name):
-                got = adr_check.size_problems(self.tree(sizes), ratchet=ratchet, cap=10)
-                self.assertEqual(len(got), len(want), got)
-                for line, part in zip(got, want):
-                    self.assertIn(part, line)
+                self.check(adr_check.number_problems, files, want)
+
+    def test_a_status_line_on_each(self):
+        cases = [
+            ("numbered", {OLD: adr()}, []),
+            ("numbered without", {OLD: "# ADR\n\nDate: 2026-12-04\n"}, ["ADR-0001 in 0001-old.md has no Status line"]),
+            ("entry", {AREA: area(entry("0002"))}, []),
+            ("entry without", {AREA: area("## ADR-0002: T\n\nDate: 2026-12-11\n\n" + entry("0003"))},
+             ["ADR-0002 in area.md has no Status line: add"]),
+            ("status of the next entry is not borrowed", {AREA: area("## ADR-0002: T\n\n", entry("0003"))},
+             ["ADR-0002 in area.md has no Status line"]),
+            ("measurement without", {MEAS: area("## M-01: T\n\nRegistered: x\n")},
+             ["M-01 in measurements.md has no Status line"]),
+        ]
+        for name, files, want in cases:
+            with self.subTest(name):
+                self.check(adr_check.status_problems, files, want)
 
     def test_supersede_links_agree_both_ways(self):
         cases = [
@@ -68,23 +121,140 @@ class AdrCheckTests(unittest.TestCase):
         ]
         for name, old, new, want in cases:
             with self.subTest(name):
-                root = self.tree({})
-                (root / "docs/decisions/0002-new.md").write_text(new, encoding="utf-8")
+                files = {NEW: new}
                 if old is not None:
-                    (root / OLD).write_text(old, encoding="utf-8")
-                got = adr_check.supersede_problems(root)
+                    files[OLD] = old
+                self.check(adr_check.supersede_problems, files, want)
+
+    def test_supersede_links_hold_across_both_forms(self):
+        cases = [
+            ("numbered old, entry new", {OLD: adr("Superseded by ADR-0002"), AREA: area(entry("0002", supersedes="ADR-0001"))}, []),
+            ("entry old, numbered new", {AREA: area(entry("0001", "Superseded by ADR-0002")), NEW: adr(supersedes="ADR-0001")}, []),
+            ("entry old, entry new", {AREA: area(entry("0001", "Superseded by ADR-0002"), entry("0002", supersedes="ADR-0001"))}, []),
+            ("entry old, other area new",
+             {AREA: area(entry("0001", "Superseded by ADR-0002")), OTHER: area(entry("0002", supersedes="ADR-0001"))}, []),
+            ("numbered old status not set", {OLD: adr(), AREA: area(entry("0002", supersedes="ADR-0001"))},
+             ["set ADR-0001's Status to `Superseded by ADR-0002`"]),
+            ("entry old status not set", {AREA: area(entry("0001"), entry("0002", supersedes="ADR-0001"))},
+             ["set ADR-0001's Status to `Superseded by ADR-0002`"]),
+            ("entry new lacks its line", {OLD: adr("Superseded by ADR-0002"), AREA: area(entry("0002"))},
+             ["give ADR-0002 a `Supersedes: ADR-0001` line"]),
+            ("entry names an ADR that is gone", {AREA: area(entry("0002", supersedes="ADR-0001"))},
+             ["ADR-0001, which doesn't exist"]),
+            ("entry names a successor that is gone", {AREA: area(entry("0001", "Superseded by ADR-0009"))},
+             ["give ADR-0009 a `Supersedes: ADR-0001` line"]),
+        ]
+        for name, files, want in cases:
+            with self.subTest(name):
+                self.check(adr_check.supersede_problems, files, want)
+
+    def test_a_measurement_registers_a_sha_that_is_an_ancestor_of_head(self):
+        root = self.tree({})
+        git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
+                                         *a], capture_output=True, text=True, check=True).stdout.strip()
+        git("init", "-q")
+        git("commit", "-q", "--allow-empty", "-m", "first")
+        first = git("rev-parse", "HEAD")
+        git("commit", "-q", "--allow-empty", "-m", "second")
+        head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "side", first)
+        git("commit", "-q", "--allow-empty", "-m", "side")
+        side = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-")
+        cases = [
+            ("the first commit", first, []),
+            ("head itself", head, []),
+            ("not a commit", SHA, ["registers aaaaaaaaaaaa, which isn't a commit here"]),
+            ("a commit off this branch", side, [f"registers {side[:12]}, which isn't an ancestor of HEAD"]),
+            ("a short sha", first[:12], ["has no `Registered: <full sha>` line"]),
+            ("no line", None, ["has no `Registered: <full sha>` line"]),
+        ]
+        for name, registered, want in cases:
+            with self.subTest(name):
+                (root / MEAS).parent.mkdir(parents=True, exist_ok=True)
+                (root / MEAS).write_text(area(measurement("01", registered=registered)), encoding="utf-8")
+                got = adr_check.measurement_problems(root)
                 self.assertEqual(len(got), len(want), got)
                 for part in want:
                     self.assertTrue(any(part in line for line in got), (part, got))
 
-    def test_the_repository_passes_and_an_over_cap_tree_names_the_fix(self):
-        root = self.tree({OLD: adr_check.CAP + 1})
+    def test_index_matches_the_numbered_files(self):
+        cases = [
+            ("agrees", adr(), ROWS + ROW1, []),
+            ("long status reduced to its kind", adr("Accepted. A running log"), ROWS + ROW1, []),
+            ("superseded lists its ADRs",
+             adr("Superseded by ADR-0003 in a rule and ADR-0004 in another; the rest stands"),
+             ROWS + "| [0001](0001-old.md) | Old | Superseded by ADR-0003, ADR-0004 |\n", []),
+            ("no index", adr(), None, ["README.md: missing: add the index"]),
+            ("file not in the index", adr(), ROWS, ["ADR-0001 is not in docs/decisions/README.md: add a row"]),
+            ("row of a gone file", adr(), ROWS + ROW1 + "| [0007](0007-gone.md) | Gone | Accepted |\n",
+             ["row 0007 has no ADR file: remove the row"]),
+            ("row links the wrong file", adr(), ROWS + "| [0001](0009-other.md) | Old | Accepted |\n",
+             ["row 0001 links 0009-other.md, which isn't ADR-0001's file: fix the link"]),
+            ("status differs", adr("Superseded by ADR-0002"), ROWS + ROW1,
+             ["row 0001 says `Accepted` but ADR-0001's Status is `Superseded by ADR-0002`: set the row's Status"]),
+        ]
+        for name, text, index, want in cases:
+            with self.subTest(name):
+                files = {OLD: text}
+                if index is not None:
+                    files[INDEX] = index
+                self.check(adr_check.index_problems, files, want)
+
+    def test_a_row_links_its_own_numbered_file(self):
+        rows = ROWS + "| [0001](0002-new.md) | Old | Accepted |\n| [0002](0002-new.md) | New | Accepted |\n"
+        self.check(adr_check.index_problems, {OLD: adr(), NEW: adr(), INDEX: rows},
+                   ["row 0001 links 0002-new.md, which isn't ADR-0001's file: fix the link"])
+
+    def test_index_matches_the_area_files(self):
+        two = {AREA: area(entry("0002"), entry("0003"))}
+        cases = [
+            ("agrees", two, section("area", "One (0002)", "Two (0003)"), []),
+            ("agrees with numbered rows below", {**two, OLD: adr()},
+             section("area", "One (0002)", "Two (0003)") + ROWS + ROW1, []),
+            ("entry not listed", two, section("area", "One (0002)"),
+             ["area.md entry 0003 is not in docs/decisions/README.md: add `- <title> (0003)`"]),
+            ("bullet of no entry", two, section("area", "One (0002)", "Two (0003)", "Gone (0009)"),
+             ["area.md lists 0009, which has no entry there: remove the bullet"]),
+            ("bullet under the wrong file", {**two, OTHER: area(entry("0004"))},
+             section("area", "One (0002)", "Two (0003)", "Four (0004)") + section("other"),
+             ["area.md lists 0004, which has no entry there", "other.md entry 0004 is not in"]),
+            ("file not in the index", two, "",
+             ["area.md is not in docs/decisions/README.md: add `## [<Area>](area.md)`"]),
+            ("section of no file", {}, section("gone", "One (0002)"),
+             ["section links gone.md, which isn't an area file: fix the link"]),
+            ("measurement entry listed", {MEAS: area(measurement("01"))}, section("measurements", "Title (M-01)"), []),
+            ("measurement entry not listed", {MEAS: area(measurement("01"))}, section("measurements"),
+             ["measurements.md entry M-01 is not in docs/decisions/README.md: add `- <title> (M-01)`"]),
+            ("a bullet in prose above the sections is not listed", two,
+             "- Intro (0002)\n\n" + section("area", "One (0002)", "Two (0003)"), []),
+        ]
+        for name, files, index, want in cases:
+            with self.subTest(name):
+                self.check(adr_check.index_problems, {**files, INDEX: "# Index\n\nRule.\n\n" + index}, want)
+
+    def test_main_runs_every_check_and_the_repository_passes(self):
+        cases = [
+            ("duplicate", {OLD: adr(), AREA: area(entry("0001")), INDEX: ROWS + ROW1 + section("area", "T (0001)")},
+             "ADR-0001 appears 2 times"),
+            ("no status", {AREA: area("## ADR-0002: T\n\n"), INDEX: section("area", "T (0002)")},
+             "ADR-0002 in area.md has no Status line"),
+            ("supersede", {OLD: adr(), AREA: area(entry("0002", supersedes="ADR-0001")),
+                           INDEX: ROWS + ROW1 + section("area", "T (0002)")},
+             "set ADR-0001's Status"),
+            ("measurement", {MEAS: area(measurement("01")), INDEX: section("measurements", "T (M-01)")},
+             "which isn't a commit here"),
+            ("index", {AREA: area(entry("0002")), INDEX: ""}, "area.md is not in docs/decisions/README.md"),
+        ]
+        for name, files, want in cases:
+            with self.subTest(name):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(adr_check.main([str(self.tree(files))]), 1)
+                self.assertIn(want, out.getvalue())
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(adr_check.main([str(root)]), 1)
             self.assertEqual(adr_check.main([str(ROOT)]), 0, out.getvalue())
-        self.assertIn("a section file of its own", out.getvalue())
-        self.assertIn("a new short ADR that supersedes this one", out.getvalue())
 
 
 if __name__ == "__main__":

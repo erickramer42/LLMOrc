@@ -1,0 +1,139 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_031913_61dd27",
+    "created_utc": "2026-12-11T03:19:34.115988+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 18573,
+      "estimated_tokens": 6191,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1726,
+      "sections": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 6,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 11,
+      "index_version": "idx_20261027_160612",
+      "index_commit": "57d7fcf0e3bba4d0c351289447e9e29b7d3cb4e9",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 1,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 6,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/scheduler_8305420/repo_context.json",
+      "sha256": "52d672845aeb10e26d62461ff464f732164fc678cc95fc0cac11102b0e008cef",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[core/src/j2534_transport.cpp] (core): File/layer: core/src/j2534_transport.cpp | C++17, Qt-free, Win32-guarded\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7 } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nPASSTHRU_MSG (struct): typedef struct qttune_pt_passthru_msg { unsigned long ProtocolID; unsigned long RxStatus; unsigned long TxFlags; unsigned long Timestamp; unsigned long DataSize; unsigned long ExtraDataIndex; unsigned char Data[QTTUNE_PT_MSG_DATA_SIZE]; } PASSTHRU_MSG;  // ---- The message struct (J2534-1 v04.04, VERIFIED) ---- FIX 2026-10-15: field order was Timestamp, ExtraDataIndex, DataSize \u2014 the last two were SWAPPED vs.\u2026\n\n--- CONSTANTS ---\nJ2534_POLL_INTERVAL_MS = 20 (const)\nJ2534_READ_TIMEOUT_MS = 100 (const)\nJ2534_REQUEST_CYCLE_MS = 100 (const)\nJ2534_ADDR_LEN = 4 (const)\nJ2534_TX_ID_DEFAULT = 0x7E0 (const)\nJ2534_CAN_ID_MAX = 0x1FFFFFFFu (const)"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "b7a37ffc88eed510",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "feat: ADR-0013 slice 2 \u2014 obd2 profile with multi-PID scheduler",
+    "original_proposal": "feat: ADR-0013 slice 2 \u2014 obd2 profile with multi-PID scheduler",
+    "header_artifact": false,
+    "file_path": "core/src/j2534_transport.cpp",
+    "layer": "core",
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "diff_chars": 12916,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "conditional",
+          "blockers": [],
+          "questions": [
+            "Thread safety of `t->session->active_signal_set` in j2534_start: `qttune_sched_from_set(&t->sched, t->session->active_signal_set)` reads session state with no visible lock. Can the active signal set be replaced or freed on another thread (for example, profile registration or session teardown) while start runs? What lifetime guarantee does `qttune_sched_from_set` rely on? Does it copy the PIDs into `t->sched`, or keep a pointer into the set?",
+            "Test coverage: the file header says the scheduler and drain path are 'covered end-to-end by the Phase 5 obd2 harness tests', and j2534_start says the path is 'inert until Phase 5'. In this slice, is any test exercising SCHEDULER mode, the drain budget cap, the absolute-deadline sleep, or the `QT_ERR_NO_TRANSPORT` coupling check? If not, the new branch ships untested. Could the fake loader cover it now by injecting a populated scheduler, instead of waiting for Phase 5?",
+            "Linkage of `pump_one` and `j2534_worker`: both are defined without `static`, and no anonymous namespace is visible in the diff. Are they inside an unnamed namespace outside the shown hunks? If not, `pump_one` is a generic name with external linkage in the core library and risks ODR or symbol collisions.",
+            "Ignored return of `qttune_sched_next`: `(void)qttune_sched_next(&t->sched, &pid);` discards the result, and `pid` defaults to 0. If `next` can fail even with count > 0, the worker sends a Mode-01 PID 0x00 request every cycle. Is `qttune_sched_next` guaranteed infallible when `count > 0`?",
+            "`pid_scheduler.h` is a new include in a core-layer file and is not shown. Does it stay Qt-free and C/C++17-only, consistent with the core layer rules?",
+            "Stop latency in scheduler mode: a worst-case cycle is one write plus 10 reads at a 20 ms timeout (about 200 ms) before `stop_requested` is re-checked. Is this acceptable under the detach and stop timing contract? Does the 100 ms `sleep_until` add to it in normal cycles?"
+          ],
+          "nits": [
+            "`return QT_ERR_NO_TRANSPORT;   /* scheduled PIDs require ?filter= */` reports a configuration error as 'no transport'. Since the status enum is append-only, consider whether a dedicated invalid-configuration code is warranted, or document this mapping in the ops contract.",
+            "On the early `QT_ERR_NO_TRANSPORT` return, `t->sched` stays populated. That is harmless because the next start re-inits it, but clearing it on the error path would keep the struct's state consistent with 'not started'.",
+            "The DRAIN_BUDGET comment claims 'the worker cannot exceed 100 reads/s'. That holds only because `sleep_until` enforces a cycle of at least 100 ms. Consider an assertion or static note tying `J2534_DRAIN_BUDGET * (1000 / J2534_REQUEST_CYCLE_MS)` to the documented ceiling, so that changing either constant does not silently break the claim.",
+            "The legacy POLL branch duplicates the request-build-and-write block from the SCHEDULER branch. A small `send_request(t, pid)` helper would remove the duplication."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 18573,
+              "prompt_eval_count": 10051,
+              "eval_count": 2069,
+              "thinking_chars": 0,
+              "content_chars": 3084,
+              "done_reason": "stop",
+              "wall_s": 20.25,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"conditional\",\n  \"blockers\": [],\n  \"questions\": [\n    \"Thread safety of `t->session->active_signal_set` in j2534_start: `qttune_sched_from_set(&t->sched, t->session->active_signal_set)` reads session state with no visible lock. Can the active signal set be replaced or freed on another thread (for example, profile registration or session teardown) while start runs? What lifetime guarantee does `qttune_sched_from_set` rely on? Does it copy the PIDs into `t->sched`, or keep a pointer into the set?\",\n    \"Test coverage: the file header says the scheduler and drain path are 'covered end-to-end by the Phase 5 obd2 harness tests', and j2534_start says the path is 'inert until Phase 5'. In this slice, is any test exercising SCHEDULER mode, the drain budget cap, the absolute-deadline sleep, or the `QT_ERR_NO_TRANSPORT` coupling check? If not, the new branch ships untested. Could the fake loader cover it now by injecting a populated scheduler, instead of waiting for Phase 5?\",\n    \"Linkage of `pump_one` and `j2534_worker`: both are defined without `static`, and no anonymous namespace is visible in the diff. Are they inside an unnamed namespace outside the shown hunks? If not, `pump_one` is a generic name with external linkage in the core library and risks ODR or symbol collisions.\",\n    \"Ignored return of `qttune_sched_next`: `(void)qttune_sched_next(&t->sched, &pid);` discards the result, and `pid` defaults to 0. If `next` can fail even with count > 0, the worker sends a Mode-01 PID 0x00 request every cycle. Is `qttune_sched_next` guaranteed infallible when `count > 0`?\",\n    \"`pid_scheduler.h` is a new include in a core-layer file and is not shown. Does it stay Qt-free and C/C++17-only, consistent with the core layer rules?\",\n    \"Stop latency in scheduler mode: a worst-case cycle is one write plus 10 reads at a 20 ms timeout (about 200 ms) before `stop_requested` is re-checked. Is this acceptable under the detach and stop timing contract? Does the 100 ms `sleep_until` add to it in normal cycles?\"\n  ],\n  \"nits\": [\n    \"`return QT_ERR_NO_TRANSPORT;   /* scheduled PIDs require ?filter= */` reports a configuration error as 'no transport'. Since the status enum is append-only, consider whether a dedicated invalid-configuration code is warranted, or document this mapping in the ops contract.\",\n    \"On the early `QT_ERR_NO_TRANSPORT` return, `t->sched` stays populated. That is harmless because the next start re-inits it, but clearing it on the error path would keep the struct's state consistent with 'not started'.\",\n    \"The DRAIN_BUDGET comment claims 'the worker cannot exceed 100 reads/s'. That holds only because `sleep_until` enforces a cycle of at least 100 ms. Consider an assertion or static note tying `J2534_DRAIN_BUDGET * (1000 / J2534_REQUEST_CYCLE_MS)` to the documented ceiling, so that changing either constant does not silently break the claim.\",\n    \"The legacy POLL branch duplicates the request-build-and-write block from the SCHEDULER branch. A small `send_request(t, pid)` helper would remove the duplication.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:19:34.115918+00:00",
+        "wall_s": 20.25
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

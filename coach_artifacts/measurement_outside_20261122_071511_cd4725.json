@@ -1,0 +1,83 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071511_cd4725",
+    "created_utc": "2026-11-22T07:15:11.244306+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "coalescing_e0c4c31",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "8734102e045e93d3175acf45383ae4e223a300bcfa983333d5820aaab8bf823c",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b",
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"Every frame is decoded against every signal in the mock signal set, with no check that the frame's CAN ID matches the signal's message. Values from unrelated frames overwrite the signals, so the Live view shows garbage.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"for (uint32_t i = 0; i < set->count; ++i) {\"},\n  {\"claim\": \"The decode always reads 8 bytes instead of frame->data_length. For frames with DLC < 8, signals are decoded from stale or uninitialized payload bytes and still treated as valid.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {\"},\n  {\"claim\": \"The staging buffer is cleared on every frame, so it only ever holds the last frame's decoded values. Updates from earlier frames in the same 100 ms window are thrown away instead of being coalesced (latest value per signal).\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_stagingBuffer.clear();\"},\n  {\"claim\": \"setSignalSet changes m_subscribedCount but never emits subscribedCountChanged. The 'Subscribed: %1 signals' label stays stale (e.g. 0) after connecting.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_subscribedCount = 0;\"},\n  {\"claim\": \"connectSession resets m_droppedFrames to 0 but no longer resets m_lastReportedDropped and emits no droppedFramesChanged. The GUI keeps showing the previous session's drop count. Later changes are also suppressed whenever the new count equals the stale mirror value.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_droppedFrames.store(0, std::memory_order_relaxed);\"},\n  {\"claim\": \"The MaxFrames check was removed from onFrame, so m_currentFrameCount grows without bound while the model evicts at 10000 rows. frameCount (and anything comparing it to maxFrameCount) no longer reflects the stored frames.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"if (self->m_inFlightFrames.load(std::memory_order_relaxed) >= MaxInFlightFrames) {\"},\n  {\"claim\": \"disconnectSession stops the coalescing timer but does not clear m_stagingBuffer. Stale values from the old session are applied on the first tick after reconnecting.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_coalesceTimer->stop();  // <-- stop batching timer\"},\n  {\"claim\": \"forceFrameCountForTesting is exposed to QML as Q_INVOKABLE in production. It changes frameCount without emitting frameCountChanged, so bindings go stale.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_currentFrameCount = count;\"},\n  {\"claim\": \"The valuesUpdated signal is declared but never emitted anywhere. Any consumer connecting to it will never fire.\", \"file\": \"app/qttunebridge.h\", \"quote\": \"void valuesUpdated();\"},\n  {\"claim\": \"The CheckBox's declarative binding to model.subscribed is broken as soon as the user toggles it. Later model-side changes to subscribed (e.g. a reset from setSignalSet on reconnect) are not reflected in the checkbox.\", \"file\": \"app/qml/LiveViewPage.qml\", \"quote\": \"checked: model.subscribed\"},\n  {\"claim\": \"The themed tab background is identical for checked and unchecked states, and the 'selected highlight' the comment refers to does not exist. The selected tab is only indicated by text color.\", \"file\": \"app/qml/Main.qml\", \"quote\": \"background: Rectangle { color: Theme.surface }   // selected highlight below\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "Every frame is decoded against every signal in the mock signal set, with no check that the frame's CAN ID matches the signal's message. Values from unrelated frames overwrite the signals, so the Live view shows garbage.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "for (uint32_t i = 0; i < set->count; ++i) {"
+      },
+      {
+        "claim": "The decode always reads 8 bytes instead of frame->data_length. For frames with DLC < 8, signals are decoded from stale or uninitialized payload bytes and still treated as valid.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {"
+      },
+      {
+        "claim": "The staging buffer is cleared on every frame, so it only ever holds the last frame's decoded values. Updates from earlier frames in the same 100 ms window are thrown away instead of being coalesced (latest value per signal).",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_stagingBuffer.clear();"
+      },
+      {
+        "claim": "setSignalSet changes m_subscribedCount but never emits subscribedCountChanged. The 'Subscribed: %1 signals' label stays stale (e.g. 0) after connecting.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_subscribedCount = 0;"
+      },
+      {
+        "claim": "connectSession resets m_droppedFrames to 0 but no longer resets m_lastReportedDropped and emits no droppedFramesChanged. The GUI keeps showing the previous session's drop count. Later changes are also suppressed whenever the new count equals the stale mirror value.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_droppedFrames.store(0, std::memory_order_relaxed);"
+      },
+      {
+        "claim": "The MaxFrames check was removed from onFrame, so m_currentFrameCount grows without bound while the model evicts at 10000 rows. frameCount (and anything comparing it to maxFrameCount) no longer reflects the stored frames.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "if (self->m_inFlightFrames.load(std::memory_order_relaxed) >= MaxInFlightFrames) {"
+      },
+      {
+        "claim": "disconnectSession stops the coalescing timer but does not clear m_stagingBuffer. Stale values from the old session are applied on the first tick after reconnecting.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_coalesceTimer->stop();  // <-- stop batching timer"
+      },
+      {
+        "claim": "forceFrameCountForTesting is exposed to QML as Q_INVOKABLE in production. It changes frameCount without emitting frameCountChanged, so bindings go stale.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_currentFrameCount = count;"
+      },
+      {
+        "claim": "The valuesUpdated signal is declared but never emitted anywhere. Any consumer connecting to it will never fire.",
+        "file": "app/qttunebridge.h",
+        "quote": "void valuesUpdated();"
+      },
+      {
+        "claim": "The CheckBox's declarative binding to model.subscribed is broken as soon as the user toggles it. Later model-side changes to subscribed (e.g. a reset from setSignalSet on reconnect) are not reflected in the checkbox.",
+        "file": "app/qml/LiveViewPage.qml",
+        "quote": "checked: model.subscribed"
+      },
+      {
+        "claim": "The themed tab background is identical for checked and unchecked states, and the 'selected highlight' the comment refers to does not exist. The selected tab is only indicated by text color.",
+        "file": "app/qml/Main.qml",
+        "quote": "background: Rectangle { color: Theme.surface }   // selected highlight below"
+      }
+    ],
+    "call": null
+  }
+}

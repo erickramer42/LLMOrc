@@ -713,6 +713,121 @@ changed.
   from the finding and run at its head (ADR-0002, Fortieth Measurement:
   F5 Run): the tests fail for all 9 real blockers and for 2 of the 3
   false ones, so F5 does not ship and the judge stays j11.
+- Three agent tools for Havne's sessions: `moves` says whether a git
+  range only moves lines (ADR-0046), `conflicts` dry-runs a merge and
+  unions CHANGELOG bullets (ADR-0047), and `prs` prints one line per
+  open pull request: its checks, last review, hold and whose move
+  (ADR-0049).
+- Approve at green watches until the checks settle (ADR-0048):
+  `approve_at_green.py` drops `--fail-fast` and watches again, up to 20
+  times, while the checks at the checked head or a clean merge of main
+  into it are neither green nor failed.
+- Claim classes with aging (ADR-0050): a worker's list puts pull
+  request reads, and any other task posted 4 hours ago or more, ahead of
+  the rest, each oldest first, so an experiment read waits behind newer
+  pull request reads for at most 4 hours. Tests 641.
+- A drafted profile in one command (ADR-0051): `python -m tasks
+  profile-init <repo> --name NAME` writes the profile folder, one layer
+  per top-level source directory, the index and the `projects.json`
+  entry, or nothing; the README's domain line is marked, and the loader
+  refuses a profile holding the mark. Tests 646.
+- A wrong-worker refusal that names the fix (ADR-0052, board b28): an
+  answer sent under a name that does not hold the claim is told to use
+  the exact name it claimed with, never a new one, and to check with
+  `claim_task`; the holder is never named. Tests 646.
+- The usage log names its caller (ADR-0053, agent tools 0.14.0): each
+  line holds `--caller`, else `AGENT_TOOLS_CALLER`, else the git
+  repository's name, and a misuse's first error line; `usage` counts
+  per caller and `--caller` keeps one; every command is counted under
+  its own name. Tests 655.
+- A full read by hand lifts the COMMENT on files a note left unnamed
+  (ADR-0054, review rules r11): `pr-review --read-in-full` that names
+  every such file approves any pull request where nothing else holds.
+  Tests 656.
+- The local tribunal as a board worker, in shadow (ADR-0055): `python
+  -m tasks tribunal-worker` answers one open large diff read held for
+  `tribunal*` whose diff passes the debate's input check; the answer
+  follows the adjudicated verdict, and a debate with no answer sends
+  nothing and releases the claim. Each debate reads an index of the
+  read's base, built without a model and kept per commit. Nothing posts
+  or gates. Tests 663.
+- The Thirty-Sixth Measurement's mode A/B (ADR-0002, Thirty-Sixth
+  Measurement: The Mode A/B Result): on the 11 baseline reads Lumo's
+  thinking mode stored no blocker and raised none of the 5 known valid
+  ones; fast mode stored 7, 2 of them valid. Neither mode ships.
+- pr-watch posts shadow copies for the tribunal (ADR-0056): with a
+  project's `tribunal_shadow` on (off by default), each pull request
+  read whose diff passes the debate's input check gets a copy held for
+  `tribunal*`, posted as `shadow-pr-<n>`; the record keeps why either
+  way. A copy never joins the review, a hold, the action list, the pool
+  or the per pull request flag. Tests 671.
+- A release's dry run (ADR-0057): `python -m agent_tools release`
+  reads the project's release config, its roadmap and GitHub, says
+  whether the release may start and prints each step from the release
+  pull request to the post steps with what it would do and whether it
+  is done, ready, waiting, red or skipped. Its state file under the
+  records makes a rerun idempotent; nothing is written to git or
+  GitHub. Tests 685.
+- The twenty-sixth measurement scored (ADR-0002, Twenty-Sixth
+  Measurement: The Checks Do Not Separate a Strong Reviewer's
+  Findings): the claim rule fails for both outside reviewers except
+  `gpt-oss:20b`'s quoted findings, and the line-number trigger does not
+  fire, so nothing ships. Its 158 records are committed.
+- A pull request's fix plan, dry run (ADR-0058): `python -m agent_tools
+  fix-pr <pr>` reads the pull request's pr-actions item, its last
+  recorded review, its CI and a merge dry run onto the trunk, and
+  prints one step per conflict hunk or whole-file conflict, red job and
+  review item, then the gate and the push. Each step names its rule or
+  what a model would be given; a log line under the records counts
+  both. No model call, push or write to git or GitHub. Tests 694.
+- A pull request's fix, applied (ADR-0059): `fix-pr <pr> --apply` runs
+  the plan in a kept fix worktree: the trunk merged, each conflict by
+  its rule or one pool call given a trimmed window of the hunk, each
+  review item and red job by a call that answers edits, then the gate
+  and a push with no force. A step over the input cap, a reply that
+  does not apply or a red gate stops it before the push; its log line
+  keeps rule and model steps apart. Tests 698.
+- A test's or job's CI history (ADR-0060): `python -m agent_tools
+  flake-history <case|job>` reads a branch's recent push runs through gh
+  and gives each commit's pass or fail (a job's matrix legs together, a
+  case from the failed jobs' ctest logs), the first red, whether pull
+  request CI runs the job at all, and one `scripts/known-flakes.txt` line
+  drafted with a 7-day expiry. It writes nothing. Tests 716.
+- A stacked branch restacked (ADR-0061): `python -m agent_tools restack
+  <branch>` drops the branch's commits that a squash merge or a
+  cherry-pick already put on main (same blobs for the same paths, else
+  the same patch-id; never commit ids), replays the rest as git objects
+  with no checkout, and names the first conflict's files. A dry run by
+  default; `--apply` pushes a fresh branch name with no force and opens a
+  pull request with the old title and body, and names the old one to close.
+  Tests 726.
+- A merged or closed pull request's board work withdrawn (ADR-0062): a
+  pass asks GitHub about each pull request it no longer sees open that
+  still has open or claimed tasks posted as `pr-<n>`, and withdraws them
+  with the reason `#<n> merged at <sha>` or `closed at <sha>`; a failed
+  call withdraws nothing. A read still claimed at an older head after a
+  hand review is withdrawn too. `pr-actions` drops the pull request and
+  its reads in the same pass. Tests 732.
+- Approve at green under the signed standing rule (ADR-0063):
+  `approve_at_green.py` approves only when the project's
+  `approval_rule` file on a freshly fetched `origin/main` was last
+  changed in a commit signed by the pinned key, a hand check recorded
+  with `pr-hand-check` at exactly the checked head leaves no blocker
+  open and holds the body, and the head has not moved; a clean merge of
+  main now calls back for a delta check. `scripts/aag_launch.ps1` starts
+  it from a fresh worktree of `origin/main`. Tests 734.
+- The pool keeps the replies the parser discarded (ADR-0064): a reply
+  holding one JSON object with an `items` list is read bare, fenced or
+  among prose; two such objects stay an error; a note over 2,000
+  characters is cut in the pool with its items kept. Of 9 paid reads
+  that lapsed from 12-03 to 12-06, 8 were the parse and 1 the note.
+  Tests 737.
+- The comment check covers TypeScript, PowerShell and YAML (ADR-0065):
+  `scripts/comment_check.py` refuses an added comment line in `.ts`, `.tsx`,
+  `.ps1`, `.yml` and `.yaml` too, a non-ASCII character in any added comment
+  line, and a changed Python module docstring of more than one line.
+  Directives added: `eslint-`, `@ts-expect-error`, `@ts-ignore`,
+  `prettier-ignore`. No test count changes; `selftest` pins each case.
 
 ## Features and measurements, in detail
 

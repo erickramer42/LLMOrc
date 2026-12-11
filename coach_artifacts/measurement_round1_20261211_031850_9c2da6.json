@@ -1,0 +1,142 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_031850_9c2da6",
+    "created_utc": "2026-12-11T03:19:21.415933+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 9897,
+      "estimated_tokens": 3299,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1842,
+      "sections": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 10,
+      "index_version": "idx_20261027_160611",
+      "index_commit": "c5cc6f7f71d61f0b7bd5dd08241e6fb9901741a1",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 1,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/loader_count_0b43261/repo_context.json",
+      "sha256": "e755e850db2d08139967d38e8d1c7b297ca569a57e790124683b3a8d69e1dc17",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[core/src/j2534_loader.cpp] (core): File/layer: core/src/j2534_loader.cpp | C++17, Qt-free, CI-validated headless\n\n--- KNOWN TYPES ---\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7, QT_ERR_VEHICLE_TIMEOUT = 8, QT_ERR_TRANSPORT_HARD_FAILURE = 9, } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nqttune_j2534_handle_t (opaque): typedef struct qttune_j2534_handle qttune_j2534_handle_t;  // Opaque handle to an opened vendor function-library connection\nPASSTHRU_MSG (struct): typedef struct qttune_pt_passthru_msg { unsigned long ProtocolID; unsigned long RxStatus; unsigned long TxFlags; unsigned long Timestamp; unsigned long DataSize; unsigned long ExtraDataIndex; unsigned char Data[QTTUNE_PT_MSG_DATA_SIZE]; } PASSTHRU_MSG;  // ---- The message struct (J2534-1 v04.04, VERIFIED) ---- FIX 2026-10-15: field order was Timestamp, ExtraDataIndex, DataSize \u2014 the last two were SWAPPED vs.\u2026\n\n--- CONSTANTS ---\nQTTUNE_FRAME_FLAG_EXTENDED = 0x00000001u (define)\nQTTUNE_PT_STATUS_TIMEOUT = 0x09L (define)\nQTTUNE_PT_TX_MSG_TYPE = 0x0001UL (define)\nQTTUNE_PT_TX_INDICATION = 0x0008UL (define)\nQTTUNE_PT_CAN_29BIT_ID = 0x0100UL (define)"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "b7a37ffc88eed510",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "original_proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "header_artifact": false,
+    "file_path": "core/src/j2534_loader.cpp",
+    "layer": "core",
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "diff_chars": 4116,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: Error propagation: the function now treats num as the only proof that a frame was delivered, and rc is checked only when num == 0. num is preset to 1 before the vendor call. If a driver returns an error status without writing pNumMsgs (for example, an early argument or channel validation failure), num stays 1. The hard-failure arm is then skipped, and the function returns QT_OK with *got_frame = true, built from whatever is in msg. The old code tested rc first, so every nonzero non-timeout status became QT_ERR_TRANSPORT_HARD_FAILURE. This change makes a transport failure look like a successful frame. Fix: set num = 0 after the call whenever rc is a hard-failure code, or deliver under nonzero rc only for an explicit allow-list (TIMEOUT, BUFFER_EMPTY).; file: core/src/j2534_loader.cpp; quote: if (num == 0) {"
+          ],
+          "questions": [
+            "When num > 0 and rc is a hard-failure code (device disconnected, invalid channel), the status is dropped and QT_OK is returned. Is the caller guaranteed to see the failure on the next read? Or can a disconnect that arrives with a final frame go unreported until some later num == 0 read?",
+            "Is msg zero-initialized before read_msgs is called? This is not visible in the diff. If it is not, the path in the blocker copies uninitialized DataSize, RxStatus, Timestamp and Data into the frame. The clamp bounds the copy, but the frame contents are still garbage.",
+            "QTTUNE_PT_STATUS_BUFFER_EMPTY does not appear in the indexed constants. Where is it defined, and does it equal the J2534-1 ERR_BUFFER_EMPTY value (0x10)?",
+            "The commit title describes retiring the shared ring and moving the surrogate child to a single thread over a pipe. The diff only changes read classification in j2534_loader.cpp. Are the surrogate and ring changes in a separate diff that this review cannot see?",
+            "The null checks for handle, out_frame and got_frame are outside the shown hunk. Do they still run before *got_frame and *out_frame are written on every path?",
+            "In J2534-1 CAN and ISO15765, the first 4 bytes of PASSTHRU_MSG.Data carry the CAN ID. The code still sets arbitration_id = 0 and copies those 4 ID bytes into data as payload. Is that intended for this release? The rationale comment that explained it was removed."
+          ],
+          "nits": [
+            "This change removes the comments that documented decisions: the vendor-unit timestamp pass-through, why the clamp exists, and the arbitration_id = 0 rationale. The code they explain is unchanged, so keep the comments or move them into a short note.",
+            "The comments 'Finding 1:' and 'the review's PEAK source' point to review artifacts outside the repository. Describe the vendor behavior itself instead.",
+            "The single-line 'if (n > sizeof(out_frame->data)) n = sizeof(out_frame->data);' has no braces, unlike the rest of the file.",
+            "Truncating a frame whose DataSize is over 64 bytes is silent. Consider setting a flag bit or counter so oversize vendor frames can be seen.",
+            "A dropped TX indication or loopback frame consumes the read and returns QT_OK with got_frame = false, which looks the same as an idle bus. That is fine for polling, but say so in the function contract."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 9897,
+              "prompt_eval_count": 6568,
+              "eval_count": 3135,
+              "thinking_chars": 0,
+              "content_chars": 3286,
+              "done_reason": "stop",
+              "wall_s": 30.81,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"reject\",\n  \"blockers\": [\n    {\n      \"claim\": \"Error propagation: the function now treats num as the only proof that a frame was delivered, and rc is checked only when num == 0. num is preset to 1 before the vendor call. If a driver returns an error status without writing pNumMsgs (for example, an early argument or channel validation failure), num stays 1. The hard-failure arm is then skipped, and the function returns QT_OK with *got_frame = true, built from whatever is in msg. The old code tested rc first, so every nonzero non-timeout status became QT_ERR_TRANSPORT_HARD_FAILURE. This change makes a transport failure look like a successful frame. Fix: set num = 0 after the call whenever rc is a hard-failure code, or deliver under nonzero rc only for an explicit allow-list (TIMEOUT, BUFFER_EMPTY).\",\n      \"file\": \"core/src/j2534_loader.cpp\",\n      \"quote\": \"if (num == 0) {\"\n    }\n  ],\n  \"questions\": [\n    \"When num > 0 and rc is a hard-failure code (device disconnected, invalid channel), the status is dropped and QT_OK is returned. Is the caller guaranteed to see the failure on the next read? Or can a disconnect that arrives with a final frame go unreported until some later num == 0 read?\",\n    \"Is msg zero-initialized before read_msgs is called? This is not visible in the diff. If it is not, the path in the blocker copies uninitialized DataSize, RxStatus, Timestamp and Data into the frame. The clamp bounds the copy, but the frame contents are still garbage.\",\n    \"QTTUNE_PT_STATUS_BUFFER_EMPTY does not appear in the indexed constants. Where is it defined, and does it equal the J2534-1 ERR_BUFFER_EMPTY value (0x10)?\",\n    \"The commit title describes retiring the shared ring and moving the surrogate child to a single thread over a pipe. The diff only changes read classification in j2534_loader.cpp. Are the surrogate and ring changes in a separate diff that this review cannot see?\",\n    \"The null checks for handle, out_frame and got_frame are outside the shown hunk. Do they still run before *got_frame and *out_frame are written on every path?\",\n    \"In J2534-1 CAN and ISO15765, the first 4 bytes of PASSTHRU_MSG.Data carry the CAN ID. The code still sets arbitration_id = 0 and copies those 4 ID bytes into data as payload. Is that intended for this release? The rationale comment that explained it was removed.\"\n  ],\n  \"nits\": [\n    \"This change removes the comments that documented decisions: the vendor-unit timestamp pass-through, why the clamp exists, and the arbitration_id = 0 rationale. The code they explain is unchanged, so keep the comments or move them into a short note.\",\n    \"The comments 'Finding 1:' and 'the review's PEAK source' point to review artifacts outside the repository. Describe the vendor behavior itself instead.\",\n    \"The single-line 'if (n > sizeof(out_frame->data)) n = sizeof(out_frame->data);' has no braces, unlike the rest of the file.\",\n    \"Truncating a frame whose DataSize is over 64 bytes is silent. Consider setting a flag bit or counter so oversize vendor frames can be seen.\",\n    \"A dropped TX indication or loopback frame consumes the read and returns QT_OK with got_frame = false, which looks the same as an idle bus. That is fine for polling, but say so in the function contract.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:19:21.415880+00:00",
+        "wall_s": 30.81
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

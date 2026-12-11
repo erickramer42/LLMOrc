@@ -1,0 +1,54 @@
+2026-12-11T03:13:45.0155925Z coverage    ok     398 s  64.1% of lines (39350/61362); no gtest summary; ctest 99% tests passed, 1 tests failed out of 118
+2026-12-11T03:13:45.0334216Z   app               63.0%   7855/12461
+2026-12-11T03:13:45.0334866Z   core/include      39.2%     31/79
+2026-12-11T03:13:45.0335369Z   core/src          64.4%  31170/48387
+2026-12-11T03:13:45.0335913Z   surrogate         67.6%    294/435
+2026-12-11T03:13:45.0639876Z 	265 - CliConnectTest.AConnectPastItsDeadlineEnds (Failed)
+2026-12-11T03:13:45.0641000Z Errors while running CTest
+2026-12-11T03:13:45.0641548Z [error] Your program stop with error code: 8
+2026-12-11T03:13:45.1070693Z   5/118 Test  #43: CliElm327RunTest.PythonObdReadsIt .............................***Skipped   0.16 sec
+2026-12-11T03:13:45.1071779Z         Start  10: FuzzSeedsTest.fuzz_operation_journal
+2026-12-11T03:13:45.1072702Z  98/118 Test #265: CliConnectTest.AConnectPastItsDeadlineEnds ....................***Failed    3.48 sec
+2026-12-11T03:13:45.1073725Z CMake Error at D:/a/havne/havne/tests/cli_connect_deadline.cmake:44 (message):
+2026-12-11T03:13:45.1076793Z   havne-cli took 4 s: it waited for the open
+2026-12-11T03:13:45.1077278Z
+2026-12-11T03:13:45.1077284Z
+2026-12-11T03:13:45.1077289Z
+2026-12-11T03:13:45.1077464Z         Start 268: c_abi_merge
+2026-12-11T03:13:45.1078161Z 101/118 Test #274: PythonTest.test_consent .......................................***Skipped   0.06 sec
+2026-12-11T03:13:45.1078890Z         Start 277: PythonTest.test_export
+2026-12-11T03:13:45.1079633Z 102/118 Test #277: PythonTest.test_export ........................................***Skipped   0.05 sec
+2026-12-11T03:13:45.1080368Z         Start 280: PythonTest.test_health
+2026-12-11T03:13:45.1081152Z 103/118 Test #280: PythonTest.test_health ........................................***Skipped   0.05 sec
+2026-12-11T03:13:45.1081615Z         Start 283: PythonTest.test_j2534
+2026-12-11T03:13:45.1082148Z 104/118 Test #283: PythonTest.test_j2534 .........................................***Skipped   0.04 sec
+2026-12-11T03:13:45.1082644Z         Start 286: PythonTest.test_module_codes
+2026-12-11T03:13:45.1083190Z 105/118 Test #286: PythonTest.test_module_codes ..................................***Skipped   0.04 sec
+2026-12-11T03:13:45.1083669Z         Start 289: PythonTest.test_plugin
+2026-12-11T03:13:45.1084184Z 106/118 Test #289: PythonTest.test_plugin ........................................***Skipped   0.05 sec
+2026-12-11T03:13:45.1084683Z         Start 292: PythonTest.test_recording_aids
+2026-12-11T03:13:45.1085206Z 107/118 Test #292: PythonTest.test_recording_aids ................................***Skipped   0.06 sec
+2026-12-11T03:13:45.1085733Z         Start 295: PythonTest.test_signal_file
+2026-12-11T03:13:45.1086245Z 108/118 Test #295: PythonTest.test_signal_file ...................................***Skipped   0.91 sec
+2026-12-11T03:13:45.1086756Z         Start 298: PythonTest.test_version
+2026-12-11T03:13:45.1087266Z 109/118 Test #298: PythonTest.test_version .......................................***Skipped   0.05 sec
+2026-12-11T03:13:45.1087807Z         Start 301: RequiredTest.ThePythonTestsAreRegistered
+2026-12-11T03:13:45.1114776Z slowest cases:
+2026-12-11T03:13:45.1778048Z   261.25 CliDumpTest.ARunOnTheEmulatorKeepsRefusesAndLeaves
+2026-12-11T03:13:45.2220316Z   83.68 QmlTest.phone
+2026-12-11T03:13:45.2220809Z   72.18 QmlTest.dashedit
+2026-12-11T03:13:45.2221245Z   40.55 CliLogRunTest.PickRankedAsksTheRankedSignals
+2026-12-11T03:13:45.2221738Z   38.30 QmlTest.driveview_sheet
+2026-12-11T03:13:45.2222158Z   36.44 QmlTest.settings_computed
+2026-12-11T03:13:45.2222697Z   31.92 QmlTest.liveview_pause
+2026-12-11T03:13:45.2223363Z   27.95 QmlTest.recordings_export
+2026-12-11T03:13:45.2223769Z   25.55 QmlTest.settings_own
+2026-12-11T03:13:45.2224171Z   23.73 QmlTest.diagnostics
+2026-12-11T03:13:45.2224578Z   21.67 QmlTest.recordings_baseline
+2026-12-11T03:13:45.2224976Z   20.82 QmlTest.recordings_panes
+2026-12-11T03:13:45.2225420Z   19.33 CliGoldenTest.ConditionsCheckReadsAFile
+2026-12-11T03:13:45.2225860Z   14.56 CliViewRunTest.AnInterruptEndsEachSearch
+2026-12-11T03:13:45.2226275Z   14.39 CliKeysRunTest.ViewAndExportTakeAKeyOrANameOneSignalHas
+2026-12-11T03:13:45.2226752Z report: D:/a/_temp/havne-logs/coverage/cobertura.xml
+2026-12-11T03:13:45.2227111Z FAIL: cases failed: ctest rc 8, binaries: none
+2026-12-11T03:13:45.2243696Z ##[error]Process completed with exit code 1.

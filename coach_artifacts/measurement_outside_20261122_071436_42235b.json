@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071436_42235b",
+    "created_utc": "2026-11-22T07:14:36.502358+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "74baa0a3f27dfdf9053f139118b485a027a1e5afb1028935804d94118ae18a15",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "1. **`core/src/j2534_loader.cpp:540` and `:559-580`: hard failures and timeouts can be reported as good frames.** The code now branches on `num` before it looks at `rc`. But `num` starts at `1` (line 537), and J2534-1 does not require a driver to update `pNumMsgs` when `PassThruReadMsgs` fails. If the device disconnects, the channel ID is invalid, or the call times out, `num` can still be `1`. The code then skips the error handling and runs the delivery path. It copies `msg` that the driver never filled and returns `QT_OK` with `*got_frame = true`.\n   - This brings back the problem the old guard prevented. `QT_ERR_TRANSPORT_HARD_FAILURE` and `QT_ERR_VEHICLE_TIMEOUT` disappear, and the ADR-0013 degrade-vs-fail decision gets garbage frames instead.\n   - `msg.DataSize` and `msg.Data` may be uninitialized in that case. The clamp stops a buffer overflow, but the frame content is still garbage.\n   - Delivering when `num > 0` should only happen for status codes known to carry data. It should not be the default for every nonzero `rc`.\n\n2. **`core/src/j2534_loader.cpp:559-580`: a nonzero status that comes with data is thrown away.** Suppose a vendor returns a real frame together with a meaningful status, such as `ERR_BUFFER_OVERFLOW` (frames were lost) or a hard error alongside the last good frame. The function returns `QT_OK`, and `rc` is never reported to the caller. Message loss and imminent device failure therefore go unnoticed. At minimum, hard-failure codes should still be returned, or recorded so the next call can report them, even when a frame is delivered.\n\n3. **`core/src/j2534_loader.cpp:563-569`: the indication and loopback filter also swallows `rc`.** When `num > 0` and `RxStatus` has `TX_INDICATION` or `TX_MSG_TYPE` set, the function returns `QT_OK` / no frame no matter what `rc` was. A hard error that arrives with an echo frame is silently hidden. This is the same class of bug as finding 1. In addition, `TX_MSG_TYPE` marks loopback echoes, not indications. If loopback is ever enabled on purpose, those frames are dropped without any trace. The comment says this matches \"the surrogate child's filter\", but that is not shown in this diff, so it can't be verified here.\n\n4. **`core/src/j2534_loader.cpp:548`: `ERR_BUFFER_EMPTY` is only handled when `num == 0`.** If a driver returns `ERR_BUFFER_EMPTY` but leaves `num` at its input value of `1`, the code falls into the delivery path described in finding 1. The fix for \"Finding 1\" in the code comment depends on drivers zeroing `num`, and the spec does not guarantee that. The safest approach is to check `rc` first for the codes that mean \"no data\" (`TIMEOUT`, `BUFFER_EMPTY`) and for hard errors. Only after that should `num` be trusted.\n\n5. **`core/src/j2534_loader.cpp:549-554`, `:559-561`, and the removed comments at the former `:564-588`: documentation regression and review-artifact comments.**\n   - The new comments refer to \"Finding 1\" and \"the review's PEAK source\", which mean nothing to a future reader.\n   - The removed comments recorded decisions that still apply and that the code does not make obvious:\n     - why `arbitration_id` is always 0 on this path, and why the bridge's message-ID gate therefore never matches;\n     - that the timestamp units are vendor-defined;\n     - that the `DataSize` clamp is the documented overflow vector.\n\n6. **PR scope mismatch.** The description says \"retire shared ring, single-thread child over pipe\", but the diff only changes the error and status handling of the in-process J2534 read path. Either part of the change is missing from this PR, or this behavior change is included under an unrelated title and should be described and reviewed on its own.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`core/src/j2534_loader.cpp:540` and `:559-580`: hard failures and timeouts can be reported as good frames.** The code now branches on `num` before it looks at `rc`. But `num` starts at `1` (line 537), and J2534-1 does not require a driver to update `pNumMsgs` when `PassThruReadMsgs` fails. If the device disconnects, the channel ID is invalid, or the call times out, `num` can still be `1`. The code then skips the error handling and runs the delivery path. It copies `msg` that the driver never filled and returns `QT_OK` with `*got_frame = true`.\n   - This brings back the problem the old guard prevented. `QT_ERR_TRANSPORT_HARD_FAILURE` and `QT_ERR_VEHICLE_TIMEOUT` disappear, and the ADR-0013 degrade-vs-fail decision gets garbage frames instead.\n   - `msg.DataSize` and `msg.Data` may be uninitialized in that case. The clamp stops a buffer overflow, but the frame content is still garbage.\n   - Delivering when `num > 0` should only happen for status codes known to carry data. It should not be the default for every nonzero `rc`.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:540",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **`core/src/j2534_loader.cpp:559-580`: a nonzero status that comes with data is thrown away.** Suppose a vendor returns a real frame together with a meaningful status, such as `ERR_BUFFER_OVERFLOW` (frames were lost) or a hard error alongside the last good frame. The function returns `QT_OK`, and `rc` is never reported to the caller. Message loss and imminent device failure therefore go unnoticed. At minimum, hard-failure codes should still be returned, or recorded so the next call can report them, even when a frame is delivered.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:559-580",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **`core/src/j2534_loader.cpp:563-569`: the indication and loopback filter also swallows `rc`.** When `num > 0` and `RxStatus` has `TX_INDICATION` or `TX_MSG_TYPE` set, the function returns `QT_OK` / no frame no matter what `rc` was. A hard error that arrives with an echo frame is silently hidden. This is the same class of bug as finding 1. In addition, `TX_MSG_TYPE` marks loopback echoes, not indications. If loopback is ever enabled on purpose, those frames are dropped without any trace. The comment says this matches \"the surrogate child's filter\", but that is not shown in this diff, so it can't be verified here.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:563-569",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **`core/src/j2534_loader.cpp:548`: `ERR_BUFFER_EMPTY` is only handled when `num == 0`.** If a driver returns `ERR_BUFFER_EMPTY` but leaves `num` at its input value of `1`, the code falls into the delivery path described in finding 1. The fix for \"Finding 1\" in the code comment depends on drivers zeroing `num`, and the spec does not guarantee that. The safest approach is to check `rc` first for the codes that mean \"no data\" (`TIMEOUT`, `BUFFER_EMPTY`) and for hard errors. Only after that should `num` be trusted.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:548",
+        "cites_line": true
+      },
+      {
+        "claim": "5. **`core/src/j2534_loader.cpp:549-554`, `:559-561`, and the removed comments at the former `:564-588`: documentation regression and review-artifact comments.**\n   - The new comments refer to \"Finding 1\" and \"the review's PEAK source\", which mean nothing to a future reader.\n   - The removed comments recorded decisions that still apply and that the code does not make obvious:\n     - why `arbitration_id` is always 0 on this path, and why the bridge's message-ID gate therefore never matches;\n     - that the timestamp units are vendor-defined;\n     - that the `DataSize` clamp is the documented overflow vector.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:549-554",
+        "cites_line": true
+      },
+      {
+        "claim": "6. **PR scope mismatch.** The description says \"retire shared ring, single-thread child over pipe\", but the diff only changes the error and status handling of the in-process J2534 read path. Either part of the change is missing from this PR, or this behavior change is included under an unrelated title and should be described and reviewed on its own.",
+        "file": "",
+        "quote": "",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

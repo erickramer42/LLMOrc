@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import re
 import time
 from pathlib import Path
@@ -12,6 +13,7 @@ from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.projects import STDIO, Project, ProjectError, load_project, worker_matches
 
+log = logging.getLogger(__name__)
 APPROVE, REQUEST_CHANGES, COMMENT = "APPROVE", "REQUEST_CHANGES", "COMMENT"
 QUESTION = "Pull request #{n}. Report the defects this change brings in."
 MENTION = re.compile(r"@(?=[A-Za-z0-9])")
@@ -378,10 +380,31 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         record["task_id"] = out["task_id"]
         if made:
             record["worktree"] = str(made)
+        record.update(_tribunal_shadow(board, proj, number, record, old))
     if old is not None:
         _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _tribunal_shadow(board: Board, proj: Project, number: int, record: dict,
+                     old: Optional[dict]) -> dict:
+    """The record's tribunal_shadow entry (ADR-0056): none when the project's
+    switch is off; the replaced read's entry when it posted a copy at this
+    head; else tribunal_worker.shadow's, the copy's task id or None and the
+    reason. A failure is logged as the entry's error and never stops the read."""
+    if not proj.tribunal_shadow:
+        return {}
+    kept = (old or {}).get("tribunal_shadow") or {}
+    if kept.get("task_id"):
+        return {"tribunal_shadow": kept}
+    try:
+        from tasks import tribunal_worker
+        entry = tribunal_worker.shadow(board, proj.name, number, record["task_id"])
+    except Exception as exc:  # noqa: BLE001
+        entry = {"task_id": None, "error": f"{type(exc).__name__}: {exc}"}
+        log.warning("#%s: no tribunal shadow copy: %s", number, entry["error"])
+    return {"tribunal_shadow": {**entry, "checked_utc": _now()}}
 
 
 def _author_replies(gh: GitHub, number: int, pull: dict, records: List[dict],
@@ -550,8 +573,9 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     task and each (concern, refuting item), replaces either whatever the
     outcome (pr_reread). A full read by hand, (files or ["all"], how), kept at
     the head (pr_rules.hand_read), or with full_read the answer of the full
-    read (pr_full_read), replaces the COMMENT of a safety or abi read in part.
-    A comment reason turns an APPROVE into a COMMENT that states it, and never
+    read (pr_full_read), replaces the COMMENT of a safety or abi read in part;
+    one by hand also lifts that of files the note left unnamed (ADR-0054). A
+    comment reason turns an APPROVE into a COMMENT that states it, and never
     raises an event. With require_checks, an APPROVE waits within `wait` for
     every check to pass, raising NotGreen instead when one fails, is pending or none ran."""
     if comment is not None and not comment.strip():
@@ -579,6 +603,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     view, gone, kept = pr_rules.refutations(board, view, record, refuted, confirmed)
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
+    view, unnamed = pr_rules.lift_unnamed(view, hand)
     dropped = pr_rules.dropped(kept, reread)
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
     if event is None:
@@ -590,7 +615,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
                                               gone + dropped, bool(hand) and not missing,
                                               record.get("read") == "delta")
     if read_by_hand is not None:
-        pr_rules.refuse_hand_read(bool(labels), view, event == APPROVE, event, why)
+        pr_rules.refuse_hand_read(bool(labels), view, event == APPROVE, event, why, unnamed)
     event, why, escalated = _escalated(board, proj.github, number, record,
                                        *_lowered(event, why, comment))
     _known_readers(proj, number, view)

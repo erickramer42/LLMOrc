@@ -1,0 +1,53 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071501_9f0130",
+    "created_utc": "2026-11-22T07:15:01.281540+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "e805d352c659c25ac767112345bbcd0795a9a33adeaea4dec5470d9a8b52e173",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"If the bridge is destroyed while an async connect is in flight, the destructor joins the worker but the queued completion never runs, because Qt drops events posted to a deleted QObject. A successfully created and started session is therefore never assigned to m_session, so destroySessionLocked() skips it and it is never stopped or destroyed. The session leaks, and its registered frame callback still holds `this`. The vendor thread can then call onFrame on a destroyed object (use-after-free).\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    if (m_connectThread.joinable()) {\\n        m_connectThread.join();\\n    }\\n    if (m_session != nullptr) {\\n        destroySessionLocked();\\n    }\"},\n  {\"claim\": \"The session is started on the worker thread, so the callback (bound to `this`) can deliver frames before the queued completion runs applyConnectedState. Those frames are posted to the GUI thread ahead of the completion event, so they are processed while m_session is null and m_connected is false. They are then wiped when applyConnectedState resets m_currentFrameCount and m_droppedFrames and emits framesReset. In the old synchronous path, start and state application happened in one GUI-thread call, so this window did not exist.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    rc = qttune_session_start(session);\"},\n  {\"claim\": \"The queued completion is the only place that cleans up a successful session. Any path where it does not run leaks a live, started session with a callback bound to `this`: object deletion, the event loop never resuming at shutdown, or a disconnect requested meanwhile. A disconnect requested meanwhile is ignored because disconnectSession returns early while m_connected is false, so the connect completes anyway against the user's intent.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"        QMetaObject::invokeMethod(this, [this, uri, err, session]() {\"},\n  {\"claim\": \"m_connecting is set to true before the std::thread is constructed. If thread creation throws (std::system_error), the flag is never cleared, and all later connect attempts are silently rejected.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    m_connecting = true;\\n    emit connectingChanged();\"},\n  {\"claim\": \"The synchronous connectSession is still Q_INVOKABLE and still runs the vendor DLL load and PassThruOpen on the GUI thread. This contradicts the PR goal of keeping vendor DLLs off the GUI thread, and any remaining caller will still freeze the UI for the full handshake.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"    const QString err = connectCoreOnly(uri, &session);\\n    if (!err.isEmpty()) {\\n        emit logMessage(QStringLiteral(\\\"Connect failed: %1 (%2)\\\").arg(uri, err));\\n        return err;\\n    }\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "If the bridge is destroyed while an async connect is in flight, the destructor joins the worker but the queued completion never runs, because Qt drops events posted to a deleted QObject. A successfully created and started session is therefore never assigned to m_session, so destroySessionLocked() skips it and it is never stopped or destroyed. The session leaks, and its registered frame callback still holds `this`. The vendor thread can then call onFrame on a destroyed object (use-after-free).",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    if (m_connectThread.joinable()) {\n        m_connectThread.join();\n    }\n    if (m_session != nullptr) {\n        destroySessionLocked();\n    }"
+      },
+      {
+        "claim": "The session is started on the worker thread, so the callback (bound to `this`) can deliver frames before the queued completion runs applyConnectedState. Those frames are posted to the GUI thread ahead of the completion event, so they are processed while m_session is null and m_connected is false. They are then wiped when applyConnectedState resets m_currentFrameCount and m_droppedFrames and emits framesReset. In the old synchronous path, start and state application happened in one GUI-thread call, so this window did not exist.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    rc = qttune_session_start(session);"
+      },
+      {
+        "claim": "The queued completion is the only place that cleans up a successful session. Any path where it does not run leaks a live, started session with a callback bound to `this`: object deletion, the event loop never resuming at shutdown, or a disconnect requested meanwhile. A disconnect requested meanwhile is ignored because disconnectSession returns early while m_connected is false, so the connect completes anyway against the user's intent.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "        QMetaObject::invokeMethod(this, [this, uri, err, session]() {"
+      },
+      {
+        "claim": "m_connecting is set to true before the std::thread is constructed. If thread creation throws (std::system_error), the flag is never cleared, and all later connect attempts are silently rejected.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    m_connecting = true;\n    emit connectingChanged();"
+      },
+      {
+        "claim": "The synchronous connectSession is still Q_INVOKABLE and still runs the vendor DLL load and PassThruOpen on the GUI thread. This contradicts the PR goal of keeping vendor DLLs off the GUI thread, and any remaining caller will still freeze the UI for the full handshake.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    const QString err = connectCoreOnly(uri, &session);\n    if (!err.isEmpty()) {\n        emit logMessage(QStringLiteral(\"Connect failed: %1 (%2)\").arg(uri, err));\n        return err;\n    }"
+      }
+    ],
+    "call": null
+  }
+}

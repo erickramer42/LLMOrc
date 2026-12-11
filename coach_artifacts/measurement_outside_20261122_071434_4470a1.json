@@ -1,0 +1,53 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071434_4470a1",
+    "created_utc": "2026-11-22T07:14:34.018975+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "8da43f7db70e4ab7ba9939821ac0133e72bcc043d46c28b84263c66d50b21f18",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"The backoff cap is not enforced on the doubling step. The value doubles whenever it is below the cap, so the sequence runs 100, 200, 400, 800, 1600, 3200, 6400 ms. One interval of 6.4 s exceeds the documented 5 s cap before the value clamps back to 5000. The same expression appears in all three worker branches.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"backoff_ms = (backoff_ms < J2534_BACKOFF_CAP_MS)\\n                              ? backoff_ms * 2 : J2534_BACKOFF_CAP_MS;\"},\n  {\"claim\": \"An idle read (QT_OK with no frame) never clears a hard-failure state, and writes are suppressed while hard-failed. If a recovered adapter reports silence as QT_OK/no-frame rather than QT_ERR_VEHICLE_TIMEOUT, no request is sent, so no response arrives and the health never heals. The worker then stays write-suppressed at the 5 s backoff indefinitely.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"if (st == QT_OK) {\\n        return;   /* idle — nothing to report */\\n    }\"},\n  {\"claim\": \"Write status is still discarded, so a hard failure returned by WriteMsgs never enters the tri-state. A dead adapter detected on the write path triggers no backoff and no error_count, and only the read path can mark a hard failure.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"(void)qttune_j2534_write_frame(t->handle, t->channel, req,\\n                                               sizeof(req), write_flags,\\n                                               0, &written);\"},\n  {\"claim\": \"pump_one reports got=true for frames it drops (runt or address-header mismatch). update_health treats these as good frames: it clears last_error and resets the backoff, so frames that were rejected and never dispatched count as recovery.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"*out_got = true;\"},\n  {\"claim\": \"The new struct fields last_error_state, backoff_ms and cached_health are never read or written. The worker uses its own locals instead. The fields are dead state, and the duplicate backoff_ms/health copies can mislead readers into thinking the struct holds the real state.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"std::atomic<int32_t> last_error_state{QT_OK};\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The backoff cap is not enforced on the doubling step. The value doubles whenever it is below the cap, so the sequence runs 100, 200, 400, 800, 1600, 3200, 6400 ms. One interval of 6.4 s exceeds the documented 5 s cap before the value clamps back to 5000. The same expression appears in all three worker branches.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "backoff_ms = (backoff_ms < J2534_BACKOFF_CAP_MS)\n                              ? backoff_ms * 2 : J2534_BACKOFF_CAP_MS;"
+      },
+      {
+        "claim": "An idle read (QT_OK with no frame) never clears a hard-failure state, and writes are suppressed while hard-failed. If a recovered adapter reports silence as QT_OK/no-frame rather than QT_ERR_VEHICLE_TIMEOUT, no request is sent, so no response arrives and the health never heals. The worker then stays write-suppressed at the 5 s backoff indefinitely.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "if (st == QT_OK) {\n        return;   /* idle — nothing to report */\n    }"
+      },
+      {
+        "claim": "Write status is still discarded, so a hard failure returned by WriteMsgs never enters the tri-state. A dead adapter detected on the write path triggers no backoff and no error_count, and only the read path can mark a hard failure.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "(void)qttune_j2534_write_frame(t->handle, t->channel, req,\n                                               sizeof(req), write_flags,\n                                               0, &written);"
+      },
+      {
+        "claim": "pump_one reports got=true for frames it drops (runt or address-header mismatch). update_health treats these as good frames: it clears last_error and resets the backoff, so frames that were rejected and never dispatched count as recovery.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "*out_got = true;"
+      },
+      {
+        "claim": "The new struct fields last_error_state, backoff_ms and cached_health are never read or written. The worker uses its own locals instead. The fields are dead state, and the duplicate backoff_ms/health copies can mislead readers into thinking the struct holds the real state.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "std::atomic<int32_t> last_error_state{QT_OK};"
+      }
+    ],
+    "call": null
+  }
+}

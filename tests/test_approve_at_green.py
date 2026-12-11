@@ -1,10 +1,13 @@
-"""Tests of scripts/approve_at_green.py (ADR-0044) against a fake gh and a real git project."""
+"""Tests of scripts/approve_at_green.py (ADR-0044, ADR-0063) against a fake gh, a real git project and a rule repository signed with throwaway keys."""
 
 import contextlib
 import importlib.util
 import io
 import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,7 +17,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_review  # noqa: E402
+from tasks import pr_hand_check, pr_review  # noqa: E402
+from tasks.__main__ import main as tasks_main  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402
 from test_tasks import _git  # noqa: E402
@@ -26,16 +30,78 @@ _spec.loader.exec_module(aag)
 
 BODY = "Hand-checked: the change only moves lines."
 ERRORS = "ci-result: FAILED test_tick"
+RULE = "rules/demo.md"
+RE_CHECK = "re-check the change from"
+
+
+def keygen(folder: Path, name: str):
+    """A throwaway ed25519 key: (private key path, public key text)."""
+    key = folder / name
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(key)],
+                   check=True, capture_output=True)
+    return key, " ".join((folder / f"{name}.pub").read_text(encoding="utf-8").split()[:2])
+
+
+def push(clone: Path, steps) -> None:
+    """Commits each step to main and pushes it: (the rule's text, or None to
+    delete it; the private key that signs the commit, or None)."""
+    (clone / "rules").mkdir(exist_ok=True)
+    for n, (text, key) in enumerate(steps):
+        if text is None:
+            _git(clone, "rm", "-q", RULE)
+        else:
+            (clone / RULE).write_text(text, encoding="utf-8")
+            _git(clone, "add", RULE)
+        sign = (["-c", "gpg.format=ssh", "-c", f"user.signingkey={key}", "commit", "-S"] if key
+                else ["commit"])
+        _git(clone, *sign, "-q", "-m", f"rule step {n}")
+    _git(clone, "push", "-q", "origin", "HEAD:main")
+
+
+def rule_repo(folder: Path, steps, pushed_later=()) -> Path:
+    """A clone whose origin's main has an unsigned first commit and then the
+    steps; another clone pushes the pushed_later steps after them."""
+    origin, own = folder / "origin.git", folder / "own"
+    folder.mkdir(parents=True, exist_ok=True)
+    _git(folder, "init", "-q", "--bare", str(origin))
+    _git(folder, "clone", "-q", str(origin), str(own))
+    (own / "README.md").write_text("Rules.\n", encoding="utf-8")
+    _git(own, "add", "README.md")
+    _git(own, "commit", "-q", "-m", "start")
+    push(own, steps)
+    if pushed_later:
+        _git(folder, "clone", "-q", "-b", "main", str(origin), str(folder / "later"))
+        push(folder / "later", pushed_later)
+    return own
 
 
 class ApproveAtGreenTests(PullTestCase):
+    """The demo project under an approval rule signed by a throwaway pinned key."""
+
+    @classmethod
+    def setUpClass(cls):
+        keys = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(keys.cleanup)
+        cls.keys = Path(keys.name)
+        (cls.pinned, cls.pinned_pub), (cls.other, _) = (keygen(cls.keys, "pinned"),
+                                                        keygen(cls.keys, "other"))
+        cls.signed = rule_repo(cls.keys, [("The rule.\n", cls.pinned)])
 
     def setUp(self):
         super().setUp()
+        self.configure(approval_rule=RULE)
+        self.patch("RULE_KEY", self.pinned_pub)
+        self.patch("RULE_REPO", self.signed)
         self.body = self.tmp / "body.md"
         self.body.write_text(BODY + "\n", encoding="utf-8")
         self.session, self.author = self.tmp / "reviewer.json", self.tmp / "author.json"
         self.sent, self.watches, self.on_watch = [], 0, []
+        pr_hand_check.record(self.board, "owner/demo", 5, self.head, BODY, [])
+
+    def patch(self, name, value):
+        patch = mock.patch.object(aag, name, value)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def wait(self, repo, number):
         self.watches += 1
@@ -53,6 +119,13 @@ class ApproveAtGreenTests(PullTestCase):
                             board=self.board, gh=self.gh, wait=self.wait,
                             errors=lambda repo, number: ERRORS, send=self.send)
 
+    def called_back(self, said):
+        self.assertEqual(self.go(), 1)
+        self.assertEqual(self.fake.posted, [])
+        [(to, text)] = self.sent
+        self.assertEqual(to, "reviewer.json")
+        self.assertIn(said, text)
+
     def status(self, state):
         self.fake.status = {"statuses": [{"context": "ci-result", "state": state}]}
 
@@ -62,26 +135,80 @@ class ApproveAtGreenTests(PullTestCase):
             self.status(state)
         return moved
 
-    def merge(self, first, second, tree=None):
-        root = self.tmp / "proj"
-        tree = tree or _git(root, "merge-tree", "--write-tree", first, second)
-        return _git(root, "commit-tree", tree, "-p", first, "-p", second, "-m", "merge main")
-
     def record(self, head):
         path = pr_review.record_path(self.board, "owner/demo", 5, head)
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def test_green_at_the_checked_head_approves_it_with_the_body_and_records_it(self):
+    def test_a_recorded_hand_check_green_and_unmoved_under_the_signed_rule_is_approved(self):
+        pr_hand_check.path(self.board, "owner/demo", 5, self.head).unlink()
+        env = {"LLMORCH_RECORDS_DIR": str(self.board.dir.parent),
+               "LLMORCH_PROJECTS_FILE": str(self.projects)}
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(tasks_main(["pr-hand-check", "--project", "demo", "--pr", "5",
+                                         "--head", self.head, "--body-file", str(self.body)]), 0)
         self.assertEqual(self.go(), 0)
         [posted] = self.fake.posted
-        self.assertEqual((posted["commit_id"], posted["event"]), (self.head, APPROVE))
-        self.assertTrue(posted["body"].startswith(BODY))
-        self.assertIn("Every check at this head passed (1 check).", posted["body"])
+        self.assertEqual((posted["commit_id"], posted["event"], posted["body"]),
+                         (self.head, APPROVE, BODY))
         record = self.record(self.head)
         self.assertEqual(record["review"]["event"], APPROVE)
         self.assertEqual(record["approved_at_green"],
-                         {"checked_head": self.head, "merged_main": None})
+                         {"checked_head": self.head,
+                          "rule_commit": _git(self.signed, "rev-parse", "HEAD"),
+                          "checks": "every check at this head passed (1 check)"})
         self.assertEqual((self.sent, self.watches), ([], 1))
+
+    def test_a_rule_absent_or_not_signed_by_the_pinned_key_at_a_fetched_main_calls_back(self):
+        signed = [("The rule.\n", self.pinned)]
+        cases = {
+            "no file": ([], (), "is not on origin/main"),
+            "unsigned": ([("The rule.\n", None)], (), "does not verify"),
+            "signed by another key": ([("The rule.\n", self.other)], (), "does not verify"),
+            "deleted after a signed add": (signed, [(None, self.pinned)], "is not on origin/main"),
+            "signed, then edited unsigned": (signed, [("Any pull request.\n", None)],
+                                             "does not verify"),
+        }
+        for n, (name, (steps, later, said)) in enumerate(cases.items()):
+            with self.subTest(name):
+                self.setUp()
+                self.patch("RULE_REPO", rule_repo(self.tmp / f"case{n}", steps, later))
+                self.called_back(said)
+
+    def test_no_approval_rule_or_a_verify_that_cannot_run_calls_back(self):
+        def unconfigured():
+            data = json.loads(self.projects.read_text(encoding="utf-8"))
+            del data["projects"]["demo"]["approval_rule"]
+            self.projects.write_text(json.dumps(data), encoding="utf-8")
+
+        cases = {
+            "no approval_rule": (unconfigured, "names no approval_rule"),
+            "no ssh-keygen": (lambda: self.patch("SSH_KEYGEN", "no-such-keygen"),
+                              "does not verify"),
+        }
+        for name, (prepare, said) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                prepare()
+                self.called_back(said)
+
+    def test_no_clean_hand_check_of_the_head_with_the_body_calls_back_before_any_watch(self):
+        def record(body=BODY, blockers=()):
+            return lambda: pr_hand_check.record(self.board, "owner/demo", 5, self.head, body,
+                                                list(blockers))
+
+        cases = {
+            "no record": (lambda: pr_hand_check.path(self.board, "owner/demo", 5,
+                                                     self.head).unlink(), "no hand check"),
+            "an open blocker": (record(blockers=["core/a.cpp:2 never resets"]),
+                                "core/a.cpp:2 never resets"),
+            "another body": (record(body="Hand-checked: something else."), "not the body"),
+        }
+        for name, (prepare, said) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                prepare()
+                self.called_back(said)
+                self.assertEqual(self.watches, 0)
 
     def test_red_sends_the_ci_errors_to_the_author_else_calls_back(self):
         for extra, inbox, code in (
@@ -97,40 +224,29 @@ class ApproveAtGreenTests(PullTestCase):
                 self.assertIn("ci-result=failure", text)
                 self.assertIn(ERRORS, text)
 
-    def test_a_clean_merge_of_main_into_the_checked_head_is_approved_at_the_merge(self):
-        merged = self.merge(self.head, self.main_tip)
-        self.on_watch = [self.move(merged)]
-        self.assertEqual(self.go(), 0)
-        [posted] = self.fake.posted
-        self.assertEqual(posted["commit_id"], merged)
-        self.assertIn(f"it merges main {self.main_tip[:12]} into the checked head", posted["body"])
-        self.assertEqual(self.record(merged)["approved_at_green"],
-                         {"checked_head": self.head, "merged_main": self.main_tip})
-        self.assertEqual(self.sent, [])
-
-    def test_a_merged_head_with_checks_running_gets_one_more_watch(self):
-        merged = self.merge(self.head, self.main_tip)
-        self.on_watch = [self.move(merged, "pending"), lambda: self.status("success")]
+    def test_checks_still_running_get_another_watch(self):
+        self.on_watch = [lambda: self.status("pending"), lambda: self.status("success")]
         self.assertEqual(self.go(), 0)
         self.assertEqual(self.watches, 2)
-        self.assertEqual([p["commit_id"] for p in self.fake.posted], [merged])
+        self.assertEqual([p["commit_id"] for p in self.fake.posted], [self.head])
+        self.assertEqual(self.sent, [])
 
-    def test_any_other_head_move_calls_back_and_approves_nothing(self):
+    def test_checks_pending_through_every_watch_call_back(self):
+        self.status("pending")
+        self.called_back("pending")
+        self.assertEqual(self.watches, aag.MAX_WATCHES)
+
+    def test_any_head_move_even_a_clean_merge_of_main_calls_back_for_a_delta_check(self):
         root = self.tmp / "proj"
-        side = _git(root, "commit-tree", f"{self.main_tip}^{{tree}}", "-p", self.base,
-                    "-m", "not on main")
-        moves = {
-            "a new commit": self.unchecked_out(self.head),
-            "a merge with edits": self.merge(self.head, self.main_tip, f"{self.head}^{{tree}}"),
-            "a merge of a commit not on main": self.merge(self.head, side),
-        }
+        merged = _git(root, "commit-tree", _git(root, "merge-tree", "--write-tree", self.head,
+                                                self.main_tip),
+                      "-p", self.head, "-p", self.main_tip, "-m", "merge main")
+        moves = {"a new commit": self.unchecked_out(self.head), "a clean merge of main": merged}
         for name, sha in moves.items():
             with self.subTest(name):
                 self.fake.pull["head"]["sha"], self.sent = self.head, []
                 self.on_watch = [self.move(sha)]
-                self.assertEqual(self.go(), 1)
-                self.assertEqual(self.fake.posted, [])
-                self.assertEqual([to for to, _ in self.sent], ["reviewer.json"])
+                self.called_back(f"{RE_CHECK} {self.head[:12]} to {sha[:12]}")
 
     def test_unknown_states_and_errors_call_back_and_approve_nothing(self):
         def raises():
@@ -148,12 +264,11 @@ class ApproveAtGreenTests(PullTestCase):
             return None
 
         cases = {
-            "checks still pending": (nothing, lambda: self.status("pending"), None, "pending"),
             "an error in the watch": (nothing, raises, None, "gh exploded"),
             "a REQUEST_CHANGES at the head": (changes_requested, nothing, None, REQUEST_CHANGES),
             "an empty body": (lambda: self.body.write_text(" \n", encoding="utf-8"), nothing,
                               None, "empty"),
-            "a move before the post": (nothing, nothing, moved_at_post, "before the approval"),
+            "a move before the post": (nothing, nothing, moved_at_post, RE_CHECK),
         }
         for name, (prepare, on_watch, attribution, said) in cases.items():
             with self.subTest(name):
@@ -163,11 +278,7 @@ class ApproveAtGreenTests(PullTestCase):
                 patch = (mock.patch.object(aag, "check_attribution", side_effect=attribution)
                          if attribution else contextlib.nullcontext())
                 with patch:
-                    self.assertEqual(self.go(), 1)
-                self.assertEqual(self.fake.posted, [])
-                [(to, text)] = self.sent
-                self.assertEqual(to, "reviewer.json")
-                self.assertIn(said, text)
+                    self.called_back(said)
 
     def test_a_comment_at_the_head_is_kept_under_the_approval(self):
         path = pr_review.record_path(self.board, "owner/demo", 5, self.head)

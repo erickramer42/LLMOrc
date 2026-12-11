@@ -1,0 +1,70 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071454_787b3c",
+    "created_utc": "2026-11-22T07:14:54.103831+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "6f38bf7cf041f771292729dd8d9c5e15546d7e928b01030bda142648dc52a5d3",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n1. **`app/qttunebridge.cpp:284-289` (destructor): a successful connect that hasn't been applied yet leaks a running session and leaves a dangling callback.**\n   - The destructor joins the worker, but the worker's completion lambda was posted with `invokeMethod(this, ..., Qt::QueuedConnection)`. When `this` is destroyed, Qt discards that pending event, so `applyConnectedState()` never runs.\n   - As a result, `m_session` is still `nullptr`, and the `if (m_session != nullptr) destroySessionLocked()` cleanup is skipped.\n   - The session created by `connectCoreOnly()` is therefore never stopped or destroyed. It is still started, with `&QtTuneBridge::onFrame` registered against `this`.\n   - The core keeps calling `onFrame` with a freed `user_data` pointer, which is a use-after-free. The vendor channel also stays open, and core shutdown then happens with a live session.\n   - This is likely at app exit: the user clicks connect, closes the window, and the handshake succeeds during the join.\n   - **Fix:** after joining, check for a completed but unapplied result. For example, the worker stores its result in a member under a mutex or atomic, and the destructor unregisters and destroys it.\n\n2. **`app/qttunebridge.cpp:435-439` (completion lambda): the success path shows `connecting == false` and `connected == false` at the same time.**\n   - `m_connecting` is cleared and `connectingChanged` is emitted before `applyConnectedState()` sets `m_connected` and `m_session`.\n   - The comment says a QML handler may run synchronously inside `connectingChanged`. If that handler calls `connectSessionAsync()` or `connectSession()` (retry or auto-connect logic, or a binding-driven button), both guards pass:\n     - A second session gets created.\n     - `applyConnectedState()` then overwrites `m_session` (either the first or the second, depending on path) without destroying the previous one. That leaks a started session with a live callback.\n   - Even without re-entry, bindings briefly see a \"disconnected, not connecting\" state, which causes UI flicker.\n   - The ordering comment claims re-entry is safe; it is only safe for the `std::thread` reassignment, not for session state.\n   - **Fix:** apply the connected state (or record the failure) before clearing `m_connecting`. `applyConnectedState()` should also assert or handle `m_session != nullptr`.\n\n3. **`app/qttunebridge.cpp:361-374` and `:384-394`: frames are delivered before the bridge considers itself connected, and the counters are then reset under them.**\n   - `qttune_session_start()` runs on the worker and `onFrame` is live right away. The GUI-side state (`m_connected`, the counter resets, the coalesce timer start, `framesReset`) arrives only after a queued hop, which can be long if the GUI thread is busy.\n   - During that window, `onFrame` posts frames and touches `m_inFlightFrames`, `m_droppedFrames`, and `m_dropNotifyPending` while `m_connected` is false.\n   - `applyConnectedState()` then zeroes `m_droppedFrames` and `m_currentFrameCount` and emits `framesReset` while frames are still in flight. Drop counts are lost, and frames processed before the reset are wiped or miscounted.\n   - The sync path had this window too, but it was microseconds. Here it is unbounded.\n   - **Fix:** register the callback or gate `onFrame` only after the state is applied, or make the reset happen-before `start()`.\n\n4. **`app/qttunebridge.cpp` `disconnectSession()` (around line 452): a pending connect cannot be cancelled.**\n   - While `m_connecting` is true, `m_connected` is false, so `disconnectSession()` returns immediately. If the user hits Disconnect (or the app logic calls it) during a multi-second handshake, it does nothing.\n   - The connect then completes and the bridge ends up connected anyway, against the user's intent.\n   - There is no cancel flag that the completion lambda checks to tear the new session down.\n\n5. **`app/qttunebridge.cpp:419-423`: if thread creation fails, the bridge is stuck in `connecting` forever.**\n   - `m_connecting = true` and `connectingChanged` are emitted before `std::thread` is constructed.\n   - If the constructor throws `std::system_error` (resource exhaustion), the exception escapes a `Q_INVOKABLE` called from QML. `m_connecting` is never reset, and every later connect attempt is silently ignored.\n   - **Fix:** construct the thread inside a try/catch and roll back the flag on failure, or set the flag only after construction succeeds.\n\n6. **`app/qttunebridge.cpp:361-371`: the failure paths changed cleanup semantics.**\n   - The old code cleaned up with `destroySessionLocked()`, which presumably takes the bridge's session lock and performs whatever additional teardown the bridge requires.\n   - The new code calls raw `qttune_session_destroy()`. If `destroySessionLocked()` does anything beyond destroy (for example, draining or invalidating in-flight posted frames tied to the session), that teardown is now skipped. This matters most on the `start()` failure path, after the callback may already have fired.\n   - This should be confirmed against `destroySessionLocked()`'s body.\n\n7. **`app/qttunebridge.cpp:276-289` (destructor): it can block the GUI thread for about 8 seconds, and nothing guards object deletion mid-session.**\n   - The comment accepts this delay for app exit. However, the destructor also runs on any `delete` or `deleteLater` of the bridge, for example if QML owns it and a view is torn down mid-session.\n   - In that case the GUI freezes for the full handshake timeout, which is the exact scenario the PR says is unacceptable.\n   - Combined with #1, this path both blocks and leaks.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/qttunebridge.cpp:284-289` (destructor): a successful connect that hasn't been applied yet leaks a running session and leaves a dangling callback.**\n   - The destructor joins the worker, but the worker's completion lambda was posted with `invokeMethod(this, ..., Qt::QueuedConnection)`. When `this` is destroyed, Qt discards that pending event, so `applyConnectedState()` never runs.\n   - As a result, `m_session` is still `nullptr`, and the `if (m_session != nullptr) destroySessionLocked()` cleanup is skipped.\n   - The session created by `connectCoreOnly()` is therefore never stopped or destroyed. It is still started, with `&QtTuneBridge::onFrame` registered against `this`.\n   - The core keeps calling `onFrame` with a freed `user_data` pointer, which is a use-after-free. The vendor channel also stays open, and core shutdown then happens with a live session.\n   - This is likely at app exit: the user clicks connect, closes the window, and the handshake succeeds during the join.\n   - **Fix:** after joining, check for a completed but unapplied result. For example, the worker stores its result in a member under a mutex or atomic, and the destructor unregisters and destroys it.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "if (m_session != nullptr) destroySessionLocked()",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **`app/qttunebridge.cpp:435-439` (completion lambda): the success path shows `connecting == false` and `connected == false` at the same time.**\n   - `m_connecting` is cleared and `connectingChanged` is emitted before `applyConnectedState()` sets `m_connected` and `m_session`.\n   - The comment says a QML handler may run synchronously inside `connectingChanged`. If that handler calls `connectSessionAsync()` or `connectSession()` (retry or auto-connect logic, or a binding-driven button), both guards pass:\n     - A second session gets created.\n     - `applyConnectedState()` then overwrites `m_session` (either the first or the second, depending on path) without destroying the previous one. That leaks a started session with a live callback.\n   - Even without re-entry, bindings briefly see a \"disconnected, not connecting\" state, which causes UI flicker.\n   - The ordering comment claims re-entry is safe; it is only safe for the `std::thread` reassignment, not for session state.\n   - **Fix:** apply the connected state (or record the failure) before clearing `m_connecting`. `applyConnectedState()` should also assert or handle `m_session != nullptr`.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp:435-439",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **`app/qttunebridge.cpp:361-374` and `:384-394`: frames are delivered before the bridge considers itself connected, and the counters are then reset under them.**\n   - `qttune_session_start()` runs on the worker and `onFrame` is live right away. The GUI-side state (`m_connected`, the counter resets, the coalesce timer start, `framesReset`) arrives only after a queued hop, which can be long if the GUI thread is busy.\n   - During that window, `onFrame` posts frames and touches `m_inFlightFrames`, `m_droppedFrames`, and `m_dropNotifyPending` while `m_connected` is false.\n   - `applyConnectedState()` then zeroes `m_droppedFrames` and `m_currentFrameCount` and emits `framesReset` while frames are still in flight. Drop counts are lost, and frames processed before the reset are wiped or miscounted.\n   - The sync path had this window too, but it was microseconds. Here it is unbounded.\n   - **Fix:** register the callback or gate `onFrame` only after the state is applied, or make the reset happen-before `start()`.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp:361-374",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **`app/qttunebridge.cpp` `disconnectSession()` (around line 452): a pending connect cannot be cancelled.**\n   - While `m_connecting` is true, `m_connected` is false, so `disconnectSession()` returns immediately. If the user hits Disconnect (or the app logic calls it) during a multi-second handshake, it does nothing.\n   - The connect then completes and the bridge ends up connected anyway, against the user's intent.\n   - There is no cancel flag that the completion lambda checks to tear the new session down.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": true
+      },
+      {
+        "claim": "5. **`app/qttunebridge.cpp:419-423`: if thread creation fails, the bridge is stuck in `connecting` forever.**\n   - `m_connecting = true` and `connectingChanged` are emitted before `std::thread` is constructed.\n   - If the constructor throws `std::system_error` (resource exhaustion), the exception escapes a `Q_INVOKABLE` called from QML. `m_connecting` is never reset, and every later connect attempt is silently ignored.\n   - **Fix:** construct the thread inside a try/catch and roll back the flag on failure, or set the flag only after construction succeeds.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp:419-423",
+        "cites_line": true
+      },
+      {
+        "claim": "6. **`app/qttunebridge.cpp:361-371`: the failure paths changed cleanup semantics.**\n   - The old code cleaned up with `destroySessionLocked()`, which presumably takes the bridge's session lock and performs whatever additional teardown the bridge requires.\n   - The new code calls raw `qttune_session_destroy()`. If `destroySessionLocked()` does anything beyond destroy (for example, draining or invalidating in-flight posted frames tied to the session), that teardown is now skipped. This matters most on the `start()` failure path, after the callback may already have fired.\n   - This should be confirmed against `destroySessionLocked()`'s body.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp:361-371",
+        "cites_line": true
+      },
+      {
+        "claim": "7. **`app/qttunebridge.cpp:276-289` (destructor): it can block the GUI thread for about 8 seconds, and nothing guards object deletion mid-session.**\n   - The comment accepts this delay for app exit. However, the destructor also runs on any `delete` or `deleteLater` of the bridge, for example if QML owns it and a view is torn down mid-session.\n   - In that case the GUI freezes for the full handshake timeout, which is the exact scenario the PR says is unacceptable.\n   - Combined with #1, this path both blocks and leaks.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp:276-289",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

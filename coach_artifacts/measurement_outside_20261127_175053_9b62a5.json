@@ -1,0 +1,38 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_175053_9b62a5",
+    "created_utc": "2026-11-27T17:50:53.287963+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "**Finding 1 – Stale `got_frame` value on “buffer‑empty” return**  \nFile: `core/src/j2534_loader.cpp` (line ~549‑556)  \n- The code returns `QT_OK` when `rc == QTTUNE_PT_STATUS_BUFFER_EMPTY` but **does not set `*got_frame = false`** before returning.  \n- The caller expects `*got_frame` to be `false` when no frame was delivered. Because the function returns early without updating the flag, the caller may see a stale value (e.g., `true`) from a previous call, incorrectly treating the result as if a frame had been received.  \n- **Fix**: Add `*got_frame = false;` before the `return QT_OK;` in the buffer‑empty branch.\n\n**Finding 2 – Potential undefined constant `QTTUNE_PT_STATUS_BUFFER_EMPTY`**  \nFile: `core/src/j2534_loader.cpp` (line ~551)  \n- The diff introduces a comparison against `QTTUNE_PT_STATUS_BUFFER_EMPTY`.  \n- This symbol is not referenced anywhere else in the original code and there is no guarantee that it is defined in the included headers (`j2534_ptypes.h` or similar).  \n- If the constant is not defined, the build will fail with a “unknown identifier” error.  \n- **Fix**: Verify that `QTTUNE_PT_STATUS_BUFFER_EMPTY` is a valid macro defined in the J2534 API headers. If it does not exist, replace it with the correct status code that indicates an empty buffer (e.g., `QTTUNE_PT_STATUS_QUEUE_EMPTY` or the appropriate vendor‑specific value).",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 1254,
+      "eval_count": 2979,
+      "thinking_chars": 10542,
+      "wall_s": 68.9
+    }
+  }
+}

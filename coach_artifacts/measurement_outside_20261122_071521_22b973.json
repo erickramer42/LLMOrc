@@ -1,0 +1,124 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071521_22b973",
+    "created_utc": "2026-11-22T07:15:21.503933+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "marshaling_7dbdcec",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "ae15c45a0e484e6a05b4e49d7a034def23cf02cd687e73b72b0788d8647e7a6a",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "445ea59ca4ad22436a60f7f86cbd09b42915e488c181d903307da3c0a4c3cf95",
+    "proposal": "feat: complete v0.2.0 — bridge marshaling, sort proxy, live LogPage"
+  },
+  "outputs": {
+    "reply": "# Review findings\n\n1. **`app/qttunebridge.cpp`, `onFrame` (the `m_currentFrameCount >= MaxFrames` check): data race.** `m_currentFrameCount` is a plain `int`. The worker thread reads it in `onFrame`. The GUI thread writes it in `handleFrameInternal`, `connectSession` and `clearFrames`. That is undefined behavior. It needs to be atomic, or the check should move to the GUI side.\n\n2. **`app/qttunebridge.cpp`, `onFrame` (backpressure logic): logging stops at 10,000 frames.** Once `m_currentFrameCount` reaches `MaxFrames`, every later frame is dropped in `onFrame`. The count only goes back to 0 on Clear or reconnect, so `FrameListModel`'s oldest-first eviction in `appendFrame` never runs. A long session freezes at the first 10k frames instead of acting as a rolling log. Queued lambdas already in flight can also push `m_currentFrameCount` above `MaxFrames`. The model then evicts rows, so `frameCount` and the model's `count` disagree.\n\n3. **`app/qttunebridge.cpp`, `handleFrameInternal` (drop-counter sync): the drop count never reaches the UI at the cap.** `droppedFramesChanged` is only emitted from `handleFrameInternal`. Once the cap in #2 is hit, no frame reaches `handleFrameInternal`, so the dropped count stops updating exactly when frames are being dropped.\n\n4. **`app/qttunebridge.cpp`, `connectSession` / `clearFrames`: missing NOTIFY signals.**\n   - Both reset `m_currentFrameCount = 0` but emit only `framesReset`. The `frameCount` property's NOTIFY signal is `frameCountChanged`, so QML bindings stay stale. The \"Logging — N frames\" label, the header counter, and the Clear button's `enabled` all show old values.\n   - `connectSession` resets `m_droppedFrames` and `m_lastReportedDropped` without emitting `droppedFramesChanged`.\n   - `clearFrames` doesn't reset the drop counters at all.\n\n5. **`app/qttunebridge.cpp`, `connectSession`: the model is not cleared on reconnect.** The frame count is reset to 0, but `m_sourceModel` still holds the previous session's rows. The new session's frames get mixed with old ones, and `frameCount` no longer matches the model.\n\n6. **`app/qttunebridge.cpp`, `disconnectSession` → `connectSession`: stale frames from the old session.** Disconnect relies on `m_connected == false` to discard queued lambdas. If the user reconnects before the event loop drains them, `m_connected` is `true` again. The old session's queued frames are then appended to the new session.\n\n7. **`app/qttunebridge.cpp`, `connectSession` (after `qttune_session_start`): startup ordering.**\n   - `m_connected` is set to `true` only after the worker has started, so the first frames are silently discarded.\n   - The counter resets happen after `start`, while the worker is already running. This is another race on `m_currentFrameCount`, and the reset to 0 can clobber `m_droppedFrames` increments.\n   - Fix: set state and reset counters before `start`.\n\n8. **`app/qttunebridge.cpp`, `handleFrameInternal` (building `payloadHex`): unchecked length.** `frame->data_length` is used as the byte count over `frame->data` with no bounds check against the buffer size, so a bad DLC causes an over-read. Separately, `copy = *frame` is a shallow copy. If `qttune_frame_t::data` is a pointer rather than an inline array, the lambda holds a dangling pointer into the worker's stack. The comment \"frame is stack-owned by mock_worker\" makes this a real risk.\n\n9. **`app/qttunebridge.cpp`, `FrameListModel::appendFrame` and `app/qttunebridge.h` (class doc and `appendFrame` comment): eviction cost and docs.**\n   - Eviction does `m_frames.erase(m_frames.begin())` on a `std::vector<QVariantMap>`. That is O(n) per frame at capacity (about 10k element moves per frame), not \"O(1) amortized\" as the header claims.\n   - The header says \"back-eviction\" while the code evicts from the front.\n   - A `std::deque` or a ring buffer would fix the cost.\n\n10. **`app/qttunebridge.cpp`, `FrameSortProxy` constructor comment: wrong comment.** It says the code uses \"a lambda comparator\" and that the default QVariant compare string-compares `quint64`. Neither is true. The code uses a `lessThan` override, and Qt 6 compares numerically. The comment also contradicts the one above `lessThan`.\n\n11. **`app/qml/Main.qml`, header `Button` `onClicked`: connect errors are swallowed.** The string returned by `connectSession` is ignored, so a failed connect does nothing visible. `HomePage.qml` handles the same call correctly.\n\n12. **`app/qml/Main.qml`, header `RowLayout`: possible missing import.** `RowLayout` is used, but the diff doesn't add `import QtQuick.Layouts` to this file (LogPage got it). Unless it is already imported outside the shown hunk, this fails to load.\n\n13. **`app/qml/HomePage.qml`, `onClicked` → `gotoPage(2)`: fragile lookup.**\n    - `gotoPage` lives on `Main.qml`'s root object. Calling it unqualified from a separate component file relies on context-chain lookup, which is deprecated in Qt 6 and flagged by qmllint.\n    - The hardcoded index `2` breaks silently if the page order changes.\n    - The function should be passed in, or the page should emit a signal instead.\n\n14. **`app/qml/LogPage.qml`, empty-state `Label` inside `ListView`: mispositioned label.** Children declared inside a `Flickable`/`ListView` are reparented to `contentItem`. With `count === 0`, `contentItem` has zero height, so `anchors.centerIn: parent` puts the label at the top edge instead of the center. It should be a sibling of the `ListView`.\n\n15. **`app/qml/Main.qml`, header counter `Label`: misleading label text.** `\"%1 fps-drop:%2\"` shows the total frame count labeled as \"fps\", which is not a rate.\n\n16. **`app/CMakeLists.txt` (`WIN32_EXECUTABLE`): leftover debug change.** Commenting out `WIN32_EXECUTABLE TRUE` makes the Windows build a console-subsystem app, so a console window opens alongside the GUI. This looks like a debugging change that shouldn't ship. If console output is wanted, put it behind a debug-only config.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/qttunebridge.cpp`, `onFrame` (the `m_currentFrameCount >= MaxFrames` check): data race.** `m_currentFrameCount` is a plain `int`. The worker thread reads it in `onFrame`. The GUI thread writes it in `handleFrameInternal`, `connectSession` and `clearFrames`. That is undefined behavior. It needs to be atomic, or the check should move to the GUI side.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_currentFrameCount >= MaxFrames",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **`app/qttunebridge.cpp`, `onFrame` (backpressure logic): logging stops at 10,000 frames.** Once `m_currentFrameCount` reaches `MaxFrames`, every later frame is dropped in `onFrame`. The count only goes back to 0 on Clear or reconnect, so `FrameListModel`'s oldest-first eviction in `appendFrame` never runs. A long session freezes at the first 10k frames instead of acting as a rolling log. Queued lambdas already in flight can also push `m_currentFrameCount` above `MaxFrames`. The model then evicts rows, so `frameCount` and the model's `count` disagree.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **`app/qttunebridge.cpp`, `handleFrameInternal` (drop-counter sync): the drop count never reaches the UI at the cap.** `droppedFramesChanged` is only emitted from `handleFrameInternal`. Once the cap in #2 is hit, no frame reaches `handleFrameInternal`, so the dropped count stops updating exactly when frames are being dropped.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **`app/qttunebridge.cpp`, `connectSession` / `clearFrames`: missing NOTIFY signals.**\n   - Both reset `m_currentFrameCount = 0` but emit only `framesReset`. The `frameCount` property's NOTIFY signal is `frameCountChanged`, so QML bindings stay stale. The \"Logging — N frames\" label, the header counter, and the Clear button's `enabled` all show old values.\n   - `connectSession` resets `m_droppedFrames` and `m_lastReportedDropped` without emitting `droppedFramesChanged`.\n   - `clearFrames` doesn't reset the drop counters at all.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_currentFrameCount = 0",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`app/qttunebridge.cpp`, `connectSession`: the model is not cleared on reconnect.** The frame count is reset to 0, but `m_sourceModel` still holds the previous session's rows. The new session's frames get mixed with old ones, and `frameCount` no longer matches the model.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **`app/qttunebridge.cpp`, `disconnectSession` → `connectSession`: stale frames from the old session.** Disconnect relies on `m_connected == false` to discard queued lambdas. If the user reconnects before the event loop drains them, `m_connected` is `true` again. The old session's queued frames are then appended to the new session.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "7. **`app/qttunebridge.cpp`, `connectSession` (after `qttune_session_start`): startup ordering.**\n   - `m_connected` is set to `true` only after the worker has started, so the first frames are silently discarded.\n   - The counter resets happen after `start`, while the worker is already running. This is another race on `m_currentFrameCount`, and the reset to 0 can clobber `m_droppedFrames` increments.\n   - Fix: set state and reset counters before `start`.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "8. **`app/qttunebridge.cpp`, `handleFrameInternal` (building `payloadHex`): unchecked length.** `frame->data_length` is used as the byte count over `frame->data` with no bounds check against the buffer size, so a bad DLC causes an over-read. Separately, `copy = *frame` is a shallow copy. If `qttune_frame_t::data` is a pointer rather than an inline array, the lambda holds a dangling pointer into the worker's stack. The comment \"frame is stack-owned by mock_worker\" makes this a real risk.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "9. **`app/qttunebridge.cpp`, `FrameListModel::appendFrame` and `app/qttunebridge.h` (class doc and `appendFrame` comment): eviction cost and docs.**\n   - Eviction does `m_frames.erase(m_frames.begin())` on a `std::vector<QVariantMap>`. That is O(n) per frame at capacity (about 10k element moves per frame), not \"O(1) amortized\" as the header claims.\n   - The header says \"back-eviction\" while the code evicts from the front.\n   - A `std::deque` or a ring buffer would fix the cost.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_frames.erase(m_frames.begin())",
+        "cites_line": false
+      },
+      {
+        "claim": "10. **`app/qttunebridge.cpp`, `FrameSortProxy` constructor comment: wrong comment.** It says the code uses \"a lambda comparator\" and that the default QVariant compare string-compares `quint64`. Neither is true. The code uses a `lessThan` override, and Qt 6 compares numerically. The comment also contradicts the one above `lessThan`.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "11. **`app/qml/Main.qml`, header `Button` `onClicked`: connect errors are swallowed.** The string returned by `connectSession` is ignored, so a failed connect does nothing visible. `HomePage.qml` handles the same call correctly.",
+        "file": "app/qml/Main.qml",
+        "quote": "app/qml/Main.qml",
+        "cites_line": false
+      },
+      {
+        "claim": "12. **`app/qml/Main.qml`, header `RowLayout`: possible missing import.** `RowLayout` is used, but the diff doesn't add `import QtQuick.Layouts` to this file (LogPage got it). Unless it is already imported outside the shown hunk, this fails to load.",
+        "file": "app/qml/Main.qml",
+        "quote": "import QtQuick.Layouts",
+        "cites_line": false
+      },
+      {
+        "claim": "13. **`app/qml/HomePage.qml`, `onClicked` → `gotoPage(2)`: fragile lookup.**\n    - `gotoPage` lives on `Main.qml`'s root object. Calling it unqualified from a separate component file relies on context-chain lookup, which is deprecated in Qt 6 and flagged by qmllint.\n    - The hardcoded index `2` breaks silently if the page order changes.\n    - The function should be passed in, or the page should emit a signal instead.",
+        "file": "app/qml/HomePage.qml",
+        "quote": "app/qml/HomePage.qml",
+        "cites_line": false
+      },
+      {
+        "claim": "14. **`app/qml/LogPage.qml`, empty-state `Label` inside `ListView`: mispositioned label.** Children declared inside a `Flickable`/`ListView` are reparented to `contentItem`. With `count === 0`, `contentItem` has zero height, so `anchors.centerIn: parent` puts the label at the top edge instead of the center. It should be a sibling of the `ListView`.",
+        "file": "app/qml/LogPage.qml",
+        "quote": "anchors.centerIn: parent",
+        "cites_line": false
+      },
+      {
+        "claim": "15. **`app/qml/Main.qml`, header counter `Label`: misleading label text.** `\"%1 fps-drop:%2\"` shows the total frame count labeled as \"fps\", which is not a rate.",
+        "file": "app/qml/Main.qml",
+        "quote": "app/qml/Main.qml",
+        "cites_line": false
+      },
+      {
+        "claim": "16. **`app/CMakeLists.txt` (`WIN32_EXECUTABLE`): leftover debug change.** Commenting out `WIN32_EXECUTABLE TRUE` makes the Windows build a console-subsystem app, so a console window opens alongside the GUI. This looks like a debugging change that shouldn't ship. If console output is wanted, put it behind a debug-only config.",
+        "file": "app/CMakeLists.txt",
+        "quote": "WIN32_EXECUTABLE TRUE",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

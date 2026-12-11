@@ -1,0 +1,139 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_031853_472208",
+    "created_utc": "2026-12-11T03:19:13.865490+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 18573,
+      "estimated_tokens": 6191,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1726,
+      "sections": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 6,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 11,
+      "index_version": "idx_20261027_160612",
+      "index_commit": "57d7fcf0e3bba4d0c351289447e9e29b7d3cb4e9",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 1,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 6,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/scheduler_8305420/repo_context.json",
+      "sha256": "52d672845aeb10e26d62461ff464f732164fc678cc95fc0cac11102b0e008cef",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[core/src/j2534_transport.cpp] (core): File/layer: core/src/j2534_transport.cpp | C++17, Qt-free, Win32-guarded\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7 } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nPASSTHRU_MSG (struct): typedef struct qttune_pt_passthru_msg { unsigned long ProtocolID; unsigned long RxStatus; unsigned long TxFlags; unsigned long Timestamp; unsigned long DataSize; unsigned long ExtraDataIndex; unsigned char Data[QTTUNE_PT_MSG_DATA_SIZE]; } PASSTHRU_MSG;  // ---- The message struct (J2534-1 v04.04, VERIFIED) ---- FIX 2026-10-15: field order was Timestamp, ExtraDataIndex, DataSize \u2014 the last two were SWAPPED vs.\u2026\n\n--- CONSTANTS ---\nJ2534_POLL_INTERVAL_MS = 20 (const)\nJ2534_READ_TIMEOUT_MS = 100 (const)\nJ2534_REQUEST_CYCLE_MS = 100 (const)\nJ2534_ADDR_LEN = 4 (const)\nJ2534_TX_ID_DEFAULT = 0x7E0 (const)\nJ2534_CAN_ID_MAX = 0x1FFFFFFFu (const)"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "b7a37ffc88eed510",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "feat: ADR-0013 slice 2 \u2014 obd2 profile with multi-PID scheduler",
+    "original_proposal": "feat: ADR-0013 slice 2 \u2014 obd2 profile with multi-PID scheduler",
+    "header_artifact": false,
+    "file_path": "core/src/j2534_transport.cpp",
+    "layer": "core",
+    "diff_sha256": "5b842df8a9ae598311812c467fb206f7eefc5d06b38f56fc80bf716195cc296b",
+    "diff_chars": 12916,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "conditional",
+          "blockers": [],
+          "questions": [
+            "j2534_start reads t->session->active_signal_set with no lock and no null check on t->session. Is active_signal_set guaranteed immutable once the session exists? Or can a profile register or unregister on another thread while start runs? The comment's 'store-before-attach reorder' in session_create is not visible in this diff.",
+            "Do qttune_sched_init or qttune_sched_from_set allocate? If they do, the early 'return QT_ERR_NO_TRANSPORT' path, a later connect failure, and repeated stop/start cycles (sched is re-initialized on every start) need a matching release. pid_scheduler.h is not in the diff.",
+            "pump_one memmoves 'frame.data_length - J2534_ADDR_LEN' bytes within frame.data[64]. This is safe only if qttune_j2534_read_frame clamps data_length to 64. Does the loader enforce that bound when PASSTHRU_MSG.DataSize exceeds 64?",
+            "The file header says the scheduler/drain path is 'covered end-to-end by the Phase 5 obd2 harness tests', and j2534_start says the path is 'inert until Phase 5'. Nothing in this slice exercises the scheduler branch, the drain budget, the absolute-deadline sleep, or the new QT_ERR_NO_TRANSPORT start failure. Can a fake-backed test seed a signal set now, so this code is not merged untested?",
+            "Is pump_one in an anonymous namespace or otherwise internal-linkage? As shown it is a non-static free function with a generic name in core, which risks an ODR or link collision.",
+            "In the worst case, each drain read blocks close to 20 ms and then returns a frame. A cycle can then reach about 200 ms plus the write, and stop latency grows to match. Is that acceptable for detach/stop responsiveness, or should the drain also check stop_requested and the cycle deadline?"
+          ],
+          "nits": [
+            "The '(void)qttune_sched_next(&t->sched, &pid);' call discards its result. On failure, pid stays 0 and the worker sends a Mode-01 PID 0x00 request. Skip the write when next fails.",
+            "QT_ERR_NO_TRANSPORT for 'scheduled PIDs require ?filter=' is really a configuration error. A dedicated append-only status code, or documenting this overload, would make the failure easier for callers to diagnose.",
+            "The sched_mode computed in j2534_start is not stored, and j2534_worker recomputes it from t->sched.count. Both reads are fine, since the state is frozen pre-thread, but one stored flag would make the mode choice single-sourced.",
+            "The 'if (target > now)' guard before sleep_until is redundant, because sleep_until returns immediately for past time points. It is harmless."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 18573,
+              "prompt_eval_count": 10051,
+              "eval_count": 2032,
+              "thinking_chars": 0,
+              "content_chars": 2654,
+              "done_reason": "stop",
+              "wall_s": 19.91,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n    \"verdict\": \"conditional\",\n    \"blockers\": [],\n    \"questions\": [\n        \"j2534_start reads t->session->active_signal_set with no lock and no null check on t->session. Is active_signal_set guaranteed immutable once the session exists? Or can a profile register or unregister on another thread while start runs? The comment's 'store-before-attach reorder' in session_create is not visible in this diff.\",\n        \"Do qttune_sched_init or qttune_sched_from_set allocate? If they do, the early 'return QT_ERR_NO_TRANSPORT' path, a later connect failure, and repeated stop/start cycles (sched is re-initialized on every start) need a matching release. pid_scheduler.h is not in the diff.\",\n        \"pump_one memmoves 'frame.data_length - J2534_ADDR_LEN' bytes within frame.data[64]. This is safe only if qttune_j2534_read_frame clamps data_length to 64. Does the loader enforce that bound when PASSTHRU_MSG.DataSize exceeds 64?\",\n        \"The file header says the scheduler/drain path is 'covered end-to-end by the Phase 5 obd2 harness tests', and j2534_start says the path is 'inert until Phase 5'. Nothing in this slice exercises the scheduler branch, the drain budget, the absolute-deadline sleep, or the new QT_ERR_NO_TRANSPORT start failure. Can a fake-backed test seed a signal set now, so this code is not merged untested?\",\n        \"Is pump_one in an anonymous namespace or otherwise internal-linkage? As shown it is a non-static free function with a generic name in core, which risks an ODR or link collision.\",\n        \"In the worst case, each drain read blocks close to 20 ms and then returns a frame. A cycle can then reach about 200 ms plus the write, and stop latency grows to match. Is that acceptable for detach/stop responsiveness, or should the drain also check stop_requested and the cycle deadline?\"\n    ],\n    \"nits\": [\n        \"The '(void)qttune_sched_next(&t->sched, &pid);' call discards its result. On failure, pid stays 0 and the worker sends a Mode-01 PID 0x00 request. Skip the write when next fails.\",\n        \"QT_ERR_NO_TRANSPORT for 'scheduled PIDs require ?filter=' is really a configuration error. A dedicated append-only status code, or documenting this overload, would make the failure easier for callers to diagnose.\",\n        \"The sched_mode computed in j2534_start is not stored, and j2534_worker recomputes it from t->sched.count. Both reads are fine, since the state is frozen pre-thread, but one stored flag would make the mode choice single-sourced.\",\n        \"The 'if (target > now)' guard before sleep_until is redundant, because sleep_until returns immediately for past time points. It is harmless.\"\n    ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:19:13.865428+00:00",
+        "wall_s": 19.91
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

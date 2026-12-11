@@ -1,0 +1,43 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070138_4e8136",
+    "created_utc": "2026-11-22T07:01:38.984431+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "Q",
+    "fixture": "coalescing_e0c4c31",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b",
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)"
+  },
+  "outputs": {
+    "reply": "{\n  \"findings\": [\n    {\n      \"claim\": \"handleFrameInternal calls qttune_decode_signal with a hardcoded length of 8 instead of frame->data_length, so a short frame decodes bytes past its payload and a CAN FD frame loses every signal beyond byte 8.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"        if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {\"\n    },\n    {\n      \"claim\": \"handleFrameInternal clears m_stagingBuffer at the start of every frame, so the coalesced update flushed on the tick carries only the last frame's signals and the values of every other frame in the 100 ms window are lost.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"    m_stagingBuffer.clear();\"\n    },\n    {\n      \"claim\": \"onFrame counts drops in m_droppedFrames when m_inFlightFrames reaches MaxInFlightFrames, but droppedFramesChanged is emitted only from handleFrameInternal, which does not run while the backlog is saturated. Drops are therefore not reported while they happen.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"    const int dropped = m_droppedFrames.load(std::memory_order_relaxed);\\n    if (dropped != m_lastReportedDropped) {\"\n    }\n  ]\n}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "handleFrameInternal calls qttune_decode_signal with a hardcoded length of 8 instead of frame->data_length, so a short frame decodes bytes past its payload and a CAN FD frame loses every signal beyond byte 8.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "        if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {"
+      },
+      {
+        "claim": "handleFrameInternal clears m_stagingBuffer at the start of every frame, so the coalesced update flushed on the tick carries only the last frame's signals and the values of every other frame in the 100 ms window are lost.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    m_stagingBuffer.clear();"
+      },
+      {
+        "claim": "onFrame counts drops in m_droppedFrames when m_inFlightFrames reaches MaxInFlightFrames, but droppedFramesChanged is emitted only from handleFrameInternal, which does not run while the backlog is saturated. Drops are therefore not reported while they happen.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    const int dropped = m_droppedFrames.load(std::memory_order_relaxed);\n    if (dropped != m_lastReportedDropped) {"
+      }
+    ],
+    "call": null
+  }
+}

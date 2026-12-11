@@ -1,0 +1,82 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071447_689448",
+    "created_utc": "2026-11-22T07:14:47.808003+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "a813d60b83b381b078c880ac16677af0283b0e8ccb7b9219a2ca57950fe9a413",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n1. **`app/CMakeLists.txt`, the `list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)` line in the new auto-detect block.** Configure fails when no build-win32 surrogate exists.\n   - If no `build-win32` tree exists, `file(GLOB)` leaves `_sur_found` empty and the Release `EXISTS` check adds nothing.\n   - `list(GET)` on an empty list is a hard CMake error (\"list GET given empty list\").\n   - So configure aborts on every Windows machine without a Win32 build. The `elseif(WIN32)` STATUS branch (\"No build-win32 surrogate found…\") can never be reached.\n   - Fix: guard with `if(_sur_found)` before the `list(GET)`.\n\n2. **`core/src/j2534_transport.cpp`, poll branch of `j2534_worker` (`build_mode01_request(req, t->chans[0].tx_id, t->poll_pid)`).** `?poll=` without `?filter=` now sends requests to CAN ID 0.\n   - With `?poll=` but no `?filter=` on a set with no declared channels (raw profile), `resolve_channels` produces `chan_count == 0`.\n   - `chans[0]` is value-initialized, so requests go to arbitration ID **0** with `addr_flags` 0.\n   - Before this change `tx_id` defaulted to `0x7E0` and `?txid=` was honored here. Now both the default and `?txid=` are silently dropped.\n   - This contradicts the `resolve_channels` comment that a lone tx \"was used by nothing\": the poll loop used it.\n   - The bug applies unless `parse_query`'s coupling rule rejects `?poll=` without `?filter=`. That rule isn't visible in the diff.\n\n3. **`core/src/j2534_transport.cpp`, `struct qttune_j2534_transport`.** Removed members may still be referenced.\n   - `last_error_state`, `backoff_ms` and `cached_health` are deleted without replacement.\n   - The `pump_one` header comment still says the worker \"update[s] error-state atomics\". Any health or status accessor that reads `t->last_error_state` will either fail to compile or have lost its data source.\n   - If it compiles because nothing reads them, then health reporting to the session has been silently dropped. Either way, this is an unexplained behavior change in a PR about channels.\n\n4. **`core/include/qttune/signals.h` (`QttuneSignalSet` gains `channel_count`/`channels`) and `core/src/signal_sets.cpp` (validator).** The struct is extended without a version gate.\n   - The header calls this the plugin filter surface, and `kObd2Set` bumps `version` to 2.\n   - However, `qttune_validate_signal_set`, `resolve_channels` and `qttune_sched_from_set` read `channel_count` and `channels` unconditionally.\n   - A version-1 set built against the old header has a shorter struct, so these reads go past the end of it.\n   - Separately, any existing check that requires `version == 1` would now reject `kObd2Set`.\n   - Fix: read the new members only when `version >= 2`.\n\n5. **`core/src/j2534_transport.cpp`, `resolve_channels`.** It trusts the set's channel table blindly.\n   - It dereferences `set->channels[i]` whenever `channel_count > 0`, with no null check.\n   - The comment says \"the set validator is the enforcement point\", but nothing in this path validates the set or confirms it was validated at install.\n   - A set with `channel_count > 0` and `channels == nullptr` crashes in attach.\n\n6. **`core/src/j2534_transport.cpp`, `rx_for_pid`.** The PID match `(d->mux_key & 0xFFu) == pid` assumes the PID sits in the low byte of `mux_key`.\n   - If `mux_length > 1`, for example when matching the `0x41`+PID response header, it depends on key layout.\n   - A mismatch returns 0, so `channel_index_for_rx` silently falls back to channel 0.\n   - For multi-ECU sets that means requests go to the wrong tx with no error.\n\n7. **`core/src/j2534_transport.cpp`, `j2534_attach` (`t->set = set;` and `qttune_sched_from_set` moved from `j2534_start` to attach).** The scheduler is now built from the set at attach time rather than at start.\n   - If the active signal set changes between attach and start, the worker uses a stale scheduler and set pointer.\n   - It also assumes, without any check, that `core.cpp` always installs the set before attach; only the comment says so.\n\n8. **`core/src/j2534_transport.cpp`, `resolve_channels` loop computing `addr_flags`.** The 29-bit flag is set per channel, but every channel shares the single connected `t->channel`, which was opened with `params.flags`.\n   - A set mixing 11-bit and 29-bit channels registers 29-bit filters and writes on a channel that may have been connected for 11-bit IDs only.\n   - Neither attach nor the validator detects this mismatch.\n\n9. **`app/CMakeLists.txt`, comment block above `set(QTTUNE_SURROGATE_SOURCE …)`.** The resolution-order explanation now appears twice: the new numbered list followed by a near-duplicate \"--- Deploy the Win32 J2534 surrogate… ---\" block. This is minor, but one copy should be removed.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/CMakeLists.txt`, the `list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)` line in the new auto-detect block.** Configure fails when no build-win32 surrogate exists.\n   - If no `build-win32` tree exists, `file(GLOB)` leaves `_sur_found` empty and the Release `EXISTS` check adds nothing.\n   - `list(GET)` on an empty list is a hard CMake error (\"list GET given empty list\").\n   - So configure aborts on every Windows machine without a Win32 build. The `elseif(WIN32)` STATUS branch (\"No build-win32 surrogate found…\") can never be reached.\n   - Fix: guard with `if(_sur_found)` before the `list(GET)`.",
+        "file": "app/CMakeLists.txt",
+        "quote": "list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **`core/src/j2534_transport.cpp`, poll branch of `j2534_worker` (`build_mode01_request(req, t->chans[0].tx_id, t->poll_pid)`).** `?poll=` without `?filter=` now sends requests to CAN ID 0.\n   - With `?poll=` but no `?filter=` on a set with no declared channels (raw profile), `resolve_channels` produces `chan_count == 0`.\n   - `chans[0]` is value-initialized, so requests go to arbitration ID **0** with `addr_flags` 0.\n   - Before this change `tx_id` defaulted to `0x7E0` and `?txid=` was honored here. Now both the default and `?txid=` are silently dropped.\n   - This contradicts the `resolve_channels` comment that a lone tx \"was used by nothing\": the poll loop used it.\n   - The bug applies unless `parse_query`'s coupling rule rejects `?poll=` without `?filter=`. That rule isn't visible in the diff.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "build_mode01_request(req, t->chans[0].tx_id, t->poll_pid)",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **`core/src/j2534_transport.cpp`, `struct qttune_j2534_transport`.** Removed members may still be referenced.\n   - `last_error_state`, `backoff_ms` and `cached_health` are deleted without replacement.\n   - The `pump_one` header comment still says the worker \"update[s] error-state atomics\". Any health or status accessor that reads `t->last_error_state` will either fail to compile or have lost its data source.\n   - If it compiles because nothing reads them, then health reporting to the session has been silently dropped. Either way, this is an unexplained behavior change in a PR about channels.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "struct qttune_j2534_transport",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **`core/include/qttune/signals.h` (`QttuneSignalSet` gains `channel_count`/`channels`) and `core/src/signal_sets.cpp` (validator).** The struct is extended without a version gate.\n   - The header calls this the plugin filter surface, and `kObd2Set` bumps `version` to 2.\n   - However, `qttune_validate_signal_set`, `resolve_channels` and `qttune_sched_from_set` read `channel_count` and `channels` unconditionally.\n   - A version-1 set built against the old header has a shorter struct, so these reads go past the end of it.\n   - Separately, any existing check that requires `version == 1` would now reject `kObd2Set`.\n   - Fix: read the new members only when `version >= 2`.",
+        "file": "core/include/qttune/signals.h",
+        "quote": "core/include/qttune/signals.h",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`core/src/j2534_transport.cpp`, `resolve_channels`.** It trusts the set's channel table blindly.\n   - It dereferences `set->channels[i]` whenever `channel_count > 0`, with no null check.\n   - The comment says \"the set validator is the enforcement point\", but nothing in this path validates the set or confirms it was validated at install.\n   - A set with `channel_count > 0` and `channels == nullptr` crashes in attach.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **`core/src/j2534_transport.cpp`, `rx_for_pid`.** The PID match `(d->mux_key & 0xFFu) == pid` assumes the PID sits in the low byte of `mux_key`.\n   - If `mux_length > 1`, for example when matching the `0x41`+PID response header, it depends on key layout.\n   - A mismatch returns 0, so `channel_index_for_rx` silently falls back to channel 0.\n   - For multi-ECU sets that means requests go to the wrong tx with no error.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "7. **`core/src/j2534_transport.cpp`, `j2534_attach` (`t->set = set;` and `qttune_sched_from_set` moved from `j2534_start` to attach).** The scheduler is now built from the set at attach time rather than at start.\n   - If the active signal set changes between attach and start, the worker uses a stale scheduler and set pointer.\n   - It also assumes, without any check, that `core.cpp` always installs the set before attach; only the comment says so.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "8. **`core/src/j2534_transport.cpp`, `resolve_channels` loop computing `addr_flags`.** The 29-bit flag is set per channel, but every channel shares the single connected `t->channel`, which was opened with `params.flags`.\n   - A set mixing 11-bit and 29-bit channels registers 29-bit filters and writes on a channel that may have been connected for 11-bit IDs only.\n   - Neither attach nor the validator detects this mismatch.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "9. **`app/CMakeLists.txt`, comment block above `set(QTTUNE_SURROGATE_SOURCE …)`.** The resolution-order explanation now appears twice: the new numbered list followed by a near-duplicate \"--- Deploy the Win32 J2534 surrogate… ---\" block. This is minor, but one copy should be removed.",
+        "file": "app/CMakeLists.txt",
+        "quote": "set(QTTUNE_SURROGATE_SOURCE …)",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071449_9834b0",
+    "created_utc": "2026-11-22T07:14:49.784610+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "65c4bad78a32ee14e8adcd25b530a1eea0714180d29235893e7ced8f69a3cc15",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [{\"claim\": \"When no surrogate exists under build-win32 (or the glob matches nothing), _sur_found is empty and list(GET) on an empty list is a hard CMake configure error. Every Windows configure without a built Win32 tree now fails instead of printing the STATUS message, so the elseif(WIN32) fallback branch can never be reached.\", \"file\": \"app/CMakeLists.txt\", \"quote\": \"    list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)\"}, {\"claim\": \"In ?poll= mode with no channels (for example a raw profile without ?filter=), chan_count is 0 and chans[0] is zero-initialized. Requests are therefore built and sent to CAN ID 0x000 instead of the former default 0x7E0, which is a regression from the old t->tx_id defaulting to J2534_TX_ID_DEFAULT.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"                build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);\"}, {\"claim\": \"resolve_channels only produces a channel when rx_id is set (via ?filter= or the set), so a lone ?txid= or the default tx is no longer kept anywhere for the poll path. That leaves poll mode without a valid transmit ID even though the comment says attach substitutes 0x7E0.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"    unsigned long tx_id = 0;     /* 0 = unset; attach substitutes 0x7E0 */\"}]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "When no surrogate exists under build-win32 (or the glob matches nothing), _sur_found is empty and list(GET) on an empty list is a hard CMake configure error. Every Windows configure without a built Win32 tree now fails instead of printing the STATUS message, so the elseif(WIN32) fallback branch can never be reached.",
+        "file": "app/CMakeLists.txt",
+        "quote": "    list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)"
+      },
+      {
+        "claim": "In ?poll= mode with no channels (for example a raw profile without ?filter=), chan_count is 0 and chans[0] is zero-initialized. Requests are therefore built and sent to CAN ID 0x000 instead of the former default 0x7E0, which is a regression from the old t->tx_id defaulting to J2534_TX_ID_DEFAULT.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "                build_mode01_request(req, t->chans[0].tx_id, t->poll_pid);"
+      },
+      {
+        "claim": "resolve_channels only produces a channel when rx_id is set (via ?filter= or the set), so a lone ?txid= or the default tx is no longer kept anywhere for the poll path. That leaves poll mode without a valid transmit ID even though the comment says attach substitutes 0x7E0.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "    unsigned long tx_id = 0;     /* 0 = unset; attach substitutes 0x7E0 */"
+      }
+    ],
+    "call": null
+  }
+}

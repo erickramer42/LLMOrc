@@ -1,0 +1,149 @@
+"""Tests of pr-watch's tribunal shadow copies (ADR-0056): posted beside a pull request's read, never part of its review."""
+
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+import debate  # noqa: E402
+import indexer  # noqa: E402
+from tasks import (pool_budget, pr_actions, pr_review, pr_service, pr_watch,  # noqa: E402
+                   tribunal_worker, worker_pool)
+from tasks.board import OPEN, TaskError  # noqa: E402
+from tasks.projects import ProjectError, load_project  # noqa: E402
+from test_pr_review import PullTestCase, blocker  # noqa: E402
+from test_tasks import at  # noqa: E402
+from test_worker_pool import POOL, FakeCli  # noqa: E402
+
+TASK = r"task_\d{8}_\d{6}_[0-9a-f]{6}"
+
+
+class ShadowTests(PullTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.configure(tribunal_shadow=True)
+
+    def watch(self):
+        return pr_watch.watch_once(self.board, "demo", self.gh)
+
+    def first_read(self):
+        """The pass's line, the pull request's read and its shadow copy."""
+        line, = self.watch()
+        real, copy = line.split()[3], line.split()[-1]
+        self.assertEqual(self.record(copy)["caller"], "shadow-pr-5")
+        return line, real, copy
+
+    def pr_record(self):
+        return json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                          .read_text(encoding="utf-8"))
+
+    def answer_as(self, task_id, worker, items, note="Read core/a.cpp (full)."):
+        self.board.claim(task_id, worker)
+        self.board.submit_result(task_id, worker, items, note)
+
+    def test_the_switch_is_off_by_default_and_takes_true_or_false(self):
+        self.configure(tribunal_shadow=False)
+        line, = self.watch()
+        self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}$")
+        self.assertEqual([t["poster"] for t in self.board.list()], ["pr-5"])
+        self.assertNotIn("tribunal_shadow", self.pr_record())
+        self.configure(tribunal_shadow="yes")
+        with self.assertRaisesRegex(ProjectError, "tribunal_shadow takes true or false"):
+            load_project("demo", self.projects)
+
+    def test_a_copy_of_the_read_is_held_for_tribunal_workers_with_its_eligibility(self):
+        line, real, copy = self.first_read()
+        self.assertRegex(line, rf"^#5 submitted: read {real} at {self.head[:12]}; "
+                               rf"tribunal shadow {copy}$")
+        a, b = self.record(real), self.record(copy)
+        self.assertEqual(b["workers"], ["tribunal*"])
+        self.assertEqual((b["commit"], b["payload"], b["diff"]["base"]),
+                         (a["commit"], a["payload"], a["diff"]["base"]))
+        self.assertEqual((self.board.dir / b["diff"]["path"]).read_bytes(),
+                         (self.board.dir / a["diff"]["path"]).read_bytes())
+        entry = self.pr_record()["tribunal_shadow"]
+        self.assertEqual((entry["task_id"], entry["eligible"]), (copy, True))
+        self.assertIn("within the limit of", entry["why"])
+        self.assertEqual([r["task_id"] for r in tribunal_worker.held(self.board, "demo")], [copy])
+
+    def test_a_diff_the_input_check_refuses_gets_no_copy_and_the_reason_is_kept(self):
+        cases = [("OSError: disk full",
+                  mock.patch.object(indexer, "build_index", side_effect=OSError("disk full"))),
+                 ("over the limit", mock.patch.object(debate, "NUM_PREDICT", debate.NUM_CTX))]
+        for why, patch in cases:
+            with self.subTest(why=why):
+                with patch:
+                    line, = self.watch()
+                entry = self.pr_record()["tribunal_shadow"]
+                self.assertEqual((entry["task_id"], entry["eligible"]), (None, False))
+                self.assertIn(why, entry["why"])
+                self.assertIn(f"; no tribunal shadow: {entry['why']}", line)
+                self.assertEqual([t["poster"] for t in self.board.list(OPEN)], ["pr-5"])
+                pr_review.record_path(self.board, "owner/demo", 5, self.head).unlink()
+                self.board.withdraw(line.split()[3], "next case")
+
+    def test_a_failure_to_post_the_copy_is_logged_and_the_read_still_posts(self):
+        with mock.patch.object(tribunal_worker, "shadow", side_effect=RuntimeError("board down")), \
+                self.assertLogs("tasks.pr_review", "WARNING") as logged:
+            line, = self.watch()
+        self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}; "
+                               r"no tribunal shadow: RuntimeError: board down$")
+        self.assertIn("board down", logged.output[0])
+        self.assertEqual([(t["poster"], t["state"]) for t in self.board.list()], [("pr-5", OPEN)])
+        self.assertEqual(self.pr_record()["tribunal_shadow"]["error"], "RuntimeError: board down")
+
+    def test_a_fresh_read_at_the_same_head_keeps_the_copy_already_posted(self):
+        _, real, copy = self.first_read()
+        self.board.withdraw(real, "the reader stopped")
+        line, = self.watch()
+        self.assertRegex(line, rf"; tribunal shadow {copy}, replacing {real} \(withdrawn\)$")
+        self.assertEqual(sum(t["poster"] == "shadow-pr-5" for t in self.board.list()), 1)
+
+    def test_the_review_neither_waits_for_nor_takes_the_copy_and_nothing_is_held(self):
+        _, real, copy = self.first_read()
+        self.answer_as(copy, "tribunal-x", [blocker()])
+        self.assertEqual(self.watch(), [f"#5 waiting: read {real} is open"])
+        self.assertEqual(self.fake.posted, [])
+        self.answer_as(real, "lumo", [])
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.assertEqual(self.watch(), [f"#5 reviewed: APPROVE at {self.head[:12]}"])
+        self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE"])
+        self.assertNotIn(blocker()["claim"], self.fake.posted[0]["body"])
+        self.assertEqual(pr_watch.holds(self.board, "demo"), {})
+
+    def test_an_open_copy_is_no_item_or_open_read_in_the_action_list(self):
+        _, real, copy = self.first_read()
+        self.answer_as(real, "lumo", [])
+        reads, _ = pr_service.waiting(self.board, "demo")
+        self.assertEqual([r["task_id"] for r in reads], [copy])
+        steps = {5: {"head": self.head, "draft": False, "step": "waiting on checks"}}
+        actions = pr_actions.build(self.board, "demo", steps, reads, None,
+                                   datetime.now(timezone.utc))
+        self.assertEqual([(i["what"], i["pr"], i["open_read"]) for i in actions["items"]],
+                         [("pull", 5, False)])
+
+    def test_the_pool_never_claims_a_copy_nor_charges_it_to_the_pull_request(self):
+        self.configure(pool=POOL)
+        _, real, copy = self.first_read()
+        spec = pool_budget.pool_spec(self.board, "demo")
+        self.assertEqual([r["task_id"] for r in worker_pool.eligible(self.board, "demo", spec)],
+                         [real])
+        row = next(r for r in self.board.list() if r["task_id"] == copy)
+        read = worker_pool.read_one(self.board, "demo", spec, row, spec.light, run=FakeCli())
+        self.assertEqual((read["outcome"], read["pr"]), ("skipped", None))
+        when = datetime.now(timezone.utc)
+        self.assertEqual(pool_budget.spent_by_pr([pool_budget.entry(read, when)], when), {})
+        with at(0):
+            self.board.claim(copy, "tribunal-x")
+        with at(24 * 60):
+            self.assertEqual(self.board.peek(copy)["state"], OPEN)
+        self.assertEqual(self.record(copy)["workers"], ["tribunal*"])
+        with self.assertRaisesRegex(TaskError, "held for workers matching tribunal"):
+            self.board.claim(copy, spec.prefix + "1")

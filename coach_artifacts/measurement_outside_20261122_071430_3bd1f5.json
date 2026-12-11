@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071430_3bd1f5",
+    "created_utc": "2026-11-22T07:14:30.510939+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "c72d3b056b8b3672d0cad5020845e3672ce71877fc0e56776aad44e952db7902",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "1. **Backoff can exceed the 5 s cap.** The doubling is at `core/src/j2534_transport.cpp:341-342`, and repeated identically in the poll and passive branches. It computes `(backoff_ms < CAP) ? backoff_ms * 2 : CAP`, which checks the value *before* doubling. Starting at 100 ms the sequence is 100, 200, 400, 800, 1600, 3200, **6400**, then 5000. So one sleep runs 6.4 s, past the documented 5 s cap. It should be `std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS)`.\n\n2. **An idle read never clears hard-failure, so sched/poll mode can stay hard-failed forever.** In `update_health` at `core/src/j2534_transport.cpp:245-246`, a `QT_OK` / `!got` read returns early as \"idle — nothing to report\". That read also proves the adapter answered, but it does not heal `health`. While `health == QT_ERR_TRANSPORT_HARD_FAILURE`, the scheduler and poll branches skip writes (lines 309 and the matching poll guard). With no requests going out, no response frames come back. If the recovered adapter reports an empty buffer as `QT_OK`/not-got rather than `QT_ERR_VEHICLE_TIMEOUT`, the worker never recovers:\n   - writes stay suppressed,\n   - it retries at the 5 s cap indefinitely,\n   - `last_error` stays at HARD_FAILURE.\n\n   Passive mode only heals if unrelated bus traffic happens to show up. An idle `QT_OK` return should get the same healing treatment as a timeout when `health` is HARD_FAILURE.\n\n3. **`last_error` is overwritten every scheduler cycle on a healthy bus.** In the drain loop (`core/src/j2534_transport.cpp:323-330`), each healthy cycle usually reads one or more good frames and then ends on an empty read. If that empty 20 ms read returns `QT_ERR_VEHICLE_TIMEOUT`, `update_health` writes `QT_OK` on the good frame and then `QT_ERR_VEHICLE_TIMEOUT` on the terminating read. That is two session-atomic writes every cycle. The persistent observable state then becomes \"timeout\" even though responses are arriving normally. This contradicts the stated \"steady state costs nothing\" semantics and misreports health. The drain-terminating empty read should not be treated as a health signal once a frame has been received this cycle.\n\n4. **Write failures are still discarded.** The `(void)qttune_j2534_write_frame(...)` calls at `core/src/j2534_transport.cpp:315` and in the poll branch ignore the write status. Health comes only from reads, so a `QT_ERR_TRANSPORT_HARD_FAILURE` from `WriteMsgs` never enters the tri-state. The worker keeps writing to a dead adapter until a read happens to report the failure. That undercuts the PR's stated goal of stopping writes into a dead adapter.\n\n5. **The new struct fields are dead or duplicated state.** `last_error_state`, `backoff_ms` and `cached_health` (`core/src/j2534_transport.cpp:171-173`) are added to `qttune_j2534_transport` but never read or written. The worker uses its own locals `health` / `backoff_ms` (lines 300-301) and writes `t->session->last_error`. `last_error_state` duplicates the session's `last_error` and will always read `QT_OK`. Anyone who consults these fields gets stale values, and having a struct `backoff_ms` alongside the local of the same name invites confusion. Either remove them or make them the single source of truth.\n\n6. **Episode counting double-counts flapping devices.** At `core/src/j2534_transport.cpp:253-255`, a HARD_FAILURE → TIMEOUT → HARD_FAILURE sequence increments `error_count` twice and resets the backoff to the 100 ms base each time. An adapter that alternates between the two states will never back off past 100 ms. It also inflates the \"exactly once per episode\" count that the comment at lines 222-224 promises. This may be acceptable, but it differs from the documented intent.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **Backoff can exceed the 5 s cap.** The doubling is at `core/src/j2534_transport.cpp:341-342`, and repeated identically in the poll and passive branches. It computes `(backoff_ms < CAP) ? backoff_ms * 2 : CAP`, which checks the value *before* doubling. Starting at 100 ms the sequence is 100, 200, 400, 800, 1600, 3200, **6400**, then 5000. So one sleep runs 6.4 s, past the documented 5 s cap. It should be `std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS)`.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS)",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **An idle read never clears hard-failure, so sched/poll mode can stay hard-failed forever.** In `update_health` at `core/src/j2534_transport.cpp:245-246`, a `QT_OK` / `!got` read returns early as \"idle — nothing to report\". That read also proves the adapter answered, but it does not heal `health`. While `health == QT_ERR_TRANSPORT_HARD_FAILURE`, the scheduler and poll branches skip writes (lines 309 and the matching poll guard). With no requests going out, no response frames come back. If the recovered adapter reports an empty buffer as `QT_OK`/not-got rather than `QT_ERR_VEHICLE_TIMEOUT`, the worker never recovers:\n   - writes stay suppressed,\n   - it retries at the 5 s cap indefinitely,\n   - `last_error` stays at HARD_FAILURE.\n\n   Passive mode only heals if unrelated bus traffic happens to show up. An idle `QT_OK` return should get the same healing treatment as a timeout when `health` is HARD_FAILURE.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "health == QT_ERR_TRANSPORT_HARD_FAILURE",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **`last_error` is overwritten every scheduler cycle on a healthy bus.** In the drain loop (`core/src/j2534_transport.cpp:323-330`), each healthy cycle usually reads one or more good frames and then ends on an empty read. If that empty 20 ms read returns `QT_ERR_VEHICLE_TIMEOUT`, `update_health` writes `QT_OK` on the good frame and then `QT_ERR_VEHICLE_TIMEOUT` on the terminating read. That is two session-atomic writes every cycle. The persistent observable state then becomes \"timeout\" even though responses are arriving normally. This contradicts the stated \"steady state costs nothing\" semantics and misreports health. The drain-terminating empty read should not be treated as a health signal once a frame has been received this cycle.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:323-330",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **Write failures are still discarded.** The `(void)qttune_j2534_write_frame(...)` calls at `core/src/j2534_transport.cpp:315` and in the poll branch ignore the write status. Health comes only from reads, so a `QT_ERR_TRANSPORT_HARD_FAILURE` from `WriteMsgs` never enters the tri-state. The worker keeps writing to a dead adapter until a read happens to report the failure. That undercuts the PR's stated goal of stopping writes into a dead adapter.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "(void)qttune_j2534_write_frame(...)",
+        "cites_line": true
+      },
+      {
+        "claim": "5. **The new struct fields are dead or duplicated state.** `last_error_state`, `backoff_ms` and `cached_health` (`core/src/j2534_transport.cpp:171-173`) are added to `qttune_j2534_transport` but never read or written. The worker uses its own locals `health` / `backoff_ms` (lines 300-301) and writes `t->session->last_error`. `last_error_state` duplicates the session's `last_error` and will always read `QT_OK`. Anyone who consults these fields gets stale values, and having a struct `backoff_ms` alongside the local of the same name invites confusion. Either remove them or make them the single source of truth.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:171-173",
+        "cites_line": true
+      },
+      {
+        "claim": "6. **Episode counting double-counts flapping devices.** At `core/src/j2534_transport.cpp:253-255`, a HARD_FAILURE → TIMEOUT → HARD_FAILURE sequence increments `error_count` twice and resets the backoff to the 100 ms base each time. An adapter that alternates between the two states will never back off past 100 ms. It also inflates the \"exactly once per episode\" count that the comment at lines 222-224 promises. This may be acceptable, but it differs from the documented intent.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:253-255",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

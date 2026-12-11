@@ -1,0 +1,43 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071440_9660a5",
+    "created_utc": "2026-11-22T07:14:40.769497+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "0d576787a8356833d1434598da9ba2d9ea393425549e4bd63828b7a126744430",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [{\"claim\": \"When a read returns data, the code now ignores the status code. A real hard failure (device disconnect, corrupted channel) that comes back with num > 0 is treated as a successful read: the frame is delivered and QT_OK is returned. QT_ERR_TRANSPORT_HARD_FAILURE is never raised, so the probe's degrade-vs-fail decision can't see the failure.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"    /* num > 0: DELIVER even under a nonzero status — some vendors\\n     * return data and a status together; the review's PEAK source\\n     * documents RxStatus-bearing reads with success codes. */\"}, {\"claim\": \"num is an in/out parameter that starts at 1. Many J2534 drivers leave it untouched when PassThruReadMsgs fails. In that case num is still 1 even though the call failed, so the error check is skipped and the code reads msg (RxStatus, DataSize, Data, Timestamp), which the driver never filled. The result is a garbage frame reported as valid, with got_frame set to true.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"    if (num == 0) {\"}, {\"claim\": \"Error handling is now gated only on num == 0, so any nonzero status other than timeout or buffer-empty is reported as success whenever num > 0. The only guard on the copy is a clamp of msg.DataSize, so an unpopulated msg from a failed read is copied straight out.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"    unsigned long n = msg.DataSize;\"}]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "When a read returns data, the code now ignores the status code. A real hard failure (device disconnect, corrupted channel) that comes back with num > 0 is treated as a successful read: the frame is delivered and QT_OK is returned. QT_ERR_TRANSPORT_HARD_FAILURE is never raised, so the probe's degrade-vs-fail decision can't see the failure.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "    /* num > 0: DELIVER even under a nonzero status — some vendors\n     * return data and a status together; the review's PEAK source\n     * documents RxStatus-bearing reads with success codes. */"
+      },
+      {
+        "claim": "num is an in/out parameter that starts at 1. Many J2534 drivers leave it untouched when PassThruReadMsgs fails. In that case num is still 1 even though the call failed, so the error check is skipped and the code reads msg (RxStatus, DataSize, Data, Timestamp), which the driver never filled. The result is a garbage frame reported as valid, with got_frame set to true.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "    if (num == 0) {"
+      },
+      {
+        "claim": "Error handling is now gated only on num == 0, so any nonzero status other than timeout or buffer-empty is reported as success whenever num > 0. The only guard on the copy is a clamp of msg.DataSize, so an unpopulated msg from a failed read is copied straight out.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "    unsigned long n = msg.DataSize;"
+      }
+    ],
+    "call": null
+  }
+}

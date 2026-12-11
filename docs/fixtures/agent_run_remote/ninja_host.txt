@@ -1,0 +1,9 @@
+[1/4] Building CXX object CMakeFiles/passes.dir/passes.cpp.o
+FAILED: [code=1] CMakeFiles/passes.dir/passes.cpp.o 
+/usr/bin/c++   -fdiagnostics-color=always -MD -MT CMakeFiles/passes.dir/passes.cpp.o -MF CMakeFiles/passes.dir/passes.cpp.o.d -o CMakeFiles/passes.dir/passes.cpp.o -c /tmp/item14-broken/src/passes.cpp
+/tmp/item14-broken/src/passes.cpp: In function ‘int main()’:
+/tmp/item14-broken/src/passes.cpp:1:21: error: ‘n’ was not declared in this scope
+    1 | int main() { return n; }
+      |                     ^
+[2/4] Building CXX object CMakeFiles/fails.dir/fails.cpp.o
+ninja: build stopped: subcommand failed.

@@ -1,4 +1,4 @@
-"""Approves a pull request at a hand-checked head once its checks pass (ADR-0044); runs gh, the project's git and agent_tools ci, writes the board's review record, and tells sessions through pr_notify."""
+"""Approves a pull request at a hand-checked head once its checks pass, under the signed standing rule (ADR-0044, ADR-0048, ADR-0063); runs gh, git in the project and in this repository, and agent_tools ci, writes the board's review record, and tells sessions through pr_notify."""
 
 import argparse
 import json
@@ -6,6 +6,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
@@ -13,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tasks import pr_notify  # noqa: E402
+from tasks import pr_hand_check, pr_notify  # noqa: E402
 from tasks.board import Board, _now  # noqa: E402
 from tasks.pr_github import TOKEN_VAR, Checks, GitHub  # noqa: E402
 from tasks.pr_review import (APPROVE, COMMENT, _note, _open_pull, _post, _save,  # noqa: E402
@@ -21,7 +23,11 @@ from tasks.pr_review import (APPROVE, COMMENT, _note, _open_pull, _post, _save, 
 from tasks.projects import Project, ProjectError, projects_path  # noqa: E402
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
+RULE_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEnJ2VtxH0Qet8k8k7mVKeD/jYw1NdZ43Bv0/enJyj8o"
+RULE_REPO = ROOT
+SSH_KEYGEN = "ssh-keygen"
 WATCH_INTERVAL_S = 30
+MAX_WATCHES = 20
 Watch = Callable[[str, int], None]
 Errors = Callable[[str, int], str]
 Send = Callable[[Path, str], str]
@@ -43,13 +49,16 @@ def _gh_env() -> dict:
 
 
 def watch(repo: str, number: int) -> None:
-    """One `gh pr checks --watch`; its exit status is not read, the checks are read again."""
+    """One `gh pr checks --watch` of at least WATCH_INTERVAL_S; its exit status
+    is not read, the checks are read again."""
+    start = time.monotonic()
     try:
         subprocess.run(["gh", "pr", "checks", str(number), "--repo", repo, "--watch",
-                        "--fail-fast", "--interval", str(WATCH_INTERVAL_S)],
+                        "--interval", str(WATCH_INTERVAL_S)],
                        env=_gh_env(), capture_output=True, check=False)
     except OSError as exc:
         raise CallBack(f"gh pr checks could not run: {exc}") from None
+    time.sleep(max(0.0, WATCH_INTERVAL_S - (time.monotonic() - start)))
 
 
 def ci_errors(repo: str, number: int) -> str:
@@ -59,54 +68,81 @@ def ci_errors(repo: str, number: int) -> str:
     return (done.stdout or done.stderr or "").strip()
 
 
-def merged_main(proj: Project, checked: str, head: str, base: str) -> str:
-    """The base branch commit the head merges into the checked head, when the
-    head's tree is what a clean merge of the two gives; CallBack otherwise."""
-    moved = f"the head moved from {checked[:12]} to {head[:12]}"
-    parents = proj.git("rev-list", "--parents", "-n", "1", head).split()[1:]
-    if len(parents) != 2 or parents[0] != checked:
-        raise CallBack(f"{moved}, which is not a merge into the checked head")
-    main = parents[1]
+def _own_git(*args: str) -> subprocess.CompletedProcess:
     try:
-        proj.git("merge-base", "--is-ancestor", main, base)
-        tree = proj.git("merge-tree", "--write-tree", checked, main).split()[0]
-    except (ProjectError, IndexError):
-        raise CallBack(f"{moved}, whose merged commit {main[:12]} is not on the base branch "
-                       f"at {base[:12]} or does not merge cleanly") from None
-    if tree != proj.git("rev-parse", f"{head}^{{tree}}").strip():
-        raise CallBack(f"{moved}, a merge of {main[:12]} with edits beyond the clean merge")
-    return main
+        return subprocess.run(["git", "-C", str(RULE_REPO), *args], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise CallBack(f"git could not run: {exc}") from None
 
 
-def _main_of(proj: Project, checked: str, pull: dict) -> Optional[str]:
-    if pull["head"] == checked:
-        return None
-    fetch(proj, [pull])
-    return merged_main(proj, checked, pull["head"], pull["base"])
+def standing_rule(proj: Project) -> str:
+    """The commit that last changed the project's approval rule on a freshly
+    fetched origin/main, once its signature verifies against RULE_KEY alone;
+    CallBack when the rule is not configured, absent, or does not verify."""
+    rule = proj.approval_rule
+    if not rule:
+        raise CallBack(f"{proj.name} names no approval_rule in projects.json, so nothing is "
+                       "approved without a go for this pull request")
+    if _own_git("fetch", "--quiet", "--no-tags", "origin", "main").returncode:
+        raise CallBack("git fetch origin main failed, so the approval rule was not read")
+    if _own_git("cat-file", "-e", f"origin/main:{rule}").returncode:
+        raise CallBack(f"the approval rule {rule} is not on origin/main")
+    last = _own_git("log", "-1", "--format=%H", "origin/main", "--", rule).stdout.strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        signers = Path(tmp) / "allowed_signers"
+        signers.write_text(f'rule namespaces="git" {RULE_KEY}\n', encoding="utf-8")
+        done = _own_git("-c", f"gpg.ssh.allowedSignersFile={signers}",
+                        "-c", f"gpg.ssh.program={SSH_KEYGEN}", "-c", "gpg.minTrustLevel=fully",
+                        "verify-commit", last)
+    if done.returncode:
+        said = (done.stderr.strip().splitlines() or ["no signature"])[-1]
+        raise CallBack(f"the approval rule {rule} last changed in {last[:12]} on origin/main, "
+                       f"whose signature does not verify against the pinned key: {said}")
+    return last
+
+
+def hand_checked(board: Board, proj: Project, number: int, checked: str, body: str) -> str:
+    """The body the hand check of the checked head recorded, when it left no
+    blocker open and the body file holds it; CallBack otherwise."""
+    record = pr_hand_check.read(board, proj.github, number, checked)
+    if record is None:
+        raise CallBack(f"no hand check of {checked[:12]} is recorded: record it with "
+                       "pr-hand-check before launching")
+    if record.get("blockers"):
+        raise CallBack(f"the hand check of {checked[:12]} leaves blockers open: "
+                       + "; ".join(record["blockers"]))
+    if record.get("body") != body.strip():
+        raise CallBack(f"the body file is not the body the hand check of {checked[:12]} recorded")
+    return record["body"]
+
+
+def moved(checked: str, head: str) -> str:
+    return (f"the head moved from {checked[:12]} to {head[:12]}, and the standing rule "
+            f"approves only the hand-checked head: re-check the change from {checked[:12]} "
+            f"to {head[:12]} by hand, record it at {head[:12]} with pr-hand-check, and launch "
+            "again")
 
 
 def settle(gh: GitHub, proj: Project, number: int, checked: str,
-           wait: Watch) -> Tuple[dict, Optional[str], Checks]:
-    """The pull request after the watch, the main commit its head merges in
-    (None at the checked head), and the head's checks. A merged head whose
-    checks are still running gets one more watch."""
-    wait(proj.github, number)
-    pull = _open_pull(gh, number)
-    main = _main_of(proj, checked, pull)
-    got = gh.checks(pull["head"], proj.unrun_cancels)
-    if main and not got.green and not got.failed:
+           wait: Watch) -> Tuple[dict, Checks]:
+    """The pull request after the watches, still at the checked head, and the
+    head's checks. Checks neither green nor failed get another watch, up to
+    MAX_WATCHES in all."""
+    for _ in range(MAX_WATCHES):
         wait(proj.github, number)
-        again = _open_pull(gh, number)
-        if again["head"] != pull["head"]:
-            raise CallBack(f"the head moved again, from {pull['head'][:12]} to "
-                           f"{again['head'][:12]}")
+        pull = _open_pull(gh, number)
+        if pull["head"] != checked:
+            raise CallBack(moved(checked, pull["head"]))
         got = gh.checks(pull["head"], proj.unrun_cancels)
-    return pull, main, got
+        if got.green or got.failed:
+            break
+    return pull, got
 
 
-def post(board: Board, proj: Project, gh: GitHub, pull: dict, checked: str,
-         main: Optional[str], got: Checks, body: str) -> str:
-    """Approves the head with the body and records the review; returns the line."""
+def post(board: Board, proj: Project, gh: GitHub, pull: dict, got: Checks, body: str) -> str:
+    """Approves the head with the hand check's body, under the standing rule,
+    and records the review; returns the line."""
     number, head = pull["number"], pull["head"]
     note = check_attribution(gh, proj, number)
     path = record_path(board, proj.github, number, head)
@@ -120,23 +156,17 @@ def post(board: Board, proj: Project, gh: GitHub, pull: dict, checked: str,
     prior = record.get("review")
     if prior and prior["event"] != COMMENT:
         raise CallBack(f"#{number} at {head[:12]} already has a {prior['event']} review")
-    if _open_pull(gh, number)["head"] != head:
-        raise CallBack(f"the head moved from {head[:12]} before the approval")
-    passed = got.passed_text()
-    lines = [body.strip(), ""]
-    if main:
-        lines.append(f"Re-approved at {head[:12]}: it merges main {main[:12]} into the checked "
-                     f"head {checked[:12]}, and its tree is what a clean merge of the two "
-                     "gives.")
-    lines.append(passed[0].upper() + passed[1:] + ".")
+    now = _open_pull(gh, number)["head"]
+    if now != head:
+        raise CallBack(moved(head, now))
+    rule = standing_rule(proj)
     if prior:
         record.setdefault("earlier", []).append(prior)
-    record["review"] = _post(gh, proj, number, head, APPROVE, "\n".join(lines))
-    record["approved_at_green"] = {"checked_head": checked, "merged_main": main}
+    record["review"] = _post(gh, proj, number, head, APPROVE, body)
+    record["approved_at_green"] = {"checked_head": head, "rule_commit": rule,
+                                   "checks": got.passed_text()}
     _note(record, note)
     _save(path, record)
-    if main:
-        return f"re-approved #{number} at {head[:12]}, main {main[:12]} merged into {checked[:12]}"
     return f"approved #{number} at {head[:12]}"
 
 
@@ -144,15 +174,15 @@ def approve(board: Board, project: str, number: int, checked: str, body: str,
             gh: Optional[GitHub] = None, wait: Watch = watch,
             errors: Errors = ci_errors) -> Outcome:
     proj = github_project(board, project)
+    body = hand_checked(board, proj, number, checked, body)
     gh = gh or GitHub(proj.github)
-    pull, main, got = settle(gh, proj, number, checked, wait)
-    head = pull["head"]
+    pull, got = settle(gh, proj, number, checked, wait)
     if got.failed:
-        return Outcome("red", f"#{number} {head[:12]} is red ({', '.join(got.failed)}):\n"
+        return Outcome("red", f"#{number} {checked[:12]} is red ({', '.join(got.failed)}):\n"
                               f"{errors(proj.github, number)}")
     if not got.green:
-        raise CallBack(got.why(head))
-    return Outcome("approved", post(board, proj, gh, pull, checked, main, got, body))
+        raise CallBack(got.why(checked))
+    return Outcome("approved", post(board, proj, gh, pull, got, body))
 
 
 def run(board: Board, project: str, number: int, checked: str, body_file: Path,
@@ -218,10 +248,11 @@ def main(argv: Optional[List[str]] = None, board: Optional[Board] = None,
          gh: Optional[GitHub] = None, wait: Watch = watch, errors: Errors = ci_errors,
          send: Send = tell) -> int:
     parser = argparse.ArgumentParser(
-        description="Wait once on a pull request's checks after a hand check, then approve "
-                    "the checked head with the body when green and unmoved (or moved only by "
-                    "a clean merge of main), send a red head's CI errors to the author's "
-                    "session, and call the reviewing session back for anything else (ADR-0044).")
+        description="Wait on a pull request's checks after a hand check recorded with "
+                    "pr-hand-check, then approve the checked head with its body when green and "
+                    "unmoved and the project's signed approval rule verifies on origin/main, "
+                    "send a red head's CI errors to the author's session, and call the "
+                    "reviewing session back for anything else (ADR-0044, ADR-0048, ADR-0063).")
     parser.add_argument("pr", type=int)
     parser.add_argument("--head", required=True, help="the full commit id the hand check read")
     parser.add_argument("--body-file", type=Path, required=True, help="the approval's body")

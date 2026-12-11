@@ -137,6 +137,7 @@ the reasons are in ADR-0002.
 | 22nd | Another local reviewer (`qwen3-coder:30b`) | Mean recall 0.09 against laguna's 0.42 |
 | 23rd | `gpt-oss:20b` as the engineer | 0.24 false blockers per review against a bar of 0.10 |
 | 24th | `gpt-oss:20b` as the reviewer | Mean recall 0.31 against laguna's 0.44 |
+| 40th | Deterministic fixes for pull request reads, on 47 audited findings: a quoted-text check, an unread-name check, index context and connection splits, a failing test per blocker | The checks lose 4 and 16 real findings; the context arm catches 0 of 8 targets, the control 2; the tests also fail for 2 of 3 false blockers |
 
 **What these taught:** facts placed in front of a small model are not
 facts it uses; a request that keeps an agent's role gets that role's
@@ -153,6 +154,21 @@ session's count is its own estimate
 ([ADR-0002](decisions/0002/m27-task-board-saving.md)).
 Whether the board's checked answers are right is measured in the 30th
 and 36th.
+
+## Other reviewers' findings
+
+`verify_findings` was run on findings by a hosted model and by
+`gpt-oss:20b` on corpus v2, given only each commit's subject and diff,
+in their own prose and in its quoted format, beside a hand-written
+control. On the hosted model's quoted findings, the checks kept 93% of
+the valid ones and 95% of the false ones: its false findings quote real
+code and name it, so the checks pass them as readily. Precision before
+and after the checks is 0.38 and 0.37. Its prose findings mostly fail
+the quote check, valid and false alike, and recall falls from 0.75 to
+0.27. Only `gpt-oss:20b`'s quoted findings rose, from 0.13 to 0.33
+valid, on 24 findings with 3 valid. All 11 of the control's quoted
+true findings were kept
+([ADR-0002](decisions/0002/m26-result.md)).
 
 ## Injected instructions
 

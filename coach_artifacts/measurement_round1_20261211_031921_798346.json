@@ -1,0 +1,140 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_031921_798346",
+    "created_utc": "2026-12-11T03:19:46.110491+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 9897,
+      "estimated_tokens": 3299,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1842,
+      "sections": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 10,
+      "index_version": "idx_20261027_160611",
+      "index_commit": "c5cc6f7f71d61f0b7bd5dd08241e6fb9901741a1",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 1,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 1,
+        "types": 4,
+        "constants": 5,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/loader_count_0b43261/repo_context.json",
+      "sha256": "e755e850db2d08139967d38e8d1c7b297ca569a57e790124683b3a8d69e1dc17",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[core/src/j2534_loader.cpp] (core): File/layer: core/src/j2534_loader.cpp | C++17, Qt-free, CI-validated headless\n\n--- KNOWN TYPES ---\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7, QT_ERR_VEHICLE_TIMEOUT = 8, QT_ERR_TRANSPORT_HARD_FAILURE = 9, } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nqttune_j2534_handle_t (opaque): typedef struct qttune_j2534_handle qttune_j2534_handle_t;  // Opaque handle to an opened vendor function-library connection\nPASSTHRU_MSG (struct): typedef struct qttune_pt_passthru_msg { unsigned long ProtocolID; unsigned long RxStatus; unsigned long TxFlags; unsigned long Timestamp; unsigned long DataSize; unsigned long ExtraDataIndex; unsigned char Data[QTTUNE_PT_MSG_DATA_SIZE]; } PASSTHRU_MSG;  // ---- The message struct (J2534-1 v04.04, VERIFIED) ---- FIX 2026-10-15: field order was Timestamp, ExtraDataIndex, DataSize \u2014 the last two were SWAPPED vs.\u2026\n\n--- CONSTANTS ---\nQTTUNE_FRAME_FLAG_EXTENDED = 0x00000001u (define)\nQTTUNE_PT_STATUS_TIMEOUT = 0x09L (define)\nQTTUNE_PT_TX_MSG_TYPE = 0x0001UL (define)\nQTTUNE_PT_TX_INDICATION = 0x0008UL (define)\nQTTUNE_PT_CAN_29BIT_ID = 0x0100UL (define)"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "b7a37ffc88eed510",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "original_proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe",
+    "header_artifact": false,
+    "file_path": "core/src/j2534_loader.cpp",
+    "layer": "core",
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "diff_chars": 4116,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: Error propagation regression. The function checks the vendor status only inside the `num == 0` arm. `num` is initialized to 1 before PassThruReadMsgs. Any nonzero `rc` with `num` still nonzero reaches the delivery path and returns QT_OK with `*got_frame = true`. That includes a hard failure such as a device disconnect or an invalid channel where the vendor never writes `*pNumMsgs`. The caller then receives the contents of `msg` as a valid frame, and QT_ERR_TRANSPORT_HARD_FAILURE is never surfaced. This defeats the degrade-vs-fail distinction the removed code enforced. The 'some vendors return data with a status' case needs an explicit allow-list of data-bearing status codes. A blanket pass for any nonzero `rc` is not that.; file: core/src/j2534_loader.cpp; quote: if (num == 0) {"
+          ],
+          "questions": [
+            "Is `msg` zero-initialized before `read_msgs` in the lines above the hunk? If it is not, the error path in the blocker copies uninitialized stack bytes (RxStatus, DataSize, Data) into `out_frame`.",
+            "Where is QTTUNE_PT_STATUS_BUFFER_EMPTY defined, and is its value 0x10 per J2534-1 v04.04? It does not appear in the provided constants. The removed comment also cited ERR_TIMEOUT as 0x0C while QTTUNE_PT_STATUS_TIMEOUT is 0x09. Please confirm which value is correct.",
+            "Which data-bearing nonzero statuses are actually expected? For example, ERR_BUFFER_OVERFLOW with num > 0. The PEAK source cited in the comment is not in the provided context.",
+            "For CAN and ISO15765 protocols, J2534 places the 4-byte CAN ID at the start of `Data`, and `DataSize` includes it. Copying `msg.Data` verbatim therefore puts ID bytes into the payload, and a 64-byte CAN-FD payload plus its 4-byte header is silently truncated by the 64-byte clamp. This is pre-existing behavior. Is it intended?",
+            "The commit title ('retire shared ring, single-thread child over pipe') does not describe this diff, which only changes read_frame status handling. Is part of the change missing from the review material?",
+            "When an indication or loopback message is dropped while `rc` is nonzero, the status is also discarded. Is that intended?"
+          ],
+          "nits": [
+            "Restore the removed rationale comments: why `arbitration_id` is 0 on this path, that timestamp units are vendor-defined, and why the clamp happens before the copy. They documented deliberate v0.3.0 decisions and the overflow vector. Removing them makes those choices look accidental.",
+            "Put braces back on the single-line `if (n > sizeof(out_frame->data)) n = ...;` to keep the file's style consistent.",
+            "Truncation by the clamp is silent. Consider setting a flag or counter so oversize vendor frames can be observed."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 9897,
+              "prompt_eval_count": 6568,
+              "eval_count": 2534,
+              "thinking_chars": 0,
+              "content_chars": 2787,
+              "done_reason": "stop",
+              "wall_s": 24.69,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"reject\",\n  \"blockers\": [\n    {\n      \"claim\": \"Error propagation regression. The function checks the vendor status only inside the `num == 0` arm. `num` is initialized to 1 before PassThruReadMsgs. Any nonzero `rc` with `num` still nonzero reaches the delivery path and returns QT_OK with `*got_frame = true`. That includes a hard failure such as a device disconnect or an invalid channel where the vendor never writes `*pNumMsgs`. The caller then receives the contents of `msg` as a valid frame, and QT_ERR_TRANSPORT_HARD_FAILURE is never surfaced. This defeats the degrade-vs-fail distinction the removed code enforced. The 'some vendors return data with a status' case needs an explicit allow-list of data-bearing status codes. A blanket pass for any nonzero `rc` is not that.\",\n      \"file\": \"core/src/j2534_loader.cpp\",\n      \"quote\": \"if (num == 0) {\"\n    }\n  ],\n  \"questions\": [\n    \"Is `msg` zero-initialized before `read_msgs` in the lines above the hunk? If it is not, the error path in the blocker copies uninitialized stack bytes (RxStatus, DataSize, Data) into `out_frame`.\",\n    \"Where is QTTUNE_PT_STATUS_BUFFER_EMPTY defined, and is its value 0x10 per J2534-1 v04.04? It does not appear in the provided constants. The removed comment also cited ERR_TIMEOUT as 0x0C while QTTUNE_PT_STATUS_TIMEOUT is 0x09. Please confirm which value is correct.\",\n    \"Which data-bearing nonzero statuses are actually expected? For example, ERR_BUFFER_OVERFLOW with num > 0. The PEAK source cited in the comment is not in the provided context.\",\n    \"For CAN and ISO15765 protocols, J2534 places the 4-byte CAN ID at the start of `Data`, and `DataSize` includes it. Copying `msg.Data` verbatim therefore puts ID bytes into the payload, and a 64-byte CAN-FD payload plus its 4-byte header is silently truncated by the 64-byte clamp. This is pre-existing behavior. Is it intended?\",\n    \"The commit title ('retire shared ring, single-thread child over pipe') does not describe this diff, which only changes read_frame status handling. Is part of the change missing from the review material?\",\n    \"When an indication or loopback message is dropped while `rc` is nonzero, the status is also discarded. Is that intended?\"\n  ],\n  \"nits\": [\n    \"Restore the removed rationale comments: why `arbitration_id` is 0 on this path, that timestamp units are vendor-defined, and why the clamp happens before the copy. They documented deliberate v0.3.0 decisions and the overflow vector. Removing them makes those choices look accidental.\",\n    \"Put braces back on the single-line `if (n > sizeof(out_frame->data)) n = ...;` to keep the file's style consistent.\",\n    \"Truncation by the clamp is silent. Consider setting a flag or counter so oversize vendor frames can be observed.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:19:46.110443+00:00",
+        "wall_s": 24.69
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_032129_e3a3ce",
+    "created_utc": "2026-12-11T03:22:04.582694+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 30445,
+      "estimated_tokens": 10149,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1735,
+      "sections": {
+        "modified_files": 4,
+        "types": 5,
+        "constants": 1,
+        "call_sites": 1,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 11,
+      "index_version": "idx_20261027_160616",
+      "index_commit": "8ffbf197a4f2edb40ef1c53b75bef41b72f89aa2",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 4,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 4,
+        "types": 5,
+        "constants": 1,
+        "call_sites": 1,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/coalescing_e0c4c31/repo_context.json",
+      "sha256": "ea99cae2043b68123ab72189ba52238abc22caa1adaa3bd1c7c2c66cdb559744",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qml/Main.qml] (app): Sidebar (\u2265720px)\n[app/qttunebridge.cpp] (bridge): FrameListModel\n[app/qttunebridge.h] (bridge): File/layer: app/qttunebridge.h | C++17, Qt 6.12+, MSVC/Clang/GCC\nAlso modified (build/docs/CI, no summary): app/CMakeLists.txt\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_frame_t (struct): typedef struct { uint64_t timestamp_us; uint32_t channel_id; uint8_t data[64]; uint8_t data_length; uint8_t is_extended; uint8_t rsvd[3]; } qttune_frame_t;  // Frame structure - POD only, no pointers except length\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6 } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nQttuneSignalDef (struct): typedef struct { uint16_t id; char name[32]; QttuneSignalType type; uint8_t start_byte; uint8_t num_bytes; uint8_t bit_offset; uint8_t bit_length; float scale; float offset; char unit[16]; uint8_t decimal_places; uint32_t flags; uint32_t reserved[3]; } QttuneSignalDef;\nQttuneSignalSet (struct): typedef struct { uint32_t version; uint32_t count; const QttuneSignalDef* defs; } QttuneSignalSet;  // Single canonical definition \u2014 no duplicates\n\n--- CONSTANTS ---\nMaxFrames = 10000 (const)\n\n--- QUEUED CONNECTION CALL SITES (indexed line numbers) ---\n[app/qttunebridge.cpp:199] QMetaObject::invokeMethod(self, [self, copy]() { calls: handleFrameInternal }, Qt::QueuedConnection);"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "8e76794ac4946aab",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)",
+    "original_proposal": "feat: coalesced signal updates with LiveView page (v0.3.0 phase 2)",
+    "header_artifact": false,
+    "file_path": "app/CMakeLists.txt",
+    "layer": "bridge",
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b",
+    "diff_chars": 24673,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: Buffer size assumption (rule 4): signal decoding passes a hardcoded length of 8 instead of the frame's actual length. qttune_frame_t carries data[64] and data_length. For CAN-FD frames, signals beyond byte 8 can never decode. For frames shorter than 8 bytes, the decoder reads bytes past data_length, which are not valid payload. The call must pass frame->data_length, bounded by sizeof(frame->data).; file: app/qttunebridge.cpp; quote: if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {"
+          ],
+          "questions": [
+            "handleFrameInternal calls m_stagingBuffer.clear() on every frame, so only the last frame before each 100 ms tick reaches the model. Any signal that fails to decode on that last frame loses its earlier values from the same window. Is 'latest frame wins' the intended coalescing policy? If not, should staging be keyed by signal id (last value per id) and cleared only in the timer slot?",
+            "Every signal in the mock set is decoded from every frame, and channel_id is never checked. QttuneSignalDef has no channel or CAN-ID field. How does the bridge know a frame carries a given signal? Is decoding all signals from all frames only valid for the mock://demo transport?",
+            "handleFrameInternal dereferences qttune_mock_signal_set() (set->count, set->defs) without a null check, while setSignalSet does guard against a null set and null defs. Can qttune_mock_signal_set() return NULL or a set with defs == NULL? If it can, the per-frame path dereferences a null pointer.",
+            "The bridge uses qttune_mock_signal_set() unconditionally, both in connectSession and on the per-frame decode path, whatever URI is connected. Is this the intended production behavior for phase 2, or should the signal set come from the session?",
+            "What is the return type of qttune_decode_signal? The code compares it to 0 rather than QT_OK. If it returns qttune_status_t, it should be compared against QT_OK for consistency with the standardized status codes.",
+            "QttuneSignalSet and QttuneSignalDef use CamelCase, unlike the qttune_*_t convention of the rest of the C ABI. Are they declared inside an extern \"C\" block in qttune/signals.h, with only POD members at the boundary?",
+            "disconnectSession stops the timer but does not clear m_stagingBuffer. On reconnect, can stale values from the previous session be applied at the first tick after setSignalSet resets the model?",
+            "The ThemedTabButton inline component is declared inside the TabBar object, and its contentItem binds to parent.text and parent.checked. Has this been run on the target Qt version to confirm that the inline component declaration at this nesting level is accepted, and that parent resolves to the TabButton?"
+          ],
+          "nits": [
+            "forceFrameCountForTesting is a Q_INVOKABLE that QML can call in production builds. Consider compiling it only for tests. It also changes m_currentFrameCount without emitting frameCountChanged.",
+            "m_currentFrameCount is no longer bounded and now counts frames over the session's lifetime, while the model caps at MaxFrames. The 'frames:%1' label and maxFrameCount() now mean different things. Clarify this or rename.",
+            "connectSession no longer resets m_lastReportedDropped. It self-corrects on the next handled frame, but resetting it alongside m_droppedFrames keeps the GUI mirror coherent.",
+            "SignalListModel::valuesUpdated is declared but never emitted.",
+            "setSignalSet(const void*) erases the type for no benefit: the header already includes qttune headers. Take const QttuneSignalSet* directly.",
+            "strncpy is used without #include <cstring>, so the build relies on a transitive include.",
+            "Comments documenting the destructor's ordering constraint (close the session before model teardown, the worker joins inside close) and the uri8 lifetime were removed. These are non-obvious invariants worth keeping.",
+            "In Main.qml, 'LiveViewPage {} ' has trailing whitespace, and the sidebar model entries are aligned inconsistently.",
+            "updateValues does an O(values \u00d7 entries) linear search on each tick. An id \u2192 row map would keep this cheap as signal sets grow."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 30445,
+              "prompt_eval_count": 15756,
+              "eval_count": 3730,
+              "thinking_chars": 0,
+              "content_chars": 4217,
+              "done_reason": "stop",
+              "wall_s": 34.76,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"reject\",\n  \"blockers\": [\n    {\n      \"claim\": \"Buffer size assumption (rule 4): signal decoding passes a hardcoded length of 8 instead of the frame's actual length. qttune_frame_t carries data[64] and data_length. For CAN-FD frames, signals beyond byte 8 can never decode. For frames shorter than 8 bytes, the decoder reads bytes past data_length, which are not valid payload. The call must pass frame->data_length, bounded by sizeof(frame->data).\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {\"\n    }\n  ],\n  \"questions\": [\n    \"handleFrameInternal calls m_stagingBuffer.clear() on every frame, so only the last frame before each 100 ms tick reaches the model. Any signal that fails to decode on that last frame loses its earlier values from the same window. Is 'latest frame wins' the intended coalescing policy? If not, should staging be keyed by signal id (last value per id) and cleared only in the timer slot?\",\n    \"Every signal in the mock set is decoded from every frame, and channel_id is never checked. QttuneSignalDef has no channel or CAN-ID field. How does the bridge know a frame carries a given signal? Is decoding all signals from all frames only valid for the mock://demo transport?\",\n    \"handleFrameInternal dereferences qttune_mock_signal_set() (set->count, set->defs) without a null check, while setSignalSet does guard against a null set and null defs. Can qttune_mock_signal_set() return NULL or a set with defs == NULL? If it can, the per-frame path dereferences a null pointer.\",\n    \"The bridge uses qttune_mock_signal_set() unconditionally, both in connectSession and on the per-frame decode path, whatever URI is connected. Is this the intended production behavior for phase 2, or should the signal set come from the session?\",\n    \"What is the return type of qttune_decode_signal? The code compares it to 0 rather than QT_OK. If it returns qttune_status_t, it should be compared against QT_OK for consistency with the standardized status codes.\",\n    \"QttuneSignalSet and QttuneSignalDef use CamelCase, unlike the qttune_*_t convention of the rest of the C ABI. Are they declared inside an extern \\\"C\\\" block in qttune/signals.h, with only POD members at the boundary?\",\n    \"disconnectSession stops the timer but does not clear m_stagingBuffer. On reconnect, can stale values from the previous session be applied at the first tick after setSignalSet resets the model?\",\n    \"The ThemedTabButton inline component is declared inside the TabBar object, and its contentItem binds to parent.text and parent.checked. Has this been run on the target Qt version to confirm that the inline component declaration at this nesting level is accepted, and that parent resolves to the TabButton?\"\n  ],\n  \"nits\": [\n    \"forceFrameCountForTesting is a Q_INVOKABLE that QML can call in production builds. Consider compiling it only for tests. It also changes m_currentFrameCount without emitting frameCountChanged.\",\n    \"m_currentFrameCount is no longer bounded and now counts frames over the session's lifetime, while the model caps at MaxFrames. The 'frames:%1' label and maxFrameCount() now mean different things. Clarify this or rename.\",\n    \"connectSession no longer resets m_lastReportedDropped. It self-corrects on the next handled frame, but resetting it alongside m_droppedFrames keeps the GUI mirror coherent.\",\n    \"SignalListModel::valuesUpdated is declared but never emitted.\",\n    \"setSignalSet(const void*) erases the type for no benefit: the header already includes qttune headers. Take const QttuneSignalSet* directly.\",\n    \"strncpy is used without #include <cstring>, so the build relies on a transitive include.\",\n    \"Comments documenting the destructor's ordering constraint (close the session before model teardown, the worker joins inside close) and the uri8 lifetime were removed. These are non-obvious invariants worth keeping.\",\n    \"In Main.qml, 'LiveViewPage {} ' has trailing whitespace, and the sidebar model entries are aligned inconsistently.\",\n    \"updateValues does an O(values \u00d7 entries) linear search on each tick. An id \u2192 row map would keep this cheap as signal sets grow.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:22:04.582629+00:00",
+        "wall_s": 34.76
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

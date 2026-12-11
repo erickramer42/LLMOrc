@@ -1,0 +1,43 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071440_1d6239",
+    "created_utc": "2026-11-22T07:14:40.737083+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "0d576787a8356833d1434598da9ba2d9ea393425549e4bd63828b7a126744430",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [{\"claim\": \"`num` is initialized to 1 before the read, and many J2534 drivers leave `pNumMsgs` untouched when they return an error. On a hard failure such as device disconnect or an invalid channel, `num` can still be 1, so the code takes the deliver path and never returns `QT_ERR_TRANSPORT_HARD_FAILURE`. It then reports an uninitialized or stale `msg` as a good frame, which hides the disconnect and feeds garbage data and timestamps to callers. The hard-failure check runs only when `num == 0`.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"if (num == 0) {\"}, {\"claim\": \"When `num > 0`, every nonzero vendor status is ignored, not just the benign data-with-status cases. A genuine hard error that comes with a nonzero count is silently treated as success (`QT_OK`), so the degrade-vs-fail distinction the probe phase relies on is lost for that path.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"/* num > 0: DELIVER even under a nonzero status — some vendors\"}, {\"claim\": \"An indication or loopback message that arrives with a hard-error status returns `QT_OK` with no frame. The failure is reported as 'idle' rather than surfaced, so the poll loop cannot detect the transport fault.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"*got_frame = false;\\n        return QT_OK;\"}]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "`num` is initialized to 1 before the read, and many J2534 drivers leave `pNumMsgs` untouched when they return an error. On a hard failure such as device disconnect or an invalid channel, `num` can still be 1, so the code takes the deliver path and never returns `QT_ERR_TRANSPORT_HARD_FAILURE`. It then reports an uninitialized or stale `msg` as a good frame, which hides the disconnect and feeds garbage data and timestamps to callers. The hard-failure check runs only when `num == 0`.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "if (num == 0) {"
+      },
+      {
+        "claim": "When `num > 0`, every nonzero vendor status is ignored, not just the benign data-with-status cases. A genuine hard error that comes with a nonzero count is silently treated as success (`QT_OK`), so the degrade-vs-fail distinction the probe phase relies on is lost for that path.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "/* num > 0: DELIVER even under a nonzero status — some vendors"
+      },
+      {
+        "claim": "An indication or loopback message that arrives with a hard-error status returns `QT_OK` with no frame. The failure is reported as 'idle' rather than surfaced, so the poll loop cannot detect the transport fault.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "*got_frame = false;\n        return QT_OK;"
+      }
+    ],
+    "call": null
+  }
+}

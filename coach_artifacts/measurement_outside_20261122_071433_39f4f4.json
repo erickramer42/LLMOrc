@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071433_39f4f4",
+    "created_utc": "2026-11-22T07:14:33.944836+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "8da43f7db70e4ab7ba9939821ac0133e72bcc043d46c28b84263c66d50b21f18",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"The backoff cap is not enforced on the doubling step. The ternary doubles any value below the cap without clamping the result, so the sequence 100, 200, 400, 800, 1600, 3200 next becomes 6400 ms. That sleep exceeds the documented 5 s cap before the value drops back to 5000. It should be min(backoff_ms * 2, CAP).\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"backoff_ms = (backoff_ms < J2534_BACKOFF_CAP_MS)\\n                              ? backoff_ms * 2 : J2534_BACKOFF_CAP_MS;\"},\n  {\"claim\": \"Hard-failure can latch permanently. Writes are suppressed while health == HARD_FAILURE, so no request goes out and no response can arrive. If the adapter then answers reads with the idle status (QT_OK, !got) rather than ERR_TIMEOUT, update_health returns early without healing. Health stays HARD_FAILURE forever, writes never resume, and the worker sits at the 5 s backoff even though the adapter is answering.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"if (st == QT_OK) {\\n        return;   /* idle — nothing to report */\\n    }\"},\n  {\"claim\": \"The new struct fields are dead state. last_error_state is never written, and backoff_ms and cached_health are shadowed by worker-local variables. Readers of last_error_state will always see QT_OK, and the duplicated fields invite divergence from the real worker-local state.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"std::atomic<int32_t> last_error_state{QT_OK};\"},\n  {\"claim\": \"Write status is still discarded, so a hard failure returned by the write path is never fed into update_health. A dead adapter is detected only through the read path, and a write-side failure can never trigger backoff.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"(void)qttune_j2534_write_frame(t->handle, t->channel, req,\\n                                               sizeof(req), write_flags,\\n                                               0, &written);\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The backoff cap is not enforced on the doubling step. The ternary doubles any value below the cap without clamping the result, so the sequence 100, 200, 400, 800, 1600, 3200 next becomes 6400 ms. That sleep exceeds the documented 5 s cap before the value drops back to 5000. It should be min(backoff_ms * 2, CAP).",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "backoff_ms = (backoff_ms < J2534_BACKOFF_CAP_MS)\n                              ? backoff_ms * 2 : J2534_BACKOFF_CAP_MS;"
+      },
+      {
+        "claim": "Hard-failure can latch permanently. Writes are suppressed while health == HARD_FAILURE, so no request goes out and no response can arrive. If the adapter then answers reads with the idle status (QT_OK, !got) rather than ERR_TIMEOUT, update_health returns early without healing. Health stays HARD_FAILURE forever, writes never resume, and the worker sits at the 5 s backoff even though the adapter is answering.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "if (st == QT_OK) {\n        return;   /* idle — nothing to report */\n    }"
+      },
+      {
+        "claim": "The new struct fields are dead state. last_error_state is never written, and backoff_ms and cached_health are shadowed by worker-local variables. Readers of last_error_state will always see QT_OK, and the duplicated fields invite divergence from the real worker-local state.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "std::atomic<int32_t> last_error_state{QT_OK};"
+      },
+      {
+        "claim": "Write status is still discarded, so a hard failure returned by the write path is never fed into update_health. A dead adapter is detected only through the read path, and a write-side failure can never trigger backoff.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "(void)qttune_j2534_write_frame(t->handle, t->channel, req,\n                                               sizeof(req), write_flags,\n                                               0, &written);"
+      }
+    ],
+    "call": null
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071430_a3c0aa",
+    "created_utc": "2026-11-22T07:14:30.186999+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "c72d3b056b8b3672d0cad5020845e3672ce71877fc0e56776aad44e952db7902",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "I found 4 problems in `core/src/j2534_transport.cpp`. Line numbers are estimated from the hunk headers.\n\n**1. The backoff overshoots its 5 s cap** (≈ lines 341–342, and the same expression in the poll and passive branches)\n\n`backoff_ms = (backoff_ms < CAP) ? backoff_ms * 2 : CAP` checks the value *before* doubling.\n\n- Starting at 100 ms, the sequence is 100, 200, 400, 800, 1600, 3200, **6400**, then 5000.\n- One sleep is therefore 6.4 s, which breaks the documented cap and the \"~0.2 attempts/s\" reasoning.\n- If the base or cap ever changes, the overshoot can approach twice the cap.\n- Fix: `backoff_ms = std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS);`.\n- The expression is copied three times and should be factored into one helper.\n\n**2. Any non-OK status other than hard failure is treated as \"adapter alive\"** (`update_health`, ≈ line 255–256)\n\n- The `else` branch covers every status that is not `QT_OK` and not `QT_ERR_TRANSPORT_HARD_FAILURE`, not just `QT_ERR_VEHICLE_TIMEOUT`.\n- Any other error from `qttune_j2534_read_frame` will:\n  - set `backoff_ms = 0`,\n  - move `health` out of `HARD_FAILURE`, which resumes writes into a possibly dead adapter,\n  - never count as an episode.\n- Examples include an invalid-channel error, a loader or DLL error, or any future status code.\n- The comment's claim \"an ERR_TIMEOUT return proves the ADAPTER answered\" is only true for the timeout code.\n- Fix: branch explicitly on `QT_ERR_VEHICLE_TIMEOUT`, and decide deliberately how to handle other errors (probably as hard failures).\n\n**3. Likely flapping of `last_error` and per-cycle atomic writes in scheduler mode** (drain loop ≈ lines 323–330, combined with `update_health`)\n\n- J2534 `PassThruReadMsgs` with a nonzero timeout returns `ERR_TIMEOUT` when no message arrives in the window.\n- If `read_frame` maps that to `QT_ERR_VEHICLE_TIMEOUT` rather than idle `QT_OK`, every healthy cycle goes like this:\n  1. A good frame sets `last_error` to `QT_OK`.\n  2. The next empty drain read sets `last_error` to `TIMEOUT`.\n- Effects:\n  - The session sees `last_error == TIMEOUT` almost all the time on a healthy bus.\n  - Two atomic stores happen per cycle, which contradicts \"written ONLY on transitions\" and \"a steady timeout costs nothing.\"\n- The drain's normal terminating read should not count as a health event when the cycle already received data. Alternatively, confirm and document that `read_frame` returns `QT_OK`/`!got` for an empty window. The diff's `/* idle = QT_OK */` comment implies this, but it is not shown.\n\n**4. Dead or duplicated state added to the struct** (≈ lines 171–173)\n\n- `last_error_state`, `backoff_ms`, and `cached_health` are added to `qttune_j2534_transport`.\n- The worker never uses them; it uses the locals `health`/`backoff_ms` (≈ lines 300–301), and errors go to `t->session->last_error`.\n- `std::atomic<int32_t> last_error_state` suggests a cross-thread channel that is never written. Any reader of it, now or later, will always see `QT_OK`.\n- Remove these fields, or wire them up. Having two sources of truth for health invites divergence.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "**1. The backoff overshoots its 5 s cap** (≈ lines 341–342, and the same expression in the poll and passive branches)\n\n`backoff_ms = (backoff_ms < CAP) ? backoff_ms * 2 : CAP` checks the value *before* doubling.\n\n- Starting at 100 ms, the sequence is 100, 200, 400, 800, 1600, 3200, **6400**, then 5000.\n- One sleep is therefore 6.4 s, which breaks the documented cap and the \"~0.2 attempts/s\" reasoning.\n- If the base or cap ever changes, the overshoot can approach twice the cap.\n- Fix: `backoff_ms = std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS);`.\n- The expression is copied three times and should be factored into one helper.",
+        "file": "",
+        "quote": "backoff_ms = std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS);",
+        "cites_line": true
+      },
+      {
+        "claim": "**2. Any non-OK status other than hard failure is treated as \"adapter alive\"** (`update_health`, ≈ line 255–256)\n\n- The `else` branch covers every status that is not `QT_OK` and not `QT_ERR_TRANSPORT_HARD_FAILURE`, not just `QT_ERR_VEHICLE_TIMEOUT`.\n- Any other error from `qttune_j2534_read_frame` will:\n  - set `backoff_ms = 0`,\n  - move `health` out of `HARD_FAILURE`, which resumes writes into a possibly dead adapter,\n  - never count as an episode.\n- Examples include an invalid-channel error, a loader or DLL error, or any future status code.\n- The comment's claim \"an ERR_TIMEOUT return proves the ADAPTER answered\" is only true for the timeout code.\n- Fix: branch explicitly on `QT_ERR_VEHICLE_TIMEOUT`, and decide deliberately how to handle other errors (probably as hard failures).",
+        "file": "",
+        "quote": "QT_ERR_TRANSPORT_HARD_FAILURE",
+        "cites_line": true
+      },
+      {
+        "claim": "**3. Likely flapping of `last_error` and per-cycle atomic writes in scheduler mode** (drain loop ≈ lines 323–330, combined with `update_health`)\n\n- J2534 `PassThruReadMsgs` with a nonzero timeout returns `ERR_TIMEOUT` when no message arrives in the window.\n- If `read_frame` maps that to `QT_ERR_VEHICLE_TIMEOUT` rather than idle `QT_OK`, every healthy cycle goes like this:",
+        "file": "",
+        "quote": "QT_ERR_VEHICLE_TIMEOUT",
+        "cites_line": true
+      },
+      {
+        "claim": "1. A good frame sets `last_error` to `QT_OK`.",
+        "file": "",
+        "quote": "last_error",
+        "cites_line": false
+      },
+      {
+        "claim": "2. The next empty drain read sets `last_error` to `TIMEOUT`.\n- Effects:\n  - The session sees `last_error == TIMEOUT` almost all the time on a healthy bus.\n  - Two atomic stores happen per cycle, which contradicts \"written ONLY on transitions\" and \"a steady timeout costs nothing.\"\n- The drain's normal terminating read should not count as a health event when the cycle already received data. Alternatively, confirm and document that `read_frame` returns `QT_OK`/`!got` for an empty window. The diff's `/* idle = QT_OK */` comment implies this, but it is not shown.",
+        "file": "",
+        "quote": "last_error == TIMEOUT",
+        "cites_line": false
+      },
+      {
+        "claim": "**4. Dead or duplicated state added to the struct** (≈ lines 171–173)\n\n- `last_error_state`, `backoff_ms`, and `cached_health` are added to `qttune_j2534_transport`.\n- The worker never uses them; it uses the locals `health`/`backoff_ms` (≈ lines 300–301), and errors go to `t->session->last_error`.\n- `std::atomic<int32_t> last_error_state` suggests a cross-thread channel that is never written. Any reader of it, now or later, will always see `QT_OK`.\n- Remove these fields, or wire them up. Having two sources of truth for health invites divergence.",
+        "file": "",
+        "quote": "std::atomic<int32_t> last_error_state",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

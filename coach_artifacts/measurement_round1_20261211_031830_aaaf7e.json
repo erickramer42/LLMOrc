@@ -1,0 +1,141 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_031830_aaaf7e",
+    "created_utc": "2026-12-11T03:19:03.745834+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 19379,
+      "estimated_tokens": 6460,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 2171,
+      "sections": {
+        "modified_files": 1,
+        "types": 5,
+        "constants": 7,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 13,
+      "index_version": "idx_20261027_160610",
+      "index_commit": "105e2cbcbdb6062e8894f3f74e0ed564bc387d9d",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 1,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 1,
+        "types": 5,
+        "constants": 7,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/backoff_tristate_808ee49/repo_context.json",
+      "sha256": "8af1ed548b934c760189c5476caac8d06ed763366f6316a0571196332154748e",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[core/src/j2534_transport.cpp] (core): File/layer: core/src/j2534_transport.cpp | C++17, Qt-free, Win32-guarded\n\n--- KNOWN TYPES ---\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7, QT_ERR_VEHICLE_TIMEOUT = 8, QT_ERR_TRANSPORT_HARD_FAILURE = 9, } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nqttune_transport_t (struct): typedef struct qttune_transport { const qttune_transport_ops_t* ops; void* impl; } qttune_transport_t;\nPASSTHRU_MSG (struct): typedef struct qttune_pt_passthru_msg { unsigned long ProtocolID; unsigned long RxStatus; unsigned long TxFlags; unsigned long Timestamp; unsigned long DataSize; unsigned long ExtraDataIndex; unsigned char Data[QTTUNE_PT_MSG_DATA_SIZE]; } PASSTHRU_MSG;  // ---- The message struct (J2534-1 v04.04, VERIFIED) ---- FIX 2026-10-15: field order was Timestamp, ExtraDataIndex, DataSize \u2014 the last two were SWAPPED vs.\u2026\nqttune_pid_scheduler (struct): typedef struct qttune_pid_scheduler { uint8_t pids[QTTUNE_SCHED_MAX_PIDS]; uint32_t count; uint32_t cursor; } qttune_pid_scheduler;  // Round-robin PID scheduler (ADR-0013 slice 2). Fixed capacity, no allocation, owned exclusively by the transport worker thread \u2014 single-threaded by\u2026\n\n--- CONSTANTS ---\nQTTUNE_PT_TX_ISO15765_FRAME_PAD = 0x0040UL (define)\nJ2534_POLL_INTERVAL_MS = 20 (const)\nJ2534_READ_TIMEOUT_MS = 100 (const)\nJ2534_REQUEST_CYCLE_MS = 100 (const)\nJ2534_DRAIN_BUDGET = 10 (const)\nJ2534_DRAIN_READ_TIMEOUT_MS = 20 (const)\nJ2534_ADDR_LEN = 4 (const)"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "b7a37ffc88eed510",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)",
+    "original_proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)",
+    "header_artifact": false,
+    "file_path": "core/src/j2534_transport.cpp",
+    "layer": "core",
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "diff_chars": 13274,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: Error propagation / recovery logic: the worker can stay hard-failed forever. In sched and poll modes, writes are suppressed while health == QT_ERR_TRANSPORT_HARD_FAILURE. Recovery needs either a good frame or a QT_ERR_VEHICLE_TIMEOUT. pump_one's own contract says an empty read returns QT_OK with got=false ('idle = QT_OK'). update_health returns early on that idle result without clearing HARD_FAILURE, even though a successful QT_OK read proves the adapter answered just as much as a timeout does. So after the adapter recovers, the worker sends no requests, the ECU sends no responses, reads keep returning idle QT_OK, and health never leaves HARD_FAILURE. Writes stay suppressed permanently and the worker keeps sleeping at backoff cadence.; file: core/src/j2534_transport.cpp; quote: return;   /* idle \u2014 nothing to report */",
+            "claim: The documented 5 s backoff cap is not enforced. The update tests the value BEFORE doubling: `backoff_ms < CAP ? backoff_ms * 2 : CAP`. The sequence 100, 200, 400, 800, 1600, 3200 therefore yields 6400 ms (3200 < 5000, so it doubles), and that full interval is slept before the value clamps to 5000. This contradicts the header comment 'base 100 ms, doubling, 5 s cap' and its 0.2 attempts/s steady-state rationale. The same expression is duplicated in all three branches.; file: core/src/j2534_transport.cpp; quote: ? backoff_ms * 2 : J2534_BACKOFF_CAP_MS;"
+          ],
+          "questions": [
+            "update_health's final else branch treats EVERY non-OK, non-HARD_FAILURE status as 'timeout = adapter alive' and zeroes the backoff. Can qttune_j2534_read_frame return other codes, such as QT_ERR_SESSION_CLOSED, QT_ERR_NULL_ARGUMENT, or QT_ERR_LOAD_FAILED? If it can, those would run at full cadence with no backoff and never count as an error episode. Should the heal path be restricted to QT_ERR_VEHICLE_TIMEOUT explicitly?",
+            "Is t->session guaranteed non-null and alive for the worker's whole lifetime? update_health dereferences it unconditionally on every transition, including the hard-failure path that previously never touched the session.",
+            "Which values does qttune_j2534_read_frame actually return on an empty read (QT_OK/got=false versus QT_ERR_VEHICLE_TIMEOUT)? This determines whether the stuck-HARD_FAILURE path above is reachable on real vendor DLLs and on the fake. Is there a test that injects HARD_FAILURE, then idle reads, and asserts that writes resume?",
+            "What are the declared types and memory ordering of session->last_error and error_count? Does the reader side tolerate the default seq_cst stores, and does it expect last_error to be cleared on recovery by a thread other than the one that set it?"
+          ],
+          "nits": [
+            "The new struct fields last_error_state, backoff_ms, and cached_health are never read or written. The worker uses locals instead. Remove them, or the comments ('worker-local snapshot') mislead readers into thinking state lives on the struct.",
+            "The backoff-doubling and sleep block is copy-pasted in three branches. Factor it into one helper so cap fixes land once.",
+            "The diff deleted the pump_one RECEIVE FRAMING documentation (4-byte in-band header strip, Issue #15 ID gate, N1 logical payload note) even though that behavior is unchanged. Restore it.",
+            "pump_one does not null-check out_got. This is acceptable for an internal function, but consider an assert.",
+            "`if (backoff_sleep(t, backoff_ms) )` has a stray space before the closing paren."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 19379,
+              "prompt_eval_count": 10402,
+              "eval_count": 3510,
+              "thinking_chars": 0,
+              "content_chars": 3582,
+              "done_reason": "stop",
+              "wall_s": 33.38,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"reject\",\n  \"blockers\": [\n    {\n      \"claim\": \"Error propagation / recovery logic: the worker can stay hard-failed forever. In sched and poll modes, writes are suppressed while health == QT_ERR_TRANSPORT_HARD_FAILURE. Recovery needs either a good frame or a QT_ERR_VEHICLE_TIMEOUT. pump_one's own contract says an empty read returns QT_OK with got=false ('idle = QT_OK'). update_health returns early on that idle result without clearing HARD_FAILURE, even though a successful QT_OK read proves the adapter answered just as much as a timeout does. So after the adapter recovers, the worker sends no requests, the ECU sends no responses, reads keep returning idle QT_OK, and health never leaves HARD_FAILURE. Writes stay suppressed permanently and the worker keeps sleeping at backoff cadence.\",\n      \"file\": \"core/src/j2534_transport.cpp\",\n      \"quote\": \"return;   /* idle \u2014 nothing to report */\"\n    },\n    {\n      \"claim\": \"The documented 5 s backoff cap is not enforced. The update tests the value BEFORE doubling: `backoff_ms < CAP ? backoff_ms * 2 : CAP`. The sequence 100, 200, 400, 800, 1600, 3200 therefore yields 6400 ms (3200 < 5000, so it doubles), and that full interval is slept before the value clamps to 5000. This contradicts the header comment 'base 100 ms, doubling, 5 s cap' and its 0.2 attempts/s steady-state rationale. The same expression is duplicated in all three branches.\",\n      \"file\": \"core/src/j2534_transport.cpp\",\n      \"quote\": \"? backoff_ms * 2 : J2534_BACKOFF_CAP_MS;\"\n    }\n  ],\n  \"questions\": [\n    \"update_health's final else branch treats EVERY non-OK, non-HARD_FAILURE status as 'timeout = adapter alive' and zeroes the backoff. Can qttune_j2534_read_frame return other codes, such as QT_ERR_SESSION_CLOSED, QT_ERR_NULL_ARGUMENT, or QT_ERR_LOAD_FAILED? If it can, those would run at full cadence with no backoff and never count as an error episode. Should the heal path be restricted to QT_ERR_VEHICLE_TIMEOUT explicitly?\",\n    \"Is t->session guaranteed non-null and alive for the worker's whole lifetime? update_health dereferences it unconditionally on every transition, including the hard-failure path that previously never touched the session.\",\n    \"Which values does qttune_j2534_read_frame actually return on an empty read (QT_OK/got=false versus QT_ERR_VEHICLE_TIMEOUT)? This determines whether the stuck-HARD_FAILURE path above is reachable on real vendor DLLs and on the fake. Is there a test that injects HARD_FAILURE, then idle reads, and asserts that writes resume?\",\n    \"What are the declared types and memory ordering of session->last_error and error_count? Does the reader side tolerate the default seq_cst stores, and does it expect last_error to be cleared on recovery by a thread other than the one that set it?\"\n  ],\n  \"nits\": [\n    \"The new struct fields last_error_state, backoff_ms, and cached_health are never read or written. The worker uses locals instead. Remove them, or the comments ('worker-local snapshot') mislead readers into thinking state lives on the struct.\",\n    \"The backoff-doubling and sleep block is copy-pasted in three branches. Factor it into one helper so cap fixes land once.\",\n    \"The diff deleted the pump_one RECEIVE FRAMING documentation (4-byte in-band header strip, Issue #15 ID gate, N1 logical payload note) even though that behavior is unchanged. Restore it.\",\n    \"pump_one does not null-check out_got. This is acceptable for an internal function, but consider an assert.\",\n    \"`if (backoff_sleep(t, backoff_ms) )` has a stray space before the closing paren.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:19:03.745750+00:00",
+        "wall_s": 33.38
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

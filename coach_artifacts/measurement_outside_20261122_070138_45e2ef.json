@@ -1,0 +1,33 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070138_45e2ef",
+    "created_utc": "2026-11-22T07:01:38.747630+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "Q",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "{\n  \"findings\": [\n    {\n      \"claim\": \"parse_query still rejects ?poll= when no ?filter= gives an rx_id, but this change has resolve_channels derive the channel from the profile's declared channels at attach. So ?profile=obd2&poll=0x0C fails at parse time even though the profile now supplies the channel the poll would use.\",\n      \"file\": \"core/src/j2534_transport.cpp\",\n      \"quote\": \"    resolve_channels(t, set, params);\"\n    }\n  ]\n}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "parse_query still rejects ?poll= when no ?filter= gives an rx_id, but this change has resolve_channels derive the channel from the profile's declared channels at attach. So ?profile=obd2&poll=0x0C fails at parse time even though the profile now supplies the channel the poll would use.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "    resolve_channels(t, set, params);"
+      }
+    ],
+    "call": null
+  }
+}

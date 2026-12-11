@@ -1,0 +1,76 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071447_0afe71",
+    "created_utc": "2026-11-22T07:14:47.831153+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "profile_channels_c5cc6f7",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "a813d60b83b381b078c880ac16677af0283b0e8ccb7b9219a2ca57950fe9a413",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n1. **`app/CMakeLists.txt`, the `list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)` line in the auto-detect block: configure fails when nothing is found.**\n   - If no `build-win32/surrogate/*/qttune-j2534-surrogate.exe` exists, `_sur_found` is empty.\n   - `list(GET)` on an empty list is a hard CMake error (\"list GET given empty list\").\n   - So on a fresh checkout, or any machine without a Win32 tree, configure aborts. The documented \"Neither -> STATUS message, no copy\" fallback in the `elseif(WIN32)` branch can never run.\n   - Fix: guard with `if(_sur_found)` before the `list(GET)`.\n\n2. **`app/CMakeLists.txt`, comment block above `set(QTTUNE_SURROGATE_SOURCE ...)`: the resolution-order explanation appears twice.** The old and new headers were both kept, so the same text is duplicated. This is minor.\n\n3. **`core/src/j2534_transport.cpp`, poll-mode branch in `j2534_worker` (`build_mode01_request(req, t->chans[0].tx_id, t->poll_pid)`): `?poll=` without `?filter=` now transmits to CAN ID 0x000.**\n   - Before this change, `tx_id` always defaulted to `0x7E0`, so `?poll=` on a raw profile without a filter sent Mode-01 requests to 0x7E0 and read the replies verbatim.\n   - Now `resolve_channels` produces `chan_count == 0` in that case, and `chans[0]` is zero-initialized. Requests go to arbitration ID 0 with `addr_flags` of 0.\n   - The same applies to `?poll=&txid=X` with no filter: the `?txid=` value is silently dropped, although the poll loop used it before.\n   - This is a silent regression of the raw-profile debugging override that the comments say is preserved.\n\n4. **`core/src/j2534_transport.cpp`, `struct qttune_j2534_transport`: `last_error_state`, `backoff_ms` and `cached_health` were removed.**\n   - The `pump_one` comment still says the worker uses the read status \"to update error-state atomics\".\n   - If any health or status accessor outside the shown hunks reads `t->last_error_state`, this either fails to compile or, if that code was also changed, health is no longer published.\n   - The worker now updates only its local `health`. Please confirm that the transport's health reporting still works.\n\n5. **`core/src/j2534_transport.cpp`, `j2534_attach` (`qttune_sched_from_set` / `resolve_channels` / `t->set = set`): the scheduler and channels are now frozen at attach, not at start.**\n   - Previously `qttune_sched_from_set` ran in `j2534_start` against the set active at that moment.\n   - If the session's signal set can be changed between create/attach and start, the scheduler, channel table and `t->set` will all be stale.\n   - The worker also dereferences `t->set` lock-free, through `rx_for_pid`, for the transport's whole lifetime. That relies on the attach-time set object staying alive and unchanged.\n   - The comment \"core.cpp installs the profile's set ahead of the attach call\" covers only the initial install, not later changes.\n\n6. **`core/include/qttune/signals.h`, `QttuneSignalSet` (new `channel_count`/`channels` members), together with `signal_sets.cpp` and `resolve_channels`: the layout grows, but nothing checks `version`.**\n   - `version` was bumped to 2 for obd2, yet `qttune_validate_signal_set`, `resolve_channels`, `rx_for_pid` and the attach path never look at it.\n   - A set built against the old 3-member layout reads `channel_count`/`channels` past the end of the struct. That set could be an out-of-tree consumer or the plugin surface this header is described as seeding.\n   - The result is an out-of-bounds read that could register filters on garbage IDs.\n   - Fix: gate the new members on `version >= 2`.\n\n7. **`core/src/j2534_transport.cpp`, `resolve_channels`, the `?txid=`-only arm: one override collapses every declared channel onto the same transmit ID.**\n   - With a multi-channel set, all FLOW_CONTROL filters get the same flow-control target, and all scheduled requests go to that one ID.\n   - Every ECU except possibly one stops receiving correct requests and flow-control frames.\n   - This is documented, but it is a footgun once more than one channel exists. Consider rejecting `?txid=` without `?filter=` when `channel_count > 1`.\n\n8. **`core/src/j2534_transport.cpp`, `channel_index_for_rx` and the sched branch of `j2534_worker`: unmatched PIDs silently go to channel 0.**\n   - When `?filter=` overrides a multi-channel set, or a mux def's `message_id` matches no channel, the request goes to channel 0's tx.\n   - The response then arrives on the filtered rx and is stamped with that rx, which no def with a different `message_id` decodes.\n   - The PID silently never produces data, and no diagnostic is raised.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`app/CMakeLists.txt`, the `list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)` line in the auto-detect block: configure fails when nothing is found.**\n   - If no `build-win32/surrogate/*/qttune-j2534-surrogate.exe` exists, `_sur_found` is empty.\n   - `list(GET)` on an empty list is a hard CMake error (\"list GET given empty list\").\n   - So on a fresh checkout, or any machine without a Win32 tree, configure aborts. The documented \"Neither -> STATUS message, no copy\" fallback in the `elseif(WIN32)` branch can never run.\n   - Fix: guard with `if(_sur_found)` before the `list(GET)`.",
+        "file": "app/CMakeLists.txt",
+        "quote": "build-win32/surrogate/*/qttune-j2534-surrogate.exe",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **`app/CMakeLists.txt`, comment block above `set(QTTUNE_SURROGATE_SOURCE ...)`: the resolution-order explanation appears twice.** The old and new headers were both kept, so the same text is duplicated. This is minor.",
+        "file": "app/CMakeLists.txt",
+        "quote": "set(QTTUNE_SURROGATE_SOURCE ...)",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **`core/src/j2534_transport.cpp`, poll-mode branch in `j2534_worker` (`build_mode01_request(req, t->chans[0].tx_id, t->poll_pid)`): `?poll=` without `?filter=` now transmits to CAN ID 0x000.**\n   - Before this change, `tx_id` always defaulted to `0x7E0`, so `?poll=` on a raw profile without a filter sent Mode-01 requests to 0x7E0 and read the replies verbatim.\n   - Now `resolve_channels` produces `chan_count == 0` in that case, and `chans[0]` is zero-initialized. Requests go to arbitration ID 0 with `addr_flags` of 0.\n   - The same applies to `?poll=&txid=X` with no filter: the `?txid=` value is silently dropped, although the poll loop used it before.\n   - This is a silent regression of the raw-profile debugging override that the comments say is preserved.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "build_mode01_request(req, t->chans[0].tx_id, t->poll_pid)",
+        "cites_line": false
+      },
+      {
+        "claim": "4. **`core/src/j2534_transport.cpp`, `struct qttune_j2534_transport`: `last_error_state`, `backoff_ms` and `cached_health` were removed.**\n   - The `pump_one` comment still says the worker uses the read status \"to update error-state atomics\".\n   - If any health or status accessor outside the shown hunks reads `t->last_error_state`, this either fails to compile or, if that code was also changed, health is no longer published.\n   - The worker now updates only its local `health`. Please confirm that the transport's health reporting still works.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "struct qttune_j2534_transport",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`core/src/j2534_transport.cpp`, `j2534_attach` (`qttune_sched_from_set` / `resolve_channels` / `t->set = set`): the scheduler and channels are now frozen at attach, not at start.**\n   - Previously `qttune_sched_from_set` ran in `j2534_start` against the set active at that moment.\n   - If the session's signal set can be changed between create/attach and start, the scheduler, channel table and `t->set` will all be stale.\n   - The worker also dereferences `t->set` lock-free, through `rx_for_pid`, for the transport's whole lifetime. That relies on the attach-time set object staying alive and unchanged.\n   - The comment \"core.cpp installs the profile's set ahead of the attach call\" covers only the initial install, not later changes.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "6. **`core/include/qttune/signals.h`, `QttuneSignalSet` (new `channel_count`/`channels` members), together with `signal_sets.cpp` and `resolve_channels`: the layout grows, but nothing checks `version`.**\n   - `version` was bumped to 2 for obd2, yet `qttune_validate_signal_set`, `resolve_channels`, `rx_for_pid` and the attach path never look at it.\n   - A set built against the old 3-member layout reads `channel_count`/`channels` past the end of the struct. That set could be an out-of-tree consumer or the plugin surface this header is described as seeding.\n   - The result is an out-of-bounds read that could register filters on garbage IDs.\n   - Fix: gate the new members on `version >= 2`.",
+        "file": "core/include/qttune/signals.h",
+        "quote": "core/include/qttune/signals.h",
+        "cites_line": false
+      },
+      {
+        "claim": "7. **`core/src/j2534_transport.cpp`, `resolve_channels`, the `?txid=`-only arm: one override collapses every declared channel onto the same transmit ID.**\n   - With a multi-channel set, all FLOW_CONTROL filters get the same flow-control target, and all scheduled requests go to that one ID.\n   - Every ECU except possibly one stops receiving correct requests and flow-control frames.\n   - This is documented, but it is a footgun once more than one channel exists. Consider rejecting `?txid=` without `?filter=` when `channel_count > 1`.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      },
+      {
+        "claim": "8. **`core/src/j2534_transport.cpp`, `channel_index_for_rx` and the sched branch of `j2534_worker`: unmatched PIDs silently go to channel 0.**\n   - When `?filter=` overrides a multi-channel set, or a mux def's `message_id` matches no channel, the request goes to channel 0's tx.\n   - The response then arrives on the filtered rx and is stamped with that rx, which no def with a different `message_id` decodes.\n   - The PID silently never produces data, and no diagnostic is raised.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

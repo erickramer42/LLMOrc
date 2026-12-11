@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071440_978e84",
+    "created_utc": "2026-11-22T07:14:40.753346+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "0d576787a8356833d1434598da9ba2d9ea393425549e4bd63828b7a126744430",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"`num` starts at 1 and many J2534 drivers leave the count untouched when `PassThruReadMsgs` fails. The success/failure decision is now keyed on `num` rather than `rc`, so any hard error that leaves `num` at 1 (device disconnect, invalid channel, and so on) skips the error arm entirely. An uninitialized or stale `msg` is then delivered as a real frame with `QT_OK`.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"unsigned long num = 1;\"},\n  {\"claim\": \"A hard failure status is never reported once `num > 0`. Codes such as ERR_DEVICE_NOT_CONNECTED or ERR_BUFFER_OVERFLOW (data lost) are discarded and the call returns `QT_OK`. This removes the degrade-vs-fail distinction the probe phase relies on, and the poll loop never learns the transport is dead.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"if (num == 0) {\"},\n  {\"claim\": \"In the `num > 0` path, the frame fields (`RxStatus`, `DataSize`, `Data`, `Timestamp`) are consumed without checking `rc`. On an error return, these fields are undefined driver output.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"if (msg.RxStatus & (QTTUNE_PT_TX_INDICATION |\"},\n  {\"claim\": \"The PR description (retire shared ring, single-thread surrogate child over pipe) does not match the change. The diff only alters J2534 read status handling in the loader, and no surrogate or ring code changes, so the claimed refactor is missing or mislabeled.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"/* Indications are dropped in BOTH backends — same rule as\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "`num` starts at 1 and many J2534 drivers leave the count untouched when `PassThruReadMsgs` fails. The success/failure decision is now keyed on `num` rather than `rc`, so any hard error that leaves `num` at 1 (device disconnect, invalid channel, and so on) skips the error arm entirely. An uninitialized or stale `msg` is then delivered as a real frame with `QT_OK`.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "unsigned long num = 1;"
+      },
+      {
+        "claim": "A hard failure status is never reported once `num > 0`. Codes such as ERR_DEVICE_NOT_CONNECTED or ERR_BUFFER_OVERFLOW (data lost) are discarded and the call returns `QT_OK`. This removes the degrade-vs-fail distinction the probe phase relies on, and the poll loop never learns the transport is dead.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "if (num == 0) {"
+      },
+      {
+        "claim": "In the `num > 0` path, the frame fields (`RxStatus`, `DataSize`, `Data`, `Timestamp`) are consumed without checking `rc`. On an error return, these fields are undefined driver output.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "if (msg.RxStatus & (QTTUNE_PT_TX_INDICATION |"
+      },
+      {
+        "claim": "The PR description (retire shared ring, single-thread surrogate child over pipe) does not match the change. The diff only alters J2534 read status handling in the loader, and no surrogate or ring code changes, so the claimed refactor is missing or mislabeled.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "/* Indications are dropped in BOTH backends — same rule as"
+      }
+    ],
+    "call": null
+  }
+}

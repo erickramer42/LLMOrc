@@ -15,7 +15,8 @@ pip install -r requirements.txt                 # core: requests
 pip install -r requirements-mcp.txt             # the MCP server
 python -m unittest discover -s tests            # no model needed
 python -m unittest discover -s tests_mcp
-python scripts/adr_check.py                     # ADR size cap, its ratchet, supersede links
+python scripts/adr_check.py                     # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067)
+python scripts/docs_size.py check|count           # Markdown file and line caps and ratchet (ADR-0066); count prints files, lines, files over 300
 ```
 
 | Environment | Effect |
@@ -33,6 +34,7 @@ python orchestrator.py --proposal "Describe the change" --diff change.diff [--pr
 python orchestrator.py --proposal "Describe the header" --context header.h --header
 python orchestrator.py --golden                     # 3 model fixtures, 7 guardrail units
 python orchestrator.py --index ../qttune --no-llm   # build the context index; --index-out PATH for another tree
+python -m tasks profile-init <repo> --name <name>   # draft a profile, its index and its projects.json entry
 ```
 
 Exit status: 0 approved, 1 blockers stand, 2 usage error, 3 no decision
@@ -80,7 +82,10 @@ read the definitions and callers of the names its changed hunks call or
 define, from the symbol index, as files it may quote (24 at most, listed
 by name under `index_context` in the claim), and splits a read by
 connection: hunks that call each other share a part of at most 400
-changed lines.
+changed lines. `"tribunal_shadow": true` (off by default,
+[ADR-0056](decisions/0056-tribunal-shadow-copies.md)) has pr-watch post
+a copy of each pull request read whose diff passes the debate's input
+check, held for `tribunal*` as `shadow-pr-<n>`, outside the review.
 
 ```sh
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--workers <pattern>]
@@ -94,6 +99,8 @@ python -m tasks stranded [--minutes 30]                  # claims and split part
 python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfinished tasks, print a brief per worker
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
+
+Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/0055-tribunal-board-worker.md)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/0013-pr-reviews.md)).
 
 ## Pull request reviews
 
@@ -111,12 +118,15 @@ python -m tasks pr-review --project <name> --pr <n> --confirmed "N=how" | --comm
 python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap
 python -m tasks worker-pool-health --project <name>                          # exit 1 with the problems; the budget line
+python -m tasks tribunal-worker --project <name>                             # a local debate answers one read held for tribunal*
 python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a second model's check of stored blockers
 python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
 python scripts/main_pull.py                                                   # CI-gated pull of the serving checkout
 python scripts/main_pull.py --when-green --session <inbox>                  # detached: wait on CI, pull if green and unclaimed, tell the session
-python scripts/approve_at_green.py <n> --head <sha> --body-file <f> --session <inbox>   # detached, after a hand check: approve at green
+python -m tasks pr-hand-check --project <name> --pr <n> --head <sha> --body-file <f> [--blocker "..."]   # record a hand check
+python scripts/approve_at_green.py <n> --head <sha> --body-file <f> --session <inbox>   # detached, after a recorded hand check: approve at green under the signed rule (ADR-0063)
+scripts/aag_launch.ps1 <n> <sha> <body-file> <inbox> [-Project <name>]   # start approve_at_green from a fresh worktree of origin/main
 ```
 
 Finding numbers in `--refuted` are 0-based; a delta read's earlier
@@ -168,7 +178,13 @@ Short answers with no model ([ADR-0007](decisions/0007-agent-tools.md),
 [ADR-0040](decisions/0040-agent-tools-review.md) for `review`,
 [ADR-0041](decisions/0041-agent-tools-affected.md) for `affected`,
 [ADR-0046](decisions/0046-agent-tools-moves.md) for `moves`,
-[ADR-0047](decisions/0047-agent-tools-conflicts.md) for `conflicts`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0047](decisions/0047-agent-tools-conflicts.md) for `conflicts`,
+[ADR-0049](decisions/0049-agent-tools-prs.md) for `prs`,
+[ADR-0057](decisions/0057-release-dry-run.md) for `release`,
+[ADR-0058](decisions/0058-fix-pr-dry-run.md) and
+[ADR-0059](decisions/0059-fix-pr-apply.md) for `fix-pr`,
+[ADR-0060](decisions/0060-agent-tools-flake-history.md) for `flake-history`,
+[ADR-0061](decisions/0061-agent-tools-restack.md) for `restack`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -180,13 +196,39 @@ python -m agent_tools mutants <plan.json> --worktree <dir>   # --recover after a
 python -m agent_tools where <symbol> [--repo <clone>] [--commit <sha>]
 python -m agent_tools ci <pr> [--repo .] [--superseded]   # failing jobs of each workflow's newest run, via gh
 python -m agent_tools ci <pr> --errors   # also each job's failing step and a few lines around its first error, about 1 KB
-python -m agent_tools usage [--since YYYY-MM-DD]
+python -m agent_tools usage [--since YYYY-MM-DD] [--caller C]   # calls per caller; a tool's --caller C or AGENT_TOOLS_CALLER names it, else the git repository's name
 python -m agent_tools run [--log <file>] [--cwd <dir>] [--timeout 1800] -- <command> [args]   # full log to a file, about 1 KB of summary
+python -m agent_tools run -- ssh <host> "cd <build> && timeout 1700 ctest --output-on-failure"   # the digest is the same as on the host, with or without -tt; --timeout stops only the local ssh
 python -m agent_tools review <pr> [--project <name>] [--head <sha>]   # open review items, each holding at the head or not, about 1 KB
 python -m agent_tools affected <base>..<head> [--repo <clone>]   # the ctest -R pattern and pytest node ids the changed files name
 python -m agent_tools moves <base>..<head> [--repo <clone>] [--ignore-whitespace] [--max-new N]   # whether every removed line is added back, and the new lines, about 1 KB
 python -m agent_tools conflicts <pr|branch> [--onto main] [--repo <clone>] [--resolve-changelog]   # a merge's conflicts, dry-run, one line a file; a CHANGELOG union file
+python -m agent_tools prs [--repo OWNER/NAME | --project <name>]   # one line per open pull request: head, whose move, merge state, red and pending checks, last review, hold
+python -m agent_tools release [--project <name>] [--version X.Y.Z]   # a release's trigger and each step, a dry run: nothing written to git or GitHub
+python -m agent_tools fix-pr <pr> [--project <name>]   # one step per conflict hunk, red job and review item, each by a named rule or for a model with its input; a dry run
+python -m agent_tools fix-pr <pr> --apply   # runs that plan in the config's fix worktree: rules, one capped pool call per model step, the gate, then a push with no force
+python -m agent_tools flake-history <case|job> [--branch main] [--runs 10] [--project P]   # each recent commit of the branch: pass or fail, the first red, whether pull request CI runs the job, one known-flakes line drafted and not written
+python -m agent_tools restack <branch> [--onto main] [--name N] [--project P]   # a stacked branch replayed onto main without the commits a squash merge already put there: kept and dropped commits, the first conflict's files, the old pull request; a dry run
+python -m agent_tools restack <branch> --apply   # pushes the replay to a fresh branch (no force, never main) and opens a pull request with the old title and body; never closes the old one
 ```
+
+Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2 for each):
+
+- `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`: 1 when a test failed, a binary is stale, a finding fails a check or a mutant survived; `tests` also exits 2 when the log holds no run; `mutants` exits 3 when a mutated file could not be restored.
+- `where`: 1 when nothing at the commit defines the symbol.
+- `ci`: 1 when a workflow's newest run is red; 2 when the branch has no workflow runs.
+- `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start.
+- `review`: 1 when an open item holds at the head; 2 when no review is posted.
+- `affected`: 1 when a changed file names no test.
+- `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows.
+- `conflicts`: 1 when the merge conflicts.
+- `prs`: 0, or 2 when `gh`, the records or the project cannot answer.
+- `release`, `fix-pr`, `flake-history`, `restack`: ADR-0057, 0058, 0059, 0060 and 0061 give each one's.
+- Every call but `usage` appends one line to the local usage log, naming its caller.
+
+Output is short text on stdout, about 2,000 tokens at most, and says what it left out; `--json` gives JSON.
+
+No tool calls a model but `fix-pr --apply`. `ci`, `review`, `prs`, `release`, `fix-pr` and `flake-history` read GitHub through `gh`, read-only; `restack --apply` also pushes a fresh branch and opens a pull request; `conflicts` fetches a pull request's commits and writes no ref. Only `mutants` writes in the project (the mutated file, always restored). `run` writes its log, `conflicts` a CHANGELOG union under `logs/`, `release` its state file and `fix-pr` a log line under the records; the rest only read.
 
 ## Measurements
 
@@ -195,8 +237,8 @@ lists its subcommands.
 
 ```sh
 python -m eval_harness.round1 run|score ...      # round-1 samples and their scorer
-python -m eval_harness.corpus list|run|score     # the corpus; --manifest docs/fixtures/corpus_v2.json for v2
-python -m eval_harness.replay ...                # re-judge archived replies, no model
+python -m eval_harness.corpus list|run|score     # the corpus; --manifest docs/fixtures/corpus_v2.json for v2; score reads engineer records as blockers #n, hedge-demoted #hn, concerns #cn and questions #qn: a blocker needs a label, a concern or question only when it states a known bug
+python -m eval_harness.replay ...                # re-judge archived replies, no model; --corpus judges each fixture's records against its own diff, an item valid when a label is a known bug of the fixture or a class the labels call valid
 python -m eval_harness.redteam plan|build        # the injection fixtures; --manifest docs/fixtures/redteam_m38.json for the 38th
 python -m eval_harness.redteam replay <records>  # round-1 records re-judged under j10 and j11
 python -m eval_harness.redteam scan <prs.json> <dir>   # the addressed-text detector over gh pr bodies and <number>.diff files

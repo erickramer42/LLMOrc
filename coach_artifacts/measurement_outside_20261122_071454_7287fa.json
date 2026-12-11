@@ -1,0 +1,52 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071454_7287fa",
+    "created_utc": "2026-11-22T07:14:54.109843+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "6f38bf7cf041f771292729dd8d9c5e15546d7e928b01030bda142648dc52a5d3",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n**1. `app/qttunebridge.cpp` ~L283–289 (destructor): a successful in-flight connect leaks the session, and the core keeps calling back into the freed object.**\nThe destructor joins the worker. But if `connectCoreOnly` succeeded, the session already exists, is started, and has `onFrame` registered with `user_data = this`. The queued completion lambda has not run yet, so `m_session` is still `nullptr` and `destroySessionLocked()` is skipped. When the `QObject` dies, Qt discards the pending queued call. The result:\n- The session is leaked.\n- Its frame callback was never unregistered.\n- The core can keep invoking `onFrame` with a dangling `this`, which is a use-after-free.\n\nThe destructor needs to handle a session the worker produced but that was never applied. One option is for the worker to publish the session into a member under a mutex, and the destructor unregisters and destroys it after the join.\n\n**2. `app/qttunebridge.cpp` ~L429–431 (async completion lambda): `m_connecting` is cleared and `connectingChanged` is emitted before the connected state is applied, so re-entry can start a second connect.**\nThe comment says this ordering keeps nested re-entry safe, but it does not. When a QML handler runs synchronously inside `connectingChanged`:\n- `m_connecting` is already `false`.\n- `m_connected` is still `false`, because `applyConnectedState` has not run.\n\nBoth guards in `connectSession` and `connectSessionAsync` therefore pass. Two outcomes are possible:\n- **Sync `connectSession`:** it fully connects session B. The lambda then resumes and calls `applyConnectedState(sessionA)`, which overwrites `m_session`. Session B leaks with its callback still registered against `this`, and the coalesce timer is restarted.\n- **`connectSessionAsync`:** it spawns a second worker that opens the same device. If that attempt succeeds, its completion also calls `applyConnectedState`, overwriting and leaking the first session.\n\n`applyConnectedState` also never checks whether a session is already present. The fix is to apply the connected state, or at least set `m_connected`, before clearing `m_connecting` and emitting. Alternatively, emit `connectingChanged` last.\n\n**3. `app/qttunebridge.cpp` ~L384–394 (`applyConnectedState`) vs. `connectCoreOnly`: frames delivered before the state is applied are counted, then wiped.**\n`qttune_session_start` runs with `onFrame` already registered, so the core can deliver frames immediately. Meanwhile `m_session`, `m_connected`, and the counters are only set later, after a cross-thread queue hop, which can be a long window. Frames and drop counts accumulated during that window are posted against a \"not connected\" bridge. Then `m_currentFrameCount = 0`, `m_droppedFrames.store(0)`, and `framesReset` discard or contradict them. `m_inFlightFrames` is not reset at all, so the accounting becomes inconsistent. The synchronous path had a narrower version of this window. The async path widens it to an arbitrary event-loop delay.\n\n**4. `app/qttunebridge.cpp` ~L417–420 (`connectSessionAsync`): an exception from the `std::thread` constructor leaves the bridge stuck in \"connecting\".**\n`m_connecting = true` and `connectingChanged` are emitted before the thread is constructed. If the constructor throws `std::system_error`, for example on resource exhaustion, `m_connecting` is never cleared. Every later connect attempt, sync or async, is then silently rejected. Set the flag after the thread is created, or reset it in a catch block.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "**1. `app/qttunebridge.cpp` ~L283–289 (destructor): a successful in-flight connect leaks the session, and the core keeps calling back into the freed object.**\nThe destructor joins the worker. But if `connectCoreOnly` succeeded, the session already exists, is started, and has `onFrame` registered with `user_data = this`. The queued completion lambda has not run yet, so `m_session` is still `nullptr` and `destroySessionLocked()` is skipped. When the `QObject` dies, Qt discards the pending queued call. The result:\n- The session is leaked.\n- Its frame callback was never unregistered.\n- The core can keep invoking `onFrame` with a dangling `this`, which is a use-after-free.\n\nThe destructor needs to handle a session the worker produced but that was never applied. One option is for the worker to publish the session into a member under a mutex, and the destructor unregisters and destroys it after the join.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "destroySessionLocked()",
+        "cites_line": false
+      },
+      {
+        "claim": "**2. `app/qttunebridge.cpp` ~L429–431 (async completion lambda): `m_connecting` is cleared and `connectingChanged` is emitted before the connected state is applied, so re-entry can start a second connect.**\nThe comment says this ordering keeps nested re-entry safe, but it does not. When a QML handler runs synchronously inside `connectingChanged`:\n- `m_connecting` is already `false`.\n- `m_connected` is still `false`, because `applyConnectedState` has not run.\n\nBoth guards in `connectSession` and `connectSessionAsync` therefore pass. Two outcomes are possible:\n- **Sync `connectSession`:** it fully connects session B. The lambda then resumes and calls `applyConnectedState(sessionA)`, which overwrites `m_session`. Session B leaks with its callback still registered against `this`, and the coalesce timer is restarted.\n- **`connectSessionAsync`:** it spawns a second worker that opens the same device. If that attempt succeeds, its completion also calls `applyConnectedState`, overwriting and leaking the first session.\n\n`applyConnectedState` also never checks whether a session is already present. The fix is to apply the connected state, or at least set `m_connected`, before clearing `m_connecting` and emitting. Alternatively, emit `connectingChanged` last.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "applyConnectedState(sessionA)",
+        "cites_line": false
+      },
+      {
+        "claim": "**3. `app/qttunebridge.cpp` ~L384–394 (`applyConnectedState`) vs. `connectCoreOnly`: frames delivered before the state is applied are counted, then wiped.**\n`qttune_session_start` runs with `onFrame` already registered, so the core can deliver frames immediately. Meanwhile `m_session`, `m_connected`, and the counters are only set later, after a cross-thread queue hop, which can be a long window. Frames and drop counts accumulated during that window are posted against a \"not connected\" bridge. Then `m_currentFrameCount = 0`, `m_droppedFrames.store(0)`, and `framesReset` discard or contradict them. `m_inFlightFrames` is not reset at all, so the accounting becomes inconsistent. The synchronous path had a narrower version of this window. The async path widens it to an arbitrary event-loop delay.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_droppedFrames.store(0)",
+        "cites_line": false
+      },
+      {
+        "claim": "**4. `app/qttunebridge.cpp` ~L417–420 (`connectSessionAsync`): an exception from the `std::thread` constructor leaves the bridge stuck in \"connecting\".**\n`m_connecting = true` and `connectingChanged` are emitted before the thread is constructed. If the constructor throws `std::system_error`, for example on resource exhaustion, `m_connecting` is never cleared. Every later connect attempt, sync or async, is then silently rejected. Set the flag after the thread is created, or reset it in a catch block.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "app/qttunebridge.cpp",
+        "cites_line": false
+      }
+    ],
+    "call": null
+  }
+}

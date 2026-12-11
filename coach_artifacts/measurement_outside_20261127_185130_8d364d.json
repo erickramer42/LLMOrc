@@ -1,0 +1,51 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_185130_8d364d",
+    "created_utc": "2026-11-27T18:51:30.567655+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "**Findings**\n\n1. **Missing `connectedChanged` emission in the async connect path**  \n   - **Location**: `app/qttunebridge.cpp` lines ~380‑410 (inside the lambda passed to `QMetaObject::invokeMethod`).  \n   - **Issue**: `applyConnectedState()` sets `m_connected` to `true` but does **not** emit the `connectedChanged` signal.  \n   - **Impact**: The `connected` property will not notify QML/Qt UI components of a successful connection when using `connectSessionAsync()`. This can leave the UI in an inconsistent state (e.g., buttons disabled/enabled incorrectly).  \n   - **Fix**: Add `emit connectedChanged(true);` after `applyConnectedState(session, uri);` (or inside `applyConnectedState` itself).  \n\n2. **Potential dangling lambda after object destruction**  \n   - **Location**: Same async connect lambda (same lines as above).  \n   - **Issue**: `QMetaObject::invokeMethod(..., Qt::QueuedConnection)` posts the lambda to the event queue. If the application quits while the thread is still running, the destructor may join the thread and destroy the object *before* the queued lambda is processed. The lambda would then execute with a dangling `this` pointer, leading to a crash.  \n   - **Impact**: Rare but possible crash during application shutdown.  \n   - **Fix**: Ensure the lambda is executed before the object is destroyed, e.g., by calling `m_connectThread.join()` before destroying the object and processing pending events, or by using a `QMetaObject::invokeMethod` with `Qt::BlockingQueuedConnection` during shutdown, or by checking `QObject::isSignalConnected`/`QObject::thread()` to avoid posting after destruction.  \n\nNo other critical bugs or race conditions were found.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **Missing `connectedChanged` emission in the async connect path**  \n   - **Location**: `app/qttunebridge.cpp` lines ~380‑410 (inside the lambda passed to `QMetaObject::invokeMethod`).  \n   - **Issue**: `applyConnectedState()` sets `m_connected` to `true` but does **not** emit the `connectedChanged` signal.  \n   - **Impact**: The `connected` property will not notify QML/Qt UI components of a successful connection when using `connectSessionAsync()`. This can leave the UI in an inconsistent state (e.g., buttons disabled/enabled incorrectly).  \n   - **Fix**: Add `emit connectedChanged(true);` after `applyConnectedState(session, uri);` (or inside `applyConnectedState` itself).",
+        "file": "app/qttunebridge.cpp",
+        "quote": "applyConnectedState(session, uri);",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **Potential dangling lambda after object destruction**  \n   - **Location**: Same async connect lambda (same lines as above).  \n   - **Issue**: `QMetaObject::invokeMethod(..., Qt::QueuedConnection)` posts the lambda to the event queue. If the application quits while the thread is still running, the destructor may join the thread and destroy the object *before* the queued lambda is processed. The lambda would then execute with a dangling `this` pointer, leading to a crash.  \n   - **Impact**: Rare but possible crash during application shutdown.  \n   - **Fix**: Ensure the lambda is executed before the object is destroyed, e.g., by calling `m_connectThread.join()` before destroying the object and processing pending events, or by using a `QMetaObject::invokeMethod` with `Qt::BlockingQueuedConnection` during shutdown, or by checking `QObject::isSignalConnected`/`QObject::thread()` to avoid posting after destruction.  \n\nNo other critical bugs or race conditions were found.",
+        "file": "",
+        "quote": "QMetaObject::invokeMethod(..., Qt::QueuedConnection)",
+        "cites_line": false
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 2295,
+      "eval_count": 8758,
+      "thinking_chars": 40757,
+      "wall_s": 194.7
+    }
+  }
+}

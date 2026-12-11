@@ -1,0 +1,43 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070139_a44906",
+    "created_utc": "2026-11-22T07:01:39.074242+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "Q",
+    "fixture": "marshaling_7dbdcec",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "445ea59ca4ad22436a60f7f86cbd09b42915e488c181d903307da3c0a4c3cf95",
+    "proposal": "feat: complete v0.2.0 — bridge marshaling, sort proxy, live LogPage"
+  },
+  "outputs": {
+    "reply": "{\n  \"findings\": [\n    {\n      \"claim\": \"onFrame reads m_currentFrameCount on the worker thread while handleFrameInternal increments it on the GUI thread. m_currentFrameCount is a plain int, not atomic, so this is a data race.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"    if (self->m_currentFrameCount >= FrameListModel::MaxFrames) {\"\n    },\n    {\n      \"claim\": \"The backpressure check in onFrame compares the cumulative m_currentFrameCount with MaxFrames, and the count resets only on connect, so after 10000 frames every frame is dropped for the rest of the session. Drops are reported only from handleFrameInternal, which then never runs, so the drop count stops updating too.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"    if (self->m_currentFrameCount >= FrameListModel::MaxFrames) {\\n        self->m_droppedFrames.fetch_add(1, std::memory_order_relaxed);\"\n    },\n    {\n      \"claim\": \"handleFrameInternal builds payloadHex from frame->data_length bytes of the 64-byte inline frame->data buffer without clamping data_length to sizeof(frame->data), so a transport that reports a longer length makes the bridge read past the buffer.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"    vm[\\\"payloadHex\\\"]  = QByteArray(\\n        reinterpret_cast<const char*>(frame->data),\\n        static_cast<qsizetype>(frame->data_length)).toHex();\"\n    }\n  ]\n}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "onFrame reads m_currentFrameCount on the worker thread while handleFrameInternal increments it on the GUI thread. m_currentFrameCount is a plain int, not atomic, so this is a data race.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    if (self->m_currentFrameCount >= FrameListModel::MaxFrames) {"
+      },
+      {
+        "claim": "The backpressure check in onFrame compares the cumulative m_currentFrameCount with MaxFrames, and the count resets only on connect, so after 10000 frames every frame is dropped for the rest of the session. Drops are reported only from handleFrameInternal, which then never runs, so the drop count stops updating too.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    if (self->m_currentFrameCount >= FrameListModel::MaxFrames) {\n        self->m_droppedFrames.fetch_add(1, std::memory_order_relaxed);"
+      },
+      {
+        "claim": "handleFrameInternal builds payloadHex from frame->data_length bytes of the 64-byte inline frame->data buffer without clamping data_length to sizeof(frame->data), so a transport that reports a longer length makes the bridge read past the buffer.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "    vm[\"payloadHex\"]  = QByteArray(\n        reinterpret_cast<const char*>(frame->data),\n        static_cast<qsizetype>(frame->data_length)).toHex();"
+      }
+    ],
+    "call": null
+  }
+}

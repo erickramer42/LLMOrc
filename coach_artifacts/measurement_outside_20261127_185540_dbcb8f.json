@@ -1,0 +1,44 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261127_185540_dbcb8f",
+    "created_utc": "2026-11-27T18:55:40.093850+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "Q",
+    "fixture": "connect_thread_eacf1d0",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "b6a9cb261f927cefb69e4fbe04f23c31cf4d641f8be70e99e3dbb308b9eacc0d",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor"
+  },
+  "outputs": {
+    "reply": "{\"findings\":[{\"claim\":\"Async connect path does not start the frame coalescing timer, emit the connectedChanged signal, or reset the frames list, so the UI will not be updated after a successful asynchronous connection.\",\"file\":\"app/qttunebridge.cpp\",\"quote\":\"applyConnectedState(session, uri);\\n emit logMessage(QStringLiteral(\\\"Connected: %1\\\").arg(uri));\\n emit connectResult(uri, {});\"}]}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "Async connect path does not start the frame coalescing timer, emit the connectedChanged signal, or reset the frames list, so the UI will not be updated after a successful asynchronous connection.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "applyConnectedState(session, uri);\n emit logMessage(QStringLiteral(\"Connected: %1\").arg(uri));\n emit connectResult(uri, {});"
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 2359,
+      "eval_count": 11400,
+      "thinking_chars": 54563,
+      "wall_s": 249.5
+    }
+  }
+}

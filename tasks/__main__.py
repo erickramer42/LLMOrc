@@ -1,83 +1,4 @@
-"""The task board's command line. Output is JSON on stdout. Exit status: 0
-done, 1 refused or failed, 2 usage error.
-
-    python -m tasks submit --project havne --kind second_read --commit <sha> \\
-        --findings findings.json [--files path ...] [--question "..."]
-        [--workers PATTERN ...] [--pair PATTERN PATTERN]
-    python -m tasks submit --project havne --kind large_diff_read --commit <sha> \\
-        --base <sha> [--files path ...] [--question "..."]
-    python -m tasks list [--state open] [--limit 20] [--claimable-by WORKER]
-        [--finished-since YYYY-MM-DDTHH:MM:SSZ] [--poster PATTERN]
-    python -m tasks get <task_id> [--wait 600] [--caller-tokens N]
-    python -m tasks withdraw <task_id> [<task_id> ...] --reason "..."
-    python -m tasks claim <task_id> [--worker name]
-    python -m tasks submit-result <task_id> items.json [--worker name] [--note "..."]
-    python -m tasks pr-submit --project havne --pr <n> [--pair] [--fresh]
-    python -m tasks pr-review --project havne --pr <n> [--wait 600] [--confirmed N=HOW]
-        [--comment REASON] [--require-checks] [--refuted N=HOW]
-        [--read-in-full FILE,...|all --how TEXT]
-    python -m tasks pr-reapprove --project havne --pr <n>
-    python -m tasks pr-watch --project havne [--once] [--every 120] [--drafts]
-    python -m tasks pr-hold --project havne --pr <n> (--reason "..." | --release)
-    python -m tasks pr-watch-service --project havne [--drafts]
-    python -m tasks pr-watch-health --project havne [--stale-minutes 20] [--errors 3]
-        [--expiry-days 7]
-    python -m tasks pr-actions --project havne [--move author ...] [--red]
-    python -m tasks pr-notify-inbox --project havne [--to INBOX_FILE]
-    python -m tasks ci-wait --project havne --session INBOX_FILE --branch B --sha SHA
-        [--run-id N]
-    python -m tasks ci-watch --project havne
-    python -m tasks rules --project havne <path> [<path> ...]
-    python -m tasks worker-pool --project havne [--max 2] [--timeout 1800]
-    python -m tasks worker-pool-health --project havne [--stale-minutes 60] [--errors 3]
-    python -m tasks verify --project havne <task_id> [<task_id> ...] [--caller verify]
-    python -m tasks stranded [--minutes 30]
-    python -m tasks hand-off <task_id> --to helper [--minutes 30] [--reason "..."]
-        [--scratch DIR]
-
-findings.json is a list of {claim, file, quote?, line?}; --files lists more
-files the worker should read (a test, a caller). A large_diff_read task
-reads the diff from --base to --commit and lists the changed files.
-items.json is the worker's list: {finding, verdict, file, quote, reason}
-for a second read, {finding, severity, file, quote, claim} for a large
-diff read, whose --note names each changed file read. LLMORCH_RECORDS_DIR and
-LLMORCH_PROJECTS_FILE override where tasks and projects.json are read.
-pr-submit posts a large_diff_read of a pull request's change; pr-review
-posts its checked answer as a review, as the account whose token is in
-LLMORC_GH_TOKEN (ADR-0013). pr-watch takes the next safe step for each open
-pull request and prints one line per pull request; pr-hold keeps one out of it.
-pr-watch-service runs one fetched, locked, logged pr-watch pass for a
-scheduled task and rewrites its health file; pr-watch-health exits 1 and
-says why when that file shows a stale, failing or token problem, or an
-action gone red: an author's move waiting an hour, or a read unclaimed ten
-minutes. pr-actions prints the action list the last pass wrote, as text.
-pr-notify-inbox, run from an agent session's SessionStart hook, saves that
-session's messaging socket and token to the project's notify.inbox_file;
-each pr-watch-service pass then sends the session every pull request
-newly waiting on its author or ready to merge, once; with --to, it saves
-them to that file instead, for ci-wait. ci-wait adds a waiter for the CI of
-a pushed commit; ci-watch, run every minute, sends each waiter its result
-once, or to the notify inbox when its session is gone or was cleared.
-list --finished-since lists the tasks done, failed or withdrawn at or after
-that UTC time; --poster keeps those whose submit --caller matches the
-pattern (pr-watch posts as pr-<n>). rules lists the project's rule files whose paths: globs match the given paths.
---pair posts a task twice, each copy held for one side's workers (side A
-first); pr-submit pairs when the project's pair rule covers the change, or
-always with --pair, and a review posts side A's answer alone. --fresh
-replaces a read at the head that failed or was withdrawn, twice at most.
-worker-pool runs one locked, logged pass that claims open large diff reads
-(unpaired or side A, any poster) and answers each with the project's model command;
-worker-pool-health exits 1 and says why when its health file shows a problem.
-verify posts a second model's check of each blocker stored in the given done
-large diff reads, as pr-watch posts one before a review when the pool's
-check_blockers is on; the pool answers it (ADR-0013).
-stranded prints, as text, each claim with no claim or answer for --minutes
-and each open part held for patterns no worker that claimed or answered
-within --minutes matches. hand-off takes a pull request read's unfinished
-tasks (a split read's parts, else the read): it withdraws each claim idle
-past --minutes, reserves the tasks for <to>-<pr>a, b, ..., about four
-each, and prints a brief per worker (ADR-0042).
-"""
+"""The task board's command line."""
 
 import argparse
 import json
@@ -87,12 +8,14 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (board_handoff, pool_budget, pr_actions, pr_ci, pr_notify, pr_reapprove, pr_review, pr_verify,
-                   pr_service, pr_watch, worker_pool)
+from tasks import (board_handoff, pool_budget, pr_actions, pr_ci, pr_hand_check, pr_notify,
+                   pr_reapprove, pr_review, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
+from tasks.board_records import AGING_MINUTES
 from tasks.pr_github import GitHub
 from tasks.kinds import SECOND_READ
 from tasks.projects import ProjectError, rules_for_paths
+from profiles import ProfileError
 
 
 def _load(path: str):
@@ -110,7 +33,24 @@ def _parser() -> argparse.ArgumentParser:
     _session_parsers(sub)
     _pool_parsers(sub)
     _hand_off_parsers(sub)
+    pi = sub.add_parser("profile-init", help="Draft a profile, its index and its projects.json "
+                        "entry from a repository")
+    pi.add_argument("repo", help="the repository's folder")
+    pi.add_argument("--name", required=True, help="the profile's and the project's name")
     return parser
+
+
+def _profile_init(args) -> int:
+    try:
+        out = profile_init.init(args.repo, args.name)
+    except profile_init.NameTaken as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 2
+    except (profile_init.InitError, ProjectError, ProfileError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 0
 
 
 def _board_parsers(sub) -> None:
@@ -132,7 +72,8 @@ def _board_parsers(sub) -> None:
     rv.add_argument("task_ids", nargs="+")
     rv.add_argument("--workers", nargs="+", required=True, metavar="PATTERN")
     ls = sub.add_parser("list", help="List tasks, newest first; for a worker, pull request "
-                        "reads first, then oldest first")
+                        f"reads and tasks posted {AGING_MINUTES // 60} hours ago or more "
+                        "first, then the rest, each oldest first")
     ls.add_argument("--state")
     ls.add_argument("--limit", type=int, default=20)
     ls.add_argument("--claimable-by", metavar="WORKER",
@@ -179,8 +120,16 @@ def _pr_parsers(sub) -> None:
     pv.add_argument("--require-checks", action="store_true",
                     help="post an APPROVE only once every check at the head passed")
     pv.add_argument("--read-in-full", metavar="FILE,...|all",
-                    help="files read in full by hand at the head with nothing found (ADR-0013)")
+                    help="files read in full by hand at the head with nothing found "
+                         "(ADR-0013, ADR-0054)")
     pv.add_argument("--how", metavar="TEXT", help="how --read-in-full read them")
+    hc = sub.add_parser("pr-hand-check", help="Record a hand check at a head for approve_at_green")
+    hc.add_argument("--project", required=True)
+    hc.add_argument("--pr", type=int, required=True)
+    hc.add_argument("--head", required=True, help="the full commit id the hand check read")
+    hc.add_argument("--body-file", type=Path, required=True, help="the approval's body")
+    hc.add_argument("--blocker", action="append", default=[], metavar="TEXT",
+                    help="a blocker the hand check leaves open (ADR-0063)")
 
 
 def _watch_parsers(sub) -> None:
@@ -227,6 +176,9 @@ def _pool_parsers(sub) -> None:
                     help="alert when the last good pass is older than this")
     wh.add_argument("--errors", type=int, default=pr_service.ERRORS_IN_A_ROW,
                     help="alert after this many failed passes in a row")
+    tw = sub.add_parser("tribunal-worker", help="Answer one read held for a tribunal worker "
+                        "with a local debate")
+    tw.add_argument("--project", required=True)
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
@@ -422,8 +374,18 @@ def _inbox(board: Board, project: str, to=None) -> int:
     return 0
 
 
+def _tribunal(board: Board, project: str) -> int:
+    from tasks import tribunal_worker
+    out = tribunal_worker.run_once(board, project)
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    read = out["read"] or {}
+    return 1 if out.get("error") or read.get("outcome") in ("released", "skipped") else 0
+
+
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "profile-init":
+        return _profile_init(args)
 
     board = Board()
     if args.command == "pr-watch":
@@ -434,6 +396,8 @@ def main(argv=None) -> int:
         return _health(board, args)
     if args.command == "worker-pool":
         return _pool(board, args)
+    if args.command == "tribunal-worker":
+        return _tribunal(board, args.project)
     if args.command == "pr-notify-inbox":
         return _inbox(board, args.project, args.to)
     if args.command in ("ci-wait", "ci-watch"):
@@ -479,6 +443,10 @@ def main(argv=None) -> int:
         elif args.command == "pr-submit":
             out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None,
                                    fresh=args.fresh)
+        elif args.command == "pr-hand-check":
+            out = pr_hand_check.record(board, pr_review.github_project(board, args.project).github,
+                                       args.pr, args.head,
+                                       args.body_file.read_text(encoding="utf-8"), args.blocker)
         elif args.command == "pr-reapprove":
             out = pr_reapprove.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":

@@ -1,0 +1,34 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070138_b9fa84",
+    "created_utc": "2026-11-22T07:01:38.517237+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "N",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "1. core/src/j2534_loader.cpp:540. read_frame now checks the message count before the status. The checks of rc only run when num is 0, so when read_msgs returns a hard-error status but num is nonzero the message is delivered as a frame. Because num is initialized to 1, a vendor that does not write pNumMsgs on an error leaves it at 1, and the zero-filled msg is delivered as a real frame while the link looks healthy.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. core/src/j2534_loader.cpp:540. read_frame now checks the message count before the status. The checks of rc only run when num is 0, so when read_msgs returns a hard-error status but num is nonzero the message is delivered as a frame. Because num is initialized to 1, a vendor that does not write pNumMsgs on an error leaves it at 1, and the zero-filled msg is delivered as a real frame while the link looks healthy.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

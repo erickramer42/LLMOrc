@@ -12,7 +12,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_actions, pr_notify, pr_reapprove, pr_review, pr_watch  # noqa: E402
+from tasks import pr_actions, pr_github, pr_notify, pr_reapprove, pr_review, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
@@ -439,6 +439,73 @@ class EscalateTests(PullTestCase):
         self.assertRegex(self.round("int gamma = 3;\n"), "^#5 posted: REQUEST_CHANGES at ")
         self.assertEqual([p["event"] for p in self.fake.posted],
                          ["REQUEST_CHANGES", "REQUEST_CHANGES", "COMMENT", "REQUEST_CHANGES"])
+
+
+class EndedPullTests(PullTestCase):
+
+    def watch(self):
+        with mock.patch.object(pr_github.GitHub, "pulls", return_value=[]):
+            return pr_watch.watch_once(self.board, "demo", self.gh)
+
+    def end(self, merged_at=None, sha=None):
+        self.fake.pull.update(state="closed", merged_at=merged_at, merge_commit_sha=sha)
+
+    def second_read(self, caller):
+        return self.board.submit("large_diff_read", "demo", self.head, {"base": self.base, "files": [],
+                                 "question": "q"}, caller=caller)
+
+    def states(self):
+        return {t["task_id"]: t["state"] for t in self.board.list()}
+
+    def test_open_and_claimed_work_of_a_merged_or_closed_pull_request_is_withdrawn(self):
+        for how, merged_at, sha, shown in (("merged", "2026-12-10T23:40:41Z", "a" * 40, "a" * 12),
+                                           ("closed", None, None, None)):
+            with self.subTest(how):
+                self.tearDown()
+                self.setUp()
+                shown = shown or self.head[:12]
+                claimed = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]
+                self.board.claim(claimed, "lumo")
+                opened = self.second_read("pr-5")
+                self.end(merged_at, sha)
+                line, = self.watch()
+                self.assertRegex(line, rf"^#5 {how} at {shown} \(withdrew {TASK}, {TASK}\)$")
+                self.assertEqual(set(self.states().values()), {"withdrawn"})
+                self.assertEqual(self.board.peek(opened["task_id"])["withdrawn"]["reason"],
+                                 f"#5 {how} at {shown}")
+                self.assertEqual(self.watch(), [])
+
+    def test_finished_tasks_and_other_posters_are_left_alone(self):
+        read = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]
+        self.answer(read, [])
+        other = self.second_read("cli")["task_id"]
+        self.end()
+        self.assertEqual(self.watch(), [])
+        self.assertEqual(self.states(), {read: "done", other: "open"})
+
+    def test_a_gh_failure_withdraws_nothing(self):
+        read = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]
+        self.end()
+        with mock.patch.object(pr_github.GitHub, "pull", side_effect=TaskError("gh api down")):
+            self.assertEqual(self.watch(), ["#5 error: gh api down"])
+        self.assertEqual(self.states(), {read: "open"})
+
+    def test_a_pull_request_gh_still_calls_open_keeps_its_work(self):
+        read = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]
+        self.assertEqual(self.watch(), [])
+        self.assertEqual(self.states(), {read: "open"})
+
+    def test_a_read_claimed_after_its_hand_review_is_withdrawn_when_the_head_moves(self):
+        read = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]
+        self.board.claim(read, "lumo")
+        path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["review"] = {"event": "APPROVE", "id": 9, "posted_utc": "2026-12-10T22:05:13Z"}
+        pr_review._save(path, record)
+        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "README.md", "more\n")
+        line, = pr_watch.watch_once(self.board, "demo", self.gh)
+        self.assertRegex(line, rf"\(withdrew {read}\)$")
+        self.assertEqual(self.board.peek(read)["state"], "withdrawn")
 
 
 if __name__ == "__main__":

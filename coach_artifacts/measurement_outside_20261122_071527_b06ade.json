@@ -1,0 +1,98 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071527_b06ade",
+    "created_utc": "2026-11-22T07:15:27.769713+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "marshaling_7dbdcec",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "0fba42d6ee2344144ef30f378e91ad9e5f3f343c6c761029d2d72527b83fa0d3",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "445ea59ca4ad22436a60f7f86cbd09b42915e488c181d903307da3c0a4c3cf95",
+    "proposal": "feat: complete v0.2.0 — bridge marshaling, sort proxy, live LogPage"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n{\"claim\": \"Data race: the worker-thread callback onFrame reads the non-atomic int m_currentFrameCount, while the GUI thread writes it in handleFrameInternal, clearFrames and connectSession. This is undefined behavior.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"if (self->m_currentFrameCount >= FrameListModel::MaxFrames) {\"},\n{\"claim\": \"Broken backpressure: m_currentFrameCount counts total frames received, not frames stored. Once 10000 frames arrive, every later frame is dropped for good, so the oldest-frame eviction in appendFrame never runs and the live log freezes until Clear is pressed.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"self->m_droppedFrames.fetch_add(1, std::memory_order_relaxed);\"},\n{\"claim\": \"The cap check runs on the worker thread before the queued GUI-thread increment. Many frames can pass the check while earlier ones are still queued, so m_currentFrameCount can overshoot MaxFrames.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"QMetaObject::invokeMethod(self, [self, copy]() {\"},\n{\"claim\": \"clearFrames resets m_currentFrameCount but never emits frameCountChanged. QML bindings on frameCount (the Clear button's enabled state, the 'Logging — N frames' label, the header counter) stay stale.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_currentFrameCount = 0;\\n    emit framesReset();\"},\n{\"claim\": \"connectSession resets the frame and drop counters without emitting frameCountChanged or droppedFramesChanged. It also does not clear the source model, so frames from the old session remain while frameCount reads 0. The model and counter are out of sync.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_droppedFrames.store(0, std::memory_order_relaxed);\"},\n{\"claim\": \"The counters are reset after m_connected is set true and the worker has started. Frames or drops recorded by the worker in that window are lost or miscounted.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_connected.store(true, std::memory_order_release);\\n    m_currentFrameCount = 0;\"},\n{\"claim\": \"Stale queued frames from a previous session are not tied to that session. After a quick disconnect and reconnect, m_connected is true again, so leftover queued lambdas from the old session get appended to the new session's log.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"if (!m_connected.load(std::memory_order_acquire)) {\\n        return;\\n    }\\n\\n    QVariantMap vm;\"},\n{\"claim\": \"frame->data_length is used as the byte count for frame->data without checking it against the size of the data buffer. A bad or oversized length reads out of bounds.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"static_cast<qsizetype>(frame->data_length)).toHex();\"},\n{\"claim\": \"Eviction erases from the front of a std::vector, which is O(n) per append at capacity, about 10000 QVariantMap moves per frame. This contradicts the 'O(1) amortized' claim. The header comment also says 'back-eviction', which is wrong.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_frames.erase(m_frames.begin());\"},\n{\"claim\": \"m_currentUri is set before callback registration and start succeed, and is not cleared on the failure paths. The bridge is left holding a URI for a session that does not exist.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"m_currentUri = uri;\"},\n{\"claim\": \"The header Connect button ignores the error string returned by connectSession, so connection failures are silent to the user.\", \"file\": \"app/qml/Main.qml\", \"quote\": \": QtTune.connectSession(\\\"mock://demo\\\")\"},\n{\"claim\": \"The header label is mislabeled: it shows the total frame count formatted as 'fps', not a rate.\", \"file\": \"app/qml/Main.qml\", \"quote\": \"text: qsTr(\\\"%1 fps-drop:%2\\\").arg(QtTune.frameCount).arg(QtTune.droppedFrames)\"},\n{\"claim\": \"WIN32_EXECUTABLE is commented out, likely a leftover from debugging. The Windows GUI app will now open a console window.\", \"file\": \"app/CMakeLists.txt\", \"quote\": \"# WIN32_EXECUTABLE TRUE\"},\n{\"claim\": \"The comment claims a lambda comparator is used and that QVariant string-compares quint64. Neither is true: the code overrides lessThan, and Qt 6 compares numerically. The comment is misleading.\", \"file\": \"app/qttunebridge.cpp\", \"quote\": \"// comparison would string-compare quint64s and 100 < 99. Use a lambda\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "Data race: the worker-thread callback onFrame reads the non-atomic int m_currentFrameCount, while the GUI thread writes it in handleFrameInternal, clearFrames and connectSession. This is undefined behavior.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "if (self->m_currentFrameCount >= FrameListModel::MaxFrames) {"
+      },
+      {
+        "claim": "Broken backpressure: m_currentFrameCount counts total frames received, not frames stored. Once 10000 frames arrive, every later frame is dropped for good, so the oldest-frame eviction in appendFrame never runs and the live log freezes until Clear is pressed.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "self->m_droppedFrames.fetch_add(1, std::memory_order_relaxed);"
+      },
+      {
+        "claim": "The cap check runs on the worker thread before the queued GUI-thread increment. Many frames can pass the check while earlier ones are still queued, so m_currentFrameCount can overshoot MaxFrames.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "QMetaObject::invokeMethod(self, [self, copy]() {"
+      },
+      {
+        "claim": "clearFrames resets m_currentFrameCount but never emits frameCountChanged. QML bindings on frameCount (the Clear button's enabled state, the 'Logging — N frames' label, the header counter) stay stale.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_currentFrameCount = 0;\n    emit framesReset();"
+      },
+      {
+        "claim": "connectSession resets the frame and drop counters without emitting frameCountChanged or droppedFramesChanged. It also does not clear the source model, so frames from the old session remain while frameCount reads 0. The model and counter are out of sync.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_droppedFrames.store(0, std::memory_order_relaxed);"
+      },
+      {
+        "claim": "The counters are reset after m_connected is set true and the worker has started. Frames or drops recorded by the worker in that window are lost or miscounted.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_connected.store(true, std::memory_order_release);\n    m_currentFrameCount = 0;"
+      },
+      {
+        "claim": "Stale queued frames from a previous session are not tied to that session. After a quick disconnect and reconnect, m_connected is true again, so leftover queued lambdas from the old session get appended to the new session's log.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "if (!m_connected.load(std::memory_order_acquire)) {\n        return;\n    }\n\n    QVariantMap vm;"
+      },
+      {
+        "claim": "frame->data_length is used as the byte count for frame->data without checking it against the size of the data buffer. A bad or oversized length reads out of bounds.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "static_cast<qsizetype>(frame->data_length)).toHex();"
+      },
+      {
+        "claim": "Eviction erases from the front of a std::vector, which is O(n) per append at capacity, about 10000 QVariantMap moves per frame. This contradicts the 'O(1) amortized' claim. The header comment also says 'back-eviction', which is wrong.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_frames.erase(m_frames.begin());"
+      },
+      {
+        "claim": "m_currentUri is set before callback registration and start succeed, and is not cleared on the failure paths. The bridge is left holding a URI for a session that does not exist.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "m_currentUri = uri;"
+      },
+      {
+        "claim": "The header Connect button ignores the error string returned by connectSession, so connection failures are silent to the user.",
+        "file": "app/qml/Main.qml",
+        "quote": ": QtTune.connectSession(\"mock://demo\")"
+      },
+      {
+        "claim": "The header label is mislabeled: it shows the total frame count formatted as 'fps', not a rate.",
+        "file": "app/qml/Main.qml",
+        "quote": "text: qsTr(\"%1 fps-drop:%2\").arg(QtTune.frameCount).arg(QtTune.droppedFrames)"
+      },
+      {
+        "claim": "WIN32_EXECUTABLE is commented out, likely a leftover from debugging. The Windows GUI app will now open a console window.",
+        "file": "app/CMakeLists.txt",
+        "quote": "# WIN32_EXECUTABLE TRUE"
+      },
+      {
+        "claim": "The comment claims a lambda comparator is used and that QVariant string-compares quint64. Neither is true: the code overrides lessThan, and Qt 6 compares numerically. The comment is misleading.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "// comparison would string-compare quint64s and 100 < 99. Use a lambda"
+      }
+    ],
+    "call": null
+  }
+}

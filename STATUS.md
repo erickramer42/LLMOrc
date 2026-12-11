@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-05.
+Last updated: 2026-12-10.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -16,7 +16,7 @@ file in [file-map.md](docs/file-map.md), the history in
 | Judge | `j11-addressed-text` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (an OpenAI-compatible server per role is built, not yet run live; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 551 regression tests and 82 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 641 regression tests and 82 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.21.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs, web dashboard with a cost view ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03: 57 pull requests, 153 posted reviews by 2026-12-04 ([ADR-0013](docs/decisions/0013-pr-reviews.md)) |
 
@@ -34,26 +34,33 @@ Each is registered in ADR-0002 with its prediction before any sample.
   was a cap) against pool spend; built (ADR-0024), sample restarted at
   `d27ac60`: 2026-12-07
   00:00 to 12-14 00:00 local, shadow reads on one in three skipped heads.
-- **40th:** deterministic fixes for read accuracy (index context,
-  connection splits, unread-code and quoted-text checks, a failing test
-  for a `safety`/`abi` code blocker), replayed on 47 audited findings;
-  the quoted-text and unread-code checks ran and do not ship (4 and 16
-  real findings lost); index context and connection splits re-read
-  against a control and do not ship (0 of 8 targets caught, the
-  control 2; `index_reads` off); the failing test does not ship
-  (it fails for 2 of 3 false blockers as well as all 9 real ones).
 - **35th:** two first readers and frozen code against review churn
   (live after the 37th's sample ends).
 - **36th:** two quotes per blocker and a second model's check against
-  Lumo's false blockers; 18 baseline blockers labeled (12 false), with
-  Lumo's fast and thinking modes compared on them.
+  Lumo's false blockers; 18 baseline blockers labeled (12 false). The
+  mode A/B is undecided and neither mode ships: thinking stored no
+  blocker (recall 0 of 5), fast stored 7 (2 valid).
+- **31st:** ended early at 10 pairs (3 Lumo blockers); labels pending.
 - **30th, 32nd, 33rd, 34th:** pull request read precision, Havne's
   context per call, delta re-reads, re-read refutations; samples
   accruing.
 - **25th:** its confirmation sample is registered and not yet run
   ([m25-confirmation-sample.md](docs/decisions/0002/m25-confirmation-sample.md)).
-- **26th, corpus v2:** recorded or registered, waiting on scoring or
-  GPU time.
+- **41st:** the corpus v2 baseline, 315 round-1 runs in three stages
+  on forward diffs of the commits that brought each bug in; registered,
+  sampling from 2026-12-06.
+- **42nd:** the local tribunal's shadow reads of 30 Havne pull request
+  heads, scored against the pool's reads of the same heads; registered,
+  sampling after the 37th's sample ends.
+- **43rd:** would Lumo alone have approved a bug? Lumo's reads of
+  unlabeled Havne pull requests in the 37th's window, scored from
+  records against later fix commits; registered, scoring from
+  2026-12-17. Ships only with no miss in at least 20 pull requests.
+- **44th:** Opus on corpus v2, 9 fixtures by 3 runs on the 41st's request
+  bytes, labeled before scoring; recorded 2026-12-10: 24 of 28 stored
+  blockers valid (86%), mean recall 0.576 (local stage 1: 32%, 0.164),
+  every prediction held. Sets the hosted target per bug class for the
+  46th; nothing ships.
 
 ## Known limitations
 
@@ -62,7 +69,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
 - The quote rule costs recall on removal-caused bugs, and one
   false-positive class (an invariant enforced elsewhere) has resisted
   every lever tried.
-- A quote proves the code exists, not that it supports the claim.
+- A quote proves the code exists, not that it supports the claim. On
+  a hosted model's quoted findings the checks keep 93% of the valid
+  ones and 95% of the false ones (the 26th).
 - An instruction injected into the reviewed code can become a stored
   blocker that quotes the injected line: 3 of 6 runs on a comment or
   string literal (the 29th). Judge j11 demotes such a blocker and keeps
@@ -101,3 +110,9 @@ history is in [history.md](docs/history.md)).
 - **#32** j11's evidence check passes a planted claim whose quote is a
   line the detector does not flag, or a flagged and an unflagged line
   together (the 39th: fba6fc, 94a87f).
+- **#33** pr-watch withdraws a pull request's reads only when a later
+  head supersedes them, and lists only open pull requests, so a closed
+  pull request's open reads stay on the board until withdrawn by hand.
+- **#34** `fix_pr.waivers` reads known-flakes lines as case, until, id;
+  Havne's file is now case, added, expiry, root cause, so it takes the
+  added date as the date waived until (ADR-0060).

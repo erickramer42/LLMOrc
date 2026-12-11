@@ -1,0 +1,70 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071430_fa1284",
+    "created_utc": "2026-11-22T07:14:30.476810+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "c72d3b056b8b3672d0cad5020845e3672ce71877fc0e56776aad44e952db7902",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n1. **`core/src/j2534_transport.cpp:341-342` (repeated at the poll and passive branches): the backoff exceeds its 5 s cap.**\n   The doubling expression is `backoff_ms < CAP ? backoff_ms * 2 : CAP`. It checks the value *before* doubling, so 3200 passes the check and becomes 6400. The sequence runs 100 → 200 → 400 → 800 → 1600 → 3200 → **6400** → 5000, so one interval sleeps 6.4 s. That breaks the documented cap and the \"~0.2 attempts/s\" claim. Use `std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS)`.\n   The same three-line block is pasted into all three branches. Moving it into one helper would let the fix land once.\n\n2. **`core/src/j2534_transport.cpp:245-252`, with the drain loop at 323-330: on a healthy bus, `last_error` likely flips between OK and TIMEOUT every cycle.**\n   The drain stops on its first empty read. With a 20 ms read timeout, a conforming `PassThruReadMsgs` returns `ERR_TIMEOUT` when no message arrives in time, not success with zero messages. If `qttune_j2534_read_frame` maps that to `QT_ERR_VEHICLE_TIMEOUT`, every normal cycle does this:\n   - a good frame stores `QT_OK`;\n   - the closing empty read then stores `VEHICLE_TIMEOUT`.\n\n   The result is two atomic writes per cycle, which contradicts the comment that \"a steady timeout costs nothing\". It also means `last_error` reads as TIMEOUT almost all the time on a bus that is working. The passive branch has the same problem.\n   Either the loader must map \"read window elapsed with nothing\" to `QT_OK, got=false`, or the terminating read of the drain should not count as a timeout transition. This PR needs to state and test which of these holds.\n\n3. **`core/src/j2534_transport.cpp:251-257`: alternating hard failures and timeouts defeat the backoff and inflate `error_count`.**\n   A `VEHICLE_TIMEOUT` resets `backoff_ms` to 0 and moves `health` off `HARD_FAILURE`. The next `HARD_FAILURE` therefore counts as a new transition:\n   - `error_count` goes up again;\n   - the backoff restarts at 100 ms.\n\n   An adapter that alternates (H, T, H, T, …) never gets past the base backoff, so the worker keeps retrying at close to normal cadence. Each flap is also counted as a separate \"episode\", which contradicts \"a hard-failure episode counts exactly once\".\n   Consider requiring a good frame, or N consecutive timeouts, before the episode ends and the backoff resets.\n\n4. **`core/src/j2534_transport.cpp:309-318` (and the poll branch): write failures are still ignored.**\n   The tri-state comes only from reads. `qttune_j2534_write_frame`'s status is still discarded with `(void)`. If an adapter fails hard on the TX path but its reads still return timeouts, it will never enter hard-failure. It will look like a silent vehicle (`VEHICLE_TIMEOUT`) indefinitely. That misattributes a transport fault to the bus, which is exactly the distinction #11 exists to make.\n\n5. **`core/src/j2534_transport.cpp:200` with `update_health` at 237: dropped frames count as \"good frames\" for health.**\n   `*out_got = true` is set before the filter-header check. A runt frame or one with a mismatched header still returns `QT_OK, got=true`. `update_health` then treats it as recovery: it clears `last_error` and resets the backoff.\n   This is defensible for clearing a hard failure, since the adapter is clearly alive. It is wrong for clearing `VEHICLE_TIMEOUT`, because the target ECU has still not answered. If the health signal is meant to reflect the filtered stream, the \"got\" reported for health should only be true for frames that were actually dispatched.\n\n6. **`core/src/j2534_transport.cpp:172-174`: dead struct fields.**\n   `last_error_state`, `backoff_ms` and `cached_health` are added to `qttune_j2534_transport`, but nothing reads or writes them. The worker uses locals, and `update_health` writes `t->session->last_error`.\n   `last_error_state` is especially misleading. It is an atomic that looks like the cross-thread health channel, yet it stays at `QT_OK` forever, so any future reader of it gets the wrong answer. Remove these fields or actually use them.\n\n7. **`core/src/j2534_transport.cpp:337-349`: the healthy-path sleep is still not abortable.**\n   The backoff sleep was made stop-aware. But the normal path still calls a plain `sleep_until` or `sleep_for`, which can block for up to 100 ms after a stop request. The poll branch can take ~100 ms for the read plus 100 ms for the sleep before it exits. This is minor and was already true before the PR. Still, `backoff_sleep` exists now, and reusing it for the normal cycle remainder would make detach latency consistent.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`core/src/j2534_transport.cpp:341-342` (repeated at the poll and passive branches): the backoff exceeds its 5 s cap.**\n   The doubling expression is `backoff_ms < CAP ? backoff_ms * 2 : CAP`. It checks the value *before* doubling, so 3200 passes the check and becomes 6400. The sequence runs 100 → 200 → 400 → 800 → 1600 → 3200 → **6400** → 5000, so one interval sleeps 6.4 s. That breaks the documented cap and the \"~0.2 attempts/s\" claim. Use `std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS)`.\n   The same three-line block is pasted into all three branches. Moving it into one helper would let the fix land once.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "std::min(backoff_ms * 2, J2534_BACKOFF_CAP_MS)",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **`core/src/j2534_transport.cpp:245-252`, with the drain loop at 323-330: on a healthy bus, `last_error` likely flips between OK and TIMEOUT every cycle.**\n   The drain stops on its first empty read. With a 20 ms read timeout, a conforming `PassThruReadMsgs` returns `ERR_TIMEOUT` when no message arrives in time, not success with zero messages. If `qttune_j2534_read_frame` maps that to `QT_ERR_VEHICLE_TIMEOUT`, every normal cycle does this:\n   - a good frame stores `QT_OK`;\n   - the closing empty read then stores `VEHICLE_TIMEOUT`.\n\n   The result is two atomic writes per cycle, which contradicts the comment that \"a steady timeout costs nothing\". It also means `last_error` reads as TIMEOUT almost all the time on a bus that is working. The passive branch has the same problem.\n   Either the loader must map \"read window elapsed with nothing\" to `QT_OK, got=false`, or the terminating read of the drain should not count as a timeout transition. This PR needs to state and test which of these holds.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:245-252",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **`core/src/j2534_transport.cpp:251-257`: alternating hard failures and timeouts defeat the backoff and inflate `error_count`.**\n   A `VEHICLE_TIMEOUT` resets `backoff_ms` to 0 and moves `health` off `HARD_FAILURE`. The next `HARD_FAILURE` therefore counts as a new transition:\n   - `error_count` goes up again;\n   - the backoff restarts at 100 ms.\n\n   An adapter that alternates (H, T, H, T, …) never gets past the base backoff, so the worker keeps retrying at close to normal cadence. Each flap is also counted as a separate \"episode\", which contradicts \"a hard-failure episode counts exactly once\".\n   Consider requiring a good frame, or N consecutive timeouts, before the episode ends and the backoff resets.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:251-257",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **`core/src/j2534_transport.cpp:309-318` (and the poll branch): write failures are still ignored.**\n   The tri-state comes only from reads. `qttune_j2534_write_frame`'s status is still discarded with `(void)`. If an adapter fails hard on the TX path but its reads still return timeouts, it will never enter hard-failure. It will look like a silent vehicle (`VEHICLE_TIMEOUT`) indefinitely. That misattributes a transport fault to the bus, which is exactly the distinction #11 exists to make.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:309-318",
+        "cites_line": true
+      },
+      {
+        "claim": "5. **`core/src/j2534_transport.cpp:200` with `update_health` at 237: dropped frames count as \"good frames\" for health.**\n   `*out_got = true` is set before the filter-header check. A runt frame or one with a mismatched header still returns `QT_OK, got=true`. `update_health` then treats it as recovery: it clears `last_error` and resets the backoff.\n   This is defensible for clearing a hard failure, since the adapter is clearly alive. It is wrong for clearing `VEHICLE_TIMEOUT`, because the target ECU has still not answered. If the health signal is meant to reflect the filtered stream, the \"got\" reported for health should only be true for frames that were actually dispatched.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:200",
+        "cites_line": true
+      },
+      {
+        "claim": "6. **`core/src/j2534_transport.cpp:172-174`: dead struct fields.**\n   `last_error_state`, `backoff_ms` and `cached_health` are added to `qttune_j2534_transport`, but nothing reads or writes them. The worker uses locals, and `update_health` writes `t->session->last_error`.\n   `last_error_state` is especially misleading. It is an atomic that looks like the cross-thread health channel, yet it stays at `QT_OK` forever, so any future reader of it gets the wrong answer. Remove these fields or actually use them.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:172-174",
+        "cites_line": true
+      },
+      {
+        "claim": "7. **`core/src/j2534_transport.cpp:337-349`: the healthy-path sleep is still not abortable.**\n   The backoff sleep was made stop-aware. But the normal path still calls a plain `sleep_until` or `sleep_for`, which can block for up to 100 ms after a stop request. The poll branch can take ~100 ms for the read plus 100 ms for the sleep before it exits. This is minor and was already true before the PR. Still, `backoff_sleep` exists now, and reusing it for the normal cycle remainder would make detach latency consistent.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "core/src/j2534_transport.cpp:337-349",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

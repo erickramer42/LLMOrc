@@ -1,0 +1,57 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261203_035227_11c7b8",
+    "created_utc": "2026-12-03T03:52:27.119467+00:00",
+    "reviewer": "L",
+    "model": "gpt-oss:20b",
+    "arm": "N",
+    "fixture": "ecu_support_7d297b4",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "0804a66978bfc996ac20079329176cf7384470964c0ff71f5022f730b84e2dfd",
+    "settings": {
+      "num_ctx": 24576,
+      "num_predict": 12288,
+      "temperature": 0.7
+    }
+  },
+  "inputs": {
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "proposal": "feat(bridge): log what each ECU supports"
+  },
+  "outputs": {
+    "reply": "**Findings**\n\n1. **Out‑of‑bounds access in `channelSupportText`**  \n   *File:* `app/qttunebridge.cpp`  \n   *Lines:* ~590–620  \n   The code iterates over the dropped request list and builds a human‑readable string:\n\n   ```cpp\n   for (uint32_t i = 0; i < listed; ++i) {\n       const ecuio_dropped_request_t& d = s.dropped_list[i];\n       QStringList key;\n       for (uint8_t k = 0; k < d.length && k < sizeof(d.request); ++k) {\n           key << byte(d.request[k]);\n       }\n       const QString nrc = QStringLiteral(\"7F %1 %2\")\n                               .arg(byte(d.request[0]), byte(d.nrc));\n       ...\n   }\n   ```\n\n   If `d.length == 0` (an empty request), the inner loop correctly skips, but the code still accesses `d.request[0]` and `d.nrc` when constructing the `nrc` string. This is a buffer overrun that can produce garbage or crash. The same issue exists when building the `key` string: if `d.length == 0`, the `key` list is empty, yet the code still appends a parenthesised reason, which will look like `\" (reason)\"` but is logically incorrect.\n\n   **Fix**  \n   Add a guard that skips the construction of the `nrc` and the reason string when `d.length == 0`, or treat such entries specially (e.g., log `\"empty request\"`). Example:\n\n   ```cpp\n   if (d.length == 0) {\n       gone << QStringLiteral(\"empty request\");\n       continue;\n   }\n   ```\n\n   or skip the entire dropped entry if it has no request data.\n\n2. **Potential logical inconsistency for `s.requests == 1` vs `s.requests == 0`**  \n   *File:* `app/qttunebridge.cpp`  \n   *Line:* ~618  \n   The plural logic uses:\n\n   ```cpp\n   QString requests = QStringLiteral(\"%1 request%2\")\n                          .arg(s.requests)\n                          .arg(s.requests == 1 ? QString() : QStringLiteral(\"s\"));\n   ```\n\n   This correctly produces `\"0 requests\"` and `\"1 request\"`. It is not a bug, but a subtle point to note for future maintainers: the plural suffix is applied for any value other than 1, which is the intended behavior.\n\n3. **No race conditions**  \n   All state that `pollChannelSupport` reads (`m_connected`, `m_session`, `m_channelCount`, `m_supportGeneration`) is written only from the GUI thread (via `applyConnectedState` and `pollLinkHealth`). No concurrent access from other threads occurs, so no data races are introduced by the new code.\n\n**Summary**\n\n- The primary issue is the out‑of‑bounds access when processing dropped requests with zero length.  \n- No other critical bugs or races were identified.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **Out‑of‑bounds access in `channelSupportText`**  \n   *File:* `app/qttunebridge.cpp`  \n   *Lines:* ~590–620  \n   The code iterates over the dropped request list and builds a human‑readable string:\n\n\n   If `d.length == 0` (an empty request), the inner loop correctly skips, but the code still accesses `d.request[0]` and `d.nrc` when constructing the `nrc` string. This is a buffer overrun that can produce garbage or crash. The same issue exists when building the `key` string: if `d.length == 0`, the `key` list is empty, yet the code still appends a parenthesised reason, which will look like `\" (reason)\"` but is logically incorrect.\n\n   **Fix**  \n   Add a guard that skips the construction of the `nrc` and the reason string when `d.length == 0`, or treat such entries specially (e.g., log `\"empty request\"`). Example:\n\n\n   or skip the entire dropped entry if it has no request data.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "   for (uint32_t i = 0; i < listed; ++i) {\n       const ecuio_dropped_request_t& d = s.dropped_list[i];\n       QStringList key;\n       for (uint8_t k = 0; k < d.length && k < sizeof(d.request); ++k) {\n           key << byte(d.request[k]);\n       }\n       const QString nrc = QStringLiteral(\"7F %1 %2\")\n                               .arg(byte(d.request[0]), byte(d.nrc));\n       ...\n   }",
+        "cites_line": false
+      },
+      {
+        "claim": "2. **Potential logical inconsistency for `s.requests == 1` vs `s.requests == 0`**  \n   *File:* `app/qttunebridge.cpp`  \n   *Line:* ~618  \n   The plural logic uses:\n\n\n   This correctly produces `\"0 requests\"` and `\"1 request\"`. It is not a bug, but a subtle point to note for future maintainers: the plural suffix is applied for any value other than 1, which is the intended behavior.",
+        "file": "app/qttunebridge.cpp",
+        "quote": "   QString requests = QStringLiteral(\"%1 request%2\")\n                          .arg(s.requests)\n                          .arg(s.requests == 1 ? QString() : QStringLiteral(\"s\"));",
+        "cites_line": false
+      },
+      {
+        "claim": "3. **No race conditions**  \n   All state that `pollChannelSupport` reads (`m_connected`, `m_session`, `m_channelCount`, `m_supportGeneration`) is written only from the GUI thread (via `applyConnectedState` and `pollLinkHealth`). No concurrent access from other threads occurs, so no data races are introduced by the new code.\n\n**Summary**\n\n- The primary issue is the out‑of‑bounds access when processing dropped requests with zero length.  \n- No other critical bugs or races were identified.",
+        "file": "",
+        "quote": "m_supportGeneration",
+        "cites_line": false
+      }
+    ],
+    "call": {
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 2208,
+      "eval_count": 10037,
+      "thinking_chars": 37665,
+      "wall_s": 237.6
+    }
+  }
+}

@@ -43,7 +43,7 @@ from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_B
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b27"
+BOARD_VERSION = "b28"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
@@ -335,10 +335,11 @@ class Board:
              worker: Optional[str] = None, finished_since: Optional[str] = None,
              poster: Optional[str] = None) -> List[dict]:
         """Newest first. worker: only the tasks that worker may claim, pull
-        request reads first, then oldest first; finished_since: only the
+        request reads and tasks posted AGING_MINUTES ago or more first, then
+        the rest, each oldest first (_claim_order); finished_since: only the
         tasks finished at or after it; poster: a pattern the task's caller
         matches."""
-        since = _since(finished_since)
+        since, now = _since(finished_since), _utc()
         rows, order = [], {}
         for path in sorted(self.dir.glob("task_*.json"), reverse=True) if self.dir.is_dir() else []:
             task = json.loads(path.read_text(encoding="utf-8"))
@@ -356,7 +357,7 @@ class Board:
                 continue
             if worker is not None and not _may_claim(task, worker):
                 continue
-            order[task["task_id"]] = _claim_order(task)
+            order[task["task_id"]] = _claim_order(task, now)
             finished = _finished_utc(task)
             if since and not (finished and finished >= since):
                 continue
@@ -567,7 +568,11 @@ class Board:
                 raise TaskError(f"task {task_id}: your claim expired at {late['expired_utc']}; "
                                 + now.get(task["state"], f"the task is {task['state']}"))
             if task["state"] != CLAIMED or task["claim"]["worker"] != worker:
-                raise TaskError(f"task {task_id} is not claimed by this worker")
+                raise TaskError(f"task {task_id} is not claimed by this worker: send the answer "
+                                "under the exact worker name you claimed it with (a local "
+                                "client: the one new_worker_name gave you for this claim), never "
+                                "a new one; if unsure, call claim_task for this task with that "
+                                "name, which returns the task while you hold it")
             if task["claim"].get("code") != LOADED_CODE:
                 raise TaskError(f"task {task_id}: the board's code changed since your claim "
                                 f"(claimed under {task['claim'].get('code')}, now {LOADED_CODE}); "

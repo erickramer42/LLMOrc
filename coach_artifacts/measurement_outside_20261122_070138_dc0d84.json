@@ -1,0 +1,33 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_070138_dc0d84",
+    "created_utc": "2026-11-22T07:01:38.488015+00:00",
+    "reviewer": "C",
+    "model": "hand-written",
+    "arm": "Q",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": null,
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "{\n  \"findings\": [\n    {\n      \"claim\": \"The backoff step compares backoff_ms with J2534_BACKOFF_CAP_MS before doubling it, so a backoff_ms of 3200 doubles to 6400 ms, above the 5000 ms cap. The doubled value is never clamped; the cap only applies on the step after the overshoot, so one wait exceeds the cap in each of the three worker modes.\",\n      \"file\": \"core/src/j2534_transport.cpp\",\n      \"quote\": \"                backoff_ms = (backoff_ms < J2534_BACKOFF_CAP_MS)\\n                              ? backoff_ms * 2 : J2534_BACKOFF_CAP_MS;\"\n    }\n  ]\n}",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The backoff step compares backoff_ms with J2534_BACKOFF_CAP_MS before doubling it, so a backoff_ms of 3200 doubles to 6400 ms, above the 5000 ms cap. The doubled value is never clamped; the cap only applies on the step after the overshoot, so one wait exceeds the cap in each of the three worker modes.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "                backoff_ms = (backoff_ms < J2534_BACKOFF_CAP_MS)\n                              ? backoff_ms * 2 : J2534_BACKOFF_CAP_MS;"
+      }
+    ],
+    "call": null
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071440_2fb112",
+    "created_utc": "2026-11-22T07:14:40.731023+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "0d576787a8356833d1434598da9ba2d9ea393425549e4bd63828b7a126744430",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"`num` is pre-initialized to 1, and the branch now keys on `num` instead of `rc`. If a driver returns an error (ERR_TIMEOUT, device-not-connected, etc.) without writing `*pNumMsgs`, `num` stays 1. The failure is then treated as a successful read, and an uninitialized or stale `msg` is delivered as a frame with `got_frame = true`.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"unsigned long num = 1;\"},\n  {\"claim\": \"Whenever `num > 0`, the frame is delivered and `QT_OK` is returned no matter what `rc` is. Hard failures such as disconnect, invalid channel, or buffer overflow are silently swallowed. The caller never sees `QT_ERR_TRANSPORT_HARD_FAILURE` or `QT_ERR_VEHICLE_TIMEOUT` for these reads, which breaks the degrade-vs-fail distinction. Only specific benign status codes should be tolerated alongside data.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"if (num == 0) {\"},\n  {\"claim\": \"When the message is an indication or TX echo, the function returns `QT_OK` even if `rc` was a nonzero error code. Error statuses that arrive with an indication message are discarded.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"if (msg.RxStatus & (QTTUNE_PT_TX_INDICATION |\\n                        QTTUNE_PT_TX_MSG_TYPE)) {\"},\n  {\"claim\": \"`out_frame` is zeroed before the indication filter runs. When an indication is dropped (`got_frame = false`), the caller's frame buffer has still been clobbered, even though no frame was produced.\", \"file\": \"core/src/j2534_loader.cpp\", \"quote\": \"*out_frame = qttune_frame_t{};\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "`num` is pre-initialized to 1, and the branch now keys on `num` instead of `rc`. If a driver returns an error (ERR_TIMEOUT, device-not-connected, etc.) without writing `*pNumMsgs`, `num` stays 1. The failure is then treated as a successful read, and an uninitialized or stale `msg` is delivered as a frame with `got_frame = true`.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "unsigned long num = 1;"
+      },
+      {
+        "claim": "Whenever `num > 0`, the frame is delivered and `QT_OK` is returned no matter what `rc` is. Hard failures such as disconnect, invalid channel, or buffer overflow are silently swallowed. The caller never sees `QT_ERR_TRANSPORT_HARD_FAILURE` or `QT_ERR_VEHICLE_TIMEOUT` for these reads, which breaks the degrade-vs-fail distinction. Only specific benign status codes should be tolerated alongside data.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "if (num == 0) {"
+      },
+      {
+        "claim": "When the message is an indication or TX echo, the function returns `QT_OK` even if `rc` was a nonzero error code. Error statuses that arrive with an indication message are discarded.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "if (msg.RxStatus & (QTTUNE_PT_TX_INDICATION |\n                        QTTUNE_PT_TX_MSG_TYPE)) {"
+      },
+      {
+        "claim": "`out_frame` is zeroed before the indication filter runs. When an indication is dropped (`got_frame = false`), the caller's frame buffer has still been clobbered, even though no frame was produced.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "*out_frame = qttune_frame_t{};"
+      }
+    ],
+    "call": null
+  }
+}

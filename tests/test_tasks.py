@@ -19,6 +19,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import adjudication  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
+from tasks import board_records  # noqa: E402
 from tasks.board import Board, TaskError  # noqa: E402
 from tasks.projects import ProjectError, _frontmatter_paths, _glob, load_project  # noqa: E402
 
@@ -320,10 +321,16 @@ class AnswerTests(BoardTestCase):
         self.assertIn("denylist", out["failure"])
         self.assertIsNone(self.record(task_id)["result"])
 
-    def test_only_the_claiming_worker_answers(self):
+    def test_a_wrong_worker_is_refused_with_the_fix_and_not_the_holder(self):
         task_id = self.claimed()
-        with self.assertRaisesRegex(TaskError, "not claimed by this worker"):
+        with self.assertRaises(TaskError) as refused:
             self.board.submit_result(task_id, "other", [item()])
+        said = str(refused.exception)
+        for fix in ("not claimed by this worker", "exact worker name you claimed it with",
+                    "new_worker_name gave you for this claim", "never a new one",
+                    "call claim_task for this task with that name"):
+            self.assertIn(fix, said)
+        self.assertNotIn("lumo", said)
 
     def test_a_pair_posts_two_held_copies_that_name_each_other(self):
         out = self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},
@@ -453,7 +460,7 @@ class LeaseTests(BoardTestCase):
             with self.assertRaisesRegex(TaskError, "not UTC"):
                 self.board.list(finished_since="2026-12-03")
 
-    def test_a_worker_sees_pull_request_reads_first_then_the_oldest(self):
+    def test_a_worker_sees_pull_request_reads_first_until_another_read_ages(self):
         posts = [("pr-5", 1), ("pr-6", 3), ("m36-fast", 0), ("m36-fast", 2)]
         ids = []
         with mock.patch("tasks.board.secrets.token_hex", side_effect=map("{:06x}".format,
@@ -463,10 +470,20 @@ class LeaseTests(BoardTestCase):
                     ids.append(self.board.submit("second_read", "demo", self.head,
                                                  {"findings": [FINDING]}, caller=poster)["task_id"])
         pr_old, pr_new, run_old, run_new = ids
-        self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")],
-                         [pr_old, pr_new, run_old, run_new])
-        self.assertEqual([r["task_id"] for r in self.board.list("open", 1, worker="stdio")],
-                         [pr_old])
+        aging = board_records.AGING_MINUTES
+        for minute, order in ((4, [pr_old, pr_new, run_old, run_new]),
+                              (aging + 1, [run_old, pr_old, pr_new, run_new]),
+                              (aging + 2, [run_old, pr_old, run_new, pr_new])):
+            with self.subTest(minute=minute), at(minute):
+                self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")],
+                                 order)
+        with at(4):
+            self.assertEqual([r["task_id"] for r in self.board.list("open", 1, worker="stdio")],
+                             [pr_old])
+
+    def test_a_post_stamp_that_does_not_parse_never_ages(self):
+        task = {"caller": "m36-fast", "created_utc": "yesterday", "task_id": "t"}
+        self.assertTrue(board_records._claim_order(task, T0)[0])
 
     def test_a_claim_with_no_answer_in_its_lease_reopens_with_its_hold_and_pair(self):
         out = self.board.submit_pair("second_read", "demo", self.head, {"findings": [FINDING]},

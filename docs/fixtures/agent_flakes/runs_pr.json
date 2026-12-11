@@ -1,0 +1,40 @@
+{
+ "workflow_runs": [
+  {
+   "id": 48703371097,
+   "workflow_id": 371630906,
+   "name": "CI",
+   "event": "pull_request",
+   "status": "completed",
+   "conclusion": "failure",
+   "head_sha": "29900cdbd432706574a204854cb949bb2e7f8403",
+   "head_branch": "refactor/abi-exception-guard",
+   "created_at": "2026-12-11T03:07:01Z",
+   "run_attempt": 1
+  },
+  {
+   "id": 48700912652,
+   "workflow_id": 371630906,
+   "name": "CI",
+   "event": "pull_request",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0c6aa236e623f863007d5293497bc59376da76a4",
+   "head_branch": "fix/coverage-waive-20261210",
+   "created_at": "2026-12-11T02:47:46Z",
+   "run_attempt": 1
+  },
+  {
+   "id": 48696200523,
+   "workflow_id": 371630906,
+   "name": "CI",
+   "event": "pull_request",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "a436ff81b42bb6fd9d0a638e2d2e067e7956285f",
+   "head_branch": "refactor/uds-reply-and-parked-check",
+   "created_at": "2026-12-11T02:11:43Z",
+   "run_attempt": 1
+  }
+ ]
+}

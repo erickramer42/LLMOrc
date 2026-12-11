@@ -1,0 +1,139 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_032244_374732",
+    "created_utc": "2026-12-11T03:23:04.513285+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 14611,
+      "estimated_tokens": 4871,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 2986,
+      "sections": {
+        "modified_files": 2,
+        "types": 4,
+        "constants": 9,
+        "call_sites": 4,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 19,
+      "index_version": "idx_20261024_014116",
+      "index_commit": "fdb12e1aaf7b006a5a9b9f1bb8ee64786bd58bab",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 2,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 2,
+        "types": 4,
+        "constants": 9,
+        "call_sites": 4,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus/ecu_support_7d297b4/repo_context.json",
+      "sha256": "af89759950d3c6202bf4059e01a096769fbd30b9489fb63c7dcc144b0e549bfd",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qttunebridge.cpp] (bridge): File/layer: app/qttunebridge.cpp | Qt6 Core, app layer, C++17\n[app/qttunebridge.h] (bridge): File/layer: app/qttunebridge.h | Qt6 Core, app layer, C++17\n\n--- KNOWN TYPES ---\necuio_session_t (opaque): typedef struct ecuio_session ecuio_session_t;  // Forward-declared opaque handle types\necuio_session_info_t (struct): typedef struct ecuio_session_info { uint32_t flags; uint32_t backend; uint32_t dll_arch; uint32_t protocol_id; uint32_t baud; uint32_t connect_flags; uint32_t vbatt_mv; uint32_t channel_count; uint32_t rx_ids[ECUIO_SESSION_INFO_MAX_CHANNELS]; uint32_t tx_ids[ECUIO_SESSION_INFO_MAX_CHANNELS]; char firmware_version[ECUIO_SESSION_INFO_TEXT_LEN]; char dll_version[ECUIO_SESSION_INFO_TEXT_LEN]; \u2026  // POD, 432 bytes, no hidden padding on any supported platform; pinned by the assertions below. New fields take the reserved room.\necuio_dropped_request_t (struct): typedef struct ecuio_dropped_request { uint8_t request[3]; uint8_t length; uint8_t reason; uint8_t nrc; uint8_t reserved[2]; } ecuio_dropped_request_t;  // POD, 8 bytes\necuio_channel_support_t (struct): typedef struct ecuio_channel_support { uint32_t flags; uint32_t rx_id; uint32_t generation; uint32_t requests; uint32_t dropped; uint32_t ranges; uint8_t pid_bitmap[32]; ecuio_dropped_request_t dropped_list[ECUIO_SUPPORT_MAX_DROPPED]; uint32_t reserved[8]; } ecuio_channel_support_t;  // POD, 152 bytes, no hidden padding on any supported platform; pinned by the assertions below. New fields take the reserved room.\n\n--- CONSTANTS ---\nMaxFrames = 10000 (const)\nECUIO_SESSION_INFO_MAX_CHANNELS = 4 (define)\nECUIO_SUPPORT_MAX_DROPPED = 8 (define)\nECUIO_SUPPORT_PROBED = 0x00000001u (define)\nECUIO_SUPPORT_COMPLETE = 0x00000002u (define)\nECUIO_DROP_BITMAP = 1u (define)\nECUIO_DROP_NOT_SUPPORTED = 2u (define)\nECUIO_DROP_SERVICE = 3u (define)\nECUIO_DROP_ACCESS = 4u (define)\n\n--- QUEUED CONNECTION CALL SITES (indexed line numbers) ---\n[app/qttunebridge.cpp:563] QMetaObject::invokeMethod(this, [this, uri, core_err]() { calls: m_connectThread.joinable, m_connectThread.join, m_pendingSession.exchange, err.isEmpty, startSession, connectingChanged }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:625] QMetaObject::invokeMethod(this, [this, uri]() { calls: m_disconnectThread.joinable, m_disconnectThread.join, disconnectingChanged, logMessage, QStringLiteral, arg }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:783] QMetaObject::invokeMethod(self, [self]() { calls: m_dropNotifyPending.store, notifyDropped }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:806] QMetaObject::invokeMethod(self, [self, copy, arrived]() { calls: m_inFlightFrames.fetch_sub, handleFrameInternal }, Qt::QueuedConnection);  // Lifetime contract: invoking with `self` as context object means the queued lambda is dropped if the bridge is destroyed before it runs. DO NOT change to a\u2026"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "8e76794ac4946aab",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "feat(bridge): log what each ECU supports",
+    "original_proposal": "feat(bridge): log what each ECU supports",
+    "header_artifact": false,
+    "file_path": "app/qttunebridge.cpp",
+    "layer": "bridge",
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "diff_chars": 7614,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "conditional",
+          "blockers": [],
+          "questions": [
+            "Thread safety: `pollChannelSupport()` runs on the GUI thread from `m_coalesceTimer` every 100 ms and calls `ecuio_session_get_channel_support(m_session, ...)`. Does the core lock the per-channel support state (generation, `dropped_list`, `pid_bitmap`) while the probe/worker thread writes it? Otherwise one snapshot can pair one generation with another update's list. The core implementation is not in the diff.",
+            "Session lifetime: the guard is `m_connected.load(std::memory_order_acquire)` followed by a separate `m_session == nullptr` check, then the call. Can the disconnect thread (`m_disconnectThread`) free or close the session between that check and `ecuio_session_get_channel_support` returning? Or is `m_session` only cleared and freed on the GUI thread after the disconnect thread is joined? The diff does not show who owns `m_session` and when it is released.",
+            "Ordering on reconnect: `m_channelCount` and `m_supportGeneration` are reset in `applyConnectedState()`. Is `m_connected` set to true only after that reset? If it is set earlier, a timer tick in between would poll with the previous session's `m_channelCount`.",
+            "Tests: the file header now claims test_bridge covers 'the activity log's session and ECU lines', but no test file is in this diff. Does a `BridgeTest` case for `channelSupportText` exist or land with this change? It should cover: the PROBED/COMPLETE/partial/no-answer branches, the `dropped > ECUIO_SUPPORT_MAX_DROPPED` 'and N more' tail, `length == 0`, and an unknown `reason`.",
+            "Is `ecuio_session_get_channel_support` declared in the public C header with `extern \"C\"` and a documented status-code contract, for example `ECUIO_ERR_INVALID_ARG` for `channel >= channel_count`? Its declaration is not in the provided context."
+          ],
+          "nits": [
+            "`std::min<uint32_t>` is now used in `applyConnectedState` and `channelSupportText`. Confirm `<algorithm>` is included directly rather than transitively.",
+            "`qttunebridge.h` now names `ecuio_channel_support_t` in a public static signature. Make sure the ecuio header that defines it is included there and not only in the .cpp.",
+            "For a dropped entry with `length == 0`, the NRC text still prints `byte(d.request[0])`. Consider skipping the '7F xx yy' suffix when `length == 0` so it does not show a meaningless service byte.",
+            "`m_channelCount` is not cleared on disconnect. The `m_connected` guard covers this today, but resetting it alongside the other link state would make the invariant local.",
+            "The '/* Data PIDs: ... as the first vehicle's sheet counts them */' comment is hard to parse. One plain sentence saying the range-chain PIDs (0x20, 0x40, ...) are excluded from the count would read better."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 14611,
+              "prompt_eval_count": 8659,
+              "eval_count": 2104,
+              "thinking_chars": 0,
+              "content_chars": 2802,
+              "done_reason": "stop",
+              "wall_s": 20.22,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"conditional\",\n  \"blockers\": [],\n  \"questions\": [\n    \"Thread safety: `pollChannelSupport()` runs on the GUI thread from `m_coalesceTimer` every 100 ms and calls `ecuio_session_get_channel_support(m_session, ...)`. Does the core lock the per-channel support state (generation, `dropped_list`, `pid_bitmap`) while the probe/worker thread writes it? Otherwise one snapshot can pair one generation with another update's list. The core implementation is not in the diff.\",\n    \"Session lifetime: the guard is `m_connected.load(std::memory_order_acquire)` followed by a separate `m_session == nullptr` check, then the call. Can the disconnect thread (`m_disconnectThread`) free or close the session between that check and `ecuio_session_get_channel_support` returning? Or is `m_session` only cleared and freed on the GUI thread after the disconnect thread is joined? The diff does not show who owns `m_session` and when it is released.\",\n    \"Ordering on reconnect: `m_channelCount` and `m_supportGeneration` are reset in `applyConnectedState()`. Is `m_connected` set to true only after that reset? If it is set earlier, a timer tick in between would poll with the previous session's `m_channelCount`.\",\n    \"Tests: the file header now claims test_bridge covers 'the activity log's session and ECU lines', but no test file is in this diff. Does a `BridgeTest` case for `channelSupportText` exist or land with this change? It should cover: the PROBED/COMPLETE/partial/no-answer branches, the `dropped > ECUIO_SUPPORT_MAX_DROPPED` 'and N more' tail, `length == 0`, and an unknown `reason`.\",\n    \"Is `ecuio_session_get_channel_support` declared in the public C header with `extern \\\"C\\\"` and a documented status-code contract, for example `ECUIO_ERR_INVALID_ARG` for `channel >= channel_count`? Its declaration is not in the provided context.\"\n  ],\n  \"nits\": [\n    \"`std::min<uint32_t>` is now used in `applyConnectedState` and `channelSupportText`. Confirm `<algorithm>` is included directly rather than transitively.\",\n    \"`qttunebridge.h` now names `ecuio_channel_support_t` in a public static signature. Make sure the ecuio header that defines it is included there and not only in the .cpp.\",\n    \"For a dropped entry with `length == 0`, the NRC text still prints `byte(d.request[0])`. Consider skipping the '7F xx yy' suffix when `length == 0` so it does not show a meaningless service byte.\",\n    \"`m_channelCount` is not cleared on disconnect. The `m_connected` guard covers this today, but resetting it alongside the other link state would make the invariant local.\",\n    \"The '/* Data PIDs: ... as the first vehicle's sheet counts them */' comment is hard to parse. One plain sentence saying the range-chain PIDs (0x20, 0x40, ...) are excluded from the count would read better.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:23:04.513233+00:00",
+        "wall_s": 20.22
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

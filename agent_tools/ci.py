@@ -16,6 +16,7 @@ MAX_JOBS = 10
 CONTEXT_LINES = 3
 ERRORS_BYTES = 1024
 INFRA, REFUSAL, REAL, ROLLUP, OTHER = "infra", "refusal", "real", "rollup", "other"
+NO_LOGS = "no logs"
 
 _EXIT = re.compile(r"^Process completed with exit code \d+\.?\s*$")
 _ERROR = re.compile(r"^##\[error\](?P<msg>.*)$")
@@ -50,6 +51,7 @@ class Job:
     kind: str
     line: str
     context: list[str] = field(default_factory=list)
+    tests: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -231,13 +233,14 @@ def digest_job(job: dict, text: str | None, other_failing: list[str]) -> Job:
     if lines:
         line, source, context = first_found(lines)
     else:
-        line, source = f"no logs (job {job.get('conclusion')})", "none"
+        line, source = f"{NO_LOGS} (job {job.get('conclusion')})", "none"
     kind = classify(job, step, lines, line, source, other_failing)
     if not line:
         line = f"job {job.get('conclusion')}" + (f" at step {step}" if step else "")
+    tests = [r.name for r in ctest_log.parse([_MARKER.sub("", x) for x in lines]).failures()]
     return Job(job.get("name") or "?", job.get("id") or 0, job.get("conclusion") or "?",
                step, kind, shorten(line, 220),
-               [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in context])
+               [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in context], tests)
 
 
 def _failing(job: dict) -> bool:

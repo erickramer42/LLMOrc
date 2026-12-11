@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071436_13cccb",
+    "created_utc": "2026-11-22T07:14:36.500624+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "N",
+    "fixture": "loader_count_0b43261",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": "n1",
+    "prompt_sha256": "74baa0a3f27dfdf9053f139118b485a027a1e5afb1028935804d94118ae18a15",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff",
+    "proposal": "refactor(surrogate): retire shared ring, single-thread child over pipe"
+  },
+  "outputs": {
+    "reply": "## Findings\n\n1. **`core/src/j2534_loader.cpp:537` / `:540`: a failed read can deliver a garbage frame.**\n   `num` is set to `1` before the call. The new code branches only on `num == 0`. J2534 drivers often return an error such as `ERR_DEVICE_NOT_CONNECTED`, `ERR_INVALID_CHANNEL_ID` or `ERR_NULL_PARAMETER` without writing `*pNumMsgs`. In that case `num` is still `1`, so control skips the error block and reaches the delivery path. The function then copies whatever is in `msg` (stale or uninitialized `RxStatus`, `DataSize`, `Data` and `Timestamp`) into `out_frame` and returns `QT_OK` with `got_frame = true`. The old code checked `rc` first, so this could not happen. A hard failure now looks like a received frame, and the ADR-0013 degrade-vs-fail check can no longer see it. Fixes: set `num = 0` after any nonzero `rc` that is not a timeout or data-bearing status, or only trust `num > 0` when `rc` is in a known set of data-bearing codes.\n\n2. **`core/src/j2534_loader.cpp:559–586`: nonzero statuses are dropped whenever `num > 0`.**\n   Even when the vendor really did return a frame, any accompanying `rc` is ignored and the call returns `QT_OK`.\n   - A disconnect or channel error reported together with the last frame is lost. It only shows up if the next read fails again, and finding 1 can hide that too.\n   - Statuses that mean data was lost, such as `ERR_BUFFER_OVERFLOW`, are silently swallowed.\n\n   The comment justifies this with \"some vendors return data and a status together.\" That holds for `ERR_TIMEOUT` and partial reads, not for every nonzero code. The function should still deliver the frame but surface hard-failure codes. It could whitelist timeout and no-error, or return the frame and latch the error for the next call.\n\n3. **`core/src/j2534_loader.cpp:563–569`: the indication filter hides errors and changes behavior.**\n   - If `rc` is nonzero and the message is a TX indication or loopback, the function returns `QT_OK` with `got_frame = false`. That is indistinguishable from idle, so the error is lost (same root cause as finding 2).\n   - `QTTUNE_PT_TX_MSG_TYPE` is the loopback/echo bit. The direct backend used to deliver echoed frames and now drops them. The comment presents this as unifying semantics with the surrogate, but it is a behavior change in a \"refactor\" with no test or changelog note. Callers that depended on loopback, such as write-confirmation logic, will break silently.\n\n4. **The PR description does not match the diff.**\n   The title says \"retire shared ring, single-thread child over pipe,\" but the only change is to `qttune_j2534_read_frame` in the direct loader's error and indication handling. Either the surrogate changes are missing from this PR, or this read-path change is mislabeled as a refactor and needs its own review and tests. The change is behavioral, as findings 1–3 show.\n\n5. **`core/src/j2534_loader.cpp:570–582`: load-bearing rationale comments were removed (minor).**\n   The deleted comments explained three non-obvious things:\n   - why `arbitration_id` is hard-coded to `0` (the bridge's ID gate intentionally does not match J2534 frames in v0.3.0)\n   - that `timestamp_us` is vendor-epoch and untranslated\n   - that the `DataSize` clamp is the documented overflow vector\n\n   Without them, a future reader is likely to \"fix\" `arbitration_id = 0` or loosen the clamp. The new comments refer to \"Finding 1\" and \"the review's PEAK source,\" which will mean nothing outside this review thread.",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "1. **`core/src/j2534_loader.cpp:537` / `:540`: a failed read can deliver a garbage frame.**\n   `num` is set to `1` before the call. The new code branches only on `num == 0`. J2534 drivers often return an error such as `ERR_DEVICE_NOT_CONNECTED`, `ERR_INVALID_CHANNEL_ID` or `ERR_NULL_PARAMETER` without writing `*pNumMsgs`. In that case `num` is still `1`, so control skips the error block and reaches the delivery path. The function then copies whatever is in `msg` (stale or uninitialized `RxStatus`, `DataSize`, `Data` and `Timestamp`) into `out_frame` and returns `QT_OK` with `got_frame = true`. The old code checked `rc` first, so this could not happen. A hard failure now looks like a received frame, and the ADR-0013 degrade-vs-fail check can no longer see it. Fixes: set `num = 0` after any nonzero `rc` that is not a timeout or data-bearing status, or only trust `num > 0` when `rc` is in a known set of data-bearing codes.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:537",
+        "cites_line": true
+      },
+      {
+        "claim": "2. **`core/src/j2534_loader.cpp:559–586`: nonzero statuses are dropped whenever `num > 0`.**\n   Even when the vendor really did return a frame, any accompanying `rc` is ignored and the call returns `QT_OK`.\n   - A disconnect or channel error reported together with the last frame is lost. It only shows up if the next read fails again, and finding 1 can hide that too.\n   - Statuses that mean data was lost, such as `ERR_BUFFER_OVERFLOW`, are silently swallowed.\n\n   The comment justifies this with \"some vendors return data and a status together.\" That holds for `ERR_TIMEOUT` and partial reads, not for every nonzero code. The function should still deliver the frame but surface hard-failure codes. It could whitelist timeout and no-error, or return the frame and latch the error for the next call.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:559–586",
+        "cites_line": true
+      },
+      {
+        "claim": "3. **`core/src/j2534_loader.cpp:563–569`: the indication filter hides errors and changes behavior.**\n   - If `rc` is nonzero and the message is a TX indication or loopback, the function returns `QT_OK` with `got_frame = false`. That is indistinguishable from idle, so the error is lost (same root cause as finding 2).\n   - `QTTUNE_PT_TX_MSG_TYPE` is the loopback/echo bit. The direct backend used to deliver echoed frames and now drops them. The comment presents this as unifying semantics with the surrogate, but it is a behavior change in a \"refactor\" with no test or changelog note. Callers that depended on loopback, such as write-confirmation logic, will break silently.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:563–569",
+        "cites_line": true
+      },
+      {
+        "claim": "4. **The PR description does not match the diff.**\n   The title says \"retire shared ring, single-thread child over pipe,\" but the only change is to `qttune_j2534_read_frame` in the direct loader's error and indication handling. Either the surrogate changes are missing from this PR, or this read-path change is mislabeled as a refactor and needs its own review and tests. The change is behavioral, as findings 1–3 show.",
+        "file": "",
+        "quote": "qttune_j2534_read_frame",
+        "cites_line": false
+      },
+      {
+        "claim": "5. **`core/src/j2534_loader.cpp:570–582`: load-bearing rationale comments were removed (minor).**\n   The deleted comments explained three non-obvious things:\n   - why `arbitration_id` is hard-coded to `0` (the bridge's ID gate intentionally does not match J2534 frames in v0.3.0)\n   - that `timestamp_us` is vendor-epoch and untranslated\n   - that the `DataSize` clamp is the documented overflow vector\n\n   Without them, a future reader is likely to \"fix\" `arbitration_id = 0` or loosen the clamp. The new comments refer to \"Finding 1\" and \"the review's PEAK source,\" which will mean nothing outside this review thread.",
+        "file": "core/src/j2534_loader.cpp",
+        "quote": "core/src/j2534_loader.cpp:570–582",
+        "cites_line": true
+      }
+    ],
+    "call": null
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "mode": "outside_findings",
+    "measurement": "twenty-sixth",
+    "id": "outside_20261122_071433_7a4d58",
+    "created_utc": "2026-11-22T07:14:33.959123+00:00",
+    "reviewer": "S",
+    "model": "claude-opus-5-5",
+    "arm": "Q",
+    "fixture": "backoff_tristate_808ee49",
+    "manifest": "docs/fixtures/corpus_v2.json",
+    "conversion": null,
+    "prompt_sha256": "8da43f7db70e4ab7ba9939821ac0133e72bcc043d46c28b84263c66d50b21f18",
+    "settings": null
+  },
+  "inputs": {
+    "diff_sha256": "140cc4d571ed60b6e5cee39cfe1805b62e574177952bac6c63267f399b82a852",
+    "proposal": "feat(j2534): worker consumes timeout/hard-failure tri-state (#11)"
+  },
+  "outputs": {
+    "reply": "```json\n{\"findings\": [\n  {\"claim\": \"The backoff doubling overshoots the 5 s cap. The guard checks the value before doubling, so 3200 ms becomes 6400 ms, which is above J2534_BACKOFF_CAP_MS. The cap is only applied on the next iteration. The same expression is repeated in all three worker branches.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"backoff_ms = (backoff_ms < J2534_BACKOFF_CAP_MS)\"},\n  {\"claim\": \"In scheduler mode, every drain ends with a read that returns nothing. If the loader reports that read as QT_ERR_VEHICLE_TIMEOUT, health flips OK -> TIMEOUT on every healthy cycle and back to OK on the next good frame. That writes session->last_error twice per cycle and reports a timeout while the bus is healthy, which contradicts the 'atomics written only on transitions' contract.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"update_health(t, health, backoff_ms, st, got);\"},\n  {\"claim\": \"pump_one sets out_got=true before the filter/runt gate. A frame that is dropped for a header mismatch or a short length is still reported as a good frame. That clears last_error and resets hard-failure backoff even though nothing valid was received.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"*out_got = true;\"},\n  {\"claim\": \"Any status other than QT_OK or HARD_FAILURE goes to the else branch and is treated like a timeout. Unrelated errors (for example invalid handle or argument) therefore 'heal' backoff to 0 and resume full-rate retries, even though only ERR_TIMEOUT proves the adapter answered.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"backoff_ms = 0;   /* timeout = adapter alive; heal the backoff */\"},\n  {\"claim\": \"While hard-failed, writes are suppressed and backoff is not reset on an idle read (QT_OK, !got). In poll and scheduler modes, a recovered adapter that simply has nothing to read, because no request was sent, never produces a good frame or a timeout. The worker can stay stuck in hard-failure with writes disabled indefinitely.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"return;   /* idle — nothing to report */\"},\n  {\"claim\": \"New struct fields last_error_state, backoff_ms and cached_health are never used. The worker keeps its own local health/backoff_ms instead, leaving dead, misleading state that duplicates the session atomics.\", \"file\": \"core/src/j2534_transport.cpp\", \"quote\": \"std::atomic<int32_t> last_error_state{QT_OK};\"}\n]}\n```",
+    "usable": true,
+    "unusable_reason": null,
+    "findings": [
+      {
+        "claim": "The backoff doubling overshoots the 5 s cap. The guard checks the value before doubling, so 3200 ms becomes 6400 ms, which is above J2534_BACKOFF_CAP_MS. The cap is only applied on the next iteration. The same expression is repeated in all three worker branches.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "backoff_ms = (backoff_ms < J2534_BACKOFF_CAP_MS)"
+      },
+      {
+        "claim": "In scheduler mode, every drain ends with a read that returns nothing. If the loader reports that read as QT_ERR_VEHICLE_TIMEOUT, health flips OK -> TIMEOUT on every healthy cycle and back to OK on the next good frame. That writes session->last_error twice per cycle and reports a timeout while the bus is healthy, which contradicts the 'atomics written only on transitions' contract.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "update_health(t, health, backoff_ms, st, got);"
+      },
+      {
+        "claim": "pump_one sets out_got=true before the filter/runt gate. A frame that is dropped for a header mismatch or a short length is still reported as a good frame. That clears last_error and resets hard-failure backoff even though nothing valid was received.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "*out_got = true;"
+      },
+      {
+        "claim": "Any status other than QT_OK or HARD_FAILURE goes to the else branch and is treated like a timeout. Unrelated errors (for example invalid handle or argument) therefore 'heal' backoff to 0 and resume full-rate retries, even though only ERR_TIMEOUT proves the adapter answered.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "backoff_ms = 0;   /* timeout = adapter alive; heal the backoff */"
+      },
+      {
+        "claim": "While hard-failed, writes are suppressed and backoff is not reset on an idle read (QT_OK, !got). In poll and scheduler modes, a recovered adapter that simply has nothing to read, because no request was sent, never produces a good frame or a timeout. The worker can stay stuck in hard-failure with writes disabled indefinitely.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "return;   /* idle — nothing to report */"
+      },
+      {
+        "claim": "New struct fields last_error_state, backoff_ms and cached_health are never used. The worker keeps its own local health/backoff_ms instead, leaving dead, misleading state that duplicates the session atomics.",
+        "file": "core/src/j2534_transport.cpp",
+        "quote": "std::atomic<int32_t> last_error_state{QT_OK};"
+      }
+    ],
+    "call": null
+  }
+}
