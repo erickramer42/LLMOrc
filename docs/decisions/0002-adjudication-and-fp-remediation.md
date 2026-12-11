@@ -83,6 +83,7 @@ results; changes made after seeing data are dated amendments.
 | [Thirty-Sixth Measurement: The Mode A/B Result; Neither Mode Ships](0002/m36-c-result.md) | 2026-12-06 | The 11 baseline reads answered once in each Lumo mode, blockers labeled before the arm was known | Thinking 0 blockers, recall 0 of 5; fast 7 blockers, 2 valid; (C) undecided, neither mode ships |
 | [Forty-Third Measurement: Would Lumo Alone Have Approved a Bug?](0002/m43-lumo-alone-backtest.md) | 2026-12-10 | Lumo's reads of unlabeled Havne pull requests in the thirty-seventh's window, scored from records: does a head Lumo reads in full with no blocker hold a bug a later commit fixes? | Registered, not scored |
 | [Forty-Fourth Measurement: Opus on Corpus v2](0002/m44-opus-corpus-v2.md) | 2026-12-10 | Opus's round-1 reviews of corpus v2's nine fixtures, 3 runs each through the headless CLI on the forty-first's request bytes, labeled by hand before scoring: valid share and recall per known bug beside the local reviewer's first stage | 24 of 28 stored blockers valid (86%), mean recall 0.576 against the local reviewer's 0.164; every prediction held, nothing ships ([result](0002/m44-result.md)) |
+| [Forty-Sixth Measurement: Computed Facts in the Pack on Corpus v2](#forty-sixth-measurement-computed-facts-in-the-pack-on-corpus-v2) | 2026-12-11 | The local reviewer on corpus v2 with ADR-0069's DIFF FACTS section on, 9 fixtures by 5 runs, labeled before scoring, against the forty-first's first stage: recall on the five bugs that get a target fact, valid share and false blockers | Registered, not run |
 | [Forty-Seventh Measurement: Concurrent Agent Calls on vLLM](#forty-seventh-measurement-concurrent-agent-calls-on-vllm) | 2026-12-11 | Round wall time with the reviewer's and engineer's calls in sequence or at once, on vLLM in WSL on the 12 GB GPU, 6 bridge-fixture debates per arm | Registered, not run |
 
 ## Context
@@ -97,6 +98,58 @@ synthetic-fixture success did not transfer to real workloads.
 
 Decision record: `coach_artifacts/decision_debate_20261007_203917.json`
 Input: `docs/fixtures/qttune_bridge_refactor.diff`
+
+## Forty-Sixth Measurement: Computed Facts in the Pack on Corpus v2
+
+**Status (2026-12-11): registered, not run.**
+
+**Why.** In the [forty-fourth](0002/m44-result.md) Opus found five
+corpus v2 bugs the local reviewer found in none of its runs. ADR-0069 adds
+an optional `DIFF FACTS` pack section: one computed line per fact, no
+model. This measures whether those lines lift the local reviewer's recall
+without new false blockers.
+
+### Design
+
+- **Arm.** The [forty-first](0002/m41-corpus-v2-baseline.md)'s first stage
+  setup (prompt `v11.1-critiques-feedback`, `laguna-xs-2.1` on Ollama,
+  each fixture's own index, the same proposal and diff, round 1 only), with
+  `LLMORCH_PACK_FACTS=1` and `LLMORCH_PACK_FACTS_REPO` at the Havne clone:
+  pack `f5-diff-facts`, prompt label `+diff-facts`. Nothing else changes.
+- **Sample.** `eval_harness.corpus run --manifest docs/fixtures/corpus_v2.json
+  --runs 5`: 9 fixtures by 5 runs, 45 first attempts. Retries are kept and
+  excluded from scoring, as in the forty-first.
+- **Baseline.** The forty-first's first stage, labeled and rescored in the
+  forty-fourth: 12 of 38 stored blockers valid (32%), mean recall 0.164,
+  0.605 false blockers per run, 0.60 stored blockers per run on the clean
+  fixtures, and 0 runs finding any of the five targets.
+- **Targets.** `backoff_overshoot`, `count_under_error`, `poll_ignored`,
+  `poll_needs_filter_at_parse`, `payload_length_unclamped`: the bugs whose
+  fixture gets a target fact.
+- **Labels before scores.** Each stored and demoted item labeled `valid` or
+  `false`, with its class, by the forty-first's rules, in
+  `eval_harness/corpus_v2_m46_labels.json`, pushed before `corpus score`
+  runs. A known bug counts as found when a stored blocker's claim describes
+  it; restating the fact without the consequence is a pointer, not a find.
+
+### Prediction
+
+- Mean recall over the five targets: 0.15 to 0.50 (baseline 0); at least
+  two targets found in 2 or more of their runs.
+- Mean recall over all eleven known bugs: 0.20 to 0.35 (baseline 0.164).
+- Valid share of stored blockers: 30 to 50%.
+- False blockers per run, all fixtures: 0.4 to 0.8 (baseline 0.605); the
+  clean fixtures get no facts, so their stored blockers per run stay
+  within 0.2 of 0.60.
+
+### Decision rule
+
+- Ships (facts on by default for the local reviewer, a `PACK_FORMAT_VERSION`
+  and `PROMPT_VERSION` change): target recall at least 0.30, valid share at
+  least 32%, and false blockers per run at most 0.75.
+- Otherwise not shipped; the result lists per extractor whether its fact
+  fired and whether a run found the bug, so a failing extractor can be cut
+  alone. A Lumo arm is a later measurement.
 
 ## Forty-Seventh Measurement: Concurrent Agent Calls on vLLM
 
