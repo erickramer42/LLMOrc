@@ -168,7 +168,7 @@ Decision: nothing ships from a baseline; a later corpus measurement uses the sma
 
 ## M-42: The Tribunal's Shadow Reads of Havne Pull Requests
 
-Status: Registered, not run; sampling starts after M-37's sample ends (2026-12-14 00:00 local).
+Status: Registered, not run; sampling starts when the pool's shadow-only mode is built (amendment of 2026-12-11).
 Registered: 424b3931dae16b0055827b574c85b84b11c1a3a5
 
 Question: the local tribunal answers Havne pull request reads as a shadow board worker
@@ -178,7 +178,7 @@ precision (the valid share of its blockers) and its recall (the share of the poo
 describes)? The first 30 shadow copies it answers (one that fails or times out is listed, not counted),
 `v11.1-critiques-feedback`, judge `j11-addressed-text`, `laguna-xs-2.1`; passes run 00:00 to 08:00 local only (amendment
 `64e15b40fd9315a9de56de3686481396de2d894d`, 2026-12-06, before any sample). Both sides' blockers are labeled `valid` or
-`false` before scoring.
+`false` before scoring. Amended 2026-12-11, before any sample: the pool reads only shadow-copied heads; $100 of its spend ends the sample.
 
 Prediction (2026-12-06; corpus v2's first stage found 32% valid and recall 0.16, the bridge fixture 94%): posted reads eligible for a
 copy 40 to 65%; stored tribunal blockers per answered head 0.3 to 1.0; precision 35 to 65%; recall against the pool's valid blockers
