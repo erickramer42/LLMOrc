@@ -816,6 +816,12 @@ changed.
   open and holds the body, and the head has not moved; a clean merge of
   main now calls back for a delta check. `scripts/aag_launch.ps1` starts
   it from a fresh worktree of `origin/main`. Tests 734.
+- The pool keeps the replies the parser discarded (ADR-0064): a reply
+  holding one JSON object with an `items` list is read bare, fenced or
+  among prose; two such objects stay an error; a note over 2,000
+  characters is cut in the pool with its items kept. Of 9 paid reads
+  that lapsed from 12-03 to 12-06, 8 were the parse and 1 the note.
+  Tests 737.
 
 ## Features and measurements, in detail
 

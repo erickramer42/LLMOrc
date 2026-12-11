@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import subprocess
 import tempfile
 import time
@@ -16,7 +15,7 @@ from diff_reader import diff_paths
 from tasks import (pool_budget, pr_github, pr_notify, pr_review, pr_service, pr_settle,
                    pr_verify)
 from tasks.board import OPEN, Board, TaskError
-from tasks.kinds import LARGE_DIFF_READ, SECOND_READ
+from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ
 from tasks.projects import ProjectError
 
 POOL_PROMPT_VERSION = "wp5"
@@ -25,7 +24,7 @@ CALL_TIMEOUT_S = 1800
 FAILED_CALL_USD = 6.0
 STALE_MINUTES = 60
 SECRET_VARS = ("GH_TOKEN", "GITHUB_TOKEN", pr_github.TOKEN_VAR)
-FENCE = re.compile(r"^```(?:json)?\s*\n(.*)\n```\s*$", re.S)
+NOTE_CUT = " [note cut]"
 
 NO_TOOLS = """\
 You have no tools. The diff and every listed file are below in full, each
@@ -283,20 +282,36 @@ def _answer(out, model: str) -> Tuple[str, dict]:
     return result["result"], usage
 
 
+def _objects(text: str) -> List[dict]:
+    """Every top-level JSON object in the text, in order."""
+    decoder, found, at = json.JSONDecoder(), [], text.find("{")
+    while at != -1:
+        try:
+            value, end = decoder.raw_decode(text, at)
+        except json.JSONDecodeError:
+            at = text.find("{", at + 1)
+            continue
+        found.append(value)
+        at = text.find("{", end)
+    return found
+
+
 def parse(reply: str) -> Tuple[list, str]:
-    """(items, note) from a reply holding one JSON object; raises PoolError."""
-    text = reply.strip()
-    fenced = FENCE.match(text)
-    try:
-        answer = json.loads(fenced[1] if fenced else text)
-    except json.JSONDecodeError:
-        raise PoolError("the reply is not one JSON object") from None
-    if not isinstance(answer, dict) or not isinstance(answer.get("items"), list):
-        raise PoolError("the reply has no items list")
-    note = answer.get("note", "")
+    """(items, note) from a reply holding one JSON object with an items list,
+    bare, fenced or among prose; a note over MAX_NOTE is cut; raises PoolError."""
+    objects = _objects(reply)
+    answers = [o for o in objects if isinstance(o.get("items"), list)]
+    if len(answers) > 1:
+        raise PoolError("the reply holds more than one JSON object with an items list")
+    if not answers:
+        raise PoolError("the reply has no items list" if objects
+                        else "the reply is not one JSON object")
+    note = answers[0].get("note", "")
     if not isinstance(note, str):
         raise PoolError("the reply's note is not text")
-    return answer["items"], note
+    if len(note) > MAX_NOTE:
+        note = note[:MAX_NOTE - len(NOTE_CUT)] + NOTE_CUT
+    return answers[0]["items"], note
 
 
 def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, model: str,

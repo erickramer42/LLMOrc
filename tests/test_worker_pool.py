@@ -203,6 +203,55 @@ class PoolTests(PullTestCase):
                 self.assertEqual([a["model"] for a in self.record(task_id)["attempts"]],
                                  [STRONG] * attempts)
 
+    def test_a_reply_is_read_for_its_one_object_whether_bare_fenced_or_among_prose(self):
+        answer = json.dumps({"items": [blocker()], "note": NOTE})
+        braces = json.dumps({"items": [], "note": 'a "}" and a "{" in the note'})
+        example = '{"items": "the items", "note": "your note"}'
+        cases = [("bare", answer), ("fenced", f"```json\n{answer}\n```"),
+                 ("prose before", f"I read the diff.\n\n{answer}"),
+                 ("prose after", f"{answer}\n\nThe quote is from a.cpp."),
+                 ("fence in the middle", f"Here is my answer:\n```json\n{answer}\n```\nDone."),
+                 ("a plain fence among prose", f"Answer:\n```\n{answer}\n```\nThanks."),
+                 ("a stray object first", f'The shape is {{"a": 1}}, so:\n{answer}'),
+                 ("a bad example first", f"Not {example} but {{oops}} and:\n{answer}")]
+        for name, reply in cases:
+            with self.subTest(name):
+                self.assertEqual(worker_pool.parse(reply), ([blocker()], NOTE))
+        self.assertEqual(worker_pool.parse(f"Note:\n{braces}\nEnd")[0], [])
+
+    def test_a_reply_without_exactly_one_answer_is_an_error_never_a_guess(self):
+        answer = json.dumps({"items": [blocker()], "note": NOTE})
+        other = json.dumps({"items": [], "note": "none"})
+        for name, reply, why in (
+                ("two answers", f"First {answer}\nthen {other}", "more than one JSON object"),
+                ("two fenced", f"```json\n{answer}\n```\n```json\n{other}\n```",
+                 "more than one JSON object"),
+                ("the same twice", f"{answer}\n{answer}", "more than one JSON object"),
+                ("prose only", "The change looks fine.", "not one JSON object"),
+                ("empty", "  ", "not one JSON object"),
+                ("cut off", answer[:-20], "no items list"),
+                ("no items", '{"note": "x"} and {"items": "none"}', "no items list"),
+                ("a note not text", '{"items": [], "note": 3}', "note is not text")):
+            with self.subTest(name):
+                with self.assertRaisesRegex(worker_pool.PoolError, why):
+                    worker_pool.parse(reply)
+
+    def test_a_note_over_the_board_limit_is_cut_in_the_pool_and_the_items_are_kept(self):
+        long = NOTE + " " + "x" * (kinds.MAX_NOTE * 2)
+        items, note = worker_pool.parse(json.dumps({"items": [blocker()], "note": long}))
+        self.assertEqual(items, [blocker()])
+        self.assertEqual(len(note), kinds.MAX_NOTE)
+        self.assertTrue(note.startswith(NOTE) and note.endswith(worker_pool.NOTE_CUT))
+        exact = "y" * kinds.MAX_NOTE
+        self.assertEqual(worker_pool.parse(json.dumps({"items": [], "note": exact}))[1], exact)
+        task_id = self.post(6)
+        body = json.dumps({"items": [blocker()], "note": long})
+        read = self.run_pool(FakeCli(f"Here you go.\n```json\n{body}\n```"))["last_pass"]["reads"][0]
+        self.assertEqual((read["outcome"], read["blockers"]), ("done", 1))
+        self.assertEqual(len(self.record(task_id)["attempts"][0]["note"]), kinds.MAX_NOTE)
+        with self.assertRaises(kinds.PayloadError):
+            kinds.note(long)
+
     def test_a_failed_worker_sends_nothing_leaves_the_claim_and_its_spend_is_counted(self):
         wrong = {"is_error": False, "result": "{}", "modelUsage": {LIGHT: {}}}
         fixed = (worker_pool.FAILED_CALL_USD, True)
