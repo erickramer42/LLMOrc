@@ -15,7 +15,7 @@ pip install -r requirements.txt                 # core: requests
 pip install -r requirements-mcp.txt             # the MCP server
 python -m unittest discover -s tests            # no model needed
 python -m unittest discover -s tests_mcp
-python scripts/adr_check.py                     # ADR size cap, its ratchet, supersede links
+python scripts/adr_check.py                     # ADR size cap, its ratchet, supersede links, the README index
 ```
 
 | Environment | Effect |

@@ -13,6 +13,9 @@ _SPEC.loader.exec_module(adr_check)
 
 OLD = "docs/decisions/0001-old.md"
 SUB = "docs/decisions/0002/m01-section.md"
+INDEX = "docs/decisions/README.md"
+ROWS = "| # | Decision | Status |\n|---|---|---|\n"
+ROW1 = "| [0001](0001-old.md) | Old | Accepted |\n"
 
 
 def adr(status="Accepted", supersedes=None):
@@ -43,6 +46,7 @@ class AdrCheckTests(unittest.TestCase):
             ("ratcheted file shrunk", {OLD: 12}, {OLD: 15}, ["set its RATCHET entry in scripts/adr_check.py to 12"]),
             ("ratcheted file within the cap", {OLD: 9}, {OLD: 15}, ["remove its RATCHET entry"]),
             ("ratchet entry of no file", {}, {OLD: 15}, ["not an ADR file"]),
+            ("the index is not an ADR", {INDEX: 11}, {}, []),
         ]
         for name, sizes, ratchet, want in cases:
             with self.subTest(name):
@@ -73,6 +77,34 @@ class AdrCheckTests(unittest.TestCase):
                 if old is not None:
                     (root / OLD).write_text(old, encoding="utf-8")
                 got = adr_check.supersede_problems(root)
+                self.assertEqual(len(got), len(want), got)
+                for part in want:
+                    self.assertTrue(any(part in line for line in got), (part, got))
+
+    def test_index_matches_the_adr_files(self):
+        cases = [
+            ("agrees", adr(), ROWS + ROW1, []),
+            ("long status reduced to its kind", adr("Accepted. A running log"), ROWS + ROW1, []),
+            ("superseded lists its ADRs",
+             adr("Superseded by ADR-0003 in a rule and ADR-0004 in another; the rest stands"),
+             ROWS + "| [0001](0001-old.md) | Old | Superseded by ADR-0003, ADR-0004 |\n", []),
+            ("no index", adr(), None, ["README.md: missing: add the index"]),
+            ("file not in the index", adr(), ROWS, ["ADR-0001 is not in docs/decisions/README.md: add a row"]),
+            ("no Status line", "# ADR\n\nDate: 2026-12-04\n", ROWS + ROW1, ["ADR-0001 has no Status line: add"]),
+            ("row of a gone file", adr(), ROWS + ROW1 + "| [0007](0007-gone.md) | Gone | Accepted |\n",
+             ["row 0007 has no ADR file: remove the row"]),
+            ("row links the wrong file", adr(), ROWS + "| [0001](0009-other.md) | Old | Accepted |\n",
+             ["row 0001 links 0009-other.md, which isn't ADR-0001's file: fix the link"]),
+            ("status differs", adr("Superseded by ADR-0002"), ROWS + ROW1,
+             ["row 0001 says `Accepted` but ADR-0001's Status is `Superseded by ADR-0002`: set the row's Status"]),
+        ]
+        for name, text, index, want in cases:
+            with self.subTest(name):
+                root = self.tree({})
+                (root / OLD).write_text(text, encoding="utf-8")
+                if index is not None:
+                    (root / INDEX).write_text(index, encoding="utf-8")
+                got = adr_check.index_problems(root)
                 self.assertEqual(len(got), len(want), got)
                 for part in want:
                     self.assertTrue(any(part in line for line in got), (part, got))
