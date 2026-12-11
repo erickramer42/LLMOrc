@@ -16,7 +16,7 @@ OBD-II scan tool, on one 12 GB GPU.
   ([ADR-0013](docs/decisions/0013-pr-reviews.md)).
 - Readers are treated as faulty parts: the board checks every quote, a
   safety approval needs every file read in full, and hosted reads run
-  under a budget cap ([ADR-0006](docs/decisions/0006-task-board.md)).
+  under a budget cap ([ADR-0006](docs/decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents)).
 - The model never decides. In the review tribunal two local models
   review a diff, and a blocker stands only with a verbatim quote and no hedge
   ([adjudication.py](adjudication.py)).

@@ -34,7 +34,7 @@ to the reviewer. Nothing unreadable reads as an approval.
 - **The task board** hands a read to another model (Lumo, or the
   headless worker pool under a daily budget) and checks every quote in
   the answer against the file at the commit before the submitter sees it;
-  a failing item goes back once ([ADR-0006](decisions/0006-task-board.md)).
+  a failing item goes back once ([ADR-0006](decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents)).
 - **Pull request reviews** turn a checked read into a GitHub review by
   fixed rules: approval only after green CI, a safety approval only from
   every file read in full, delta re-reads, frozen code, two first

@@ -67,16 +67,16 @@ Limits, scopes, tenants and the audit log are in
 Copy `projects.example.json` to `projects.json` (git-ignored); it names
 each project's root, rules, `github`, `worktrees`, `pool`, `pair`,
 `notify`, the claim leases, `split` and the review lists
-([ADR-0006](decisions/0006-task-board.md),
-[ADR-0022](decisions/0022-claim-lease-one-claim-pool-fallback.md)). A
+([ADR-0006](decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents),
+[ADR-0022](decisions/task-board-claims.md#adr-0022-claim-lease-one-claim-per-worker-the-pool-as-fallback)). A
 local MCP client works as `stdio-<id>`, or as `stdio-<worker>` when the
 task tools pass `worker`, and a pattern `stdio` matches both
-([ADR-0029](decisions/0029-a-worker-name-per-local-client.md)).
+([ADR-0029](decisions/task-board-claims.md#adr-0029-a-worker-name-per-local-client)).
 `new_worker_name` returns a fresh `stdio-<id>` to pass as `worker`
-([ADR-0030](decisions/0030-a-new-worker-name-tool.md)). With
+([ADR-0030](decisions/task-board-claims.md#adr-0030-a-new-worker-name-tool)). With
 `split`, a claim by a worker it names splits a pull request read past its
 size line into parts of a few files each
-([ADR-0025](decisions/0025-split-reads.md)). `"index_reads": true`
+([ADR-0025](decisions/task-board-splits.md#adr-0025-split-reads-for-a-worker-that-reads-large-diffs-in-part)). `"index_reads": true`
 (off by default, the Fortieth Measurement's F1 and F4 in
 [ADR-0002](decisions/0002/m40-read-accuracy.md)) gives each pull request
 read the definitions and callers of the names its changed hunks call or
@@ -84,7 +84,7 @@ define, from the symbol index, as files it may quote (24 at most, listed
 by name under `index_context` in the claim), and splits a read by
 connection: hunks that call each other share a part of at most 400
 changed lines. `"tribunal_shadow": true` (off by default,
-[ADR-0056](decisions/0056-tribunal-shadow-copies.md)) has pr-watch post
+[ADR-0056](decisions/task-board-workers.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)) has pr-watch post
 a copy of each pull request read whose diff passes the debate's input
 check, held for `tribunal*` as `shadow-pr-<n>`, outside the review.
 
@@ -101,7 +101,7 @@ python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfi
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
-Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/0055-tribunal-board-worker.md)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/0013-pr-reviews.md)).
+Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/task-board-workers.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/0013-pr-reviews.md)).
 
 ## Pull request reviews
 
@@ -143,7 +143,7 @@ The pool's budget line names the cap (`daily_usd` plus
 `light_overflow_usd`) and the day's three costliest pull requests; a pass
 reserves each read it takes at that pull request's last full read, or the
 model's median, before it takes the next
-([ADR-0023](decisions/0023-pool-budget-reservation.md)).
+([ADR-0023](decisions/task-board-workers.md#adr-0023-the-pool-reserves-its-reads-estimates-the-budget-line-names-the-cap)).
 
 pr-watch reads a pull request's later head once its checks finish or 15
 minutes pass since it first saw the head; a head replaced before then is
