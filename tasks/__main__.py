@@ -17,6 +17,8 @@ done, 1 refused or failed, 2 usage error.
         [--comment REASON] [--require-checks] [--refuted N=HOW]
         [--read-in-full FILE,...|all --how TEXT]
     python -m tasks pr-reapprove --project havne --pr <n>
+    python -m tasks pr-hand-check --project havne --pr <n> --head SHA --body-file F
+        [--blocker TEXT]
     python -m tasks pr-watch --project havne [--once] [--every 120] [--drafts]
     python -m tasks pr-hold --project havne --pr <n> (--reason "..." | --release)
     python -m tasks pr-watch-service --project havne [--drafts]
@@ -67,6 +69,8 @@ pattern (pr-watch posts as pr-<n>). rules lists the project's rule files whose p
 first); pr-submit pairs when the project's pair rule covers the change, or
 always with --pair, and a review posts side A's answer alone. --fresh
 replaces a read at the head that failed or was withdrawn, twice at most.
+pr-hand-check records a hand check of a full commit id: the approval body
+it wrote and each blocker it left open, for approve_at_green (ADR-0063).
 worker-pool runs one locked, logged pass that claims open large diff reads
 (unpaired or side A, any poster) and answers each with the project's model command;
 worker-pool-health exits 1 and says why when its health file shows a problem.
@@ -96,8 +100,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (board_handoff, pool_budget, pr_actions, pr_ci, pr_notify, pr_reapprove, pr_review, pr_verify,
-                   pr_service, pr_watch, profile_init, worker_pool)
+from tasks import (board_handoff, pool_budget, pr_actions, pr_ci, pr_hand_check, pr_notify,
+                   pr_reapprove, pr_review, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
 from tasks.pr_github import GitHub
@@ -211,6 +215,13 @@ def _pr_parsers(sub) -> None:
                     help="files read in full by hand at the head with nothing found "
                          "(ADR-0013, ADR-0054)")
     pv.add_argument("--how", metavar="TEXT", help="how --read-in-full read them")
+    hc = sub.add_parser("pr-hand-check", help="Record a hand check at a head for approve_at_green")
+    hc.add_argument("--project", required=True)
+    hc.add_argument("--pr", type=int, required=True)
+    hc.add_argument("--head", required=True, help="the full commit id the hand check read")
+    hc.add_argument("--body-file", type=Path, required=True, help="the approval's body")
+    hc.add_argument("--blocker", action="append", default=[], metavar="TEXT",
+                    help="a blocker the hand check leaves open (ADR-0063)")
 
 
 def _watch_parsers(sub) -> None:
@@ -524,6 +535,10 @@ def main(argv=None) -> int:
         elif args.command == "pr-submit":
             out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None,
                                    fresh=args.fresh)
+        elif args.command == "pr-hand-check":
+            out = pr_hand_check.record(board, pr_review.github_project(board, args.project).github,
+                                       args.pr, args.head,
+                                       args.body_file.read_text(encoding="utf-8"), args.blocker)
         elif args.command == "pr-reapprove":
             out = pr_reapprove.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":

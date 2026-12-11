@@ -808,6 +808,14 @@ changed.
   call withdraws nothing. A read still claimed at an older head after a
   hand review is withdrawn too. `pr-actions` drops the pull request and
   its reads in the same pass. Tests 732.
+- Approve at green under the signed standing rule (ADR-0063):
+  `approve_at_green.py` approves only when the project's
+  `approval_rule` file on a freshly fetched `origin/main` was last
+  changed in a commit signed by the pinned key, a hand check recorded
+  with `pr-hand-check` at exactly the checked head leaves no blocker
+  open and holds the body, and the head has not moved; a clean merge of
+  main now calls back for a delta check. `scripts/aag_launch.ps1` starts
+  it from a fresh worktree of `origin/main`. Tests 734.
 
 ## Features and measurements, in detail
 

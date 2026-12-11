@@ -99,6 +99,7 @@ class Project:
     test_paths: Tuple[str, ...] = TEST_PATHS
     index_reads: bool = False
     tribunal_shadow: bool = False
+    approval_rule: Optional[str] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -328,7 +329,17 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                                      name),
                    index_reads=_flag(entry.get("index_reads", False), "index_reads", name),
                    tribunal_shadow=_flag(entry.get("tribunal_shadow", False), "tribunal_shadow",
-                                         name))
+                                         name),
+                   approval_rule=_approval_rule(entry.get("approval_rule"), name))
+
+
+def _approval_rule(value, name: str) -> Optional[str]:
+    """The standing approval rule's path in this repository (ADR-0063)."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ProjectError(f"project {name!r}: approval_rule takes a path in this repository")
+    return relative_path(value)
 
 
 def _flag(value, key: str, name: str) -> bool:
