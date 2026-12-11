@@ -23,7 +23,7 @@ python scripts/docs_size.py check|count           # Markdown file and line caps 
 |---|---|
 | `LLMORCH_OPENAI_URL`, `LLMORCH_OPENAI_API_KEY`, `LLMORCH_<ROLE>_PROVIDER=openai`, `LLMORCH_<ROLE>_MODEL` | A role on any OpenAI-compatible server, context at least 24576; Ollama's `/v1` ignores a request's context, so give it a model made with `PARAMETER num_ctx 24576` ([ADR-0008](decisions/0008-provider-adapter.md)) |
 | `LLMORCH_MAX_INFLIGHT_CALLS`, `LLMORCH_CALL_TIMEOUT_S` | Calls at once (default 1) and one call's budget ([ADR-0017](decisions/0017-concurrent-agent-calls.md)) |
-| `LLMORCH_PACK_FACTS=1`, `LLMORCH_PACK_FACTS_REPO` | A DIFF FACTS section in the reviewer's pack (pack `f5-diff-facts`, prompt label `+diff-facts`); the repository, if set, supplies changed files' base text for two of the facts ([ADR-0069](decisions/reader-accuracy.md)) |
+| `LLMORCH_PACK_FACTS=1`, `LLMORCH_PACK_FACTS_REPO` | A DIFF FACTS section in the reviewer's pack (pack `f5-diff-facts`, prompt label `+diff-facts`); the repository, if set, supplies changed files' base text for two of the facts ([ADR-0069](decisions/pr-reviews.md)) |
 | `LLMORCH_RECORDS_DIR`, `LLMORCH_INDEX_DIR`, `LLMORCH_PROJECTS_FILE`, `LLMORCH_TOKENS_FILE` | Where records, indexes, the project file and the token file live |
 | `LLMORCH_TRANSCRIPTS_DIR`, `LLMORCH_PRICES_FILE` | The cost view's session folder and prices (`prices.example.json` shows the shape) |
 | `LLMORC_GH_TOKEN` | The GitHub token pull request reviews run `gh` with |

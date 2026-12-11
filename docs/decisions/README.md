@@ -18,14 +18,9 @@ How this repository records decisions and checks itself.
 
 ## [Pull Request Reviews](pr-reviews.md)
 
-How pull request reads and reviews are decided, posted and counted.
+How pull request reads and reviews are decided, posted and counted, and what the reader's pack carries.
 
 - A Scorecard Computed from the Stored Records (0068)
-
-## [Reader Accuracy](reader-accuracy.md)
-
-What the reviewer's context pack carries so cheap readers find more of the bugs an expensive reader finds.
-
 - Computed Facts in the Reviewer's Pack, Off by Default (0069)
 
 ## Numbered files
