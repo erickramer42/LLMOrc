@@ -131,6 +131,7 @@ class RestackTest(unittest.TestCase):
 
     def test_commits_cherry_picked_one_by_one_are_dropped_by_patch(self):
         self.stack()
+        commit(self.work, {"b.txt": "main\n"}, "fix: main moves")
         for sha in git(self.work, "rev-list", "--reverse", "main..feat/parent").split():
             git(self.work, "cherry-pick", sha)
         self.push_all()
