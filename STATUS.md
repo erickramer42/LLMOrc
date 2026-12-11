@@ -56,6 +56,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
   unlabeled Havne pull requests in the 37th's window, scored from
   records against later fix commits; registered, scoring from
   2026-12-17. Ships only with no miss in at least 20 pull requests.
+- **44th:** Opus on corpus v2, 9 fixtures by 3 runs on the 41st's request
+  bytes, labeled before scoring; registered. Sets the hosted target per
+  bug class; nothing ships.
 
 ## Known limitations
 

@@ -82,6 +82,7 @@ results; changes made after seeing data are dated amendments.
 | [Forty-Second Measurement: The Tribunal's Shadow Reads of Havne Pull Requests](0002/m42-tribunal-shadow-reads.md) | 2026-12-06 | The local tribunal's shadow copies of 30 Havne pull request reads, beside the pool's read of each head, labeled by hand before scoring: precision, and recall against the pool's valid blockers | Registered, not run |
 | [Thirty-Sixth Measurement: The Mode A/B Result; Neither Mode Ships](0002/m36-c-result.md) | 2026-12-06 | The 11 baseline reads answered once in each Lumo mode, blockers labeled before the arm was known | Thinking 0 blockers, recall 0 of 5; fast 7 blockers, 2 valid; (C) undecided, neither mode ships |
 | [Forty-Third Measurement: Would Lumo Alone Have Approved a Bug?](0002/m43-lumo-alone-backtest.md) | 2026-12-10 | Lumo's reads of unlabeled Havne pull requests in the thirty-seventh's window, scored from records: does a head Lumo reads in full with no blocker hold a bug a later commit fixes? | Registered, not scored |
+| [Forty-Fourth Measurement: Opus on Corpus v2](0002/m44-opus-corpus-v2.md) | 2026-12-10 | Opus's round-1 reviews of corpus v2's nine fixtures, 3 runs each through the headless CLI on the forty-first's request bytes, labeled by hand before scoring: valid share and recall per known bug beside the local reviewer's first stage | Registered, not run |
 
 ## Context
 
