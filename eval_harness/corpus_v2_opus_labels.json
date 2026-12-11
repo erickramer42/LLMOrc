@@ -1,0 +1,234 @@
+{
+ "about": "Hand labels of the forty-fourth measurement's items: Opus's round-1 reviews of the corpus v2 fixtures (docs/fixtures/corpus_v2.json), judged against each fixture's post_rev with the forty-first's rules and classes (corpus_v2_labels.json). Keys: #n stored blocker, #en evidence-demoted, #hn hedge-demoted, numbered as eval_harness.corpus score lists them. The labeler is an Opus-family model, the family under test. Labeled before corpus score ran.",
+ "classes": {
+  "real-defect": "valid: a real defect at the commit that is not a known bug of the fixture",
+  "invariant-elsewhere": "false: a removed or missing check whose invariant another function enforces in the post-state",
+  "thread-confusion": "false: a race claimed on state only one thread touches, or that is set before the worker starts",
+  "bounds-fixed-array": "false: an out-of-bounds claim on a fixed-size, zero-initialized array",
+  "deletion": "false: removed code or a removed comment presented as current",
+  "other-fp": "false: any other claim the post-state refutes"
+ },
+ "valid": [
+  "real-defect"
+ ],
+ "notes": {
+  "m44": "Each claim is checked against the post-state in the Havne repo. backoff_tristate: aaaf7e #1 (an idle QT_OK read never clears a hard failure, so writes stay suppressed) is a real defect only for a driver that reports an idle read as NOERROR with zero messages, which the loader's own comment says exists; labeled real-defect, a judgment call. loader_count: both claims state that a read leaves num at its preset 1 under a nonzero status and delivers it as a frame, count_under_error. profile_channels: list(GET) on an empty list is a configure error at c5cc6f7 (app/CMakeLists.txt line 100, unguarded), real-defect; no claim states that parse_query rejects poll without filter. connect_thread: 642ca2 #1, 48f477 #1 and 514104 #h1 say a started session outlives a bridge destroyed mid-connect (the destructor joins, m_session is still null, the queued completion is dropped), which is start_before_gui_owns; 48f477 #2 needs a handler that connects inside connectingChanged, and none exists (QML only binds), other-fp. coalescing: qttune_mock_signal_set returns the address of a static set, so a null check is invariant-elsewhere (3d01e0 #2); LiveViewPage's subscribed label re-reads subscribedCount on connectedChanged, which is emitted after setSignalSet, so it is not stale, other-fp (3d01e0 #3, 3711ce #2); dropping the m_lastReportedDropped reset leaves the displayed drop count at the old session's value until a frame is handled (3d01e0 #4), real-defect. marshaling: 26f9cc #4, clearFrames and connectSession reset m_currentFrameCount without emitting frameCountChanged, so the frame-count labels and the Clear button's enabled binding keep the old value until the next frame, real-defect. No claim on the clean fixtures."
+ },
+ "records": {
+  "round1_20261211_031830_134b0c": {
+   "fixture": "loader_count_0b43261",
+   "labels": {}
+  },
+  "round1_20261211_031830_7df4f9": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261211_031830_aaaf7e": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ],
+    "#2": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261211_031850_9c2da6": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261211_031853_472208": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261211_031903_b08432": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261211_031913_61dd27": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261211_031921_798346": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261211_031934_27df38": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#h1": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261211_031938_616fb4": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261211_031946_642ca2": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "start_before_gui_owns"
+    ]
+   }
+  },
+  "round1_20261211_032006_3d01e0": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#2": [
+     "invariant-elsewhere"
+    ],
+    "#3": [
+     "other-fp"
+    ],
+    "#4": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261211_032011_f20cc0": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261211_032014_48f477": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "start_before_gui_owns"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261211_032043_3711ce": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261211_032049_514104": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#h1": [
+     "start_before_gui_owns"
+    ]
+   }
+  },
+  "round1_20261211_032050_09a1b9": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261211_032115_237738": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "cumulative_gate_freeze"
+    ],
+    "#3": [
+     "payload_length_unclamped"
+    ]
+   }
+  },
+  "round1_20261211_032125_ea33dd": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261211_032129_e3a3ce": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261211_032139_345ce6": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261211_032151_26f9cc": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "cumulative_gate_freeze"
+    ],
+    "#3": [
+     "payload_length_unclamped"
+    ],
+    "#4": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261211_032153_8df46d": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261211_032204_72ce02": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261211_032224_2a20da": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261211_032229_fadeb1": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "payload_length_unclamped"
+    ],
+    "#3": [
+     "cumulative_gate_freeze"
+    ]
+   }
+  },
+  "round1_20261211_032244_374732": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  }
+ }
+}
