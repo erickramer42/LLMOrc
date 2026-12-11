@@ -44,6 +44,9 @@ jobs:
             python scripts/comment_check.py check "$BASE" HEAD
           fi
 
+      - name: Cap the committed Markdown at 147 files of 300 lines
+        run: python scripts/docs_size.py check || { echo "::error::split, trim or fold Markdown: each failure names the file (scripts/docs_size.py)"; exit 1; }
+
   mcp-server:
     # requirements-mcp.txt: the core suite again, then the server's (ADR-0003)
     runs-on: ubuntu-latest

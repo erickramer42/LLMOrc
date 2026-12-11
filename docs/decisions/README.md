@@ -69,3 +69,4 @@ One decision per record. Records are never rewritten: a new record supersedes th
 | [0063](0063-standing-approval-rule.md) | Approve at Green Only Under a Signed Standing Rule | Accepted |
 | [0064](0064-pool-keeps-the-replies-the-parser-discarded.md) | The Pool Keeps the Replies the Parser Discarded | Accepted |
 | [0065](0065-comment-check-languages-and-rules.md) | The Comment Check Covers TypeScript, PowerShell and YAML, ASCII Comments and Module Docstrings | Accepted |
+| [0066](0066-committed-markdown-size-cap.md) | Committed Markdown Has a File Cap and a Line Cap | Accepted |
