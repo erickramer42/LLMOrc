@@ -106,6 +106,40 @@ The headless worker pool's budget, ledger and reply parsing, and the local tribu
 - pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal (0056)
 - The Pool Keeps the Replies the Parser Discarded (0064)
 
+## [Measurements 1 to 12](measurements-01-12.md)
+
+The review pipeline's measurements M-01 to M-12: each prediction as registered, the result and the decision.
+
+- Blocker Triage (M-01)
+- Re-Measurement After v1 (M-02)
+- Live Feedback Loop, No Context Injection (M-03)
+- Context Pack Injection (M-04)
+- Context-Pack Ablation (M-05)
+- v6 Baseline (M-06)
+- Survival-Claim Check (M-07)
+- Arm H: No Hedging Ban (M-08)
+- Arm G: Evidence-Quoted Blockers (M-09)
+- Arm G3: Post-Change Quotes (M-10)
+- Transcript Protocol v10 (M-11)
+- Feedback Section v11 (M-12)
+
+## [Measurements 13 to 24](measurements-13-24.md)
+
+The review pipeline's measurements M-13 to M-24: each prediction as registered, the result and the decision.
+
+- Offline Replay of Judge Variants (M-13)
+- Corpus Baseline (M-14)
+- Corpus Replay and a Removed-Line Exception (M-15)
+- Fresh Corpus Sample (M-16)
+- Repair Pass for Quote Failures (M-17)
+- Repair Successor, Ceiling Check and Pilot (M-18)
+- Removal-Caused Defects Quoted in Round 1 (M-19)
+- Field Writers in the Context Pack (M-20)
+- Per-File Layer Notes (M-21)
+- Reviewer Model Bake-Off (M-22)
+- Engineer Model Bake-Off (M-23)
+- `gpt-oss:20b` as the Reviewer (M-24)
+
 ## Numbered files
 
 | # | Decision | Status |

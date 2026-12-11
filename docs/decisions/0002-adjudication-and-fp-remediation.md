@@ -1,53 +1,14 @@
 # ADR-0002: Rule-Based Adjudication and False-Positive Remediation
 
 Date: 2026-10-13
-Status: Accepted. A running log: every judge and prompt change measured
-since 2026-10-07, newest last.
+Status: Accepted. Judge and prompt changes are measured before they ship.
 
 Supersedes the adjudication portions of ADR-0001.
 
 ## Index
 
-Every section of this log, oldest first. Each measurement holds its
-prediction and ship rule as written before its first sample, then its
-results; changes made after seeing data are dated amendments.
-
 | Section | Date | Change | Outcome |
 |---|---|---|---|
-| [Blocker Triage](0002/blocker-triage.md) | 2026-10-07 | First real diff, one debate | 2 of 12 blockers valid (after the re-triage below) |
-| [Decision](0002/decision.md) | 2026-10-07 | v1 guardrails: derived verdicts, hedge demotion, layer notes | Adopted |
-| [Re-Measurement After v1](0002/v1-re-measurement.md) | 2026-10-09 | v1 on the same diff | 4 of 6 valid; layer-rule false positives gone |
-| [Intermediate Measurement: Live Feedback Loop, No Context Injection](0002/intermediate-live-feedback-loop.md) | 2026-10-13 | Live feedback loop as a control | Feedback reintroduced false blockers in round 3, so later measurements score round 1 |
-| [Fourth Measurement: Context Pack Injection](0002/m04-context-pack-injection.md) | 2026-10-13 | Context pack from a repo index (N=3) | 3 of 10 valid; the race found once, the first gate blockers |
-| [Fifth Measurement: Context-Pack Ablation](0002/m05-context-pack-ablation.md) | 2026-10-22 | Context-pack ablation | Claims of surviving removed code cite the stale pack; led to v6 |
-| [Convergence Rule j2](0002/j2-convergence-rule.md) | 2026-10-22 | A blocker-free round converges | Shipped (judge j2) |
-| [Sixth Measurement: v6 Baseline](0002/m06-v6-baseline.md) | 2026-10-22 | v6: diff authoritative over the pack | 42% valid; the surviving-code class persists without the pack |
-| [Seventh Measurement: Survival-Claim Check](0002/m07-survival-claim-check.md) | 2026-10-22 | A survival-claim check | Parked |
-| [Eighth Measurement: Arm H: No Hedging Ban](0002/m08-arm-h-no-hedging-ban.md) | 2026-10-22 | Arm H: no ban on hedged blockers | Not supported: the reviewer did not hedge more |
-| [Ninth Measurement: Arm G: Evidence-Quoted Blockers](0002/m09-arm-g-evidence-quotes.md) | 2026-10-22 | Arm G: quotes from either side | Not shipped: false claims moved to removed lines |
-| [Tenth Measurement: Arm G3: Post-Change Quotes](0002/m10-arm-g3-post-change-quotes.md) | 2026-10-22 | Arm G3: post-change quotes only | Shipped (v9, j4): 94% valid |
-| [Evidence Reader j5](0002/j5-evidence-reader.md) | 2026-10-22 | One shared diff reader | No recorded result changed |
-| [Hedge Check j6](0002/j6-hedge-check.md) | 2026-10-22 | The hedge check reads the claim, not the quote | No recorded result changed |
-| [Eleventh Measurement: Transcript Protocol v10](0002/m11-transcript-protocol-v10.md) | 2026-10-22 | Transcript protocol v10 | The fence shipped (v10.1); the critiques section did not |
-| [Input Checks j7](0002/j7-input-checks.md) | 2026-10-23 | Empty and oversized input refused before any call | Shipped (judge j7) |
-| [Golden Suite Routing](0002/golden-suite-routing.md) | 2026-10-23 | Golden fixtures through the real round-1 path | 10/10, as predicted |
-| [Unknown-Layer Note v10.2](0002/v10-2-unknown-layer-note.md) | 2026-10-23 | A note for input with no path | Shipped (v10.2) |
-| [Re-Triage of the Early Runs](0002/re-triage-early-runs.md) | 2026-10-23 | Early runs re-labeled against the diff's post-state | The 'false positives' were the real race |
-| [Twelfth Measurement: Feedback Section v11](0002/m12-feedback-section-v11.md) | 2026-10-23 | Feedback section v11 | Shipped (v11.1) |
-| [Thirteenth Measurement: Offline Replay of Judge Variants](0002/m13-offline-judge-replay.md) | 2026-10-23 | Offline replay of judge variants | Linkage and voting become corpus candidates |
-| [Fourteenth Measurement: Corpus Baseline](0002/m14-corpus-baseline.md) | 2026-10-23 | Corpus of seven real diffs, baseline | 57% valid, mean recall 0.46 |
-| [Fifteenth Measurement: Corpus Replay and a Removed-Line Exception](0002/m15-corpus-replay.md) | 2026-10-23 | Judge variants replayed on the corpus | Linkage passes; voting and removed-line exceptions fail |
-| [Sixteenth Measurement: Fresh Corpus Sample](0002/m16-fresh-corpus-sample.md) | 2026-10-23 | A fresh corpus sample, labeled before replay | Linkage confirmed |
-| [Claim-Quote Linkage j8](0002/j8-claim-quote-linkage.md) | 2026-10-23 | Claim-quote linkage | Shipped (judge j8) |
-| [Seventeenth Measurement: Repair Pass for Quote Failures](0002/m17-repair-pass.md) | 2026-10-24 | A repair call for demoted quotes | Not shipped: recall +0.009 |
-| [Eighteenth Measurement: Repair Successor: Ceiling Check and Pilot](0002/m18-repair-successor.md) | 2026-10-24 | A dedicated repair prompt: ceiling and pilots | Closed at the pilot |
-| [Nineteenth Measurement: Removal-Caused Defects Quoted in Round 1](0002/m19-removal-defects-round-1.md) | 2026-10-25 | A round-1 quote rule for removals | Not shipped: recall +0.05 of +0.10; cross-hunk linkage closed by its ceiling |
-| [Twentieth Measurement: Field Writers in the Context Pack](0002/m20-field-writers.md) | 2026-10-26 | Field definitions and writers in the pack | Not shipped: target false positives rose |
-| [Twenty-First Measurement: Per-File Layer Notes](0002/m21-per-file-layer-notes.md) | 2026-10-26 | Per-file layer notes | Not shipped: bridge false positives rose |
-| [Runaway Diagnostic: Do Runaways Repeat?](0002/runaway-diagnostic.md) | 2026-10-26 | Whole thinking of runaways and long replies (backlog #19) | Closed: no repetition threshold separates runaways from long replies; an early retry cuts valid findings |
-| [Twenty-Second Measurement: Reviewer Model Bake-Off](0002/m22-reviewer-bake-off.md) | 2026-10-26 | Two local reviewer models against laguna on the corpus | Closed: `qwen3-coder:30b` mean recall 0.09 against 0.42; nemotron dropped at Stage 0 (runs to the cap); laguna stays |
-| [Twenty-Third Measurement: Engineer Model Bake-Off](0002/m23-engineer-bake-off.md) | 2026-10-26 | `gpt-oss:20b` against gemma as the engineer | Not shipped: recall in any item +0.23, but 0.24 false blockers per review (bar 0.10) |
-| [Twenty-Fourth Measurement: `gpt-oss:20b` as the Reviewer](0002/m24-gpt-oss-reviewer.md) | 2026-10-27 | `gpt-oss:20b` against laguna as the reviewer, on the corpus | Not shipped: recall 0.309 against the control's 0.436, false positives 0.73 times the control's; fails both branches of condition 1 |
 | [Twenty-Fifth Measurement: The Engineer at Verdict Level (Offline)](0002/m25-engineer-verdict-level.md) | 2026-10-27 | Round-1 verdicts of laguna paired with each engineer, blockers rejecting or as concerns | `gpt-oss:20b` with its blockers rejecting earns a confirmation sample (misses 5 to 3 of 22); as concerns it fails |
 | [Corpus v2: Forward Diffs of the Commits That Introduced the Bugs](0002/corpus-v2.md) | 2026-10-27 | Bug fixtures rebuilt as the commits that introduced each bug, without the fix comments v1's diffs leak | Built; baseline not yet run |
 | [Twenty-Sixth Measurement: Other Reviewers' Findings Under the Guardrails](0002/m26-other-reviewers-findings.md) | 2026-11-19 | `verify_findings` on findings by `claude-opus-5-5`, `gpt-oss:20b` and a hand-written control, native and quoted | Scored: the claim rule fails for both reviewers but `gpt-oss:20b` quoted; the line-number trigger does not fire |
@@ -62,7 +23,6 @@ results; changes made after seeing data are dated amendments.
 | [Thirty-Fourth Measurement: Are a Re-read's Refutations Right?](0002/m34-re-read-refutations.md) | 2026-12-04 | The first 20 concerns a re-read on the author's reply drops, each checked by hand against the code at the head: how many refutations are wrong | Registered, not run |
 | [Thirty-Fifth Measurement: Do Two First Readers and Frozen Code End the Churn?](0002/m35-two-first-readers.md) | 2026-12-04 | The next 20 Havne pull requests after two first readers and frozen code: reads per pull request against the baseline's 3.6, follow-up rows that should have held, and pool spend per merged pull request | Registered, not run |
 | [Thirty-Sixth Measurement: Do Two Quotes and a Second Model Stop Lumo's False Blockers?](0002/m36-lumo-false-blockers.md) | 2026-12-04 | Lumo's 18 blockers replayed through a second model's check, then the next 20 under two-quote blockers and that check: false blockers that still hold | Registered, not run |
-| [Board Linkage j9](0002/j9-board-linkage.md) | 2026-12-03 | The board's linkage counts only a claim's names that occur in the quoted file, and a capitals-only name the quoted hunk holds | Shipped (judge j9); debates unchanged |
 | [Thirty-Sixth Measurement: Two-Quote Blockers Built](0002/m36-ld6-built.md) | 2026-12-04 | A blocker quotes the code that makes its line wrong (`ld6`, judge j10, ADR-0019); the A/B reads posted under `ld5` finish as `ld5` | Built |
 | [Thirty-Seventh Measurement: Do Settled Heads, Rare Full Reads and a Per-PR Cap Cut Spend?](0002/m37-settled-head-reads.md) | 2026-12-05 | Seven local days of Havne reads after settled heads, full reads only past a size line or before a `safety`/`abi` approval, and a $25 per-PR daily cap: pool dollars and reads per PR-day against a $5.90 baseline, time to first read, and blockers missed by skipped heads from shadow reads | Registered, not run |
 | [Thirty-Seventh Measurement: Settled Heads, Rare Full Reads and the Cap Built](0002/m37-built.md) | 2026-12-05 | Settled heads, shadow reads, the size line, the approval gate for `safety`/`abi` delta reads and `pr_daily_usd` (ADR-0024) | Built |
@@ -98,6 +58,123 @@ synthetic-fixture success did not transfer to real workloads.
 
 Decision record: `coach_artifacts/decision_debate_20261007_203917.json`
 Input: `docs/fixtures/qttune_bridge_refactor.diff`
+
+## Decision
+
+Adjudication is deterministic guardrails over model output, not prompt pleas. Each failure class
+gets the narrowest mechanism that addresses its cause:
+
+1. **Hedge demotion** (speculative phrasing): a reviewer blocker whose claim contains hedge language
+   ("may", "might", "could", "appears to") is demoted to a question before judging
+   (`adjudication.demote_hedged_blockers`, a regex tested against production blocker texts, runnable
+   with no model). It catches phrasing only: a confidently stated claim, right or wrong, passes. A
+   reviewer confidently flagging a race documented in the code's own comment is not demoted.
+2. **Layer metadata** (layer misapplication): `file_metadata.py` maps paths to Havne's layers (core,
+   bridge, app), and the transcript states which rules apply, so a bridge-layer Qt include is
+   legitimate before the reviewer reads it.
+3. **Context injection** (information deficit): no regex fixes a model confidently asserting facts it
+   cannot see, so definitions and repository context reach the reviewer as the context pack, with
+   the diff authoritative over the pack (M-04 to M-06).
+
+Design principles, in priority order: fail closed on unusable input; derive verdicts from content
+arrays, never from self-reported labels; separate what the model knows (the questions channel) from
+what it claims (the blockers channel); measure, remediate, re-measure.
+
+The measurements, M-01 to M-24, are entries in [measurements-01-12.md](measurements-01-12.md) and [measurements-13-24.md](measurements-13-24.md). The judge and prompt changes that are not measurements follow; a judge change stamps
+`JUDGE_VERSION` in its records.
+
+### Convergence Rule j2
+
+A round converges once neither derived verdict is `reject` (`adjudication.convergence_verdict`):
+both `approve` gives `APPROVED_FOR_MERGE`, any open question or concern gives
+`APPROVED_WITH_OPEN_QUESTIONS`. j1 also required the engineer's `approve`, and the engineer returned
+concerns in every completed round on record, so no debate could converge. Measurements score
+round-1 reviewer output, which no judge rule changes.
+
+### Evidence Reader j5
+
+The evidence check reads diffs with the shared `diff_reader`. Inside a hunk, lines are counted by
+the hunk header; outside a hunk, a line is read by its first character, so a diff without `@@`
+headers has post-change lines a blocker can quote, and a `diff -u` file header ending in a tab and a
+timestamp is read as a header. No recorded result changes: every record with a diff reviewed the
+bridge fixture, whose evidence sources, pack text and requests are byte-identical under j4 and j5.
+
+### Hedge Check j6
+
+The hedge check reads a reviewer blocker without its quote, so a hedge word in quoted code, such as
+a `// may be null` comment, does not demote a verified blocker. Plain-string blockers, the
+engineer's included, are read whole. A hedged claim has no exemption, whatever its quote or line
+citation: the hedge is the reviewer saying it has not shown the violation, and a quote proves the
+code exists, not that the claim holds. The one hedge demotion under v9, 2eb07e #h1, is a false
+`m_guiNotifyCount` race an exemption would have kept. A true claim stated with a hedge becomes a
+question; the verdict is `APPROVED_WITH_OPEN_QUESTIONS`, not a clean approval.
+
+### Input Checks j7
+
+Before any model call the debate checks its input:
+
+- With no diff and no context it ends as `NO_INPUT - MANUAL_REVIEW_REQUIRED`.
+- Oversized input ends as `INPUT_TOO_LARGE - MANUAL_REVIEW_REQUIRED`: the round-1 request (the larger
+  agent's system prompt plus the transcript) is estimated at 3 chars per token, below every ratio on
+  record (3.43 to 3.52 for laguna-xs-2.1, 3.21 to 3.30 for gemma4:12b, over 134 calls), against
+  `NUM_CTX - NUM_PREDICT`, 12,288 tokens, so every reply keeps its full output cap and Ollama never
+  cuts the prompt. With the bridge fixture's prompt, pack and proposal, a diff above about 30K chars
+  is refused. Later rounds are not checked again; an overflow there ends on `done_reason=length` and
+  fails closed. Records keep the estimate as `metadata.input_check`.
+- Diff lines outside any file header are evidence for any file name, as a supplied context is, and a
+  `+++` header that follows no `---` starts a new file.
+- A reply's own `blocker_evidence` key is dropped in normalization.
+
+No recorded result changes: all 62 records with a diff hash reviewed the bridge fixture, which has file headers,
+and the largest round-1 reviewer request on record is 33,294 chars, under the 36,864-char limit.
+
+### Golden Suite Routing
+
+Each golden model fixture is reviewed as a debate's round-1 reviewer reviews it
+(`debate.review_round1`): its snippet is the CODE CONTEXT, inside the fence, with its layer note,
+and the evidence check and hedge demotion run as in a debate. The proposal is the fixed, neutral
+`Review the code in the CODE CONTEXT.`; a fixture's name would tell the reviewer what to find. The
+first attempt runs at temperature 0.05: a repeatable reviewer unit test, not a round-1 sample at
+0.7. The first run (2026-10-23, `v10.2-unknown-layer-note`, judge j7) matched its prediction, 10 of
+10: the CAN-FD and ABI fixtures blocked, the clean header not, no demotion.
+
+### Unknown-Layer Note v10.2
+
+Input with no file path gets the unknown-layer note, "apply all rules conservatively", and records
+layer `unknown`. A path comes from the first `+++` header, or else from a `//` comment in the first
+20 context lines. Input with a path is sent byte for byte as under v10.1, so the bridge fixture's
+debate fingerprint stays `30f7aeff90e8ec76`.
+
+### Claim-Quote Linkage j8
+
+In `demote_unverified_blockers`, a reviewer blocker whose quote is verified is still demoted to a
+question when its claim names code identifiers and none of them occurs in the hunk its quote comes
+from: any line of that hunk, removed lines and the hunk header included. A token of capital letters
+only (`PID`, `UI`) is not an identifier unless the reviewed repo's index defines it as a type or
+constant. A claim naming no identifier passes, and so does a quote from a supplied context, which
+has no hunks. A verified quote proves the code exists, not that it supports the claim. Shipped by
+M-16's rule: corpus false positives per review 0.39 to 0.30 on fresh samples and 0.55 to 0.52 on
+the baseline, recall unchanged (M-13, M-15, M-16). Linkage demotions count in `evidence_demotions`.
+
+### Board Linkage j9
+
+The task board checks a finding against whole files (`judge_file_finding`) with j8's linkage, with
+two differences: only the claim's names that occur in the quoted file count, and a capitals-only
+name links when a hunk the quote overlaps holds it. Of the eight items the board refused for
+linkage alone up to 2026-12-03, seven pass and one, naming `_ecuio` outside the quoted hunk, is
+still refused. The cost: a claim resting on an invented name passes linkage when its quote is real.
+
+### Runaway Diagnostic: Do Runaways Repeat?
+
+About 6% of reviewer first attempts think until the 12,288-token cap (29 of 458 on record). No
+repetition threshold separates a runaway from a long accepted reply: on the last third's prose
+repeat share, two runaways (0.02, 0.03) sit below four of six long accepted replies (up to 0.11),
+in a 2026-10-26 run of 2 re-sends and 20 `poll_override` round-1 runs whose whole thinking was kept.
+An early retry on a token budget costs more than it saves: over 398 round-1 records, cutting at
+8,192 tokens saves 6.1% of reviewer time and loses 25 of 178 valid stored blockers against 15 of 143
+false ones, and every budget that saves real time cuts more valid findings than false ones. Neither
+a repetition abort nor an early retry is built; `NUM_PREDICT` ends a runaway. Its predictions
+were written after collection started, so it is a diagnostic, not a registered measurement.
 
 ## Forty-Sixth Measurement: Computed Facts in the Pack on Corpus v2
 
