@@ -11,9 +11,10 @@ OBD-II scan tool, on one 12 GB GPU.
 
 ## Highlights
 
-- It is Havne's required reviewer: 57 pull requests and 153 posted
-  reviews in two days, approving only by fixed rules after green CI
-  ([ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
+- It is Havne's required reviewer: 161 pull requests and 357 posted
+  reviews by 2026-12-11, approving only by fixed rules after green CI
+  ([ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board),
+  `pr-scorecard`).
 - Readers are treated as faulty parts: the board checks every quote, a
   safety approval needs every file read in full, and hosted reads run
   under a budget cap ([ADR-0006](docs/decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents)).
@@ -27,7 +28,7 @@ OBD-II scan tool, on one 12 GB GPU.
   live runs of planted instructions, and a judge rule that demotes
   blockers quoting text aimed at the reviewer
   ([ADR-0011](docs/decisions/review-pipeline-checks.md#adr-0011-prompt-injection-cases-against-the-deterministic-layer)).
-- 40 measurements registered so far, each with its prediction and ship
+- 47 measurements registered so far, each with its prediction and ship
   rule written before the first sample, misses published with wins
   ([measurements](docs/decisions/README.md)).
 
@@ -71,11 +72,14 @@ revisions use its earlier name, `QtTune`):
 | Shipped: code fenced as data, claim-quote linkage (19 samples) | 30 of 32 (94%), 0.11 false positives per review |
 
 On a corpus of seven other real Havne diffs (66 samples), 64% of stored
-blockers are valid, with a mean recall of 0.41 per known bug. The quote
+blockers are valid, with a mean recall of 0.41 per known bug. On nine
+harder diffs (corpus v2, 43 runs), the local reviewer's blockers are 32%
+valid with recall 0.16, against Opus's 86% and 0.58 on the same requests
+([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)). The quote
 rule costs recall where a bug is a deleted safety check, and one
 false-positive class has resisted every lever tried. Details:
-[results](docs/results.md) and the measurement log,
-[ADR-0002](docs/decisions/review-pipeline.md#adr-0002-rule-based-adjudication-and-false-positive-remediation).
+[results](docs/results.md) and the
+[measurements](docs/decisions/README.md).
 
 ## Where to look
 
