@@ -70,10 +70,11 @@ The MCP server itself: package boundary, transports, tokens, audit log, durable 
 
 ## [MCP Deployment and Web API](mcp-web-and-deploy.md)
 
-How the MCP server is packaged and probed, and the web API and dashboard it serves beside the MCP endpoint.
+How the MCP server is packaged and probed, the web API and dashboard it serves beside the MCP endpoint, and the job leases that let several servers share one store.
 
 - Containers, Probes and Example Deployment (0014)
 - A Web API and Dashboard Beside the MCP Endpoint (0015)
+- Job Leases so Several Servers Share One Job Store (0073)
 
 ## [Task Board](task-board.md)
 

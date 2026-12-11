@@ -1,6 +1,6 @@
 # MCP Deployment and Web API
 
-How the MCP server is packaged and probed, and the web API and dashboard it serves beside the MCP endpoint.
+How the MCP server is packaged and probed, the web API and dashboard it serves beside the MCP endpoint, and the job leases that let several servers share one store.
 
 ## ADR-0014: Containers, Probes and Example Deployment
 
@@ -105,3 +105,63 @@ not a second service with its own queue, job store and audit log.
     measured figures. It refreshes each minute.
 - **Not a bill.** The session estimate says what the tokens cost at list
   prices, whatever was charged for them.
+
+## ADR-0073: Job Leases so Several Servers Share One Job Store
+
+Status: Accepted
+Date: 2026-12-11
+
+Servers started on one records directory (each stdio client starts one) run
+each job exactly once, and a job whose server died is resumed by another from
+its last round.
+
+- **Lease row.** `jobs` has `lease_holder`, `lease_expires` (epoch seconds),
+  `lease_gen` and `cancel_requested`. A server takes a job with one
+  conditional UPDATE: the job is queued, or running with a lapsed lease, no
+  lease (a row from before leases) or a lease held under the server's own
+  name. The same statement sets the holder and expiry and adds one to
+  `lease_gen` and to `starts`. SQLite serializes writers, so of any number of
+  claimers one changes the row.
+- **Reclaim only after expiry.** A lease lapses when `lease_expires` is not
+  after the claimer's clock, so the servers' clocks must agree to a small
+  fraction of the lease (one host, or synced hosts). The lease is
+  `LLMORCH_LEASE_SECONDS` (900), longer than one agent call.
+- **Heartbeat.** Each round checkpoint and each agent call's progress event
+  moves the expiry to now plus the lease. No thread renews it, so a stuck
+  server stops renewing and its job lapses.
+- **Fencing token.** `lease_gen` is the token. A holder's every write
+  (heartbeat, checkpoint, finish) names its holder and token in the WHERE
+  clause, and zero changed rows means the lease is lost. A stale holder's
+  late checkpoint is refused and raises, which stops its debate at that
+  round; its finish is refused too, so its result reaches no store row,
+  `on_finish` or caller. No checkpoint follows the last round, so a stale
+  holder can still write the record of a full run; the new holder finds it on
+  claim and marks the job done.
+- **Fail closed.** A lost lease writes nothing and reports nothing. The job
+  stays with the new holder, which resumes after the last stored round under
+  the version rule of [ADR-0009](mcp-server.md#adr-0009-durable-review-jobs)
+  or, past `MAX_STARTS`, fails with no verdict. Nothing defaults to approve.
+- **Other servers' jobs.** Between jobs the worker reads the store every 2 s:
+  it takes in rows submitted elsewhere and learns what others ran and ended,
+  and a stored job with a lapsed lease counts as queued. Status, limits and
+  queue length follow the shared store within that poll. A running job's
+  `round` and `agent` are known to its holder only; a finished job's result
+  is read from its record.
+- **Restart under a name.** A server started with `LLMORCH_WORKER_ID` takes
+  back at once the jobs leased to that name, so a lone server's restart does
+  not wait out its lease. The name is unique among live servers. Without it
+  the name is random per process, and a restart's jobs wait for the lease.
+- **Cancel.** A queued review is canceled by an UPDATE that applies only
+  while it is still queued. Otherwise `cancel_requested` is set and the
+  holder reads it at its next checkpoint, so a cancel reaches a job another
+  server runs and survives a crash.
+- **Not built.** Several jobs at once in one server (one GPU); a lease
+  renewed while a model call is in flight; a store on a network filesystem,
+  whose locking SQLite does not promise.
+- **Tests.** `tests_mcp/test_leases.py`, two stores or queues on one
+  database: of eight concurrent claims one wins; a live lease is not
+  reclaimed and an expired one is, under a new token; a stale holder's
+  checkpoint and finish are refused and its job is never finished by it; a
+  job whose holder died resumes from its checkpoint after the lease; two
+  running servers run each job once; a cancel reaches another server's job
+  and does not end a job another server claimed.

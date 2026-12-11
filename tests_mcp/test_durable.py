@@ -31,8 +31,8 @@ def stored_job(**fields):
 
 class DurableJobTests(ServerTestCase):
 
-    def queue(self, run=debate.run_debate):
-        return ReviewQueue(self.records, {"name": "mcp"}, run=run)
+    def queue(self, run=debate.run_debate, **kw):
+        return ReviewQueue(self.records, {"name": "mcp"}, run=run, **kw)
 
     def test_a_crash_after_round_one_resumes_at_round_two_with_one_record(self):
         crashed = threading.Event()
@@ -46,14 +46,14 @@ class DurableJobTests(ServerTestCase):
                 raise Crash()
             return debate.run_debate(*a, **{**k, "on_round": on_round})
 
-        first = self.queue(crash_after_checkpoint)
+        first = self.queue(crash_after_checkpoint, holder="w1")
         with fake_ollama(BLOCKER, ENGINEER_CLEAN):
             first.start()
             rid = first.submit("p", DIFF)
             self.assertTrue(crashed.wait(30))
         self.assertEqual(first.store.get(rid)["state"], "running")
 
-        second = self.queue()
+        second = self.queue(holder="w1")
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
             second.start()
             second.join()

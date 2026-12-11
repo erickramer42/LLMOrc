@@ -163,8 +163,9 @@ submit must not start a second review, and a queued review can be stopped.
 - **Checkpoint per round.** `debate.run_debate` takes `resume_rounds` and
   `on_round`; after each round that leads to another the queue stores the
   rounds. An interrupted round is run again whole.
-- **Resume on start.** A job left queued or running is queued again. It
-  resumes after its last stored round when the prompt, judge and pack versions,
+- **Resume on start.** A job left queued, or running with a lapsed lease
+  ([ADR-0073](mcp-web-and-deploy.md#adr-0073-job-leases-so-several-servers-share-one-job-store)),
+  is claimed again. It resumes after its last stored round when the prompt, judge and pack versions,
   the models and the providers all match what it ran under; otherwise it
   starts at round 1, so a record never mixes versions. The record says
   `metadata.interface.resumed_after_round`. A job started `MAX_STARTS` (3)
@@ -179,10 +180,10 @@ submit must not start a second review, and a queued review can be stopped.
   queued review at once and a running one at its next round boundary; a review
   in its last round finishes. A canceled review has no record. A blocking
   model call cannot be interrupted, so a cancel waits for the round to end.
-- **Not built.** Leases with a heartbeat (one process and one worker: a job
-  left running at startup belongs to a dead worker; several workers need a
-  lease) and several workers (the GPU runs one debate; a batching provider
-  could take a worker count, with queue order and caller limits unchanged).
+- **Not built.** Several workers in one server (the GPU runs one debate; a
+  batching provider could take a worker count, with queue order and caller
+  limits unchanged). Servers sharing the store are
+  [ADR-0073](mcp-web-and-deploy.md#adr-0073-job-leases-so-several-servers-share-one-job-store).
 - **Tests.** `tests_mcp/test_durable.py`: a worker killed after round 1, then
   a new queue on the same directory, gives one record of two rounds, the
   second sent round 1's critiques; recovery by stored state; the key per

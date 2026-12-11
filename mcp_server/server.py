@@ -34,9 +34,9 @@ from mcp_server import __version__
 from mcp_server.board_code import BoardCode
 from mcp_server.guard import (AuditLog, Guard, RateLimiter, current_admin, current_caller,
                               current_request, current_tenant, note_audit)
-from mcp_server.jobs import (CANCELED, DONE, FAILED, FINISHED, LOST, QUEUED, RUNNING,
-                             QueueFull, ReviewQueue, job_tenant, marker_path, record_path,
-                             tenant_dir)
+from mcp_server.jobs import (CANCELED, DONE, FAILED, FINISHED, LEASE_SECONDS, LOST, QUEUED,
+                             RUNNING, QueueFull, ReviewQueue, job_tenant, marker_path,
+                             record_path, tenant_dir)
 from mcp_server.metrics import Metrics
 from mcp_server.task_tools import register as register_task_tools
 from mcp_server.tokens import LOCAL_TENANT, StaticTokenVerifier, TokenStore
@@ -111,6 +111,8 @@ class Settings:
     calls_per_min: int = 120
     reviews_per_hour: int = 20
     max_reviews_per_caller: int = 2
+    worker_id: Optional[str] = None
+    lease_seconds: float = LEASE_SECONDS
 
     @property
     def audit_path(self) -> Path:
@@ -137,7 +139,9 @@ class Settings:
                              if env("LLMORCH_TRANSCRIPTS_DIR") else None),
             calls_per_min=int(env("LLMORCH_RATE_PER_MIN") or 120),
             reviews_per_hour=int(env("LLMORCH_REVIEWS_PER_HOUR") or 20),
-            max_reviews_per_caller=int(env("LLMORCH_MAX_REVIEWS_PER_CALLER") or 2))
+            max_reviews_per_caller=int(env("LLMORCH_MAX_REVIEWS_PER_CALLER") or 2),
+            worker_id=env("LLMORCH_WORKER_ID") or None,
+            lease_seconds=float(env("LLMORCH_LEASE_SECONDS") or LEASE_SECONDS))
 
 
 def _check_id(record_id: str) -> str:
@@ -236,7 +240,8 @@ class Tribunal:
         self.interface = {"name": "mcp", "server_version": __version__, "transport": transport}
         self.metrics = Metrics()
         self.queue = queue or ReviewQueue(settings.records_dir, self.interface,
-                                          settings.max_pending)
+                                          settings.max_pending, holder=settings.worker_id,
+                                          lease_seconds=settings.lease_seconds)
         if self.queue._on_finish is None:
             self.queue._on_finish = self._finished
         exporter = exporter_from_env()

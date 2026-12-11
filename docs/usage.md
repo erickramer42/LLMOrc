@@ -49,6 +49,7 @@ A reviewer reply takes a median of 83 s on a 12 GB GPU.
 python <repo>/mcp_server                                  # stdio; register this absolute path with the client
 python -m mcp_server token add laptop --scope review      # HTTP tokens: add, list, revoke; --tenant
 python -m mcp_server --http                               # 127.0.0.1:8765/mcp; non-loopback needs --certfile/--keyfile
+LLMORCH_WORKER_ID=a python <repo>/mcp_server              # servers on one records directory share its jobs; the name is unique per live server
 docker compose up -d                                      # server and Ollama; --profile tracing adds Jaeger
 ```
 
