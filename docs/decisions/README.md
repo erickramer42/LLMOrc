@@ -23,25 +23,35 @@ How pull request reads and reviews are decided, posted and counted, and what the
 - A Scorecard Computed from the Stored Records (0068)
 - Computed Facts in the Reviewer's Pack, Off by Default (0069)
 
+## [MCP Server](mcp-server.md)
+
+The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics and tenancy.
+
+- MCP Server (0003)
+- MCP Server over HTTP: Tokens, Audit Log and Limits (0004)
+- Durable Review Jobs (0009)
+- Request IDs and Metrics (0010)
+- Tenancy for the MCP Server (0012)
+
+## [MCP Deployment and Web API](mcp-web-and-deploy.md)
+
+How the MCP server is packaged and probed, and the web API and dashboard it serves beside the MCP endpoint.
+
+- Containers, Probes and Example Deployment (0014)
+- A Web API and Dashboard Beside the MCP Endpoint (0015)
+
 ## Numbered files
 
 | # | Decision | Status |
 |---|---|---|
 | [0001](0001-model-selection.md) | Agent Tribunal Model Selection | Accepted |
 | [0002](0002-adjudication-and-fp-remediation.md) | Rule-Based Adjudication and False-Positive Remediation | Accepted |
-| [0003](0003-mcp-server.md) | MCP Server | Accepted |
-| [0004](0004-mcp-http-auth-audit.md) | MCP Server over HTTP: Tokens, Audit Log and Limits | Accepted |
 | [0005](0005-verify-findings.md) | Checking Other Reviewers' Findings | Accepted |
 | [0006](0006-task-board.md) | A Task Board for Work Between Agents | Superseded by ADR-0022, ADR-0023, ADR-0025 |
 | [0007](0007-agent-tools.md) | Deterministic Tools for Hosted Agents | Superseded by ADR-0027, ADR-0053, ADR-0059 |
 | [0008](0008-provider-adapter.md) | Provider Adapter: Ollama and the OpenAI Chat Completions API | Accepted |
-| [0009](0009-durable-review-jobs.md) | Durable Review Jobs | Accepted |
-| [0010](0010-request-ids-and-metrics.md) | Request IDs and Metrics | Accepted |
 | [0011](0011-prompt-injection-cases.md) | Prompt-Injection Cases Against the Deterministic Layer | Accepted |
-| [0012](0012-tenancy.md) | Tenancy for the MCP Server | Accepted |
 | [0013](0013-pr-reviews.md) | Reviews of Pull Requests from the Board | Superseded by ADR-0024, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0062 |
-| [0014](0014-containers.md) | Containers, Probes and Example Deployment | Accepted |
-| [0015](0015-web-api-and-dashboard.md) | A Web API and Dashboard Beside the MCP Endpoint | Accepted |
 | [0016](0016-project-profiles.md) | Project Profiles | Accepted |
 | [0017](0017-concurrent-agent-calls.md) | Concurrent Agent Calls | Accepted |
 | [0018](0018-adr-size-cap.md) | ADR Size Cap | Superseded by ADR-0067 |

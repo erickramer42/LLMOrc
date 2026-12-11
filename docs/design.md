@@ -43,7 +43,7 @@ to the reviewer. Nothing unreadable reads as an approval.
 - **The MCP server** serves reviews as queued, resumable jobs with
   scoped tokens, tenants, an audit log and metrics, and checks another
   reviewer's findings without a model
-  ([ADR-0003](decisions/0003-mcp-server.md),
+  ([ADR-0003](decisions/mcp-server.md#adr-0003-mcp-server),
   [ADR-0005](decisions/0005-verify-findings.md)).
 - **The agent tools** answer what needs no model: log digests, stale
   binaries, a findings pre-check, mutants, `where`, CI errors, whether

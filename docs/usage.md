@@ -58,8 +58,8 @@ Tools: `review_diff`, `get_decision`, `list_decisions`, `cancel_review`,
 `/metrics`, `/healthz`, `/readyz`, a REST API under `/api`, and the
 dashboard at `/ui/` (build it with `cd web && npm ci && npm run build`).
 Limits, scopes, tenants and the audit log are in
-[ADR-0004](decisions/0004-mcp-http-auth-audit.md) and
-[ADR-0012](decisions/0012-tenancy.md); clients tried are in
+[ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits) and
+[ADR-0012](decisions/mcp-server.md#adr-0012-tenancy-for-the-mcp-server); clients tried are in
 [mcp-clients.md](mcp-clients.md).
 
 ## Task board
