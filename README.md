@@ -29,7 +29,7 @@ OBD-II scan tool, on one 12 GB GPU.
   ([ADR-0011](docs/decisions/0011-prompt-injection-cases.md)).
 - 40 measurements registered so far, each with its prediction and ship
   rule written before the first sample, misses published with wins
-  ([ADR-0002](docs/decisions/0002-adjudication-and-fp-remediation.md)).
+  ([measurements](docs/decisions/README.md)).
 
 ## How it works
 

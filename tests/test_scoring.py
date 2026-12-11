@@ -433,9 +433,8 @@ class OutsideTests(unittest.TestCase):
     GOOD_QUOTE = "if (num == 0) {"
 
     def test_the_prompts_are_the_registered_ones(self):
-        adr = Path(REPO_ROOT, "docs", "decisions", "0002",
-                   "m26-other-reviewers-findings.md").read_text(encoding="utf-8")
-        section = adr[adr.index("## Twenty-Sixth Measurement"):].replace("\r\n", "\n")
+        adr = Path(REPO_ROOT, "docs", "decisions", "measurements-25-36.md").read_text(encoding="utf-8")
+        section = adr[adr.index("## M-26:"):].replace("\r\n", "\n").split("\n## ", 1)[0]
         for arm, text in outside.PROMPTS.items():
             self.assertIn(f"```\n{text}\n```", section, arm)
 

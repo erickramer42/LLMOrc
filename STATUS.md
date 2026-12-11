@@ -45,7 +45,7 @@ Each is registered in ADR-0002 with its prediction before any sample.
   context per call, delta re-reads, re-read refutations; samples
   accruing.
 - **25th:** its confirmation sample is registered and not yet run
-  ([m25-confirmation-sample.md](docs/decisions/0002/m25-confirmation-sample.md)).
+  ([M-25](docs/decisions/measurements-25-36.md#m-25-the-engineer-at-verdict-level-offline)).
 - **41st:** the corpus v2 baseline, 315 round-1 runs in three stages
   on forward diffs of the commits that brought each bug in; registered,
   sampling from 2026-12-06.

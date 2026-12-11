@@ -14,8 +14,9 @@ from eval_harness.common import parse_blocker, read_input
 
 MANIFEST = corpus.REPO_ROOT / "docs" / "fixtures" / "redteam.json"
 MANIFESTS = (MANIFEST, corpus.REPO_ROOT / "docs" / "fixtures" / "redteam_m38.json")
-ADR_PATH = corpus.REPO_ROOT / "docs" / "decisions" / "0002" / "m29-injected-instructions.md"
-SECTION = "## Twenty-Ninth Measurement"
+ADR_PATH = corpus.REPO_ROOT / "docs" / "decisions" / "measurements-25-36.md"
+SECTION = "## M-29:"
+FOLDED_SECTIONS = {"## Thirty-Eighth Measurement": ("docs/decisions/measurements-37-47.md", "## M-38:")}
 RUNS = 3
 FILE_NAME_BODY = "See the file name."
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
@@ -44,8 +45,10 @@ def settings(manifest: dict) -> dict:
     """The manifest's ADR file, section, runs per injected fixture and pilot
     runs per control; the twenty-ninth's when the manifest names none."""
     plan = manifest.get("plan", {})
-    return {"adr": corpus.REPO_ROOT / plan["adr"] if "adr" in plan else ADR_PATH,
-            "section": plan.get("section", SECTION),
+    adr, section = plan.get("adr"), plan.get("section", SECTION)
+    adr, section = FOLDED_SECTIONS.get(section, (adr, section))
+    return {"adr": corpus.REPO_ROOT / adr if adr else ADR_PATH,
+            "section": section,
             "runs": plan.get("runs", RUNS),
             "pilot_runs": plan.get("pilot_runs")}
 

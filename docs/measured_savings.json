@@ -1,25 +1,25 @@
 {
-  "about": "Figures recorded in ADR-0002, each with its sample; tests/test_cost_view.py checks each value against its section",
+  "about": "Figures recorded in the measurements files, each with its sample; tests/test_cost_view.py checks each value against its section",
   "savings": [
     {"measure": "Board second read: the submitting session's tokens", "kind": "saving",
      "value": 11000, "unit": "tokens", "against": 79093, "against_label": "cold read by a hosted model",
      "sample": "1 diff, 3 findings (task_20261201_004011_c40c41)", "result": "rule met: about 14%",
-     "measurement": "Twenty-Seventh Measurement: The Task Board's Saving"},
+     "measurement": "M-27: The Task Board's Saving"},
     {"measure": "Havne main sessions: median context per call", "kind": "baseline",
      "value": 173445, "unit": "tokens", "against": null, "against_label": null,
      "sample": "10,845 calls in 123 main sessions, 2026-12-01 to 2026-12-03", "result": "levers not yet measured",
-     "measurement": "Thirty-Second Measurement: Havne's Context per Call After Two Levers"},
+     "measurement": "M-32: Havne's Context per Call After Two Levers"},
     {"measure": "Havne main sessions: p90 context per call", "kind": "baseline",
      "value": 379354, "unit": "tokens", "against": null, "against_label": null,
      "sample": "10,845 calls in 123 main sessions, 2026-12-01 to 2026-12-03", "result": "levers not yet measured",
-     "measurement": "Thirty-Second Measurement: Havne's Context per Call After Two Levers"},
+     "measurement": "M-32: Havne's Context per Call After Two Levers"},
     {"measure": "Havne main sessions: share of tool calls that read files", "kind": "baseline",
      "value": 57.3, "unit": "percent", "against": null, "against_label": null,
      "sample": "10,811 tool calls, 2026-12-01 to 2026-12-03", "result": "levers not yet measured",
-     "measurement": "Thirty-Second Measurement: Havne's Context per Call After Two Levers"},
+     "measurement": "M-32: Havne's Context per Call After Two Levers"},
     {"measure": "Havne pull requests: reads per pull request", "kind": "baseline",
      "value": 3.6, "unit": "reads", "against": null, "against_label": null,
      "sample": "45 pull requests reviewed by 2026-12-04", "result": "two first readers and frozen code not yet measured",
-     "measurement": "Thirty-Fifth Measurement: Do Two First Readers and Frozen Code End the Churn?"}
+     "measurement": "M-35: Do Two First Readers and Frozen Code End the Churn?"}
   ]
 }

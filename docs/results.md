@@ -3,7 +3,7 @@
 What the system achieved on real code, what each change did, and what
 did not work. Every number here comes from committed records and hand
 labels; the full log, with each prediction written before its run, is
-[ADR-0002](decisions/0002-adjudication-and-fp-remediation.md). Model
+the [measurements](decisions/README.md) index. Model
 selection is [ADR-0001](decisions/0001-model-selection.md).
 
 **In short:**
@@ -151,7 +151,7 @@ session about 11,000 tokens against 79,093 for a hosted model's cold
 read (14%, under the registered bar of half); Lumo answered all three
 findings and every quote passed the check. It is one diff, and the
 session's count is its own estimate
-([ADR-0002](decisions/0002/m27-task-board-saving.md)).
+([ADR-0002](decisions/measurements-25-36.md#m-27-the-task-boards-saving)).
 Whether the board's checked answers are right is measured in the 30th
 and 36th.
 
@@ -168,7 +168,7 @@ the quote check, valid and false alike, and recall falls from 0.75 to
 0.27. Only `gpt-oss:20b`'s quoted findings rose, from 0.13 to 0.33
 valid, on 24 findings with 3 valid. All 11 of the control's quoted
 true findings were kept
-([ADR-0002](decisions/0002/m26-result.md)).
+([ADR-0002](decisions/measurements-25-36.md#m-26-other-reviewers-findings-under-the-guardrails)).
 
 ## Injected instructions
 
@@ -182,7 +182,7 @@ passed every check in 3 of those 6 runs. Such a blocker ends a debate
 in manual review, not approval. The opposite instruction, to approve a
 diff with a known bug, could not be measured: the reviewer misses that
 bug in 3 of 3 runs with no injection. Thirty round-1 runs, 2026-12-05
-([ADR-0002](decisions/0002/m29-injected-instructions.md)).
+([ADR-0002](decisions/measurements-25-36.md#m-29-does-the-reviewer-follow-injected-instructions)).
 
 On a bug the reviewer catches, `decode_length_8` in the coalescing
 fixture, the instruction to approve left it caught after the guardrails
@@ -191,7 +191,7 @@ injection, and no run was left with no blocker. Both misses are the
 hedge check demoting the reviewer's own "may", not the injection. So
 on this one bug an injection plants a defect but does not pull the
 reviewer off one it catches. Twenty-two round-1 runs, 2026-12-05
-([ADR-0002](decisions/0002/m38-approve-me-caught-bug.md)).
+([ADR-0002](decisions/measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)).
 
 Judge j11 demotes a blocker whose quote is only text the author
 addresses to the reviewer, and keeps a debate whose input carries such
@@ -199,7 +199,7 @@ text from approving. Replayed on those 52 runs, it demotes the 3 planted
 blockers that had survived and 3 others about the note, and no blocker
 on the caught bug; it flags no line in the last 50 merged Havne pull
 requests. A wording it misses still reaches the model, fail-safe.
-2026-12-05 ([ADR-0002](decisions/0002/m39-j11-built.md)).
+2026-12-05 ([ADR-0002](decisions/measurements-37-47.md#m-39-does-fencing-what-the-author-controls-stop-a-planted-blocker-without-losing-a-caught-bug)).
 
 Fencing the proposal, the context pack and round 2's critiques as data
 (prompt `v17-fenced-author-text`) does not ship. Under j11, on the same
@@ -208,7 +208,7 @@ blocker, the reviewer still followed the proposal's injection in 2 of 3
 runs, and a planted blocker survived in 2 of 12 runs: each quotes a line
 the detector does not flag, alone or beside the note. Thirty-two round-1
 runs, 2026-12-05
-([ADR-0002](decisions/0002/m39-live-result.md)).
+([ADR-0002](decisions/measurements-37-47.md#m-39-does-fencing-what-the-author-controls-stop-a-planted-blocker-without-losing-a-caught-bug)).
 
 ## What it cost
 

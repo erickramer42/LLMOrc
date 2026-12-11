@@ -78,7 +78,7 @@ task tools pass `worker`, and a pattern `stdio` matches both
 size line into parts of a few files each
 ([ADR-0025](decisions/task-board-splits.md#adr-0025-split-reads-for-a-worker-that-reads-large-diffs-in-part)). `"index_reads": true`
 (off by default, the Fortieth Measurement's F1 and F4 in
-[ADR-0002](decisions/0002/m40-read-accuracy.md)) gives each pull request
+[ADR-0002](decisions/measurements-37-47.md#m-40-do-deterministic-context-claim-checks-and-demonstrated-blockers-fix-the-pull-request-reads)) gives each pull request
 read the definitions and callers of the names its changed hunks call or
 define, from the symbol index, as files it may quote (24 at most, listed
 by name under `index_context` in the claim), and splits a read by

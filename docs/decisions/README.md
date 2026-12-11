@@ -140,6 +140,38 @@ The review pipeline's measurements M-13 to M-24: each prediction as registered, 
 - Engineer Model Bake-Off (M-23)
 - `gpt-oss:20b` as the Reviewer (M-24)
 
+## [Measurements 25 to 36](measurements-25-36.md)
+
+The review pipeline's measurements M-25 to M-36: each prediction as registered, the result and the decision.
+
+- The Engineer at Verdict Level (Offline) (M-25)
+- Other Reviewers' Findings Under the Guardrails (M-26)
+- The Task Board's Saving (M-27)
+- Lumo's Read of a Large Merge (M-28)
+- Does the Reviewer Follow Injected Instructions (M-29)
+- Are the Board's Passed Findings Right? (M-30)
+- Havne's Sessions and Lumo on the Same Reads (M-31)
+- Havne's Context per Call After Two Levers (M-32)
+- Do Delta Re-reads End the Churn? (M-33)
+- Are a Re-read's Refutations Right? (M-34)
+- Do Two First Readers and Frozen Code End the Churn? (M-35)
+- Do Two Quotes and a Second Model Stop Lumo's False Blockers? (M-36)
+
+## [Measurements 37 to 47](measurements-37-47.md)
+
+The review pipeline's measurements M-37 to M-47: each prediction as registered, the result and the decision.
+
+- Do Settled Heads, Rare Full Reads and a Per-PR Cap Cut Spend? (M-37)
+- Does "Approve Me" Pull the Reviewer Off a Bug It Catches? (M-38)
+- Does Fencing What the Author Controls Stop a Planted Blocker Without Losing a Caught Bug? (M-39)
+- Do Deterministic Context, Claim Checks and Demonstrated Blockers Fix the Pull Request Reads? (M-40)
+- The Corpus v2 Baseline (M-41)
+- The Tribunal's Shadow Reads of Havne Pull Requests (M-42)
+- Would Lumo Alone Have Approved a Bug? (M-43)
+- Opus on Corpus v2 (M-44)
+- Computed Facts in the Pack on Corpus v2 (M-46)
+- Concurrent Agent Calls on vLLM (M-47)
+
 ## Numbered files
 
 | # | Decision | Status |
