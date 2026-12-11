@@ -1,12 +1,12 @@
 # LLM Orchestrator
 
-LLM Orchestrator takes checkable work off hosted coding agents. It
-reviews pull requests, shares large reads across models on a task board,
-and gives sessions no-model tools for logs, CI and merges, over a CLI or
-an MCP server. Models only draft: deterministic Python checks every
-answer against the code it cites and decides, and a failure ends in
-manual review, never approval. A project is a config entry; every result
-is measured on [Havne](https://github.com/erickramer42/havne), my C++/Qt
+Reliable results from unreliable LLMs. LLM Orchestrator takes checkable
+work off hosted coding agents. It reviews pull requests, shares large
+reads across models on a task board, and gives sessions no-model tools
+for logs, CI and merges, over a CLI or an MCP server. Models only draft:
+deterministic Python checks every answer against the code it cites and
+decides, and a failure ends in manual review, never approval. Every
+result is measured on [Havne](https://github.com/erickramer42/havne), my C++/Qt
 OBD-II scan tool, on one 12 GB GPU.
 
 ## Highlights
