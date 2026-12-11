@@ -61,6 +61,13 @@ Each is registered in ADR-0002 with its prediction before any sample.
   blockers valid (86%), mean recall 0.576 (local stage 1: 32%, 0.164),
   every prediction held. Sets the hosted target per bug class for the
   46th; nothing ships.
+- **46th:** ADR-0069's computed DIFF FACTS lines in the local reviewer's
+  pack on corpus v2, 9 fixtures by 5 runs; registered, sampling
+  2026-12-11. Ships at target recall 0.30 or more, valid share at least
+  32% and at most 0.75 false blockers per run.
+- **47th:** concurrent agent calls on vLLM (RTX 3060, Qwen3-4B AWQ),
+  recorded 2026-12-11: the engineer's call overlaps fully, round-1
+  median B/A 0.91, outside the predicted 0.55 to 0.85; stays at 1 slot.
 
 ## Known limitations
 

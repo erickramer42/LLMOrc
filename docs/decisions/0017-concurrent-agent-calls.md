@@ -1,7 +1,7 @@
 # ADR-0017: Concurrent Agent Calls
 
 Date: 2026-12-03
-Status: Accepted (built; not yet run live)
+Status: Accepted (run live on vLLM in the forty-seventh measurement)
 
 ## Context
 

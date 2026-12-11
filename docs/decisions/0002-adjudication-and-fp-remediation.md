@@ -84,7 +84,7 @@ results; changes made after seeing data are dated amendments.
 | [Forty-Third Measurement: Would Lumo Alone Have Approved a Bug?](0002/m43-lumo-alone-backtest.md) | 2026-12-10 | Lumo's reads of unlabeled Havne pull requests in the thirty-seventh's window, scored from records: does a head Lumo reads in full with no blocker hold a bug a later commit fixes? | Registered, not scored |
 | [Forty-Fourth Measurement: Opus on Corpus v2](0002/m44-opus-corpus-v2.md) | 2026-12-10 | Opus's round-1 reviews of corpus v2's nine fixtures, 3 runs each through the headless CLI on the forty-first's request bytes, labeled by hand before scoring: valid share and recall per known bug beside the local reviewer's first stage | 24 of 28 stored blockers valid (86%), mean recall 0.576 against the local reviewer's 0.164; every prediction held, nothing ships ([result](0002/m44-result.md)) |
 | [Forty-Sixth Measurement: Computed Facts in the Pack on Corpus v2](#forty-sixth-measurement-computed-facts-in-the-pack-on-corpus-v2) | 2026-12-11 | The local reviewer on corpus v2 with ADR-0069's DIFF FACTS section on, 9 fixtures by 5 runs, labeled before scoring, against the forty-first's first stage: recall on the five bugs that get a target fact, valid share and false blockers | Registered, not run |
-| [Forty-Seventh Measurement: Concurrent Agent Calls on vLLM](#forty-seventh-measurement-concurrent-agent-calls-on-vllm) | 2026-12-11 | Round wall time with the reviewer's and engineer's calls in sequence or at once, on vLLM in WSL on the 12 GB GPU, 6 bridge-fixture debates per arm | Registered, not run |
+| [Forty-Seventh Measurement: Concurrent Agent Calls on vLLM](#forty-seventh-measurement-concurrent-agent-calls-on-vllm) | 2026-12-11 | Round wall time with the reviewer's and engineer's calls in sequence or at once, on vLLM in WSL on the 12 GB GPU, 6 bridge-fixture debates per arm | Round-1 median B/A 0.91, outside 0.55 to 0.85: the engineer overlaps fully but is a quarter of a round; stays at 1 slot |
 
 ## Context
 
@@ -153,7 +153,7 @@ without new false blockers.
 
 ## Forty-Seventh Measurement: Concurrent Agent Calls on vLLM
 
-**Status (2026-12-11): registered, not run.**
+**Status (2026-12-11): recorded; the prediction missed, the recommendation stays at 1 slot. Registered e81622918fa732e277c3983f6f136e5b92512fe5.**
 
 **Why.** [ADR-0017](0017-concurrent-agent-calls.md) lets a round send
 the reviewer's and the engineer's calls at once (`LLMORCH_MAX_INFLIGHT_CALLS`
@@ -193,3 +193,30 @@ docs recommend 2 slots on a batching server.
   stays 1, so the Ollama request pin and the committed records are
   unchanged.
 - Otherwise: recorded, the recommendation stays 1.
+
+### Result
+
+Ran 2026-12-11, 12 debates (records `20261211_181121` to `182719`), all
+with debate fingerprint `8e76794ac4946aab`; the worktree moved from
+`e816229` to `db79b9e` mid-sample, a change that leaves request bytes the
+same with facts off. No agent failures in either arm; one B run retried its
+reviewer once.
+
+| Metric | Predicted | A, 1 slot | B, 2 slots |
+|---|---|---|---|
+| Round-1 `wall_s`, median | B/A 0.55 to 0.85 | 64.4 s | 58.8 s (B/A 0.91) |
+| Round-1 `wall_s`, runs | | 87.4, 40.3, 66.4, 62.5, 71.3, 51.7 | 30.4, 66.5, 63.5, 282.8, 54.1, 37.8 |
+| Agent failures | B no more than A | 0 | 0 |
+
+**Reading.** The overlap works: in every B round, round wall equals the
+reviewer's call to within 0.1 s, so the engineer's call (13 to 20 s in
+both arms) runs entirely under it, and the reviewer decodes as fast beside
+it (3,717 tokens in 66.5 s in B, 3,727 in 68.9 s in A). The ceiling is the
+engineer's share of a sequential round, about a quarter here, and the
+reviewer's own length (1,517 to 14,620 tokens per round) varies far more
+than that, so 6 debates per arm do not show it in the median. The
+prediction missed: it did not size the engineer's share.
+
+**Decision.** The ratio is above 0.85: the recommendation stays at 1 slot
+and no doc changes. On a batching server, 2 slots save at most the
+engineer's call per round and cost nothing measured here.
