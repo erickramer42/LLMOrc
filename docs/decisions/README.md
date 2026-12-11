@@ -1,6 +1,22 @@
 # Architecture Decision Records
 
-One decision per record. Records are never rewritten: a new record supersedes the old one, and the old Status points at it.
+A decision is an entry in an area file under this folder. A new ADR is an entry in its area file, never a new file. A changed decision is rewritten in place; git holds the old text.
+
+**Area file** `<area>.md`: `# <Area>`, one scope line, then entries `## ADR-NNNN: <title>`. Each entry has a `Status: Accepted` or `Status: Superseded by ADR-NNNN` line and a `Date: YYYY-MM-DD` line (the decision's first date), then the decision and why, in present tense. A superseding entry has a `Supersedes: ADR-NNNN` line under its Date.
+
+**Measurements** live in `measurements*.md` as `## M-NN: <title>` with a Status line, a `Registered: <full sha>` line (the commit that put the prediction in before the first sample), the prediction, the result and the decision.
+
+**This index** lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement). The numbered files not yet folded into an area file stay in the table below until they are gone.
+
+`python scripts/adr_check.py` checks the numbers, Status lines, supersede links, measurement shas and this index (ADR-0067).
+
+## [Repo Process](repo-process.md)
+
+How this repository records decisions and checks itself.
+
+- ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
+
+## Numbered files
 
 | # | Decision | Status |
 |---|---|---|
@@ -21,7 +37,7 @@ One decision per record. Records are never rewritten: a new record supersedes th
 | [0015](0015-web-api-and-dashboard.md) | A Web API and Dashboard Beside the MCP Endpoint | Accepted |
 | [0016](0016-project-profiles.md) | Project Profiles | Accepted |
 | [0017](0017-concurrent-agent-calls.md) | Concurrent Agent Calls | Accepted |
-| [0018](0018-adr-size-cap.md) | ADR Size Cap | Accepted |
+| [0018](0018-adr-size-cap.md) | ADR Size Cap | Superseded by ADR-0067 |
 | [0019](0019-blocker-cause.md) | A Blocker Quotes Its Cause | Accepted |
 | [0020](0020-rule-files-pinned-at-post.md) | Rule Files Pinned at Post | Accepted |
 | [0021](0021-pull-request-reads-first.md) | Pull Request Reads First | Superseded by ADR-0050 |

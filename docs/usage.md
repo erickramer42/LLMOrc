@@ -15,7 +15,7 @@ pip install -r requirements.txt                 # core: requests
 pip install -r requirements-mcp.txt             # the MCP server
 python -m unittest discover -s tests            # no model needed
 python -m unittest discover -s tests_mcp
-python scripts/adr_check.py                     # ADR size cap, its ratchet, supersede links, the README index
+python scripts/adr_check.py                     # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067)
 python scripts/docs_size.py check|count           # Markdown file and line caps and ratchet (ADR-0066); count prints files, lines, files over 300
 ```
 

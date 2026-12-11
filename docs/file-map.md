@@ -22,7 +22,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `eval_harness/` | The measurement runners, scorers and hand labels behind ADR-0002 |
 | `scripts/` | `run_tasks.py`, `main_pull.py`, `approve_at_green.py` and its launcher `aag_launch.ps1`, `token_burn.py`, `comment_check.py`, `adr_check.py`, `docs_size.py`, the pr-watch alert |
 | `tests/`, `tests_mcp/` | The regression suite (a fake model at the HTTP layer) and the server's tests |
-| `docs/decisions/` | The ADRs and their README index; ADR-0002 is the measurement log |
+| `docs/decisions/` | The ADRs, as area files and numbered files not yet folded, and their README index; `repo-process.md` holds how the repository records decisions; ADR-0002 is the measurement log |
 | `docs/approval-rules/` | Each project's standing approval rule, in a commit signed by the pinned key (ADR-0063) |
 | `docs/fixtures/` | Fixtures behind committed records: the bridge diff, corpora, red-team inputs, judge cases, recorded CI answers and job logs (`agent_ci/`, `agent_flakes/`), ninja and ctest logs from a Linux host and through a terminal (`agent_run_remote/`) |
 | `coach_artifacts/`, `probe_logs/` | Committed decision and measurement records |

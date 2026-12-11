@@ -1,73 +1,63 @@
 #!/usr/bin/env python3
-"""ADR files under docs/decisions: a size cap, a ratchet on the files already over it, supersede links and the README index."""
+"""ADRs under docs/decisions, as numbered files and as area-file entries: unique numbers, Status lines, supersede links, measurement shas and the README index."""
 import re
+import subprocess
 import sys
 from pathlib import Path
 
-CAP = 200
 FOLDER = "docs/decisions"
 INDEX = f"{FOLDER}/README.md"
-RATCHET = {
-    "docs/decisions/0002/m04-context-pack-injection.md": 291,
-    "docs/decisions/0002/m06-v6-baseline.md": 204,
-    "docs/decisions/0002/m11-transcript-protocol-v10.md": 204,
-    "docs/decisions/0002/m12-feedback-section-v11.md": 239,
-    "docs/decisions/0002/m14-corpus-baseline.md": 235,
-    "docs/decisions/0002/m15-corpus-replay.md": 263,
-    "docs/decisions/0002/m17-repair-pass.md": 276,
-    "docs/decisions/0002/m18-repair-successor.md": 514,
-    "docs/decisions/0002/m19-removal-defects-round-1.md": 418,
-    "docs/decisions/0002/m20-field-writers.md": 474,
-    "docs/decisions/0002/m21-per-file-layer-notes.md": 339,
-    "docs/decisions/0002/m22-reviewer-bake-off.md": 217,
-    "docs/decisions/0002/m26-other-reviewers-findings.md": 221,
-    "docs/decisions/0006-task-board.md": 623,
-    "docs/decisions/0013-pr-reviews.md": 1051,
-}
-ADVICE = ("move the new text into a section file of its own under the ADR's folder, "
-          "or write a new short ADR that supersedes this one (ADR-0018)")
 HEAD_LINES = 12
 SUPERSEDES = re.compile(r"^Supersedes: (ADR-\d{4}(?:, ADR-\d{4})*)\s*$", re.MULTILINE)
 SUPERSEDED = re.compile(r"^Status: Superseded by (ADR-\d{4}\b.*)$", re.MULTILINE)
 STATUS = re.compile(r"^Status: (.+?)\s*$", re.MULTILINE)
+REGISTERED = re.compile(r"^Registered: (\S+)\s*$", re.MULTILINE)
+SHA = re.compile(r"[0-9a-f]{40}")
+ENTRY = re.compile(r"^## (ADR-\d{4}|M-\d{2,}): .+$", re.MULTILINE)
 ROW = re.compile(r"^\| \[(\d{4})\]\(([^)]*)\) \|.*\| ([^|]*?) \|$", re.MULTILINE)
+SECTION = re.compile(r"^## \[[^\]]+\]\(([^)]*)\)\s*$")
+BULLET = re.compile(r"^- .+ \((\d{4}|M-\d{2,})\)\s*$")
 
 
-def line_count(path: Path) -> int:
-    return len(path.read_text(encoding="utf-8").splitlines())
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
 
 
-def size_problems(root: Path, ratchet=RATCHET, cap=CAP) -> list:
-    out, seen = [], set()
-    for path in sorted((root / FOLDER).rglob("*.md")):
-        rel = path.relative_to(root).as_posix()
-        if rel == INDEX:
-            continue
-        n = line_count(path)
-        limit = ratchet.get(rel)
-        if limit is None:
-            if n > cap:
-                out.append(f"{rel}: {n} lines, over the {cap}-line cap: {ADVICE}")
-            continue
-        seen.add(rel)
-        if n > limit:
-            out.append(f"{rel}: {n} lines, over its ratchet of {limit}: it can't grow; {ADVICE}")
-        elif n <= cap:
-            out.append(f"{rel}: {n} lines, within the cap: remove its RATCHET entry in scripts/adr_check.py")
-        elif n < limit:
-            out.append(f"{rel}: {n} lines, under its ratchet of {limit}: set its RATCHET entry "
-                       f"in scripts/adr_check.py to {n}")
-    for rel in sorted(set(ratchet) - seen):
-        out.append(f"{rel}: in RATCHET but not an ADR file: remove its entry in scripts/adr_check.py")
+def numbered_files(root: Path) -> list:
+    return sorted((root / FOLDER).glob("[0-9][0-9][0-9][0-9]-*.md"))
+
+
+def area_files(root: Path) -> list:
+    return [p for p in sorted((root / FOLDER).glob("*.md"))
+            if p.name != "README.md" and not p.name[:4].isdigit()]
+
+
+def entries(root: Path) -> list:
+    out = []
+    for path in area_files(root):
+        text = read(path)
+        marks = list(ENTRY.finditer(text))
+        for i, mark in enumerate(marks):
+            end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+            out.append((mark.group(1), path.name, text[mark.start():end]))
     return out
 
 
-def heads(root: Path) -> dict:
-    out = {}
-    for path in sorted((root / FOLDER).glob("[0-9][0-9][0-9][0-9]-*.md")):
-        lines = path.read_text(encoding="utf-8").splitlines()[:HEAD_LINES]
-        out[path.name[:4]] = "\n".join(lines)
-    return out
+def adrs(root: Path) -> list:
+    out = [(f"ADR-{p.name[:4]}", p.name, "\n".join(read(p).splitlines()[:HEAD_LINES]))
+           for p in numbered_files(root)]
+    return out + [e for e in entries(root) if e[0].startswith("ADR-")]
+
+
+def measurements(root: Path) -> list:
+    return [e for e in entries(root) if e[0].startswith("M-")]
+
+
+def unique(root: Path) -> dict:
+    found = {}
+    for ident, name, text in adrs(root):
+        found.setdefault(ident[4:], []).append((name, text))
+    return found
 
 
 def superseded_ones(head: str) -> list:
@@ -79,8 +69,28 @@ def superseders(head: str) -> list:
     return re.findall(r"ADR-(\d{4})", status.group(1)) if status else []
 
 
+def number_problems(root: Path) -> list:
+    out, seen = [], {}
+    for ident, name, _ in adrs(root) + measurements(root):
+        seen.setdefault(ident, []).append(name)
+    for ident, names in sorted(seen.items()):
+        if len(names) > 1:
+            out.append(f"{ident} appears {len(names)} times, in {', '.join(names)}: keep one, "
+                       f"and renumber the other to the next free number")
+    return out
+
+
+def status_problems(root: Path) -> list:
+    out = []
+    for ident, name, text in adrs(root) + measurements(root):
+        if not STATUS.search(text):
+            out.append(f"{ident} in {name} has no Status line: add `Status: Accepted` under its title")
+    return out
+
+
 def supersede_problems(root: Path) -> list:
-    found, out = heads(root), []
+    found = {num: places[0][1] for num, places in unique(root).items()}
+    out = []
     for num, head in sorted(found.items()):
         for old in superseded_ones(head):
             if old not in found:
@@ -95,6 +105,30 @@ def supersede_problems(root: Path) -> list:
     return out
 
 
+def git_status(root: Path, *args) -> int:
+    try:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True).returncode
+    except OSError:
+        return 128
+
+
+def measurement_problems(root: Path) -> list:
+    out = []
+    for ident, name, text in measurements(root):
+        found = REGISTERED.search(text)
+        sha = found.group(1) if found else ""
+        if not SHA.fullmatch(sha):
+            out.append(f"{ident} in {name} has no `Registered: <full sha>` line: add the 40-character "
+                       f"sha of the commit that put its prediction in before the first sample")
+        elif git_status(root, "cat-file", "-e", f"{sha}^{{commit}}") != 0:
+            out.append(f"{ident} in {name} registers {sha[:12]}, which isn't a commit here: "
+                       f"fix the sha, or fetch full history (git fetch --unshallow)")
+        elif git_status(root, "merge-base", "--is-ancestor", sha, "HEAD") != 0:
+            out.append(f"{ident} in {name} registers {sha[:12]}, which isn't an ancestor of HEAD: "
+                       f"register the prediction on this branch before its first sample")
+    return out
+
+
 def short_status(head: str):
     found = STATUS.search(head)
     if not found:
@@ -105,18 +139,25 @@ def short_status(head: str):
     return re.split(r"[.;(]", text)[0].strip()
 
 
-def index_problems(root: Path) -> list:
-    found, out = heads(root), []
-    index = root / INDEX
-    if not index.is_file():
-        return [f"{INDEX}: missing: add the index, one row per ADR file: | [0001](0001-name.md) | Title | Accepted |"]
-    rows = {}
-    for num, link, status in ROW.findall(index.read_text(encoding="utf-8")):
-        rows[num] = (link, status)
+def parse_index(text: str):
+    rows = {num: (link, status) for num, link, status in ROW.findall(text)}
+    sections, current = {}, None
+    for line in text.splitlines():
+        head = SECTION.match(line)
+        if head:
+            current = sections.setdefault(head.group(1), [])
+        elif line.startswith("#"):
+            current = None
+        elif current is not None and BULLET.match(line):
+            current.append(BULLET.match(line).group(1))
+    return rows, sections
+
+
+def numbered_index_problems(root: Path, rows: dict) -> list:
+    out = []
+    found = {f"{p.name[:4]}": "\n".join(read(p).splitlines()[:HEAD_LINES]) for p in numbered_files(root)}
     for num, head in sorted(found.items()):
         want = short_status(head)
-        if want is None:
-            out.append(f"ADR-{num} has no Status line: add `Status: Accepted` under its Date line")
         if num not in rows:
             out.append(f"ADR-{num} is not in {INDEX}: add a row `| [{num}](<file>) | <title> | {want or 'Accepted'} |`")
             continue
@@ -130,15 +171,45 @@ def index_problems(root: Path) -> list:
     return out
 
 
+def area_index_problems(root: Path, sections: dict) -> list:
+    out = []
+    files = {p.name: [i[4:] if i.startswith("ADR-") else i for i, n, _ in entries(root) if n == p.name]
+             for p in area_files(root)}
+    for name, ids in sorted(files.items()):
+        if name not in sections:
+            out.append(f"{name} is not in {INDEX}: add `## [<Area>]({name})`, its scope line, "
+                       f"and a bullet `- <title> (<id>)` per entry")
+            continue
+        for ident in ids:
+            if ident not in sections[name]:
+                out.append(f"{name} entry {ident} is not in {INDEX}: add `- <title> ({ident})` under its section")
+        for ident in sorted(set(sections[name]) - set(ids)):
+            out.append(f"{INDEX}: {name} lists {ident}, which has no entry there: remove the bullet, or restore the entry")
+    for name in sorted(set(sections) - set(files)):
+        out.append(f"{INDEX}: section links {name}, which isn't an area file: fix the link, or restore the file")
+    return out
+
+
+def index_problems(root: Path) -> list:
+    index = root / INDEX
+    if not index.is_file():
+        return [f"{INDEX}: missing: add the index, one row per numbered ADR file: | [0001](0001-name.md) | Title | Accepted |"]
+    rows, sections = parse_index(read(index))
+    return numbered_index_problems(root, rows) + area_index_problems(root, sections)
+
+
+CHECKS = (number_problems, status_problems, supersede_problems, measurement_problems, index_problems)
+
+
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
     root = Path(args[0]) if args else Path(__file__).resolve().parent.parent
-    problems = size_problems(root) + supersede_problems(root) + index_problems(root)
+    problems = [p for check in CHECKS for p in check(root)]
     for problem in problems:
         print(problem)
     if problems:
         return 1
-    print(f"adr: every ADR file within the {CAP}-line cap or its ratchet; supersede links agree; the index matches")
+    print("adr: every number once, a Status on each, supersede links agree, measurements registered, the index matches")
     return 0
 
 
