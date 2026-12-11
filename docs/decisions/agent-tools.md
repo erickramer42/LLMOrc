@@ -1,6 +1,6 @@
 # Agent Tools
 
-The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names and the moves check. The pull request and CI commands are in [agent-tools-github.md](agent-tools-github.md), the merge, fix, restack and release commands in [agent-tools-fixes.md](agent-tools-fixes.md).
+The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check and a lane's start footer and coordination row. The pull request and CI commands are in [agent-tools-github.md](agent-tools-github.md), the merge, fix, restack and release commands in [agent-tools-fixes.md](agent-tools-fixes.md).
 
 ## ADR-0007: Deterministic Tools for Hosted Agents
 
@@ -98,3 +98,27 @@ A split of a large file by purpose must only move code: each removed line is add
 - **Exit status.** 1 when a removed line does not come back, or when more added lines are new than `--max-new` allows; 0 otherwise, new lines listed but not failing; 2 when the repository or range cannot be read, or the diff's file sections do not match its file list.
 
 The check is on the multiset, not on order: a shuffled block, or a line moved into the wrong function, passes, and a line removed in one place and added in another counts as moved even when the two were never the same code (a common `}`). Reading the new lines and building the head remain the reviewer's.
+
+## ADR-0070: A Lane's Start Footer and One Coordination Row, Without a Model
+
+Status: Accepted
+Date: 2026-12-11
+
+A project that runs several agent lanes repeats two chores every session: writing each lane's start footer (the terminal rule, where to read, the tools line) by hand, and editing one row of the shared coordination table. Both are text assembly and a table edit, so code does them and a hand-typed footer cannot drift from the one before it.
+
+Both commands read `lanes.json` in the project's profile folder (the `profile` entry of its `projects.json` project); no project is named in code. The file holds `template`, a list of lines, and `board`, the table's place and limits. A missing file, a template without `{lane}` or `{task}`, or a placeholder it does not know is refused with the fix.
+
+`python -m agent_tools brief --lane L --task-file F [--project P]` prints the template's lines with the lane's name, the task file's text and `{tools_dir}`, the checkout the command runs from.
+
+- **One pass.** Each placeholder is replaced once, in one pass, so a `{lane}` inside the task stays text.
+- **Refused.** A lane name with a space, a task file that is missing or empty.
+
+`python -m agent_tools board set-row <key> <text> [--project P] [--apply] [--dry-run]` replaces one row of the table under the `board.section` heading.
+
+- **The key.** A row's first cell, exactly (a ref such as `lane [162aa8]` is part of it). The header, the rule row and rows below the table's first blank line are not keys. An unknown key is refused with the keys it has; a key on two rows is refused with both line numbers.
+- **The text.** A plain text replaces the row's last cell. A text starting with `|` is the whole row, and its first cell must be the key. A `|` inside a cell, a line break and a row over `board.max_line_chars` are refused.
+- **The file.** A file with more than `board.max_lines` lines is refused with its count, before any edit, so the edit never grows the file past the limit its hook enforces. Every other line is written back byte for byte, order and line endings included.
+- **Dry run.** The output is the unified diff. A file git tracks is written only with `--apply`; one it does not track (a shared state folder outside any repository) is written at once, and `--dry-run` writes nothing in either case.
+- **Exit status.** 0 for a diff shown or written, 2 for a refusal.
+
+Each refusal and the byte-for-byte rule have a test that fails when its check is removed (the one-pass replacement, the line endings, the tracked dry run, the duplicate key, the blank-line end of the table, the line limit). The footer and the rows in the tests are copied from a project's real start message and coordination edits. `agent_tools` is at 0.20.0.

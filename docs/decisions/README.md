@@ -114,13 +114,14 @@ The headless worker pool's budget, ledger and reply parsing, and the local tribu
 
 ## [Agent Tools](agent-tools.md)
 
-The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names and the moves check.
+The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check and a lane's start footer and coordination row.
 
 - Deterministic Tools for Hosted Agents (0007)
 - The Usage Log Names Its Caller (0053)
 - Run a Build or Test Command, Keep Its Log, Print a Summary (0039)
 - The Tests a Change Names (0041)
 - Whether a Change Only Moves Lines (0046)
+- A Lane's Start Footer and One Coordination Row, Without a Model (0070)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 

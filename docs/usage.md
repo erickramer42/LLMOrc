@@ -186,7 +186,8 @@ Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-determ
 [ADR-0058](decisions/agent-tools-fixes.md#adr-0058-a-pull-requests-fix-plan-dry-run-first) and
 [ADR-0059](decisions/agent-tools-fixes.md#adr-0059-a-pull-requests-fix-applied) for `fix-pr`,
 [ADR-0060](decisions/agent-tools-github.md#adr-0060-a-tests-or-jobs-ci-history-on-a-branch) for `flake-history`,
-[ADR-0061](decisions/agent-tools-fixes.md#adr-0061-restacking-a-branch-after-its-parent-squash-merged) for `restack`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0061](decisions/agent-tools-fixes.md#adr-0061-restacking-a-branch-after-its-parent-squash-merged) for `restack`,
+[ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -212,6 +213,8 @@ python -m agent_tools fix-pr <pr> --apply   # runs that plan in the config's fix
 python -m agent_tools flake-history <case|job> [--branch main] [--runs 10] [--project P]   # each recent commit of the branch: pass or fail, the first red, whether pull request CI runs the job, one known-flakes line drafted and not written
 python -m agent_tools restack <branch> [--onto main] [--name N] [--project P]   # a stacked branch replayed onto main without the commits a squash merge already put there: kept and dropped commits, the first conflict's files, the old pull request; a dry run
 python -m agent_tools restack <branch> --apply   # pushes the replay to a fresh branch (no force, never main) and opens a pull request with the old title and body; never closes the old one
+python -m agent_tools brief --lane <name> --task-file <file> [--project <name>]   # the lane's start footer from the profile's lanes.json: the template with the lane, the task and the tools checkout; no model
+python -m agent_tools board set-row <key> <text> [--project <name>] [--apply] [--dry-run]   # one row of the coordination table, found by its first cell, replaced in place; refuses an unknown key or a file past its line limit; a tracked file is a dry run until --apply
 ```
 
 Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2 for each):

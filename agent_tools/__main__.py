@@ -13,7 +13,8 @@ _PACKAGE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
-from agent_tools import (VERSION, affected, build_log, ci, conflicts, ctest_log,  # noqa: E402
+from agent_tools import (VERSION, affected, board_rows, brief, build_log, ci, conflicts,  # noqa: E402
+                         lane_config, ctest_log,
                          findings, fix_pr, flake_history, fix_pr_plan, moves, mutants, ninja_state, prs,
                          pytest_log, release, release_plan, restack, review, runlog, unittest_log,
                          usage_log, where)
@@ -589,14 +590,59 @@ def restack_command(args) -> int:
     return restack.status(plan)
 
 
+def _lane_project(name):
+    try:
+        return review.project(name)
+    except review.ReviewError as exc:
+        raise lane_config.LaneConfigError(str(exc)) from None
+
+
+def brief_command(args) -> int:
+    try:
+        footer = brief.build(_lane_project(args.project), args.lane, args.task_file)
+    except lane_config.LaneConfigError as exc:
+        print(f"cannot brief: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json({"lane": args.lane, "footer": footer}, 0)
+    print(footer)
+    return 0
+
+
+def board_command(args) -> int:
+    if args.board_command != "set-row":
+        print("board takes a subcommand: set-row <key> <text>", file=sys.stderr)
+        return 2
+    try:
+        proj = _lane_project(args.project)
+        edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text)
+        if args.apply or not (args.dry_run or edit.tracked):
+            board_rows.write(edit)
+    except (lane_config.LaneConfigError, OSError, UnicodeDecodeError) as exc:
+        print(f"cannot set the row: {exc}", file=sys.stderr)
+        return 2
+    held = "" if edit.written else (
+        "dry run: nothing written" + ("" if args.dry_run else "; the file is tracked, pass --apply to write it"))
+    if args.json:
+        return _json({"key": edit.key, "line": edit.line_no, "old": edit.old, "new": edit.new,
+                      "written": edit.written, "diff": board_rows.diff(edit), "note": held}, 0)
+    print("\n".join(board_rows.diff(edit) + ([held] if held else [])))
+    return 0
+
+
 def _json(payload: dict, status: int) -> int:
     payload["version"] = VERSION
     print(json.dumps(payload, indent=1, default=str))
     return status
 
 
+def _leaves(parent):
+    nested = getattr(parent, "nested", None)
+    return list(nested.choices.values()) if nested else [parent]
+
+
 def _add_common(sub) -> None:
-    for name, p in sub.choices.items():
+    for name, p in ((n, leaf) for n, parent in sub.choices.items() for leaf in _leaves(parent)):
         p.add_argument("--json", action="store_true")
         if name != "usage":
             p.add_argument("--caller", help=f"who calls, for the usage log (default: "
@@ -706,6 +752,19 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     r.add_argument("--name", help="the fresh branch --apply pushes (default <branch>-restack)")
     r.add_argument("--project", help="the projects.json project (default: the one with github)")
     r.add_argument("--apply", action="store_true", help="push the fresh branch (no force) and open its pull request")
+    b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file")
+    b.add_argument("--lane", required=True, help="the lane's name, one word")
+    b.add_argument("--task-file", required=True, help="a file holding the lane's task")
+    b.add_argument("--project", help="the projects.json project (default: the one with github)")
+    d = sub.add_parser("board", help="Edit the project's coordination table")
+    d.nested = d.add_subparsers(dest="board_command")
+    sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "
+                                             "run when the file is tracked")
+    sr.add_argument("key", help="the row's first cell, the lane name exactly")
+    sr.add_argument("text", help="the Task cell's new text, or a whole row starting with |")
+    sr.add_argument("--project", help="the projects.json project (default: the one with github)")
+    sr.add_argument("--apply", action="store_true", help="write a tracked file too")
+    sr.add_argument("--dry-run", action="store_true", help="show the diff and write nothing")
     _add_common(sub)
     return parser, tuple(sub.choices)
 
@@ -730,7 +789,8 @@ def dispatch(args) -> int:
             "affected": affected_command, "moves": moves_command,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
-            "flake-history": flake_history_command, "restack": restack_command}[args.command](args)
+            "flake-history": flake_history_command, "restack": restack_command,
+            "brief": brief_command, "board": board_command}[args.command](args)
 
 
 def main(argv=None) -> int:
