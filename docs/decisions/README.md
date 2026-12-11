@@ -68,3 +68,4 @@ One decision per record. Records are never rewritten: a new record supersedes th
 | [0062](0062-pr-watch-withdraws-ended-pull-requests.md) | pr-watch Withdraws the Board Work of Merged and Closed Pull Requests | Accepted |
 | [0063](0063-standing-approval-rule.md) | Approve at Green Only Under a Signed Standing Rule | Accepted |
 | [0064](0064-pool-keeps-the-replies-the-parser-discarded.md) | The Pool Keeps the Replies the Parser Discarded | Accepted |
+| [0065](0065-comment-check-languages-and-rules.md) | The Comment Check Covers TypeScript, PowerShell and YAML, ASCII Comments and Module Docstrings | Accepted |

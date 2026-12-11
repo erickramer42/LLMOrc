@@ -822,6 +822,12 @@ changed.
   characters is cut in the pool with its items kept. Of 9 paid reads
   that lapsed from 12-03 to 12-06, 8 were the parse and 1 the note.
   Tests 737.
+- The comment check covers TypeScript, PowerShell and YAML (ADR-0065):
+  `scripts/comment_check.py` refuses an added comment line in `.ts`, `.tsx`,
+  `.ps1`, `.yml` and `.yaml` too, a non-ASCII character in any added comment
+  line, and a changed Python module docstring of more than one line.
+  Directives added: `eslint-`, `@ts-expect-error`, `@ts-ignore`,
+  `prettier-ignore`. No test count changes; `selftest` pins each case.
 
 ## Features and measurements, in detail
 
