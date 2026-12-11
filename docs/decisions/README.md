@@ -18,10 +18,39 @@ How this repository records decisions and checks itself.
 
 ## [Pull Request Reviews](pr-reviews.md)
 
-How pull request reads and reviews are decided, posted and counted, and what the reader's pack carries.
+How pull request reads are ordered, flagged and withdrawn, how reviews are counted, and what the reader's pack carries.
 
 - A Scorecard Computed from the Stored Records (0068)
 - Computed Facts in the Reviewer's Pack, Off by Default (0069)
+- Pull Request Reads First (0021)
+- A Per-PR Flag, Not a Cap (0045)
+- pr-watch Withdraws the Board Work of Merged and Closed Pull Requests (0062)
+
+## [Pull Request Review Flow](pr-reviews-flow.md)
+
+How a pull request becomes a board read and a GitHub review: submit, review, hand checks, re-approval, attribution, the watch service and the rules that classify a read's findings.
+
+- Reviews of Pull Requests from the Board (0013)
+
+## [Pull Request Review Gating](pr-reviews-gating.md)
+
+When a pull request head gets a read and of what kind, what holds a review, and which findings carry from one head to the next.
+
+- Settled Heads and Rare Full Reads (0024)
+- A Refutation Carries to Later Heads (0026)
+- The Gate's Full Read Holds Its Blockers Anywhere in the Change (0028)
+- Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Is Held (0034)
+- Only a Blocker Requests Changes on a Safety or ABI Pull Request; Its Concerns Go to the Owner (0035)
+- A Review Lists Only What Is New (0036)
+- A Full Read by Hand Lifts the COMMENT on Files a Note Left Unnamed (0054)
+
+## [Pull Request Approval at Green](pr-reviews-approval.md)
+
+How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, and the standing rule that permits it.
+
+- Approve at Green After a Hand Check (0044)
+- Approve at Green Watches Until the Checks Settle (0048)
+- Approve at Green Only Under a Signed Standing Rule (0063)
 
 ## [MCP Server](mcp-server.md)
 
@@ -87,39 +116,25 @@ The headless worker pool's budget, ledger and reply parsing, and the local tribu
 | [0007](0007-agent-tools.md) | Deterministic Tools for Hosted Agents | Superseded by ADR-0027, ADR-0053, ADR-0059 |
 | [0008](0008-provider-adapter.md) | Provider Adapter: Ollama and the OpenAI Chat Completions API | Accepted |
 | [0011](0011-prompt-injection-cases.md) | Prompt-Injection Cases Against the Deterministic Layer | Accepted |
-| [0013](0013-pr-reviews.md) | Reviews of Pull Requests from the Board | Superseded by ADR-0024, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0062 |
 | [0016](0016-project-profiles.md) | Project Profiles | Accepted |
 | [0017](0017-concurrent-agent-calls.md) | Concurrent Agent Calls | Accepted |
 | [0018](0018-adr-size-cap.md) | ADR Size Cap | Superseded by ADR-0067 |
 | [0019](0019-blocker-cause.md) | A Blocker Quotes Its Cause | Accepted |
-| [0021](0021-pull-request-reads-first.md) | Pull Request Reads First | Superseded by ADR-0050 |
-| [0024](0024-settled-heads-rare-full-reads-pr-cap.md) | Settled Heads, Rare Full Reads and a Per-PR Day Cap | Superseded by ADR-0028, ADR-0045 |
-| [0026](0026-refutations-carry-to-later-heads.md) | A Refutation Carries to Later Heads | Accepted |
 | [0027](0027-agent-tools-ci.md) | A Pull Request's Failing CI Jobs for Agents | Accepted |
-| [0028](0028-gate-full-read-blockers-hold.md) | The Gate's Full Read Holds Its Blockers Anywhere in the Change | Accepted |
-| [0034](0034-re-reviews-read-replies-two-rounds-hold.md) | Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Is Held | Accepted |
-| [0035](0035-safety-abi-concerns-go-to-the-owner.md) | Only a Blocker Requests Changes on a Safety or ABI Pull Request; Its Concerns Go to the Owner | Accepted |
-| [0036](0036-reviews-list-only-what-is-new.md) | A Review Lists Only What Is New | Accepted |
 | [0038](0038-agent-tools-ci-errors.md) | Each Failed CI Job's First Error With Its Context | Accepted |
 | [0039](0039-agent-tools-run.md) | Run a Build or Test Command, Keep Its Log, Print a Summary | Accepted |
 | [0040](0040-agent-tools-review.md) | A Pull Request's Open Review Items, Checked at Its Head | Accepted |
 | [0041](0041-agent-tools-affected.md) | The Tests a Change Names | Accepted |
 | [0043](0043-main-pull-when-green.md) | Main Pull When Green | Accepted |
-| [0044](0044-approve-at-green.md) | Approve at Green After a Hand Check | Superseded by ADR-0048 |
-| [0045](0045-per-pr-flag-not-cap.md) | A Per-PR Flag, Not a Cap | Accepted |
 | [0046](0046-agent-tools-moves.md) | Whether a Change Only Moves Lines | Accepted |
 | [0047](0047-agent-tools-conflicts.md) | A Merge's Conflicts, Dry-Run | Accepted |
-| [0048](0048-approve-at-green-rewatches.md) | Approve at Green Watches Until the Checks Settle | Accepted |
 | [0049](0049-agent-tools-prs.md) | Every Open Pull Request on One Line | Accepted |
 | [0051](0051-profile-init.md) | A Drafted Profile in One Command | Accepted |
 | [0053](0053-usage-log-caller.md) | The Usage Log Names Its Caller | Accepted |
-| [0054](0054-hand-read-lifts-unnamed-files.md) | A Full Read by Hand Lifts the COMMENT on Files a Note Left Unnamed | Accepted |
 | [0057](0057-release-dry-run.md) | A Release's Trigger and Steps, Dry Run First | Accepted |
 | [0058](0058-fix-pr-dry-run.md) | A Pull Request's Fix Plan, Dry Run First | Superseded by ADR-0059 |
 | [0059](0059-fix-pr-apply.md) | A Pull Request's Fix, Applied | Accepted |
 | [0060](0060-agent-tools-flake-history.md) | A Test's or Job's CI History on a Branch | Accepted |
 | [0061](0061-agent-tools-restack.md) | Restacking a Branch After Its Parent Squash-Merged | Accepted |
-| [0062](0062-pr-watch-withdraws-ended-pull-requests.md) | pr-watch Withdraws the Board Work of Merged and Closed Pull Requests | Accepted |
-| [0063](0063-standing-approval-rule.md) | Approve at Green Only Under a Signed Standing Rule | Accepted |
 | [0065](0065-comment-check-languages-and-rules.md) | The Comment Check Covers TypeScript, PowerShell and YAML, ASCII Comments and Module Docstrings | Accepted |
 | [0066](0066-committed-markdown-size-cap.md) | Committed Markdown Has a File Cap and a Line Cap | Accepted |

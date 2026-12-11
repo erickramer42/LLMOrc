@@ -1,6 +1,6 @@
 # Pull Request Reviews
 
-How pull request reads and reviews are decided, posted and counted, and what the reader's pack carries.
+How pull request reads are ordered, flagged and withdrawn, how reviews are counted, and what the reader's pack carries.
 
 ## ADR-0068: A Scorecard Computed from the Stored Records
 
@@ -83,3 +83,41 @@ Only the sibling check and base-file constants read a base file. `LLMORCH_PACK_F
 | bridge fixture (clean of these) | 0 / 0 | |
 
 Five of the seven bug fixtures yield their target fact. The other two are outside the extractors' targets (`connect_thread_eacf1d0`, and `coalescing_e0c4c31`, whose one fact is a removed gate that is not claimed as a target). The tests pin each target fact, the counts above without a base file, and the sibling fact when the Havne checkout is present. Whether the lines lift recall without new false positives is the forty-sixth measurement's question; this entry covers the build.
+
+## ADR-0021: Pull Request Reads First
+
+Status: Superseded by ADR-0050 in the claim order; the rest stands
+Date: 2026-12-04
+
+A worker that may claim both pull request reads and experiment reads took them by age, so a pull request's read waited behind a measurement's batches, the board cut a worker's list at its limit before any order, and the action list named every open task, so experiment reads held on purpose turned red and buried the pull requests' items.
+
+- **A pull request read** is a task whose poster is `pr-<n>`: pr-watch's reads, re-reads and full reads, and the checks of blockers.
+- **Claim order.** A list for a named worker (`list --claimable-by`, the MCP `list_tasks` for its caller, and the worker pool) puts pull request reads first, then the rest, each oldest first, and applies the limit after the order. A list with no worker stays newest first. The `list_tasks` description names the order, and the stdio worker's skill claims the first task listed.
+- **The action list** keeps only pull request reads. A pull request read held for a worker stays on it, since its pull request waits on it. Other open tasks stay in the pass's waiting lines and the health file.
+
+An experiment read waits while any pull request read is open for the same worker, and a stuck one no longer turns red; its owner reads the waiting lines. No task, row or answer changes shape.
+
+## ADR-0045: A Per-PR Flag, Not a Cap
+
+Status: Accepted
+Date: 2026-12-06
+Supersedes: ADR-0024
+
+The pool claimed no read of a pull request whose pool spend for the local day had reached `pr_daily_usd`. The worker those reads were left to no longer takes pull request reads, so a pull request past the cap got no review until the next local day, and its author waited on a budget line, not a finding. This supersedes ADR-0024's per-PR day cap; the Thirty-Seventh Measurement (ADR-0002, "The Cap Is a Flag") records what it changes there.
+
+- **A flag, not a block.** The pool claims a pull request's reads past `pr_daily_usd` as it claims any other. After each pass, a pull request whose pool spend for the local day, from the ledger, has reached `pr_daily_usd` is flagged once per local day: the pool log reads `pull request flag: #<n> passed $<line> today: $<x> in pool reads`, and the same text goes to the project's inbox (`notify.inbox_file`, as pr_notify sends). A failed send is logged with its reason and not tried again that day. The health file's `pr_flagged` holds the day and the pull requests flagged on it. Left out, `pr_daily_usd` flags nothing.
+- The pool's day cap and light overflow stay as ADR-0006 and ADR-0023 set them, so a pull request past the line keeps getting reads the same day and its spend is bounded only by the pool's day cap. The project's session hears once a day per pull request that passes the line and decides what to do.
+
+## ADR-0062: pr-watch Withdraws the Board Work of Merged and Closed Pull Requests
+
+Status: Accepted
+Date: 2026-12-11
+Supersedes: ADR-0013
+
+A pass looked only at open pull requests, so a pull request that merged or closed with a read, a full read, a check or a pair task still open or claimed kept that work on the board, and `pr-actions` listed the reads of a pull request that was gone. A read at an older head also stayed claimed after the head moved when its record already held a review, as a hand review leaves a split read with claimed parts unfinished. This supersedes ADR-0013's rule on what a pass withdraws.
+
+- **Ended pull requests.** Each pass, for every open or claimed board task of the project posted as `pr-<n>` whose pull request is not in the open list, asks GitHub for that pull request. A merged or closed one has those tasks withdrawn with the reason `#<n> merged at <sha>` or `#<n> closed at <sha>` (the merge commit, or the head for a close; 12 characters), and the pass's line reads `#<n> merged at <sha> (withdrew <tasks>)`. A finished task, a withdrawn one and every record stay. A failed call for a pull request withdraws nothing of it and gives its line `#<n> error: <why>`; a failed listing gives one error line and the pass's other lines stay.
+- **Reads of older heads.** A read at an older head is withdrawn when it is open or claimed, with or without a review in its record. The state check that skips finished tasks stays.
+- **`pr-actions`** lists the pass's open pull requests and the open reads after the withdrawals, so a merged or closed pull request and its reads leave the list in the pass that withdraws them.
+
+A merged or closed pull request holds nothing on the board after the next pass that reaches GitHub; each pass asks GitHub once for each ended pull request that still has open or claimed work, and for no other. A shadow copy (`pr-shadow-<n>`) is not touched.

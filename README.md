@@ -13,7 +13,7 @@ OBD-II scan tool, on one 12 GB GPU.
 
 - It is Havne's required reviewer: 57 pull requests and 153 posted
   reviews in two days, approving only by fixed rules after green CI
-  ([ADR-0013](docs/decisions/0013-pr-reviews.md)).
+  ([ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
 - Readers are treated as faulty parts: the board checks every quote, a
   safety approval needs every file read in full, and hosted reads run
   under a budget cap ([ADR-0006](docs/decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents)).

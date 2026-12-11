@@ -101,11 +101,11 @@ python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfi
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
-Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/task-board-workers.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/0013-pr-reviews.md)).
+Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/task-board-workers.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
 
 ## Pull request reviews
 
-([ADR-0013](decisions/0013-pr-reviews.md))
+([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board))
 
 ```sh
 python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews
@@ -134,7 +134,7 @@ scripts/aag_launch.ps1 <n> <sha> <body-file> <inbox> [-Project <name>]   # start
 Finding numbers in `--refuted` are 0-based; a delta read's earlier
 findings start at 100, side B of two first readers at 200, a scoped full
 read at 400. A refutation carries to later heads while its quoted lines
-are unchanged ([ADR-0026](decisions/0026-refutations-carry-to-later-heads.md)).
+are unchanged ([ADR-0026](decisions/pr-reviews-gating.md#adr-0026-a-refutation-carries-to-later-heads)).
 With `"check_blockers": true` in the `pool` entry, a
 blocker holds only when the pool's other model supports it; otherwise it
 is a concern.
@@ -152,7 +152,7 @@ read is full only past 400 changed lines or half the pull request since
 the last full read, or before approving a `safety` or `abi` pull request.
 `"pr_daily_usd"` in the `pool` entry flags a pull request whose pool
 spend passes it in a day, once, in the pool log and to the project's
-inbox; its reads go on ([ADR-0045](decisions/0045-per-pr-flag-not-cap.md)).
+inbox; its reads go on ([ADR-0045](decisions/pr-reviews.md#adr-0045-a-per-pr-flag-not-a-cap)).
 
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):

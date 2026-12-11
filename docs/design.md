@@ -39,7 +39,7 @@ to the reviewer. Nothing unreadable reads as an approval.
   fixed rules: approval only after green CI, a safety approval only from
   every file read in full, delta re-reads, frozen code, two first
   readers, refutations by hand, and stale REQUEST_CHANGES dismissed
-  ([ADR-0013](decisions/0013-pr-reviews.md)).
+  ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
 - **The MCP server** serves reviews as queued, resumable jobs with
   scoped tokens, tenants, an audit log and metrics, and checks another
   reviewer's findings without a model
