@@ -11,6 +11,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `adjudication.py` | The pure judge: schema, evidence, linkage and hedge checks, derived verdicts, `JUDGE_VERSION` |
 | `debate.py` | The debate loop and the decision record |
 | `diff_reader.py` | The one unified-diff reader |
+| `pack_facts.py`, `pack_arith.py`, `pack_guards.py` | The pack's computed DIFF FACTS section, off by default ([ADR-0069](decisions/reader-accuracy.md)) |
 | `reviewer_prompt.py`, `profiles.py`, `file_metadata.py` | Prompts and `PROMPT_VERSION`, project profiles, a path's layer |
 | `indexer.py`, `index_symbols.py`, `index_python.py`, `retrieval.py` | The repo context index and the review-time context pack (`PACK_FORMAT_VERSION`) |
 | `golden_tests.py`, `review_fixtures.py` | The golden suite and its snippets |
@@ -35,7 +36,8 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `docs/*.md`, `README.md`, `STATUS.md` | The design, results, usage, guides and the dated history |
 
 **Dependency order (acyclic):** `profiles`, `diff_reader` and
-`review_fixtures` are leaves, then `reviewer_prompt` and
+`review_fixtures` are leaves, then `pack_arith`, `pack_guards` and
+`pack_facts`, then `reviewer_prompt` and
 `file_metadata`, then `config`, then `agent_client` and `adjudication`,
 then `retrieval`, then `debate`, then `golden_tests`, then
 `orchestrator`. `indexer` sits on `index_python`, `index_symbols`,

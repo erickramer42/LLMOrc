@@ -22,6 +22,12 @@ How pull request reads and reviews are decided, posted and counted.
 
 - A Scorecard Computed from the Stored Records (0068)
 
+## [Reader Accuracy](reader-accuracy.md)
+
+What the reviewer's context pack carries so cheap readers find more of the bugs an expensive reader finds.
+
+- Computed Facts in the Reviewer's Pack, Off by Default (0069)
+
 ## Numbered files
 
 | # | Decision | Status |
