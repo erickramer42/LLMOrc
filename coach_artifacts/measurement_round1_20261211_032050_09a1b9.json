@@ -1,0 +1,142 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_032050_09a1b9",
+    "created_utc": "2026-12-11T03:21:23.760209+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 34267,
+      "estimated_tokens": 11423,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 2741,
+      "sections": {
+        "modified_files": 6,
+        "types": 7,
+        "constants": 11,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 24,
+      "index_version": "idx_20261027_160613",
+      "index_commit": "808ee4960c082beab99da47395f25de569233dd3",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 6,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 6,
+        "types": 7,
+        "constants": 10,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/profile_channels_c5cc6f7/repo_context.json",
+      "sha256": "a243f5ffc9fd38a3db574b7f9f2e13de860fe42db9db02ffebd5e0b92fdec89f",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[core/include/qttune/signal_sets.h] (core): (no purpose available)\n[core/include/qttune/signals.h] (core): File/layer: core/include/qttune/signals.h | C ABI, public\n[core/src/j2534_transport.cpp] (core): File/layer: core/src/j2534_transport.cpp | C++17, Qt-free, Win32-guarded\n[core/src/obd2_signal_sets.cpp] (core): File/layer: core/src/obd2_signal_sets.cpp | C++17, Qt-free, ALL platforms\n[core/src/signal_sets.cpp] (core): (no purpose available)\nAlso modified (build/docs/CI, no summary): app/CMakeLists.txt\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7, QT_ERR_VEHICLE_TIMEOUT = 8, QT_ERR_TRANSPORT_HARD_FAILURE = 9, } qttune_status_t;  // Status codes - append-only evolution for ABI stability\nqttune_transport_t (struct): typedef struct qttune_transport { const qttune_transport_ops_t* ops; void* impl; } qttune_transport_t;\nqttune_j2534_handle_t (opaque): typedef struct qttune_j2534_handle qttune_j2534_handle_t;  // Opaque handle to an opened vendor function-library connection\nQttuneSignalDef (struct): typedef struct QttuneSignalDef { uint16_t id; char name[32]; QttuneSignalType type; uint8_t start_byte; uint8_t num_bytes; uint8_t bit_offset; uint8_t bit_length; float scale; float offset; char unit[16]; uint8_t decimal_places; uint32_t flags; uint32_t message_id; uint8_t mux_offset; uint8_t mux_length; uint8_t mux_reserved[2]; uint32_t mux_key; } QttuneSignalDef;\nQttuneSignalSet (struct): typedef struct QttuneSignalSet { uint32_t version; uint32_t count; const QttuneSignalDef* defs; } QttuneSignalSet;  // Single canonical definition \u2014 no duplicates\nqttune_pid_scheduler (struct): typedef struct qttune_pid_scheduler { uint8_t pids[QTTUNE_SCHED_MAX_PIDS]; uint32_t count; uint32_t cursor; } qttune_pid_scheduler;  // Round-robin PID scheduler (ADR-0013 slice 2). Fixed capacity, no allocation, owned exclusively by the transport worker thread \u2014 single-threaded by\u2026\n\n--- CONSTANTS ---\nQTTUNE_PT_CAN_29BIT_ID = 0x0100UL (define)\nQTTUNE_PT_TX_ISO15765_FRAME_PAD = 0x0040UL (define)\nQTTUNE_PT_FLOW_CONTROL_FILTER = 0x00000003UL (define)\nMOCK_TELEMETRY_ARB_ID = 0x0C0u (define)\nOBD2_ECU_ARB_ID = 0x7E8u (define)\nJ2534_BACKOFF_CAP_MS = 5000 (const)\nJ2534_ADDR_LEN = 4 (const)\nJ2534_FILTER_MSG_LEN = 4 (const)\nJ2534_TX_ID_DEFAULT = 0x7E0 (const)\nJ2534_CAN_ID_MAX = 0x1FFFFFFFu (const)"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "8e76794ac4946aab",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate",
+    "original_proposal": "feat(j2534): profile-declared CAN channels; auto-deploy Win32 surrogate",
+    "header_artifact": false,
+    "file_path": "app/CMakeLists.txt",
+    "layer": "bridge",
+    "diff_sha256": "7180cc0d7dd2404e6d374a7370e170277dfebab9e3406a7b00bc9d95e97dc223",
+    "diff_chars": 27484,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: Build breakage on Windows. When QTTUNE_SURROGATE_SOURCE is empty and no build-win32 tree exists, file(GLOB) returns an empty list, and list(GET) on an empty list is a hard CMake configure error ('list GET given empty list'). Configure then aborts on every Windows checkout without a sibling build-win32 tree. The fallback is meant to print a STATUS message and continue, but that elseif(WIN32) branch can never be reached. Guard the GET with a length check, for example: list(LENGTH _sur_found _n), then if(_n GREATER 0) before the GET.; file: app/CMakeLists.txt; quote: list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)"
+          ],
+          "questions": [
+            "Poll-only raw profile (?poll= with no ?filter=): chan_count is 0, so chans[0] is still zero-initialized. The poll arm then sends build_mode01_request(req, t->chans[0].tx_id, ...) to CAN ID 0x000 with addr_flags 0. Before this change, tx_id defaulted to 0x7E0. Does parse_query's coupling rule reject ?poll= without ?filter=? If it does not, this is a regression. The j2534_uri_params comment still says 'attach substitutes 0x7E0', which no longer happens. The resolve_channels comment claims a lone ?txid= is unused before N3, but the poll path did use it.",
+            "Several fields were removed from qttune_j2534_transport: last_error_state, backoff_ms and cached_health. Does any code outside the shown hunks still reference them, for example a health or last-error op? If so, this does not compile.",
+            "ABI: QttuneSignalSet grew two members. qttune_validate_signal_set and resolve_channels read channel_count and channels without checking set->version. Are signal sets ever built outside this binary? Examples are plugins or a separately compiled TU against the old header. A v1-sized struct would make these reads go out of bounds. Should these fields be gated on version >= 2?",
+            "Lifetime: t->set is stored at attach and read by the worker (rx_for_pid dereferences set->defs) for the whole session. Is the session's signal set guaranteed immutable and alive until detach joins the worker? Can qttune_session set-switching run while the j2534 transport is attached?",
+            "qttune_sched_from_set moved from j2534_start to j2534_attach. If the session's active set can change between attach and start, the scheduler and channel table are now stale. Is that sequence impossible by contract?",
+            "Is qttune_validate_signal_set actually called on kObd2Set and other built-in sets at registration? resolve_channels relies on the validator for the non-null channels guarantee. Note that its else-branch skips rx == 0, but the ?filter= branch reads set->channels[0] with no check."
+          ],
+          "nits": [
+            "app/CMakeLists.txt now has two overlapping comment blocks describing the same resolution order. Keep one.",
+            "The auto-detect GLOB also matches Debug and RelWithDebInfo surrogate builds. A Debug x86 surrogate can be deployed next to a Release app. Consider restricting the GLOB, or warning when the result is not Release.",
+            "list(GET ... QTTUNE_SURROGATE_SOURCE) creates a normal variable that shadows the cache entry. Name it something else (e.g. _sur_src) so the cache variable keeps meaning 'explicit override only'.",
+            "channel_index_for_rx silently falls back to channel 0 when a muxed def's message_id matches no channel, for example under a ?filter= override. Consider logging or counting that case.",
+            "The validator's magic return codes (-10 to -13) should be named constants in a header."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 34267,
+              "prompt_eval_count": 17715,
+              "eval_count": 3545,
+              "thinking_chars": 0,
+              "content_chars": 3557,
+              "done_reason": "stop",
+              "wall_s": 33.47,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"reject\",\n  \"blockers\": [\n    {\n      \"claim\": \"Build breakage on Windows. When QTTUNE_SURROGATE_SOURCE is empty and no build-win32 tree exists, file(GLOB) returns an empty list, and list(GET) on an empty list is a hard CMake configure error ('list GET given empty list'). Configure then aborts on every Windows checkout without a sibling build-win32 tree. The fallback is meant to print a STATUS message and continue, but that elseif(WIN32) branch can never be reached. Guard the GET with a length check, for example: list(LENGTH _sur_found _n), then if(_n GREATER 0) before the GET.\",\n      \"file\": \"app/CMakeLists.txt\",\n      \"quote\": \"list(GET _sur_found 0 QTTUNE_SURROGATE_SOURCE)\"\n    }\n  ],\n  \"questions\": [\n    \"Poll-only raw profile (?poll= with no ?filter=): chan_count is 0, so chans[0] is still zero-initialized. The poll arm then sends build_mode01_request(req, t->chans[0].tx_id, ...) to CAN ID 0x000 with addr_flags 0. Before this change, tx_id defaulted to 0x7E0. Does parse_query's coupling rule reject ?poll= without ?filter=? If it does not, this is a regression. The j2534_uri_params comment still says 'attach substitutes 0x7E0', which no longer happens. The resolve_channels comment claims a lone ?txid= is unused before N3, but the poll path did use it.\",\n    \"Several fields were removed from qttune_j2534_transport: last_error_state, backoff_ms and cached_health. Does any code outside the shown hunks still reference them, for example a health or last-error op? If so, this does not compile.\",\n    \"ABI: QttuneSignalSet grew two members. qttune_validate_signal_set and resolve_channels read channel_count and channels without checking set->version. Are signal sets ever built outside this binary? Examples are plugins or a separately compiled TU against the old header. A v1-sized struct would make these reads go out of bounds. Should these fields be gated on version >= 2?\",\n    \"Lifetime: t->set is stored at attach and read by the worker (rx_for_pid dereferences set->defs) for the whole session. Is the session's signal set guaranteed immutable and alive until detach joins the worker? Can qttune_session set-switching run while the j2534 transport is attached?\",\n    \"qttune_sched_from_set moved from j2534_start to j2534_attach. If the session's active set can change between attach and start, the scheduler and channel table are now stale. Is that sequence impossible by contract?\",\n    \"Is qttune_validate_signal_set actually called on kObd2Set and other built-in sets at registration? resolve_channels relies on the validator for the non-null channels guarantee. Note that its else-branch skips rx == 0, but the ?filter= branch reads set->channels[0] with no check.\"\n  ],\n  \"nits\": [\n    \"app/CMakeLists.txt now has two overlapping comment blocks describing the same resolution order. Keep one.\",\n    \"The auto-detect GLOB also matches Debug and RelWithDebInfo surrogate builds. A Debug x86 surrogate can be deployed next to a Release app. Consider restricting the GLOB, or warning when the result is not Release.\",\n    \"list(GET ... QTTUNE_SURROGATE_SOURCE) creates a normal variable that shadows the cache entry. Name it something else (e.g. _sur_src) so the cache variable keeps meaning 'explicit override only'.\",\n    \"channel_index_for_rx silently falls back to channel 0 when a muxed def's message_id matches no channel, for example under a ?filter= override. Consider logging or counting that case.\",\n    \"The validator's magic return codes (-10 to -13) should be named constants in a header.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:21:23.760111+00:00",
+        "wall_s": 33.47
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

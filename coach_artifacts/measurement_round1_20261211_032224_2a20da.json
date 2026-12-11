@@ -1,0 +1,139 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_032224_2a20da",
+    "created_utc": "2026-12-11T03:22:44.284608+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 14611,
+      "estimated_tokens": 4871,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 2986,
+      "sections": {
+        "modified_files": 2,
+        "types": 4,
+        "constants": 9,
+        "call_sites": 4,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 19,
+      "index_version": "idx_20261024_014116",
+      "index_commit": "fdb12e1aaf7b006a5a9b9f1bb8ee64786bd58bab",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 2,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 2,
+        "types": 4,
+        "constants": 9,
+        "call_sites": 4,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus/ecu_support_7d297b4/repo_context.json",
+      "sha256": "af89759950d3c6202bf4059e01a096769fbd30b9489fb63c7dcc144b0e549bfd",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qttunebridge.cpp] (bridge): File/layer: app/qttunebridge.cpp | Qt6 Core, app layer, C++17\n[app/qttunebridge.h] (bridge): File/layer: app/qttunebridge.h | Qt6 Core, app layer, C++17\n\n--- KNOWN TYPES ---\necuio_session_t (opaque): typedef struct ecuio_session ecuio_session_t;  // Forward-declared opaque handle types\necuio_session_info_t (struct): typedef struct ecuio_session_info { uint32_t flags; uint32_t backend; uint32_t dll_arch; uint32_t protocol_id; uint32_t baud; uint32_t connect_flags; uint32_t vbatt_mv; uint32_t channel_count; uint32_t rx_ids[ECUIO_SESSION_INFO_MAX_CHANNELS]; uint32_t tx_ids[ECUIO_SESSION_INFO_MAX_CHANNELS]; char firmware_version[ECUIO_SESSION_INFO_TEXT_LEN]; char dll_version[ECUIO_SESSION_INFO_TEXT_LEN]; \u2026  // POD, 432 bytes, no hidden padding on any supported platform; pinned by the assertions below. New fields take the reserved room.\necuio_dropped_request_t (struct): typedef struct ecuio_dropped_request { uint8_t request[3]; uint8_t length; uint8_t reason; uint8_t nrc; uint8_t reserved[2]; } ecuio_dropped_request_t;  // POD, 8 bytes\necuio_channel_support_t (struct): typedef struct ecuio_channel_support { uint32_t flags; uint32_t rx_id; uint32_t generation; uint32_t requests; uint32_t dropped; uint32_t ranges; uint8_t pid_bitmap[32]; ecuio_dropped_request_t dropped_list[ECUIO_SUPPORT_MAX_DROPPED]; uint32_t reserved[8]; } ecuio_channel_support_t;  // POD, 152 bytes, no hidden padding on any supported platform; pinned by the assertions below. New fields take the reserved room.\n\n--- CONSTANTS ---\nMaxFrames = 10000 (const)\nECUIO_SESSION_INFO_MAX_CHANNELS = 4 (define)\nECUIO_SUPPORT_MAX_DROPPED = 8 (define)\nECUIO_SUPPORT_PROBED = 0x00000001u (define)\nECUIO_SUPPORT_COMPLETE = 0x00000002u (define)\nECUIO_DROP_BITMAP = 1u (define)\nECUIO_DROP_NOT_SUPPORTED = 2u (define)\nECUIO_DROP_SERVICE = 3u (define)\nECUIO_DROP_ACCESS = 4u (define)\n\n--- QUEUED CONNECTION CALL SITES (indexed line numbers) ---\n[app/qttunebridge.cpp:563] QMetaObject::invokeMethod(this, [this, uri, core_err]() { calls: m_connectThread.joinable, m_connectThread.join, m_pendingSession.exchange, err.isEmpty, startSession, connectingChanged }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:625] QMetaObject::invokeMethod(this, [this, uri]() { calls: m_disconnectThread.joinable, m_disconnectThread.join, disconnectingChanged, logMessage, QStringLiteral, arg }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:783] QMetaObject::invokeMethod(self, [self]() { calls: m_dropNotifyPending.store, notifyDropped }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:806] QMetaObject::invokeMethod(self, [self, copy, arrived]() { calls: m_inFlightFrames.fetch_sub, handleFrameInternal }, Qt::QueuedConnection);  // Lifetime contract: invoking with `self` as context object means the queued lambda is dropped if the bridge is destroyed before it runs. DO NOT change to a\u2026"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "8e76794ac4946aab",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "feat(bridge): log what each ECU supports",
+    "original_proposal": "feat(bridge): log what each ECU supports",
+    "header_artifact": false,
+    "file_path": "app/qttunebridge.cpp",
+    "layer": "bridge",
+    "diff_sha256": "031b0dcb0ec61ef904940c23d669b4591cc0edcff808703dff3030e490b536dc",
+    "diff_chars": 7614,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "conditional",
+          "blockers": [],
+          "questions": [
+            "The file header now says test_bridge covers \"the activity log's session and ECU lines\", but this diff adds no test for channelSupportText. Where is the test? It should pin the PROBED, COMPLETE and partial-range branches, the 0/1/many request plurals, every drop reason including the default, and the overflow line when dropped exceeds ECUIO_SUPPORT_MAX_DROPPED.",
+            "pollChannelSupport reads m_session on the GUI thread every 100 ms tick, guarded only by m_connected. Can the disconnect thread (m_disconnectThread) close or free the session while a tick is running? If pollLinkHealth already relies on a guarantee here, name it and confirm it covers this new call.",
+            "ecuio_session_get_channel_support is called up to 4 times per 100 ms tick on the GUI thread. Does it take a core-side lock that the worker or receive thread also holds? If so, what is the worst-case blocking time on the GUI thread?",
+            "Ranges mapping: the code treats bit i of s.ranges as 'answered through PID 0x20*(i+1)'. Is that the ADR-0015 \u00a74 meaning, or does bit i mean the query at PID 0x20*i was answered? The 'up to %2' value in the log depends on which it is.",
+            "When reason is ECUIO_DROP_BITMAP, d.nrc is unused, which is fine. For the other reasons, is the 7F response's service byte always d.request[0], even when d.length == 0? If length can be 0, the NRC text shows a meaningless service byte.",
+            "The generation counters reset only in applyConnectedState. After a reconnect, can the core's generation restart at a value that matches the old cached one, so a real update is silently skipped? The reset to 0 suggests the core also restarts at 0 per session. Please confirm that the generation is per session in the core."
+          ],
+          "nits": [
+            "std::min<uint32_t> is now used in qttunebridge.cpp. Make sure <algorithm> is included directly rather than transitively.",
+            "Reset m_channelCount (and the generations) on disconnect as well, so stale state doesn't depend on the m_connected guard alone.",
+            "pollChannelSupport could return early when m_channelCount == 0, so the per-tick no-op is obvious.",
+            "Consider logging at most once per tick per channel, or rate-limiting. A core that bumps generation on every dropped request during a burst will flood the activity log, one line per 100 ms per channel."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 14611,
+              "prompt_eval_count": 8659,
+              "eval_count": 1930,
+              "thinking_chars": 0,
+              "content_chars": 2389,
+              "done_reason": "stop",
+              "wall_s": 19.54,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"conditional\",\n  \"blockers\": [],\n  \"questions\": [\n    \"The file header now says test_bridge covers \\\"the activity log's session and ECU lines\\\", but this diff adds no test for channelSupportText. Where is the test? It should pin the PROBED, COMPLETE and partial-range branches, the 0/1/many request plurals, every drop reason including the default, and the overflow line when dropped exceeds ECUIO_SUPPORT_MAX_DROPPED.\",\n    \"pollChannelSupport reads m_session on the GUI thread every 100 ms tick, guarded only by m_connected. Can the disconnect thread (m_disconnectThread) close or free the session while a tick is running? If pollLinkHealth already relies on a guarantee here, name it and confirm it covers this new call.\",\n    \"ecuio_session_get_channel_support is called up to 4 times per 100 ms tick on the GUI thread. Does it take a core-side lock that the worker or receive thread also holds? If so, what is the worst-case blocking time on the GUI thread?\",\n    \"Ranges mapping: the code treats bit i of s.ranges as 'answered through PID 0x20*(i+1)'. Is that the ADR-0015 \u00a74 meaning, or does bit i mean the query at PID 0x20*i was answered? The 'up to %2' value in the log depends on which it is.\",\n    \"When reason is ECUIO_DROP_BITMAP, d.nrc is unused, which is fine. For the other reasons, is the 7F response's service byte always d.request[0], even when d.length == 0? If length can be 0, the NRC text shows a meaningless service byte.\",\n    \"The generation counters reset only in applyConnectedState. After a reconnect, can the core's generation restart at a value that matches the old cached one, so a real update is silently skipped? The reset to 0 suggests the core also restarts at 0 per session. Please confirm that the generation is per session in the core.\"\n  ],\n  \"nits\": [\n    \"std::min<uint32_t> is now used in qttunebridge.cpp. Make sure <algorithm> is included directly rather than transitively.\",\n    \"Reset m_channelCount (and the generations) on disconnect as well, so stale state doesn't depend on the m_connected guard alone.\",\n    \"pollChannelSupport could return early when m_channelCount == 0, so the per-tick no-op is obvious.\",\n    \"Consider logging at most once per tick per channel, or rate-limiting. A core that bumps generation on every dropped request during a burst will flood the activity log, one line per 100 ms per channel.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:22:44.284550+00:00",
+        "wall_s": 19.54
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

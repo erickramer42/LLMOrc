@@ -1,6 +1,6 @@
 ## Forty-Fourth Measurement: Opus on Corpus v2
 
-**Status (2026-12-10): registered, not run.**
+**Status (2026-12-10): run; the result is in [m44-result.md](m44-result.md).**
 
 **Why.** The [forty-first](m41-corpus-v2-baseline.md) measured the local
 reviewer on corpus v2: at its first stage 12 of 38 stored blockers

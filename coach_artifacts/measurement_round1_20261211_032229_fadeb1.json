@@ -1,0 +1,148 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_032229_fadeb1",
+    "created_utc": "2026-12-11T03:23:02.974522+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 28389,
+      "estimated_tokens": 9463,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1160,
+      "sections": {
+        "modified_files": 6,
+        "types": 3,
+        "constants": 0,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 9,
+      "index_version": "idx_20261027_160617",
+      "index_commit": "131aae5de9083637f5e2381c3cbcad122aa9472d",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 6,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 6,
+        "types": 3,
+        "constants": 0,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/marshaling_7dbdcec/repo_context.json",
+      "sha256": "dbc2cdacabef829ed172cb83081454171e533bf88b5068c58bff903125e16da8",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qml/HomePage.qml] (app): Logo block \u2014 animated equalizer mark\n[app/qml/LogPage.qml] (app): (no purpose available)\n[app/qml/Main.qml] (app): Sidebar (\u2265720px)\n[app/qttunebridge.cpp] (bridge): (no purpose available)\n[app/qttunebridge.h] (bridge): Phase 2: Q_INVOKABLE connectSession(uri), disconnectSession(), ...\nAlso modified (build/docs/CI, no summary): app/CMakeLists.txt\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_frame_t (struct): typedef struct { uint64_t timestamp_us; uint32_t channel_id; uint8_t data[64]; uint8_t data_length; uint8_t is_extended; uint8_t rsvd[3]; } qttune_frame_t;  // Frame structure - POD only, no pointers except length\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6 } qttune_status_t;  // Status codes - append-only evolution for ABI stability"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "8e76794ac4946aab",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "feat: complete v0.2.0 \u2014 bridge marshaling, sort proxy, live LogPage",
+    "original_proposal": "feat: complete v0.2.0 \u2014 bridge marshaling, sort proxy, live LogPage",
+    "header_artifact": false,
+    "file_path": "app/CMakeLists.txt",
+    "layer": "bridge",
+    "diff_sha256": "445ea59ca4ad22436a60f7f86cbd09b42915e488c181d903307da3c0a4c3cf95",
+    "diff_chars": 23191,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: Thread safety: m_currentFrameCount is a plain int, but two threads use it with no synchronization. onFrame reads it on the worker thread. handleFrameInternal, clearFrames and connectSession write it on the GUI thread. This is a C++ data race, which is undefined behavior. The member is declared `int m_currentFrameCount = 0;`, unlike its atomic neighbours.; file: app/qttunebridge.cpp; quote: if (self->m_currentFrameCount >= FrameListModel::MaxFrames) {",
+            "claim: Buffer size / malformed input: payloadHex builds a QByteArray from frame->data using frame->data_length with no bounds check. data is a fixed 64-byte array, but data_length is a uint8_t and can be as large as 255. A malformed or garbage length makes this read past the end of the copied frame. The length must be clamped to sizeof(frame->data), or the frame rejected.; file: app/qttunebridge.cpp; quote: static_cast<qsizetype>(frame->data_length)).toHex();",
+            "claim: Backpressure logic halts live logging. m_currentFrameCount grows on every appended frame and is only reset by clearFrames or connectSession. FrameListModel's eviction never lowers it. After MaxFrames (10000) frames, onFrame counts every later frame as dropped. The LogPage then freezes for the rest of the session, and the eviction loop in appendFrame never runs. The bridge counter must track m_sourceModel->count(), or the drop gate should be removed in favour of eviction.; file: app/qttunebridge.cpp; quote: ++m_currentFrameCount;"
+          ],
+          "questions": [
+            "Reconnect stragglers: disconnectSession sets m_connected=false, but lambdas from the old session may still sit in the GUI event queue. If connectSession runs before those events are processed, m_connected is true again and the old session's frames go into the new session's model. Should a session generation token be captured in the lambda and checked in handleFrameInternal?",
+            "Does qttune_session_close guarantee the worker thread is joined and no callback is running when it returns? The destructor's ordering and disconnectSession both rely on this, but the core implementation is not in the diff.",
+            "In connectSession, the callback is registered and the session started before m_connected is set to true. Frames that arrive in that window are dropped silently by the m_connected check. Is that intended?",
+            "onFrame is a C callback invoked from core code. QMetaObject::invokeMethod and the lambda allocation can throw std::bad_alloc. Can an exception propagate across the C ABI boundary here? Should the body be wrapped in try/catch, or the function marked noexcept with an explicit policy?",
+            "HomePage.qml calls gotoPage(2), which is defined in Main.qml. Is HomePage instantiated in a scope where that id/function resolves? With pragma ComponentBehavior: Bound or as a separate component, it will not. Does Main.qml import QtQuick.Layouts, which the new RowLayout in the header needs?",
+            "qttune_unregister_frame_callback(session, &QtTuneBridge::onFrame, this): is its signature and return-status contract confirmed in core.h? The return value is ignored."
+          ],
+          "nits": [
+            "app/CMakeLists.txt: WIN32_EXECUTABLE is commented out. This looks like a debugging leftover that ships a console window on Windows. Restore it or gate it on the build type.",
+            "FrameListModel::appendFrame erases from the front of a std::vector, which is O(n) per evicted frame. The header claims 'O(1) amortized, back-eviction', but the code does front-eviction. Use a ring buffer or std::deque, and fix the doc comment.",
+            "FrameSortProxy constructor comment says 'Use a lambda comparator'. The code actually overrides lessThan, and the claim that QVariant string-compares quint64 is wrong for Qt 6. Fix or remove the comment.",
+            "The 'dlc' role exposes data_length (a byte count), not the CAN DLC code. For CAN-FD these differ when the length is above 8. Rename the role to 'length', or convert it.",
+            "connectSession leaves m_currentUri set on its failure paths, so a failed attempt leaves a stale value.",
+            "Main.qml connBtn ignores the error string returned by connectSession. The header label 'fps-drop:%2' is misleading, since it shows a dropped-frame count, not fps.",
+            "Q_INVOKABLE on functions already under 'public slots:' is redundant.",
+            "LogPage.qml has commented-out auto-follow code. Remove it or track it as a TODO.",
+            "droppedFramesChanged is only emitted from handleFrameInternal. If every frame is being dropped, no frame reaches the GUI thread and the counter in the UI never updates. Consider a timer or coalesced notify."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 28389,
+              "prompt_eval_count": 14210,
+              "eval_count": 3612,
+              "thinking_chars": 0,
+              "content_chars": 4742,
+              "done_reason": "stop",
+              "wall_s": 33.89,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"reject\",\n  \"blockers\": [\n    {\n      \"claim\": \"Thread safety: m_currentFrameCount is a plain int, but two threads use it with no synchronization. onFrame reads it on the worker thread. handleFrameInternal, clearFrames and connectSession write it on the GUI thread. This is a C++ data race, which is undefined behavior. The member is declared `int m_currentFrameCount = 0;`, unlike its atomic neighbours.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"if (self->m_currentFrameCount >= FrameListModel::MaxFrames) {\"\n    },\n    {\n      \"claim\": \"Buffer size / malformed input: payloadHex builds a QByteArray from frame->data using frame->data_length with no bounds check. data is a fixed 64-byte array, but data_length is a uint8_t and can be as large as 255. A malformed or garbage length makes this read past the end of the copied frame. The length must be clamped to sizeof(frame->data), or the frame rejected.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"static_cast<qsizetype>(frame->data_length)).toHex();\"\n    },\n    {\n      \"claim\": \"Backpressure logic halts live logging. m_currentFrameCount grows on every appended frame and is only reset by clearFrames or connectSession. FrameListModel's eviction never lowers it. After MaxFrames (10000) frames, onFrame counts every later frame as dropped. The LogPage then freezes for the rest of the session, and the eviction loop in appendFrame never runs. The bridge counter must track m_sourceModel->count(), or the drop gate should be removed in favour of eviction.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"++m_currentFrameCount;\"\n    }\n  ],\n  \"questions\": [\n    \"Reconnect stragglers: disconnectSession sets m_connected=false, but lambdas from the old session may still sit in the GUI event queue. If connectSession runs before those events are processed, m_connected is true again and the old session's frames go into the new session's model. Should a session generation token be captured in the lambda and checked in handleFrameInternal?\",\n    \"Does qttune_session_close guarantee the worker thread is joined and no callback is running when it returns? The destructor's ordering and disconnectSession both rely on this, but the core implementation is not in the diff.\",\n    \"In connectSession, the callback is registered and the session started before m_connected is set to true. Frames that arrive in that window are dropped silently by the m_connected check. Is that intended?\",\n    \"onFrame is a C callback invoked from core code. QMetaObject::invokeMethod and the lambda allocation can throw std::bad_alloc. Can an exception propagate across the C ABI boundary here? Should the body be wrapped in try/catch, or the function marked noexcept with an explicit policy?\",\n    \"HomePage.qml calls gotoPage(2), which is defined in Main.qml. Is HomePage instantiated in a scope where that id/function resolves? With pragma ComponentBehavior: Bound or as a separate component, it will not. Does Main.qml import QtQuick.Layouts, which the new RowLayout in the header needs?\",\n    \"qttune_unregister_frame_callback(session, &QtTuneBridge::onFrame, this): is its signature and return-status contract confirmed in core.h? The return value is ignored.\"\n  ],\n  \"nits\": [\n    \"app/CMakeLists.txt: WIN32_EXECUTABLE is commented out. This looks like a debugging leftover that ships a console window on Windows. Restore it or gate it on the build type.\",\n    \"FrameListModel::appendFrame erases from the front of a std::vector, which is O(n) per evicted frame. The header claims 'O(1) amortized, back-eviction', but the code does front-eviction. Use a ring buffer or std::deque, and fix the doc comment.\",\n    \"FrameSortProxy constructor comment says 'Use a lambda comparator'. The code actually overrides lessThan, and the claim that QVariant string-compares quint64 is wrong for Qt 6. Fix or remove the comment.\",\n    \"The 'dlc' role exposes data_length (a byte count), not the CAN DLC code. For CAN-FD these differ when the length is above 8. Rename the role to 'length', or convert it.\",\n    \"connectSession leaves m_currentUri set on its failure paths, so a failed attempt leaves a stale value.\",\n    \"Main.qml connBtn ignores the error string returned by connectSession. The header label 'fps-drop:%2' is misleading, since it shows a dropped-frame count, not fps.\",\n    \"Q_INVOKABLE on functions already under 'public slots:' is redundant.\",\n    \"LogPage.qml has commented-out auto-follow code. Remove it or track it as a TODO.\",\n    \"droppedFramesChanged is only emitted from handleFrameInternal. If every frame is being dropped, no frame reaches the GUI thread and the counter in the UI never updates. Consider a timer or coalesced notify.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:23:02.974454+00:00",
+        "wall_s": 33.9
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

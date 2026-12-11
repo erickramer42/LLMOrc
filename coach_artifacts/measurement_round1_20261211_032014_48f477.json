@@ -1,0 +1,141 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_032014_48f477",
+    "created_utc": "2026-12-11T03:20:49.669809+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 14382,
+      "estimated_tokens": 4794,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1707,
+      "sections": {
+        "modified_files": 2,
+        "types": 3,
+        "constants": 1,
+        "call_sites": 2,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 8,
+      "index_version": "idx_20261027_160615",
+      "index_commit": "161af4a5562d66f8f63921fe715ef98b0852438f",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 2,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 2,
+        "types": 3,
+        "constants": 1,
+        "call_sites": 2,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/connect_thread_eacf1d0/repo_context.json",
+      "sha256": "aa2c9e0cb8f6eadc7059022d0883a328f1955cbfd35fbaee2abd8b5b751130c1",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qttunebridge.cpp] (bridge): File/layer: app/qttunebridge.cpp | Qt6 Core, app layer, C++17\n[app/qttunebridge.h] (bridge): File/layer: app/qttunebridge.h | Qt6 Core, app layer, C++17\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7 } qttune_status_t;  // Status codes - append-only evolution for ABI stability\n\n--- CONSTANTS ---\nMaxInFlightFrames = 1000 (const)\n\n--- QUEUED CONNECTION CALL SITES (indexed line numbers) ---\n[app/qttunebridge.cpp:414] QMetaObject::invokeMethod(self, [self]() { calls: m_dropNotifyPending.store, notifyDropped }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:434] QMetaObject::invokeMethod(self, [self, copy]() { calls: m_inFlightFrames.fetch_sub, handleFrameInternal }, Qt::QueuedConnection);  // Lifetime contract: invoking with `self` as context object means the queued lambda is dropped if the bridge is destroyed before it runs. DO NOT change to a\u2026"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "8e76794ac4946aab",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor",
+    "original_proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor",
+    "header_artifact": false,
+    "file_path": "app/qttunebridge.cpp",
+    "layer": "bridge",
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "diff_chars": 8626,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: Memory lifetime / thread safety: the session can leak with its frame callback still pointing at a destroyed bridge. The worker registers `onFrame` with `this` and starts the session. Only after that does it hand the session to a queued lambda whose context object is `this`. Suppose the bridge is destroyed after the worker finishes but before the queued completion runs. The destructor joins the thread, but `m_session` is still nullptr, because `applyConnectedState` never ran. So `destroySessionLocked()` is skipped. When `~QObject` runs, it drops the pending posted event, as the repo's own lifetime contract on queued calls states. The started session is then never unregistered or destroyed, and its callback keeps firing with a dangling `this`. Fix: after the join, drain or claim the in-flight result in the destructor. For example, have the worker store the session in a mutex-guarded member, or an atomic exchange slot, that the destructor checks and destroys.; file: app/qttunebridge.cpp; quote: QMetaObject::invokeMethod(this, [this, uri, err, session]() {",
+            "claim: Thread/state safety: the completion clears `m_connecting` and emits `connectingChanged()` before calling `applyConnectedState`. A QML handler that runs synchronously on `connectingChanged` sees `connecting == false` and `connected == false`. It can therefore pass the guard in `connectSessionAsync` or `connectSession` and start a second session. The outer completion then runs `applyConnectedState`. In the sync re-entry case, or on the second async completion, `m_session` is overwritten with no check. That leaks a started session whose callback is registered against `this`. The comment claims this ordering makes nested re-entry safe. It only protects the `std::thread` assignment, not the connection state. Fix: join, then apply the connected state on success, then clear `m_connecting` and emit. Also assert or handle `m_session == nullptr` in `applyConnectedState`.; file: app/qttunebridge.cpp; quote: m_connecting = false;"
+          ],
+          "questions": [
+            "Frames can arrive between `qttune_session_start` on the worker and `applyConnectedState` on the GUI thread. `onFrame` would then post `handleFrameInternal` while `m_connected` is false and before `m_currentFrameCount`, `m_droppedFrames` and `framesReset` are reset. Are those early frames counted, then silently wiped by the reset? Is that intended? The old sync path had the same window but executed it all on one thread.",
+            "Is calling `qttune_session_create`, `qttune_register_frame_callback`, `qttune_session_start` and `qttune_session_destroy` from a non-GUI thread documented as safe while the GUI thread concurrently calls other core APIs, such as `discoverJ2534Devices` or a core shutdown? The comment asserts this is mutex-safe, but the core is not in context.",
+            "After the destructor's join, does core shutdown, which runs later in the teardown order, forcibly stop any sessions still running? If it does, the leak in blocker 1 lasts only until shutdown, but callbacks into the freed bridge are still possible before then.",
+            "Does `onFrame` touch any member that `applyConnectedState` writes non-atomically, such as `m_currentFrameCount`, while the worker-started session is already delivering frames?"
+          ],
+          "nits": [
+            "The `std::thread` constructor can throw `std::system_error`. If it does, `m_connecting` stays true forever and every later connect is silently refused. Wrap the construction and roll back the flag on failure.",
+            "If anything in `connectCoreOnly` throws on the worker, for example `bad_alloc` in `toUtf8`/`QString`, the process hits `std::terminate`. Consider a try/catch in the thread body that reports the failure through the queued completion.",
+            "`connectSession` (sync) is still Q_INVOKABLE and still blocks the GUI thread on vendor DLL load and `PassThruOpen`. Consider deprecating it, or restricting it to tests, so QML cannot reintroduce the freeze.",
+            "Stray blank line added before `QtTuneBridge::~QtTuneBridge()`.",
+            "`disconnectSession` does nothing while `m_connecting` is true. Consider supporting cancel-on-disconnect, or at least logging that a disconnect was ignored during a connect."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 14382,
+              "prompt_eval_count": 8335,
+              "eval_count": 3535,
+              "thinking_chars": 0,
+              "content_chars": 4333,
+              "done_reason": "stop",
+              "wall_s": 35.47,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"reject\",\n  \"blockers\": [\n    {\n      \"claim\": \"Memory lifetime / thread safety: the session can leak with its frame callback still pointing at a destroyed bridge. The worker registers `onFrame` with `this` and starts the session. Only after that does it hand the session to a queued lambda whose context object is `this`. Suppose the bridge is destroyed after the worker finishes but before the queued completion runs. The destructor joins the thread, but `m_session` is still nullptr, because `applyConnectedState` never ran. So `destroySessionLocked()` is skipped. When `~QObject` runs, it drops the pending posted event, as the repo's own lifetime contract on queued calls states. The started session is then never unregistered or destroyed, and its callback keeps firing with a dangling `this`. Fix: after the join, drain or claim the in-flight result in the destructor. For example, have the worker store the session in a mutex-guarded member, or an atomic exchange slot, that the destructor checks and destroys.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"QMetaObject::invokeMethod(this, [this, uri, err, session]() {\"\n    },\n    {\n      \"claim\": \"Thread/state safety: the completion clears `m_connecting` and emits `connectingChanged()` before calling `applyConnectedState`. A QML handler that runs synchronously on `connectingChanged` sees `connecting == false` and `connected == false`. It can therefore pass the guard in `connectSessionAsync` or `connectSession` and start a second session. The outer completion then runs `applyConnectedState`. In the sync re-entry case, or on the second async completion, `m_session` is overwritten with no check. That leaks a started session whose callback is registered against `this`. The comment claims this ordering makes nested re-entry safe. It only protects the `std::thread` assignment, not the connection state. Fix: join, then apply the connected state on success, then clear `m_connecting` and emit. Also assert or handle `m_session == nullptr` in `applyConnectedState`.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"m_connecting = false;\"\n    }\n  ],\n  \"questions\": [\n    \"Frames can arrive between `qttune_session_start` on the worker and `applyConnectedState` on the GUI thread. `onFrame` would then post `handleFrameInternal` while `m_connected` is false and before `m_currentFrameCount`, `m_droppedFrames` and `framesReset` are reset. Are those early frames counted, then silently wiped by the reset? Is that intended? The old sync path had the same window but executed it all on one thread.\",\n    \"Is calling `qttune_session_create`, `qttune_register_frame_callback`, `qttune_session_start` and `qttune_session_destroy` from a non-GUI thread documented as safe while the GUI thread concurrently calls other core APIs, such as `discoverJ2534Devices` or a core shutdown? The comment asserts this is mutex-safe, but the core is not in context.\",\n    \"After the destructor's join, does core shutdown, which runs later in the teardown order, forcibly stop any sessions still running? If it does, the leak in blocker 1 lasts only until shutdown, but callbacks into the freed bridge are still possible before then.\",\n    \"Does `onFrame` touch any member that `applyConnectedState` writes non-atomically, such as `m_currentFrameCount`, while the worker-started session is already delivering frames?\"\n  ],\n  \"nits\": [\n    \"The `std::thread` constructor can throw `std::system_error`. If it does, `m_connecting` stays true forever and every later connect is silently refused. Wrap the construction and roll back the flag on failure.\",\n    \"If anything in `connectCoreOnly` throws on the worker, for example `bad_alloc` in `toUtf8`/`QString`, the process hits `std::terminate`. Consider a try/catch in the thread body that reports the failure through the queued completion.\",\n    \"`connectSession` (sync) is still Q_INVOKABLE and still blocks the GUI thread on vendor DLL load and `PassThruOpen`. Consider deprecating it, or restricting it to tests, so QML cannot reintroduce the freeze.\",\n    \"Stray blank line added before `QtTuneBridge::~QtTuneBridge()`.\",\n    \"`disconnectSession` does nothing while `m_connecting` is true. Consider supporting cancel-on-disconnect, or at least logging that a disconnect was ignored during a connect.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:20:49.669728+00:00",
+        "wall_s": 35.47
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

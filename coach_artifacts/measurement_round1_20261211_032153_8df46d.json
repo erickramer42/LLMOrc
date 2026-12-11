@@ -1,0 +1,136 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_032153_8df46d",
+    "created_utc": "2026-12-11T03:22:06.796697+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 16506,
+      "estimated_tokens": 5502,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 2620,
+      "sections": {
+        "modified_files": 10,
+        "types": 2,
+        "constants": 0,
+        "call_sites": 4,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 16,
+      "index_version": "idx_20261024_014118",
+      "index_commit": "76189e749d4f71f0224803bdb98b49ef36526db6",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 10,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 10,
+        "types": 2,
+        "constants": 0,
+        "call_sites": 4,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus/init_noops_cf03331/repo_context.json",
+      "sha256": "393694c10b3e6b591a6b125c323f6306e70202fd605727dc91101db3bc0d8013",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qml/HomePage.qml] (app): File/layer: app/qml/HomePage.qml | Qt6 Quick, UI layer\n[app/qml/LiveViewPage.qml] (app): File/layer: app/qml/LiveViewPage.qml | Qt6 Quick, UI layer\n[app/qml/Main.qml] (app): File/layer: app/qml/Main.qml | Qt6 Quick, UI layer\n[app/qml/SettingsPage.qml] (app): File/layer: app/qml/SettingsPage.qml | Qt6 Quick, UI layer\n[app/qttunebridge.cpp] (bridge): File/layer: app/qttunebridge.cpp | Qt6 Core, app layer, C++17\n[app/qttunebridge.h] (bridge): File/layer: app/qttunebridge.h | Qt6 Core, app layer, C++17\n[core/include/ecuio/core.h] (core): File/layer: core/include/ecuio/core.h | C ABI, public interface\n[core/include/ecuio/profile.h] (core): File/layer: core/include/ecuio/profile.h | C ABI, public\n[core/src/core.cpp] (core): File/layer: core/src/core.cpp | C++17, Qt-free, CI-validated headless build\n[core/src/profile_registry.cpp] (core): File/layer: core/src/profile_registry.cpp | C++17, Qt-free\n\n--- KNOWN TYPES ---\necuio_session_t (opaque): typedef struct ecuio_session ecuio_session_t;  // Forward-declared opaque handle types\necuio_status_t (enum): typedef enum { ECUIO_OK = 0, ECUIO_ERR_NULL_ARGUMENT = 1, ECUIO_ERR_NOT_IMPLEMENTED = 2, ECUIO_ERR_NO_TRANSPORT = 3, ECUIO_ERR_OUT_OF_MEMORY = 4, ECUIO_ERR_SESSION_CLOSED = 5, ECUIO_ERR_ALREADY_REGISTERED = 6, ECUIO_ERR_LOAD_FAILED = 7, ECUIO_ERR_VEHICLE_TIMEOUT = 8, ECUIO_ERR_TRANSPORT_HARD_FAILURE = 9, ECUIO_ERR_REQUEST_FAILED = 10, ECUIO_ERR_INVALID_ARGUMENT = 11,  // Status codes - append-only evolution for ABI stability\n\n--- QUEUED CONNECTION CALL SITES (indexed line numbers) ---\n[app/qttunebridge.cpp:570] QMetaObject::invokeMethod(this, [this, uri, core_err]() { calls: m_connectThread.joinable, m_connectThread.join, m_pendingSession.exchange, err.isEmpty, startSession, connectingChanged }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:632] QMetaObject::invokeMethod(this, [this, uri]() { calls: m_disconnectThread.joinable, m_disconnectThread.join, disconnectingChanged, logMessage, QStringLiteral, arg }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:790] QMetaObject::invokeMethod(self, [self]() { calls: m_dropNotifyPending.store, notifyDropped }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:813] QMetaObject::invokeMethod(self, [self, copy, arrived]() { calls: m_inFlightFrames.fetch_sub, handleFrameInternal }, Qt::QueuedConnection);  // Lifetime contract: invoking with `self` as context object means the queued lambda is dropped if the bridge is destroyed before it runs. DO NOT change to a\u2026"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "45cc2b200fa76e7a",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "refactor(core): ecuio_init and ecuio_shutdown are optional no-ops",
+    "original_proposal": "refactor(core): ecuio_init and ecuio_shutdown are optional no-ops",
+    "header_artifact": false,
+    "file_path": "app/qml/HomePage.qml",
+    "layer": "app",
+    "diff_sha256": "c7f100e43777336ffe89556909ad413c5e2f9c4ebe38847b8877678cfc57450e",
+    "diff_chars": 10067,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "conditional",
+          "blockers": [],
+          "questions": [
+            "Removing `Q_PROPERTY(bool coreInitialized ...)` and its NOTIFY signal is a breaking change to the QML-facing bridge API. Do any files outside this diff still bind to `Bridge.coreInitialized`? Candidates are other QML pages, components, QML/Qt Quick tests and C++ tests. A leftover binding evaluates to `undefined` at runtime rather than failing the build, so a stale `enabled:` guard would silently become falsy. Does a repo-wide grep come back empty?",
+            "Did anything in core/src/core.cpp, or elsewhere in core, read `g_initialized` besides `ecuio_init` and `ecuio_shutdown`? An example would be a session_create or discovery path that gated on it. The diff removes the variable. A remaining reader would fail to compile. A reader removed in a hunk not shown would change behaviour that the new core.h comment does not describe.",
+            "Do any UI tests assert the 'Core init failed' pill text or the `Theme.danger` tone on `linkPill`? Those states no longer exist, so such tests would need to be removed rather than left failing or silently skipped.",
+            "The new core.h comment says shutdown 'leaves open sessions working' and that calls may happen 'any number of times'. That is a public ABI contract. It forbids ever adding global state with real teardown behind these entry points without a new API. Is that the intent? If so, should it be recorded as a decision (ADR) rather than only as a header comment?"
+          ],
+          "nits": [
+            "`<atomic>` may no longer be needed in core/src/core.cpp now that `g_initialized` is gone, unless other code in the file still uses it. Drop the include if it is unused.",
+            "The bridge still calls `(void)ecuio_init()` and `ecuio_shutdown()` even though core.h now documents both as optional no-ops. Keeping them as a symmetric pair is defensible, but the comment 'always ECUIO_OK (core.h)' bakes the current implementation into the caller. 'optional (core.h); status ignored by contract' would age better.",
+            "If any external consumer could have relied on `ecuio_init` returning a non-OK status, add a short CHANGELOG or ADR note. Before this change, the init path could at least be reasoned about as fallible by callers."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 16506,
+              "prompt_eval_count": 9465,
+              "eval_count": 1215,
+              "thinking_chars": 0,
+              "content_chars": 2241,
+              "done_reason": "stop",
+              "wall_s": 13.57,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"conditional\",\n  \"blockers\": [],\n  \"questions\": [\n    \"Removing `Q_PROPERTY(bool coreInitialized ...)` and its NOTIFY signal is a breaking change to the QML-facing bridge API. Do any files outside this diff still bind to `Bridge.coreInitialized`? Candidates are other QML pages, components, QML/Qt Quick tests and C++ tests. A leftover binding evaluates to `undefined` at runtime rather than failing the build, so a stale `enabled:` guard would silently become falsy. Does a repo-wide grep come back empty?\",\n    \"Did anything in core/src/core.cpp, or elsewhere in core, read `g_initialized` besides `ecuio_init` and `ecuio_shutdown`? An example would be a session_create or discovery path that gated on it. The diff removes the variable. A remaining reader would fail to compile. A reader removed in a hunk not shown would change behaviour that the new core.h comment does not describe.\",\n    \"Do any UI tests assert the 'Core init failed' pill text or the `Theme.danger` tone on `linkPill`? Those states no longer exist, so such tests would need to be removed rather than left failing or silently skipped.\",\n    \"The new core.h comment says shutdown 'leaves open sessions working' and that calls may happen 'any number of times'. That is a public ABI contract. It forbids ever adding global state with real teardown behind these entry points without a new API. Is that the intent? If so, should it be recorded as a decision (ADR) rather than only as a header comment?\"\n  ],\n  \"nits\": [\n    \"`<atomic>` may no longer be needed in core/src/core.cpp now that `g_initialized` is gone, unless other code in the file still uses it. Drop the include if it is unused.\",\n    \"The bridge still calls `(void)ecuio_init()` and `ecuio_shutdown()` even though core.h now documents both as optional no-ops. Keeping them as a symmetric pair is defensible, but the comment 'always ECUIO_OK (core.h)' bakes the current implementation into the caller. 'optional (core.h); status ignored by contract' would age better.\",\n    \"If any external consumer could have relied on `ecuio_init` returning a non-OK status, add a short CHANGELOG or ADR note. Before this change, the init path could at least be reasoned about as fallible by callers.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:22:06.796637+00:00",
+        "wall_s": 13.57
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}

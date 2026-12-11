@@ -57,8 +57,10 @@ Each is registered in ADR-0002 with its prediction before any sample.
   records against later fix commits; registered, scoring from
   2026-12-17. Ships only with no miss in at least 20 pull requests.
 - **44th:** Opus on corpus v2, 9 fixtures by 3 runs on the 41st's request
-  bytes, labeled before scoring; registered. Sets the hosted target per
-  bug class; nothing ships.
+  bytes, labeled before scoring; recorded 2026-12-10: 24 of 28 stored
+  blockers valid (86%), mean recall 0.576 (local stage 1: 32%, 0.164),
+  every prediction held. Sets the hosted target per bug class for the
+  46th; nothing ships.
 
 ## Known limitations
 

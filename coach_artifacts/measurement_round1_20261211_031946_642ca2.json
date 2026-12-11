@@ -1,0 +1,140 @@
+{
+  "metadata": {
+    "debate_id": "round1_20261211_031946_642ca2",
+    "created_utc": "2026-12-11T03:20:14.198575+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "claude-opus-5-5",
+      "auto_engineer": "gemma4:12b"
+    },
+    "providers_used": {
+      "code_reviewer": "openai",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_reviewer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 14382,
+      "estimated_tokens": 4794,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1707,
+      "sections": {
+        "modified_files": 2,
+        "types": 3,
+        "constants": 1,
+        "call_sites": 2,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 8,
+      "index_version": "idx_20261027_160615",
+      "index_commit": "161af4a5562d66f8f63921fe715ef98b0852438f",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 2,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 2,
+        "types": 3,
+        "constants": 1,
+        "call_sites": 2,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus_v2/connect_thread_eacf1d0/repo_context.json",
+      "sha256": "aa2c9e0cb8f6eadc7059022d0883a328f1955cbfd35fbaee2abd8b5b751130c1",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qttunebridge.cpp] (bridge): File/layer: app/qttunebridge.cpp | Qt6 Core, app layer, C++17\n[app/qttunebridge.h] (bridge): File/layer: app/qttunebridge.h | Qt6 Core, app layer, C++17\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: sizeof == 88 with ZERO hidden padding on every supported platform (the old\u2026\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7 } qttune_status_t;  // Status codes - append-only evolution for ABI stability\n\n--- CONSTANTS ---\nMaxInFlightFrames = 1000 (const)\n\n--- QUEUED CONNECTION CALL SITES (indexed line numbers) ---\n[app/qttunebridge.cpp:414] QMetaObject::invokeMethod(self, [self]() { calls: m_dropNotifyPending.store, notifyDropped }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:434] QMetaObject::invokeMethod(self, [self, copy]() { calls: m_inFlightFrames.fetch_sub, handleFrameInternal }, Qt::QueuedConnection);  // Lifetime contract: invoking with `self` as context object means the queued lambda is dropped if the bridge is destroyed before it runs. DO NOT change to a\u2026"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "8e76794ac4946aab",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json"
+  },
+  "inputs": {
+    "proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor",
+    "original_proposal": "fix(j2534): keep vendor DLLs off the GUI thread; survive the first real vendor",
+    "header_artifact": false,
+    "file_path": "app/qttunebridge.cpp",
+    "layer": "bridge",
+    "diff_sha256": "063f6908b517cccee7d3fed9edd87a7e6d84cf1a88cc3425675fe2c6121444e7",
+    "diff_chars": 8626,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "reviewer": {
+          "verdict": "reject",
+          "blockers": [
+            "claim: Memory lifetime / thread safety: a connect that succeeds while the bridge is being destroyed leaves a started session that is never destroyed, and that session's frame callback still points at the freed bridge. The worker's started session reaches m_session only through the queued completion lambda, which uses `this` as its context object. The destructor joins the worker on the GUI thread, so the lambda cannot run before destruction. Qt then discards the pending event when the QObject is destroyed. The destructor's `if (m_session != nullptr)` check does not see the session, because m_session was never assigned. That session stays started and keeps `qttune_register_frame_callback(session, &QtTuneBridge::onFrame, this)` active with `this` as user_data, so onFrame runs against a destroyed object (use-after-free). Fix: after the join in the destructor, take ownership of any completed-but-unapplied session and unregister and destroy it. For example, the worker can store its result in a member under a mutex or atomic before posting, and the destructor can read that member after the join.; file: app/qttunebridge.cpp; quote: QMetaObject::invokeMethod(this, [this, uri, err, session]() {"
+          ],
+          "questions": [
+            "Thread affinity of vendor DLLs: qttune_session_create, register and start (which load the DLL and call PassThruOpen) now run on a short-lived worker thread. disconnectSession later destroys the session on the GUI thread (PassThruClose). Does the core marshal all vendor calls onto its own thread? Some J2534 DLLs assume open and close happen on the same thread, and some keep thread-local state.",
+            "The frame callback is registered and the session started before applyConnectedState runs on the GUI thread. Does onFrame or handleFrameInternal handle frames that arrive while m_connected is false and m_session is still null? Frames processed before applyConnectedState will be counted and then wiped when m_currentFrameCount is reset and framesReset is emitted, or they may touch state that assumes a live session.",
+            "The failure paths used to call destroySessionLocked() and now call qttune_session_destroy(session) directly. Did destroySessionLocked do anything beyond destroy, such as take a bridge mutex, unregister the callback, or drain m_inFlightFrames? If it did, the direct call skips that work.",
+            "std::thread construction can throw std::system_error, and connectSessionAsync is Q_INVOKABLE from QML. If it throws, the exception escapes into the QML engine and m_connecting stays true permanently, so every later connect attempt is silently refused. Is this intended?",
+            "The destructor can block the GUI thread for about 8 s when a vendor is wedged. Is that bound actually enforced by the core's surrogate handshake timeout for create, register and start alike, or only for one of those steps?"
+          ],
+          "nits": [
+            "Behavior change: the old code emitted currentUriChanged before start, so the display showed the attempted URI even when start failed. The new code shows nothing on failure. If this is intended, note it in the PR description.",
+            "connectSession (sync) remains Q_INVOKABLE and still blocks the GUI thread on vendor I/O. Consider deprecating it, or restricting it to tests, so QML cannot reintroduce the Issue #22 hang.",
+            "A stray blank line was added before QtTuneBridge::~QtTuneBridge().",
+            "The header comment says m_connecting is written only on the GUI thread. Consider adding a Q_ASSERT on the thread (QThread::currentThread() == thread()) in connectSessionAsync and in the completion lambda so this invariant is checked rather than only documented."
+          ]
+        },
+        "evidence_demotions": {
+          "reviewer_demoted": 0
+        },
+        "hedge_demotions": {
+          "reviewer_demoted": 0
+        },
+        "telemetry": {
+          "reviewer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 14382,
+              "prompt_eval_count": 8335,
+              "eval_count": 2857,
+              "thinking_chars": 0,
+              "content_chars": 3726,
+              "done_reason": "stop",
+              "wall_s": 27.86,
+              "outcome": "ok",
+              "provider": "openai",
+              "reply": "{\n  \"verdict\": \"reject\",\n  \"blockers\": [\n    {\n      \"claim\": \"Memory lifetime / thread safety: a connect that succeeds while the bridge is being destroyed leaves a started session that is never destroyed, and that session's frame callback still points at the freed bridge. The worker's started session reaches m_session only through the queued completion lambda, which uses `this` as its context object. The destructor joins the worker on the GUI thread, so the lambda cannot run before destruction. Qt then discards the pending event when the QObject is destroyed. The destructor's `if (m_session != nullptr)` check does not see the session, because m_session was never assigned. That session stays started and keeps `qttune_register_frame_callback(session, &QtTuneBridge::onFrame, this)` active with `this` as user_data, so onFrame runs against a destroyed object (use-after-free). Fix: after the join in the destructor, take ownership of any completed-but-unapplied session and unregister and destroy it. For example, the worker can store its result in a member under a mutex or atomic before posting, and the destructor can read that member after the join.\",\n      \"file\": \"app/qttunebridge.cpp\",\n      \"quote\": \"QMetaObject::invokeMethod(this, [this, uri, err, session]() {\"\n    }\n  ],\n  \"questions\": [\n    \"Thread affinity of vendor DLLs: qttune_session_create, register and start (which load the DLL and call PassThruOpen) now run on a short-lived worker thread. disconnectSession later destroys the session on the GUI thread (PassThruClose). Does the core marshal all vendor calls onto its own thread? Some J2534 DLLs assume open and close happen on the same thread, and some keep thread-local state.\",\n    \"The frame callback is registered and the session started before applyConnectedState runs on the GUI thread. Does onFrame or handleFrameInternal handle frames that arrive while m_connected is false and m_session is still null? Frames processed before applyConnectedState will be counted and then wiped when m_currentFrameCount is reset and framesReset is emitted, or they may touch state that assumes a live session.\",\n    \"The failure paths used to call destroySessionLocked() and now call qttune_session_destroy(session) directly. Did destroySessionLocked do anything beyond destroy, such as take a bridge mutex, unregister the callback, or drain m_inFlightFrames? If it did, the direct call skips that work.\",\n    \"std::thread construction can throw std::system_error, and connectSessionAsync is Q_INVOKABLE from QML. If it throws, the exception escapes into the QML engine and m_connecting stays true permanently, so every later connect attempt is silently refused. Is this intended?\",\n    \"The destructor can block the GUI thread for about 8 s when a vendor is wedged. Is that bound actually enforced by the core's surrogate handshake timeout for create, register and start alike, or only for one of those steps?\"\n  ],\n  \"nits\": [\n    \"Behavior change: the old code emitted currentUriChanged before start, so the display showed the attempted URI even when start failed. The new code shows nothing on failure. If this is intended, note it in the PR description.\",\n    \"connectSession (sync) remains Q_INVOKABLE and still blocks the GUI thread on vendor I/O. Consider deprecating it, or restricting it to tests, so QML cannot reintroduce the Issue #22 hang.\",\n    \"A stray blank line was added before QtTuneBridge::~QtTuneBridge().\",\n    \"The header comment says m_connecting is written only on the GUI thread. Consider adding a Q_ASSERT on the thread (QThread::currentThread() == thread()) in connectSessionAsync and in the completion lambda so this invariant is checked rather than only documented.\"\n  ]\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-11T03:20:14.198496+00:00",
+        "wall_s": 27.86
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.round1"
+  }
+}
