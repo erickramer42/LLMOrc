@@ -4,7 +4,7 @@ Last updated: 2026-12-11.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
-[ADR-0002](docs/decisions/0002-adjudication-and-fp-remediation.md), every
+[ADR-0002](docs/decisions/review-pipeline.md#adr-0002-rule-based-adjudication-and-false-positive-remediation), every
 file in [file-map.md](docs/file-map.md).
 
 ## At a glance

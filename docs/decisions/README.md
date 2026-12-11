@@ -6,7 +6,7 @@ A decision is an entry in an area file under this folder. A new ADR is an entry 
 
 **Measurements** live in `measurements*.md` as `## M-NN: <title>` with a Status line, a `Registered: <full sha>` line (the commit that put the prediction in before the first sample), the prediction, the result and the decision.
 
-**This index** lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement). The numbered files not yet folded into an area file stay in the table below until they are gone.
+**This index** lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement).
 
 `python scripts/adr_check.py` checks the numbers, Status lines, supersede links, measurement shas and this index (ADR-0067).
 
@@ -132,6 +132,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Pull Request's Open Review Items, Checked at Its Head (0040)
 - Every Open Pull Request on One Line (0049)
 - A Test's or Job's CI History on a Branch (0060)
+- Every Common ci Call Shape Answers (0071)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
@@ -142,6 +143,28 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - A Pull Request's Fix, Applied (0059)
 - Restacking a Branch After Its Parent Squash-Merged (0061)
 - A Release's Trigger and Steps, Dry Run First (0057)
+
+## [Review Pipeline](review-pipeline.md)
+
+The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing and the runaway diagnostic.
+
+- Agent Tribunal Model Selection (0001)
+- Rule-Based Adjudication and False-Positive Remediation (0002)
+
+## [Review Pipeline Model Calls](review-pipeline-calls.md)
+
+How a model call reaches a server and how calls overlap: the provider adapter, retries and backoff, call slots and the per-call timeout.
+
+- Provider Adapter: Ollama and the OpenAI Chat Completions API (0008)
+- Concurrent Agent Calls (0017)
+
+## [Review Pipeline Checks](review-pipeline-checks.md)
+
+The guardrails applied to findings that did not come from a debate: other reviewers' findings, injected text in the reviewed code, and a task-board blocker's cause.
+
+- Checking Other Reviewers' Findings (0005)
+- Prompt-Injection Cases Against the Deterministic Layer (0011)
+- A Blocker Quotes Its Cause (0019)
 
 ## [Measurements 1 to 12](measurements-01-12.md)
 
@@ -208,15 +231,3 @@ The review pipeline's measurements M-37 to M-47: each prediction as registered, 
 - Opus on Corpus v2 (M-44)
 - Computed Facts in the Pack on Corpus v2 (M-46)
 - Concurrent Agent Calls on vLLM (M-47)
-
-## Numbered files
-
-| # | Decision | Status |
-|---|---|---|
-| [0001](0001-model-selection.md) | Agent Tribunal Model Selection | Accepted |
-| [0002](0002-adjudication-and-fp-remediation.md) | Rule-Based Adjudication and False-Positive Remediation | Accepted |
-| [0005](0005-verify-findings.md) | Checking Other Reviewers' Findings | Accepted |
-| [0008](0008-provider-adapter.md) | Provider Adapter: Ollama and the OpenAI Chat Completions API | Accepted |
-| [0011](0011-prompt-injection-cases.md) | Prompt-Injection Cases Against the Deterministic Layer | Accepted |
-| [0017](0017-concurrent-agent-calls.md) | Concurrent Agent Calls | Accepted |
-| [0019](0019-blocker-cause.md) | A Blocker Quotes Its Cause | Accepted |

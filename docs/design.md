@@ -4,7 +4,7 @@ How the system works and why. The models are the unreliable parts: each
 layer around them narrows what a model is asked, checks what it returns,
 or records what happened, and code decides. The numbers are in
 [results.md](results.md), every measurement in
-[ADR-0002](decisions/0002-adjudication-and-fp-remediation.md), every
+[ADR-0002](decisions/review-pipeline.md#adr-0002-rule-based-adjudication-and-false-positive-remediation), every
 folder in [file-map.md](file-map.md).
 
 ## The review tribunal
@@ -44,7 +44,7 @@ to the reviewer. Nothing unreadable reads as an approval.
   scoped tokens, tenants, an audit log and metrics, and checks another
   reviewer's findings without a model
   ([ADR-0003](decisions/mcp-server.md#adr-0003-mcp-server),
-  [ADR-0005](decisions/0005-verify-findings.md)).
+  [ADR-0005](decisions/review-pipeline-checks.md#adr-0005-checking-other-reviewers-findings)).
 - **The agent tools** answer what needs no model: log digests, stale
   binaries, a findings pre-check, mutants, `where`, CI errors, whether
   a range only moves lines, a merge's conflicts dry-run, and one line
@@ -100,8 +100,8 @@ Nothing is cached: a review is one sample of a nondeterministic process.
   retried. Diffs above about 30K characters are refused. Only debates use
   these: the probe and the bake-off call the raw model at 16384,
   uncapped, with no schema validation or hedge demotion
-  ([ADR-0001](decisions/0001-model-selection.md),
-  [ADR-0002](decisions/0002-adjudication-and-fp-remediation.md)).
+  ([ADR-0001](decisions/review-pipeline.md#adr-0001-agent-tribunal-model-selection),
+  [ADR-0002](decisions/review-pipeline.md#adr-0002-rule-based-adjudication-and-false-positive-remediation)).
 - **A retry is another mode.** A reply regenerated after an invalid one
   comes back with little or no thinking, so the scorers keep first
   attempts only.

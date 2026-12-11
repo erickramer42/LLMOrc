@@ -279,7 +279,7 @@ guard): a later step cuts or rewrites those two; the backoff and length lines ca
 Status: Recorded; the prediction missed, the recommendation stays at 1 slot.
 Registered: e81622918fa732e277c3983f6f136e5b92512fe5
 
-Question: [ADR-0017](0017-concurrent-agent-calls.md) lets a round send the reviewer's and the engineer's calls at once
+Question: [ADR-0017](review-pipeline-calls.md#adr-0017-concurrent-agent-calls) lets a round send the reviewer's and the engineer's calls at once
 (`LLMORCH_MAX_INFLIGHT_CALLS` above 1) and keeps the default at 1. Should the docs recommend 2 slots on a batching server?
 vLLM 0.35.0 in WSL on the RTX 3060 (12 GB), `Qwen/Qwen3-4B-AWQ` for both roles, the bridge fixture, full debates; A, 1 slot,
 and B, 2 slots, 6 debates each, run A, B, A, B and so on. Metric: round 1's `wall_s` where both agents were called and the

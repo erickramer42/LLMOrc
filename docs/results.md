@@ -4,7 +4,7 @@ What the system achieved on real code, what each change did, and what
 did not work. Every number here comes from committed records and hand
 labels; the full log, with each prediction written before its run, is
 the [measurements](decisions/README.md) index. Model
-selection is [ADR-0001](decisions/0001-model-selection.md).
+selection is [ADR-0001](decisions/review-pipeline.md#adr-0001-agent-tribunal-model-selection).
 
 **In short:**
 - On its first real diff, 2 of 12 blockers were correct (17%). After

@@ -26,7 +26,7 @@ OBD-II scan tool, on one 12 GB GPU.
 - Prompt injection is measured: nine paths pinned without a model, 84
   live runs of planted instructions, and a judge rule that demotes
   blockers quoting text aimed at the reviewer
-  ([ADR-0011](docs/decisions/0011-prompt-injection-cases.md)).
+  ([ADR-0011](docs/decisions/review-pipeline-checks.md#adr-0011-prompt-injection-cases-against-the-deterministic-layer)).
 - 40 measurements registered so far, each with its prediction and ship
   rule written before the first sample, misses published with wins
   ([measurements](docs/decisions/README.md)).
@@ -75,7 +75,7 @@ blockers are valid, with a mean recall of 0.41 per known bug. The quote
 rule costs recall where a bug is a deleted safety check, and one
 false-positive class has resisted every lever tried. Details:
 [results](docs/results.md) and the measurement log,
-[ADR-0002](docs/decisions/0002-adjudication-and-fp-remediation.md).
+[ADR-0002](docs/decisions/review-pipeline.md#adr-0002-rule-based-adjudication-and-false-positive-remediation).
 
 ## Where to look
 

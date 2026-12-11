@@ -9,8 +9,8 @@ Date: 2026-12-11
 Supersedes: ADR-0018
 
 A decision is an entry in an area file under `docs/decisions/`, not a file of
-its own. The numbered files stay until later lanes fold them into area files,
-so `scripts/adr_check.py` accepts both forms during the move.
+its own. `scripts/adr_check.py` accepts a numbered file as well as an area
+entry.
 
 The format is the header of `docs/decisions/README.md`. An area file is
 `# <Area>`, one scope line, then entries `## ADR-NNNN: <title>`, each with a
