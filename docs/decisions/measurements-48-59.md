@@ -5,7 +5,7 @@ The review pipeline's measurements from M-48: each prediction as registered, the
 ## M-48: Fewer Computed Facts in the Pack on Corpus v2
 
 Status: Registered, not run; the sample needs a separate go, since it holds the GPU.
-Registered: the commit that adds this entry; the result entry cites its sha.
+Registered: 0302461739ae3ade28b920f6652e881596df88b8
 
 Question: [M-46](measurements-37-47.md#m-46-computed-facts-in-the-pack-on-corpus-v2) did not ship the `DIFF FACTS` section.
 The length fact (`payload_length_unclamped`) led to finds in 4 of 5 runs and the cap check (`backoff_overshoot`) in 2 of 5. The
@@ -13,7 +13,7 @@ loader fact (guard moved deeper) and the scheduler fact (guard demoted) fired in
 the profile fact named the removed `sched_mode` guard, not the `parse_query` rejection `poll_needs_filter_at_parse` is about.
 [ADR-0069](pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-off-by-default) now cuts the moved-deeper and demoted
 kinds, and the sibling fact leads with the guard the base file keeps and names its function (pack `f6-diff-facts`, prompt label
-`+diff-facts2`). Does the smaller set reach the owner's ship rule? M-41's first stage with `LLMORCH_PACK_FACTS=1` and
+`+diff-facts2`). Does the smaller set reach the ship rule? M-41's first stage with `LLMORCH_PACK_FACTS=1` and
 `LLMORCH_PACK_FACTS_REPO` naming the Havne clone (the profile fact needs the base file), 9 corpus v2 fixtures by 5 runs; a
 fixture is topped up until it has 5 first attempts, since retries are excluded, so 45 first attempts. Targets:
 `backoff_overshoot`, `payload_length_unclamped`, `poll_needs_filter_at_parse`. Items are labeled before `corpus score` runs, as in
@@ -28,7 +28,7 @@ blockers 35 to 55% (M-46: 46%); false blockers per run, all fixtures, 0.35 to 0.
 two clean fixtures 0.4 to 0.8 (M-46: 0.60, no facts there); the cap, length and profile facts fire in every run of their fixture
 and the loader and scheduler fixtures get none.
 
-Ship rule (the owner's): target recall at least 0.40, all-bug recall at least 0.25, false blockers per run at most 0.6, and valid
+Ship rule: target recall at least 0.40, all-bug recall at least 0.25, false blockers per run at most 0.6, and valid
 share at least 32%. All four met: facts on by default for the local reviewer, with the `PACK_FORMAT_VERSION` and `PROMPT_VERSION`
 change this entry's build already made. Otherwise not shipped, and the result lists per fact kind whether it fired and whether a
 run found its bug.
