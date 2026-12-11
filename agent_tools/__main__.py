@@ -22,6 +22,7 @@ error or unreadable input, 3 a mutated file could not be restored.
     python -m agent_tools release [--project P] [--version X.Y.Z] [--config F]
     python -m agent_tools fix-pr <pr> [--project P] [--config F] [--apply]
     python -m agent_tools flake-history <case|job> [--branch main] [--runs 10] [--project P]
+    python -m agent_tools restack <branch> [--onto main] [--name N] [--project P] [--apply]
 
 ctest reads the build directory from the log's "Test project" line unless
 --build-dir is given, and checks each failed test's binary for staleness.
@@ -136,6 +137,18 @@ ctest logs; for a case it also drafts one scripts/known-flakes.txt line, added
 today by the local clock and expiring in 7 days, and writes nothing. It exits
 0 with no red in the window, 1 with a red, and 2 when gh fails or nothing
 named so ran on the branch.
+restack replays a branch stacked on a squash-merged pull request onto the
+target without the commits the target already holds (ADR-0061): the
+branch's commits since it left the target, each dropped when a commit
+there has the same blobs for the same paths or the same patch (a squash
+merge changes every id), the rest cherry-picked as git objects with no
+checkout. A dry run by default: it prints each commit kept or dropped, the
+first conflict's files, and the old pull request. --apply pushes the
+result to a fresh branch name (--name, else <branch>-restack; never a
+force push, never the target) and opens a pull request from it with the
+old title and body; the old pull request is named, never closed. It exits
+0 when the replay is clean, 1 at a conflict or a pull request that did not
+open, and 2 when a ref cannot be read or the name is taken.
 Each call but usage appends one line to a local usage log (usage_log.py
 says where and what), naming its caller: --caller, else $AGENT_TOOLS_CALLER,
 else the git repository's name; usage counts it per caller.
@@ -157,7 +170,7 @@ sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, build_log, ci, conflicts, ctest_log,  # noqa: E402
                          findings, fix_pr, flake_history, fix_pr_plan, moves, mutants, ninja_state, prs,
-                         pytest_log, release, release_plan, review, runlog, unittest_log,
+                         pytest_log, release, release_plan, restack, review, runlog, unittest_log,
                          usage_log, where)
 from tasks.board import records_dir  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
@@ -706,6 +719,31 @@ def flake_history_command(args) -> int:
     return status
 
 
+def restack_command(args) -> int:
+    gh = None
+    try:
+        proj = review.project(args.project)
+        gh = ci.Gh(proj.github)
+        plan = restack.build(str(proj.root), gh, proj.github, args.branch, args.onto, args.name, "origin")
+        if args.apply and plan.tip:
+            plan.pushed = restack.push(str(proj.root), plan, "origin")
+            try:
+                plan.opened = restack.open_pull(proj.github, plan) if plan.old else ""
+            except restack.RestackError as exc:
+                plan.opened_error = str(exc)
+    except (restack.RestackError, ci.CiError, review.ReviewError, OSError, KeyError, TypeError,
+            json.JSONDecodeError) as exc:
+        print(f"cannot restack: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    out = restack.describe(plan, args.apply)
+    if args.json:
+        return _json(restack.as_json(plan) | {"digest": out}, restack.status(plan))
+    print("\n".join(out))
+    return restack.status(plan)
+
+
 def _json(payload: dict, status: int) -> int:
     payload["version"] = VERSION
     print(json.dumps(payload, indent=1, default=str))
@@ -816,6 +854,13 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                         f"{flake_history.DEFAULT_RUNS})")
     h.add_argument("--project", help="the projects.json project (default: the one with github)")
     h.add_argument("--kind", choices=("auto", "job", "case"), default="auto")
+    r = sub.add_parser("restack", help="Replay a branch onto its target without the commits a squash "
+                                       "merge already put there; a dry run unless --apply")
+    r.add_argument("branch", help="the stacked branch, pushed to origin or local")
+    r.add_argument("--onto", default="main", help="the target branch (default main)")
+    r.add_argument("--name", help="the fresh branch --apply pushes (default <branch>-restack)")
+    r.add_argument("--project", help="the projects.json project (default: the one with github)")
+    r.add_argument("--apply", action="store_true", help="push the fresh branch (no force) and open its pull request")
     _add_common(sub)
     return parser, tuple(sub.choices)
 
@@ -840,7 +885,7 @@ def dispatch(args) -> int:
             "affected": affected_command, "moves": moves_command,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
-            "flake-history": flake_history_command}[args.command](args)
+            "flake-history": flake_history_command, "restack": restack_command}[args.command](args)
 
 
 def main(argv=None) -> int:

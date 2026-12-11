@@ -793,6 +793,14 @@ changed.
   case from the failed jobs' ctest logs), the first red, whether pull
   request CI runs the job at all, and one `scripts/known-flakes.txt` line
   drafted with a 7-day expiry. It writes nothing. Tests 716.
+- A stacked branch restacked (ADR-0061): `python -m agent_tools restack
+  <branch>` drops the branch's commits that a squash merge or a
+  cherry-pick already put on main (same blobs for the same paths, else
+  the same patch-id; never commit ids), replays the rest as git objects
+  with no checkout, and names the first conflict's files. A dry run by
+  default; `--apply` pushes a fresh branch name with no force and opens a
+  pull request with the old title and body, and names the old one to close.
+  Tests 726.
 
 ## Features and measurements, in detail
 

@@ -178,7 +178,8 @@ Short answers with no model ([ADR-0007](decisions/0007-agent-tools.md),
 [ADR-0057](decisions/0057-release-dry-run.md) for `release`,
 [ADR-0058](decisions/0058-fix-pr-dry-run.md) and
 [ADR-0059](decisions/0059-fix-pr-apply.md) for `fix-pr`,
-[ADR-0060](decisions/0060-agent-tools-flake-history.md) for `flake-history`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0060](decisions/0060-agent-tools-flake-history.md) for `flake-history`,
+[ADR-0061](decisions/0061-agent-tools-restack.md) for `restack`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -202,6 +203,8 @@ python -m agent_tools release [--project <name>] [--version X.Y.Z]   # a release
 python -m agent_tools fix-pr <pr> [--project <name>]   # one step per conflict hunk, red job and review item, each by a named rule or for a model with its input; a dry run
 python -m agent_tools fix-pr <pr> --apply   # runs that plan in the config's fix worktree: rules, one capped pool call per model step, the gate, then a push with no force
 python -m agent_tools flake-history <case|job> [--branch main] [--runs 10] [--project P]   # each recent commit of the branch: pass or fail, the first red, whether pull request CI runs the job, one known-flakes line drafted and not written
+python -m agent_tools restack <branch> [--onto main] [--name N] [--project P]   # a stacked branch replayed onto main without the commits a squash merge already put there: kept and dropped commits, the first conflict's files, the old pull request; a dry run
+python -m agent_tools restack <branch> --apply   # pushes the replay to a fresh branch (no force, never main) and opens a pull request with the old title and body; never closes the old one
 ```
 
 ## Measurements
