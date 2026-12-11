@@ -11,8 +11,8 @@ from diff_reader import base_blobs, hunks
 
 ENABLED = os.environ.get("LLMORCH_PACK_FACTS", "") == "1"
 REPO_ENV = "LLMORCH_PACK_FACTS_REPO"
-PACK_FORMAT = "f5-diff-facts"
-PROMPT_SUFFIX = "+diff-facts" if ENABLED else ""
+PACK_FORMAT = "f6-diff-facts"
+PROMPT_SUFFIX = "+diff-facts2" if ENABLED else ""
 SECTION_TITLE = "DIFF FACTS (computed from the diff and its base file, not model-written)"
 MAX_FACTS = 10
 FACT_LIMIT = 400

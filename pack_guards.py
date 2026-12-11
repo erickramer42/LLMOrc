@@ -1,4 +1,4 @@
-"""Check-differ facts for the context pack (ADR-0069): a guard the diff removes, moves deeper, demotes to else-if, or leaves a sibling of."""
+"""Check-differ facts for the context pack (ADR-0069): a guard the diff removes, or removes the sibling of one the base file keeps."""
 
 import re
 from typing import List, NamedTuple, Optional, Tuple
@@ -14,6 +14,7 @@ _FIELD = re.compile(r"(?:->|\.)\s*(\w+)")
 _CALL = re.compile(r"\b\w+\s*\(")
 _CAST = re.compile(r"\b\w+_cast\s*<[^<>]*>")
 _SCOPED = re.compile(r"\b\w+(?:::\w+)+")
+_HEADER = re.compile(r"^[A-Za-z_][\w:<>\s\*&~]*?(\w+)\s*\([^;]*$")
 _STAR_LINE = re.compile(r"\s*\*(\s|/|$)")
 _SKIP_IDS = {"nullptr", "true", "false", "sizeof", "std", "NULL"}
 SIBLING_WINDOW = 4
@@ -124,38 +125,6 @@ def _indent(raw: str) -> int:
     return len(raw) - len(raw.lstrip())
 
 
-def _demoted(stream: List[Row], norm: str) -> Optional[Tuple[Row, Row]]:
-    """(else-if row, the added if that heads its chain) when the condition
-    came back as an else-if. The chain is matched by indentation, so it
-    holds across hunks."""
-    for j, row in enumerate(stream):
-        m = _IF.match(row.code)
-        if not (m and m.group("else") and _norm(m.group("cond")) == norm):
-            continue
-        for head in reversed(stream[:j]):
-            if not head.code.strip():
-                continue
-            if _indent(head.raw) < _indent(row.raw):
-                break
-            if _indent(head.raw) == _indent(row.raw) and head.tag == "+" and re.match(r"\s*if\s*\(", head.code):
-                return row, head
-    return None
-
-
-def _moved(own: List[Row], file_tests: List[Row], ids: List[str], old_depth: int) -> Optional[Row]:
-    """The first test of the ids in this hunk, when every test of them in
-    the file lies deeper than the removed guard and sits inside a new
-    conditional opener."""
-    tests = _tests(own, ids)
-    if not tests or len(tests) != len(file_tests) or min(t.depth for t in tests) <= old_depth:
-        return None
-    first = min(tests, key=lambda t: t.depth)
-    if not first.stack:
-        return None
-    code, tag, _ = first.stack[-1]
-    return first if tag == "+" and _CONDITIONAL.match(code) else None
-
-
 def _mentioned(side: List[Row], ids: List[str]) -> bool:
     """Whether any of the ids still occurs on the new side."""
     return any(re.search(r"\b" + re.escape(i) + r"\b", r.code) for i in ids for r in side)
@@ -170,8 +139,7 @@ def _kept_in_base(base: Optional[str], gone: set, ids: List[str]) -> bool:
 
 
 def depth_facts(path: str, hunk_list: List[Hunk], base: Optional[str]) -> List[str]:
-    """Facts about each guard the diff removes: demoted to an else-if
-    behind a new branch, moved deeper, or dropped."""
+    """Facts about each guard the diff removes that no line of the new side tests."""
     olds = [rows(h.lines, " -") for h in hunk_list]
     news = [rows(h.lines, " +") for h in hunk_list]
     stream = [r for rs in news for r in rs]
@@ -181,31 +149,30 @@ def depth_facts(path: str, hunk_list: List[Hunk], base: Optional[str]) -> List[s
         for row, cond in _removed_guards(old):
             ids = guard_ids(cond)
             if ids:
-                out.extend(_guard_fact(path, cond, ids, row, own, stream, base, gone))
+                out.extend(_guard_fact(path, cond, ids, own, stream, base, gone))
     return out
 
 
-def _guard_fact(path, cond, ids, row, own, stream, base, gone) -> List[str]:
-    head = f"[{path}] guard"
-    demoted = _demoted(stream, _norm(cond))
-    if demoted:
-        return [f"{head} demoted: removed if ({_show(cond)}); it is now else if ({_show(cond)}) "
-                f"behind {_show(demoted[1].raw.strip())}"]
-    file_tests = _tests(stream, ids)
-    moved = _moved(own, file_tests, ids, row.depth)
-    if moved:
-        opener = _show(moved.stack[-1][0].lstrip("} "))
-        return [f"{head} moved deeper: removed if ({_show(cond)}); the test of {', '.join(ids)} "
-                f"now sits only inside {opener}"]
-    if (not file_tests and not _CALL.search(_CAST.sub("", cond)) and _mentioned(stream, ids)
+def _guard_fact(path, cond, ids, own, stream, base, gone) -> List[str]:
+    if (not _tests(stream, ids) and not _CALL.search(_CAST.sub("", cond)) and _mentioned(stream, ids)
             and not _kept_in_base(base, gone, ids)):
-        return [f"{head} removed: if ({_show(cond)}); no line of the new side tests {', '.join(ids)}"]
+        return [f"[{path}] guard removed: if ({_show(cond)}); no line of the new side tests {', '.join(ids)}"]
     return []
+
+
+def _function_at(base_lines: List[str], at: int) -> str:
+    """The name of the function whose header precedes base line at (0-based), or ""."""
+    for line in reversed(base_lines[:at]):
+        m = _HEADER.match(line)
+        if m:
+            return m.group(1)
+    return ""
 
 
 def sibling_facts(path: str, hunk: Hunk, base: Optional[str]) -> List[str]:
     """Facts for a removed check that returns an error: the same field and
-    error checked elsewhere in the base file, outside the hunk's removed lines."""
+    error checked elsewhere in the base file, outside the hunk's removed
+    lines. The line leads with the base file's guard, the one the diff keeps."""
     if not base:
         return []
     old = rows(hunk.lines, " -")
@@ -224,8 +191,10 @@ def sibling_facts(path: str, hunk: Hunk, base: Optional[str]) -> List[str]:
             window = "\n".join(base_lines[at + 1:at + 1 + SIBLING_WINDOW])
             if (sib and line.strip() not in gone and fields & set(_FIELD.findall(sib.group("cond")))
                     and err.group(1) in window):
-                out.append(f"[{path}] guard removed: if ({_show(m.group('cond'))}) returned {err.group(1)}; the same "
-                           f"field and error are checked at base line {at + 1}: {_show(line.strip())}")
+                func = _function_at(base_lines, at)
+                out.append(f"[{path}] guard kept{' in ' + func if func else ''} at base line {at + 1}: "
+                           f"{_show(line.strip())} returns {err.group(1)}; this diff removed "
+                           f"if ({_show(m.group('cond'))}) on the same field and error")
     return out
 
 

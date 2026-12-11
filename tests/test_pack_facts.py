@@ -132,14 +132,12 @@ class GuardFacts(unittest.TestCase):
             ("dropped with the variable", gone, None),
             ("a call in the condition", ("-    if (ready(rc)) {", "-        return 1;", "-    }", "+    use(rc);"), None),
             ("tested again at the same depth", gone + ("+    if (rc > 1) {", "+        return 2;", "+    }"), None),
-            ("moved inside a new branch", ("-    if (rc != 0) {", "-        return 1;", "-    }",
-                                               "+    if (n == 0) {", "+        if (rc != 0) {", "+            return 1;", "+        }", "+    }"),
-             "guard moved deeper: removed if (rc != 0); the test of rc now sits only inside if (n == 0) {"),
+            ("moved inside a new branch is no fact", ("-    if (rc != 0) {", "-        return 1;", "-    }",
+                                                          "+    if (n == 0) {", "+        if (rc != 0) {", "+            return 1;", "+        }", "+    }"), None),
             ("moved inside an old branch", ("-    if (rc != 0) {", "-        return 1;", "-    }",
                                                 " ", "     if (n == 0) {", "+        if (rc != 0) {", "+            return 1;", "+        }", "     }"), None),
-            ("demoted to else-if", ("-    if (a != 0) {", "-        go();", "-    }",
-                                        "+    if (mode) {", "+        mode_go();", "+    } else if (a != 0) {", "+        go();", "+    }"),
-             "guard demoted: removed if (a != 0); it is now else if (a != 0) behind if (mode) {"),
+            ("demoted to else-if is no fact", ("-    if (a != 0) {", "-        go();", "-    }",
+                                                   "+    if (mode) {", "+        mode_go();", "+    } else if (a != 0) {", "+        go();", "+    }"), None),
             ("a whole function removed", ("-int f(int rc)", "-{", "-    if (rc != 0) {", "-        return 1;", "-    }", "-}", "+    use(rc);"), None),
         )
         for name, lines, expected in cases:
@@ -151,16 +149,6 @@ class GuardFacts(unittest.TestCase):
                 else:
                     self.assertEqual(len(found), 1)
                     self.assertIn(expected, found[0])
-
-    def test_target_fixtures(self):
-        for name, expected in (
-                ("loader_count_0b43261", "guard moved deeper: removed if (rc != kPtStatusNoError); "
-                                         "the test of rc now sits only inside if (num == 0) {"),
-                ("scheduler_8305420", "guard demoted: removed if (t->poll_pid != 0); it is now else if "
-                                      "(t->poll_pid != 0) behind if (sched_mode) {")):
-            with self.subTest(name):
-                diff, index = fixture(name)
-                self.assertTrue(any(expected in f for f in facts(diff, index)))
 
     def test_a_test_elsewhere_in_the_base_file_keeps_the_guard_from_being_dropped(self):
         diff = make_diff([("-", "    if (rc != 0) {"), ("-", "        return 1;"), ("-", "    }"), ("+", "    use(rc);")])
@@ -174,8 +162,8 @@ class GuardFacts(unittest.TestCase):
     def test_sibling_check_needs_the_base_file_and_the_same_error(self):
         removed = make_diff([(" ", "    use();"), ("-", "    if (sched_mode && t->rx_id == 0) {"),
                              ("-", "        return QT_ERR_NO_TRANSPORT;"), ("-", "    }"), ("+", "    use(2);")])
-        expected = ("guard removed: if (sched_mode && t->rx_id == 0) returned QT_ERR_NO_TRANSPORT; the same field "
-                    "and error are checked at base line 3: if (p->poll_pid != 0 && p->rx_id == 0) {")
+        expected = ("guard kept in parse_query at base line 3: if (p->poll_pid != 0 && p->rx_id == 0) { returns "
+                    "QT_ERR_NO_TRANSPORT; this diff removed if (sched_mode && t->rx_id == 0) on the same field and error")
         found = facts(removed, base=self.SIBLING_BASE)
         self.assertEqual(len(found), 1)
         self.assertIn(expected, found[0])
@@ -190,14 +178,14 @@ class GuardFacts(unittest.TestCase):
         reader = pack_facts.git_reader(HAVNE)
         found = pack_facts.diff_facts(diff, index, reader)
         self.assertEqual(len(found), 1)
-        self.assertIn("returned QT_ERR_NO_TRANSPORT; the same field and error are checked at base line 545: "
-                      "if (p->poll_pid != 0 && p->rx_id == 0) {", found[0])
+        self.assertIn("guard kept in parse_query at base line 545: if (p->poll_pid != 0 && p->rx_id == 0) { returns "
+                      "QT_ERR_NO_TRANSPORT; this diff removed if (sched_mode && t->rx_id == 0)", found[0])
 
 
 class FixtureCounts(unittest.TestCase):
     """Facts per corpus v2 fixture and for the bridge fixture, with no base-file reader."""
 
-    COUNTS = {"backoff_tristate_808ee49": 1, "loader_count_0b43261": 1, "scheduler_8305420": 1,
+    COUNTS = {"backoff_tristate_808ee49": 1, "loader_count_0b43261": 0, "scheduler_8305420": 0,
               "profile_channels_c5cc6f7": 0, "connect_thread_eacf1d0": 0, "coalescing_e0c4c31": 1,
               "marshaling_7dbdcec": 1, "init_noops_cf03331": 0, "ecu_support_7d297b4": 0}
 
@@ -255,7 +243,7 @@ class Wiring(unittest.TestCase):
 
     def test_on_adds_a_section_after_the_modified_files_and_a_format_version(self):
         text, report = retrieval.build_context_pack(self.diff, self.index, facts=True)
-        self.assertEqual(report["format_version"], "f5-diff-facts")
+        self.assertEqual(report["format_version"], "f6-diff-facts")
         self.assertEqual(report["sections"]["facts"], 1)
         self.assertEqual(report["shown"]["facts"], 1)
         titles = [ln for ln in text.split("\n") if ln.startswith("--- ")]
@@ -270,7 +258,7 @@ class Wiring(unittest.TestCase):
     def test_versions_follow_the_flag(self):
         code = "import retrieval, reviewer_prompt; print(retrieval.PACK_FORMAT_VERSION, reviewer_prompt.PROMPT_VERSION)"
         for flag, expected in (("", "f3-diff-authoritative v11.1-critiques-feedback"),
-                               ("1", "f5-diff-facts v11.1-critiques-feedback+diff-facts")):
+                               ("1", "f6-diff-facts v11.1-critiques-feedback+diff-facts2")):
             with self.subTest(flag):
                 env = {**os.environ, "LLMORCH_PACK_FACTS": flag}
                 out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
