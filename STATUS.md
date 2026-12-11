@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-10.
+Last updated: 2026-12-11.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -61,9 +61,10 @@ Each is registered in ADR-0002 with its prediction before any sample.
   every prediction held. Sets the hosted target per bug class for the
   46th; nothing ships.
 - **46th:** ADR-0069's computed DIFF FACTS lines in the local reviewer's
-  pack on corpus v2, 9 fixtures by 5 runs; registered, sampling
-  2026-12-11. Ships at target recall 0.30 or more, valid share at least
-  32% and at most 0.75 false blockers per run.
+  pack on corpus v2, 9 fixtures by 5 runs; recorded 2026-12-11: target
+  recall 0.24 (needs 0.30), all-bug recall 0.255 (baseline 0.164), 46%
+  valid, 0.475 false blockers per run; every prediction held, not
+  shipped. The scheduler and profile-channels facts find nothing.
 - **47th:** concurrent agent calls on vLLM (RTX 3060, Qwen3-4B AWQ),
   recorded 2026-12-11: the engineer's call overlaps fully, round-1
   median B/A 0.91, outside the predicted 0.55 to 0.85; stays at 1 slot.

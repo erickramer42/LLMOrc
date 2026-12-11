@@ -241,7 +241,7 @@ Decision: nothing ships; the five classes Opus alone finds are what a checklist 
 
 ## M-46: Computed Facts in the Pack on Corpus v2
 
-Status: Registered, not run.
+Status: Recorded; every prediction held; target recall is under 0.30, so nothing ships.
 Registered: e697572d702d4fe3d3cdfd4bf57a01f9933c942c
 
 Question: in M-44 Opus found five corpus v2 bugs the local reviewer found in none of its runs.
@@ -261,8 +261,18 @@ Decision rule: ships (facts on by default for the local reviewer, with a `PACK_F
 target recall is at least 0.30, valid share at least 32% and false blockers per run at most 0.75. Otherwise not shipped, and the
 result lists per extractor whether its fact fired and whether a run found the bug, so a failing extractor can be cut alone.
 
-Result: Not run.
-Decision: None yet.
+Result: ran 2026-12-11 (records `20261211_183016` to `204548`); 5 of 45 round-1 replies came from a retry and are excluded, so 40
+runs are scored. Labels pushed in `89e838e` before scoring. Target recall 0.24 over stored blockers (0.28 with demoted items);
+mean recall over all eleven bugs 0.255 (0.291); 16 of 35 stored blockers valid (46%); 0.475 false blockers per run; clean
+fixtures 0.60 stored blockers per run (6 in 10 runs, all thread or bounds claims, no facts). Per extractor, fact fired in runs
+scored, then runs whose stored blocker found the bug: `backoff_overshoot`, cap check before scaling, 5 of 5, 2; `count_under_error`,
+guard moved deeper, 5 of 5, 0 (one hedge-demoted find, one run restating the fact); `poll_ignored`, guard demoted, 4 of 4, 0;
+`poll_needs_filter_at_parse`, guard removed, 2 of 2, 0, and the line names the `sched_mode` rx_id guard, not parse_query's
+rejection; `payload_length_unclamped`, unchecked length, 5 of 5, 4 (the fifth restates the fact). Beside the targets,
+`decode_length_8` 4 of 5, `staging_clear_per_frame` 1 of 5 (0 at baseline). The labeler is an Opus-family model.
+
+Decision: not shipped; facts stay off. The scheduler and profile-channels lines fire and find nothing (the latter names the wrong
+guard): a later step cuts or rewrites those two; the backoff and length lines carry the lift.
 
 ## M-47: Concurrent Agent Calls on vLLM
 
