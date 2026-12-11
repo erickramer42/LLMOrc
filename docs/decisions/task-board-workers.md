@@ -231,3 +231,40 @@ looks for; the board's retry then asks for it.
 **Fail closed.** A reply with no usable answer sends nothing and leaves the claim
 to lapse; nothing is made up from a failed parse. The prompt, the model's output
 shape and the judge do not change.
+
+## ADR-0072: The Pool's Shadow-Only Mode Reads Shadow-Copied Heads Under a Sample Cap
+
+Status: Accepted
+Date: 2026-12-11
+
+The Forty-Second Measurement (ADR-0002) scores the tribunal's shadow reads
+against the pool's blockers on the same heads, so the pool's spend during its
+sample goes only to heads the tribunal also reads, and the sample has a fixed
+price.
+
+**The switch.** `"only_shadow_copied": true` in a project's `pool` entry turns
+the mode on, with `sample_usd`, a positive number of dollars, and
+`sample_since`, a time with its UTC offset. Off or left out, the pool claims
+as it does without the mode and the other two keys are not read. A mode with
+either key missing or malformed is a pool entry error, so the pool claims
+nothing.
+
+**Which reads.** In the mode a pass narrows the eligible reads, before the
+day's budget, to those whose pull request record at the read's commit names a
+tribunal shadow copy (ADR-0056); a read posted by anyone but pr-watch has no
+record and is not claimed; pr-watch's re-reads and blocker checks at a copied
+head are. A read left out that fell back to the pool after an
+expired claim returns to every worker with the reason `the pool reads only
+shadow-copied heads`.
+
+**The cap.** The sample's spend is the sum of the cost ledger's rows with
+outcome `done` at or after `sample_since`; a failed read's spend does not
+count. Once it reaches `sample_usd`, a pass claims nothing and logs one line,
+`sample cap reached: $<spent> of $<cap> spent on done reads since <since>; no
+read claimed, <n> wait`, and a read that fell back to the pool returns to
+every worker. The reads in flight when the cap is reached finish, so the sample can
+pass the cap by at most one pass of reads. A done row without a time that
+parses is a ledger error, and the pass claims nothing. The health file's
+`sample` holds the start, the cap and the spend so far.
+
+The board, its claims and the pool's prompt do not change.

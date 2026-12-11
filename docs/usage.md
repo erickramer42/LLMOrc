@@ -153,6 +153,10 @@ the last full read, or before approving a `safety` or `abi` pull request.
 `"pr_daily_usd"` in the `pool` entry flags a pull request whose pool
 spend passes it in a day, once, in the pool log and to the project's
 inbox; its reads go on ([ADR-0045](decisions/pr-reviews.md#adr-0045-a-per-pr-flag-not-a-cap)).
+`"only_shadow_copied": true` in the `pool` entry, with `"sample_usd"` and
+`"sample_since"` (a time with its UTC offset), claims only reads at heads
+with a tribunal shadow copy until the done reads since then cost the cap
+([ADR-0072](decisions/task-board-workers.md#adr-0072-the-pools-shadow-only-mode-reads-shadow-copied-heads-under-a-sample-cap)).
 
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):

@@ -42,11 +42,55 @@ def limits(project: str, entry: dict) -> Limits:
     return Limits(float(daily), float(overflow), None if per_pr is None else float(per_pr))
 
 
+class Sample(NamedTuple):
+    """The shadow-only mode (ADR-0072): from since, the pool reads only heads
+    with a tribunal shadow copy, until its done reads cost usd."""
+    since: datetime
+    usd: float
+
+
+def sample(project: str, entry: dict) -> Optional[Sample]:
+    """The pool entry's shadow-only mode, None when off; raises ProjectError."""
+    on = entry.get("only_shadow_copied", False)
+    if not isinstance(on, bool):
+        raise ProjectError(f"project {project!r}: pool.only_shadow_copied takes true or false")
+    if not on:
+        return None
+    usd, since = entry.get("sample_usd"), entry.get("sample_since")
+    try:
+        start = datetime.fromisoformat(since)
+    except (TypeError, ValueError):
+        start = None
+    if not _dollars(usd) or usd <= 0 or start is None or start.tzinfo is None:
+        raise ProjectError(f"project {project!r}: pool.only_shadow_copied takes sample_usd, a "
+                           "positive number of dollars, and sample_since, a time with its UTC "
+                           "offset")
+    return Sample(start, float(usd))
+
+
+def sample_spent(rows: List[dict], since: datetime) -> float:
+    """The dollars of the ledger's done reads at or after since; raises
+    TaskError on a done read with no time, so an unreadable ledger claims nothing."""
+    total = 0.0
+    for e in rows:
+        if e.get("outcome") != "done":
+            continue
+        try:
+            when = datetime.fromisoformat(e["time"])
+            later = when >= since
+        except (KeyError, TypeError, ValueError):
+            raise TaskError(f"ledger entry of {e.get('task_id')} has no time with its UTC "
+                            "offset") from None
+        total += e["cost_usd"] if later else 0.0
+    return round(total, 4)
+
+
 class PoolSpec(NamedTuple):
     """A project's pool from projects.json: the command, with MODEL_SLOT
     where the model goes; the strong and light models; the paths that take
     the strong one; the prefix of each worker's name; the day's limits; and
-    whether a second model checks each blocker (pr_verify)."""
+    whether a second model checks each blocker (pr_verify); and the
+    shadow-only mode, or None."""
     command: Tuple[str, ...]
     strong: str
     light: str
@@ -54,6 +98,7 @@ class PoolSpec(NamedTuple):
     prefix: str
     limits: Limits
     check_blockers: bool = False
+    sample: Optional[Sample] = None
 
 
 def pool_spec(board: Board, project: str) -> PoolSpec:
@@ -82,7 +127,7 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
     if not isinstance(check, bool):
         raise ProjectError(f"project {project!r}: pool.check_blockers takes true or false")
     return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
-                    limits(project, entry), check)
+                    limits(project, entry), check, sample(project, entry))
 
 
 def configured(projects_file: Path, project: str) -> Optional[Limits]:

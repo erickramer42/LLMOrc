@@ -428,3 +428,59 @@ class PoolTests(PullTestCase):
         reads = self.run_pool(cli)["last_pass"]["reads"]
         self.assertEqual((len(reads), cli.peak), (2, 2))
         self.assertEqual(sorted(self.record(t)["state"] for t in tasks), ["done", "done", "open"])
+
+    def shadow_copied(self, number):
+        path = pr_review.record_path(self.board, "owner/demo", number, self.head)
+        record = json.loads(path.read_text(encoding="utf-8"))
+        pr_review._save(path, {**record, "tribunal_shadow": {"task_id": "shadow-task"}})
+
+    def test_the_sample_mode_reads_only_shadow_copied_heads_until_its_done_reads_reach_the_cap(self):
+        since = "2020-01-01T00:00:00+01:00"
+        self.configure(pool={**POOL, "only_shadow_copied": True, "sample_usd": 3,
+                             "sample_since": since})
+        copied = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]
+        self.shadow_copied(5)
+        other = pr_review.submit(self.board, "demo", 7, self.gh)["task_id"]
+        with at(0):
+            fell_back = self.post(6, claim_as="stdio")
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        pool_budget.append(ledger, [
+            {"day": "2020-01-01", "time": "2019-12-31T23:59:59+01:00", "outcome": "done",
+             "cost_usd": 9.0},
+            {"day": "2020-01-01", "time": "2020-01-01T00:00:00+01:00", "outcome": "error",
+             "cost_usd": 9.0},
+            {"day": "2020-01-01", "time": "2019-12-31T23:00:00+00:00", "outcome": "done",
+             "cost_usd": 2.0}])
+        with at(61):
+            health = self.run_pool(FakeCli({"items": [], "note": NOTE}), max_reads=3)
+        self.assertEqual([r["task_id"] for r in health["last_pass"]["reads"]], [copied])
+        self.assertEqual(self.board.peek(other)["state"], "open")
+        self.assertIsNone(self.board.peek(fell_back).get("workers"))
+        self.assertEqual(health["sample"], {"since": since, "usd": 3.0, "spent_usd": 2.5})
+        later = self.post(5)
+        pool_budget.append(ledger, [{"day": "2020-01-01", "time": "2020-01-01T01:00:00+01:00",
+                                     "outcome": "done", "cost_usd": 0.5}])
+        self.assertEqual(self.run_pool(FakeCli())["last_pass"]["reads"], [])
+        self.assertEqual(self.board.peek(later)["state"], "open")
+        log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+        self.assertIn("returned to every worker (the pool reads only shadow-copied heads): "
+                      + fell_back, log)
+        self.assertIn(f"sample cap reached: $3.00 of $3 spent on done reads since {since}; "
+                      "no read claimed, 3 wait", log)
+
+    def test_the_sample_mode_is_checked_and_off_claims_as_before(self):
+        for name, extra, want in (
+                ("not a flag", {"only_shadow_copied": "yes"}, "only_shadow_copied takes true"),
+                ("no cap", {"only_shadow_copied": True, "sample_since": "2020-01-01T00:00:00+01:00"},
+                 "takes sample_usd"),
+                ("no offset", {"only_shadow_copied": True, "sample_usd": 100,
+                               "sample_since": "2020-01-01T00:00:00"}, "takes sample_usd")):
+            with self.subTest(name):
+                self.configure(pool={**POOL, **extra})
+                with self.assertRaisesRegex(ProjectError, want):
+                    pool_budget.pool_spec(self.board, "demo")
+        self.configure(pool={**POOL, "only_shadow_copied": False, "sample_usd": 0})
+        tasks = [pr_review.submit(self.board, "demo", 5, self.gh)["task_id"], self.post(6)]
+        health = self.run_pool(FakeCli(*[{"items": [], "note": NOTE}] * 2))
+        self.assertEqual(sorted(r["task_id"] for r in health["last_pass"]["reads"]), sorted(tasks))
+        self.assertNotIn("sample", health)

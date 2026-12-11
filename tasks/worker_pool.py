@@ -84,6 +84,30 @@ def second_reader(board: Board, project: str, row: dict) -> bool:
                 and record.get("pair_task") == row["task_id"])
 
 
+def shadow_copied(board: Board, project: str, row: dict) -> bool:
+    """Whether the read's pull request head has a tribunal shadow copy, as
+    its pr-submit record names (ADR-0056)."""
+    record = record_of(board, project, row)
+    return bool(record and (record.get("tribunal_shadow") or {}).get("task_id"))
+
+
+def sampled(board: Board, project: str, spec: pool_budget.PoolSpec, rows: List[dict],
+            ledger: List[dict]) -> Tuple[List[dict], List[str]]:
+    """In the shadow-only mode (ADR-0072), the rows at shadow-copied heads,
+    none once the sample's done reads reach its cap, and the lines for the
+    rest; with the mode off, every row."""
+    if spec.sample is None:
+        return rows, []
+    spent = pool_budget.sample_spent(ledger, spec.sample.since)
+    if spent >= spec.sample.usd:
+        return [], [f"sample cap reached: ${spent:.2f} of ${spec.sample.usd:g} spent on done "
+                    f"reads since {spec.sample.since.isoformat()}; no read claimed, "
+                    f"{len(rows)} wait"] + returned(board, rows, "the pool's sample cap is reached")
+    kept = [r for r in rows if shadow_copied(board, project, r)]
+    return kept, returned(board, [r for r in rows if r not in kept],
+                          "the pool reads only shadow-copied heads")
+
+
 def worker_id(prefix: str, task_id: str) -> str:
     return prefix + task_id.rsplit("_", 1)[-1]
 
@@ -420,19 +444,18 @@ def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: fl
     lets a pass claim, and a line for the reads it holds back: none once the
     budget is reached, and light-model reads only past the daily cap. Each
     read taken reserves its estimate, which counts as spent for the reads
-    after it."""
-    rows = eligible(board, project, spec)
+    after it. The shadow-only mode first narrows the reads (sampled)."""
+    rows, lines = sampled(board, project, spec, eligible(board, project, spec), ledger)
     stage = pool_budget.stage(spent, spec.limits)
     if stage == pool_budget.REACHED:
-        return [], [f"budget reached: no read claimed, {len(rows)} wait"] + returned(
+        return [], lines + [f"budget reached: no read claimed, {len(rows)} wait"] + returned(
             board, rows, "the pool's budget is reached")
     planned = [(r, planned_model(board, project, spec, r)) for r in rows]
-    lines: List[str] = []
     if stage == pool_budget.LIGHT_ONLY:
         held = [r for r, model in planned if model != spec.light]
         planned = [p for p in planned if p[1] == spec.light]
-        lines = ([f"budget light only: {len(held)} strong-model reads wait"] if held else []
-                 ) + returned(board, held, "the pool's budget allows the light model only")
+        lines += ([f"budget light only: {len(held)} strong-model reads wait"] if held else []
+                  ) + returned(board, held, "the pool's budget allows the light model only")
     taken, waiting, reserved = [], 0, 0.0
     for row, model in planned:
         if len(taken) == max_reads:
@@ -508,6 +531,14 @@ def _warning(budget: dict, prior: dict) -> Tuple[List[str], Optional[str]]:
     return [], warned
 
 
+def _sample_view(spec: pool_budget.PoolSpec, ledger: List[dict]) -> Optional[dict]:
+    """The shadow-only mode's start, cap and spend so far, for the health file."""
+    if spec.sample is None:
+        return None
+    return {"since": spec.sample.since.isoformat(), "usd": spec.sample.usd,
+            "spent_usd": pool_budget.sample_spent(ledger, spec.sample.since)}
+
+
 def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
              run: Callable = subprocess.run, timeout: float = CALL_TIMEOUT_S,
              now: Callable[[], datetime] = datetime.now) -> dict:
@@ -519,7 +550,7 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
     with pr_service.lock(where.lock):
         started = pr_service._stamp(now)
         prior = pr_service.read_health(where.health) or {}
-        budget, warned, reads = None, prior.get("warned_day"), []
+        budget, warned, reads, sample = None, prior.get("warned_day"), [], None
         flagged = prior.get("pr_flagged")
         try:
             spec = pool_budget.pool_spec(board, project)
@@ -541,6 +572,7 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                                       pool_budget.spent_by_pr(pool_budget.entries(ledger),
                                                               done_at), budget["day"], prior)
             lines += warning + flags
+            sample = _sample_view(spec, pool_budget.entries(ledger))
         except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
             lines = [line(r) for r in reads] + [f"error: {exc}"]
         errors = [x for x in lines if " error: " in f" {x}"]
@@ -554,6 +586,8 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                   "errors_in_a_row": 0 if result == pr_service.OK
                   else int(prior.get("errors_in_a_row", 0)) + 1,
                   "budget": budget, "warned_day": warned, "pr_flagged": flagged}
+        if sample:
+            health["sample"] = sample
         pr_service.append_log(where.log, [f"{started} {x}" for x in lines]
                               + [f"{ended} pass {result}, {len(reads)} reads"])
         pr_service._write_health(where.health, health)
