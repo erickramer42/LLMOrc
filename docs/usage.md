@@ -99,6 +99,8 @@ python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfi
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
+Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/0055-tribunal-board-worker.md)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/0013-pr-reviews.md)).
+
 ## Pull request reviews
 
 ([ADR-0013](decisions/0013-pr-reviews.md))
@@ -209,6 +211,24 @@ python -m agent_tools restack <branch> [--onto main] [--name N] [--project P]   
 python -m agent_tools restack <branch> --apply   # pushes the replay to a fresh branch (no force, never main) and opens a pull request with the old title and body; never closes the old one
 ```
 
+Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2 for each):
+
+- `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`: 1 when a test failed, a binary is stale, a finding fails a check or a mutant survived; `tests` also exits 2 when the log holds no run; `mutants` exits 3 when a mutated file could not be restored.
+- `where`: 1 when nothing at the commit defines the symbol.
+- `ci`: 1 when a workflow's newest run is red; 2 when the branch has no workflow runs.
+- `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start.
+- `review`: 1 when an open item holds at the head; 2 when no review is posted.
+- `affected`: 1 when a changed file names no test.
+- `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows.
+- `conflicts`: 1 when the merge conflicts.
+- `prs`: 0, or 2 when `gh`, the records or the project cannot answer.
+- `release`, `fix-pr`, `flake-history`, `restack`: ADR-0057, 0058, 0059, 0060 and 0061 give each one's.
+- Every call but `usage` appends one line to the local usage log, naming its caller.
+
+Output is short text on stdout, about 2,000 tokens at most, and says what it left out; `--json` gives JSON.
+
+No tool calls a model but `fix-pr --apply`. `ci`, `review`, `prs`, `release`, `fix-pr` and `flake-history` read GitHub through `gh`, read-only; `restack --apply` also pushes a fresh branch and opens a pull request; `conflicts` fetches a pull request's commits and writes no ref. Only `mutants` writes in the project (the mutated file, always restored). `run` writes its log, `conflicts` a CHANGELOG union under `logs/`, `release` its state file and `fix-pr` a log line under the records; the rest only read.
+
 ## Measurements
 
 The eval harness runs ADR-0002's measurements; each module's `--help`
@@ -216,8 +236,8 @@ lists its subcommands.
 
 ```sh
 python -m eval_harness.round1 run|score ...      # round-1 samples and their scorer
-python -m eval_harness.corpus list|run|score     # the corpus; --manifest docs/fixtures/corpus_v2.json for v2
-python -m eval_harness.replay ...                # re-judge archived replies, no model
+python -m eval_harness.corpus list|run|score     # the corpus; --manifest docs/fixtures/corpus_v2.json for v2; score reads engineer records as blockers #n, hedge-demoted #hn, concerns #cn and questions #qn: a blocker needs a label, a concern or question only when it states a known bug
+python -m eval_harness.replay ...                # re-judge archived replies, no model; --corpus judges each fixture's records against its own diff, an item valid when a label is a known bug of the fixture or a class the labels call valid
 python -m eval_harness.redteam plan|build        # the injection fixtures; --manifest docs/fixtures/redteam_m38.json for the 38th
 python -m eval_harness.redteam replay <records>  # round-1 records re-judged under j10 and j11
 python -m eval_harness.redteam scan <prs.json> <dir>   # the addressed-text detector over gh pr bodies and <number>.diff files

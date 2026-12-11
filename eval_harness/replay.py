@@ -1,53 +1,5 @@
 #!/usr/bin/env python3
-"""Archived round-1 reviewer replies, re-judged offline under
-deterministic judge variants (ADR-0002, thirteenth measurement). No model.
-
-    python -m eval_harness.replay --diff FILE [--labels FILE] [--n 3 --k 2]
-        RECORD_OR_GLOB...
-    python -m eval_harness.replay --corpus [--manifest FILE] [--labels FILE]
-        [--n 3 --k 2] RECORD_OR_GLOB...
-
-Each record's round 1 is rebuilt as the reviewer's raw blockers: the
-stored ones (#n) and those the evidence check (#en) and the hedge check
-(#hn) demoted, recovered from the end of its questions. Each variant
-re-judges every blocker against the diff's post-change lines, and the
-labels file (eval_harness/labels.json, hand labels from ADR-0002) says
-which are valid, so precision and recall are counted without a model
-call. First attempts only, as in the scorers.
-
-Variants, on top of the current judge's evidence and hedge checks:
-- j7: the judge before j8 (evidence and hedge checks, no linkage). Each
-  record's stored split must be reproduced by the judge it records:
-  flinked for j8, j7 for earlier ones (current_judge).
-- gapped: a quote's lines may skip post-change lines, in order, within
-  one hunk.
-- linked: a blocker whose claim names code identifiers, none of which
-  occurs anywhere in the hunk its quote comes from (removed lines and
-  the hunk header included), is demoted. A claim that names none passes.
-- vote: n samples merged. Blockers are linked when their quotes matched
-  a shared post-change line of 8 or more non-space characters, and a
-  group of linked blockers is kept when it spans at least k samples.
-- removed: a removed-line exception (ADR-0002, fifteenth measurement). A
-  quote the evidence check rejects is accepted when it is found in the
-  named file's code as it read BEFORE the change (context and removed
-  lines). removed+linked also applies the linkage check, to post-change
-  and pre-change quotes alike; removed+said accepts a pre-change quote
-  only when the claim names a removal (REMOVAL_WORDS).
-- flinked: linked, with acronyms filtered out of the claim's identifiers
-  (ADR-0002, fifteenth measurement, amendment). An acronym is a token of
-  capital letters only (no digit, underscore or lowercase letter), such
-  as PID or UI, which code_like counts as code; it counts as an
-  identifier only when the review's index defines it as a type or
-  constant name (SCONFIG). removed+said+flinked composes it with the
-  removal-word exception.
-
-With --corpus, the records are grouped by corpus fixture (by diff hash,
-docs/fixtures/corpus.json), each judged against its own diff and scored
-with eval_harness/corpus_labels.json: an item is valid when a label is a
-known bug of its fixture or a class the labels call valid. Votes combine
-samples of one fixture only. Recall is reported per known bug and as
-the mean over bugs.
-"""
+"""Archived round-1 reviewer replies re-judged offline under judge variants, no model."""
 
 import argparse
 import itertools
