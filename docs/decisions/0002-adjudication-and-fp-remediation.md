@@ -83,6 +83,7 @@ results; changes made after seeing data are dated amendments.
 | [Thirty-Sixth Measurement: The Mode A/B Result; Neither Mode Ships](0002/m36-c-result.md) | 2026-12-06 | The 11 baseline reads answered once in each Lumo mode, blockers labeled before the arm was known | Thinking 0 blockers, recall 0 of 5; fast 7 blockers, 2 valid; (C) undecided, neither mode ships |
 | [Forty-Third Measurement: Would Lumo Alone Have Approved a Bug?](0002/m43-lumo-alone-backtest.md) | 2026-12-10 | Lumo's reads of unlabeled Havne pull requests in the thirty-seventh's window, scored from records: does a head Lumo reads in full with no blocker hold a bug a later commit fixes? | Registered, not scored |
 | [Forty-Fourth Measurement: Opus on Corpus v2](0002/m44-opus-corpus-v2.md) | 2026-12-10 | Opus's round-1 reviews of corpus v2's nine fixtures, 3 runs each through the headless CLI on the forty-first's request bytes, labeled by hand before scoring: valid share and recall per known bug beside the local reviewer's first stage | 24 of 28 stored blockers valid (86%), mean recall 0.576 against the local reviewer's 0.164; every prediction held, nothing ships ([result](0002/m44-result.md)) |
+| [Forty-Seventh Measurement: Concurrent Agent Calls on vLLM](#forty-seventh-measurement-concurrent-agent-calls-on-vllm) | 2026-12-11 | Round wall time with the reviewer's and engineer's calls in sequence or at once, on vLLM in WSL on the 12 GB GPU, 6 bridge-fixture debates per arm | Registered, not run |
 
 ## Context
 
@@ -96,3 +97,46 @@ synthetic-fixture success did not transfer to real workloads.
 
 Decision record: `coach_artifacts/decision_debate_20261007_203917.json`
 Input: `docs/fixtures/qttune_bridge_refactor.diff`
+
+## Forty-Seventh Measurement: Concurrent Agent Calls on vLLM
+
+**Status (2026-12-11): registered, not run.**
+
+**Why.** [ADR-0017](0017-concurrent-agent-calls.md) lets a round send
+the reviewer's and the engineer's calls at once (`LLMORCH_MAX_INFLIGHT_CALLS`
+above 1) and keeps the default at 1, since on one Ollama GPU the calls queue
+inside the server. A server that batches requests (vLLM) should run them
+together. This measures that on the one GPU here, and decides whether the
+docs recommend 2 slots on a batching server.
+
+### Design
+
+- **Server.** vLLM 0.35.0 in WSL on the RTX 3060 (12 GB), one model for both
+  roles, `Qwen/Qwen3-4B-AWQ`, `--max-model-len 24576`, `--max-num-seqs 4`,
+  `--gpu-memory-utilization 0.80`, `--reasoning-parser qwen3`. Both roles
+  reach it through the OpenAI-compatible provider (ADR-0008); Ollama holds
+  no model during the sample.
+- **Workload.** The bridge fixture
+  (`docs/fixtures/qttune_bridge_refactor.diff`, the committed index,
+  proposal "Review: coalesced signal updates with LiveView Page v0.3.0
+  phase 2"), full debates through `orchestrator.py`.
+- **Arms.** A: 1 slot; B: 2 slots. 6 debates each, run A, B, A, B and so on,
+  so drift in the server or the GPU falls on both arms.
+- **Metric.** Each round's `wall_s` where both agents were called and the
+  reviewer did not fail; primary: round 1. Agent failures per arm counted.
+  Review quality is not scored: the model is chosen to fit the GPU, not to
+  review.
+
+### Prediction
+
+- Median round-1 `wall_s`, B over A: 0.55 to 0.85 (the engineer's call
+  overlaps the reviewer's, and batching slows each a little).
+- Agent failures: no more in B than in A.
+
+### Decision rule
+
+- Ratio at most 0.85 and no more failures in B: docs/usage.md and ADR-0017
+  recommend `LLMORCH_MAX_INFLIGHT_CALLS=2` on a batching server; the default
+  stays 1, so the Ollama request pin and the committed records are
+  unchanged.
+- Otherwise: recorded, the recommendation stays 1.
