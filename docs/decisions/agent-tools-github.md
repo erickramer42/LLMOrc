@@ -32,7 +32,7 @@ The question "why is my pull request red?" costs one command and a few hundred b
 
 The patterns are heuristics fitted on Havne's recorded runs, which the tests replay from `docs/fixtures/agent_ci/`; a refusal in a project whose refusal steps follow none of the patterns reads as `real` or `other`, and the line still names the cause. Each job lists its failed ctest names (for `fix-pr`'s rules).
 
-**Exit status:** 1 when a workflow's newest run is red; 0 otherwise, with running workflows counted in the first line; 2 when gh fails, the pull request cannot be read or its branch has no workflow runs, so a CI that cannot be read never reads as green. The call is logged like the other commands; its input bytes are the bytes gh returned. `gh` 2.103 refuses a log with escape sequences without `--allow-escape-sequences`; an older gh that lacks the flag is asked again without it.
+**Exit status:** 1 when a workflow's newest run is red; 0 otherwise, with running workflows counted in the first line; 2 when gh fails or the pull request cannot be read, so a CI that cannot be read never reads as green; 3 when its branch has no workflow runs yet (ADR-0071). The call is logged like the other commands; its input bytes are the bytes gh returned. `gh` 2.103 refuses a log with escape sequences without `--allow-escape-sequences`; an older gh that lacks the flag is asked again without it.
 
 ## ADR-0038: Each Failed CI Job's First Error With Its Context
 
@@ -54,6 +54,20 @@ Each context line is cut to 160 characters, with a hosted runner's checkout pref
 **JSON.** With `--errors --json` each job carries `context` and the answer carries `context_cut`; without `--errors` neither appears. Exit status is `ci`'s, with no new network call.
 
 The context comes from the same heuristics as the job line; when the line is wrong, its context is from the wrong place too.
+
+## ADR-0071: Every Common ci Call Shape Answers
+
+Status: Accepted
+Date: 2026-12-11
+
+A `ci` call that exits 2 costs the agent that made it a retry turn. Two shapes make most of them: `ci <pr>` run from this repository's checkout, so gh reads this repository and answers 404, and a workflow run's id given where the pull request's number goes. `ci` answers both, and each refusal names its fix.
+
+- **What names the pull request.** `N`, `#N`, the pull request's URL (`https://github.com/OWNER/NAME/pull/N`, with any suffix), or a workflow run's id or URL (`.../actions/runs/N`). A number that is no pull request in the repository is read as a run's id. A run gives the pull request GitHub lists on it, else the newest pull request whose head is the run's branch (a dispatched run lists none). Reached through a run, the jobs of a superseded red run are read, as with `--superseded`, since the run asked about is often that one; the digest names the run's pull request.
+- **Which repository.** `--repo` (a checkout or OWNER/NAME) or `--project` (a projects.json project), else a URL's, else the checkout the call runs in, then the one projects.json project with a github repository when the first has neither the pull request nor the run. A read from that project says so under the header; `--json` gives `repo` and `notes`.
+- **No runs yet.** A branch with no workflow runs is a state, not a misuse: the header and a line naming the next step (ask again once `gh run list --branch <branch>` lists a run) on stdout, exit 3. Exit 0 stays "none red now", so a branch CI never started does not read as passed.
+- **Refusals** exit 2 and name the fix: the accepted forms and `gh pr list --head <branch>` for anything else, `--repo` or `--project` for a number found nowhere, `gh run view <id> --log-failed` for a run of no pull request.
+
+A number that is a pull request both in the checkout the call runs in and in the default project reads the checkout's; the header names its branch, and `--repo`, `--project` or a URL picks the other.
 
 ## ADR-0040: A Pull Request's Open Review Items, Checked at Its Head
 

@@ -174,8 +174,9 @@ on AC power unless that condition is cleared.
 ## Agent tools
 
 Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-deterministic-tools-for-hosted-agents),
-[ADR-0027](decisions/agent-tools-github.md#adr-0027-a-pull-requests-failing-ci-jobs-for-agents) and
-[ADR-0038](decisions/agent-tools-github.md#adr-0038-each-failed-ci-jobs-first-error-with-its-context) for `ci`,
+[ADR-0027](decisions/agent-tools-github.md#adr-0027-a-pull-requests-failing-ci-jobs-for-agents),
+[ADR-0038](decisions/agent-tools-github.md#adr-0038-each-failed-ci-jobs-first-error-with-its-context) and
+[ADR-0071](decisions/agent-tools-github.md#adr-0071-every-common-ci-call-shape-answers) for `ci`,
 [ADR-0039](decisions/agent-tools.md#adr-0039-run-a-build-or-test-command-keep-its-log-print-a-summary) for `run`,
 [ADR-0040](decisions/agent-tools-github.md#adr-0040-a-pull-requests-open-review-items-checked-at-its-head) for `review`,
 [ADR-0041](decisions/agent-tools.md#adr-0041-the-tests-a-change-names) for `affected`,
@@ -198,6 +199,7 @@ python -m agent_tools findings <file> --repo <clone> [--commit <sha>]
 python -m agent_tools mutants <plan.json> --worktree <dir>   # --recover after a run that died
 python -m agent_tools where <symbol> [--repo <clone>] [--commit <sha>]
 python -m agent_tools ci <pr> [--repo .] [--superseded]   # failing jobs of each workflow's newest run, via gh
+python -m agent_tools ci <N|#N|url|run id> [--repo OWNER/NAME | --project P]   # a run id or URL reads its pull request; from another checkout, the default project's
 python -m agent_tools ci <pr> --errors   # also each job's failing step and a few lines around its first error, about 1 KB
 python -m agent_tools usage [--since YYYY-MM-DD] [--caller C]   # calls per caller; a tool's --caller C or AGENT_TOOLS_CALLER names it, else the git repository's name
 python -m agent_tools run [--log <file>] [--cwd <dir>] [--timeout 1800] -- <command> [args]   # full log to a file, about 1 KB of summary
@@ -221,7 +223,7 @@ Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2
 
 - `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`: 1 when a test failed, a binary is stale, a finding fails a check or a mutant survived; `tests` also exits 2 when the log holds no run; `mutants` exits 3 when a mutated file could not be restored.
 - `where`: 1 when nothing at the commit defines the symbol.
-- `ci`: 1 when a workflow's newest run is red; 2 when the branch has no workflow runs.
+- `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
 - `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start.
 - `review`: 1 when an open item holds at the head; 2 when no review is posted.
 - `affected`: 1 when a changed file names no test.

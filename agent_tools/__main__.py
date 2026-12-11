@@ -279,26 +279,34 @@ def where_command(args) -> int:
     return status
 
 
+def _ci_repos(args, tgt) -> list[str]:
+    if args.repo or args.project:
+        return [args.repo or review.project(args.project).github]
+    if tgt.repo:
+        return [tgt.repo]
+    try:
+        return [".", review.project(None).github]
+    except review.ReviewError:
+        return ["."]
+
+
 def ci_command(args) -> int:
+    ghs = []
     try:
-        gh = ci.Gh(args.repo)
-    except ci.CiError as exc:
-        print(f"cannot read CI: {exc}", file=sys.stderr)
-        return 2
-    try:
-        rep = ci.report(gh, args.pr, args.superseded)
-    except (ci.CiError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        tgt = ci.target(args.pr)
+        ghs = [ci.Gh(repo) for repo in _ci_repos(args, tgt)]
+        gh, pull, notes, by_run = ci.locate(ghs, tgt)
+        rep = ci.report(gh, pull.get("number") or tgt.number, args.superseded or by_run, pull, notes)
+    except (ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError, TypeError,
+            ValueError) as exc:
         print(f"cannot read CI: {exc}", file=sys.stderr)
         return 2
     finally:
-        args.read_bytes = gh.read_bytes
-    if not rep.flows:
-        print(f"no workflow runs on {rep.branch}", file=sys.stderr)
-        return 2
+        args.read_bytes = sum(gh.read_bytes for gh in ghs)
     if args.errors:
         ci.fit_context(rep, ci.ERRORS_BYTES)
     out = ci.describe(rep, args.errors)
-    status = 1 if any(f.red_now for f in rep.flows) else 0
+    status = ci.status(rep)
     if args.json:
         return _json(ci.as_json(rep, args.errors) | {"digest": out}, status)
     print("\n".join(out))
@@ -685,8 +693,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     w.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
     w.add_argument("--commit", default="HEAD")
     g = sub.add_parser("ci", help="A pull request's failing CI jobs, through gh, read-only")
-    g.add_argument("pr", type=int)
-    g.add_argument("--repo", default=".", help="a checkout, or OWNER/NAME (default: here)")
+    g.add_argument("pr", help=ci.FORMS)
+    named = g.add_mutually_exclusive_group()
+    named.add_argument("--repo", help="a checkout, or OWNER/NAME (default: a URL's, else here, "
+                                      "then the default project's)")
+    named.add_argument("--project", help="the projects.json project")
     g.add_argument("--superseded", action="store_true",
                    help="also read the jobs of a red run a newer run superseded")
     g.add_argument("--errors", action="store_true",
