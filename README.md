@@ -1,13 +1,13 @@
 # LLM Orchestrator
 
-LLM Orchestrator takes checkable work off hosted coding agents: it
-reviews pull requests, hands large reads to a second model, and digests
-build and test logs with no model. Models only draft: deterministic
-Python checks every answer against the code it cites and decides the
-outcome, and a failure ends in manual review, never approval. A project
-is a config entry and a profile folder; every result so far is measured on
-[Havne](https://github.com/erickramer42/havne), my C++/Qt OBD-II scan
-tool. I built it without an agent framework, on one 12 GB GPU.
+LLM Orchestrator takes checkable work off hosted coding agents. It
+reviews pull requests, shares large reads across models on a task board,
+and gives sessions no-model tools for logs, CI and merges, over a CLI or
+an MCP server. Models only draft: deterministic Python checks every
+answer against the code it cites and decides, and a failure ends in
+manual review, never approval. A project is a config entry; every result
+is measured on [Havne](https://github.com/erickramer42/havne), my C++/Qt
+OBD-II scan tool, on one 12 GB GPU.
 
 ## Highlights
 
@@ -23,12 +23,13 @@ tool. I built it without an agent framework, on one 12 GB GPU.
 - On the first real diff, valid blockers rose from 2 of 12 (17%) to 30
   of 32 (94%, 19 samples), and the reviewer found two bugs Havne had
   shipped ([results](docs/results.md#two-real-bugs-found-from-a-diff-alone)).
+- Prompt injection is measured: nine paths pinned without a model, 84
+  live runs of planted instructions, and a judge rule that demotes
+  blockers quoting text aimed at the reviewer
+  ([ADR-0011](docs/decisions/0011-prompt-injection-cases.md)).
 - 40 measurements registered so far, each with its prediction and ship
   rule written before the first sample, misses published with wins
   ([ADR-0002](docs/decisions/0002-adjudication-and-fp-remediation.md)).
-- An MCP server runs reviews on Ollama or any OpenAI-compatible endpoint,
-  with scoped tokens, audit logs, metrics and jobs that resume after a
-  restart ([ADR-0009](docs/decisions/0009-durable-review-jobs.md)).
 
 ## How it works
 
