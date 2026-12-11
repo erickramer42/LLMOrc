@@ -70,7 +70,7 @@ def rule_repo(folder: Path, steps, pushed_later=()) -> Path:
     _git(own, "commit", "-q", "-m", "start")
     push(own, steps)
     if pushed_later:
-        _git(folder, "clone", "-q", str(origin), str(folder / "later"))
+        _git(folder, "clone", "-q", "-b", "main", str(origin), str(folder / "later"))
         push(folder / "later", pushed_later)
     return own
 
