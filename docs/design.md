@@ -92,6 +92,40 @@ Nothing is cached: a review is one sample of a nondeterministic process.
 10. **Many samples over one run,** each measurement's prediction and
     ship rule written before its first sample.
 
+## Limits that stand
+
+- **The window.** `NUM_CTX` 24576 holds the bridge fixture's prompt
+  (about 9.4K tokens) and a finished reply of about 10.1K; `NUM_PREDICT`
+  12288 ends a thinking loop, so a legitimate reply past it is cut and
+  retried. Diffs above about 30K characters are refused. Only debates use
+  these: the probe and the bake-off call the raw model at 16384,
+  uncapped, with no schema validation or hedge demotion
+  ([ADR-0001](decisions/0001-model-selection.md),
+  [ADR-0002](decisions/0002-adjudication-and-fp-remediation.md)).
+- **A retry is another mode.** A reply regenerated after an invalid one
+  comes back with little or no thinking, so the scorers keep first
+  attempts only.
+- **Round 2 anchors on round 1.** Feedback gives the reviewer the
+  previous round's findings, and it mostly repeats them; engineer
+  concerns can bring back a blocker a clean round 1 had dropped. That is
+  why measurements score round 1.
+- **No early reject.** A round with no blocker converges (j2), but
+  nothing ends a debate early on a settled rejection (backlog #18). An
+  early exit can use round 1 only, since from round 2 on each agent reads
+  the other's findings and overlap is echo, and the engineer stored no
+  blocker in round 1 in the records through 2026-10-26, so both derived
+  verdicts rejecting never fires there. Verdict labels stay out of the
+  feedback: the judge ignores them, so they would anchor without
+  informing.
+- **The engineer's runaways are a prompt conflict.** Both on record
+  alternated between its persona (argue for shipping velocity) and the
+  rule that a demonstrable violation is a blocker; the fix is a prompt
+  change saying what to do on a violation, which bumps `PROMPT_VERSION`
+  and is measured first (backlog #20).
+- **Retrieval is partial.** Diff-only review caps recall; the pack holds
+  only what the indexer harvests, and its call sites miss
+  `Qt::AutoConnection` ones.
+
 ## Testing and evaluation
 
 Most of the system is checked without a model: `tests/` fakes Ollama at

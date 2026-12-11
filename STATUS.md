@@ -5,8 +5,7 @@ Last updated: 2026-12-10.
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
 [ADR-0002](docs/decisions/0002-adjudication-and-fp-remediation.md), every
-file in [file-map.md](docs/file-map.md), the history in
-[history.md](docs/history.md).
+file in [file-map.md](docs/file-map.md).
 
 ## At a glance
 
@@ -96,8 +95,8 @@ Each is registered in ADR-0002 with its prediction before any sample.
 
 ## Backlog
 
-Numbers are stable and never reused; done items are removed (their
-history is in [history.md](docs/history.md)).
+Numbers are stable and never reused; done items are removed (git
+holds their history).
 
 - **#23** Fence the proposal, the context pack and round 2's quotes
   (the 39th's option A, measured and not shipped; j11 covers text

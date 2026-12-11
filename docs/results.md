@@ -75,6 +75,14 @@ Then 10 round-1 samples per change:
 "Valid" means correct in a hand review against the diff's post-state.
 ADR-0002 lists every blocker with its label.
 
+The fixture's proposal is the subject of the commit the diff reverses,
+so it describes adding the LiveView page while the diff removes it, and
+many round-1 blockers object to the removal (13 of 26 in the v6
+baseline, [M-06](decisions/measurements-01-12.md#m-06-v6-baseline)). The
+text is the same in every arm, so comparisons on this fixture hold, but
+its absolute rates carry that artifact (backlog #21). The corpus takes
+each proposal from its diff's direction.
+
 ## Two real bugs, found from a diff alone
 
 The fixture is the reverse patch of a merged Havne commit, so the code
@@ -92,7 +100,9 @@ re-triage on 2026-10-23 corrected that in both directions: the race
 blockers became true positives, and the first run's only "true
 positive", a hardcoded 8-byte decode, turned out to be in code the diff
 removes. The lesson carried into every later measurement: label against
-the code the diff leaves.
+the code the diff leaves. These are the only two bugs known there and
+no exhaustive triage exists, so recall on this fixture is measured
+against them alone.
 
 ## The corpus: does it generalize?
 
@@ -221,6 +231,9 @@ runs, 2026-12-05
   oversized input is refused before any model call.
 - **The hedge guardrail demotes hedged true claims**, by design. They
   stay visible as open questions.
+- **A deleted test cannot be a blocker.** Its lines exist only on the
+  removed side, so "this diff deletes the regression test" becomes a
+  question ([M-10](decisions/measurements-01-12.md#m-10-arm-g3-post-change-quotes)).
 - **Recall on removal-caused bugs** is the price of the quote rule, and
   the levers above did not buy it back.
 
@@ -228,9 +241,24 @@ runs, 2026-12-05
 
 - **Records:** `coach_artifacts/` holds every debate and measurement
   record (task records stay in the git-ignored `mcp_records/`), each stamped with its prompt version, judge version and
-  prompt fingerprint, so a rerun can be matched to the original.
-  [history.md](history.md) and ADR-0002 say which records belong to
-  which measurement.
+  prompt fingerprint, so a rerun can be matched to the original. A
+  measurement's entry names its records; the earliest, by id (UTC):
+  - the v6 baseline, `measurement_round1_20261022_205145_5d2fc3` to
+    `_210647_dc4008`; arm H (v7) `20261022_22*`; arm G (v8, j3)
+    `20261023_00*`; arm G3 (v9, j4) `20261023_01*`;
+  - round-2 pairs (`measurement_round2_*`): the 11th (v10)
+    `20261023_03*` and `_04*`, the 12th (v11) `20261023_18*` and
+    `_19*`;
+  - corpus runs: the baseline's 35 `20261024_01*` and `_02*`, the
+    sixteenth's fresh 35 `20261024_03*` and `_04*`, the nineteenth's 70
+    `20261026_014403` to `_040210` with 10 bridge runs
+    `_012123` to `_014137`, the twentieth's 80 `20261026_152132` to
+    `_174138` with 20 bridge runs `_174357` to `_181132`; each of the
+    last two has 3 unscored pilot records before it;
+  - repair calls (`measurement_repair_*`): 33 from the seventeenth, 5
+    each from the eighteenth's pilot (`v13`) and re-pilot (`v13.1`);
+  - `probe_logs/fp_*.json`: the 5-run probe aggregates behind the
+    false-positive-rate claims.
 - **Labels:** `eval_harness/labels.json` (bridge fixture) and
   `eval_harness/corpus_labels.json` (corpus); tests pin each sample's
   label counts.

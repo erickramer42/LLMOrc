@@ -33,7 +33,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no model |
 | `projects.example.json`, `prices.example.json` | The shapes of the git-ignored `projects.json` and `prices.json` |
 | `requirements*.txt` | The core's one dependency, then the MCP, web and tracing extras, pinned |
-| `docs/*.md`, `README.md`, `STATUS.md` | The design, results, usage, guides and the dated history |
+| `docs/*.md`, `README.md`, `STATUS.md` | The design, results, usage and guides |
 
 **Dependency order (acyclic):** `profiles`, `diff_reader` and
 `review_fixtures` are leaves, then `pack_arith`, `pack_guards` and
