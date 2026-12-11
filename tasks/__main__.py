@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from tasks import (board_handoff, pool_budget, pr_actions, pr_ci, pr_hand_check, pr_notify,
-                   pr_reapprove, pr_review, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
+                   pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
 from tasks.pr_github import GitHub
@@ -161,6 +161,11 @@ def _watch_parsers(sub) -> None:
     ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
                     help="only these moves")
     ac.add_argument("--red", action="store_true", help="only the actions past their limit")
+    sc = sub.add_parser("pr-scorecard", help="Posted reviews, blockers, cost and waits from the "
+                        "stored records")
+    sc.add_argument("--project", required=True)
+    sc.add_argument("--since", metavar="YYYY-MM-DD", help="a local date; earlier events are left out")
+    sc.add_argument("--json", action="store_true", help="every figure and its source as JSON")
 
 
 def _pool_parsers(sub) -> None:
@@ -404,6 +409,13 @@ def main(argv=None) -> int:
         return _ci(board, args)
     if args.command in ("stranded", "hand-off"):
         return _hand_off(board, args)
+    if args.command == "pr-scorecard":
+        try:
+            print(pr_scorecard.run(board, args.project, args.since, args.json))
+        except (TaskError, OSError, ValueError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
+        return 0
     if args.command == "pr-actions":
         actions = pr_actions.read(pr_actions.path(board, args.project))
         now = datetime.now().astimezone()

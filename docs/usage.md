@@ -111,6 +111,7 @@ python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, r
 python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post a read of a pull request
 python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files
 python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on
+python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json]   # posted reviews, blockers and how they ended, cost, waits, lapsed reads, from the stored records
 python -m tasks pr-watch-health --project <name>             # exit 1 with the problems
 python -m tasks pr-review --project <name> --pr <n> --refuted "N=how"        # a finding shown wrong by hand
 python -m tasks pr-review --project <name> --pr <n> --read-in-full all --how "..."

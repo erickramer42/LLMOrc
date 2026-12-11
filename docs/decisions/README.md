@@ -16,6 +16,12 @@ How this repository records decisions and checks itself.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 
+## [Pull Request Reviews](pr-reviews.md)
+
+How pull request reads and reviews are decided, posted and counted.
+
+- A Scorecard Computed from the Stored Records (0068)
+
 ## Numbered files
 
 | # | Decision | Status |
