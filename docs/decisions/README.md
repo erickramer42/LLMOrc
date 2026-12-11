@@ -231,3 +231,9 @@ The review pipeline's measurements M-37 to M-47: each prediction as registered, 
 - Opus on Corpus v2 (M-44)
 - Computed Facts in the Pack on Corpus v2 (M-46)
 - Concurrent Agent Calls on vLLM (M-47)
+
+## [Measurements 48 and after](measurements-48-59.md)
+
+The review pipeline's measurements from M-48: each prediction as registered, the result and the decision.
+
+- Fewer Computed Facts in the Pack on Corpus v2 (M-48)

@@ -15,7 +15,7 @@ file in [file-map.md](docs/file-map.md).
 | Judge | `j11-addressed-text` |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 641 regression tests and 82 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 640 regression tests and 82 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.21.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `80bbaa2` on 2026-12-11: 154 pull requests read, 351 posted reviews (179 approve, 98 request changes, 74 comment), 64 blockers stored (10 refuted by hand, 43 dropped at a later head, 11 open at the last review), pool cost $412.56 over 133 reads ($3.10 each), median 20 minutes from first sight of a head to its first posted review (p90 166); escaped bugs not derivable ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
@@ -68,6 +68,11 @@ Each is registered in ADR-0002 with its prediction before any sample.
 - **47th:** concurrent agent calls on vLLM (RTX 3060, Qwen3-4B AWQ),
   recorded 2026-12-11: the engineer's call overlaps fully, round-1
   median B/A 0.91, outside the predicted 0.55 to 0.85; stays at 1 slot.
+- **48th:** the DIFF FACTS pack on corpus v2 with the moved-deeper and
+  demoted facts cut and the sibling fact rewritten (pack
+  `f6-diff-facts`), 9 fixtures by 5 runs; registered 2026-12-11, not
+  run. Ships at target recall 0.40, all-bug recall 0.25, at most 0.6
+  false blockers per run, valid share 32%.
 
 ## Known limitations
 

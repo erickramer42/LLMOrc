@@ -63,7 +63,7 @@ Adjudication is deterministic guardrails over model output, not prompt pleas. Ea
 
 Design principles, in priority order: fail closed on unusable input; derive verdicts from content arrays, never from self-reported labels; separate what the model knows (the questions channel) from what it claims (the blockers channel); measure, remediate, re-measure.
 
-The measurements, M-01 to M-47, are entries in [measurements-01-12.md](measurements-01-12.md), [measurements-13-24.md](measurements-13-24.md), [measurements-25-36.md](measurements-25-36.md) and [measurements-37-47.md](measurements-37-47.md). Judge and prompt changes are measured before they ship. The judge rules that are not measurements follow; a judge change stamps `JUDGE_VERSION` in its records.
+The measurements, M-01 to M-48, are entries in [measurements-01-12.md](measurements-01-12.md), [measurements-13-24.md](measurements-13-24.md), [measurements-25-36.md](measurements-25-36.md) [measurements-37-47.md](measurements-37-47.md) and [measurements-48-59.md](measurements-48-59.md). Judge and prompt changes are measured before they ship. The judge rules that are not measurements follow; a judge change stamps `JUDGE_VERSION` in its records.
 
 ### Convergence Rule j2
 
