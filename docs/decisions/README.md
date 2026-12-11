@@ -12,9 +12,15 @@ A decision is an entry in an area file under this folder. A new ADR is an entry 
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions and checks itself.
+How this repository records decisions, checks its comments and Markdown, pulls main when green, and describes another codebase as a profile.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
+- ADR Size Cap (0018)
+- Committed Markdown Has a File Cap and a Line Cap (0066)
+- The Comment Check Covers TypeScript, PowerShell and YAML, ASCII Comments and Module Docstrings (0065)
+- Main Pull When Green (0043)
+- Project Profiles (0016)
+- A Drafted Profile in One Command (0051)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -106,6 +112,36 @@ The headless worker pool's budget, ledger and reply parsing, and the local tribu
 - pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal (0056)
 - The Pool Keeps the Replies the Parser Discarded (0064)
 
+## [Agent Tools](agent-tools.md)
+
+The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names and the moves check.
+
+- Deterministic Tools for Hosted Agents (0007)
+- The Usage Log Names Its Caller (0053)
+- Run a Build or Test Command, Keep Its Log, Print a Summary (0039)
+- The Tests a Change Names (0041)
+- Whether a Change Only Moves Lines (0046)
+
+## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
+
+The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list and a test's CI history.
+
+- A Pull Request's Failing CI Jobs for Agents (0027)
+- Each Failed CI Job's First Error With Its Context (0038)
+- A Pull Request's Open Review Items, Checked at Its Head (0040)
+- Every Open Pull Request on One Line (0049)
+- A Test's or Job's CI History on a Branch (0060)
+
+## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
+
+The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch and plan a release.
+
+- A Merge's Conflicts, Dry-Run (0047)
+- A Pull Request's Fix Plan, Dry Run First (0058)
+- A Pull Request's Fix, Applied (0059)
+- Restacking a Branch After Its Parent Squash-Merged (0061)
+- A Release's Trigger and Steps, Dry Run First (0057)
+
 ## [Measurements 1 to 12](measurements-01-12.md)
 
 The review pipeline's measurements M-01 to M-12: each prediction as registered, the result and the decision.
@@ -179,28 +215,7 @@ The review pipeline's measurements M-37 to M-47: each prediction as registered, 
 | [0001](0001-model-selection.md) | Agent Tribunal Model Selection | Accepted |
 | [0002](0002-adjudication-and-fp-remediation.md) | Rule-Based Adjudication and False-Positive Remediation | Accepted |
 | [0005](0005-verify-findings.md) | Checking Other Reviewers' Findings | Accepted |
-| [0007](0007-agent-tools.md) | Deterministic Tools for Hosted Agents | Superseded by ADR-0027, ADR-0053, ADR-0059 |
 | [0008](0008-provider-adapter.md) | Provider Adapter: Ollama and the OpenAI Chat Completions API | Accepted |
 | [0011](0011-prompt-injection-cases.md) | Prompt-Injection Cases Against the Deterministic Layer | Accepted |
-| [0016](0016-project-profiles.md) | Project Profiles | Accepted |
 | [0017](0017-concurrent-agent-calls.md) | Concurrent Agent Calls | Accepted |
-| [0018](0018-adr-size-cap.md) | ADR Size Cap | Superseded by ADR-0067 |
 | [0019](0019-blocker-cause.md) | A Blocker Quotes Its Cause | Accepted |
-| [0027](0027-agent-tools-ci.md) | A Pull Request's Failing CI Jobs for Agents | Accepted |
-| [0038](0038-agent-tools-ci-errors.md) | Each Failed CI Job's First Error With Its Context | Accepted |
-| [0039](0039-agent-tools-run.md) | Run a Build or Test Command, Keep Its Log, Print a Summary | Accepted |
-| [0040](0040-agent-tools-review.md) | A Pull Request's Open Review Items, Checked at Its Head | Accepted |
-| [0041](0041-agent-tools-affected.md) | The Tests a Change Names | Accepted |
-| [0043](0043-main-pull-when-green.md) | Main Pull When Green | Accepted |
-| [0046](0046-agent-tools-moves.md) | Whether a Change Only Moves Lines | Accepted |
-| [0047](0047-agent-tools-conflicts.md) | A Merge's Conflicts, Dry-Run | Accepted |
-| [0049](0049-agent-tools-prs.md) | Every Open Pull Request on One Line | Accepted |
-| [0051](0051-profile-init.md) | A Drafted Profile in One Command | Accepted |
-| [0053](0053-usage-log-caller.md) | The Usage Log Names Its Caller | Accepted |
-| [0057](0057-release-dry-run.md) | A Release's Trigger and Steps, Dry Run First | Accepted |
-| [0058](0058-fix-pr-dry-run.md) | A Pull Request's Fix Plan, Dry Run First | Superseded by ADR-0059 |
-| [0059](0059-fix-pr-apply.md) | A Pull Request's Fix, Applied | Accepted |
-| [0060](0060-agent-tools-flake-history.md) | A Test's or Job's CI History on a Branch | Accepted |
-| [0061](0061-agent-tools-restack.md) | Restacking a Branch After Its Parent Squash-Merged | Accepted |
-| [0065](0065-comment-check-languages-and-rules.md) | The Comment Check Covers TypeScript, PowerShell and YAML, ASCII Comments and Module Docstrings | Accepted |
-| [0066](0066-committed-markdown-size-cap.md) | Committed Markdown Has a File Cap and a Line Cap | Accepted |

@@ -173,20 +173,20 @@ on AC power unless that condition is cleared.
 
 ## Agent tools
 
-Short answers with no model ([ADR-0007](decisions/0007-agent-tools.md),
-[ADR-0027](decisions/0027-agent-tools-ci.md) and
-[ADR-0038](decisions/0038-agent-tools-ci-errors.md) for `ci`,
-[ADR-0039](decisions/0039-agent-tools-run.md) for `run`,
-[ADR-0040](decisions/0040-agent-tools-review.md) for `review`,
-[ADR-0041](decisions/0041-agent-tools-affected.md) for `affected`,
-[ADR-0046](decisions/0046-agent-tools-moves.md) for `moves`,
-[ADR-0047](decisions/0047-agent-tools-conflicts.md) for `conflicts`,
-[ADR-0049](decisions/0049-agent-tools-prs.md) for `prs`,
-[ADR-0057](decisions/0057-release-dry-run.md) for `release`,
-[ADR-0058](decisions/0058-fix-pr-dry-run.md) and
-[ADR-0059](decisions/0059-fix-pr-apply.md) for `fix-pr`,
-[ADR-0060](decisions/0060-agent-tools-flake-history.md) for `flake-history`,
-[ADR-0061](decisions/0061-agent-tools-restack.md) for `restack`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-deterministic-tools-for-hosted-agents),
+[ADR-0027](decisions/agent-tools-github.md#adr-0027-a-pull-requests-failing-ci-jobs-for-agents) and
+[ADR-0038](decisions/agent-tools-github.md#adr-0038-each-failed-ci-jobs-first-error-with-its-context) for `ci`,
+[ADR-0039](decisions/agent-tools.md#adr-0039-run-a-build-or-test-command-keep-its-log-print-a-summary) for `run`,
+[ADR-0040](decisions/agent-tools-github.md#adr-0040-a-pull-requests-open-review-items-checked-at-its-head) for `review`,
+[ADR-0041](decisions/agent-tools.md#adr-0041-the-tests-a-change-names) for `affected`,
+[ADR-0046](decisions/agent-tools.md#adr-0046-whether-a-change-only-moves-lines) for `moves`,
+[ADR-0047](decisions/agent-tools-fixes.md#adr-0047-a-merges-conflicts-dry-run) for `conflicts`,
+[ADR-0049](decisions/agent-tools-github.md#adr-0049-every-open-pull-request-on-one-line) for `prs`,
+[ADR-0057](decisions/agent-tools-fixes.md#adr-0057-a-releases-trigger-and-steps-dry-run-first) for `release`,
+[ADR-0058](decisions/agent-tools-fixes.md#adr-0058-a-pull-requests-fix-plan-dry-run-first) and
+[ADR-0059](decisions/agent-tools-fixes.md#adr-0059-a-pull-requests-fix-applied) for `fix-pr`,
+[ADR-0060](decisions/agent-tools-github.md#adr-0060-a-tests-or-jobs-ci-history-on-a-branch) for `flake-history`,
+[ADR-0061](decisions/agent-tools-fixes.md#adr-0061-restacking-a-branch-after-its-parent-squash-merged) for `restack`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale

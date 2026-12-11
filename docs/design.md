@@ -49,7 +49,7 @@ to the reviewer. Nothing unreadable reads as an approval.
   binaries, a findings pre-check, mutants, `where`, CI errors, whether
   a range only moves lines, a merge's conflicts dry-run, and one line
   per open pull request
-  ([ADR-0007](decisions/0007-agent-tools.md), ADR-0038 to ADR-0041, ADR-0046, ADR-0047, ADR-0049).
+  ([ADR-0007](decisions/agent-tools.md#adr-0007-deterministic-tools-for-hosted-agents), ADR-0038 to ADR-0041, ADR-0046, ADR-0047, ADR-0049).
 
 ## The layers
 

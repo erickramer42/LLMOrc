@@ -1,0 +1,100 @@
+# Agent Tools
+
+The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names and the moves check. The pull request and CI commands are in [agent-tools-github.md](agent-tools-github.md), the merge, fix, restack and release commands in [agent-tools-fixes.md](agent-tools-fixes.md).
+
+## ADR-0007: Deterministic Tools for Hosted Agents
+
+Status: Superseded by ADR-0027 in its no-network rule, ADR-0053 in its usage log's no-text rule and ADR-0059 in its no-model rule for fix-pr --apply; the rest stands
+Date: 2026-11-30
+
+Hosted coding sessions spend most of their tokens on checkable work: cold reads of branches, mutant loops, build and test logs (a full ctest log runs to hundreds of KB), merges. Code does that work with no model, so a session reads a short answer instead of the raw material.
+
+A package, `agent_tools`, runs as `python <repo>/agent_tools <command>` from any directory, standard library only (plus `adjudication` for the hedge patterns). Every command prints short plain text, or JSON with `--json`, within about 2,000 tokens, and says what it left out. No command calls a model; only `ci`, `review`, `prs`, `flake-history`, `restack`, `release` and `fix-pr` reach GitHub, through `gh`.
+
+- `ctest <log>`: each test that did not pass with its status, time and first error at file:line (gtest, QtTest, Python tracebacks), the last case a hung or crashed binary started, and the totals. It runs `stale` for each failed test.
+- `build <log>`: each failed Ninja step with its first error and a count of the rest; an error shared by many steps once, with a count. MSVC, GCC, Clang, linkers, CMake and Ninja, with GitHub Actions' line prefixes (and a step's byte order mark and literal `^[`) removed.
+- `tests <log>`: a pytest or unittest log alone; exits 2 when the log holds neither, so an unreadable log never reads as a pass.
+- `stale`: whether a test binary is older than the code it was built from, read from a Ninja tree without running Ninja (build files for the link graph, `.ninja_deps` for headers, file times to decide). A crash in a stale binary is no evidence about the current source.
+- `findings`: a reviewer's findings checked against a commit through `git show` and `git grep`: each quote is in the cited file at or near the cited line, each backticked identifier is in the file or repository, and the claim does not hedge (the debate's `HEDGE_PATTERNS`). Facts only, never a verdict.
+- `mutants <plan>`: a mutant loop as one command, one line per mutant (killed, survived, did not build, error). A mutant is a file, a line, the exact old text, the new text and the test meant to kill it.
+- `where <symbol> [--repo R] [--commit C]`: the symbol's definitions, callers outside tests and uses in tests, each with `file:line`, the enclosing function or test and the line, clipped. It takes a name, `Class::name` or `Class.name`; a qualified symbol keeps the definitions in that class and the uses written as a member access.
+- `usage`: reads the usage log back (ADR-0053).
+
+**Read only, except `mutants`**, which writes the mutated file and always restores it. Old text that is absent or occurs twice refuses the plan before anything runs; the original bytes are backed up under the git directory, and a backup left by a dead run blocks every run until `--recover`; a restore is touched (a restore that keeps the old file time leaves a mutant built in) and checked by SHA-256; a test command that ran no test is an error, not a survivor; each kill test must pass unmutated first; with the project's lock command, the whole step from edit to rebuild runs inside one lock.
+
+**Log readers.** `ctest` and `build` also read Python unittest runs (each run's totals and verdict, each FAIL or ERROR block with the traceback's last frame and exception line) and pytest runs (the totals line, each FAILURES or ERRORS block named by its node id from the short test summary, with the block's last `path:line` and its `E` lines; a summary line with no block still counts as a failure; captured output is skipped). A runner's checkout prefix is removed from a path. Either command exits 1 when a run failed, and leaves out a run already digested as a failed test's output, so each failure is named once.
+
+**`where` reads git objects at the commit** (`git grep` for the files that name the symbol, one `git cat-file --batch` for their text), so it needs no checkout and never sees uncommitted edits. `index_symbols.py` (standard library only) reads Python through `ast` and `tokenize`, and C, C++ and QML through regular expressions and a brace scan on text with comments and string contents blanked: functions, declarations, classes, structs, enums and enumerators, namespaces, macros, typedefs and aliases, variables outside function bodies, and QML components, functions, properties, signals and ids. A test is a file under a `test`, `tests`, `testing`, `unittests` or `autotests` folder, or named `test_*`, `tst_*`, `*_test` or `conftest.py`. The C++ pass is a heuristic, not a compiler: a definition made through a macro, or a call through a pointer or a template it cannot see, is missed, and a name used for several things is listed under all of them. The answer is ten definitions, 25 callers and 12 test sites at most, the rest counted per file; forward declarations and Python imports are counted, not listed, and a Python file that does not parse is named. Exit 0 when the commit defines the symbol; 1 when nothing defines it, or no code file names it; 2 when the repository, commit or symbol cannot be read.
+
+**The usage log.** Each call run through `python <repo>/agent_tools` or `python -m agent_tools` appends one JSON line to `logs/agent_tools_usage.jsonl` (git-ignored): UTC time, subcommand, input bytes (the named log, plan or findings file plus stdin), bytes to stdout and stderr, exit status, duration, `agent_tools.VERSION` and, when the call raised, the exception's class name. `AGENT_TOOLS_USAGE_LOG` names another file or turns the log off with `off`. `main` called from Python, `usage` itself and the mutant runner's internal step do not write it. A log write that fails is dropped without a word: output and exit status never change. A line cut by a crash counts as unreadable.
+
+The reviewed project stays configuration: build and test commands are templates in the mutant plan, the build directory comes from the ctest log, and nothing names Havne's paths. A session needs permission to run the command in its own settings; that is the project's choice. A tool's output is read by agents, not by models in this repo, so a change to it needs no `PROMPT_VERSION` bump; `agent_tools.VERSION` marks it.
+
+Unknown: the token saving (no session has been counted with and without a tool), whether the stale check's file times hold on every tree (a source restored with its old time looks up to date, to Ninja as well), and whether `mutants` holds up on a real build (tested with synthetic commands only).
+
+## ADR-0053: The Usage Log Names Its Caller
+
+Status: Accepted
+Date: 2026-12-06
+Supersedes: ADR-0007
+
+The usage log counts calls per command, which cannot show whether a tool pays off for one kind of session or which session keeps misusing one. This supersedes ADR-0007's rule that a log line holds no text; the rest of ADR-0007 and ADR-0027 stand.
+
+**The caller.** Each line has `caller`: the call's `--caller C` (every command but `usage` takes it), else `AGENT_TOOLS_CALLER`, else the name of the git repository holding the working directory (its folder's basename, never its path; a linked worktree reads as its main checkout's name, taken from the `.git` file without running git), else `unknown`. A blank value counts as unset. A call argparse refuses still names the `--caller` it was given. Havne's sessions set `havne1` to `havne8` per lane and `havne-sub` for the coordinator's helpers.
+
+**A misuse's reason.** A call that exits 2 also logs `error`: the first nonblank line of its stderr past argparse's usage block, at most 300 characters. It can hold an argument or a path; the log stays local and git-ignored. No other exit logs stderr text.
+
+**Reading it back.** `usage [--since D] [--caller C]` groups the counts by caller, then by command; `--caller C` keeps one caller. A line with no `caller` reads as `unknown`. The JSON form's `callers` maps a caller to its commands.
+
+**Every command.** The logged command is any subcommand the parser defines, read from the parser itself, so a new command is counted with no list to update; a word the parser does not know is logged as null.
+
+A session that sets neither the flag nor the variable reads as its repository, so all lanes of one repository merge into one caller. A repeated misuse points at the help text or the brief that caused it.
+
+## ADR-0039: Run a Build or Test Command, Keep Its Log, Print a Summary
+
+Status: Accepted
+Date: 2026-12-05
+
+Sessions run a build or the tests straight through their shell tool, and the whole output lands in their context before a digest can cut it; saving it first and digesting after is a step that gets dropped. `python -m agent_tools run [--log F] [--cwd D] [--timeout S] -- <command>` runs the command and prints a summary of about 1 KB in place of its output.
+
+- **The run.** The command runs as given, with no shell (a pipeline or a shell builtin goes through `sh -c` or `cmd /c`; an alias or a `.cmd` script needs the shell named in the command), in `--cwd` or here, with stdin closed so a prompt ends instead of waiting. Stdout and stderr go together, byte for byte, to the log file. A timeout (1,800 s by default, 0 for none) kills the command's whole process tree, as `mutants` does.
+- **The log.** `--log` names the file, never pruned; without it, a new file under `logs/agent_tools_run/` next to the tools, named by local time, process and program, in a folder that keeps the newest 50 logs.
+- **The summary.** Two lines always: the exit code (or the timeout) with the time taken and the command, then the log's path and size. Then the digest that fits the log: `ctest`'s when it holds ctest results (without the stale check, which is `ctest <log>`'s), `tests`' when it holds only Python test runs, `build`'s when the command failed with build errors, else, for a failed command, its last eight non-blank lines. A command that exits 0 with none of these prints the two lines alone. Digest lines are cut to 160 characters and kept while the summary stays within 1,024 bytes; a last line counts the lines left out and names the digest command to read them all from the same log. A log mixing a failed build and a ctest run shows the ctest digest.
+- **Exit status.** 1 when the command exits nonzero, times out, or the digest names a failure (a test run that failed under a command that exited 0); 2 when there is no command or it cannot start; else 0. The command's own code is in the first line.
+- **JSON.** The command, exit code, whether it timed out, seconds, the log's path and size, the digest used, the lines cut and the summary lines.
+- **Usage log.** Its input bytes are the log's size, so `usage` shows what the summary saved.
+
+`run` executes whatever it is given, so with `mutants` it is one of two commands that can change the project, through the command it runs. Its own writes are the log and the pruning of its default folder.
+
+## ADR-0041: The Tests a Change Names
+
+Status: Accepted
+Date: 2026-12-05
+
+Havne states in the repository which tests a file touches: each source file's `Testing:` header names its suites and binary (`// Testing: UNIT: BridgeTest.Relay* (test_bridge)`), `tests/CMakeLists.txt` registers each script's self-test with `add_test`, and a changed test file names its own cases. Reading those is checkable work, so a session runs the tests its change names in place of the whole suite.
+
+`python -m agent_tools affected <base>..<head> [--repo R]` lists the tests a git range's changed files name, read from git objects (no checkout). `base...head` starts from their merge base. A rename is a delete and an add.
+
+- **What names a test.** For each changed file: its `Testing:` header (a comment line in its first 40 lines, with the comment lines after it indented two spaces or more), read at the head, or at the base for a deleted file; any `add_test` in the head's CMake files whose command names the file under `${CMAKE_SOURCE_DIR}`, `${PROJECT_SOURCE_DIR}`, `${CMAKE_CURRENT_SOURCE_DIR}` or `${CMAKE_CURRENT_LIST_DIR}` (a `${...}` part of the test's name reads as `*`); and, when the file is itself a test file at the head, what it runs: a `test_*.py` or `*_test.py` file is its pytest node id, a `conftest.py` its folder, a C or C++ file its `TEST`, `TEST_F`, `TEST_P` and `TYPED_TEST` suites.
+- **Reading a header.** A ctest name is a capitalized word ending in `Test`, with an optional `.case` that may end in `*`. `Suite.stem`, where the stem is a tracked Python test file's (`PythonTest.test_export`), is that file's pytest node id instead; beside one, a bare stem (`test_session`) is one too, unless it is in parentheses, where Havne writes a test binary's name. Anything else in the header (BENCH, Vehicle, manual smoke, a fuzz target) names no test.
+- **The answer.** One `ctest -R` pattern, each name anchored (`^Suite\.` for a suite, `^Suite\.case$` for a case, a trailing `*` as a prefix, a name another name's prefix covers left out), and the pytest node ids. A suite no `TEST` macro and no `add_test` name in the head registers stays in the pattern and is listed as unregistered. A file that names no test is listed as such, with its header when it has one; it is never matched to a test by its name or folder.
+- **The digest.** The range and counts, the pattern, the node ids, the unregistered suites, the files that name no test, then one line per file while the whole stays near 1 KB; `--json` gives every file with its names, how it named them and its header.
+- **Exit status.** 1 when a changed file names no test, 0 when each does, 2 when the repository or range cannot be read.
+
+The answer is as good as the headers: a stale header runs the wrong tests, the unregistered list catches only a suite name nothing registers, and a test registered through a binary's discovery and named in no header or `TEST` macro is not found (its file is listed as naming no test).
+
+## ADR-0046: Whether a Change Only Moves Lines
+
+Status: Accepted
+Date: 2026-12-06
+
+A split of a large file by purpose must only move code: each removed line is added back somewhere else, byte for byte, and what it adds besides is includes, guards, namespaces and build lines. Whether every removed line comes back is a count with no judgment in it.
+
+`python -m agent_tools moves <base>..<head> [--repo R] [--ignore-whitespace] [--max-new N]` reads the range's `-U0` diff from git objects (no checkout); `base...head` starts from their merge base. A rename is a delete and an add.
+
+- **Matching.** The removed lines and the added lines are two multisets; whitespace counts and blank-only lines are left out of both, since a split re-spaces. `--ignore-whitespace` matches lines with their ends trimmed and each inner run of whitespace read as one space, so a reindented line matches and a string's changed spacing still does not. A removed line is matched in its own file first, then in any file.
+- **Binary files.** A file git reads as binary has no lines: the blob it removes must be added back as the same blob, and a blob it adds is new. A type change (a file made a link) is a removal and an addition. A mode change is listed.
+- **The digest.** The range, the file count, how many removed lines come back and how many added lines are new, then each removed line that does not come back at its base `file:line`, the mode changes, and the new added lines grouped by file at their head line numbers, cut near 1 KB. `--json` gives the counts first (`removed`, `reappeared`, `missing`, `new`), then every line.
+- **Exit status.** 1 when a removed line does not come back, or when more added lines are new than `--max-new` allows; 0 otherwise, new lines listed but not failing; 2 when the repository or range cannot be read, or the diff's file sections do not match its file list.
+
+The check is on the multiset, not on order: a shuffled block, or a line moved into the wrong function, passes, and a line removed in one place and added in another counts as moved even when the two were never the same code (a common `}`). Reading the new lines and building the head remain the reviewer's.

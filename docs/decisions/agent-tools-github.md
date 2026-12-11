@@ -1,0 +1,112 @@
+# Agent Tools: Pull Requests and CI
+
+The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list and a test's CI history. All use `gh` with GET requests only.
+
+## ADR-0027: A Pull Request's Failing CI Jobs for Agents
+
+Status: Accepted
+Date: 2026-12-05
+Supersedes: ADR-0007
+
+The question "why is my pull request red?" costs one command and a few hundred bytes, not a log download per job. This supersedes ADR-0007's rule that no agent tool calls the network, for the commands that read GitHub through `gh`; the rest of ADR-0007 stands.
+
+`python -m agent_tools ci <pr> [--repo .] [--superseded]` reads the pull request's CI through `gh api` with GET requests only, as the account `gh` is logged in as. `--repo` is a checkout (gh takes the repository from its remote) or `OWNER/NAME`.
+
+**Which runs.** The head branch's newest hundred workflow runs, and each workflow's newest run by `tasks.pr_github`'s `newest_workflow_runs`, the rule pull request reviews use. A workflow's latest red run (completed, not success, neutral or skipped) is current when it is the newest run, and superseded otherwise. The jobs of a current red run are read; those of a superseded one only while the run that supersedes it is still running, or with `--superseded`. The digest names each superseded red run, its head and the run that replaced it, so its log is not read as current evidence.
+
+**Each failing job** (finished, not passing; ten per run at most, the rest counted) gets one line: the class, the job's name and its first telling line, taken in this order from the job's log:
+
+- the first failing test (ctest, unittest or pytest, through the existing digests), with its first error, the last case a hung test started, or its first output line;
+- the first build error, with a hosted runner's checkout prefix removed (Linux, macOS and Windows runners);
+- the first `##[error]` message other than `Process completed with exit code N`;
+- the failing step's first line naming a failure or an error, else its last line;
+- the bare exit-code line.
+
+**Classes**, first match wins:
+
+- `infra`: the job was canceled, timed out or failed to start; GitHub has no log for it; the failing step is a checkout or the job's setup; or, when no test or build error was found, the failing step's output names a 5xx answer, a network timeout, a lost runner or a canceled operation.
+- `refusal`: the failing step's name starts with `Refuse`, `Fail on` or `Reject`, or the CI's own error message names attribution, test growth or a file's length.
+- `real`: a failing test or a build error was found, or the failing step builds, tests, compiles, lints or runs clang-tidy.
+- `rollup`: the job's line names another failing job of the same run (a job that judges the others).
+- `other`: none of these; the step's name and line are still given.
+
+The patterns are heuristics fitted on Havne's recorded runs, which the tests replay from `docs/fixtures/agent_ci/`; a refusal in a project whose refusal steps follow none of the patterns reads as `real` or `other`, and the line still names the cause. Each job lists its failed ctest names (for `fix-pr`'s rules).
+
+**Exit status:** 1 when a workflow's newest run is red; 0 otherwise, with running workflows counted in the first line; 2 when gh fails, the pull request cannot be read or its branch has no workflow runs, so a CI that cannot be read never reads as green. The call is logged like the other commands; its input bytes are the bytes gh returned. `gh` 2.103 refuses a log with escape sequences without `--allow-escape-sequences`; an older gh that lacks the flag is asked again without it.
+
+## ADR-0038: Each Failed CI Job's First Error With Its Context
+
+Status: Accepted
+Date: 2026-12-05
+
+A job's first error often names the cause but does not fix it: a compiler error without the source line it quotes, a failing test without its second assertion, a refusal without the numbers it refused. `python -m agent_tools ci <pr> --errors` reads the same runs and jobs as `ci` (ADR-0027) and, for each failing job it reads, adds the failing step's name to the job's line and up to three lines of context under it, from the log the job line already came from:
+
+- a failing test: the rest of the test digest's first error (the lines after a gtest failure, a Python traceback's detail, more `E` lines), or for a hung test the last lines of its output, else the test's next output lines;
+- a build error: the log's next non-blank lines in the same step (the quoted source line, the caret, the compiler's note);
+- the CI's own error message: the failing step's last lines before its first error marker;
+- the failing step's first line naming a failure or an error: the step's next lines; the step's last line, when no line names one: the lines before it;
+- the bare exit code: none.
+
+Each context line is cut to 160 characters, with a hosted runner's checkout prefix removed.
+
+**About 1 KB in all.** Every job line is kept. Context lines are kept in job order while the job lines and the context lines together stay within 1,024 bytes (the workflow lines above the jobs are not counted); the first line that does not fit ends the context for that job and every later one, and the digest counts the jobs cut short.
+
+**JSON.** With `--errors --json` each job carries `context` and the answer carries `context_cut`; without `--errors` neither appears. Exit status is `ci`'s, with no new network call.
+
+The context comes from the same heuristics as the job line; when the line is wrong, its context is from the wrong place too.
+
+## ADR-0040: A Pull Request's Open Review Items, Checked at Its Head
+
+Status: Accepted
+Date: 2026-12-05
+
+A session that answers a review needs which blockers and concerns still stand and where each is now, not each review body at each head. The PR review records (ADR-0013) keep what stood on each posted review, the earlier findings each delta read was given (ADR-0024) and the findings refuted at each head, so the list is built without a model.
+
+`python -m agent_tools review <pr> [--project P] [--head SHA]` lists the pull request's open review items.
+
+- **The records.** The pull request's PR review records with a posted review, oldest posting first, from the records folder (`LLMORCH_RECORDS_DIR`, else `mcp_records`). A review posted outside the records (a hand APPROVE) is not seen, and the digest's first line says so.
+- **What is open.** Walking the reviews in order: each item on a review's standing list opens (or replaces, as it now stands, an open item with the same file and quote); a full read reads the whole change, so every open item it does not raise again closes; an item a delta read was handed and did not keep standing closes; an item refuted on a review, by hand or by a re-read, closes. What is left is the latest review's standing list and each earlier standing item no later review refuted, no later full read left out and no later delta read dropped. A review that kept no standing list (one posted before review rules r2, a review cap COMMENT) closes nothing, and the digest says so when it is the latest.
+- **At the head.** The head comes from `gh pr view` (read-only) unless `--head` names a commit; the files come from the project's clone through `git show`, so the head must be fetched there. An item holds when its quote is in its file at the head (whitespace-insensitive, as the findings check matches), with the first line it starts on; else its quote is gone, or its file is.
+- **The digest.** A header (the head, the latest review's event, head and time, how many items are open and how many hold), then one line per item: severity, state, file:line, the head it last stood at when that is not the latest review's, and its claim cut to 80 characters. Holding items come first, blockers before concerns, the latest review's before earlier ones. About 1 KB: lines past 1,024 bytes are counted, not printed; `--json` gives every item with its quote, claim, state, line and head.
+- **The project.** `--project`, else the one project in projects.json that names a github repository.
+- **Exit status.** 1 when an item holds at the head, 0 when none does, 2 when there is no posted review or gh, the records, the project or git cannot answer.
+
+The state is a pointer for the session to check, never a verdict: a moved or reworded line reads as gone, an unchanged quote can stand after a fix elsewhere, and an item a full read missed drops off the list even when its quote still holds. The tests replay Havne pull request #126's records (`docs/fixtures/agent_review/`), trimmed to the fields the command reads.
+
+## ADR-0049: Every Open Pull Request on One Line
+
+Status: Accepted
+Date: 2026-12-06
+
+A session that drives pull requests to merge asks the same questions of each open one every round: its head, whether its checks are red or running, whether a merge of main is needed, what the reviewer last said and at which head, whether it is held, and so whose move it is. Each fact is in GitHub or in the PR review records, and whose move follows by rule.
+
+`python -m agent_tools prs [--repo OWNER/NAME | --project P]` prints one line per open pull request.
+
+- **The project.** `--project`, else the project projects.json names for `--repo`, else the one project with a github repository. A `--repo` no project names reads no holds and excuses no check, and the first line says so.
+- **GitHub, read only.** One `gh pr list` gives each open pull request's number, head, draft flag and mergeStateStatus; then each head's checks through `tasks/pr_github`'s rule (each workflow's newest run; a canceled run whose name starts with one of the project's `unrun_cancels` and that never had a runner is excused), with `gh api` as the account gh is logged in as. The client refuses any method but GET (ADR-0027).
+- **The last review.** The latest posted review in the pull request's PR review records, as `agent_tools review` reads them, with its event and head, marked when the head has moved on. A REQUEST_CHANGES posted at the head for refused text after an approval reads as such.
+- **The hold.** The pull request's pr-hold reason, if any.
+- **Whose move.** One of author, reviewer, owner or checks (pr-actions' names), in this order: a draft or a red check is the author's; a hold is the owner's when it is for the owner (ADR-0034's escalation), else the reviewer's; with a review at the head, an approval is the owner's, a COMMENT giving the owner concerns (ADR-0035) is the owner's, a COMMENT for a read that failed or read in part is the reviewer's, and any other is the author's; then checks still running or none at all wait on the checks; a green head with no review at it is the reviewer's.
+- **The line.** `#n head[:8] move: <who> <mergeStateStatus> | red <k>: <names> | <p> pending[, <e> excused] | review <event> at the head (or at <sha[:8]> (not the head)) | hold: <reason>`, the hold part only when held. The move and merge state come right after the head, since they are what the session acts on (a DIRTY state starts a merge). At most three red names are printed, each cut to 40 characters. About 1 KB: lines past 1,024 bytes are counted, not printed; `--json` gives every pull request with each red, pending and excused check.
+- **Exit status.** 0, or 2 when gh, the records or the project cannot answer.
+
+Whose move is a pointer, not a verdict: a review posted outside the records is not seen, and a hold's reason may name a step the rule does not know. mergeStateStatus is GitHub's and may read UNKNOWN while GitHub computes it; the line prints it as given.
+
+## ADR-0060: A Test's or Job's CI History on a Branch
+
+Status: Accepted
+Date: 2026-12-10
+
+Before a session waives a test as a flake it needs which commits of main the test failed on, where it first went red, whether the pull request that hit it could have seen it (a leg such as `win-coverage` runs on main only), and a line for `scripts/known-flakes.txt`. Havne's file takes one line per ctest case: `<case> <added YYYY-MM-DD> <expiry> <root cause>`, the expiry at most 7 days after the added date.
+
+`python -m agent_tools flake-history <case|job> [--branch main] [--runs N] [--project P] [--kind auto|job|case]` prints the history and exits 0 with no red in the window, 1 with a red, 2 when gh fails or nothing named so ran on the branch.
+
+- **The window.** The branch's completed push runs (`event=push`, so reruns triggered by other workflows are left out): each workflow's newest run per commit, newest first, `--runs` of them (10, at most 30).
+- **A job.** A target that equals a job's name, or its name without a matrix leg (`win-coverage` for `win-coverage (ctest-1, 1/3)`), in the newest run of a workflow reads as a job; that workflow is the one read. Each commit's state over all matching legs: `fail` when any leg is red, else `cancelled` when any was canceled, `skipped` when every leg was skipped, `pass`, and `unknown` when the run lists no such job.
+- **A case.** Any other target reads as a ctest case. A green run is `pass`, a canceled run `cancelled`; a red run's failed jobs are read by `ci.run_jobs` (ADR-0038): `fail` when a failed job's ctest failures name the case, `unknown` when a failed job's log is gone, else `pass`, which means no failed job's log names the case (a case that did not run reads the same; the output says so). The first workflow whose red runs name the case is the one read; a case no log names exits 2 and says to pass a job or a case that failed there.
+- **First red and shape.** The first red is the oldest `fail` in the window. The shape is `intermittent` when a newer commit passes, `red on every decided commit` when newer ones are all red, `red once` when it is the newest; older `unknown` commits are counted, since an older red may sit in them.
+- **Pull request CI.** For each job (a case's failing jobs, without their matrix legs), the newest 3 completed pull request runs of the workflow: the job counts as run in a run that lists it with any conclusion but `skipped`. A job never run there is said to be one a pull request cannot show red.
+- **The draft.** For a case with a red: `<case> <today> <today+7> red on <branch> since <sha8> in <job>; root cause not named yet`, dated by the local clock. A job gets no draft, since the file lists cases. The command never writes the file and never pushes; the file's own checker (`flake_waivers.py`) stays the judge of the line.
+- **Output.** One line per commit with its state and run, then the first red, the pull request answer and the draft; about 1 KB at 10 commits. `--json` gives each commit with the failing jobs.
+
+The recorded gh answers and logs (`docs/fixtures/agent_flakes/`, from Havne's main on 2026-12-10) pin the window, the first red, the unknown states and the pull request answer; no test reaches the network. A case read costs one jobs call per red run and one log per failed job, at most 10 per run. `fix_pr.waivers` reads the file's old three-column form (case, until, id), so on the four-column form it takes the added date as the date waived until; that gap in `fix-pr` is in STATUS's backlog.

@@ -198,7 +198,7 @@ Status: Registered, not run. Neither lever has been sent to Havne's sessions.
 Registered: c8cd8dfc09391c701dd1d580b977df033464011a
 
 Question: Do two levers cut a Havne session's context per call? Lever 1: clear at task boundaries; lever 2:
-`agent_tools where` ([ADR-0007](0007-agent-tools.md)) instead of file-read chains. Sample: seven days after both
+`agent_tools where` ([ADR-0007](agent-tools.md#adr-0007-deterministic-tools-for-hosted-agents)) instead of file-read chains. Sample: seven days after both
 levers are sent. Baseline (2026-12-03, `scripts/token_burn.py`): 10,845 calls, median 173,445 context tokens per
 call (p90 379,354), 6,191 of 10,811 tool calls reading files (57.3%), `where` called 0 times.
 

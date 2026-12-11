@@ -1,6 +1,6 @@
 # Repo Process
 
-How this repository records decisions and checks itself.
+How this repository records decisions, checks its comments and Markdown, pulls main when green, and describes another codebase as a profile.
 
 ## ADR-0067: ADRs Are Entries in Area Files, and One Check Accepts Both Forms
 
@@ -37,3 +37,96 @@ git holds the old text. Measurements live in `measurements*.md` as
 The 200-line cap and its ratchet in ADR-0018 are gone: `scripts/docs_size.py`
 owns sizes, at 300 lines per Markdown file (ADR-0066). The supersede-link rule
 of ADR-0018 holds as above.
+
+## ADR-0018: ADR Size Cap
+
+Status: Superseded by ADR-0067 in its 200-line cap and ratchet; the supersede-link rule stands
+Date: 2026-12-04
+
+ADRs grew by dated amendments (one reached 7,231 lines), so a reader had to replay every amendment to learn what holds now. Entries are rewritten in place (ADR-0067) and `scripts/docs_size.py` caps sizes (ADR-0066). The rule that stands: a superseding ADR has a `Supersedes: ADR-NNNN` line under its Date, the old ADR's Status reads `Superseded by ADR-NNNN`, each side names the other, and `scripts/adr_check.py` checks both sides and names the fix.
+
+## ADR-0066: Committed Markdown Has a File Cap and a Line Cap
+
+Status: Accepted
+Date: 2026-12-11
+
+Docs grow by addition, so `scripts/docs_size.py check` runs in CI and fails when:
+
+- **Count.** More than `FILES` tracked `.md` files are counted. The fixtures under `docs/fixtures/` and any `third_party/` or `vendor/` path are exempt.
+- **Length.** A file is over `LINES` (300) and has no `RATCHET` entry.
+- **Ratchet.** A file in `RATCHET` grew past its number. A file that shrank below its number, or to `LINES` or fewer, fails with "lower the ratchet", so the numbers only move down.
+- **Stale entry.** A `RATCHET` entry names no tracked Markdown file.
+
+Each refusal names the fix: split by purpose, trim, or fold the file into its owning doc. `count` prints the files, the total lines and the files over `LINES`. `FILES`, `LINES` and `RATCHET` are plain constants; `FILES` only goes down as ADR files fold into area files, and a new ADR is an entry (ADR-0067), not a file. A doc past 300 lines is split or trimmed in the same commit, not listed, and a commit that adds a Markdown file lowers another file or raises `FILES`, so the diff shows which. `tests/test_docs_size.py` pins each rule as a table case and was seen to fail with each rule's code removed.
+
+## ADR-0065: The Comment Check Covers TypeScript, PowerShell and YAML, ASCII Comments and Module Docstrings
+
+Status: Accepted
+Date: 2026-12-11
+
+`scripts/comment_check.py` refuses an added comment line that is not a directive or a `trap:` line.
+
+- **Languages.** Python and shell, plus `.ts` and `.tsx` (`//` and `/* */`; a string, a template literal with its `${}` expressions and a regex literal are not comments), `.ps1` (`#`, `<# #>`; single, double and here-strings are not comments) and `.yml` and `.yaml` (`#` at the start of a token; a quoted scalar and the body of a `|` or `>` block scalar are not comments). A `trap:` line is `// trap:` in TypeScript and `# trap:` elsewhere.
+- **Directives.** `eslint-`, `@ts-expect-error`, `@ts-ignore`, `prettier-ignore` and the triple-slash `/// <reference` line join the existing set, in every language.
+- **ASCII.** An added comment line, a directive or `trap:` line included, with a character above ASCII is refused. The message names the fix: a keyboard character.
+- **Module docstrings.** A changed Python module is refused when its module docstring is more than one line and the docstring text differs from the base. An unchanged docstring, in a module the diff touches or not, is left alone, so no old file is swept. A new module is judged against no docstring.
+- **Exit contract.** `check` and `staged` exit 1 on any of the three refusals and print one line per hit and one advice line per kind. `count` also prints `non_ascii_comment_lines` and `multi_line_module_docstrings`, the existing tree's debt in the two new rules; it still exits 0.
+
+A comment inside a block scalar (a `run: |` body) is data to this check; it does not read shell inside YAML. A JSX text node that holds an apostrophe followed by `//` on one line can read as a comment; a string never runs past its line, so one line is the most affected. `selftest` pins each language and each rule, and was seen to fail with each one's code removed.
+
+## ADR-0043: Main Pull When Green
+
+Status: Accepted
+Date: 2026-12-05
+
+The serving checkout is pulled by `scripts/main_pull.py`, which refuses while CI is still running. `python scripts/main_pull.py --when-green --session INBOX_FILE` is meant to run detached, and ADR-0022's pull rules stand for the plain run.
+
+- It fetches origin/dev, finds that commit's newest push run of CI and, while it runs, waits on it once with `gh run watch` (no loop of its own, since the watch blocks until the run ends). It then reads the run again.
+- **It pulls only when the run passed and no task is claimed.** Any claimed task defers the pull, not only those under changed server or board code: nobody is at hand to restart a server or tell a worker to claim again, and the line would arrive after the fact. The claim check runs inside the pool locks, as in a plain run.
+- **It ends with one line, sent to the session** through the inbox file `pr-notify-inbox --to` saved, and printed: `pulled:` with the plain run's summary, `red:` with the run and its conclusion, or `deferred:` with the reason (no run yet, still running after the wait, claims in flight, a pool pass running, dev moved, a refused pull). It exits 0 only when it pulled and the line was sent. A red or deferred line names what to do next; the mode does not retry.
+- **The gate stays `LLMORC_MAIN_PULL=1`.** The mode defers at once unless the variable is set in its own environment, so a detached run moves the checkout only when it was started to.
+
+## ADR-0016: Project Profiles
+
+Status: Accepted
+Date: 2026-12-03
+
+The judging (derived verdicts, schema validation, the evidence check, claim-quote linkage, the hedge check, fail-closed handling) reads a diff and the agents' replies, never a domain. What belongs to one codebase is data in a profile folder, so a second codebase is a folder and a `projects.json` line, with no Python change and no edit to Havne's prompts in the same checkout. The task board already describes a project in `projects.json` (root, rules, repository, workers; ADR-0006), read by `tasks/projects.py`.
+
+**A profile is a committed folder of data files**, `profiles/<name>/`: `profile.json` and one UTF-8 text file per model-facing text. `profile.json` holds:
+
+- `name` and `prompt_version`, the version records carry;
+- `texts`: the files holding the reviewer's standards, the implementation and header scope clauses, the engineer's prompt and the transcript's header line;
+- `layers`: an ordered list of `{layer, patterns, note}`. A path is lowercased with backslashes turned to slashes, and the first layer with a pattern (a regular expression) found in it wins;
+- `fallback`: the layer and note for a path no pattern matches, or no path;
+- `index`: `false`, `c` (C, C++ and QML) or `python`; any other value, `true` included, is refused, since it names no harvest. A profile with `index` false reviews without a context pack;
+- `index_file`: the index a review reads when given no `--index-file`, and where `orchestrator --index --project NAME` writes; a path relative to the profile's folder, `repo_context.json` there when absent.
+
+**What is code, what is data.** The profile holds the reviewer's standards, the scope clauses, the engineer's prompt, the transcript header (`QTTUNE PROPOSAL FOR DEBATE` and its underline for Havne; the transcript template keeps a `{header}` slot) and the layer rules. How the reviewer prompt is composed (standards plus a scope clause, in `config.py`), the rest of the transcript templates (the data fence, sections, critiques, the pack template), the hedge patterns and the judge stay in code: they are the tribunal's protocol, the same for every codebase. The fingerprint hashes the transcript template with the profile's header in its slot.
+
+**Exact bytes.** A text file ends with one newline that is not part of the text; the loader refuses a file without it, strips exactly that one and changes nothing else. `.gitattributes` keeps `profiles/**` at LF on every checkout. A text that ends in a newline is stored with two. The files are model-facing data: no docs lint, comment check or sweep edits them; a lint finding there is fixed in the lint's configuration. A test pins the SHA-256 of each composed Havne prompt (both reviewer variants and the engineer's), each layer note, the layer of a table of paths, the bridge fixture's debate fingerprint (`8e76794ac4946aab`), a one-line core diff's round-1 review (`bcd6a6e3937f992e`) and that review's transcript.
+
+**Selection.** A `projects.json` entry may name `"profile"`, a folder relative to `projects.json`. With no project named, or a project without a profile, the profile is `profiles/havne`. `profiles.py` loads a profile and imports only the standard library. `orchestrator --project` reads `projects.json` and passes the profile to the debate, which never imports `tasks/`. `reviewer_prompt.py` and `file_metadata.py` keep their public names, read from the default profile. `PROMPT_VERSION` is the profile's `prompt_version` (Havne's is `v11.1-critiques-feedback`), and each record names its profile. The MCP server's review tools use the default profile.
+
+**The Python harvest** (`index_python.py`, `ast` only). From a module's top level it takes classes (annotated fields and public methods, with `__init__`, as a compact declaration; the docstring's first paragraph), enums with their literal values, type aliases (`type X = ...` and `X: TypeAlias = ...`) and upper-case names bound to a one-line literal of at most 80 characters. Entries have the C harvest's shape, so retrieval and the pack's format are unchanged; Python has no call sites to harvest, and functions are not harvested (the pack has no section for them; adding one is a pack-format change). With `--no-llm` a module's purpose is its docstring's first paragraph. A file that does not parse is listed under the index's `parse_errors` and kept without a harvest. The C, C++ and Qt harvest (`indexer.py`) is Havne's: typedefs, numeric constants and queued-connection call sites. Havne's profile says `c` and `../../repo_context.json`.
+
+**What the indexer reads.** In a git work tree it reads the files git keeps (tracked, and untracked but not ignored), so a virtual environment, build output or a nested worktree under an ignored folder is left out; elsewhere it walks the folder. Layers come from the profile's map. Each index records its `language` and `parse_errors`. Blob ids come from absolute paths, since `git hash-object --stdin-paths` reads paths from the top of the work tree.
+
+**The toy profile.** `examples/toy/` is a small Python repository with two layers, and `profiles/toy/` its profile, with a Python index built with `--no-llm` (`profiles/toy/repo_context.json`) and version `toy-3`. A test reviews a toy diff from `docs/fixtures/toy/` with a fake model, checks that the transcript carries the toy's texts, header, notes and pack file line and that a base check of one file shows no mismatch, that a blocker quoting the diff is kept and one quoting absent code is not, and that Havne's pins hold.
+
+The golden suite, the corpus and the bake-off stay Havne's measurement set. A new profile's texts are unmeasured: its first reviews are not evidence of the tribunal's accuracy there, and records compare only within one profile. A codebase in another language reviews without a pack until its own harvest exists. `docs/portability_guide.md` is "add a profile".
+
+## ADR-0051: A Drafted Profile in One Command
+
+Status: Accepted
+Date: 2026-12-06
+
+A toy text that is not rewritten reviews another codebase as a statistics tool, and nothing says so. `python -m tasks profile-init <repo> --name NAME` drafts ADR-0016's profile folder with no network and no model. It sits in the task board's command line because that already owns `projects.json`.
+
+- **Layers.** The index language is the one with the most files the repo indexer reads (`c` or `python`), else none and `index` false. Each top-level directory holding a file of that language (any file when there is none) is a layer, lowercased, with the toy's pattern form `(^|[/\s])<dir>/` and the note `FILE LAYER: <dir> - apply all rules conservatively`; `unknown` is the fallback, as in the toy.
+- **Texts.** The reviewer's and the engineer's output rules (from `OUTPUT TAXONOMY` and `OUTPUT AS VALID JSON ONLY:` on), the implementation scope and the fallback note are the toy's, byte for byte. The opening of each, the header scope and the transcript header (`<NAME> PROPOSAL FOR DEBATE`) are generic; `prompt_version` is `<name>-1`.
+- **The domain line.** The README's first prose paragraph, on one line and at most 400 characters, goes into the reviewer's and the engineer's texts behind `[DRAFT: edit this line and delete this mark]`. The profile loader refuses any text or note holding `[DRAFT:` and names the files, so a draft never reviews until its domain line is read and edited. The command itself loads it with drafts allowed, to build the index. No committed text holds the draft mark.
+- **Index and entry.** It builds `repo_context.json` in the folder as `--index --no-llm` would, and adds `{"root", "profile"}` to `projects.json` (relative to that file when they share a drive), creating the file when it is absent. The rewrite keeps every other entry and writes the file with two-space indents.
+- **Nothing or all.** A name that is not lowercase letters, digits, `-` and `_`, a name `profiles/` or `projects.json` already holds, or a missing repository exits 2. Every file is written into a staging folder under `profiles/` and renamed into place only after the index is built; `projects.json` is replaced atomically, and when that fails the folder is removed. Any failure exits 1 and leaves both as they were.
+
+A test drafts `examples/toy` and gets the hand-written profile's layers, patterns and index layers.
