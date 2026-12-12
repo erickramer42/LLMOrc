@@ -116,6 +116,7 @@ The headless worker pool's budget, ledger and and reply parsing.
 - The Pool Keeps the Replies the Parser Discarded (0064)
 - The Pool's Shadow-Only Mode Reads Shadow-Copied Heads Under a Sample Cap (0072)
 - The Pool Can Read Through an OpenAI-Compatible Endpoint, Priced From Tokens (0074)
+- The Pool Can Read Heads With No Shadow Copy Through a Side Route (0077)
 
 ## [Agent Tools](agent-tools.md)
 

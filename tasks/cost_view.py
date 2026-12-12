@@ -36,12 +36,14 @@ def pool(board: Board, project: str, today: date, days: int) -> dict:
     rows = [r for r in pool_budget.entries(pool_budget.ledger_path(board, project))
             if r["day"] in days_shown]
     cap = pool_budget.configured(Path(board.projects_file or projects_path()), project)
-    per_day = {d: {"day": d, "spent_usd": 0.0, "reads": 0, "by_side": {}} for d in days_shown}
+    per_day = {d: {"day": d, "spent_usd": 0.0, "reads": 0, "by_side": {}, "route_usd": 0.0}
+               for d in days_shown}
     models: Dict[tuple, dict] = {}
     for r in rows:
         side = r.get("side") or SINGLE
         day = per_day[r["day"]]
         day["spent_usd"] += r["cost_usd"]
+        day["route_usd"] += r["cost_usd"] if r.get("route") else 0.0
         day["reads"] += 1
         day["by_side"][side] = day["by_side"].get(side, 0.0) + r["cost_usd"]
         key = (r.get("model") or "unknown", side)
@@ -53,7 +55,8 @@ def pool(board: Board, project: str, today: date, days: int) -> dict:
     for day in per_day.values():
         day["spent_usd"] = round(day["spent_usd"], 2)
         day["by_side"] = {k: round(v, 2) for k, v in day["by_side"].items()}
-        day["stage"] = pool_budget.stage(day["spent_usd"], cap) if cap else None
+        own = day.pop("route_usd")
+        day["stage"] = pool_budget.stage(round(day["spent_usd"] - own, 2), cap) if cap else None
     by_model = sorted(models.values(), key=lambda g: (-g["cost_usd"], g["model"], g["side"]))
     for g in by_model:
         g["cost_usd"] = round(g["cost_usd"], 2)

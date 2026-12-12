@@ -207,3 +207,44 @@ so a guessed cap could undercount. Tokens a failed call reported still
 price as above. Without the field the 1.6M rule stands; with no price table the
 field does nothing and $6.00 stands; a value that is not true or false is a pool
 entry error. The caps count the estimate as any ledger call.
+
+## ADR-0077: The Pool Can Read Heads With No Shadow Copy Through a Side Route
+
+Status: Accepted
+Date: 2026-12-12
+
+In the shadow-only mode (ADR-0072) the pool never claims a read at a head with
+no tribunal shadow copy, so those reads wait. A second route claims only them,
+through a hosted endpoint (ADR-0074), under its own cap. The pool's own reads,
+its sample and its day budget do not change.
+
+**The entry.** `"uncopied_route"` in the `pool` entry, read only while
+`only_shadow_copied` is true (off, it is ignored and the pool claims as before):
+`command` (a list with `{model}` once, as `pool.command`, carrying a positive
+`--max-tokens N`), `model`, `prices` (a price for that model), `estimate_from_prompt`
+true and `daily_usd`, a positive number of dollars. A missing or malformed key
+is a pool entry error naming the fix, so the pool claims nothing. Left out, the
+pool claims as it does under ADR-0072.
+
+**Which reads.** A pass takes the eligible reads (ADR-0006) whose head has no
+shadow copy by the test ADR-0072 uses, up to the pass's read limit, and never
+one at a copied head: those stay with the pool's own command and model, so the
+Forty-Second Measurement's pool side is unchanged. Each read is one request
+at the route's model, side B of two first readers included, a check of a blocker
+too; the route has one model, so the pair does not differ by model.
+A read at an uncopied head that fell back to the pool stays open for the
+route while its cap holds, and returns to every worker (ADR-0072) once the cap
+is reached.
+
+**The cap.** Each ledger row of a route read carries `route: "uncopied"`. The
+route's day is the sum of those rows' dollars on the local day, failed reads
+included; the pool's sample (ADR-0072), day budget and dashboard stage count
+the other rows only. A pass takes no read once the day reaches `daily_usd`, and
+each read taken reserves its estimate as in ADR-0023, so a pass can pass the
+cap by the reads in flight. Past the cap a pass logs `uncopied route cap reached:
+$<spent> of $<cap> spent today; no read claimed, <n> wait`. The per pull request
+flag line (ADR-0045) counts both routes. The health file's `uncopied_route`
+holds the day, the cap and the spend.
+
+**Fail closed.** The route's call is read as ADR-0074 reads one: a failed call
+costs its tokens or its prompt-based estimate, and leaves its claim to lapse.

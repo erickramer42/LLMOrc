@@ -72,6 +72,13 @@ class CostViewTests(unittest.TestCase):
                           ("strong-1", "A", 1, 0, 6.0)])
         self.assertEqual((view["spent_usd"], view["reads"]), (21.5, 4))
 
+    def test_the_side_routes_spend_shows_in_the_day_but_not_against_the_pools_cap(self):
+        self.ledger(read("2026-12-04", 4.0), {**read("2026-12-04", 9.0, model="side-1"),
+                                              "route": pool_budget.ROUTE})
+        day = cost_view.pool(self.board, "demo", NOW.astimezone().date(), 1)["days"][0]
+        self.assertEqual((day["spent_usd"], day["stage"]), (13.0, pool_budget.OPEN))
+        self.assertNotIn("route_usd", day)
+
     def test_a_damaged_ledger_line_is_named_not_skipped(self):
         path = pool_budget.ledger_path(self.board, "demo")
         self.ledger(read("2026-12-04", 1.0))
