@@ -133,7 +133,7 @@ A delta read costs its replies' text, at most 20,000 characters. A concern answe
 its lines or the cited lines change; the row names the reply, so a reviewer can reopen it. The match is textual: a reply
 that names a concern by no line answers nothing. A COMMENT does not approve and earlier REQUEST_CHANGES stay, so the
 merge stays blocked. `review_rules` `r8`; `large_diff_read` `ld8` carries the paragraph on replies and the pool's prompt
-`wp5` their header.
+`wp6` their header.
 
 ## ADR-0035: Only a Blocker Requests Changes on a Safety or ABI Pull Request; Its Concerns Go to the Owner
 

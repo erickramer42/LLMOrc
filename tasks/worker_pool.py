@@ -18,7 +18,8 @@ from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ
 from tasks.projects import ProjectError
 
-POOL_PROMPT_VERSION = "wp5"
+POOL_PROMPT_VERSION = "wp6"
+MAX_CONTEXT_NAMES = 40
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
 FAILED_CALL_USD = 6.0
@@ -202,9 +203,27 @@ def prompt(bundle: dict, diff: Optional[str]) -> str:
                                                  ensure_ascii=False), "=== REPLIES ==="]
         parts += [f"{r['author']} at {r['created_utc']}:\n{r['text']}"
                   for r in bundle.get("replies") or []]
+    parts += _index_lines(bundle.get("index_context"))
     for f in bundle["files"] + bundle.get("shared", []):
-        parts += [f"=== FILE {f['path']} ===", _read(f["read_from"])]
+        mark = " (context: defines or calls a changed name, not changed here)" if f.get(
+            "context") else ""
+        parts += [f"=== FILE {f['path']}{mark} ===", _read(f["read_from"])]
     return "\n".join(parts) + "\n"
+
+
+def _index_lines(names: Optional[dict]) -> List[str]:
+    """The index context as lines, one per changed name with where it is
+    defined and called from, at most MAX_CONTEXT_NAMES names."""
+    if not names:
+        return []
+    out = ["=== INDEX CONTEXT (not part of the change) ==="]
+    for name in list(names)[:MAX_CONTEXT_NAMES]:
+        site = names[name]
+        out.append(f"{name}: defined at {', '.join(site['defined']) or 'none'}; called from "
+                   f"{', '.join(site['called_from']) or 'none'}")
+    if len(names) > MAX_CONTEXT_NAMES:
+        out.append(f"... {len(names) - MAX_CONTEXT_NAMES} more names")
+    return out
 
 
 def _squashed(text: str) -> List[str]:

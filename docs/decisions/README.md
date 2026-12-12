@@ -105,6 +105,7 @@ How a large pull request read is split into parts for a worker that reads in par
 - Split Reads for a Worker That Reads Large Diffs in Part (0025)
 - Split Parts Held for the Split Rule's Pattern (0033)
 - A Split Read's Later Parts Name the Always Files Once (0037)
+- A Pool Read Shows the Index Context Marked as Context (0076)
 
 ## [Task Board Workers](task-board-workers.md)
 

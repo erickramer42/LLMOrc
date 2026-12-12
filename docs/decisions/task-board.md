@@ -192,7 +192,7 @@ one JSON object with `result`, `is_error`, `modelUsage` and
 and its stdin is the kind's instructions, a note on answering as one JSON
 object, the diff (a second read: the findings and the fenced replies) and each
 file at the commit, and a delta read's earlier findings with index, severity,
-file, quote and claim (`POOL_PROMPT_VERSION` `wp5`). The model sees paths, the
+file, quote and claim (`POOL_PROMPT_VERSION` `wp6`). The model sees paths, the
 question and the code, never the repository, the pull request's title, body or
 author, or a commit message. Items the board rejects go back to the model
 once with the board's reasons. The model is `strong_model` when a changed path
