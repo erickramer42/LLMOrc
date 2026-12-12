@@ -14,7 +14,7 @@ from tasks.projects import projects_path
 
 SAVINGS_FILE = Path(__file__).resolve().parent.parent / "docs" / "measured_savings.json"
 SINGLE = "single"
-WORKER_SUFFIX = re.compile(r"-(?:[0-9a-f]{6}|\d+)$")
+WORKER_SUFFIX = re.compile(r"-(?:[0-9a-f]{6}|[0-9a-f]{16}|\d+)$")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 TOP_SESSIONS = 10
 
@@ -68,7 +68,8 @@ def _utc(stamp: str) -> datetime:
 
 def worker_family(worker: str) -> str:
     """A worker's name without the per-read or per-session suffix: the pool's
-    havne-sub-pool-3f9a1c and havne-sub-pool-77e0b2 are one row."""
+    havne-sub-pool-3f9a1c and havne-sub-pool-77e0b2 are one row, and
+    stdio-2c60d0fd785d401f is stdio."""
     return WORKER_SUFFIX.sub("", worker)
 
 

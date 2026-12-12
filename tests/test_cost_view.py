@@ -81,7 +81,7 @@ class CostViewTests(unittest.TestCase):
 
     def test_time_to_first_claim_and_reads_by_worker_family(self):
         rows = [task("a", 30, ("demo-pool-aaaaaa", 20)),
-                task("b", 100, ("stdio", 10), expired=[("demo-pool-bbbbbb", 90)]),
+                task("b", 100, ("stdio-2c60d0fd785d401f", 10), expired=[("demo-pool-bbbbbb", 90)]),
                 task("c", 50, ("demo-sub-12", 46), state="withdrawn"),
                 task("d", 40, None, state="open"),
                 task("e", 20, ("stdio", 10), project="other"),
@@ -98,6 +98,13 @@ class CostViewTests(unittest.TestCase):
                                                           "p90_minutes": 10.0})
         self.assertEqual(claim["all"]["n"], 3)
         self.assertEqual(claim["open_now"], {"n": 1, "median_minutes": 40.0, "p90_minutes": 40.0})
+
+    def test_worker_names_lose_their_per_read_and_per_session_suffix(self):
+        for name, family in (("demo-pool-abc123", "demo-pool"), ("demo-sub-12", "demo-sub"),
+                             ("stdio-2c60d0fd785d401f", "stdio"), ("stdio", "stdio"),
+                             ("tribunal-1a2b3c4d5e6f7a8b", "tribunal"), ("lumo-stdio", "lumo-stdio")):
+            with self.subTest(name=name):
+                self.assertEqual(cost_view.worker_family(name), family)
 
     def test_each_measured_figure_is_in_its_adr_0002_section(self):
         text = "".join(p.read_text(encoding="utf-8") for p in sorted(ADR_SECTIONS.glob("measurements*.md")))
