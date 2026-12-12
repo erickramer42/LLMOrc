@@ -194,14 +194,16 @@ cheap. 1.6M bounds the dearest ledger call as uncached input ($3.19 light at $2
 list price, $5.88 strong at $4); dear output can cost more. `daily_usd`,
 `pr_daily_usd` and the sample cap (ADR-0072) hold unchanged.
 
-**A single-call command estimates from its prompt.** 1.6M comes from multi-turn
+**A single-call command estimates from its prompt.** 1.6M comes from
 multi-turn reads; one request to a hosted endpoint costs far less (a Lumo read about
 $0.10 against $2.40 for 1.6M at $1.50). `"estimate_from_prompt": true` in the
 `pool` entry, for a command that makes one request, prices a failed call with
 no counts from the prompt `ask` sent: its UTF-8 bytes as input tokens (a token
 is at least a byte, so never an undercount) plus the command's `--max-tokens`
-(or `--max-tokens=N`) as output tokens, else `DEFAULT_MAX_OUTPUT_TOKENS`
-(16,384), each at its price, `estimated`. Tokens a failed call reported still
+(or `--max-tokens=N`) as output tokens, each at its price, `estimated`. With a
+price table the command must carry a positive `--max-tokens`, else the pool
+entry is an error naming the fix: an endpoint may emit more than any default,
+so a guessed cap could undercount. Tokens a failed call reported still
 price as above. Without the field the 1.6M rule stands; with no price table the
 field does nothing and $6.00 stands; a value that is not true or false is a pool
 entry error. The caps count the estimate as any ledger call.

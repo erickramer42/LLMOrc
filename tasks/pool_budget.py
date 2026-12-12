@@ -12,7 +12,6 @@ OPEN, WARNING, LIGHT_ONLY, REACHED = "open", "warning", "light only", "budget re
 WARN_SHARE = 0.8
 MODEL_SLOT = "{model}"
 TOP_PRS = 3
-DEFAULT_MAX_OUTPUT_TOKENS = 16_384
 MAX_TOKENS_FLAG = "--max-tokens"
 
 
@@ -158,7 +157,7 @@ class PoolSpec(NamedTuple):
     sample: Optional[Sample] = None
     prices: Tuple[Tuple[str, Price], ...] = ()
     estimate_from_prompt: bool = False
-    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+    max_output_tokens: int = 0
 
 
 def pool_spec(board: Board, project: str) -> PoolSpec:
@@ -189,21 +188,25 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
     from_prompt = entry.get("estimate_from_prompt", False)
     if not isinstance(from_prompt, bool):
         raise ProjectError(f"project {project!r}: pool.estimate_from_prompt takes true or false")
+    table = prices(project, entry, texts[0], texts[1])
+    max_out = max_output_tokens(command)
+    if from_prompt and table and not max_out:
+        raise ProjectError(f"project {project!r}: pool.estimate_from_prompt needs a positive "
+                           "output cap to price a failed call; add --max-tokens N to pool.command")
     return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
                     limits(project, entry), check, sample(project, entry),
-                    prices(project, entry, texts[0], texts[1]), from_prompt,
-                    max_output_tokens(command))
+                    table, from_prompt, max_out)
 
 
 def max_output_tokens(command: List[str]) -> int:
     """The positive number after --max-tokens (or --max-tokens=N) in the
-    command, else DEFAULT_MAX_OUTPUT_TOKENS."""
+    command, else 0."""
     for i, arg in enumerate(command):
         value = (arg.split("=", 1)[1] if arg.startswith(MAX_TOKENS_FLAG + "=")
                  else command[i + 1] if arg == MAX_TOKENS_FLAG and i + 1 < len(command) else "")
         if value.isascii() and value.isdigit() and int(value) > 0:
             return int(value)
-    return DEFAULT_MAX_OUTPUT_TOKENS
+    return 0
 
 
 def prompt_bound(text: str, max_output: int) -> dict:

@@ -20,7 +20,9 @@ PRICED = {**POOL, "prices": {STRONG: PRICE, LIGHT[:-2]: {"input": 0.5, "output":
 TOKENS = {"inputTokens": 600_000, "outputTokens": 200_000, "cacheReadInputTokens": 400_000}
 SPEND = round(0.6 * 1.5 + 0.2 * 5.0 + 0.4 * 0.3, 6)
 GUESS = round(worker_pool.FAILED_CALL_TOKENS * 1.5 / 1_000_000, 6)
-SINGLE = {**PRICED, "estimate_from_prompt": True}
+MAX_OUT = 8000
+SINGLE = {**PRICED, "estimate_from_prompt": True,
+          "command": [*POOL["command"], "--max-tokens", str(MAX_OUT)]}
 OUT_PRICE = 5.0
 
 
@@ -141,8 +143,7 @@ class PromptEstimateTests(PullTestCase):
 
     def test_a_failed_call_with_no_counts_costs_the_prompt_bytes_plus_the_max_output(self):
         text = "é" * 50_000
-        want = round((len(text.encode("utf-8")) * 1.5 + pool_budget.DEFAULT_MAX_OUTPUT_TOKENS
-                      * OUT_PRICE) / 1_000_000, 6)
+        want = round((len(text.encode("utf-8")) * 1.5 + MAX_OUT * OUT_PRICE) / 1_000_000, 6)
         spec = self.spec_of(SINGLE)
         for usage in self.failures(spec, text):
             self.assertEqual((usage["total_cost_usd"], usage["estimated"]), (want, True))
@@ -154,14 +155,21 @@ class PromptEstimateTests(PullTestCase):
                 spec = self.spec_of(SINGLE, command=[*POOL["command"], *argv])
                 want = round((100 * 1.5 + 4000 * OUT_PRICE) / 1_000_000, 6)
                 self.assertEqual(self.failures(spec, "x" * 100)[0]["total_cost_usd"], want)
-        spec = self.spec_of(SINGLE, command=[*POOL["command"], "--max-tokens", "lots"])
-        self.assertEqual(spec.max_output_tokens, pool_budget.DEFAULT_MAX_OUTPUT_TOKENS)
+
+    def test_the_field_with_a_price_table_needs_a_positive_max_tokens_in_the_command(self):
+        for argv in ([], ["--max-tokens"], ["--max-tokens", "lots"], ["--max-tokens=0"],
+                     ["--max-tokens", "-5"], ["--max-tokens="]):
+            with self.subTest(argv):
+                self.configure(pool={**SINGLE, "command": [*POOL["command"], *argv]})
+                with self.assertRaisesRegex(ProjectError, "add --max-tokens N to pool.command"):
+                    pool_budget.pool_spec(self.board, "demo")
 
     def test_without_the_field_the_failed_call_keeps_the_flat_token_estimate(self):
         self.assertEqual(self.failures(self.spec_of(PRICED), "x" * 100)[0]["total_cost_usd"], GUESS)
 
     def test_a_field_with_no_price_table_keeps_the_flat_dollar_estimate(self):
         spec = self.spec_of(POOL, estimate_from_prompt=True)
+        self.assertEqual(spec.max_output_tokens, 0)
         self.assertEqual(self.failures(spec, "x")[0]["total_cost_usd"], worker_pool.FAILED_CALL_USD)
 
     def test_a_failed_call_that_reported_tokens_still_counts_them(self):

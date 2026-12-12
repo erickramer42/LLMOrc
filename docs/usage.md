@@ -163,7 +163,8 @@ with `"prices": {"<model id prefix>": {"input": 1.5, "output": 5, "cache_read": 
 (dollars per million tokens) in the `pool` entry reads through any
 OpenAI-compatible endpoint, the key coming from the environment variable and
 each call priced from its tokens; `"estimate_from_prompt": true` prices a failed
-call with no counts from the prompt's bytes and the command's `--max-tokens`
+call with no counts from the prompt's bytes and the command's `--max-tokens`,
+which that field requires with a price table
 ([ADR-0074](decisions/task-board-workers.md#adr-0074-the-pool-can-read-through-an-openai-compatible-endpoint-priced-from-tokens)).
 
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
