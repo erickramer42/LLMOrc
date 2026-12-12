@@ -112,6 +112,7 @@ The headless worker pool's budget, ledger and reply parsing, and the local tribu
 - The Local Tribunal as a Board Worker, in Shadow (0055)
 - pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal (0056)
 - The Pool Keeps the Replies the Parser Discarded (0064)
+- The Pool's Shadow-Only Mode Reads Shadow-Copied Heads Under a Sample Cap (0072)
 
 ## [Agent Tools](agent-tools.md)
 
