@@ -172,8 +172,8 @@ Status: Registered, not run; sampling starts when the pool's shadow-only mode is
 Registered: 424b3931dae16b0055827b574c85b84b11c1a3a5
 
 Question: the local tribunal answers Havne pull request reads as a shadow board worker
-([ADR-0055](task-board-workers.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow),
-[ADR-0056](task-board-workers.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)). What are its
+([ADR-0055](pr-reviews.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow),
+[ADR-0056](pr-reviews.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)). What are its
 precision (the valid share of its blockers) and its recall (the share of the pool's valid blockers on the same head that it
 describes)? The first 30 shadow copies it answers (one that fails or times out is listed, not counted),
 `v11.1-critiques-feedback`, judge `j11-addressed-text`, `laguna-xs-2.1`; passes run 00:00 to 08:00 local only (amendment

@@ -24,13 +24,15 @@ How this repository records decisions, checks its comments and Markdown, pulls m
 
 ## [Pull Request Reviews](pr-reviews.md)
 
-How pull request reads are ordered, flagged and withdrawn, how reviews are counted, and what the reader's pack carries.
+How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, and the local tribunal as a board worker reading shadow copies.
 
 - A Scorecard Computed from the Stored Records (0068)
 - Computed Facts in the Reviewer's Pack, Off by Default (0069)
 - Pull Request Reads First (0021)
 - A Per-PR Flag, Not a Cap (0045)
 - pr-watch Withdraws the Board Work of Merged and Closed Pull Requests (0062)
+- The Local Tribunal as a Board Worker, in Shadow (0055)
+- pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal (0056)
 
 ## [Pull Request Review Flow](pr-reviews-flow.md)
 
@@ -106,12 +108,10 @@ How a large pull request read is split into parts for a worker that reads in par
 
 ## [Task Board Workers](task-board-workers.md)
 
-The headless worker pool's budget, ledger and reply parsing, and the local tribunal as a board worker.
+The headless worker pool's budget, ledger and and reply parsing.
 
 - The Pool Reserves Its Reads' Estimates; the Budget Line Names the Cap (0023)
 - A Failed Pool Call Is Counted (0032)
-- The Local Tribunal as a Board Worker, in Shadow (0055)
-- pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal (0056)
 - The Pool Keeps the Replies the Parser Discarded (0064)
 - The Pool's Shadow-Only Mode Reads Shadow-Copied Heads Under a Sample Cap (0072)
 - The Pool Can Read Through an OpenAI-Compatible Endpoint, Priced From Tokens (0074)

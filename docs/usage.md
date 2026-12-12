@@ -85,7 +85,7 @@ define, from the symbol index, as files it may quote (24 at most, listed
 by name under `index_context` in the claim), and splits a read by
 connection: hunks that call each other share a part of at most 400
 changed lines. `"tribunal_shadow": true` (off by default,
-[ADR-0056](decisions/task-board-workers.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)) has pr-watch post
+[ADR-0056](decisions/pr-reviews.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)) has pr-watch post
 a copy of each pull request read whose diff passes the debate's input
 check, held for `tribunal*` as `shadow-pr-<n>`, outside the review.
 
@@ -102,7 +102,7 @@ python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfi
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
-Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/task-board-workers.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
+Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/pr-reviews.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
 
 ## Pull request reviews
 
@@ -162,7 +162,8 @@ with a tribunal shadow copy until the done reads since then cost the cap
 with `"prices": {"<model id prefix>": {"input": 1.5, "output": 5, "cache_read": 0.3}}`
 (dollars per million tokens) in the `pool` entry reads through any
 OpenAI-compatible endpoint, the key coming from the environment variable and
-each call priced from its tokens
+each call priced from its tokens; `"estimate_from_prompt": true` prices a failed
+call with no counts from the prompt's bytes and the command's `--max-tokens`
 ([ADR-0074](decisions/task-board-workers.md#adr-0074-the-pool-can-read-through-an-openai-compatible-endpoint-priced-from-tokens)).
 
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in

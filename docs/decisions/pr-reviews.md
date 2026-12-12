@@ -1,6 +1,6 @@
 # Pull Request Reviews
 
-How pull request reads are ordered, flagged and withdrawn, how reviews are counted, and what the reader's pack carries.
+How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, and the local tribunal as a board worker reading shadow copies.
 
 ## ADR-0068: A Scorecard Computed from the Stored Records
 
@@ -121,3 +121,108 @@ A pass looked only at open pull requests, so a pull request that merged or close
 - **`pr-actions`** lists the pass's open pull requests and the open reads after the withdrawals, so a merged or closed pull request and its reads leave the list in the pass that withdraws them.
 
 A merged or closed pull request holds nothing on the board after the next pass that reaches GitHub; each pass asks GitHub once for each ended pull request that still has open or claimed work, and for no other. A shadow copy (`pr-shadow-<n>`) is not touched.
+
+## ADR-0055: The Local Tribunal as a Board Worker, in Shadow
+
+Status: Superseded by ADR-0056 in pr-watch posting shadow copies; the rest stands
+Date: 2026-12-06
+
+Pull request reads have two hosted readers (the pool and Lumo). The local
+tribunal (two Ollama models in a debate, judged by `adjudication.py`) fails
+differently: other weights, another prompt, a debate and deterministic
+guardrails before anything counts as a blocker. Diverse redundancy is how a
+reliable result comes from unreliable parts. Its reads of new Havne diffs are
+also fresh samples, never tuned on.
+
+**The command.** `python -m tasks tribunal-worker --project NAME` runs one pass.
+It lists the project's open `large_diff_read` tasks held for a worker pattern
+starting with `tribunal` (posted with `--workers 'tribunal*'`), in the board's
+claim order. A read the tribunal's input check refuses (`debate.check_input`: no
+code, or a round-1 request over `NUM_CTX - NUM_PREDICT` tokens) is left
+unclaimed and listed with the reason. The first read that passes is claimed as
+`tribunal-<task id suffix>` and answered; one read per pass, since the GPU runs
+one debate at a time. The command exits 1 when the claim was released or
+refused.
+
+**The index is the read's base.** A profile's committed index is built at one
+old commit, so a later diff's pack may describe other versions of the changed
+files. Before the input check the worker builds an index of the read's base
+commit without a model (`--index --no-llm`) from a detached worktree of the
+project's repository at the base, removed after, kept per commit under
+`tribunal/indexes/<base>.json` and reused; the input check and the debate read
+it. A read whose base cannot be indexed is left unclaimed with the reason and
+nothing is sent; no debate runs on the committed index. A profile with no index
+has no pack.
+
+**The debate.** `debate.run_debate` runs unchanged on the task's diff, no code
+context, the base index, the task's question as the proposal (else a fixed
+line), the project's profile, and its record under the board's records folder,
+`tribunal/`, stamped with the task and worker. No prompt, template or layer note
+changes.
+
+**The answer comes from the verdict.** `adjudication.py` decides; the worker
+maps its verdict and never reads a model's label:
+
+- `APPROVED_FOR_MERGE` or `APPROVED_WITH_OPEN_QUESTIONS`: no items.
+- `MAX_ROUNDS_EXCEEDED` with reviewer blockers in the last round: each goes as
+  a blocker, its claim and quote verbatim, its file the diff path the quote is
+  found in, and its quote as its own cause (ADR-0019): the evidence check
+  already placed it in the changed lines. The record keeps a blocker as text
+  (`claim: ...; file: ...; quote: ...`), so the worker reads the three fields
+  back; a blocker with any other field, or whose quote is not found in the
+  diff, sends nothing for the whole read.
+- Any other verdict (an agent failure or timeout, blockers held by the engineer
+  alone, addressed text, refused input): nothing is sent.
+
+The note names the debate, its verdict and each changed file as `(part)`, since
+the debate sees the diff, not whole files, so a tribunal read never counts as a
+full read. When nothing is sent, or the debate or the send raises, the claim is
+released with the reason and the read reopens. An answer the board sends back
+for a retry is not sent again (no model is asked): the board finishes the read
+when the lease ends, its rejected items unverified. A debate longer than the
+claim's lease (60 minutes unless `worker_claim_minutes` names `tribunal*`) loses
+its claim and its answer is refused. A diff over the input check never reaches
+the tribunal.
+
+Its answers are unmeasured samples, never scored as results until a measurement
+is registered. Nothing it answers posts to GitHub or gates a merge.
+
+## ADR-0056: pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal
+
+Status: Accepted
+Date: 2026-12-06
+Supersedes: ADR-0055
+
+The tribunal's reads of new Havne diffs are fresh samples only if they arrive
+without a hand choosing them, and each copy must leave the pull request's
+review, holds, action list and pool spend as they would be without it.
+
+**The switch.** A project's `tribunal_shadow` in projects.json is true or false,
+off by default, and stays off for Havne until a measurement of the tribunal's
+reads is registered.
+
+**The copy.** With the switch on, each time pr-submit (and so pr-watch) posts a
+`large_diff_read` of a pull request head, it checks eligibility as the tribunal
+worker does: the base can be indexed without a model and the diff, with that
+index's pack, passes `debate.check_input`. An eligible read gets a copy with the
+same commit and payload, held for `tribunal*` and posted as `shadow-pr-<n>`; of
+a pair, side A's read is copied. A fresh read replacing a failed or withdrawn
+one at the same head keeps the copy already posted and posts none. A copy is not
+withdrawn when its pull request moves on; the tribunal worker reads copies one
+per pass. pr-watch builds an index of each new read's base once per base commit.
+
+**The record.** The pull request's record keeps a `tribunal_shadow` entry either
+way: the copy's task id or none, whether the read was eligible, why (the
+estimate against the limit, the input check's refusal, or the index error), and
+the time. pr-watch's line names the copy, or why there is none.
+
+**Never part of the review.** The copy is not the record's read, its pair or any
+check, so the review neither waits for it nor takes its findings and its answer
+is never posted to GitHub; it never sets a hold; the action list leaves it out
+(`shadow-pr-<n>` names no pull request); the pool never claims it and a lapsed
+claim on it never falls back to the pool, as only `pr-<n>` reads do; and its
+spend counts toward no per pull request flag.
+
+**Failures.** Any error while checking or posting the copy is logged, kept as
+the entry's `error`, named on pr-watch's line, and never stops the real read.
+The copies' answers stay unscored until a measurement is registered.

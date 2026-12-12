@@ -252,6 +252,8 @@ def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subpr
     env = {k: v for k, v in os.environ.items() if k not in SECRET_VARS}
     argv = [a.replace(pool_budget.MODEL_SLOT, model) for a in spec.command]
     price = pool_budget.price_of(spec.prices, model)
+    bound = (pool_budget.prompt_bound(text, spec.max_output_tokens)
+             if spec.estimate_from_prompt else None)
     started = time.monotonic()
     with tempfile.TemporaryDirectory() as empty:
         try:
@@ -259,13 +261,13 @@ def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subpr
                       env=env, timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             raise PoolError(f"the model command timed out after {timeout:g}s",
-                            failed_call(None, started, price, model)) from None
+                            failed_call(None, started, price, model, bound)) from None
         except OSError as exc:
             raise PoolError(f"the model command could not run: {exc}") from None
     try:
         return _answer(out, model, price)
     except PoolError as exc:
-        raise PoolError(str(exc), failed_call(out.stdout, started, price, model)) from None
+        raise PoolError(str(exc), failed_call(out.stdout, started, price, model, bound)) from None
 
 
 def _cost(result, model: str = "", price: Optional[pool_budget.Price] = None) -> Optional[float]:
@@ -283,11 +285,13 @@ def _cost(result, model: str = "", price: Optional[pool_budget.Price] = None) ->
 
 
 def failed_call(stdout: Optional[bytes], started: float,
-                price: Optional[pool_budget.Price] = None, model: str = "") -> dict:
+                price: Optional[pool_budget.Price] = None, model: str = "",
+                bound: Optional[dict] = None) -> dict:
     """The usage of a model call that ran and failed: the cost its output
     reports or its tokens price to, else an estimate marked estimated:
-    FAILED_CALL_TOKENS at the model's input price when the pool has one
-    (ADR-0074), else FAILED_CALL_USD (ADR-0032)."""
+    the bound (the prompt's bytes in, the command's max tokens out) at the
+    model's prices when the pool has both, else FAILED_CALL_TOKENS at its
+    input price (ADR-0074), else FAILED_CALL_USD (ADR-0032)."""
     try:
         result = json.loads((stdout or b"").decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -295,7 +299,7 @@ def failed_call(stdout: Optional[bytes], started: float,
     turns = result.get("num_turns") if isinstance(result, dict) else None
     cost = _cost(result, model, price)
     guess = FAILED_CALL_USD if price is None else pool_budget.usd(
-        price, {"inputTokens": FAILED_CALL_TOKENS, "outputTokens": 0})
+        price, bound or {"inputTokens": FAILED_CALL_TOKENS, "outputTokens": 0})
     usage = {"num_turns": turns if isinstance(turns, int) else None,
              "total_cost_usd": guess if cost is None else cost,
              "duration_ms": round((time.monotonic() - started) * 1000)}

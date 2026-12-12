@@ -12,6 +12,8 @@ OPEN, WARNING, LIGHT_ONLY, REACHED = "open", "warning", "light only", "budget re
 WARN_SHARE = 0.8
 MODEL_SLOT = "{model}"
 TOP_PRS = 3
+DEFAULT_MAX_OUTPUT_TOKENS = 16_384
+MAX_TOKENS_FLAG = "--max-tokens"
 
 
 class Limits(NamedTuple):
@@ -143,8 +145,9 @@ class PoolSpec(NamedTuple):
     where the model goes; the strong and light models; the paths that take
     the strong one; the prefix of each worker's name; the day's limits; and
     whether a second model checks each blocker (pr_verify); and the
-    shadow-only mode, or None; and the price table by model id prefix, empty
-    when the command reports its own cost."""
+    shadow-only mode, or None; the price table by model id prefix, empty
+    when the command reports its own cost; and, for a single-call command,
+    estimate_from_prompt with the output figure of its --max-tokens."""
     command: Tuple[str, ...]
     strong: str
     light: str
@@ -154,6 +157,8 @@ class PoolSpec(NamedTuple):
     check_blockers: bool = False
     sample: Optional[Sample] = None
     prices: Tuple[Tuple[str, Price], ...] = ()
+    estimate_from_prompt: bool = False
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
 
 
 def pool_spec(board: Board, project: str) -> PoolSpec:
@@ -181,9 +186,30 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
     check = entry.get("check_blockers", False)
     if not isinstance(check, bool):
         raise ProjectError(f"project {project!r}: pool.check_blockers takes true or false")
+    from_prompt = entry.get("estimate_from_prompt", False)
+    if not isinstance(from_prompt, bool):
+        raise ProjectError(f"project {project!r}: pool.estimate_from_prompt takes true or false")
     return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
                     limits(project, entry), check, sample(project, entry),
-                    prices(project, entry, texts[0], texts[1]))
+                    prices(project, entry, texts[0], texts[1]), from_prompt,
+                    max_output_tokens(command))
+
+
+def max_output_tokens(command: List[str]) -> int:
+    """The positive number after --max-tokens (or --max-tokens=N) in the
+    command, else DEFAULT_MAX_OUTPUT_TOKENS."""
+    for i, arg in enumerate(command):
+        value = (arg.split("=", 1)[1] if arg.startswith(MAX_TOKENS_FLAG + "=")
+                 else command[i + 1] if arg == MAX_TOKENS_FLAG and i + 1 < len(command) else "")
+        if value.isascii() and value.isdigit() and int(value) > 0:
+            return int(value)
+    return DEFAULT_MAX_OUTPUT_TOKENS
+
+
+def prompt_bound(text: str, max_output: int) -> dict:
+    """Token counts no read of this prompt can exceed: its UTF-8 bytes as
+    the input (a token is at least a byte), max_output as the output."""
+    return {"inputTokens": len(text.encode("utf-8")), "outputTokens": max_output}
 
 
 def configured(projects_file: Path, project: str) -> Optional[Limits]:
