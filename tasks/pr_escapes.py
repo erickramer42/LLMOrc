@@ -121,40 +121,70 @@ def candidates(proj: Project, ref: str, approved: Iterable[int]) -> Dict[int, Li
     return out
 
 
-def read_labels(path: Path) -> Dict[str, Set[str]]:
-    """A labels file: {"escaped": [fix shas], "not_escaped": [fix shas]}."""
+Pair = Tuple[int, str]
+LABELS_SHAPE = ('a labels file is {"escaped": [{"pr": 231, "fix": "89b7782"}], "not_escaped": [...]}: '
+                "each label names a pull request and a fix sha of at least 7 characters")
+
+
+def refresh(proj: Project, ref: str) -> Optional[str]:
+    """Fetches a remote-tracking ref (origin/<branch>) from its remote, writing no
+    other ref; None when it is fresh or the ref is a local name, else why not."""
+    remote, _, branch = ref.partition("/")
+    if not branch or remote != "origin":
+        return None
+    try:
+        proj.git("fetch", "--quiet", "--no-tags", remote, branch)
+    except ProjectError as exc:
+        return str(exc).splitlines()[0]
+    return None
+
+
+def _label(entry: object) -> Pair:
+    if (not isinstance(entry, dict) or set(entry) != {"pr", "fix"} or isinstance(entry["pr"], bool)
+            or not isinstance(entry["pr"], int) or not isinstance(entry["fix"], str)
+            or len(entry["fix"]) < 7):
+        raise ProjectError(LABELS_SHAPE)
+    return entry["pr"], entry["fix"]
+
+
+def read_labels(path: Path) -> Dict[str, Set[Pair]]:
+    """A labels file: {"escaped": [{"pr": N, "fix": sha}], "not_escaped": [...]}."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ProjectError(f"labels file {path} is not readable JSON: {exc}") from None
     if not isinstance(data, dict) or set(data) - set(LABEL_KEYS) or not all(
-            isinstance(data.get(k, []), list) and all(isinstance(s, str) and len(s) >= 7
-                                                      for s in data.get(k, []))
-            for k in LABEL_KEYS):
-        raise ProjectError('a labels file is {"escaped": [fix shas], "not_escaped": [fix shas]}, '
-                           "each sha at least 7 characters")
-    return {k: set(data.get(k, [])) for k in LABEL_KEYS}
+            isinstance(data.get(k, []), list) for k in LABEL_KEYS):
+        raise ProjectError(LABELS_SHAPE)
+    out = {k: {_label(e) for e in data.get(k, [])} for k in LABEL_KEYS}
+    both = [(pr, fix) for pr, fix in out["escaped"] for pr2, fix2 in out["not_escaped"]
+            if pr == pr2 and (fix.startswith(fix2) or fix2.startswith(fix))]
+    if both:
+        raise ProjectError(f"labels file marks pull request #{both[0][0]} and fix {both[0][1]} "
+                           "both escaped and not escaped")
+    return out
 
 
-def _labeled(labels: Set[str], sha: str) -> bool:
-    return any(sha.startswith(s) for s in labels)
+def _labeled(labels: Set[Pair], pr: int, sha: str) -> bool:
+    return any(p == pr and sha.startswith(fix) for p, fix in labels)
 
 
-def summarize(found: Dict[int, List[str]], labels: Optional[Dict[str, Set[str]]]) -> dict:
-    """The candidates per pull request and over the window; an escape count
-    only from labels."""
+def summarize(found: Dict[int, List[str]], labels: Optional[Dict[str, Set[Pair]]]) -> dict:
+    """The candidates per pull request and over the window; an escape count,
+    per pull request and fix pair, only from labels."""
     shas = sorted({s for v in found.values() for s in v})
+    pairs = [(pr, s) for pr, v in sorted(found.items()) for s in v]
     out = {"prs_checked": len(found),
            "prs_with_candidates": sum(bool(v) for v in found.values()),
            "candidate_fixes": len(shas),
+           "candidate_pairs": len(pairs),
            "per_pr": {str(pr): [s[:12] for s in v] for pr, v in sorted(found.items()) if v},
            "labels": None}
     if labels is not None:
-        escaped = [s for s in shas if _labeled(labels["escaped"], s)]
-        cleared = [s for s in shas if _labeled(labels["not_escaped"], s)]
+        escaped = [x for x in pairs if _labeled(labels["escaped"], *x)]
+        cleared = [x for x in pairs if _labeled(labels["not_escaped"], *x)]
         out["labels"] = {
-            "escaped_fixes": len(escaped), "not_escaped_fixes": len(cleared),
-            "unlabeled_candidates": len(shas) - len(escaped) - len(cleared),
-            "prs_with_an_escape": sum(any(_labeled(labels["escaped"], s) for s in v)
-                                      for v in found.values())}
+            "escaped_pairs": len(escaped), "not_escaped_pairs": len(cleared),
+            "unlabeled_pairs": len(pairs) - len(escaped) - len(cleared),
+            "prs_with_an_escape": len({pr for pr, _ in escaped})}
     return out

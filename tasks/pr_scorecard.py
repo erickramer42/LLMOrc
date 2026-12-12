@@ -1,4 +1,4 @@
-"""A pull request review scorecard computed from the stored records: posted reviews, items and how they ended, cost, wait times and lapsed reads (ADR-0068); files only, no model, no network."""
+"""A pull request review scorecard computed from the stored records: posted reviews, items and how they ended, cost, wait times and lapsed reads (ADR-0068); files and local git, one fetch of the main ref, no model."""
 
 import json
 import re
@@ -233,11 +233,14 @@ def _escapes(board: Board, project: str, records: List[dict], tasks: List[dict],
     approved = {pr: at for pr, at in pr_escapes.approved_by_pool(records, pool).items()
                 if since is None or _utc(at) >= since}
     try:
-        found = pr_escapes.candidates(load_project(project, board.projects_file), ref, approved)
+        proj = load_project(project, board.projects_file)
         marks = pr_escapes.read_labels(labels) if labels else None
+        stale = pr_escapes.refresh(proj, ref)
+        found = pr_escapes.candidates(proj, ref, approved)
     except ProjectError as exc:
         return {"ref": ref, "error": str(exc)}
-    return {"ref": ref, "approved_by_pool": len(approved), **pr_escapes.summarize(found, marks)}
+    return {"ref": ref, "not_fetched": stale, "approved_by_pool": len(approved),
+            **pr_escapes.summarize(found, marks)}
 
 
 def scorecard(board: Board, project: str, since: Optional[date] = None, ref: str = MAIN_REF,
@@ -330,10 +333,12 @@ def _escape_lines(esc: dict) -> List[str]:
     lines = [f"escape candidates on {esc['ref']}: {esc['candidate_fixes']} later fix commits blame to "
              f"{esc['prs_with_candidates']} of {esc['prs_checked']} merged PRs the pool approved "
              f"({esc['approved_by_pool']} approved); candidates, not escapes  [git, records]"]
+    if esc.get("not_fetched"):
+        lines.append(f"{esc['ref']} not refreshed, the window may be stale: {esc['not_fetched']}")
     lab = esc["labels"]
     if lab:
-        lines.append(f"hand-labeled escapes {lab['escaped_fixes']} fixes in {lab['prs_with_an_escape']} "
-                     f"PRs, not escapes {lab['not_escaped_fixes']}, unlabeled {lab['unlabeled_candidates']}  [labels]")
+        lines.append(f"hand-labeled escapes {lab['escaped_pairs']} PR-fix pairs in {lab['prs_with_an_escape']} "
+                     f"PRs, not escapes {lab['not_escaped_pairs']}, unlabeled {lab['unlabeled_pairs']}  [labels]")
     return lines
 
 

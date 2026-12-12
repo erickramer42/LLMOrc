@@ -106,24 +106,77 @@ class EscapeTests(unittest.TestCase):
         self.assertEqual(pr_escapes.approved_by_pool(records, {"t1", "t2"}),
                          {2: "2026-12-07T10:00:00Z"})
 
-    def test_escapes_count_only_from_labels(self):
+    def test_escapes_count_only_from_labels_and_per_pull_request_and_fix_pair(self):
         found = {1: ["aaaaaaa1", "bbbbbbb2"], 2: ["bbbbbbb2"], 3: []}
         plain = pr_escapes.summarize(found, None)
-        self.assertEqual((plain["candidate_fixes"], plain["prs_with_candidates"], plain["labels"]),
-                         (2, 2, None))
-        marked = pr_escapes.summarize(found, {"escaped": {"bbbbbbb"}, "not_escaped": {"aaaaaaa"}})
-        self.assertEqual(marked["labels"], {"escaped_fixes": 1, "not_escaped_fixes": 1,
-                                            "unlabeled_candidates": 0, "prs_with_an_escape": 2})
+        self.assertEqual((plain["candidate_fixes"], plain["candidate_pairs"],
+                          plain["prs_with_candidates"], plain["labels"]), (2, 3, 2, None))
+        marked = pr_escapes.summarize(found, {"escaped": {(1, "bbbbbbb")}, "not_escaped": {(1, "aaaaaaa")}})
+        self.assertEqual(marked["labels"], {"escaped_pairs": 1, "not_escaped_pairs": 1,
+                                            "unlabeled_pairs": 1, "prs_with_an_escape": 1})
+
+    def test_a_broad_fix_escaped_for_one_pull_request_is_not_escaped_for_the_others(self):
+        found = self.found([1, 3])
+        self.assertIn(self.fix_c, found[1])
+        self.assertIn(self.fix_c, found[3])
+        labels = {"escaped": {(1, self.fix_c[:7])}, "not_escaped": {(3, self.fix_c[:7])}}
+        got = pr_escapes.summarize(found, labels)["labels"]
+        self.assertEqual((got["escaped_pairs"], got["not_escaped_pairs"], got["prs_with_an_escape"]),
+                         (1, 1, 1))
+        self.assertEqual(got["unlabeled_pairs"], 2)
 
     def test_a_labels_file_is_checked(self):
         path = self.repo.root / "labels.json"
-        for text in ("not json", "[]", '{"escaped": ["abc"]}', '{"escapes": []}'):
+        flat = '{"escaped": ["abcdef0"]}'
+        for text in ("not json", "[]", '{"escapes": []}', '{"escaped": [{"pr": 1, "fix": "abc"}]}',
+                     '{"escaped": [{"pr": true, "fix": "abcdef0"}]}', '{"escaped": [{"fix": "abcdef0"}]}',
+                     '{"escaped": [{"pr": 1, "fix": "abcdef0"}], '
+                     '"not_escaped": [{"pr": 1, "fix": "abcdef0123"}]}', flat):
             path.write_text(text, encoding="utf-8")
             with self.subTest(text=text), self.assertRaises(ProjectError):
                 pr_escapes.read_labels(path)
-        path.write_text(json.dumps({"escaped": ["abcdef0"]}), encoding="utf-8")
+        path.write_text(flat, encoding="utf-8")
+        with self.assertRaisesRegex(ProjectError, '"pr": 231, "fix": "89b7782"'):
+            pr_escapes.read_labels(path)
+        path.write_text(json.dumps({"escaped": [{"pr": 1, "fix": "abcdef0"}]}), encoding="utf-8")
         self.assertEqual(pr_escapes.read_labels(path),
-                         {"escaped": {"abcdef0"}, "not_escaped": set()})
+                         {"escaped": {(1, "abcdef0")}, "not_escaped": set()})
+
+
+class RefreshTests(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / "origin").mkdir()
+        self.origin = Repo(Path(tmp.name) / "origin")
+        self.origin.commit("chore: seed", seed="s\n")
+        self.clone = Path(tmp.name) / "clone"
+        subprocess.run(["git", "clone", "-q", str(self.origin.root), str(self.clone)], check=True,
+                       env={**os.environ, **IDENT}, capture_output=True)
+        self.proj = Project(name="demo", root=self.clone)
+
+    def tip(self, ref):
+        return self.proj.git("rev-parse", ref).strip()
+
+    def test_an_origin_ref_is_fetched_and_no_other_ref_is_written(self):
+        new = self.origin.commit("fix: later", seed="t\n")
+        self.origin.git("branch", "other")
+        self.assertIsNone(pr_escapes.refresh(self.proj, "origin/main"))
+        self.assertEqual(self.tip("origin/main"), new)
+        self.assertEqual(self.proj.git("branch", "-r", "--list", "origin/other").strip(), "")
+
+    def test_a_local_ref_is_not_fetched(self):
+        self.origin.commit("fix: later", seed="t\n")
+        before = self.tip("origin/main")
+        self.assertIsNone(pr_escapes.refresh(self.proj, "main"))
+        self.assertEqual(self.tip("origin/main"), before)
+
+    def test_a_failed_fetch_returns_why_instead_of_raising(self):
+        self.proj.git("remote", "set-url", "origin", str(self.clone / "nowhere"))
+        why = pr_escapes.refresh(self.proj, "origin/main")
+        self.assertIn("does not appear to be a git repository", why)
+        self.assertEqual(why.splitlines(), [why])
 
 
 if __name__ == "__main__":

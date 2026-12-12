@@ -167,10 +167,10 @@ def _watch_parsers(sub) -> None:
     sc.add_argument("--since", metavar="YYYY-MM-DD", help="a local date; earlier events are left out")
     sc.add_argument("--json", action="store_true", help="every figure and its source as JSON")
     sc.add_argument("--main-ref", default=pr_scorecard.MAIN_REF, metavar="REF",
-                    help="the branch whose later fix commits are escape candidates")
+                    help="the branch whose later fix commits are escape candidates; origin/<branch> is fetched first")
     sc.add_argument("--escape-labels", metavar="FILE",
-                    help='JSON {"escaped": [fix shas], "not_escaped": [fix shas]}; only these '
-                    "make an escaped count")
+                    help='JSON {"escaped": [{"pr": N, "fix": sha}], "not_escaped": [...]}; only '
+                    "these make an escaped count")
 
 
 def _pool_parsers(sub) -> None:
