@@ -85,12 +85,66 @@ def sample_spent(rows: List[dict], since: datetime) -> float:
     return round(total, 4)
 
 
+class Price(NamedTuple):
+    """Dollars per million tokens."""
+    input: float
+    output: float
+    cache_read: float
+
+
+def prices(project: str, entry: dict, strong: str, light: str) -> Tuple[Tuple[str, Price], ...]:
+    """The pool entry's price table by model id prefix, () when it has none;
+    raises ProjectError on a bad price or a table that leaves the strong or
+    light model unpriced, so no call goes unpriced."""
+    table = entry.get("prices")
+    if table is None:
+        return ()
+    if not isinstance(table, dict) or not table:
+        raise ProjectError(f"project {project!r}: pool.prices takes a table of model id "
+                           "prefixes to prices")
+    out = []
+    for name, row in table.items():
+        cache = row.get("cache_read", row.get("input")) if isinstance(row, dict) else None
+        if not isinstance(row, dict) or not all(
+                _dollars(v) and v >= 0 for v in (row.get("input"), row.get("output"), cache)):
+            raise ProjectError(f"project {project!r}: pool.prices[{name!r}] takes input and "
+                               "output, and optionally cache_read, each zero or more dollars "
+                               "per million tokens")
+        out.append((name, Price(float(row["input"]), float(row["output"]), float(cache))))
+    for role, model in (("strong_model", strong), ("light_model", light)):
+        if price_of(tuple(out), model) is None:
+            raise ProjectError(f"project {project!r}: pool.prices names no price for {role} "
+                               f"{model!r}")
+    return tuple(out)
+
+
+def price_of(table: Tuple[Tuple[str, Price], ...], model: str) -> Optional[Price]:
+    """The price of the longest prefix of the model id in the table, or None."""
+    named = [(len(name), price) for name, price in table if model.startswith(name)]
+    return max(named, key=lambda m: m[0])[1] if named else None
+
+
+def usd(price: Price, usage) -> Optional[float]:
+    """The dollars of a model usage's token counts (inputTokens without the
+    cached ones, outputTokens, cacheReadInputTokens), None when they are not
+    counts."""
+    if not isinstance(usage, dict):
+        return None
+    counts = [usage.get(k, 0 if k == "cacheReadInputTokens" else None)
+              for k in ("inputTokens", "outputTokens", "cacheReadInputTokens")]
+    if not all(isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts):
+        return None
+    return round((counts[0] * price.input + counts[1] * price.output
+                  + counts[2] * price.cache_read) / 1_000_000, 6)
+
+
 class PoolSpec(NamedTuple):
     """A project's pool from projects.json: the command, with MODEL_SLOT
     where the model goes; the strong and light models; the paths that take
     the strong one; the prefix of each worker's name; the day's limits; and
     whether a second model checks each blocker (pr_verify); and the
-    shadow-only mode, or None."""
+    shadow-only mode, or None; and the price table by model id prefix, empty
+    when the command reports its own cost."""
     command: Tuple[str, ...]
     strong: str
     light: str
@@ -99,6 +153,7 @@ class PoolSpec(NamedTuple):
     limits: Limits
     check_blockers: bool = False
     sample: Optional[Sample] = None
+    prices: Tuple[Tuple[str, Price], ...] = ()
 
 
 def pool_spec(board: Board, project: str) -> PoolSpec:
@@ -127,7 +182,8 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
     if not isinstance(check, bool):
         raise ProjectError(f"project {project!r}: pool.check_blockers takes true or false")
     return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
-                    limits(project, entry), check, sample(project, entry))
+                    limits(project, entry), check, sample(project, entry),
+                    prices(project, entry, texts[0], texts[1]))
 
 
 def configured(projects_file: Path, project: str) -> Optional[Limits]:

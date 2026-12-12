@@ -21,7 +21,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `tasks/` | The task board (`board.py`, `board_split.py`, `board_context.py`, `board_records.py`, `board_files.py`, `board_handoff.py`, `kinds.py`, `projects.py`), pull request reviews (`pr_*.py`), the worker pool and its budget (`worker_pool.py`, `pool_budget.py`), the local tribunal as a worker (`tribunal_worker.py`), the cost view, drafting a profile (`profile_init.py`), running a pull request's fix plan (`fix_pr_apply.py`, `fix_pr_resolve.py`, `fix_pr_prompts.py`) |
 | `agent_tools/` | No-model tools for coding agents: log digests, stale binaries, findings checks, mutants, `where`, `ci`, `run`, `review`, `affected`, `moves`, `conflicts`, `prs`, `release`, `fix-pr`, `flake-history`, `restack`, `brief`, `board` |
 | `eval_harness/` | The measurement runners, scorers and hand labels behind ADR-0002 |
-| `scripts/` | `run_tasks.py`, `main_pull.py`, `approve_at_green.py` and its launcher `aag_launch.ps1`, `token_burn.py`, `comment_check.py`, `adr_check.py`, `docs_size.py`, the pr-watch alert |
+| `scripts/` | `run_tasks.py`, `main_pull.py`, `approve_at_green.py` and its launcher `aag_launch.ps1`, `openai_chat_cli.py` (a pool command for an OpenAI-compatible endpoint), `token_burn.py`, `comment_check.py`, `adr_check.py`, `docs_size.py`, the pr-watch alert |
 | `tests/`, `tests_mcp/` | The regression suite (a fake model at the HTTP layer) and the server's tests |
 | `docs/decisions/` | The ADRs, as area files, and their README index; `repo-process.md` holds how the repository records decisions; the `measurements-*.md` files hold the measurements, M-01 on |
 | `docs/approval-rules/` | Each project's standing approval rule, in a commit signed by the pinned key (ADR-0063) |

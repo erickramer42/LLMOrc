@@ -113,6 +113,7 @@ The headless worker pool's budget, ledger and reply parsing, and the local tribu
 - pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal (0056)
 - The Pool Keeps the Replies the Parser Discarded (0064)
 - The Pool's Shadow-Only Mode Reads Shadow-Copied Heads Under a Sample Cap (0072)
+- The Pool Can Read Through an OpenAI-Compatible Endpoint, Priced From Tokens (0074)
 
 ## [Agent Tools](agent-tools.md)
 

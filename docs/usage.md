@@ -158,6 +158,12 @@ inbox; its reads go on ([ADR-0045](decisions/pr-reviews.md#adr-0045-a-per-pr-fla
 `"sample_since"` (a time with its UTC offset), claims only reads at heads
 with a tribunal shadow copy until the done reads since then cost the cap
 ([ADR-0072](decisions/task-board-workers.md#adr-0072-the-pools-shadow-only-mode-reads-shadow-copied-heads-under-a-sample-cap)).
+`"command": ["<python>", "<repo>/scripts/openai_chat_cli.py", "--base-url", "<url>", "--key-env", "<VAR>", "--model", "{model}"]`
+with `"prices": {"<model id prefix>": {"input": 1.5, "output": 5, "cache_read": 0.3}}`
+(dollars per million tokens) in the `pool` entry reads through any
+OpenAI-compatible endpoint, the key coming from the environment variable and
+each call priced from its tokens
+([ADR-0074](decisions/task-board-workers.md#adr-0074-the-pool-can-read-through-an-openai-compatible-endpoint-priced-from-tokens)).
 
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):

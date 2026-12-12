@@ -268,3 +268,33 @@ parses is a ledger error, and the pass claims nothing. The health file's
 `sample` holds the start, the cap and the spend so far.
 
 The board, its claims and the pool's prompt do not change.
+
+## ADR-0074: The Pool Can Read Through an OpenAI-Compatible Endpoint, Priced From Tokens
+
+Status: Accepted
+Date: 2026-12-11
+
+A hosted API with no CLI, such as Lumo's (OpenAI-compatible, a credit a
+dollar), reports no cost, so the pool needs a command for it and a price table.
+
+**The network boundary.** `scripts/openai_chat_cli.py` touches the network
+through `requests` only, beside `eval_harness/raw_call.py`, `mcp_server/` and
+`tasks/pr_github.py`; the pool only runs it. It posts stdin to `<base>/chat/completions` (`--base-url`, else `OPENAI_BASE_URL`)
+with the key from the variable `--key-env` names, and prints the pool's shape:
+`result`, `is_error`, `modelUsage` (`inputTokens` without cached ones,
+`outputTokens`, `cacheReadInputTokens`). The key is never in an argument, a
+printed line or a record.
+
+**Fail closed.** A request error, a status other than 200, a body without token
+counts or reply text, a missing key and an empty prompt exit nonzero: a failed
+read. An empty reply with known usage still prints it, so the call is priced.
+
+**Prices.** `"prices"` in the `pool` entry maps model id prefixes to `input`,
+`output` and optional `cache_read` dollars per million tokens (default: the
+input price) and must cover `strong_model` and `light_model`, or the entry is
+an error. With a table a call costs its token counts at the longest matching
+prefix, whatever the command reports; no counts is a failed call at the fixed
+estimate (ADR-0032), and a failed call with counts costs those. So the ledger's
+`cost_usd`, and with it `daily_usd`, `pr_daily_usd` and the sample cap
+(ADR-0072), hold unchanged. A call that fails before the endpoint answers
+counts the fixed estimate.

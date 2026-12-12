@@ -250,6 +250,7 @@ def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subpr
     with the call's spend (failed_call) once the command has started."""
     env = {k: v for k, v in os.environ.items() if k not in SECRET_VARS}
     argv = [a.replace(pool_budget.MODEL_SLOT, model) for a in spec.command]
+    price = pool_budget.price_of(spec.prices, model)
     started = time.monotonic()
     with tempfile.TemporaryDirectory() as empty:
         try:
@@ -257,36 +258,47 @@ def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subpr
                       env=env, timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             raise PoolError(f"the model command timed out after {timeout:g}s",
-                            failed_call(None, started)) from None
+                            failed_call(None, started, price, model)) from None
         except OSError as exc:
             raise PoolError(f"the model command could not run: {exc}") from None
     try:
-        return _answer(out, model)
+        return _answer(out, model, price)
     except PoolError as exc:
-        raise PoolError(str(exc), failed_call(out.stdout, started)) from None
+        raise PoolError(str(exc), failed_call(out.stdout, started, price, model)) from None
 
 
-def _cost(result) -> Optional[float]:
-    cost = result.get("total_cost_usd") if isinstance(result, dict) else None
+def _cost(result, model: str = "", price: Optional[pool_budget.Price] = None) -> Optional[float]:
+    """A call's dollars: priced from the tokens of the model's usage when the
+    pool has a price for it (ADR-0074), else the cost the output reports."""
+    if not isinstance(result, dict):
+        return None
+    if price is not None:
+        used = result.get("modelUsage")
+        used = next((u for n, u in used.items() if n.startswith(model)), None) if isinstance(
+            used, dict) else None
+        return pool_budget.usd(price, used)
+    cost = result.get("total_cost_usd")
     return cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
 
 
-def failed_call(stdout: Optional[bytes], started: float) -> dict:
+def failed_call(stdout: Optional[bytes], started: float,
+                price: Optional[pool_budget.Price] = None, model: str = "") -> dict:
     """The usage of a model call that ran and failed: the cost its output
-    reports, else FAILED_CALL_USD marked estimated (ADR-0032)."""
+    reports or its tokens price to, else FAILED_CALL_USD marked estimated
+    (ADR-0032)."""
     try:
         result = json.loads((stdout or b"").decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         result = None
     turns = result.get("num_turns") if isinstance(result, dict) else None
-    cost = _cost(result)
+    cost = _cost(result, model, price)
     usage = {"num_turns": turns if isinstance(turns, int) else None,
              "total_cost_usd": FAILED_CALL_USD if cost is None else cost,
              "duration_ms": round((time.monotonic() - started) * 1000)}
     return {**usage, "estimated": True} if cost is None else usage
 
 
-def _answer(out, model: str) -> Tuple[str, dict]:
+def _answer(out, model: str, price: Optional[pool_budget.Price] = None) -> Tuple[str, dict]:
     if out.returncode != 0:
         detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
         raise PoolError(f"the model command exited {out.returncode}: {detail}")
@@ -300,9 +312,12 @@ def _answer(out, model: str) -> Tuple[str, dict]:
     if not any(name.startswith(model) for name in result.get("modelUsage") or {}):
         raise PoolError(f"the model command did not answer with {model}: "
                         f"{sorted(result.get('modelUsage') or {})}")
-    if _cost(result) is None:
-        raise PoolError("the model command reported no total_cost_usd, so its spend is not known")
-    usage = {k: result.get(k) for k in ("num_turns", "total_cost_usd", "duration_ms")}
+    cost = _cost(result, model, price)
+    if cost is None:
+        raise PoolError("the model command reported no token counts, so its spend is not known"
+                        if price else "the model command reported no total_cost_usd, so its "
+                        "spend is not known")
+    usage = {k: result.get(k) for k in ("num_turns", "duration_ms")} | {"total_cost_usd": cost}
     return result["result"], usage
 
 
