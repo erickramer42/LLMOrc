@@ -481,17 +481,22 @@ def _checkout(proj: Project, number: int, head: str) -> Optional[Path]:
 
 
 def prune_worktrees(board: Board, proj: Project) -> List[str]:
-    """Removes each worktree pr-submit made once its read is over (its review
-    posted, or its task failed or withdrawn) and no open task is at its commit.
+    """Removes each worktree pr-submit or a claim of its read made once the read
+    is over (its review posted, or its task failed or withdrawn) and no open task
+    is at its commit.
     One line per worktree removed or kept for a reason."""
     out, busy = [], None
     for path, record in pr_records(board, proj.github):
-        tree = record.get("worktree")
-        if not tree or record.get("worktree_removed_utc"):
+        if record.get("worktree_removed_utc"):
             continue
         try:
+            tree = record.get("worktree") or next(filter(None, (
+                board.claim_worktree(t) for t in (record.get("task_id"), record.get("pair_task"))
+                if t)), None)
             state = pr_pair.state(board, record) if record.get("task_id") else None
         except TaskError:
+            continue
+        if not tree:
             continue
         if not record.get("review") and state not in (FAILED, WITHDRAWN):
             continue

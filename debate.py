@@ -32,6 +32,7 @@ from config import (CHARS_PER_TOKEN_FLOOR, MAX_DEBATE_ROUNDS, MODELS, NUM_CTX,
                     TEMPERATURE_RETRY, CALL_TIMEOUT_S)
 from diff_reader import diff_paths
 from profiles import Profile
+from pack_facts import PROMPT_SUFFIX
 from retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
 from reviewer_prompt import PROMPT_VERSION
 
@@ -463,7 +464,7 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
         record_id, _record_inputs(setup, proposal, code_diff, code_context, header_artifact),
         verdict, rounds, settings, failures,
         round2_arms=arms if mode == PAIR_MODE else None, output_dir=records_dir,
-        prompt_version=setup.profile.prompt_version)
+        prompt_version=setup.profile.prompt_version + PROMPT_SUFFIX)
     return _Run(setup, check, rounds, arms, failures, verdict, record)
 
 

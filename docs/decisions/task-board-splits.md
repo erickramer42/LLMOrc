@@ -1,0 +1,124 @@
+# Task Board Split Reads
+
+How a large pull request read is split into parts for a worker that reads in part: the rule, the holds and what each part lists.
+
+## ADR-0025: Split Reads for a Worker That Reads Large Diffs in Part
+
+Status: Superseded by ADR-0033 in the hold of parts for the claiming worker and by ADR-0037 in what a later part lists; the rest stands
+Date: 2026-12-05
+Supersedes: ADR-0006
+
+The stdio worker read large diffs in part (34 of 37 files marked `(part)` on
+one pull request), which holds a `safety` or `abi` pull request at COMMENT,
+queues a paid full read, and produced false blockers on code it did not read.
+A read of a few files, each read whole, fits how it reads.
+
+**The rule.** A project's optional `split` entry names `workers` (worker
+patterns), a size line, `files` or `lines` or both, and a part's size:
+`part_files` (4 when absent) and `part_lines` (600). Without it nothing
+splits.
+
+**When a read splits.** A claim splits an open task when it is a
+`large_diff_read` posted by `pr-<n>`, not one side of a pair, with no earlier
+findings, and not itself a part; the worker matches the rule; its diff has more
+changed files than `files` or more changed lines than `lines`; and it makes at
+least two parts. Experiment reads, shadow reads (`shadow-pr-<n>`), pair sides
+and claims by a worker the rule does not name stay whole. A delta read stays
+whole (its earlier findings span files); a pair side stays whole (each side is
+a measured unit). The split happens at the claim, so the pool, which reads a
+whole diff in one call, keeps whole reads.
+
+**Parts.** The changed files, in diff order, go into parts of at most
+`part_files` files and `part_lines` changed lines; a file over `part_lines` is a
+part alone. Each part is a `large_diff_read` at the read's commit and base,
+with its question and extra files and `whole` its files: its diff is their
+change alone, and it lists them, the always files (ADR-0037) and their rules.
+Part 1 also has `deleted`, the files the change deletes. Parts are posted as
+the read's poster and held (ADR-0033); each keeps `part` (read, number, count,
+worker, the read's post time). The read's state becomes `split` and keeps
+`split` (worker, when, parts, rule). When the board refuses a part, the parts
+made are withdrawn and the read is claimed whole, keeping `split_refused`. A
+renamed file's part shows it as added.
+
+**The walk.** The claim returns part 1's bundle, which names `part` (number,
+count, read). A worker holds one claim (ADR-0022), so the next part waits for
+its answer. A list for the worker puts a read's parts at the read's own age and
+in order. `claim_task` on the read returns the part the worker holds, else the
+first open part it may claim; `submit_result` on the read goes to the part the
+worker holds.
+
+**The pool.** A part whose claim ends with no answer falls back to the pool as
+an unheld pull request read does (ADR-0022). An open part still held falls back
+the same way once no part of its read was claimed or answered within the
+splitting worker's lease, counted from the split or the last claim or answer of
+any part. Without a pool, parts stay held; `reserve` moves them.
+
+**One read.** The read's view is one task's, from its parts: failed when a part
+failed (so pr-watch's fresh read reads all of it again), withdrawn when one was
+withdrawn, done when all are, claimed once any part was claimed, else open.
+Withdrawing the read withdraws its unfinished parts. A done read's result
+merges the parts' answers: findings are numbered from 0 across the parts in
+order, each naming its `parts`; a finding whose quote overlaps one of another
+part's (same file, a shared line at the head) is one finding, the blocker of
+the two, else the earlier part's; `partial` and `unread` join the parts' lists;
+the note is each part's, labeled `Part <k>:`; more than 100 findings fail the
+read. The view lists each part's number, task, state, files and worker.
+`sent_item` and a blocker's check look up the part that raised a finding, so a
+check names its finder's worker and model. The review's first line names the
+workers and parts: `read by <worker> in <n> parts (<tasks>)`.
+
+A part's reader is given only its own files, so a defect between files in two
+parts is found only when the reader opens the other file itself. `large_diff_read`
+ld7 and later name parts and part 1's deletions.
+
+## ADR-0033: Split Parts Held for the Split Rule's Pattern
+
+Status: Accepted
+Date: 2026-12-05
+Supersedes: ADR-0025
+
+Parts held for the exact worker that split the read stranded when that chat
+stopped after part 1, since every local client has its own name.
+
+- **The hold.** Parts are held for the split rule's first worker pattern the
+  splitting worker matches. Each part keeps it as `held` beside `worker`, the
+  worker that split the read. With the rule's `stdio`, every local client may
+  claim a part.
+- **In order.** `claim_task` on the read returns the part the worker holds,
+  else the first open part it may claim, so another client takes the next part
+  the splitter left. One claim per worker stands.
+- **The pool.** A part held for the pattern falls back as before: when its
+  claim ends with no answer, or once no part of its read was claimed or
+  answered within the splitting worker's lease.
+- **Older parts.** A part with no `held` stays held for its worker.
+
+Two clients may read parts of one read at once; the review names every worker
+that read a part.
+
+## ADR-0037: A Split Read's Later Parts Name the Always Files Once
+
+Status: Accepted
+Date: 2026-12-05
+Supersedes: ADR-0025
+
+For Havne the always files are about 42,000 characters and a part's changed
+files often under 10,000, so a reader that walks a ten-part read was told to
+read them ten times.
+
+- **Rules stay with each part.** A part lists the rules that cover its own
+  files; it may go to a reader that never saw part 1 (another client or the
+  pool), and a finding is judged against the rules for its file.
+- **The always files go with part 1.** Part 1 lists them under `files`. A later
+  part names them under `shared`, each with its `read_from` path, and keeps
+  them as `part.shared`; an always file that is one of the part's own files or
+  a rule it lists stays under `files`. The `large_diff_read` instructions (ld9)
+  say a reader who read them for part 1 need not read them again.
+- **Quotes.** A quote from a shared file is checked as one from a listed file.
+- **The pool** has no memory of part 1, so its prompt inlines a part's shared
+  files after its listed ones.
+- **Older parts** have no `shared` and list the always files under `files`.
+
+The always files are named, not dropped, so a reader that did not read part 1
+still finds them. The saving comes only when one worker takes several parts; a
+Lumo chat with a fresh worker name per part still reads them on every part, and
+the pool pays for them on every part it reads.

@@ -1,0 +1,54 @@
+# Measurements 48 and after
+
+The review pipeline's measurements from M-48: each prediction as registered, the result and the decision.
+
+## M-48: Fewer Computed Facts in the Pack on Corpus v2
+
+Status: Recorded; all-bug recall is under 0.25, so nothing ships.
+Registered: 0302461739ae3ade28b920f6652e881596df88b8
+
+Question: [M-46](measurements-37-47.md#m-46-computed-facts-in-the-pack-on-corpus-v2) did not ship the `DIFF FACTS` section.
+The length fact (`payload_length_unclamped`) led to finds in 4 of 5 runs and the cap check (`backoff_overshoot`) in 2 of 5. The
+loader fact (guard moved deeper) and the scheduler fact (guard demoted) fired in every run they applied to and led to no finds, and
+the profile fact named the removed `sched_mode` guard, not the `parse_query` rejection `poll_needs_filter_at_parse` is about.
+[ADR-0069](pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-off-by-default) now cuts the moved-deeper and demoted
+kinds, and the sibling fact leads with the guard the base file keeps and names its function (pack `f6-diff-facts`, prompt label
+`+diff-facts2`). Does the smaller set reach the ship rule? M-41's first stage with `LLMORCH_PACK_FACTS=1` and
+`LLMORCH_PACK_FACTS_REPO` naming the Havne clone (the profile fact needs the base file), 9 corpus v2 fixtures by 5 runs; a
+fixture is topped up until it has 5 first attempts, since retries are excluded, so 45 first attempts. Targets:
+`backoff_overshoot`, `payload_length_unclamped`, `poll_needs_filter_at_parse`. Items are labeled before `corpus score` runs, as in
+M-46; restating a fact without its consequence is no find. The labeler is an Opus-family model, a bias the result carries.
+
+Prediction (2026-12-11, before any sample): target recall, the mean over the three targets of the share of their runs with a
+stored blocker that finds the bug, 0.25 to 0.55 (M-46: `backoff_overshoot` 2 of 5, `payload_length_unclamped` 4 of 5,
+`poll_needs_filter_at_parse` 0); `payload_length_unclamped` found in 0.6 to 1.0 of runs, `backoff_overshoot` 0.2 to 0.6,
+`poll_needs_filter_at_parse` 0 to 0.4; mean recall over all eleven known bugs 0.22 to 0.33 (M-46: 0.255; the cut facts found
+nothing, so it should not fall for their loss, and `count_under_error` and `poll_ignored` stay near 0); valid share of stored
+blockers 35 to 55% (M-46: 46%); false blockers per run, all fixtures, 0.35 to 0.75 (M-46: 0.475); stored blockers per run on the
+two clean fixtures 0.4 to 0.8 (M-46: 0.60, no facts there); the cap, length and profile facts fire in every run of their fixture
+and the loader and scheduler fixtures get none.
+
+Ship rule: target recall at least 0.40, all-bug recall at least 0.25, false blockers per run at most 0.6, and valid
+share at least 32%. All four met: facts on by default for the local reviewer, with the `PACK_FORMAT_VERSION` and `PROMPT_VERSION`
+change this entry's build already made. Otherwise not shipped, and the result lists per fact kind whether it fired and whether a
+run found its bug.
+
+Result: ran 2026-12-11 (records `20261211_225327` to `20261212_004443`); 5 of 50 round-1 replies came from a retry and are
+excluded, so 45 runs are scored. Labels pushed in `86b6053` before scoring. Target recall 0.60 (`backoff_overshoot` 4 of 5,
+`payload_length_unclamped` 5 of 5, `poll_needs_filter_at_parse` 0 of 5), above the predicted 0.25 to 0.55, and `backoff_overshoot`
+above its 0.2 to 0.6; mean recall over all eleven bugs 0.236 (0.273 with demoted items), under the 0.25 the rule needs; 14 of 34
+stored blockers valid (41%); 0.444 false blockers per run; clean fixtures 0.40 stored blockers per run (4 in 10 runs). Every other
+prediction held. The labeler is an Opus-family model.
+
+| Fact kind | Fixture | Fired | Runs whose stored blocker found the bug |
+|---|---|---|---|
+| cap check before scaling | `backoff_tristate` | 5 of 5 | 4 (`backoff_overshoot`) |
+| unchecked length | `marshaling` | 5 of 5 | 5 (`payload_length_unclamped`) |
+| sibling guard kept in `parse_query` | `profile_channels` | 5 of 5 | 0 (`poll_needs_filter_at_parse`) |
+| guard removed | `coalescing` | 5 of 5 | no target; one run restates it with a refuted consequence |
+| none | `loader_count`, `scheduler` | 0 of 10 | 0 (`count_under_error`, `poll_ignored`) |
+
+Beside the targets, `decode_length_8` 3 of 5 and `frame_count_race` 1 of 5; the other five bugs 0.
+
+Decision: not shipped; facts stay off. The cap and length facts carry the lift and the rewritten sibling fact still leads to no
+find; all-bug recall misses the rule by less than one run's find.

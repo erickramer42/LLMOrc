@@ -1,0 +1,92 @@
+# Pull Request Approval at Green
+
+How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, and the standing rule that permits it.
+
+## ADR-0044: Approve at Green After a Hand Check
+
+Status: Superseded by ADR-0048 in its single watch; the rest stands
+Date: 2026-12-05
+
+After a hand check of a pull request, the reviewing session waits for its checks, checks that the head did not move, and
+posts the approval by hand; a head that moved only because main was merged in wakes it again. Each wake spends the
+session's tokens on a mechanical step. The script adds to ADR-0013's reviews and re-approvals and replaces none of them.
+
+- **`python scripts/approve_at_green.py <pr> --head <sha> --body-file <f> --session INBOX_FILE`** runs detached, after a
+  hand check of the full commit id `--head`. It watches with one `gh pr checks --watch` call, then reads the pull
+  request and its checks again through the API; the watch's exit status is not read, since the checks are read again
+  with the project's excused cancels as `pr-reapprove` reads them.
+- **Green at the checked head:** it approves that head with the body and a line counting the checks, and writes the
+  board's review record for the head (a new record, or the review at the head moved to `earlier` when it was a COMMENT),
+  so `pr-watch-service` and `pr-reapprove` see it. The record carries `approved_at_green` with the checked head and the
+  passed checks. Nobody is woken.
+- **Red:** the failing checks and the output of `python -m agent_tools ci <pr> --errors` go to the author's session:
+  `--author-session`, else the project's notify inbox. The reviewing session is woken only when that send fails.
+- **Head moved:** the script calls the reviewing session back (ADR-0063).
+- **Fail closed.** Checks still pending after the last watch, a REQUEST_CHANGES or APPROVE already at the head, refused
+  pull request text, a head that moves between the check and the post, an empty body and any error call the reviewing
+  session back through its inbox file and approve nothing.
+- **It ends with one line**, printed: `approved:`, `red:` or `callback:`. It exits 0 only when it approved, or sent a
+  red line to the author.
+
+The reviewing session hands off the wait and the approval and is woken only for a state it has to judge; a red head
+reaches its author with the errors, not the reviewer.
+
+## ADR-0048: Approve at Green Watches Until the Checks Settle
+
+Status: Accepted
+Date: 2026-12-06
+Supersedes: ADR-0044
+
+`gh` reads every check at the head, so a failed check left by a canceled earlier run ended a `--fail-fast` watch at once
+while the script's own read of the newest runs still saw checks pending, and the script called the reviewing session
+back: the wake it exists to save. This supersedes ADR-0044's single watch.
+
+- **No `--fail-fast`.** The watch waits for every check `gh` sees to finish; the script reads red itself, from the
+  newest runs, with the project's excused cancels.
+- **Watch until the checks settle.** After each watch the script reads the pull request, its head and the head's checks
+  again. Checks neither green nor failed get another watch at the checked head, up to 20 watches; still pending after
+  the last calls the reviewing session back. Each watch lasts at least 30 seconds, so a `gh` call that returns at once
+  does not spend the 20 in a burst. A head with no checks reported waits at least ten minutes before it calls back.
+- **Every read checks the head against the checked one.** Any other head calls back, in whichever watch it is seen.
+
+A count of watches bounds the wait with no clock in the tests, and the 30-second floor bounds a burst. A stale failed
+check or a slow one no longer wakes the reviewing session; a red head reaches its author when every check has finished,
+not at the first failure.
+
+## ADR-0063: Approve at Green Only Under a Signed Standing Rule
+
+Status: Accepted
+Date: 2026-12-11
+
+A standing rule in this repository lets the reviewer approve a pull request with no go for that pull request, when a
+hand check of exactly the approved head is recorded with no open blocker, the head has not moved since, every check on
+it finished and none failed, and the review body is the recorded hand-check body. The rule ends when its file is deleted
+or its signature stops verifying. `approve_at_green.py` keeps its watches (ADR-0048), its red line to the author and its
+callbacks, and approves only under that rule; a clean merge of main into the checked head is no longer re-approved.
+
+- **The rule's file.** projects.json names it per project as `approval_rule`, a path in this repository; Havne's is
+  `docs/approval-rules/havne.md`. A project with none is never approved at green.
+- **The rule gate, before the approval is posted.** The script fetches `origin main` into its own repository and refuses
+  unless the file is on `origin/main` and the last commit there that touched it passes `git verify-commit` against an
+  allowed-signers file holding only the pinned public key, `SHA256:bLvFS0ZpRExVQUM5ODmuEIvSS3Gp/yaInQsp3ghn7+I`
+  (ED25519), with `gpg.minTrustLevel=fully` and `ssh-keygen` named as the verifier. The key's text is in the code, not a
+  path. An absent or deleted file, an unsigned commit, another key, a later unsigned edit, a failed fetch or a verify
+  that cannot run is a callback.
+- **The recorded hand check.** `python -m tasks pr-hand-check --project P --pr N --head SHA --body-file F [--blocker
+  TEXT]` records the hand check of a full commit id under the records' `pr_reviews/` as
+  `<repo>_pr<n>_<head12>.hand_check.json`: the body and each blocker left open. pr-review's record is a model read's
+  review, so it is not used. Before any watch the script calls back when there is no record at the checked head, the
+  record leaves a blocker open, or the body file is not its body. The approval's body is the recorded body with no line
+  added; the approval's record keeps the passed checks and the rule's commit under `approved_at_green`.
+- **The checked head only.** A head that moved, a clean merge of main included, calls back with the delta to check by
+  hand from the checked head to the new one, to record with `pr-hand-check` before a new launch.
+- **Labels change nothing.** A `safety` or `abi` label neither blocks nor allows an approval here.
+- **`scripts/aag_launch.ps1 <pr> <head> <body-file> <session-inbox> [-Project P]`** fetches `origin main`, adds a
+  detached worktree of it under the temp folder (removing those over a day old), and starts the script there, hidden,
+  with the records and projects.json of the checkout it sits in and the token from the user's environment; its output
+  goes to the records' `approve_at_green/`. Code only on dev never approves.
+
+With no rule nothing is approved at green, so a project without one has no fallback path and an allowed launcher cannot
+approve without it. A rule deleted or edited without the pinned key's signature on `origin/main` stops every approval at
+green at the next post. The tests sign throwaway keys' commits in a bare remote and a clone, and each rule, record and
+head check is seen to fail with its check removed.

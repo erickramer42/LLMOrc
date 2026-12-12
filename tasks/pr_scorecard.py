@@ -1,0 +1,313 @@
+"""A pull request review scorecard computed from the stored records: posted reviews, items and how they ended, cost, wait times and lapsed reads (ADR-0068); files only, no model, no network."""
+
+import json
+import re
+from datetime import date, datetime, time, timezone
+from statistics import median
+from typing import Dict, List, Optional
+
+from tasks import pool_budget
+from tasks.board import Board, TaskError
+from tasks.cost_view import STAMP, first_claim
+from tasks.pr_review import pr_records
+from tasks.projects import STDIO, ProjectError, load_project
+
+POOL, LUMO, TRIBUNAL, OTHER = "pool", "lumo (stdio)", "tribunal", "other"
+READERS = (POOL, LUMO, TRIBUNAL, OTHER)
+TRIBUNAL_PREFIX = "tribunal-"
+CALLER = re.compile(r"(shadow-)?pr-(\d+)")
+EVENTS = ("APPROVE", "REQUEST_CHANGES", "COMMENT")
+ENDINGS = ("refuted_by_hand", "dropped_at_later_head", "still_open")
+NOT_DERIVABLE = {
+    "bugs_escaped_review": "no merged pull request is linked to a later bug in any record",
+    "confirmed_by_hand": "a confirmation lives only in the posted body's Checked lines, and a "
+                         "hand check's blockers are free text without file and quote",
+    "push_and_open_times": "GitHub's push and open times are not stored; the clock starts when "
+                           "the board first held the head",
+    "lumo_and_tribunal_cost": "reads by stdio clients and the tribunal are not in the pool ledger",
+}
+
+
+def _utc(stamp: str) -> datetime:
+    return datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc)
+
+
+def _spread(minutes: List[float]) -> dict:
+    ordered = sorted(minutes)
+    n = len(ordered)
+    return {"n": n, "median_minutes": round(median(ordered), 1) if n else None,
+            "p90_minutes": round(ordered[min(n - 1, int(n * 0.9))], 1) if n else None}
+
+
+def reader(worker: Optional[str], pool_prefix: Optional[str]) -> str:
+    """Which kind of reader a worker name is."""
+    worker = worker or ""
+    if worker.startswith(TRIBUNAL_PREFIX):
+        return TRIBUNAL
+    if worker == STDIO or worker.startswith(STDIO + "-"):
+        return LUMO
+    return POOL if pool_prefix and worker.startswith(pool_prefix) else OTHER
+
+
+def _tasks(board: Board, project: str) -> List[dict]:
+    out = []
+    for path in sorted(board.dir.glob("task_*.json")):
+        try:
+            task = json.loads(path.read_text(encoding="utf-8"))
+            task["created_utc"], task["state"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise TaskError(f"{path.name} is not a task record") from None
+        if task.get("project") == project and CALLER.fullmatch(task.get("caller") or ""):
+            out.append(task)
+    return out
+
+
+def _findings(task: dict) -> Dict[int, dict]:
+    result = task.get("result") or {}
+    rows = [*(result.get("blockers") or []), *(result.get("concerns") or []),
+            *(result.get("unverified") or [])]
+    return {r["finding"]: r for r in rows if "finding" in r}
+
+
+def _reviews(record: dict) -> List[dict]:
+    return [r for r in [record.get("review"), *(record.get("earlier") or [])]
+            if isinstance(r, dict) and r.get("event")]
+
+
+def posted(records: List[dict]) -> List[dict]:
+    """Each posted review once, by GitHub's review id, with its pull request and head."""
+    seen: Dict[object, dict] = {}
+    for rec in records:
+        for rv in _reviews(rec):
+            seen.setdefault(rv.get("id") or (rec["pr"], rec["head"], rv["posted_utc"]),
+                            {"event": rv["event"], "posted_utc": rv["posted_utc"],
+                             "pr": rec["pr"], "head": rec["head"]})
+    return list(seen.values())
+
+
+def _key(item: dict) -> tuple:
+    return item["file"], item["quote"]
+
+
+def _walk(recs: List[dict], findings: Dict[str, Dict[int, dict]], found: dict) -> int:
+    """Walks one pull request's posted records oldest first, as the open-items
+    check does, filling found[(file, quote)] with severity, first time and
+    state; returns the refuted rows whose item no record kept."""
+    unmatched = 0
+    for rec in recs:
+        at = rec["review"]["posted_utc"]
+        standing = {_key(f): f for f in rec.get("standing") or []}
+        handed = {_key(f) for f in rec.get("earlier_findings") or []}
+        if "standing" in rec and rec.get("read") != "delta":
+            handed = {k for k, v in found.items() if v["state"] == "still_open"}
+        for k in handed - set(standing):
+            if k in found and found[k]["state"] == "still_open":
+                found[k]["state"] = "dropped_at_later_head"
+        refuted = {}
+        for rv in _reviews(rec):
+            for row in rv.get("refuted") or []:
+                item = row.get("item") or findings.get(rec["task_id"], {}).get(row.get("finding"))
+                if item:
+                    refuted[_key(item)] = item
+                else:
+                    unmatched += 1
+        for k, item in refuted.items():
+            found.setdefault(k, {"severity": item["severity"], "first_utc": at})["state"] = \
+                "refuted_by_hand"
+        for k, item in standing.items():
+            found.setdefault(k, {"first_utc": at}).update(severity=item["severity"],
+                                                          state="still_open")
+    return unmatched
+
+
+def items(records: List[dict], tasks: List[dict], since: Optional[datetime]) -> dict:
+    """Blockers and concerns on posted reviews since a time, by how each ended."""
+    findings = {t["task_id"]: _findings(t) for t in tasks}
+    by_pr: Dict[int, List[dict]] = {}
+    for rec in records:
+        if (rec.get("review") or {}).get("event"):
+            by_pr.setdefault(rec["pr"], []).append(rec)
+    out = {s: {"stored": 0, **{e: 0 for e in ENDINGS}} for s in ("blocker", "concern")}
+    unmatched = 0
+    for recs in by_pr.values():
+        recs.sort(key=lambda r: (r["review"]["posted_utc"], r.get("round", 0)))
+        found: dict = {}
+        unmatched += _walk(recs, findings, found)
+        for item in found.values():
+            if item["severity"] in out and (since is None or _utc(item["first_utc"]) >= since):
+                out[item["severity"]]["stored"] += 1
+                out[item["severity"]][item["state"]] += 1
+    out["refuted_rows_without_an_item"] = unmatched
+    return out
+
+
+def _minutes(start: dict, ends: dict, keys: list) -> List[float]:
+    return [(ends[k] - start[k]).total_seconds() / 60 for k in keys if k in ends]
+
+
+def _heads(tasks: List[dict], reviews: List[dict], since: Optional[datetime]) -> dict:
+    """Minutes from the board first holding a head to its first claim and
+    its first posted review."""
+    start: Dict[tuple, datetime] = {}
+    claim: Dict[tuple, datetime] = {}
+    for t in tasks:
+        m = CALLER.fullmatch(t["caller"])
+        if m.group(1):
+            continue
+        key = (int(m.group(2)), t["commit"])
+        made = _utc(t["created_utc"])
+        start[key] = min(start.get(key, made), made)
+        c = first_claim(t) if t.get("claim") or t.get("claims") or t.get("superseded_claims") \
+            else None
+        if c:
+            claim[key] = min(claim.get(key, _utc(c["claimed_utc"])), _utc(c["claimed_utc"]))
+    review: Dict[tuple, datetime] = {}
+    for r in reviews:
+        key = (r["pr"], r["head"])
+        review[key] = min(review.get(key, _utc(r["posted_utc"])), _utc(r["posted_utc"]))
+    keys = [k for k, s in start.items() if since is None or s >= since]
+    return {"heads": len(keys), "heads_never_claimed": sum(k not in claim for k in keys),
+            "heads_without_a_posted_review": sum(k not in review for k in keys),
+            "to_first_claim": _spread(_minutes(start, claim, keys)),
+            "to_first_posted_review": _spread(_minutes(start, review, keys))}
+
+
+def _lapsed(tasks: List[dict], since: Optional[datetime]) -> dict:
+    states: Dict[str, int] = {}
+    moved = 0
+    for t in tasks:
+        if since is not None and _utc(t["created_utc"]) < since:
+            continue
+        states[t["state"]] = states.get(t["state"], 0) + 1
+        why = (t.get("withdrawn") or {}).get("reason") or ""
+        moved += t["state"] == "withdrawn" and "moved on" in why
+    return {"task_states": dict(sorted(states.items())), "withdrawn_because_the_pr_moved_on": moved}
+
+
+def _cost(rows: List[dict], day: Optional[str]) -> dict:
+    rows = [r for r in rows if day is None or r["day"] >= day]
+    per_pr: Dict[int, float] = {}
+    models: Dict[str, List[float]] = {}
+    for r in rows:
+        if isinstance(r.get("pr"), int):
+            per_pr[r["pr"]] = per_pr.get(r["pr"], 0.0) + r["cost_usd"]
+        models.setdefault(r.get("model") or "unknown", []).append(r["cost_usd"])
+    total = sum(r["cost_usd"] for r in rows)
+    costs = sorted(per_pr.values())
+    return {"pool_reads": len(rows), "not_done": sum(r.get("outcome") != "done" for r in rows),
+            "spent_usd": round(total, 2),
+            "usd_per_read": round(total / len(rows), 2) if rows else None,
+            "prs_with_cost": len(per_pr),
+            "usd_per_pr_mean": round(sum(costs) / len(costs), 2) if costs else None,
+            "usd_per_pr_median": round(median(costs), 2) if costs else None,
+            "by_model": {m: {"reads": len(v), "usd": round(sum(v), 2),
+                             "usd_per_read": round(sum(v) / len(v), 2)}
+                         for m, v in sorted(models.items())}}
+
+
+def _hand_checks(board: Board, repo: str) -> dict:
+    folder = board.dir.parent / "pr_reviews"
+    pattern = f"{repo.replace('/', '__')}_pr*_*.hand_check.json"
+    files = sorted(folder.glob(pattern)) if folder.is_dir() else []
+    rows = [json.loads(p.read_text(encoding="utf-8")) for p in files]
+    return {"records": len(rows), "blockers_listed": sum(len(r.get("blockers") or []) for r in rows)}
+
+
+def _skipped(board: Board, project: str, since: Optional[datetime]) -> int:
+    path = board.dir.parent / "pr_skipped.jsonl"
+    if not path.is_file():
+        return 0
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    return sum(r.get("project") == project and (since is None or _utc(r["seen_utc"]) >= since)
+               for r in rows)
+
+
+def scorecard(board: Board, project: str, since: Optional[date] = None) -> dict:
+    """Every figure of the scorecard for the project's pull requests since a local date."""
+    try:
+        repo = load_project(project, board.projects_file).github
+    except ProjectError as exc:
+        raise TaskError(str(exc)) from None
+    if not repo:
+        raise TaskError(f"project {project!r} names no github repository in projects.json")
+    try:
+        prefix = pool_budget.pool_spec(board, project).prefix
+    except ProjectError:
+        prefix = None
+    start = datetime.combine(since, time.min).astimezone(timezone.utc) if since else None
+    tasks = _tasks(board, project)
+    records = [rec for _, rec in pr_records(board, repo)]
+    reviews = [r for r in posted(records) if start is None or _utc(r["posted_utc"]) >= start]
+    live = [t for t in tasks if start is None or _utc(t["created_utc"]) >= start]
+    done = [t for t in live if t["state"] == "done" and not CALLER.fullmatch(t["caller"]).group(1)]
+    shadow = [t for t in live if t["state"] == "done" and CALLER.fullmatch(t["caller"]).group(1)]
+    by_reader = {k: 0 for k in READERS}
+    for t in done + shadow:
+        by_reader[reader((t.get("claim") or {}).get("worker"), prefix)] += 1
+    ledger = pool_budget.ledger_path(board, project)
+    return {
+        "project": project, "repo": repo, "since": since.isoformat() if since else None,
+        "prs_read": len({int(CALLER.fullmatch(t["caller"]).group(2)) for t in live
+                         if not CALLER.fullmatch(t["caller"]).group(1)}),
+        "reads_done": len(done) + len(shadow), "reads_done_by_reader": by_reader,
+        "posted_reviews": {"total": len(reviews),
+                           **{e: sum(r["event"] == e for r in reviews) for e in EVENTS}},
+        "items": items(records, tasks, start),
+        "cost": _cost(pool_budget.entries(ledger), since.isoformat() if since else None),
+        "wait": _heads(tasks, posted(records), start),
+        "lapsed": {**_lapsed(tasks, start), "heads_replaced_before_a_read": _skipped(board, project, start)},
+        "hand_checks": _hand_checks(board, repo),
+        "not_derivable": NOT_DERIVABLE,
+        "sources": {"records": str(board.dir.parent / "pr_reviews"), "board": str(board.dir),
+                    "pool_ledger": str(ledger)}}
+
+
+def show(card: dict) -> List[str]:
+    """The scorecard as one screen of lines, each count with its source."""
+    p, c, w, i = card["posted_reviews"], card["cost"], card["wait"], card["items"]
+    since = f" since {card['since']}" if card["since"] else ""
+    rd = card["reads_done_by_reader"]
+    lines = [f"{card['project']} ({card['repo']}) pull request scorecard{since}",
+             f"PRs read {card['prs_read']}, reads done {card['reads_done']} "
+             + ", ".join(f"{k} {rd[k]}" for k in READERS) + "  [board]",
+             f"posted reviews {p['total']}: " + ", ".join(f"{e} {p[e]}" for e in EVENTS)
+             + "  [records]"]
+    for sev in ("blocker", "concern"):
+        r = i[sev]
+        lines.append(f"{sev}s stored {r['stored']}: refuted by hand {r['refuted_by_hand']}, "
+                     f"dropped at a later head (fixed or not re-found) {r['dropped_at_later_head']}, "
+                     f"still open at the PR's last review {r['still_open']}  [records]")
+    lines.append(f"refuted rows with no item to count {i['refuted_rows_without_an_item']}; "
+                 f"hand checks {card['hand_checks']['records']} "
+                 f"({card['hand_checks']['blockers_listed']} blockers listed)  [records]")
+    lines.append(f"pool cost ${c['spent_usd']:.2f} over {c['pool_reads']} reads "
+                 f"({c['not_done']} not done), ${c['usd_per_read'] or 0:.2f} per read, "
+                 f"${c['usd_per_pr_mean'] or 0:.2f} mean and ${c['usd_per_pr_median'] or 0:.2f} "
+                 f"median per PR over {c['prs_with_cost']} PRs  [pool ledger]")
+    lines += [f"  {m}: {v['reads']} reads, ${v['usd']:.2f}, ${v['usd_per_read']:.2f} each"
+              for m, v in c["by_model"].items()]
+    for label, key in (("to first claim", "to_first_claim"),
+                       ("to first posted review", "to_first_posted_review")):
+        s = w[key]
+        lines.append(f"{label}: median {s['median_minutes']} min, p90 {s['p90_minutes']} min "
+                     f"over {s['n']} of {w['heads']} heads  [board, records]")
+    la = card["lapsed"]
+    lines.append(f"heads never claimed {w['heads_never_claimed']}, without a posted review "
+                 f"{w['heads_without_a_posted_review']}, replaced before a read "
+                 f"{la['heads_replaced_before_a_read']}  [board, pr_skipped]")
+    lines.append("tasks " + ", ".join(f"{k} {v}" for k, v in la["task_states"].items())
+                 + f"; withdrawn as the PR moved on {la['withdrawn_because_the_pr_moved_on']}  [board]")
+    lines += [f"not derivable, {k.replace('_', ' ')}: {why}" for k, why in card["not_derivable"].items()]
+    return lines
+
+
+def parse_since(text: Optional[str]) -> Optional[date]:
+    try:
+        return date.fromisoformat(text) if text else None
+    except ValueError:
+        raise TaskError("--since takes a local date, YYYY-MM-DD") from None
+
+
+def run(board: Board, project: str, since_text: Optional[str], as_json: bool) -> str:
+    card = scorecard(board, project, parse_since(since_text))
+    return json.dumps(card, indent=2, ensure_ascii=False) if as_json else "\n".join(show(card))

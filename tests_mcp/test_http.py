@@ -67,6 +67,7 @@ class HttpTestCase(unittest.TestCase):
                      tokens_file=self.store.path, **settings)
         port = free_port()
         app, self.mcp = build_app(HttpOptions(port=port), s, queue, limiter)
+        self.addCleanup(self.mcp.tribunal.queue.stop)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
                                                log_level="warning", access_log=False))
         thread = threading.Thread(target=server.run, daemon=True)

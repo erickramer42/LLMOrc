@@ -1,8 +1,8 @@
 # MCP Client Compatibility
 
 Which MCP clients have been run against the server
-([ADR-0003](decisions/0003-mcp-server.md),
-[ADR-0004](decisions/0004-mcp-http-auth-audit.md)). A row comes from a
+([ADR-0003](decisions/mcp-server.md#adr-0003-mcp-server),
+[ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits)). A row comes from a
 dated run, never from a client's documentation. Setup is in
 [usage.md](usage.md#mcp-server).
 
@@ -20,8 +20,7 @@ What the runs showed:
 
 - **Tokens are given, not discovered.** An OAuth-first client treats a
   401 as a sign-in prompt; a client must hold its token before it
-  connects ([ADR-0004](decisions/0004-mcp-http-auth-audit.md), "Why
-  tokens").
+  connects ([ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits), "Bearer tokens").
 - **Both handshakes work.** The Inspector and Lumo use the initialize
   handshake and a session; the Python SDK client uses the stateless
   protocol.

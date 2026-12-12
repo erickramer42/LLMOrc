@@ -34,16 +34,16 @@ from typing import List, Optional, Tuple
 import adjudication
 import diff_reader
 from diff_reader import diff_paths
-from tasks import board_split, kinds
+from tasks import board_split, board_worktrees, kinds
 from tasks.board_files import _deny, _index_context, _read_diff, _Sources
-from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, RETRY,
+from tasks.board_records import (CLAIM_WORKTREE, CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, RETRY,
                                  STAMP, WITHDRAWN, TaskError, _bundle, _claim_order, _claims_row,
                                  _diff_stats, _finished_utc, _holds_row, _may_claim, _notes,
                                  _patterns, _since, _spec, _view)
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b28"
+BOARD_VERSION = "b29"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
@@ -121,6 +121,8 @@ class Board:
         tmp = path.with_suffix(f".{secrets.token_hex(4)}.tmp")
         tmp.write_text(json.dumps(task, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
+        if task["state"] in FINISHED:
+            board_worktrees.prune(self, task)
 
     @contextlib.contextmanager
     def _locked(self, task_id: str):
@@ -518,7 +520,7 @@ class Board:
     def _claim(self, task: dict, worker: str) -> dict:
         try:
             proj = self._project(task["project"])
-            checkout = proj.checkout(task["commit"])
+            checkout, made = _claim_checkout(proj, task["commit"])
             tracked = [p for p in task["files"] if proj.tracked(task["commit"], p)]
             dirty = proj.dirty(checkout, tracked)
             if dirty:
@@ -536,8 +538,12 @@ class Board:
         except ProjectError as exc:
             raise TaskError(str(exc)) from None
         return {"worker": worker, "claimed_utc": _now(), "code": LOADED_CODE,
-                "checkout": str(checkout),
+                "checkout": str(checkout), **({"worktree": str(checkout)} if made else {}),
                 "files": files, "working_hashes": hashes, "missing": missing}
+
+    def claim_worktree(self, task_id: str) -> Optional[str]:
+        """The worktree a claim of the task made for its commit, or None."""
+        return board_worktrees.made_by_claim(self._read(task_id))
 
     def submit_result(self, task_id: str, worker: str, items, note: str = "",
                       model: str = "") -> dict:
@@ -720,6 +726,17 @@ def _lock_file(lock: Path, busy: str):
         yield
     finally:
         lock.unlink(missing_ok=True)
+
+
+def _claim_checkout(proj: Project, commit: str) -> Tuple[Path, bool]:
+    """The checkout at the commit, else a detached worktree made for it when
+    the project names a worktrees folder; whether one was made."""
+    try:
+        return proj.checkout(commit), False
+    except ProjectError:
+        if proj.worktrees is None:
+            raise
+    return proj.add_worktree(commit, CLAIM_WORKTREE.format(head=commit[:12])), True
 
 
 def _fallback(task: dict) -> Optional[dict]:

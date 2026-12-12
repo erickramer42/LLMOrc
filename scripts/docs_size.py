@@ -4,18 +4,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-FILES = 148
+FILES = 32
 LINES = 300
 EXEMPT = ("docs/fixtures/", "third_party/", "vendor/")
-RATCHET = {
-    "docs/decisions/0002/m18-repair-successor.md": 514,
-    "docs/decisions/0002/m19-removal-defects-round-1.md": 418,
-    "docs/decisions/0002/m20-field-writers.md": 474,
-    "docs/decisions/0002/m21-per-file-layer-notes.md": 339,
-    "docs/decisions/0006-task-board.md": 623,
-    "docs/decisions/0013-pr-reviews.md": 1051,
-    "docs/history.md": 1505,
-}
+RATCHET = {}
 ADVICE = "split by purpose, trim, or fold it into the owning doc"
 
 

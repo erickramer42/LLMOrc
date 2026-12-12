@@ -1,12 +1,11 @@
 # Status
 
-Last updated: 2026-12-10.
+Last updated: 2026-12-11.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
-[ADR-0002](docs/decisions/0002-adjudication-and-fp-remediation.md), every
-file in [file-map.md](docs/file-map.md), the history in
-[history.md](docs/history.md).
+[ADR-0002](docs/decisions/review-pipeline.md#adr-0002-rule-based-adjudication-and-false-positive-remediation), every
+file in [file-map.md](docs/file-map.md).
 
 ## At a glance
 
@@ -15,10 +14,10 @@ file in [file-map.md](docs/file-map.md), the history in
 | Shipped prompt | `v11.1-critiques-feedback` (debate fingerprint `8e76794ac4946aab`) |
 | Judge | `j11-addressed-text` |
 | Context-pack format | `f3-diff-authoritative` |
-| Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (an OpenAI-compatible server per role is built, not yet run live; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 641 regression tests and 82 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
-| MCP server | `mcp_server` 0.21.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs, web dashboard with a cost view ([ADR-0003](docs/decisions/0003-mcp-server.md), [ADR-0015](docs/decisions/0015-web-api-and-dashboard.md)) |
-| Pull request reviews | Havne's required reviewer since 2026-12-03: 57 pull requests, 153 posted reviews by 2026-12-04 ([ADR-0013](docs/decisions/0013-pr-reviews.md)) |
+| Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
+| Tests | 802 regression tests and 92 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
+| Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `3362c07` on 2026-12-11: 161 pull requests read, 357 posted reviews (185 approve, 98 request changes, 74 comment), 64 blockers stored (10 refuted by hand, 43 dropped at a later head, 11 open at the last review), pool cost $412.56 over 133 reads ($3.10 each), median 23 minutes from first sight of a head to its first posted review (p90 166); escaped bugs not derivable ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
 **Headline numbers (judge j8, round-1 samples, hand-labeled):** on the
 bridge fixture (19 runs), 30 of 32 stored blockers valid (94%), 0.11
@@ -29,13 +28,8 @@ runs), 64% valid and mean recall 0.41 per known bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
-- **37th:** settled heads, full reads only past a size line or before a
-  `safety`/`abi` approval, and a $25 per-PR daily flag (ADR-0045; it
-  was a cap) against pool spend; built (ADR-0024), sample restarted at
-  `d27ac60`: 2026-12-07
-  00:00 to 12-14 00:00 local, shadow reads on one in three skipped heads.
 - **35th:** two first readers and frozen code against review churn
-  (live after the 37th's sample ends).
+  (live from 2026-12-11).
 - **36th:** two quotes per blocker and a second model's check against
   Lumo's false blockers; 18 baseline blockers labeled (12 false). The
   mode A/B is undecided and neither mode ships: thinking stored no
@@ -45,13 +39,13 @@ Each is registered in ADR-0002 with its prediction before any sample.
   context per call, delta re-reads, re-read refutations; samples
   accruing.
 - **25th:** its confirmation sample is registered and not yet run
-  ([m25-confirmation-sample.md](docs/decisions/0002/m25-confirmation-sample.md)).
+  ([M-25](docs/decisions/measurements-25-36.md#m-25-the-engineer-at-verdict-level-offline)).
 - **41st:** the corpus v2 baseline, 315 round-1 runs in three stages
   on forward diffs of the commits that brought each bug in; registered,
   sampling from 2026-12-06.
 - **42nd:** the local tribunal's shadow reads of 30 Havne pull request
   heads, scored against the pool's reads of the same heads; registered,
-  sampling after the 37th's sample ends.
+  sampling needs the worker pool on.
 - **43rd:** would Lumo alone have approved a bug? Lumo's reads of
   unlabeled Havne pull requests in the 37th's window, scored from
   records against later fix commits; registered, scoring from
@@ -61,6 +55,20 @@ Each is registered in ADR-0002 with its prediction before any sample.
   blockers valid (86%), mean recall 0.576 (local stage 1: 32%, 0.164),
   every prediction held. Sets the hosted target per bug class for the
   46th; nothing ships.
+- **46th:** ADR-0069's computed DIFF FACTS lines in the local reviewer's
+  pack on corpus v2, 9 fixtures by 5 runs; recorded 2026-12-11: target
+  recall 0.24 (needs 0.30), all-bug recall 0.255 (baseline 0.164), 46%
+  valid, 0.475 false blockers per run; every prediction held, not
+  shipped. The scheduler and profile-channels facts find nothing.
+- **47th:** concurrent agent calls on vLLM (RTX 3060, Qwen3-4B AWQ),
+  recorded 2026-12-11: the engineer's call overlaps fully, round-1
+  median B/A 0.91, outside the predicted 0.55 to 0.85; stays at 1 slot.
+- **48th:** the DIFF FACTS pack on corpus v2 with the moved-deeper and
+  demoted facts cut and the sibling fact rewritten (pack
+  `f6-diff-facts`), 9 fixtures by 5 runs; recorded 2026-12-11: target
+  recall 0.60, all-bug recall 0.236 (needs 0.25), 41% valid, 0.444
+  false blockers per run; not shipped. The cap and length facts find
+  their bugs; the rewritten profile fact still finds nothing.
 
 ## Known limitations
 
@@ -89,8 +97,8 @@ Each is registered in ADR-0002 with its prediction before any sample.
 
 ## Backlog
 
-Numbers are stable and never reused; done items are removed (their
-history is in [history.md](docs/history.md)).
+Numbers are stable and never reused; done items are removed (git
+holds their history).
 
 - **#23** Fence the proposal, the context pack and round 2's quotes
   (the 39th's option A, measured and not shipped; j11 covers text

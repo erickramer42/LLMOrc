@@ -77,6 +77,14 @@ class ServerTestCase(unittest.TestCase):
         sleeper = mock.patch.object(agent_client.time, "sleep")
         sleeper.start()
         self.addCleanup(sleeper.stop)
+        real_start = ReviewQueue.start
+
+        def start(queue):
+            real_start(queue)
+            self.addCleanup(queue.stop)
+        starter = mock.patch.object(ReviewQueue, "start", start)
+        starter.start()
+        self.addCleanup(starter.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)

@@ -1,0 +1,117 @@
+"""One row of a project's coordination table replaced in place, found by its first cell; no model."""
+
+import difflib
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from agent_tools import lane_config
+
+
+@dataclass
+class Edit:
+    path: Path
+    key: str
+    line_no: int
+    old: str
+    new: str
+    before: str
+    after: str
+    tracked: bool
+    written: bool = False
+
+
+def _cells(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def _is_rule(line: str) -> bool:
+    cells = _cells(line)
+    return all(c and set(c) <= set("-: ") for c in cells)
+
+
+def table_rows(lines: list[str], section: str) -> dict:
+    """Each data row's first cell and its 1-based line numbers, from the section's table."""
+    heading = next((i for i, line in enumerate(lines) if line.strip() == section), None)
+    if heading is None:
+        raise lane_config.LaneConfigError(f"no {section} heading in the file: add it, or set board.section")
+    rows: dict = {}
+    seen = 0
+    for i in range(heading + 1, len(lines)):
+        line = lines[i]
+        if line.startswith("#"):
+            break
+        if not line.startswith("|"):
+            if seen:
+                break
+            continue
+        seen += 1
+        if seen == 1 or _is_rule(line):
+            continue
+        rows.setdefault(_cells(line)[0], []).append(i + 1)
+    return rows
+
+
+def new_row(old: str, key: str, text: str, limit: int) -> str:
+    """The replacement row: a whole row whose first cell is the key, else the old row with its last cell set."""
+    if "\n" in text or "\r" in text:
+        raise lane_config.LaneConfigError("the text is one line: join it, or write it as a cell")
+    if text.startswith("|"):
+        if _cells(text)[0] != key:
+            raise lane_config.LaneConfigError(
+                f"the row's first cell is {_cells(text)[0]!r}, not {key!r}: start it with | {key} |")
+        row = text
+    else:
+        if "|" in text:
+            raise lane_config.LaneConfigError("a | in the text splits the cell: write it as /, or pass "
+                                              "the whole row starting with |")
+        cells = old.rstrip().rstrip("|").rsplit("|", 1)[0]
+        row = f"{cells}| {text} |"
+    if len(row) > limit:
+        raise lane_config.LaneConfigError(f"the row is {len(row)} characters, the limit is {limit}: "
+                                          f"shorten the text")
+    return row
+
+
+def is_tracked(path: Path) -> bool:
+    done = subprocess.run(["git", "-C", str(path.parent), "ls-files", "--error-unmatch", "--", path.name],
+                          capture_output=True, check=False)
+    return done.returncode == 0
+
+
+def plan(root: Path, config: dict, key: str, text: str) -> Edit:
+    """The edit to the board file, or a LaneConfigError naming the fix."""
+    rel = config["file"]
+    path = root / rel
+    try:
+        before = path.read_bytes().decode("utf-8")
+    except OSError:
+        raise lane_config.LaneConfigError(f"no such file: {rel}: set board.file in lanes.json") from None
+    lines = before.splitlines(keepends=True)
+    if len(lines) > config["max_lines"]:
+        raise lane_config.LaneConfigError(
+            f"{rel} has {len(lines)} lines, the limit is {config['max_lines']}: trim it before editing a row")
+    rows = table_rows([x.rstrip("\r\n") for x in lines], config["section"])
+    if key not in rows:
+        raise lane_config.LaneConfigError(f"no row {key!r} under {config['section']}: the keys are "
+                                          f"{', '.join(rows) or 'none'}")
+    if len(rows[key]) > 1:
+        numbers = ", ".join(str(n) for n in rows[key])
+        raise lane_config.LaneConfigError(f"the key {key!r} is on lines {numbers}: delete the duplicate")
+    index = rows[key][0] - 1
+    old = lines[index].rstrip("\r\n")
+    ending = lines[index][len(old):]
+    new = new_row(old, key, text, config["max_line_chars"])
+    after = "".join(lines[:index]) + new + ending + "".join(lines[index + 1:])
+    return Edit(path, key, rows[key][0], old, new, before, after, is_tracked(path))
+
+
+def diff(edit: Edit) -> list[str]:
+    name = edit.path.name
+    return list(difflib.unified_diff(edit.before.splitlines(), edit.after.splitlines(),
+                                     f"a/{name}", f"b/{name}", lineterm="", n=0))
+
+
+def write(edit: Edit) -> None:
+    edit.path.write_bytes(edit.after.encode("utf-8"))
+    edit.written = True

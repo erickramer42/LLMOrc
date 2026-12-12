@@ -9,7 +9,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import quote
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -178,13 +180,18 @@ class ReportTest(unittest.TestCase):
         self.assertIn("[real] core-and-tests: tests/test_session_recovery_image.cpp:257:", out)
 
     def test_what_cannot_be_read_never_reads_as_green(self):
-        cases = [("no runs", self.answers([])),
-                 ("no pull request", {k: v for k, v in self.answers([]).items() if k != "pulls/86"})]
-        for name, answers in cases:
-            with self.subTest(name):
-                status, out, err = self.call(FakeGh(answers))
-                self.assertEqual((status, out), (2, ""))
-                self.assertTrue(err)
+        answers = {k: v for k, v in self.answers([]).items() if k != "pulls/86"}
+        status, out, err = self.call(FakeGh(answers))
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("pass --repo OWNER/NAME or --project NAME", err)
+
+    def test_no_runs_yet_is_a_state_with_its_own_exit_and_next_step(self):
+        status, out, err = self.call(FakeGh(self.answers([])))
+        self.assertEqual((status, err), (ci.NO_RUNS, ""))
+        self.assertIn("no workflow runs yet on fix/v091-flash-journal-identity", out)
+        self.assertIn("gh run list --branch fix/v091-flash-journal-identity", out)
+        _, raw, _ = self.call(FakeGh(self.answers([])), "--json")
+        self.assertEqual(json.loads(raw)["workflows"], [])
 
     def test_the_usage_log_counts_what_gh_returned_as_input(self):
         fake = FakeGh(self.answers(self.runs["workflow_runs"]))
@@ -196,6 +203,96 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(row["command"], "ci")
         self.assertEqual(row["in_bytes"], len(fixture("pull_86.json")) + len(
             json.dumps(self.runs).encode("utf-8")))
+
+
+class ReposGh(FakeGh):
+    """gh answering per repository: GH_REPO's, or the checkout's ("here")."""
+
+    def __init__(self, by_repo: dict):
+        super().__init__({})
+        self.by_repo = by_repo
+
+    def __call__(self, args, env=None, **kw):
+        self.answers = self.by_repo.get((env or {}).get("GH_REPO") or "here", {})
+        return super().__call__(args, **kw)
+
+
+class CallShapeTest(unittest.TestCase):
+    RUN = "48831687683"
+    BRANCH = "fix/v091-flash-journal-identity"
+
+    def setUp(self):
+        log = mock.patch.dict(os.environ, {usage_log.ENV: "off"})
+        log.start()
+        self.addCleanup(log.stop)
+        found = mock.patch.object(cli.review, "project",
+                                  lambda name: SimpleNamespace(github="owner/name"))
+        found.start()
+        self.addCleanup(found.stop)
+
+    def answers(self, run_pulls=None) -> dict:
+        runs = json.loads(fixture("runs_86.json"))["workflow_runs"]
+        out = {"pulls/86": fixture("pull_86.json"),
+               RUNS_PATH: json.dumps({"workflow_runs": runs}).encode("utf-8"),
+               f"actions/runs/{RED_RUN}/jobs?per_page=100": fixture(f"jobs_{RED_RUN}.json")}
+        if run_pulls is not None:
+            run = {"id": int(self.RUN), "head_branch": self.BRANCH, "pull_requests": run_pulls,
+                   "head_repository": {"owner": {"login": "owner"}}}
+            out[f"actions/runs/{self.RUN}"] = json.dumps(run).encode("utf-8")
+            out[f"pulls?head=owner:{quote(self.BRANCH, safe='')}&state=all&per_page=1"] = (
+                json.dumps([{"number": 86}] if not run_pulls else []).encode("utf-8"))
+        return out
+
+    def call(self, by_repo: dict, *argv: str):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(ci.subprocess, "run", ReposGh(by_repo)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = cli.run(["ci", *argv])
+        return status, out.getvalue(), err.getvalue()
+
+    def test_a_pull_request_is_named_by_number_hash_or_url_and_a_run_by_id_or_url(self):
+        cases = [("225", ci.Target(225)), ("#225", ci.Target(225)),
+                 ("https://github.com/o/havne/pull/225", ci.Target(225, "o/havne")),
+                 ("https://github.com/o/havne/pull/225/files#diff", ci.Target(225, "o/havne")),
+                 ("https://github.com/o/havne/actions/runs/4883/job/1", ci.Target(4883, "o/havne", True))]
+        for text, want in cases:
+            with self.subTest(text):
+                self.assertEqual(ci.target(text), want)
+
+    def test_each_common_call_shape_answers(self):
+        here_has_none = {"here": {}, "owner/name": self.answers()}
+        cases = [
+            ("hash", {"owner/name": self.answers()}, ["#86", "--repo", "owner/name"], ""),
+            ("url", {"owner/name": self.answers()}, ["https://github.com/owner/name/pull/86"], ""),
+            ("project", {"owner/name": self.answers()}, ["86", "--project", "havne", "--json"], ""),
+            ("another checkout", here_has_none, ["86"], "read from owner/name"),
+            ("run id", {"here": {}, "owner/name": self.answers([{"number": 86}])}, [self.RUN],
+             f"run {self.RUN} is pull request 86's"),
+            ("dispatched run", {"owner/name": self.answers([])}, [self.RUN, "--repo", "owner/name"],
+             f"run {self.RUN} is pull request 86's"),
+        ]
+        for name, by_repo, argv, note in cases:
+            with self.subTest(name):
+                status, out, err = self.call(by_repo, *argv)
+                self.assertEqual((status, err), (0, ""))
+                text = "\n".join(json.loads(out)["digest"]) if "--json" in argv else out
+                self.assertTrue(text.startswith("ci #86 "), text)
+                self.assertIn(note, text)
+                self.assertEqual("pass --superseded" in text, "run" not in name, text)
+
+    def test_every_refusal_names_the_fix(self):
+        run_alone = self.answers([])
+        run_alone[f"pulls?head=owner:{quote(self.BRANCH, safe='')}&state=all&per_page=1"] = b"[]"
+        cases = [("branch", {}, ["fix/x"], "N, #N or its URL"),
+                 ("nowhere", {"here": {}, "owner/name": {}}, ["999"],
+                  "pass --repo OWNER/NAME or --project NAME"),
+                 ("run of no pull request", {"owner/name": run_alone}, [self.RUN, "--repo", "owner/name"],
+                  f"gh run view {self.RUN} --log-failed")]
+        for name, by_repo, argv, fix in cases:
+            with self.subTest(name):
+                status, out, err = self.call(by_repo, *argv)
+                self.assertEqual((status, out), (2, ""))
+                self.assertIn(fix, err)
 
 
 if __name__ == "__main__":

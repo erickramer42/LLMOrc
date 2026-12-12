@@ -21,8 +21,9 @@ python scripts/docs_size.py check|count           # Markdown file and line caps 
 
 | Environment | Effect |
 |---|---|
-| `LLMORCH_OPENAI_URL`, `LLMORCH_OPENAI_API_KEY`, `LLMORCH_<ROLE>_PROVIDER=openai`, `LLMORCH_<ROLE>_MODEL` | A role on any OpenAI-compatible server, context at least 24576 ([ADR-0008](decisions/0008-provider-adapter.md)) |
-| `LLMORCH_MAX_INFLIGHT_CALLS`, `LLMORCH_CALL_TIMEOUT_S` | Calls at once (default 1) and one call's budget ([ADR-0017](decisions/0017-concurrent-agent-calls.md)) |
+| `LLMORCH_OPENAI_URL`, `LLMORCH_OPENAI_API_KEY`, `LLMORCH_<ROLE>_PROVIDER=openai`, `LLMORCH_<ROLE>_MODEL` | A role on any OpenAI-compatible server, context at least 24576; Ollama's `/v1` ignores a request's context, so give it a model made with `PARAMETER num_ctx 24576` ([ADR-0008](decisions/review-pipeline-calls.md#adr-0008-provider-adapter-ollama-and-the-openai-chat-completions-api)) |
+| `LLMORCH_MAX_INFLIGHT_CALLS`, `LLMORCH_CALL_TIMEOUT_S` | Calls at once (default 1) and one call's budget ([ADR-0017](decisions/review-pipeline-calls.md#adr-0017-concurrent-agent-calls)) |
+| `LLMORCH_PACK_FACTS=1`, `LLMORCH_PACK_FACTS_REPO` | A DIFF FACTS section in the reviewer's pack (pack `f6-diff-facts`, prompt label `+diff-facts2`); the repository, if set, supplies changed files' base text for two of the facts ([ADR-0069](decisions/pr-reviews.md)) |
 | `LLMORCH_RECORDS_DIR`, `LLMORCH_INDEX_DIR`, `LLMORCH_PROJECTS_FILE`, `LLMORCH_TOKENS_FILE` | Where records, indexes, the project file and the token file live |
 | `LLMORCH_TRANSCRIPTS_DIR`, `LLMORCH_PRICES_FILE` | The cost view's session folder and prices (`prices.example.json` shows the shape) |
 | `LLMORC_GH_TOKEN` | The GitHub token pull request reviews run `gh` with |
@@ -48,6 +49,7 @@ A reviewer reply takes a median of 83 s on a 12 GB GPU.
 python <repo>/mcp_server                                  # stdio; register this absolute path with the client
 python -m mcp_server token add laptop --scope review      # HTTP tokens: add, list, revoke; --tenant
 python -m mcp_server --http                               # 127.0.0.1:8765/mcp; non-loopback needs --certfile/--keyfile
+LLMORCH_WORKER_ID=a python <repo>/mcp_server              # servers on one records directory share its jobs; without the id each takes a free worker slot, so a restart resumes its jobs at once
 docker compose up -d                                      # server and Ollama; --profile tracing adds Jaeger
 ```
 
@@ -57,8 +59,8 @@ Tools: `review_diff`, `get_decision`, `list_decisions`, `cancel_review`,
 `/metrics`, `/healthz`, `/readyz`, a REST API under `/api`, and the
 dashboard at `/ui/` (build it with `cd web && npm ci && npm run build`).
 Limits, scopes, tenants and the audit log are in
-[ADR-0004](decisions/0004-mcp-http-auth-audit.md) and
-[ADR-0012](decisions/0012-tenancy.md); clients tried are in
+[ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits) and
+[ADR-0012](decisions/mcp-server.md#adr-0012-tenancy-for-the-mcp-server); clients tried are in
 [mcp-clients.md](mcp-clients.md).
 
 ## Task board
@@ -66,24 +68,24 @@ Limits, scopes, tenants and the audit log are in
 Copy `projects.example.json` to `projects.json` (git-ignored); it names
 each project's root, rules, `github`, `worktrees`, `pool`, `pair`,
 `notify`, the claim leases, `split` and the review lists
-([ADR-0006](decisions/0006-task-board.md),
-[ADR-0022](decisions/0022-claim-lease-one-claim-pool-fallback.md)). A
+([ADR-0006](decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents),
+[ADR-0022](decisions/task-board-claims.md#adr-0022-claim-lease-one-claim-per-worker-the-pool-as-fallback)). A
 local MCP client works as `stdio-<id>`, or as `stdio-<worker>` when the
 task tools pass `worker`, and a pattern `stdio` matches both
-([ADR-0029](decisions/0029-a-worker-name-per-local-client.md)).
+([ADR-0029](decisions/task-board-claims.md#adr-0029-a-worker-name-per-local-client)).
 `new_worker_name` returns a fresh `stdio-<id>` to pass as `worker`
-([ADR-0030](decisions/0030-a-new-worker-name-tool.md)). With
+([ADR-0030](decisions/task-board-claims.md#adr-0030-a-new-worker-name-tool)). With
 `split`, a claim by a worker it names splits a pull request read past its
 size line into parts of a few files each
-([ADR-0025](decisions/0025-split-reads.md)). `"index_reads": true`
+([ADR-0025](decisions/task-board-splits.md#adr-0025-split-reads-for-a-worker-that-reads-large-diffs-in-part)). `"index_reads": true`
 (off by default, the Fortieth Measurement's F1 and F4 in
-[ADR-0002](decisions/0002/m40-read-accuracy.md)) gives each pull request
+[ADR-0002](decisions/measurements-37-47.md#m-40-do-deterministic-context-claim-checks-and-demonstrated-blockers-fix-the-pull-request-reads)) gives each pull request
 read the definitions and callers of the names its changed hunks call or
 define, from the symbol index, as files it may quote (24 at most, listed
 by name under `index_context` in the claim), and splits a read by
 connection: hunks that call each other share a part of at most 400
 changed lines. `"tribunal_shadow": true` (off by default,
-[ADR-0056](decisions/0056-tribunal-shadow-copies.md)) has pr-watch post
+[ADR-0056](decisions/pr-reviews.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)) has pr-watch post
 a copy of each pull request read whose diff passes the debate's input
 check, held for `tribunal*` as `shadow-pr-<n>`, outside the review.
 
@@ -100,17 +102,18 @@ python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfi
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
-Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/0055-tribunal-board-worker.md)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/0013-pr-reviews.md)).
+Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/pr-reviews.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
 
 ## Pull request reviews
 
-([ADR-0013](decisions/0013-pr-reviews.md))
+([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board))
 
 ```sh
 python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews
 python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post a read of a pull request
 python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files
 python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on
+python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json]   # posted reviews, blockers and how they ended, cost, waits, lapsed reads, from the stored records
 python -m tasks pr-watch-health --project <name>             # exit 1 with the problems
 python -m tasks pr-review --project <name> --pr <n> --refuted "N=how"        # a finding shown wrong by hand
 python -m tasks pr-review --project <name> --pr <n> --read-in-full all --how "..."
@@ -132,7 +135,7 @@ scripts/aag_launch.ps1 <n> <sha> <body-file> <inbox> [-Project <name>]   # start
 Finding numbers in `--refuted` are 0-based; a delta read's earlier
 findings start at 100, side B of two first readers at 200, a scoped full
 read at 400. A refutation carries to later heads while its quoted lines
-are unchanged ([ADR-0026](decisions/0026-refutations-carry-to-later-heads.md)).
+are unchanged ([ADR-0026](decisions/pr-reviews-gating.md#adr-0026-a-refutation-carries-to-later-heads)).
 With `"check_blockers": true` in the `pool` entry, a
 blocker holds only when the pool's other model supports it; otherwise it
 is a concern.
@@ -141,7 +144,7 @@ The pool's budget line names the cap (`daily_usd` plus
 `light_overflow_usd`) and the day's three costliest pull requests; a pass
 reserves each read it takes at that pull request's last full read, or the
 model's median, before it takes the next
-([ADR-0023](decisions/0023-pool-budget-reservation.md)).
+([ADR-0023](decisions/task-board-workers.md#adr-0023-the-pool-reserves-its-reads-estimates-the-budget-line-names-the-cap)).
 
 pr-watch reads a pull request's later head once its checks finish or 15
 minutes pass since it first saw the head; a head replaced before then is
@@ -150,7 +153,19 @@ read is full only past 400 changed lines or half the pull request since
 the last full read, or before approving a `safety` or `abi` pull request.
 `"pr_daily_usd"` in the `pool` entry flags a pull request whose pool
 spend passes it in a day, once, in the pool log and to the project's
-inbox; its reads go on ([ADR-0045](decisions/0045-per-pr-flag-not-cap.md)).
+inbox; its reads go on ([ADR-0045](decisions/pr-reviews.md#adr-0045-a-per-pr-flag-not-a-cap)).
+`"only_shadow_copied": true` in the `pool` entry, with `"sample_usd"` and
+`"sample_since"` (a time with its UTC offset), claims only reads at heads
+with a tribunal shadow copy until the done reads since then cost the cap
+([ADR-0072](decisions/task-board-workers.md#adr-0072-the-pools-shadow-only-mode-reads-shadow-copied-heads-under-a-sample-cap)).
+`"command": ["<python>", "<repo>/scripts/openai_chat_cli.py", "--base-url", "<url>", "--key-env", "<VAR>", "--model", "{model}"]`
+with `"prices": {"<model id prefix>": {"input": 1.5, "output": 5, "cache_read": 0.3}}`
+(dollars per million tokens) in the `pool` entry reads through any
+OpenAI-compatible endpoint, the key coming from the environment variable and
+each call priced from its tokens; `"estimate_from_prompt": true` prices a failed
+call with no counts from the prompt's bytes and the command's `--max-tokens`,
+which that field requires with a price table
+([ADR-0074](decisions/task-board-workers.md#adr-0074-the-pool-can-read-through-an-openai-compatible-endpoint-priced-from-tokens)).
 
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):
@@ -171,20 +186,22 @@ on AC power unless that condition is cleared.
 
 ## Agent tools
 
-Short answers with no model ([ADR-0007](decisions/0007-agent-tools.md),
-[ADR-0027](decisions/0027-agent-tools-ci.md) and
-[ADR-0038](decisions/0038-agent-tools-ci-errors.md) for `ci`,
-[ADR-0039](decisions/0039-agent-tools-run.md) for `run`,
-[ADR-0040](decisions/0040-agent-tools-review.md) for `review`,
-[ADR-0041](decisions/0041-agent-tools-affected.md) for `affected`,
-[ADR-0046](decisions/0046-agent-tools-moves.md) for `moves`,
-[ADR-0047](decisions/0047-agent-tools-conflicts.md) for `conflicts`,
-[ADR-0049](decisions/0049-agent-tools-prs.md) for `prs`,
-[ADR-0057](decisions/0057-release-dry-run.md) for `release`,
-[ADR-0058](decisions/0058-fix-pr-dry-run.md) and
-[ADR-0059](decisions/0059-fix-pr-apply.md) for `fix-pr`,
-[ADR-0060](decisions/0060-agent-tools-flake-history.md) for `flake-history`,
-[ADR-0061](decisions/0061-agent-tools-restack.md) for `restack`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-deterministic-tools-for-hosted-agents),
+[ADR-0027](decisions/agent-tools-github.md#adr-0027-a-pull-requests-failing-ci-jobs-for-agents),
+[ADR-0038](decisions/agent-tools-github.md#adr-0038-each-failed-ci-jobs-first-error-with-its-context) and
+[ADR-0071](decisions/agent-tools-github.md#adr-0071-every-common-ci-call-shape-answers) for `ci`,
+[ADR-0039](decisions/agent-tools.md#adr-0039-run-a-build-or-test-command-keep-its-log-print-a-summary) for `run`,
+[ADR-0040](decisions/agent-tools-github.md#adr-0040-a-pull-requests-open-review-items-checked-at-its-head) for `review`,
+[ADR-0041](decisions/agent-tools.md#adr-0041-the-tests-a-change-names) for `affected`,
+[ADR-0046](decisions/agent-tools.md#adr-0046-whether-a-change-only-moves-lines) for `moves`,
+[ADR-0047](decisions/agent-tools-fixes.md#adr-0047-a-merges-conflicts-dry-run) for `conflicts`,
+[ADR-0049](decisions/agent-tools-github.md#adr-0049-every-open-pull-request-on-one-line) for `prs`,
+[ADR-0057](decisions/agent-tools-fixes.md#adr-0057-a-releases-trigger-and-steps-dry-run-first) for `release`,
+[ADR-0058](decisions/agent-tools-fixes.md#adr-0058-a-pull-requests-fix-plan-dry-run-first) and
+[ADR-0059](decisions/agent-tools-fixes.md#adr-0059-a-pull-requests-fix-applied) for `fix-pr`,
+[ADR-0060](decisions/agent-tools-github.md#adr-0060-a-tests-or-jobs-ci-history-on-a-branch) for `flake-history`,
+[ADR-0061](decisions/agent-tools-fixes.md#adr-0061-restacking-a-branch-after-its-parent-squash-merged) for `restack`,
+[ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -195,6 +212,7 @@ python -m agent_tools findings <file> --repo <clone> [--commit <sha>]
 python -m agent_tools mutants <plan.json> --worktree <dir>   # --recover after a run that died
 python -m agent_tools where <symbol> [--repo <clone>] [--commit <sha>]
 python -m agent_tools ci <pr> [--repo .] [--superseded]   # failing jobs of each workflow's newest run, via gh
+python -m agent_tools ci <N|#N|url|run id> [--repo OWNER/NAME | --project P]   # a run id or URL reads its pull request; from another checkout, the default project's
 python -m agent_tools ci <pr> --errors   # also each job's failing step and a few lines around its first error, about 1 KB
 python -m agent_tools usage [--since YYYY-MM-DD] [--caller C]   # calls per caller; a tool's --caller C or AGENT_TOOLS_CALLER names it, else the git repository's name
 python -m agent_tools run [--log <file>] [--cwd <dir>] [--timeout 1800] -- <command> [args]   # full log to a file, about 1 KB of summary
@@ -210,13 +228,15 @@ python -m agent_tools fix-pr <pr> --apply   # runs that plan in the config's fix
 python -m agent_tools flake-history <case|job> [--branch main] [--runs 10] [--project P]   # each recent commit of the branch: pass or fail, the first red, whether pull request CI runs the job, one known-flakes line drafted and not written
 python -m agent_tools restack <branch> [--onto main] [--name N] [--project P]   # a stacked branch replayed onto main without the commits a squash merge already put there: kept and dropped commits, the first conflict's files, the old pull request; a dry run
 python -m agent_tools restack <branch> --apply   # pushes the replay to a fresh branch (no force, never main) and opens a pull request with the old title and body; never closes the old one
+python -m agent_tools brief --lane <name> --task-file <file> [--project <name>]   # the lane's start footer from the profile's lanes.json: the template with the lane, the task and the tools checkout; no model
+python -m agent_tools board set-row <key> <text> [--project <name>] [--apply] [--dry-run]   # one row of the coordination table, found by its first cell, replaced in place; refuses an unknown key or a file past its line limit; a tracked file is a dry run until --apply
 ```
 
 Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2 for each):
 
 - `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`: 1 when a test failed, a binary is stale, a finding fails a check or a mutant survived; `tests` also exits 2 when the log holds no run; `mutants` exits 3 when a mutated file could not be restored.
 - `where`: 1 when nothing at the commit defines the symbol.
-- `ci`: 1 when a workflow's newest run is red; 2 when the branch has no workflow runs.
+- `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
 - `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start.
 - `review`: 1 when an open item holds at the head; 2 when no review is posted.
 - `affected`: 1 when a changed file names no test.

@@ -11,9 +11,10 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import board as board_module  # noqa: E402
+from tasks import board_worktrees  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, SplitRule, load_project  # noqa: E402
-from test_tasks import FINDING, BoardTestCase, at, item, stamp  # noqa: E402
+from test_tasks import FINDING, BoardTestCase, _git, at, item, stamp  # noqa: E402
 
 POOL = "havne-sub-pool-"
 
@@ -168,3 +169,63 @@ class ClaimLeaseTests(BoardTestCase):
         self.assertEqual((view["workers"], view["fallbacks"][0]["why"]),
                          (["stdio"], "reserved for stdio"))
         self.assertFalse(self.board.end_fallback(read, "already ended"))
+
+
+class ClaimWorktreePruneTests(BoardTestCase):
+
+    def setUp(self):
+        super().setUp()
+        data = json.loads(self.projects.read_text(encoding="utf-8"))
+        data["projects"]["demo"]["worktrees"] = "trees"
+        self.projects.write_text(json.dumps(data), encoding="utf-8")
+        _git(self.work, "checkout", "-q", "--detach", self.base)
+
+    def made(self, caller=None):
+        _git(self.work, "checkout", "-q", "--detach", self.head)
+        args = {"caller": caller} if caller else {}
+        task_id = self.board.submit("second_read", "demo", self.head,
+                                    {"findings": [FINDING]}, **args)["task_id"]
+        _git(self.work, "checkout", "-q", "--detach", self.base)
+        tree = Path(self.board.claim(task_id, "lumo")["checkout"])
+        self.assertEqual(tree.name, f"board-claim-{self.head[:12]}")
+        return task_id, tree
+
+    def test_a_finished_task_removes_the_worktree_its_claim_made(self):
+        done, tree = self.made()
+        self.board.submit_result(done, "lumo", [item()])
+        self.assertFalse(tree.exists())
+        withdrawn, tree = self.made()
+        self.board.withdraw(withdrawn, "not needed")
+        self.assertFalse(tree.exists())
+
+    def test_a_worktree_stays_while_it_is_needed_or_not_clean(self):
+        task_id, tree = self.made()
+        other = self.board.submit("second_read", "demo", self.head,
+                                  {"findings": [FINDING]})["task_id"]
+        self.board.submit_result(task_id, "lumo", [item()])
+        self.assertTrue(tree.exists())
+        self.board.withdraw(other, "done with it")
+        self.assertFalse(tree.exists())
+        task_id, tree = self.made()
+        (tree / "scratch.txt").write_text("keep", encoding="utf-8")
+        self.board.submit_result(task_id, "lumo", [item()])
+        self.assertTrue(tree.exists())
+
+    def test_a_pull_request_reads_worktree_is_left_to_the_pr_prune(self):
+        task_id, tree = self.made(caller="pr-5")
+        self.board.submit_result(task_id, "lumo", [item()])
+        self.assertTrue(tree.exists())
+
+    def test_a_task_file_missing_a_key_is_skipped_by_the_prune(self):
+        task_id, tree = self.made()
+        for name, body in (("stray.json", {"task_id": "stray"}), ("list.json", [1])):
+            (self.board.dir / name).write_text(json.dumps(body), encoding="utf-8")
+        self.board.submit_result(task_id, "lumo", [item()])
+        self.assertFalse(tree.exists())
+
+    def test_no_task_file_is_read_when_no_claim_worktree_exists_at_the_commit(self):
+        task_id = self.board.submit("second_read", "demo", self.base,
+                                    {"findings": [FINDING]})["task_id"]
+        with mock.patch.object(board_worktrees, "_tasks") as scan:
+            self.board.withdraw(task_id, "not needed")
+        scan.assert_not_called()

@@ -12,6 +12,7 @@ OPEN, WARNING, LIGHT_ONLY, REACHED = "open", "warning", "light only", "budget re
 WARN_SHARE = 0.8
 MODEL_SLOT = "{model}"
 TOP_PRS = 3
+MAX_TOKENS_FLAG = "--max-tokens"
 
 
 class Limits(NamedTuple):
@@ -42,11 +43,110 @@ def limits(project: str, entry: dict) -> Limits:
     return Limits(float(daily), float(overflow), None if per_pr is None else float(per_pr))
 
 
+class Sample(NamedTuple):
+    """The shadow-only mode (ADR-0072): from since, the pool reads only heads
+    with a tribunal shadow copy, until its done reads cost usd."""
+    since: datetime
+    usd: float
+
+
+def sample(project: str, entry: dict) -> Optional[Sample]:
+    """The pool entry's shadow-only mode, None when off; raises ProjectError."""
+    on = entry.get("only_shadow_copied", False)
+    if not isinstance(on, bool):
+        raise ProjectError(f"project {project!r}: pool.only_shadow_copied takes true or false")
+    if not on:
+        return None
+    usd, since = entry.get("sample_usd"), entry.get("sample_since")
+    try:
+        start = datetime.fromisoformat(since)
+    except (TypeError, ValueError):
+        start = None
+    if not _dollars(usd) or usd <= 0 or start is None or start.tzinfo is None:
+        raise ProjectError(f"project {project!r}: pool.only_shadow_copied takes sample_usd, a "
+                           "positive number of dollars, and sample_since, a time with its UTC "
+                           "offset")
+    return Sample(start, float(usd))
+
+
+def sample_spent(rows: List[dict], since: datetime) -> float:
+    """The dollars of the ledger's done reads at or after since; raises
+    TaskError on a done read with no time, so an unreadable ledger claims nothing."""
+    total = 0.0
+    for e in rows:
+        if e.get("outcome") != "done":
+            continue
+        try:
+            when = datetime.fromisoformat(e["time"])
+            later = when >= since
+        except (KeyError, TypeError, ValueError):
+            raise TaskError(f"ledger entry of {e.get('task_id')} has no time with its UTC "
+                            "offset") from None
+        total += e["cost_usd"] if later else 0.0
+    return round(total, 4)
+
+
+class Price(NamedTuple):
+    """Dollars per million tokens."""
+    input: float
+    output: float
+    cache_read: float
+
+
+def prices(project: str, entry: dict, strong: str, light: str) -> Tuple[Tuple[str, Price], ...]:
+    """The pool entry's price table by model id prefix, () when it has none;
+    raises ProjectError on a bad price or a table that leaves the strong or
+    light model unpriced, so no call goes unpriced."""
+    table = entry.get("prices")
+    if table is None:
+        return ()
+    if not isinstance(table, dict) or not table:
+        raise ProjectError(f"project {project!r}: pool.prices takes a table of model id "
+                           "prefixes to prices")
+    out = []
+    for name, row in table.items():
+        cache = row.get("cache_read", row.get("input")) if isinstance(row, dict) else None
+        if not isinstance(row, dict) or not all(
+                _dollars(v) and v >= 0 for v in (row.get("input"), row.get("output"), cache)):
+            raise ProjectError(f"project {project!r}: pool.prices[{name!r}] takes input and "
+                               "output, and optionally cache_read, each zero or more dollars "
+                               "per million tokens")
+        out.append((name, Price(float(row["input"]), float(row["output"]), float(cache))))
+    for role, model in (("strong_model", strong), ("light_model", light)):
+        if price_of(tuple(out), model) is None:
+            raise ProjectError(f"project {project!r}: pool.prices names no price for {role} "
+                               f"{model!r}")
+    return tuple(out)
+
+
+def price_of(table: Tuple[Tuple[str, Price], ...], model: str) -> Optional[Price]:
+    """The price of the longest prefix of the model id in the table, or None."""
+    named = [(len(name), price) for name, price in table if model.startswith(name)]
+    return max(named, key=lambda m: m[0])[1] if named else None
+
+
+def usd(price: Price, usage) -> Optional[float]:
+    """The dollars of a model usage's token counts (inputTokens without the
+    cached ones, outputTokens, cacheReadInputTokens), None when they are not
+    counts."""
+    if not isinstance(usage, dict):
+        return None
+    counts = [usage.get(k, 0 if k == "cacheReadInputTokens" else None)
+              for k in ("inputTokens", "outputTokens", "cacheReadInputTokens")]
+    if not all(isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts):
+        return None
+    return round((counts[0] * price.input + counts[1] * price.output
+                  + counts[2] * price.cache_read) / 1_000_000, 6)
+
+
 class PoolSpec(NamedTuple):
     """A project's pool from projects.json: the command, with MODEL_SLOT
     where the model goes; the strong and light models; the paths that take
     the strong one; the prefix of each worker's name; the day's limits; and
-    whether a second model checks each blocker (pr_verify)."""
+    whether a second model checks each blocker (pr_verify); and the
+    shadow-only mode, or None; the price table by model id prefix, empty
+    when the command reports its own cost; and, for a single-call command,
+    estimate_from_prompt with the output figure of its --max-tokens."""
     command: Tuple[str, ...]
     strong: str
     light: str
@@ -54,6 +154,10 @@ class PoolSpec(NamedTuple):
     prefix: str
     limits: Limits
     check_blockers: bool = False
+    sample: Optional[Sample] = None
+    prices: Tuple[Tuple[str, Price], ...] = ()
+    estimate_from_prompt: bool = False
+    max_output_tokens: int = 0
 
 
 def pool_spec(board: Board, project: str) -> PoolSpec:
@@ -81,8 +185,34 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
     check = entry.get("check_blockers", False)
     if not isinstance(check, bool):
         raise ProjectError(f"project {project!r}: pool.check_blockers takes true or false")
+    from_prompt = entry.get("estimate_from_prompt", False)
+    if not isinstance(from_prompt, bool):
+        raise ProjectError(f"project {project!r}: pool.estimate_from_prompt takes true or false")
+    table = prices(project, entry, texts[0], texts[1])
+    max_out = max_output_tokens(command)
+    if from_prompt and table and not max_out:
+        raise ProjectError(f"project {project!r}: pool.estimate_from_prompt needs a positive "
+                           "output cap to price a failed call; add --max-tokens N to pool.command")
     return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
-                    limits(project, entry), check)
+                    limits(project, entry), check, sample(project, entry),
+                    table, from_prompt, max_out)
+
+
+def max_output_tokens(command: List[str]) -> int:
+    """The positive number after --max-tokens (or --max-tokens=N) in the
+    command, else 0."""
+    for i, arg in enumerate(command):
+        value = (arg.split("=", 1)[1] if arg.startswith(MAX_TOKENS_FLAG + "=")
+                 else command[i + 1] if arg == MAX_TOKENS_FLAG and i + 1 < len(command) else "")
+        if value.isascii() and value.isdigit() and int(value) > 0:
+            return int(value)
+    return 0
+
+
+def prompt_bound(text: str, max_output: int) -> dict:
+    """Token counts no read of this prompt can exceed: its UTF-8 bytes as
+    the input (a token is at least a byte), max_output as the output."""
+    return {"inputTokens": len(text.encode("utf-8")), "outputTokens": max_output}
 
 
 def configured(projects_file: Path, project: str) -> Optional[Limits]:

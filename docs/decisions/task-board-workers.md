@@ -1,0 +1,209 @@
+# Task Board Workers
+
+The headless worker pool's budget, ledger and and reply parsing.
+
+## ADR-0023: The Pool Reserves Its Reads' Estimates; the Budget Line Names the Cap
+
+Status: Superseded by ADR-0032 in a read's estimate; the rest stands
+Date: 2026-12-05
+Supersedes: ADR-0006
+
+The pool is the main token spend (about $3.35 for a strong-model read), so its
+spend is a ledger with a daily cap, and a pass counts reads in flight against it.
+
+**Ledger.** Each read with a model call adds one line to
+`<records>/worker_pool/<name>.costs.jsonl`, append-only: local time and day,
+task, pull request, poster, side, worker, model, outcome, calls, turns, dollars,
+model time and `estimated` (ADR-0032), summed over the read's calls. A call
+whose JSON has no numeric `total_cost_usd` fails, so no spend goes uncounted. A
+ledger line that is not an entry fails the pass, which claims nothing. Side A
+and side B (both first readers) count toward the day's budget.
+
+**Stages.** The pool entry takes `daily_usd`, a positive number, and
+`light_overflow_usd`, zero or more (zero when left out); without a valid
+`daily_usd` a pass claims nothing. Before claiming, a pass sums the ledger's
+lines for the local day (from local midnight):
+
+- `open` below 80% of `daily_usd`;
+- `warning` from 80%: the first pass of the day to see it logs one line and the
+  health file keeps the day in `warned_day`;
+- `light only` from `daily_usd`: only reads the light model takes are claimed,
+  and a line counts the strong-model reads left waiting;
+- `budget reached` from `daily_usd` plus `light_overflow_usd`: nothing is
+  claimed, and a line says so with the reads waiting.
+
+A read's model is chosen before the claim; a diff the pool cannot read takes the
+strong model, so it waits in `light only`. A running read finishes whatever the
+stage, so a day can end past a limit by the last read's cost. Reads past a limit
+stay open for any other worker.
+
+**Reservation.** A pass takes eligible reads in the board's claim order, up to
+its limit. The first read's stage is found from the day's spend; each read taken
+reserves its estimate, and each later read's stage is found from the spend plus
+the estimates reserved so far. A read that stage holds back waits for the next
+pass, and the pass logs `budget reserved: <n> reads wait on $<x> reserved for
+the reads in flight`. Only the pass's own reads are in flight: a pass holds the
+project's lock until its reads end. A read held back by a reservation keeps its
+fallback (ADR-0022); only the stage from the spend itself returns a fallback
+read to every worker.
+
+A read's estimate is its pull request's last full read on the same model: the
+last non-estimated ledger entry for that pull request and model whose task is
+the read (side A or B) that pr-submit's record names with `read` `full`.
+Without one, the median of the model's non-estimated entries over every day;
+without those, zero. A delta read or a re-read is estimated at its pull
+request's full read, which overstates it. A model with no entries reserves
+nothing for its first reads.
+
+**The budget line.** `pool budget <stage>: $<spent> of $<cap> cap ($<daily> +
+$<light> light) spent <day>, <n> reads at $<x> each; most on #<pr> $<x> (<n>
+reads), ...`. The cap is `daily_usd` plus `light_overflow_usd`, the parenthesis
+left out when the overflow is zero, and the list names the day's three costliest
+pull requests. The health file's `budget` holds the day, dollars, reads, dollars
+per read, stage, limits and `top_prs` (pull request, dollars, reads);
+`worker-pool-health` prints the line as `budget_line`. `pr-watch-service` reads
+the health file: while today's stage is past `open`, the pass's
+`last_pass.pool_budget` names it and the log gets one line each time the day or
+stage changes. `pr-actions` and `pr-watch-service` show the line past the
+warning share.
+
+## ADR-0032: A Failed Pool Call Is Counted
+
+Status: Accepted
+Date: 2026-12-05
+Supersedes: ADR-0023
+
+A call that ran and then failed (a timeout, a nonzero exit, output that is not
+JSON, an `is_error` reply, a reply from another model, one with no
+`total_cost_usd`) had no ledger entry, so the daily and per pull request caps
+undercounted real spend, and a reply whose item quote is not text raised out of
+the pass so no read of that pass reached the ledger.
+
+- **A started call counts.** Once the model command has started, a failed call
+  is a ledger call. It costs the `total_cost_usd` its output reports, when the
+  output is a JSON object with a number there; else `FAILED_CALL_USD` ($6.00
+  with no price table, ADR-0074) and the entry's `estimated` is true. A command
+  that could not start costs nothing. $6.00 is above every per-call cost the
+  ledger holds (strong median $3.91, max $5.88; light median $0.59, max $2.06),
+  so an estimated call never counts less than a real one did; the cap errs
+  toward stopping early.
+- **Every read is recorded.** Any exception in a read after its claim ends that
+  read as an error with the calls made so far; the pass goes on and writes the
+  ledger and the health file.
+- **The caps count it.** An estimated entry counts toward the day's spend and
+  its pull request's like any other. Every entry carries `estimated` (absent in
+  an older ledger line: false), and the log line says `$<x> estimated`.
+- **Estimates of later reads** (ADR-0023) leave out estimated entries.
+
+A pass of failing calls can reach the cap, which stops the pool for the day; each
+failed read's claim still lapses after its lease.
+
+## ADR-0064: The Pool Keeps the Replies the Parser Discarded
+
+Status: Accepted
+Date: 2026-12-11
+
+From 2026-12-03 to 2026-12-06, 9 reads ended in an error after the model call
+was paid for ($17.8 of $412): 8 were "the reply is not one JSON object" and 1
+"the note must be text of at most 2000 characters". The claim lapsed and the
+read ran again in full.
+
+**One object, found anywhere.** `worker_pool.parse` decodes every top-level JSON
+object in the reply, bare, fenced or among prose, and takes the one that holds
+an `items` list. Two objects with an `items` list, the same one twice included,
+is an error (`the reply holds more than one JSON object with an items list`):
+the pool never chooses between them. An object without an `items` list is not a
+candidate. No object keeps `the reply is not one JSON object`; objects but no
+`items` list keeps `the reply has no items list`. A reply cut off mid-object
+gives the second error, and no inner item is taken from it.
+
+**An over-long note is cut in the pool.** A note longer than `MAX_NOTE` (2,000)
+is cut to `MAX_NOTE` characters ending in ` [note cut]` and sent with the items.
+The board's limit and `kinds.note` stay, so a caller of `submit_result` still
+gets the refusal. A cut note can drop a file mention the board's note check
+looks for; the board's retry then asks for it.
+
+**Fail closed.** A reply with no usable answer sends nothing and leaves the claim
+to lapse; nothing is made up from a failed parse. The prompt, the model's output
+shape and the judge do not change.
+
+## ADR-0072: The Pool's Shadow-Only Mode Reads Shadow-Copied Heads Under a Sample Cap
+
+Status: Accepted
+Date: 2026-12-11
+
+The Forty-Second Measurement (ADR-0002) scores the tribunal's shadow reads
+against the pool's blockers on the same heads, so the pool's spend during its
+sample goes only to heads the tribunal also reads, and the sample has a fixed
+price.
+
+**The switch.** `"only_shadow_copied": true` in a project's `pool` entry turns
+the mode on, with `sample_usd`, a positive number of dollars, and
+`sample_since`, a time with its UTC offset. Off or left out, the pool claims
+as it does without the mode and the other two keys are not read. A mode with
+either key missing or malformed is a pool entry error, so the pool claims
+nothing.
+
+**Which reads.** In the mode a pass narrows the eligible reads, before the
+day's budget, to those whose pull request record at the read's commit names a
+tribunal shadow copy (ADR-0056); a read posted by anyone but pr-watch has no
+record and is not claimed; pr-watch's re-reads and blocker checks at a copied
+head are. A read left out that fell back to the pool after an
+expired claim returns to every worker with the reason `the pool reads only
+shadow-copied heads`.
+
+**The cap.** The sample's spend is the sum of the cost ledger's rows with
+outcome `done` at or after `sample_since`; a failed read's spend does not
+count. Once it reaches `sample_usd`, a pass claims nothing and logs one line,
+`sample cap reached: $<spent> of $<cap> spent on done reads since <since>; no
+read claimed, <n> wait`, and a read that fell back to the pool returns to
+every worker. The reads in flight when the cap is reached finish, so the sample can
+pass the cap by at most one pass of reads. A done row without a time that
+parses is a ledger error, and the pass claims nothing. The health file's
+`sample` holds the start, the cap and the spend so far.
+
+The board, its claims and the pool's prompt do not change.
+
+## ADR-0074: The Pool Can Read Through an OpenAI-Compatible Endpoint, Priced From Tokens
+
+Status: Accepted
+Date: 2026-12-11
+
+A hosted API with no CLI, such as Lumo's (OpenAI-compatible, a credit a
+dollar), reports no cost, so the pool needs a command for it and a price table.
+
+**The network boundary.** `scripts/openai_chat_cli.py` touches the network
+through `requests` only, beside `eval_harness/raw_call.py`, `mcp_server/` and
+`tasks/pr_github.py`; the pool only runs it. It posts stdin to
+`<base>/chat/completions` (`--base-url`, else `OPENAI_BASE_URL`) with the key
+from the variable `--key-env` names (never in an argument, a printed line or a
+record) and prints `result`, `is_error`, `modelUsage` (`inputTokens` without
+cached ones, `outputTokens`, `cacheReadInputTokens`).
+
+**Fail closed.** A request error, a status other than 200, a body without token
+counts or reply text, a missing key and an empty prompt exit nonzero: a failed
+read. An empty reply with usage still prints it, so the call is priced.
+
+**Prices.** `"prices"` in the `pool` entry maps model id prefixes to `input`,
+`output` and optional `cache_read` (default: `input`) dollars per million
+tokens, and must cover `strong_model` and `light_model`. A call, failed or not,
+costs its token counts at the longest matching prefix, not what the command
+reports; one without counts costs `FAILED_CALL_TOKENS` (1.6M) at its input
+price, `estimated`, not the $6.00 (ADR-0032): a cheap model's failures stay
+cheap. 1.6M bounds the dearest ledger call as uncached input ($3.19 light at $2
+list price, $5.88 strong at $4); dear output can cost more. `daily_usd`,
+`pr_daily_usd` and the sample cap (ADR-0072) hold unchanged.
+
+**A single-call command estimates from its prompt.** 1.6M comes from
+multi-turn reads; one request to a hosted endpoint costs far less (a Lumo read about
+$0.10 against $2.40 for 1.6M at $1.50). `"estimate_from_prompt": true` in the
+`pool` entry, for a command that makes one request, prices a failed call with
+no counts from the prompt `ask` sent: its UTF-8 bytes as input tokens (a token
+is at least a byte, so never an undercount) plus the command's `--max-tokens`
+(or `--max-tokens=N`) as output tokens, each at its price, `estimated`. With a
+price table the command must carry a positive `--max-tokens`, else the pool
+entry is an error naming the fix: an endpoint may emit more than any default,
+so a guessed cap could undercount. Tokens a failed call reported still
+price as above. Without the field the 1.6M rule stands; with no price table the
+field does nothing and $6.00 stands; a value that is not true or false is a pool
+entry error. The caps count the estimate as any ledger call.

@@ -3,7 +3,7 @@
 The judging machinery is codebase-independent: derived verdicts, schema
 validation, evidence-quoted blockers, the hedge check and fail-closed
 handling work on any diff ([design.md](design.md)). What belongs to one
-codebase is a profile ([ADR-0016](decisions/0016-project-profiles.md)): a
+codebase is a profile ([ADR-0016](decisions/repo-process.md#adr-0016-project-profiles)): a
 folder of data files under `profiles/` holding the reviewer's standards,
 the engineer's domain, the transcript's header and the layer rules.
 Adding a codebase means adding a folder and naming it in
@@ -22,7 +22,7 @@ and is the template.
    ```
 
    drafts the folder, the index and the `projects.json` entry with no
-   network and no model ([ADR-0051](decisions/0051-profile-init.md)).
+   network and no model ([ADR-0051](decisions/repo-process.md#adr-0051-a-drafted-profile-in-one-command)).
    The layer notes start generic, and the domain line carries a
    `[DRAFT: ...]` mark that reviews refuse until it is edited and the
    mark deleted. A layer's own rules are where reviews gain most.

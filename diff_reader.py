@@ -3,7 +3,7 @@ retrieval and its index-base check (retrieval.py) and the evidence
 check (adjudication.py). Pure: no I/O."""
 
 import re
-from typing import Dict, Iterator, List, Tuple
+from typing import Dict, Iterator, List, NamedTuple, Tuple
 
 DEV_NULL = "/dev/null"
 
@@ -72,6 +72,33 @@ def diff_paths(code_diff: str) -> List[str]:
     as it reads after the change. A deleted file has none."""
     return [text for tag, text in read_diff(code_diff)
             if tag == "+++" and text != DEV_NULL]
+
+
+class Hunk(NamedTuple):
+    path: str
+    old_path: str
+    lines: List[Tuple[str, str]]
+
+
+def hunks(code_diff: str) -> List[Hunk]:
+    """The diff's hunks in order, each with its file's paths and its
+    (tag, text) lines as read_diff yields them."""
+    out: List[Hunk] = []
+    old = new = DEV_NULL
+    cur = None
+    for tag, text in read_diff(code_diff):
+        if tag == "---":
+            old = text
+        elif tag == "+++":
+            new = text
+            cur = None
+        else:
+            if tag == "@@" or cur is None:
+                cur = Hunk(new if new != DEV_NULL else old, old, [])
+                out.append(cur)
+            if tag != "@@":
+                cur.lines.append((tag, text))
+    return out
 
 
 def base_blobs(code_diff: str) -> Dict[str, str]:

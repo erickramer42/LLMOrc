@@ -12,8 +12,9 @@ are part of the prompt (see PACK_FORMAT_VERSION).
 
 import re
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
+import pack_facts
 from diff_reader import IDENT, base_blobs, code_like, diff_paths, read_diff
 
 CONTEXT_FILE = "repo_context.json"
@@ -32,7 +33,8 @@ QUEUED_CONN_RE = re.compile(r"\bQt::(?:Blocking)?QueuedConnection\b")
 # limits below are part of the prompt. Bump PACK_FORMAT_VERSION (it feeds
 # debate.py's prompt_fingerprint) and PROMPT_VERSION together whenever any
 # of them changes what agents see.
-PACK_FORMAT_VERSION = "f3-diff-authoritative"
+PACK_FORMAT_BASE = "f3-diff-authoritative"
+PACK_FORMAT_VERSION = pack_facts.PACK_FORMAT if pack_facts.ENABLED else PACK_FORMAT_BASE
 
 # Presentation limits for model-facing pack lines.
 SNIPPET_LIMIT = 300      # one rendered call site
@@ -268,8 +270,9 @@ def _render(sections: list, budget: int) -> Tuple[str, int, list, bool]:
     return context_text, kept, line_ends, truncated
 
 
-def build_context_pack(code_diff: str, index: dict,
-                       budget: int = PACK_BUDGET) -> Tuple[str, dict]:
+def build_context_pack(code_diff: str, index: dict, budget: int = PACK_BUDGET,
+                       facts: Optional[bool] = None,
+                       read_base: Optional[pack_facts.BaseReader] = None) -> Tuple[str, dict]:
     """Retrieve indexed context for a given diff. Returns (context_text,
     pack_report). The pack_report holds the budget accounting, section
     counts (matches in 'sections', lines left after the caps and
@@ -292,11 +295,19 @@ def build_context_pack(code_diff: str, index: dict,
     3. Queued-connection call sites in the modified files
     4. Queued-connection call sites in files that define a referenced type
     5. Omitted entries
+
+    With facts on (default: LLMORCH_PACK_FACTS=1, ADR-0069) a DIFF FACTS
+    section of computed one-line facts follows the modified files, and the
+    format version is pack_facts.PACK_FORMAT. read_base reads a changed
+    file's base text by blob id (default: the repository named by
+    LLMORCH_PACK_FACTS_REPO, if set).
     """
+    facts = pack_facts.ENABLED if facts is None else facts
     report = {"budget": budget, "used": 0, "sections": {}, "entries": 0,
               "index_version": index.get("index_version"),
               "index_commit": index.get("source_commit"),
-              "format_version": PACK_FORMAT_VERSION, "error": None}
+              "format_version": pack_facts.PACK_FORMAT if facts else PACK_FORMAT_BASE,
+              "error": None}
 
     if not index.get("files"):
         report["error"] = "empty or missing index"
@@ -316,6 +327,9 @@ def build_context_pack(code_diff: str, index: dict,
     mod_files, file_lines = _file_lines(index, changed, removed)
     add_section("modified_files", "MODIFIED FILES (machine-written summaries "
                 "of the indexed version)", file_lines)
+    fact_lines = (pack_facts.diff_facts(code_diff, index, read_base or pack_facts.env_reader())
+                  if facts else [])
+    add_section("facts", pack_facts.SECTION_TITLE, fact_lines)
     type_hits, const_hits = _referenced_entries(index, ref_ids, changed, removed, omitted)
     add_section("types", "KNOWN TYPES",
                 [_type_line(t) for t in type_hits[:MAX_TYPES]])
@@ -341,7 +355,8 @@ def build_context_pack(code_diff: str, index: dict,
     # Matches per section; the caps and truncation decide what is shown.
     _count(report, {"modified_files": mod_files, "types": type_hits,
                     "constants": const_hits, "call_sites": call_sites,
-                    "related_call_sites": related_sites}, omitted, line_ends, kept)
+                    "related_call_sites": related_sites,
+                    **({"facts": fact_lines} if facts else {})}, omitted, line_ends, kept)
     report["truncated"] = truncated
 
     return (context_text, report)

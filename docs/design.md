@@ -4,7 +4,7 @@ How the system works and why. The models are the unreliable parts: each
 layer around them narrows what a model is asked, checks what it returns,
 or records what happened, and code decides. The numbers are in
 [results.md](results.md), every measurement in
-[ADR-0002](decisions/0002-adjudication-and-fp-remediation.md), every
+[ADR-0002](decisions/review-pipeline.md#adr-0002-rule-based-adjudication-and-false-positive-remediation), every
 folder in [file-map.md](file-map.md).
 
 ## The review tribunal
@@ -34,22 +34,22 @@ to the reviewer. Nothing unreadable reads as an approval.
 - **The task board** hands a read to another model (Lumo, or the
   headless worker pool under a daily budget) and checks every quote in
   the answer against the file at the commit before the submitter sees it;
-  a failing item goes back once ([ADR-0006](decisions/0006-task-board.md)).
+  a failing item goes back once ([ADR-0006](decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents)).
 - **Pull request reviews** turn a checked read into a GitHub review by
   fixed rules: approval only after green CI, a safety approval only from
   every file read in full, delta re-reads, frozen code, two first
   readers, refutations by hand, and stale REQUEST_CHANGES dismissed
-  ([ADR-0013](decisions/0013-pr-reviews.md)).
+  ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
 - **The MCP server** serves reviews as queued, resumable jobs with
   scoped tokens, tenants, an audit log and metrics, and checks another
   reviewer's findings without a model
-  ([ADR-0003](decisions/0003-mcp-server.md),
-  [ADR-0005](decisions/0005-verify-findings.md)).
+  ([ADR-0003](decisions/mcp-server.md#adr-0003-mcp-server),
+  [ADR-0005](decisions/review-pipeline-checks.md#adr-0005-checking-other-reviewers-findings)).
 - **The agent tools** answer what needs no model: log digests, stale
   binaries, a findings pre-check, mutants, `where`, CI errors, whether
   a range only moves lines, a merge's conflicts dry-run, and one line
   per open pull request
-  ([ADR-0007](decisions/0007-agent-tools.md), ADR-0038 to ADR-0041, ADR-0046, ADR-0047, ADR-0049).
+  ([ADR-0007](decisions/agent-tools.md#adr-0007-deterministic-tools-for-hosted-agents), ADR-0038 to ADR-0041, ADR-0046, ADR-0047, ADR-0049).
 
 ## The layers
 
@@ -91,6 +91,40 @@ Nothing is cached: a review is one sample of a nondeterministic process.
    counts, per-attempt telemetry, the retrieved context.
 10. **Many samples over one run,** each measurement's prediction and
     ship rule written before its first sample.
+
+## Limits that stand
+
+- **The window.** `NUM_CTX` 24576 holds the bridge fixture's prompt
+  (about 9.4K tokens) and a finished reply of about 10.1K; `NUM_PREDICT`
+  12288 ends a thinking loop, so a legitimate reply past it is cut and
+  retried. Diffs above about 30K characters are refused. Only debates use
+  these: the probe and the bake-off call the raw model at 16384,
+  uncapped, with no schema validation or hedge demotion
+  ([ADR-0001](decisions/review-pipeline.md#adr-0001-agent-tribunal-model-selection),
+  [ADR-0002](decisions/review-pipeline.md#adr-0002-rule-based-adjudication-and-false-positive-remediation)).
+- **A retry is another mode.** A reply regenerated after an invalid one
+  comes back with little or no thinking, so the scorers keep first
+  attempts only.
+- **Round 2 anchors on round 1.** Feedback gives the reviewer the
+  previous round's findings, and it mostly repeats them; engineer
+  concerns can bring back a blocker a clean round 1 had dropped. That is
+  why measurements score round 1.
+- **No early reject.** A round with no blocker converges (j2), but
+  nothing ends a debate early on a settled rejection (backlog #18). An
+  early exit can use round 1 only, since from round 2 on each agent reads
+  the other's findings and overlap is echo, and the engineer stored no
+  blocker in round 1 in the records through 2026-10-26, so both derived
+  verdicts rejecting never fires there. Verdict labels stay out of the
+  feedback: the judge ignores them, so they would anchor without
+  informing.
+- **The engineer's runaways are a prompt conflict.** Both on record
+  alternated between its persona (argue for shipping velocity) and the
+  rule that a demonstrable violation is a blocker; the fix is a prompt
+  change saying what to do on a violation, which bumps `PROMPT_VERSION`
+  and is measured first (backlog #20).
+- **Retrieval is partial.** Diff-only review caps recall; the pack holds
+  only what the indexer harvests, and its call sites miss
+  `Qt::AutoConnection` ones.
 
 ## Testing and evaluation
 

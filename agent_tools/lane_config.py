@@ -1,0 +1,63 @@
+"""A project's lanes.json: the start-footer template and the coordination table's place and limits."""
+
+import json
+import re
+
+PLACEHOLDER = re.compile(r"\{(\w+)\}")
+KNOWN = ("lane", "task", "tools_dir")
+BOARD_KEYS = ("file", "section", "max_lines", "max_line_chars")
+
+
+class LaneConfigError(Exception):
+    """The config is missing or cannot be used; the message names the fix."""
+
+
+def load(proj) -> dict:
+    """The project's lanes.json, checked: a template with {lane} and {task}, and a board."""
+    if proj.profile is None:
+        raise LaneConfigError(f"project {proj.name!r} names no profile: add a \"profile\" folder to its "
+                              f"projects.json entry and create lanes.json in it")
+    path = proj.profile / "lanes.json"
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except OSError:
+        raise LaneConfigError(f"no lanes.json in {proj.profile.name}: create it with a template "
+                              f"and a board") from None
+    except json.JSONDecodeError as exc:
+        raise LaneConfigError(f"{path.name} is not JSON: {exc}") from None
+    if not isinstance(config, dict):
+        raise LaneConfigError(f"{path.name} is an object with a template and a board")
+    _check_template(config.get("template"), path.name)
+    return config
+
+
+def _check_template(template, name: str) -> None:
+    if (not isinstance(template, list) or not template
+            or not all(isinstance(line, str) and line.strip() for line in template)):
+        raise LaneConfigError(f"{name}: template is a list of non-empty lines")
+    used = {m for line in template for m in PLACEHOLDER.findall(line)}
+    unknown = sorted(used - set(KNOWN))
+    if unknown:
+        raise LaneConfigError(f"{name}: template names {{{unknown[0]}}}; its placeholders are "
+                              f"{', '.join('{' + k + '}' for k in KNOWN)}: fix the template")
+    for needed in ("lane", "task"):
+        if needed not in used:
+            raise LaneConfigError(f"{name}: template lacks {{{needed}}}: add it to the template")
+
+
+def board(config: dict, name: str = "lanes.json") -> dict:
+    """The config's board section, checked."""
+    section = config.get("board")
+    if not isinstance(section, dict):
+        raise LaneConfigError(f"{name} has no board: add one with {', '.join(BOARD_KEYS)}")
+    missing = [k for k in BOARD_KEYS if k not in section]
+    if missing:
+        raise LaneConfigError(f"{name}: board lacks {', '.join(missing)}")
+    for key in ("file", "section"):
+        if not isinstance(section[key], str) or not section[key].strip():
+            raise LaneConfigError(f"{name}: board.{key} is a non-empty string")
+    for key in ("max_lines", "max_line_chars"):
+        value = section[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise LaneConfigError(f"{name}: board.{key} is a whole number, 1 or more")
+    return section

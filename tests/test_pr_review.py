@@ -601,6 +601,21 @@ class FlowTests(PullTestCase):
         self.assertEqual((out["review"]["event"], record["worktree"]), (APPROVE, str(tree)))
         self.assertIn("worktree_removed_utc", record)
 
+    def test_a_worktree_a_claim_made_is_pruned_once_the_review_posts(self):
+        self.configure(worktrees="trees")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertNotIn("worktree", rec)
+        _git(self.work, "checkout", "-q", "--detach", self.base)
+        self.answer(rec["task_id"], [], note="Read core/a.cpp (full).")
+        tree = Path(self.board.claim_worktree(rec["task_id"]))
+        self.assertEqual((tree.name, _git(tree, "rev-parse", "HEAD")),
+                         (f"board-claim-{self.head[:12]}", self.head))
+        proj = pr_review.github_project(self.board, "demo")
+        self.assertEqual(pr_review.prune_worktrees(self.board, proj), [])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(pr_review.prune_worktrees(self.board, proj), [f"removed {tree}"])
+        self.assertFalse(tree.exists())
+
     def test_a_fresh_read_replaces_a_failed_one_keeping_its_worktree(self):
         head = self.unchecked_out(self.head)
         self.fake.pull["head"]["sha"] = head
