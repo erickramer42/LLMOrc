@@ -14,7 +14,8 @@ KEYS = {"trunk": str, "append_only": list, "generated": dict, "format": dict, "f
         "autofix": list, "gate": dict}
 MARKER_SIZE = 15
 OPEN, BASE, SPLIT, CLOSE = "<" * MARKER_SIZE, "|" * MARKER_SIZE, "=" * MARKER_SIZE, ">" * MARKER_SIZE
-WAIVER = re.compile(r"^(?P<name>\S+)\s+(?P<until>\d{4}-\d{2}-\d{2})\s+(?P<id>\S+)")
+DAY = r"\d{4}-\d{2}-\d{2}"
+WAIVER = re.compile(rf"^(?P<name>\S+)\s+(?:{DAY}\s+)?(?P<until>{DAY})\s+(?P<id>(?!{DAY}(?:\s|$))\S.*?)\s*$")
 
 
 class FixPrError(Exception):
@@ -88,7 +89,8 @@ def split_hunks(text: str) -> list[Hunk]:
 
 
 def waivers(text: str | None) -> dict:
-    """{test name: (waived until YYYY-MM-DD, waiver id)} from a known-flakes list."""
+    """{test name: (waived until YYYY-MM-DD, waiver id)} from a known-flakes list: lines of case,
+    added, expiry, note (the id is the whole note) or of case, until, id."""
     found = (WAIVER.match(line) for line in (text or "").splitlines())
     return {m["name"]: (m["until"], m["id"]) for m in found if m}
 
