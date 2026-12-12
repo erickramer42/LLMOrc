@@ -31,7 +31,8 @@ RESTART_FILES = ("adjudication.py", "agent_client.py", "agent_tools/__init__.py"
                  "mcp_server/server.py", "mcp_server/task_tools.py", "mcp_server/tokens.py",
                  "mcp_server/tracing.py", "mcp_server/web.py", "pack_arith.py", "pack_facts.py",
                  "pack_guards.py", "profiles.py", "retrieval.py", "reviewer_prompt.py",
-                 "scripts/token_burn.py", "tasks/__init__.py", "tasks/cost_view.py", "tasks/pool_budget.py")
+                 "scripts/token_burn.py", "tasks/__init__.py", "tasks/board_worktrees.py",
+                 "tasks/cost_view.py", "tasks/pool_budget.py")
 Run = Callable[[List[str], Optional[dict]], subprocess.CompletedProcess]
 Hold = Callable[[], ContextManager[None]]
 
