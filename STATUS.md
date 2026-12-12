@@ -65,9 +65,10 @@ Each is registered in ADR-0002 with its prediction before any sample.
   median B/A 0.91, outside the predicted 0.55 to 0.85; stays at 1 slot.
 - **48th:** the DIFF FACTS pack on corpus v2 with the moved-deeper and
   demoted facts cut and the sibling fact rewritten (pack
-  `f6-diff-facts`), 9 fixtures by 5 runs; registered 2026-12-11, not
-  run. Ships at target recall 0.40, all-bug recall 0.25, at most 0.6
-  false blockers per run, valid share 32%.
+  `f6-diff-facts`), 9 fixtures by 5 runs; recorded 2026-12-11: target
+  recall 0.60, all-bug recall 0.236 (needs 0.25), 41% valid, 0.444
+  false blockers per run; not shipped. The cap and length facts find
+  their bugs; the rewritten profile fact still finds nothing.
 
 ## Known limitations
 
