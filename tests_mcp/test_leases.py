@@ -2,8 +2,10 @@
 
 import threading
 import time
+from unittest import mock
 
 from mcp_server.job_store import JobStore
+from mcp_server import jobs
 from mcp_server.jobs import ReviewQueue
 from test_durable import Crash, stored_job
 from test_server import DIFF, ServerTestCase
@@ -183,3 +185,64 @@ class SharedQueueTests(ServerTestCase):
                                                 "2026-12-11T00:00:00+00:00"))
         self.assertEqual(first.cancel(rid, "stdio"), "running")
         self.assertEqual(first.store.get(rid)["state"], "running")
+
+
+class WorkerSlotTests(ServerTestCase):
+
+    def queue(self, run=lambda *a, **k: {}, **kw):
+        return ReviewQueue(self.records, {"name": "mcp"}, run=run, poll_seconds=0.05,
+                           lease_seconds=LEASE, **kw)
+
+    def test_a_restart_without_a_worker_id_resumes_its_job_at_once(self):
+        clock = Clock()
+
+        def dies_after_round_one(*a, **k):
+            k["on_round"]([{"round": 1}])
+            raise Crash()
+        first = self.queue(dies_after_round_one, clock=clock)
+        first.start()
+        rid = first.submit("p", DIFF)
+        deadline = time.monotonic() + 10
+        while first.store.get(rid)["rounds"] is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        name = first.holder
+        first.stop()
+        resumed = []
+
+        def finish(*a, **k):
+            resumed.append(k["resume_rounds"])
+            return {}
+        second = self.queue(finish, clock=clock)
+        second.start()
+        self.assertEqual(second.holder, name)
+        second.join()
+        self.assertEqual(resumed, [[{"round": 1}]])
+        self.assertEqual(second.store.get(rid)["state"], "done")
+
+    def test_servers_alive_together_get_distinct_names_and_a_freed_slot_is_reused(self):
+        first, second = self.queue(), self.queue()
+        first.start()
+        with self.assertLogs(level="WARNING") as logged:
+            second.start()
+        self.assertNotEqual(first.holder, second.holder)
+        self.assertIn("slot 2", logged.output[0])
+        first.stop()
+        third = self.queue()
+        third.start()
+        self.assertEqual(third.holder, first.holder)
+        third.stop()
+        second.stop()
+
+    def test_a_given_name_is_kept_and_a_store_with_every_slot_held_gets_a_unique_name(self):
+        named = self.queue(holder="w1")
+        named.start()
+        self.assertEqual(named.holder, "w1")
+        with mock.patch.object(jobs, "MAX_SLOTS", 1):
+            held, extra = self.queue(), self.queue()
+            held.start()
+            with self.assertLogs(level="WARNING") as logged:
+                extra.start()
+        self.assertIn("all 1 worker slots", logged.output[0])
+        self.assertNotEqual(extra.holder, held.holder)
+        for q in (held, extra):
+            q.stop()

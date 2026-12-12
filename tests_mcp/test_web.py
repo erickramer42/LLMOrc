@@ -46,7 +46,7 @@ class WebTestCase(unittest.TestCase):
             self.release.wait(10)
             raise OSError("stopped")
         queue = ReviewQueue(self.records, {"name": "mcp"}, max_pending=8, run=held)
-        self.addCleanup(lambda: (self.release.set(), queue.join(10)))
+        self.addCleanup(lambda: (self.release.set(), queue.join(10), queue.stop()))
         server = build_server(Settings(records_dir=self.records, index_dir=self.tmp,
                                        tokens_file=store.path), queue, transport="http")
         self.client = TestClient(build_web_app(server, store))

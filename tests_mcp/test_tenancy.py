@@ -124,6 +124,7 @@ class QueueTests(unittest.TestCase):
         for tenant in ("red", "red", "red", "blue"):
             queue.submit("p", DIFF, tenant=tenant)
         queue.start()
+        self.addCleanup(queue.stop)
         queue.join()
         self.assertEqual(order, [("blue", "blue"), ("red", "red"), ("red", "red"),
                                  ("red", "red")])

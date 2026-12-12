@@ -147,10 +147,16 @@ its last round.
   queue length follow the shared store within that poll. A running job's
   `round` and `agent` are known to its holder only; a finished job's result
   is read from its record.
-- **Restart under a name.** A server started with `LLMORCH_WORKER_ID` takes
-  back at once the jobs leased to that name, so a lone server's restart does
-  not wait out its lease. The name is unique among live servers. Without it
-  the name is random per process, and a restart's jobs wait for the lease.
+- **Restart under a name.** A server takes back at once the jobs leased to
+  its name, so a lone server's restart does not wait out its lease. A server
+  started with `LLMORCH_WORKER_ID` uses that name, which must be unique among
+  live servers. Without it, `start` takes the lowest free worker slot of the
+  store (`worker-slot-N.lock` in the records directory, held with an OS
+  file lock) and is named host, store path digest and slot. The OS drops the
+  lock when the process ends, so a restart gets the same slot and name and
+  two live servers never share one; a server that finds a lower slot held
+  logs a warning. With every one of 16 slots held the name is random per
+  process, a warning is logged, and a restart's jobs wait for the lease.
 - **Cancel.** A queued review is canceled by an UPDATE that applies only
   while it is still queued. Otherwise `cancel_requested` is set and the
   holder reads it at its next checkpoint, so a cancel reaches a job another
@@ -162,6 +168,8 @@ its last round.
   database: of eight concurrent claims one wins; a live lease is not
   reclaimed and an expired one is, under a new token; a stale holder's
   checkpoint and finish are refused and its job is never finished by it; a
-  job whose holder died resumes from its checkpoint after the lease; two
+  job whose holder died resumes from its checkpoint after the lease, and a
+  restart with no worker id resumes it at once under the same slot name; live
+  servers get distinct slots; two
   running servers run each job once; a cancel reaches another server's job
   and does not end a job another server claimed.

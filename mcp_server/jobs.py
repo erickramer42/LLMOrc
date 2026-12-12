@@ -1,11 +1,14 @@
 """The review queue: one worker runs debates one at a time on the one GPU, each job leased to one server (ADR-0003, 0009, 0073)."""
 
+import hashlib
+import logging
 import os
 import socket
 import sqlite3
 import threading
 import time
 import uuid
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
@@ -22,6 +25,7 @@ QUEUED, RUNNING, DONE, FAILED, LOST, CANCELED = (
     "queued", "running", "done", "failed", "lost", "canceled")
 FINISHED = (DONE, FAILED, LOST, CANCELED)
 MAX_STARTS = 3
+MAX_SLOTS = 16
 LEASE_SECONDS = 900.0
 POLL_SECONDS = 2.0
 
@@ -68,14 +72,46 @@ def versions() -> dict:
             "models": dict(MODELS), "providers": dict(ROLE_PROVIDERS)}
 
 
+def _try_lock(handle) -> bool:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def take_slot(records_dir: Path):
+    """The lowest free worker slot of the job store: (holder name, lock
+    handle), the name the same for every server that takes that slot, or
+    (None, None) with all MAX_SLOTS held. The OS drops the lock when the
+    process ends, so a restarted server gets its slot back and two live
+    servers never share one."""
+    digest = hashlib.sha1(str(Path(records_dir).resolve()).encode("utf-8")).hexdigest()[:8]
+    for slot in range(1, MAX_SLOTS + 1):
+        handle = open(Path(records_dir) / f"worker-slot-{slot}.lock", "a+b")
+        if _try_lock(handle):
+            if slot > 1:
+                logging.warning("worker slots 1-%d of %s are held by live servers; this "
+                                "one uses slot %d", slot - 1, records_dir, slot)
+            return f"{socket.gethostname()}:{digest}:{slot}", handle
+        handle.close()
+    return None, None
+
+
 class ReviewQueue:
     """run is debate.run_debate or a stand-in with its signature; interface
     is stamped into every record; on_finish(job, result) sees each finished
     job, and on_trace(job, events, started_ns, ended_ns, result) each one
     this server ran, with the (time_ns, round, agent) of each agent call.
     holder names this server in the lease table (unique among live servers;
-    a restart that reuses it takes its own jobs back at once, else a random
-    name); a lease lasts lease_seconds past each checkpoint or agent call;
+    a restart that reuses it takes its own jobs back at once; without one,
+    start takes the lowest free worker slot of the store, whose name a
+    restart gets again, else a random name); a lease lasts lease_seconds past each checkpoint or agent call;
     poll_seconds is how often the store is read for other servers' jobs."""
 
     def __init__(self, records_dir: Path, interface: dict,
@@ -97,6 +133,8 @@ class ReviewQueue:
         self._last_tenant = ""
         self._busy = False
         self.holder = holder or f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        self._named = holder is not None
+        self._slot = None
         self._lease = lease_seconds
         self._poll = poll_seconds
         self._clock = clock
@@ -107,6 +145,14 @@ class ReviewQueue:
 
     def start(self) -> None:
         if self._worker is None:
+            if not self._named and self._slot is None:
+                self.records_dir.mkdir(parents=True, exist_ok=True)
+                name, self._slot = take_slot(self.records_dir)
+                if name:
+                    self.holder = name
+                else:
+                    logging.warning("all %d worker slots of %s are held; this server "
+                                    "has a name no restart reuses", MAX_SLOTS, self.records_dir)
             self._sync()
             self._worker = threading.Thread(target=self._work, name="review-worker",
                                             daemon=True)
@@ -349,6 +395,10 @@ class ReviewQueue:
             self._cond.notify_all()
         if self._worker is not None:
             self._worker.join(timeout)
+        if self._slot is not None:
+            with suppress(OSError):
+                self._slot.close()
+            self._slot = None
 
     def _next(self) -> Optional[str]:
         """The next job to run: round-robin across the tenants with queued

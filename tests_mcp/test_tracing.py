@@ -47,6 +47,7 @@ class JobTraceTests(unittest.TestCase):
         queue = ReviewQueue(records, {"name": "mcp"}, run=run, on_trace=tracer.job_done)
         rid = queue.submit("p", DIFF, request_id="req1", tenant="red")
         queue.start()
+        self.addCleanup(queue.stop)
         queue.join()
         spans = {s.name: s for s in exporter.get_finished_spans()}
         self.assertEqual(sorted(spans), ["call auto_engineer", "call reviewer", "review",
