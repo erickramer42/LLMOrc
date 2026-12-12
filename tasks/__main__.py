@@ -166,6 +166,11 @@ def _watch_parsers(sub) -> None:
     sc.add_argument("--project", required=True)
     sc.add_argument("--since", metavar="YYYY-MM-DD", help="a local date; earlier events are left out")
     sc.add_argument("--json", action="store_true", help="every figure and its source as JSON")
+    sc.add_argument("--main-ref", default=pr_scorecard.MAIN_REF, metavar="REF",
+                    help="the branch whose later fix commits are escape candidates")
+    sc.add_argument("--escape-labels", metavar="FILE",
+                    help='JSON {"escaped": [fix shas], "not_escaped": [fix shas]}; only these '
+                    "make an escaped count")
 
 
 def _pool_parsers(sub) -> None:
@@ -411,7 +416,8 @@ def main(argv=None) -> int:
         return _hand_off(board, args)
     if args.command == "pr-scorecard":
         try:
-            print(pr_scorecard.run(board, args.project, args.since, args.json))
+            print(pr_scorecard.run(board, args.project, args.since, args.json,
+                                  args.main_ref, args.escape_labels))
         except (TaskError, OSError, ValueError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 1

@@ -2,16 +2,18 @@
 
 import json
 import re
+from pathlib import Path
 from datetime import date, datetime, time, timezone
 from statistics import median
 from typing import Dict, List, Optional
 
-from tasks import pool_budget
+from tasks import pool_budget, pr_escapes
 from tasks.board import Board, TaskError
 from tasks.cost_view import STAMP, first_claim
 from tasks.pr_review import pr_records
 from tasks.projects import STDIO, ProjectError, load_project
 
+MAIN_REF = "origin/main"
 POOL, LUMO, TRIBUNAL, OTHER = "pool", "lumo (stdio)", "tribunal", "other"
 READERS = (POOL, LUMO, TRIBUNAL, OTHER)
 TRIBUNAL_PREFIX = "tribunal-"
@@ -19,7 +21,8 @@ CALLER = re.compile(r"(shadow-)?pr-(\d+)")
 EVENTS = ("APPROVE", "REQUEST_CHANGES", "COMMENT")
 ENDINGS = ("refuted_by_hand", "dropped_at_later_head", "still_open")
 NOT_DERIVABLE = {
-    "bugs_escaped_review": "no merged pull request is linked to a later bug in any record",
+    "bugs_escaped_review": "later fix commits are listed as candidates; an escape needs a hand "
+                           "label (--escape-labels)",
     "confirmed_by_hand": "a confirmation lives only in the posted body's Checked lines, and a "
                          "hand check's blockers are free text without file and quote",
     "push_and_open_times": "GitHub's push and open times are not stored; the clock starts when "
@@ -222,7 +225,23 @@ def _skipped(board: Board, project: str, since: Optional[datetime]) -> int:
                for r in rows)
 
 
-def scorecard(board: Board, project: str, since: Optional[date] = None) -> dict:
+def _escapes(board: Board, project: str, records: List[dict], tasks: List[dict],
+             prefix: Optional[str], since: Optional[datetime], ref: str,
+             labels: Optional[Path]) -> dict:
+    pool = {t["task_id"] for t in tasks
+            if reader((t.get("claim") or {}).get("worker"), prefix) == POOL}
+    approved = {pr: at for pr, at in pr_escapes.approved_by_pool(records, pool).items()
+                if since is None or _utc(at) >= since}
+    try:
+        found = pr_escapes.candidates(load_project(project, board.projects_file), ref, approved)
+        marks = pr_escapes.read_labels(labels) if labels else None
+    except ProjectError as exc:
+        return {"ref": ref, "error": str(exc)}
+    return {"ref": ref, "approved_by_pool": len(approved), **pr_escapes.summarize(found, marks)}
+
+
+def scorecard(board: Board, project: str, since: Optional[date] = None, ref: str = MAIN_REF,
+              labels: Optional[Path] = None) -> dict:
     """Every figure of the scorecard for the project's pull requests since a local date."""
     try:
         repo = load_project(project, board.projects_file).github
@@ -245,6 +264,7 @@ def scorecard(board: Board, project: str, since: Optional[date] = None) -> dict:
     for t in done + shadow:
         by_reader[reader((t.get("claim") or {}).get("worker"), prefix)] += 1
     ledger = pool_budget.ledger_path(board, project)
+    escapes = _escapes(board, project, records, tasks, prefix, start, ref, labels)
     return {
         "project": project, "repo": repo, "since": since.isoformat() if since else None,
         "prs_read": len({int(CALLER.fullmatch(t["caller"]).group(2)) for t in live
@@ -257,7 +277,9 @@ def scorecard(board: Board, project: str, since: Optional[date] = None) -> dict:
         "wait": _heads(tasks, posted(records), start),
         "lapsed": {**_lapsed(tasks, start), "heads_replaced_before_a_read": _skipped(board, project, start)},
         "hand_checks": _hand_checks(board, repo),
-        "not_derivable": NOT_DERIVABLE,
+        "escape_candidates": escapes,
+        "not_derivable": {k: v for k, v in NOT_DERIVABLE.items()
+                          if k != "bugs_escaped_review" or not escapes.get("labels")},
         "sources": {"records": str(board.dir.parent / "pr_reviews"), "board": str(board.dir),
                     "pool_ledger": str(ledger)}}
 
@@ -297,7 +319,21 @@ def show(card: dict) -> List[str]:
                  f"{la['heads_replaced_before_a_read']}  [board, pr_skipped]")
     lines.append("tasks " + ", ".join(f"{k} {v}" for k, v in la["task_states"].items())
                  + f"; withdrawn as the PR moved on {la['withdrawn_because_the_pr_moved_on']}  [board]")
+    lines += _escape_lines(card["escape_candidates"])
     lines += [f"not derivable, {k.replace('_', ' ')}: {why}" for k, why in card["not_derivable"].items()]
+    return lines
+
+
+def _escape_lines(esc: dict) -> List[str]:
+    if "error" in esc:
+        return [f"escape candidates not computed on {esc['ref']}: {esc['error']}"]
+    lines = [f"escape candidates on {esc['ref']}: {esc['candidate_fixes']} later fix commits blame to "
+             f"{esc['prs_with_candidates']} of {esc['prs_checked']} merged PRs the pool approved "
+             f"({esc['approved_by_pool']} approved); candidates, not escapes  [git, records]"]
+    lab = esc["labels"]
+    if lab:
+        lines.append(f"hand-labeled escapes {lab['escaped_fixes']} fixes in {lab['prs_with_an_escape']} "
+                     f"PRs, not escapes {lab['not_escaped_fixes']}, unlabeled {lab['unlabeled_candidates']}  [labels]")
     return lines
 
 
@@ -308,6 +344,7 @@ def parse_since(text: Optional[str]) -> Optional[date]:
         raise TaskError("--since takes a local date, YYYY-MM-DD") from None
 
 
-def run(board: Board, project: str, since_text: Optional[str], as_json: bool) -> str:
-    card = scorecard(board, project, parse_since(since_text))
+def run(board: Board, project: str, since_text: Optional[str], as_json: bool,
+        ref: str = MAIN_REF, labels: Optional[str] = None) -> str:
+    card = scorecard(board, project, parse_since(since_text), ref, Path(labels) if labels else None)
     return json.dumps(card, indent=2, ensure_ascii=False) if as_json else "\n".join(show(card))

@@ -1,0 +1,160 @@
+"""Candidate escaped bugs of merged pull requests the pool approved: later fix commits whose removed lines blame to the pull request (ADR-0068); local git and files, no model, no network."""
+
+import json
+import re
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+from tasks.projects import Project, ProjectError
+
+FIX = re.compile(r"fix(\([^)]*\))?!?:")
+SQUASHED = re.compile(r".*\(#(\d+)\)$")
+MERGED = re.compile(r"Merge pull request #(\d+)\b")
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? ")
+BLAME_LINE = re.compile(r"^([0-9a-f]{40}) \d+ \d+")
+SEP = "\x1f"
+LABEL_KEYS = ("escaped", "not_escaped")
+
+
+def approved_by_pool(records: List[dict], pool_tasks: Set[str]) -> Dict[int, str]:
+    """Pull requests whose last posted review is an approval from a record the
+    pool read, with that review's time."""
+    last: Dict[int, Tuple[str, str, str]] = {}
+    for rec in records:
+        rv = rec.get("review")
+        if isinstance(rv, dict) and rv.get("event"):
+            now = (rv["posted_utc"], rv["event"], rec.get("task_id") or "")
+            if rec["pr"] not in last or now > last[rec["pr"]]:
+                last[rec["pr"]] = now
+    return {pr: at for pr, (at, event, task) in last.items()
+            if event == "APPROVE" and task in pool_tasks}
+
+
+def merges(proj: Project, ref: str) -> Dict[int, str]:
+    """Each pull request's merge commit on the ref's first-parent line, from a
+    squash subject ending (#N) or a Merge pull request #N subject."""
+    out: Dict[int, str] = {}
+    for line in proj.git("log", "--first-parent", f"--format=%H{SEP}%s", ref).splitlines():
+        sha, _, subject = line.partition(SEP)
+        m = MERGED.match(subject) or SQUASHED.fullmatch(subject)
+        if m:
+            out.setdefault(int(m.group(1)), sha)
+    return out
+
+
+def pr_commits(proj: Project, merge: str) -> Set[str]:
+    """The commits a merge brought in: its second parent's side for a merge
+    commit, and the commit itself."""
+    parents = proj.git("rev-list", "--parents", "-n", "1", merge).split()[1:]
+    out = {merge}
+    if len(parents) > 1:
+        out.update(proj.git("rev-list", f"{parents[0]}..{parents[1]}").split())
+    return out
+
+
+def removed_ranges(diff: str) -> Dict[str, List[Tuple[int, int]]]:
+    """Old-side line ranges a zero-context diff removes or changes, by path."""
+    out: Dict[str, List[Tuple[int, int]]] = {}
+    path = None
+    header = False
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            header, path = True, None
+        elif header and line.startswith("--- "):
+            path = line[6:] if line.startswith("--- a/") else None
+        elif line.startswith("@@"):
+            header = False
+            m = HUNK.match(line)
+            count = int(m.group(2)) if m and m.group(2) is not None else 1
+            if m and path and count:
+                out.setdefault(path, []).append((int(m.group(1)), int(m.group(1)) + count - 1))
+    return out
+
+
+def blamed(proj: Project, fix: str) -> Set[str]:
+    """Commits that last touched the lines a fix removed or changed."""
+    try:
+        diff = proj.git("diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff",
+                        f"{fix}^", fix)
+    except ProjectError:
+        return set()
+    out: Set[str] = set()
+    for path, spans in removed_ranges(diff).items():
+        args = [x for a, b in spans for x in ("-L", f"{a},{b}")]
+        try:
+            text = proj.git("blame", "--porcelain", *args, f"{fix}^", "--", path)
+        except ProjectError:
+            continue
+        out.update(m.group(1) for m in map(BLAME_LINE.match, text.splitlines()) if m)
+    return out
+
+
+def _is_ancestor(proj: Project, old: str, new: str) -> bool:
+    try:
+        proj.git("merge-base", "--is-ancestor", old, new)
+        return True
+    except ProjectError:
+        return False
+
+
+def candidates(proj: Project, ref: str, approved: Iterable[int]) -> Dict[int, List[str]]:
+    """For each approved, merged pull request, the later fix commits on the ref
+    whose removed lines blame to it, oldest fix first."""
+    merged = {pr: m for pr, m in merges(proj, ref).items() if pr in set(approved)}
+    owner: Dict[str, int] = {}
+    for pr, merge in merged.items():
+        for sha in pr_commits(proj, merge):
+            owner[sha] = pr
+    out: Dict[int, List[str]] = {pr: [] for pr in merged}
+    if not merged:
+        return out
+    oldest = min(merged.values(), key=lambda m: int(proj.git("show", "-s", "--format=%ct", m)))
+    rows = proj.git("log", "--no-merges", "--reverse", f"--format=%H{SEP}%s",
+                    f"{oldest}..{ref}").splitlines()
+    for row in rows:
+        sha, _, subject = row.partition(SEP)
+        if not FIX.match(subject):
+            continue
+        for pr in sorted({owner[c] for c in blamed(proj, sha) if c in owner}):
+            if owner.get(sha) != pr and _is_ancestor(proj, merged[pr], sha):
+                out[pr].append(sha)
+    return out
+
+
+def read_labels(path: Path) -> Dict[str, Set[str]]:
+    """A labels file: {"escaped": [fix shas], "not_escaped": [fix shas]}."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ProjectError(f"labels file {path} is not readable JSON: {exc}") from None
+    if not isinstance(data, dict) or set(data) - set(LABEL_KEYS) or not all(
+            isinstance(data.get(k, []), list) and all(isinstance(s, str) and len(s) >= 7
+                                                      for s in data.get(k, []))
+            for k in LABEL_KEYS):
+        raise ProjectError('a labels file is {"escaped": [fix shas], "not_escaped": [fix shas]}, '
+                           "each sha at least 7 characters")
+    return {k: set(data.get(k, [])) for k in LABEL_KEYS}
+
+
+def _labeled(labels: Set[str], sha: str) -> bool:
+    return any(sha.startswith(s) for s in labels)
+
+
+def summarize(found: Dict[int, List[str]], labels: Optional[Dict[str, Set[str]]]) -> dict:
+    """The candidates per pull request and over the window; an escape count
+    only from labels."""
+    shas = sorted({s for v in found.values() for s in v})
+    out = {"prs_checked": len(found),
+           "prs_with_candidates": sum(bool(v) for v in found.values()),
+           "candidate_fixes": len(shas),
+           "per_pr": {str(pr): [s[:12] for s in v] for pr, v in sorted(found.items()) if v},
+           "labels": None}
+    if labels is not None:
+        escaped = [s for s in shas if _labeled(labels["escaped"], s)]
+        cleared = [s for s in shas if _labeled(labels["not_escaped"], s)]
+        out["labels"] = {
+            "escaped_fixes": len(escaped), "not_escaped_fixes": len(cleared),
+            "unlabeled_candidates": len(shas) - len(escaped) - len(cleared),
+            "prs_with_an_escape": sum(any(_labeled(labels["escaped"], s) for s in v)
+                                      for v in found.values())}
+    return out

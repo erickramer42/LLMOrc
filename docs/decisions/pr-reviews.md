@@ -7,11 +7,12 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 Status: Accepted
 Date: 2026-12-11
 
-`python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json]`
-prints one screen of production figures for a project's pull requests and
-reads only files: the task board's task records, the `pr_reviews` records and
-hand check records, `pr_skipped.jsonl` and the pool's cost ledger. It calls no
-model and no network. `--since` is a local date; every event before that
+`python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json]
+[--main-ref REF] [--escape-labels FILE]` prints one screen of production
+figures for a project's pull requests and reads only files and local git
+history: the task board's task records, the `pr_reviews` records and hand check
+records, `pr_skipped.jsonl`, the pool's cost ledger and the project clone's
+`git log`, `diff` and `blame`. It calls no model and no network. `--since` is a local date; every event before that
 midnight is left out. A hand count in STATUS goes stale; the scorecard does
 not.
 
@@ -36,11 +37,30 @@ Each line ends with the source it came from, so a reader can recount it.
 - **Lapsed or failed** are the board's task states, the reads withdrawn
   because the pull request moved on, and the heads replaced before a read.
 
-Four figures print as "not derivable" with the reason, never an estimate: bugs
-that escaped review (no record links a merged pull request to a later bug),
+- **Escape candidates** are the later fix commits on the main ref (default
+  `origin/main`, no fetch) for each pull request whose last posted review is an
+  approval from a record the pool read, since `--since`. A pull request's
+  commits are its squash commit (subject ending `(#N)`), or for a merge commit
+  (`Merge pull request #N`) the merge and its second parent's side. A fix is a
+  non-merge commit after the pull request whose subject has the Conventional
+  `fix` type, and a candidate for each pull request that `git blame` at the
+  fix's parent gives for a line the fix removed or changed (a pure addition
+  blames nothing); a pull request is never a candidate of its own commits. The
+  scorecard prints the candidate fix count, the pull requests holding one, and
+  per pull request the fix shas. A candidate is not an escape: a fix can repair
+  a later change, a refactor, or a bug the review could not have seen. An
+  escaped count prints only from `--escape-labels FILE`, a JSON object
+  `{"escaped": [fix shas], "not_escaped": [fix shas]}` (shas of at least 7
+  characters, labeled by hand), as the labeled escapes, the labeled
+  not-escapes, the unlabeled candidates and the pull requests with an escape;
+  with no file, bugs that escaped review stay "not derivable". With no clone or
+  ref, the line says so and the rest of the card prints.
+
+Figures that print as "not derivable" with the reason, never an estimate:
 blockers confirmed by hand (a confirmation lives only in the posted body, and a
 hand check's blockers are free text), GitHub's push and open times (not
-stored), and the cost of stdio and tribunal reads.
+stored), the cost of stdio and tribunal reads, and bugs that escaped review
+until a labels file gives their count.
 
 No prompt, kind, board or judge version changes.
 

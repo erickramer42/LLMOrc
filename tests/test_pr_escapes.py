@@ -1,0 +1,129 @@
+"""Tests of the escape candidates over a fixture git repository built in a temp directory (ADR-0068)."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import pr_escapes  # noqa: E402
+from tasks.projects import Project, ProjectError  # noqa: E402
+
+IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+         "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+
+class Repo:
+    def __init__(self, root: Path):
+        self.root = root
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *args):
+        out = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, check=True,
+                             env={**os.environ, **IDENT})
+        return out.stdout.decode("utf-8").strip()
+
+    def commit(self, subject, **files):
+        for name, text in files.items():
+            (self.root / name).write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", subject)
+        return self.git("rev-parse", "HEAD")
+
+
+class EscapeTests(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Repo(Path(tmp.name))
+        self.proj = Project(name="demo", root=Path(tmp.name))
+        r = self.repo
+        r.commit("chore: seed", seed="s\n")
+        self.pr1 = r.commit("feat(a): add a (#1)", a="a1\na2\na3\n")
+        self.pr2 = r.commit("feat(b): add b (#2)", b="b1\nb2\n")
+        r.git("checkout", "-q", "-b", "topic")
+        self.branch = r.commit("feat(c): add c", c="c1\nc2\n")
+        r.git("checkout", "-q", "main")
+        r.git("merge", "-q", "--no-ff", "-m", "Merge pull request #3 from o/topic", "topic")
+        self.fix_a = r.commit("fix(a): repair a2", a="a1\nA2\na3\n")
+        self.chore_b = r.commit("chore(b): reword b", b="b1\nB2\n")
+        self.add_only = r.commit("fix(b): append", b="b1\nB2\nb3\n")
+        self.fix_c = r.commit("fix(c)!: repair c1 and a3 (#4)", c="C1\nc2\n", a="a1\nA2\nA3\n")
+        self.fix_rm = r.commit("fix: drop c", c="")
+        (self.repo.root / "c").unlink()
+        r.commit("fix: remove file c (#5)")
+
+    def found(self, approved):
+        return pr_escapes.candidates(self.proj, "main", approved)
+
+    def test_a_later_fix_whose_removed_lines_blame_to_the_pr_is_a_candidate(self):
+        got = self.found([1, 2, 3, 4])
+        self.assertEqual(got[1], [self.fix_a, self.fix_c])
+        self.assertEqual(got[2], [])
+
+    def test_a_merge_commit_pull_request_owns_its_branch_commits(self):
+        self.assertEqual(self.found([3])[3], [self.fix_c, self.fix_rm])
+
+    def test_a_pull_request_is_not_a_candidate_of_itself(self):
+        got = self.found([1, 4])
+        self.assertEqual(got[4], [self.fix_rm])
+        self.assertIn(self.fix_c, got[1])
+
+    def test_only_merged_approved_pull_requests_are_checked(self):
+        self.assertEqual(sorted(self.found([1, 99])), [1])
+
+    def test_a_conventional_fix_type_is_required(self):
+        self.assertNotIn(self.chore_b, self.found([2])[2])
+        self.assertEqual(self.found([2])[2], [])
+
+    def test_added_lines_alone_blame_nothing(self):
+        self.assertNotIn(self.add_only, sum(self.found([1, 2, 3, 4]).values(), []))
+
+    def test_removed_ranges_read_the_old_side_of_zero_context_hunks(self):
+        diff = ("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -3,2 +3 @@\n-- not a header\n-b\n+c\n"
+                "@@ -9 +8,0 @@\n-d\n@@ -12,0 +12 @@\n+e\ndiff --git a/n b/n\n--- /dev/null\n+++ b/n\n"
+                "@@ -0,0 +1 @@\n+f\n")
+        self.assertEqual(pr_escapes.removed_ranges(diff), {"x": [(3, 4), (9, 9)]})
+
+    def test_approved_by_pool_takes_the_last_review_of_a_pool_read(self):
+        def rec(pr, task, event, at):
+            return {"pr": pr, "task_id": task, "review": {"event": event, "posted_utc": at}}
+        records = [rec(1, "t1", "APPROVE", "2026-12-05T10:00:00Z"),
+                   rec(1, "t2", "REQUEST_CHANGES", "2026-12-06T10:00:00Z"),
+                   rec(2, "t1", "REQUEST_CHANGES", "2026-12-05T10:00:00Z"),
+                   rec(2, "t1", "APPROVE", "2026-12-07T10:00:00Z"),
+                   rec(3, "t9", "APPROVE", "2026-12-07T10:00:00Z"),
+                   {"pr": 4, "task_id": "t1", "review": None}]
+        self.assertEqual(pr_escapes.approved_by_pool(records, {"t1", "t2"}),
+                         {2: "2026-12-07T10:00:00Z"})
+
+    def test_escapes_count_only_from_labels(self):
+        found = {1: ["aaaaaaa1", "bbbbbbb2"], 2: ["bbbbbbb2"], 3: []}
+        plain = pr_escapes.summarize(found, None)
+        self.assertEqual((plain["candidate_fixes"], plain["prs_with_candidates"], plain["labels"]),
+                         (2, 2, None))
+        marked = pr_escapes.summarize(found, {"escaped": {"bbbbbbb"}, "not_escaped": {"aaaaaaa"}})
+        self.assertEqual(marked["labels"], {"escaped_fixes": 1, "not_escaped_fixes": 1,
+                                            "unlabeled_candidates": 0, "prs_with_an_escape": 2})
+
+    def test_a_labels_file_is_checked(self):
+        path = self.repo.root / "labels.json"
+        for text in ("not json", "[]", '{"escaped": ["abc"]}', '{"escapes": []}'):
+            path.write_text(text, encoding="utf-8")
+            with self.subTest(text=text), self.assertRaises(ProjectError):
+                pr_escapes.read_labels(path)
+        path.write_text(json.dumps({"escaped": ["abcdef0"]}), encoding="utf-8")
+        self.assertEqual(pr_escapes.read_labels(path),
+                         {"escaped": {"abcdef0"}, "not_escaped": set()})
+
+
+if __name__ == "__main__":
+    unittest.main()
