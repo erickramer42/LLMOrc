@@ -10,6 +10,7 @@ from tasks.projects import worker_matches
 
 OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "withdrawn"
 FINISHED = (DONE, FAILED, WITHDRAWN)
+CLAIM_WORKTREE = "board-claim-{head}"
 POSTED_BY_PR = re.compile(r"pr-(\d+)")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 AGING_MINUTES = 240

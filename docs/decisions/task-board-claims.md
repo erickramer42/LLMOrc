@@ -230,6 +230,10 @@ read (stdio) failed this way on #229.
   unfinished; the last task to finish at the commit removes it. A worktree
   with changes or moved off the commit stays, and the board never forces a
   removal.
+- **Cheap and fail-soft.** The scan reads task files only when the project's
+  `worktrees` folder holds `board-claim-<sha12>` for the finished task's
+  commit; a finish with no such worktree reads nothing. A task file that is
+  not an object or lacks `commit`, `project`, `state` or `caller` is skipped.
 - **Unchanged.** The claim still refuses for uncommitted changes to a listed
   tracked file, and the rule files, hashes and checks do not move.
 

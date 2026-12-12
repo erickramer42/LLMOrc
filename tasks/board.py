@@ -36,7 +36,7 @@ import diff_reader
 from diff_reader import diff_paths
 from tasks import board_split, board_worktrees, kinds
 from tasks.board_files import _deny, _index_context, _read_diff, _Sources
-from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, RETRY,
+from tasks.board_records import (CLAIM_WORKTREE, CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, RETRY,
                                  STAMP, WITHDRAWN, TaskError, _bundle, _claim_order, _claims_row,
                                  _diff_stats, _finished_utc, _holds_row, _may_claim, _notes,
                                  _patterns, _since, _spec, _view)
@@ -49,7 +49,6 @@ MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
 LOCK_STALE_S = 30.0
 SIDES = ("A", "B")
-CLAIM_WORKTREE = "board-claim-{head}"
 
 
 def _code_hash() -> str:

@@ -11,6 +11,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import board as board_module  # noqa: E402
+from tasks import board_worktrees  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, SplitRule, load_project  # noqa: E402
 from test_tasks import FINDING, BoardTestCase, _git, at, item, stamp  # noqa: E402
@@ -214,3 +215,17 @@ class ClaimWorktreePruneTests(BoardTestCase):
         task_id, tree = self.made(caller="pr-5")
         self.board.submit_result(task_id, "lumo", [item()])
         self.assertTrue(tree.exists())
+
+    def test_a_task_file_missing_a_key_is_skipped_by_the_prune(self):
+        task_id, tree = self.made()
+        for name, body in (("stray.json", {"task_id": "stray"}), ("list.json", [1])):
+            (self.board.dir / name).write_text(json.dumps(body), encoding="utf-8")
+        self.board.submit_result(task_id, "lumo", [item()])
+        self.assertFalse(tree.exists())
+
+    def test_no_task_file_is_read_when_no_claim_worktree_exists_at_the_commit(self):
+        task_id = self.board.submit("second_read", "demo", self.base,
+                                    {"findings": [FINDING]})["task_id"]
+        with mock.patch.object(board_worktrees, "_tasks") as scan:
+            self.board.withdraw(task_id, "not needed")
+        scan.assert_not_called()
