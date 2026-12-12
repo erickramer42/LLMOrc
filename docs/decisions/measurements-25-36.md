@@ -4,7 +4,7 @@ The review pipeline's measurements M-25 to M-36: each prediction as registered, 
 
 ## M-25: The Engineer at Verdict Level (Offline)
 
-Status: Prediction and result committed together. Arm A passes offline, B fails. Confirmation sample not run.
+Status: Closed. Arm A passes offline and fails its confirmation sample (condition 2); it does not ship.
 Registered: 5b17a99bcfa0fd4441931d9a37cef5c6e95b0ca6
 
 Question: What round-1 verdict would a debate reach with `gpt-oss:20b` as engineer? No model call: laguna runs
@@ -21,10 +21,19 @@ Result (2026-10-27, 22 bug and 10 clean pairs), as misses, wrong-reason rejects,
 2, 2, 0.735; A 3, 0, 2, 0.788; B 6, 2, 2, 0.788; B-gemma 6, 2, 2, 0.735. A passes all four (recall +0.053, 0.003
 over its bar); B fails condition 1. A's wrong-reason rejects fell, not rose; recall missed +0.10.
 
-Decision: The confirmation sample, registered at 0908167a6ca1963d540e64632c21f29a613cb7c2, is 5 runs of each of
-the seven v1 fixtures per arm (control `laguna-xs-2.1`, today `gemma4:12b`, A `gpt-oss:20b`; judge
-`j11-addressed-text`) under the same four conditions; under 30 common triples voids it. Its prediction: recall
-+0.02 to +0.06, so condition 4 fails. If all hold, A ships as `MODELS["auto_engineer"] = "gpt-oss:20b"`.
+Confirmation sample, registered at 0908167a6ca1963d540e64632c21f29a613cb7c2: 5 runs of each of the seven v1
+fixtures per arm (control `laguna-xs-2.1`, today `gemma4:12b`, A `gpt-oss:20b`; judge `j11-addressed-text`) under
+the same four conditions; under 30 common triples voids it. Prediction: j11 flags nothing, 30+ triples, A's
+misses 1 to 3 lower, wrong rejects equal, recall +0.02 to +0.06, so condition 4 fails and A does not ship.
+
+Confirmation result (2026-12-11, five passes from b3d2555, model digests as the twenty-third's, labels at faa9f8b):
+34 common triples (24 bug, 10 clean; A's retried run 5 on `backoff_clamp_d1c20c0` excluded). As misses,
+wrong-reason rejects, wrong rejects, recall: today 8, 2, 2, 0.686; A 7, 2, 3, 0.773. A fails condition 2: its
+blocker on `ecu_support_7d297b4` (a race on `m_session`, which only the GUI thread touches) is a wrong reject no
+control blocker made. Recall +0.086 passes condition 4. j11 flagged no line. The wrong-reject and recall
+predictions missed; the rest held, and the outcome held for another condition.
+
+Decision: A does not ship; `MODELS["auto_engineer"]` stays `gemma4:12b`, and M-25 closes.
 
 ## M-26: Other Reviewers' Findings Under the Guardrails
 

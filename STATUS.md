@@ -38,7 +38,10 @@ Each is registered in ADR-0002 with its prediction before any sample.
 - **30th, 32nd, 33rd, 34th:** pull request read precision, Havne's
   context per call, delta re-reads, re-read refutations; samples
   accruing.
-- **25th:** its confirmation sample is registered and not yet run
+- **25th:** confirmation sample recorded 2026-12-11, 34 triples:
+  `gpt-oss:20b` as engineer misses 7 against 8 and recall +0.086, but
+  adds a wrong reject on a clean fixture (3 against 2); not shipped,
+  gemma stays
   ([M-25](docs/decisions/measurements-25-36.md#m-25-the-engineer-at-verdict-level-offline)).
 - **41st:** the corpus v2 baseline, 315 round-1 runs in three stages
   on forward diffs of the commits that brought each bug in; registered,
