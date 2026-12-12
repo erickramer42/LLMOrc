@@ -248,3 +248,51 @@ holds the day, the cap and the spend.
 
 **Fail closed.** The route's call is read as ADR-0074 reads one: a failed call
 costs its tokens or its prompt-based estimate, and leaves its claim to lapse.
+
+## ADR-0080: Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route
+
+Status: Accepted
+Date: 2026-12-12
+
+A pull request's reads see its heads, so a bug can land across a squash merge
+or a stack of pull requests where no read saw the change as it landed.
+`python -m tasks merge-review --project <name> [--since ISO] [--ref REF]
+[--dry-run]` reads once each commit on the main line's first-parent history
+(default `origin/main`, fetched first) committed in the window (default the
+last 24 hours), oldest first, as its change from its first parent. It never
+posts to GitHub and never gates; its findings feed the escape labels (ADR-0068).
+
+**The read.** Each merge is a `large_diff_read` at the merge commit, base its
+first parent, posted by `merge-review` and held for `merge-review-*`, so no
+other worker claims it. The pool's read (`worker_pool.read_one`: prompt, quote
+recheck, board checks, one retry) answers it through the pool's
+`uncopied_route` command and model (ADR-0077), whatever the shadow-only mode.
+Only checked blockers and concerns are findings. A merge with no checkout gets
+a worktree, removed after the read. A diff over the board's read cap, or with
+no change, is recorded `not read` with why; a merge read is never split.
+
+**The cap.** `"merge_review": {"daily_usd": <dollars>}` in the `pool` entry;
+without it or the route, the command names the fix and reads nothing. A read's
+calls are a pool ledger row with `route: "merge_review"`; the day's spend is
+those rows' dollars on the local day, failed reads included. At or past the cap
+before a read, the merge is `cap reached` and stays unread, so a run passes the
+cap by one read at most. The uncopied route's cap counts only its own rows; the
+pool's day budget, sample and dashboard stage count neither route; the uncopied
+route's estimate (ADR-0023) takes the model's rows of both. A row names no pull
+request, so the per pull request flag (ADR-0045) leaves it out.
+
+**Once per merge.** A done read writes `<records>/merge_reviews/<repo>_<sha12>.json`:
+the merge, its pull request (from the subject, as ADR-0068 finds it), the task,
+model, cost, and each finding's file, line, quote, claim and `named_in`: the
+review reads on the pull request's records with a checked finding in the same
+file quoting one of its lines (whitespace collapsed, 8 or more characters that
+are not spaces), `[]` for none, null with no record. A recorded merge is not
+read again. A read with no answer writes no record: its calls are priced as
+ADR-0074 prices them, an unfinished task is withdrawn, and the next run reads it.
+
+**Digest and notice.** A run appends to `<records>/merge_reviews/<project>_digest_<day>.txt`
+(local day) each merge's outcome and each finding's severity, file:line, whether
+the reviews named it, claim and quote, and sends one line to the project's inbox
+(`notify.inbox_file`) when its reads found anything. `--dry-run` fetches and
+lists what it would read, and writes nothing else. A run while another holds
+the merge-review lock prints `skipped`; a merge with no answer exits 1.

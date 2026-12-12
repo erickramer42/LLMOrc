@@ -117,6 +117,7 @@ The headless worker pool's budget, ledger and and reply parsing.
 - The Pool's Shadow-Only Mode Reads Shadow-Copied Heads Under a Sample Cap (0072)
 - The Pool Can Read Through an OpenAI-Compatible Endpoint, Priced From Tokens (0074)
 - The Pool Can Read Heads With No Shadow Copy Through a Side Route (0077)
+- Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route (0080)
 
 ## [Agent Tools](agent-tools.md)
 

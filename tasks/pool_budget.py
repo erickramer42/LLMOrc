@@ -15,6 +15,7 @@ TOP_PRS = 3
 MAX_TOKENS_FLAG = "--max-tokens"
 ROUTE = "uncopied"
 ROUTE_KEY = "uncopied_route"
+MERGE_ROUTE = MERGE_KEY = "merge_review"
 
 
 class Limits(NamedTuple):
@@ -193,6 +194,17 @@ def route(project: str, entry: dict) -> Optional[Route]:
     return Route(tuple(command), model, table, max_out, float(daily))
 
 
+def merge_cap(project: str, entry: dict) -> float:
+    """The day cap of merge-review's reads (ADR-0080); raises ProjectError
+    when the pool entry has none."""
+    raw = entry.get(MERGE_KEY)
+    daily = raw.get("daily_usd") if isinstance(raw, dict) else None
+    if not _dollars(daily) or daily <= 0:
+        raise ProjectError(f"project {project!r}: pool.{MERGE_KEY} takes "
+                           "{\"daily_usd\": <a positive number of dollars>}")
+    return float(daily)
+
+
 class PoolSpec(NamedTuple):
     """A project's pool from projects.json: the command, with MODEL_SLOT
     where the model goes; the strong and light models; the paths that take
@@ -216,8 +228,8 @@ class PoolSpec(NamedTuple):
     route: Optional[Route] = None
 
 
-def pool_spec(board: Board, project: str) -> PoolSpec:
-    """The project's pool entry, checked; raises ProjectError."""
+def pool_entry(board: Board, project: str):
+    """The project's pool entry as written; raises ProjectError when it has none."""
     path = Path(board.projects_file or projects_path())
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))["projects"][project]["pool"]
@@ -225,6 +237,12 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
         entry = None
     if entry is None:
         raise ProjectError(f"project {project!r} has no pool in {path.name}")
+    return entry
+
+
+def pool_spec(board: Board, project: str) -> PoolSpec:
+    """The project's pool entry, checked; raises ProjectError."""
+    entry = pool_entry(board, project)
     command = command_of(project, entry, "pool")
     texts = [entry.get(k) for k in ("strong_model", "light_model", "workers")]
     if not all(isinstance(t, str) and t.strip() for t in texts):
@@ -377,10 +395,11 @@ def today(path: Path, when: datetime, limits: Limits) -> dict:
             "light_overflow_usd": limits.light_overflow_usd, "top_prs": costliest(rows)}
 
 
-def route_spent(rows: List[dict], when: datetime) -> float:
-    """The day's dollars of the side route's rows, failed reads included."""
+def route_spent(rows: List[dict], when: datetime, name: str = ROUTE) -> float:
+    """The day's dollars of the named route's rows, failed reads included."""
     day = day_of(when)
-    return round(sum(e["cost_usd"] for e in rows if e.get("route") and e["day"] == day), 4)
+    return round(sum(e["cost_usd"] for e in rows
+                     if e.get("route") == name and e["day"] == day), 4)
 
 
 def describe(budget: dict) -> str:

@@ -565,12 +565,12 @@ def pr_flags(board: Board, project: str, cap: Optional[float], by_pr: Dict[int, 
     if not new:
         return [], {"day": day, "prs": done}
     texts = [f"#{n} passed ${cap:.0f} today: ${by_pr[n]:.2f} in pool reads" for n in new]
-    why = _send_flags(board, project, texts)
+    why = send_inbox(board, project, texts)
     lines = [f"pull request flag: {t}" + (f" (not sent: {why})" if why else "") for t in texts]
     return lines, {"day": day, "prs": sorted(done + new)}
 
 
-def _send_flags(board: Board, project: str, texts: List[str]) -> str:
+def send_inbox(board: Board, project: str, texts: List[str]) -> str:
     """Sends the texts to the project's inbox; returns why not, or ""."""
     try:
         where = pr_notify.inbox_file(board, project)

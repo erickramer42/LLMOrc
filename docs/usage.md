@@ -122,6 +122,7 @@ python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # o
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap
 python -m tasks worker-pool-health --project <name>                          # exit 1 with the problems; the budget line
 python -m tasks tribunal-worker --project <name>                             # a local debate answers one read held for tribunal*
+python -m tasks merge-review --project <name> [--since ISO] [--ref origin/main] [--dry-run]   # one cold read of each commit merged in the last day
 python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a second model's check of stored blockers
 python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
@@ -172,6 +173,11 @@ which that field requires with a price table
 mode is on, the heads with no shadow copy through a hosted endpoint under its own day
 cap, never a copied head
 ([ADR-0077](decisions/task-board-workers.md#adr-0077-the-pool-can-read-heads-with-no-shadow-copy-through-a-side-route)).
+`merge-review` reads each merged commit once through that route's command and
+model, whatever the shadow-only mode, under `"merge_review": {"daily_usd": 5}`
+in the `pool` entry, its own ledger key; it posts nothing, keeps a record per
+merge and a dated digest, and sends one inbox line when it finds anything
+([ADR-0080](decisions/task-board-workers.md#adr-0080-each-commit-merged-to-the-main-line-gets-one-cold-read-through-the-side-route)).
 
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):
@@ -181,6 +187,8 @@ schtasks /Create /TN "llmorch pr-watch <name>" /SC MINUTE /MO 5 /RU %USERNAME% /
   /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" pr-watch-service --project <name> --drafts"
 schtasks /Create /TN "llmorch worker-pool <name>" /SC MINUTE /MO 2 /F ^
   /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" worker-pool --project <name>"
+schtasks /Create /TN "llmorch merge-review <name>" /SC DAILY /ST 02:30 /F ^
+  /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" merge-review --project <name>"
 schtasks /Create /TN "llmorch ci-watch <name>" /SC MINUTE /MO 1 /F ^
   /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" ci-watch --project <name>"
 schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^

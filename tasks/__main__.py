@@ -8,8 +8,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (board_handoff, pool_budget, pr_actions, pr_ci, pr_hand_check, pr_notify,
-                   pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
+from tasks import (board_handoff, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
+                   pr_notify, pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
 from tasks.pr_github import GitHub
@@ -189,6 +189,17 @@ def _pool_parsers(sub) -> None:
     tw = sub.add_parser("tribunal-worker", help="Answer one read held for a tribunal worker "
                         "with a local debate")
     tw.add_argument("--project", required=True)
+    mr = sub.add_parser("merge-review", help="Read each commit merged to the main line in the "
+                        "window once, through the pool's side route under its own day cap")
+    mr.add_argument("--project", required=True)
+    mr.add_argument("--since", type=datetime.fromisoformat, metavar="ISO",
+                    help=f"the window's start (default: {merge_review.WINDOW_HOURS} hours ago)")
+    mr.add_argument("--ref", default=merge_review.REF,
+                    help="the main line, fetched first when origin/<branch>")
+    mr.add_argument("--dry-run", action="store_true",
+                    help="say what would be read; no read, record, ledger row or digest")
+    mr.add_argument("--timeout", type=float, default=worker_pool.CALL_TIMEOUT_S,
+                    help="seconds one model call may take")
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
@@ -285,6 +296,20 @@ def _pool(board: Board, args) -> int:
         return 1
     print(json.dumps(health, indent=2, ensure_ascii=False))
     return 0 if health["last_pass"]["result"] == pr_service.OK else 1
+
+
+def _merge_review(board: Board, args) -> int:
+    try:
+        out = merge_review.run_pass(board, args.project, args.since, args.ref, args.dry_run,
+                                    timeout=args.timeout)
+    except pr_service.Busy as exc:
+        print(json.dumps({"skipped": str(exc)}))
+        return 0
+    except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 1 if merge_review.failed(out) else 0
 
 
 def _health(board: Board, args) -> int:
@@ -408,6 +433,8 @@ def main(argv=None) -> int:
         return _pool(board, args)
     if args.command == "tribunal-worker":
         return _tribunal(board, args.project)
+    if args.command == "merge-review":
+        return _merge_review(board, args)
     if args.command == "pr-notify-inbox":
         return _inbox(board, args.project, args.to)
     if args.command in ("ci-wait", "ci-watch"):
