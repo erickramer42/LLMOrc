@@ -417,17 +417,26 @@ class CorpusTests(NoSleep):
             ("twenty-fourth gpt-oss:20b, second arm",
              ("measurement_round1_20261027_165[5-9]*.json",
               "measurement_round1_20261027_17*.json"), "reviewer", (35, 27, 16)),
+            ("twenty-fifth confirmation control",
+             ("measurement_round1_20261212_0[34]*.json",), "reviewer", (35, 35, 25)),
+            ("twenty-fifth confirmation gemma4:12b",
+             ("measurement_engineer_20261212_0[34]*.json",), "auto_engineer", (35, 10, 10),
+             "gemma4:12b"),
+            ("twenty-fifth confirmation gpt-oss:20b, retried ada897 excluded",
+             ("measurement_engineer_20261212_0[34]*.json",), "auto_engineer", (34, 15, 11),
+             "gpt-oss:20b"),
         ]
         checked = 0
-        for name, globs, role, expected in arms:
+        for name, globs, role, expected, *model in arms:
             records = sorted(p for g in globs
                              for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
             if not records:
                 continue
             path = corpus.LABELS_PATH if role == "reviewer" else corpus.ENGINEER_LABELS_PATH
             labels = json.loads(path.read_text(encoding="utf-8"))
-            s = corpus.labeled_summary(corpus.score_records(
-                common.load_records([str(p) for p in records]), self.manifest, role), labels)
+            chosen = [r for r in common.load_records([str(p) for p in records])
+                      if not model or r[1]["metadata"]["models_used"]["auto_engineer"] == model[0]]
+            s = corpus.labeled_summary(corpus.score_records(chosen, self.manifest, role), labels)
             self.assertEqual(s["unlabeled"], [], name)
             self.assertEqual((s["pooled"]["runs"], s["pooled"]["stored"], s["pooled"]["valid"]),
                              expected, name)

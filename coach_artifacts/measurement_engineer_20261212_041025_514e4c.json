@@ -1,0 +1,134 @@
+{
+  "metadata": {
+    "debate_id": "engineer_20261212_041025_514e4c",
+    "created_utc": "2026-12-12T04:11:02.186088+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "laguna-xs-2.1",
+      "auto_engineer": "gpt-oss:20b"
+    },
+    "providers_used": {
+      "code_reviewer": "ollama",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_engineer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 14083,
+      "estimated_tokens": 4695,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 1942,
+      "sections": {
+        "modified_files": 2,
+        "types": 3,
+        "constants": 1,
+        "call_sites": 2,
+        "related_call_sites": 0,
+        "omitted": 1
+      },
+      "entries": 8,
+      "index_version": "idx_20261024_014114",
+      "index_commit": "4a86231a682f4017acd0b8303150dbb8341c42f9",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 2,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 2,
+        "types": 3,
+        "constants": 1,
+        "call_sites": 2,
+        "related_call_sites": 0,
+        "omitted": 1
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus/connect_start_4a86231/repo_context.json",
+      "sha256": "0e901ed7293cc31ff508f7340a499475a999a68b0edf64685291a259b1679e58",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qttunebridge.cpp] (bridge): File/layer: app/qttunebridge.cpp | Qt6 Core, app layer, C++17\n[app/qttunebridge.h] (bridge): File/layer: app/qttunebridge.h | Qt6 Core, app layer, C++17\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_frame_t (struct): typedef struct qttune_frame { uint64_t timestamp_us; uint32_t arbitration_id; uint16_t channel_id; uint16_t data_length; uint8_t data[64]; uint32_t flags; uint32_t reserved; } qttune_frame_t;  // Frame structure \u2014 POD only, no pointers. Layout is pinned by the assertions below: 88 bytes, no hidden padding on any supported platform (ADR-0006).\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7, QT_ERR_VEHICLE_TIMEOUT = 8, QT_ERR_TRANSPORT_HARD_FAILURE = 9, QT_ERR_REQUEST_FAILED = 10, } qttune_status_t;  // Status codes - append-only evolution for ABI stability\n\n--- CONSTANTS ---\nMaxInFlightFrames = 1000 (const)\n\n--- QUEUED CONNECTION CALL SITES (indexed line numbers) ---\n[app/qttunebridge.cpp:563] QMetaObject::invokeMethod(self, [self]() { calls: m_dropNotifyPending.store, notifyDropped }, Qt::QueuedConnection);\n[app/qttunebridge.cpp:583] QMetaObject::invokeMethod(self, [self, copy]() { calls: m_inFlightFrames.fetch_sub, handleFrameInternal }, Qt::QueuedConnection);  // Lifetime contract: invoking with `self` as context object means the queued lambda is dropped if the bridge is destroyed before it runs. DO NOT change to a\u2026\n\n--- OMITTED (indexed entries this diff removes or rewrites) ---\nqueued call site in app/qttunebridge.cpp using core_err, m_pendingSession, startSession"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "8e76794ac4946aab"
+  },
+  "inputs": {
+    "proposal": "Bridge connect: connectCoreOnly creates, registers and starts the session on the connect thread and hands it to the queued GUI completion through the lambda capture; drop the pending-session member and startSession. The signal model updates only subscribed rows, so the Live checkbox gates both the plot and the value.",
+    "original_proposal": "Bridge connect: connectCoreOnly creates, registers and starts the session on the connect thread and hands it to the queued GUI completion through the lambda capture; drop the pending-session member and startSession. The signal model updates only subscribed rows, so the Live checkbox gates both the plot and the value.",
+    "header_artifact": false,
+    "file_path": "app/qttunebridge.cpp",
+    "layer": "bridge",
+    "diff_sha256": "f942c8200795e7c911cd7d5349c92d5f6979cce3a0b3e8b13c0dfc7b40cadd69",
+    "diff_chars": 7852,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "auto_engineer": {
+          "verdict": "reject",
+          "blockers": [
+            "Missing applyConnectedState call after successful connectCoreOnly in connectSession (lines ~389-393) and connectSessionAsync (lines ~460-478), violating the contract that GUI state must be applied after session start."
+          ],
+          "concerns": [
+            "Domain correctness risk: without applying connected state, the UI may display stale or incomplete vehicle data, impacting safety.",
+            "Extensibility risk: removal of pendingSession atomic and related API may break tests or future manufacturer plugin logic that relies on session lifecycle hooks.",
+            "Regulatory documentation gap: the new behavior removes explicit startSession step, requiring updated safety documentation to reflect the new connection flow.",
+            "connectSessionAsync lambda no longer logs or propagates errors returned by connectCoreOnly, potentially hiding connection failures."
+          ],
+          "questions": [
+            "Is the omission of applyConnectedState intentional, or was it an oversight during refactor?",
+            "How will error handling be exposed to the GUI after connectCoreOnly succeeds but startSession logic is removed?",
+            "Will the removal of pendingSession atomic affect any downstream components or tests that currently depend on it?"
+          ],
+          "reasoning": "The code removes critical GUI state application and error propagation, which are demonstrable violations of the intended connection workflow."
+        },
+        "hedge_demotions": {
+          "engineer_demoted": 1
+        },
+        "telemetry": {
+          "auto_engineer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 12537,
+              "prompt_eval_count": 3233,
+              "eval_count": 1407,
+              "thinking_chars": 5608,
+              "content_chars": 1466,
+              "done_reason": "stop",
+              "wall_s": 36.65,
+              "outcome": "ok",
+              "provider": "ollama",
+              "reply": "{\n    \"verdict\": \"reject\",\n    \"blockers\": [\n        \"Missing applyConnectedState call after successful connectCoreOnly in connectSession (lines ~389-393) and connectSessionAsync (lines ~460-478), violating the contract that GUI state must be applied after session start.\",\n        \"connectSessionAsync lambda no longer logs or propagates errors returned by connectCoreOnly, potentially hiding connection failures.\"\n    ],\n    \"concerns\": [\n        \"Domain correctness risk: without applying connected state, the UI may display stale or incomplete vehicle data, impacting safety.\",\n        \"Extensibility risk: removal of pendingSession atomic and related API may break tests or future manufacturer plugin logic that relies on session lifecycle hooks.\",\n        \"Regulatory documentation gap: the new behavior removes explicit startSession step, requiring updated safety documentation to reflect the new connection flow.\"\n    ],\n    \"questions\": [\n        \"Is the omission of applyConnectedState intentional, or was it an oversight during refactor?\",\n        \"How will error handling be exposed to the GUI after connectCoreOnly succeeds but startSession logic is removed?\",\n        \"Will the removal of pendingSession atomic affect any downstream components or tests that currently depend on it?\"\n    ],\n    \"reasoning\": \"The code removes critical GUI state application and error propagation, which are demonstrable violations of the intended connection workflow.\"\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-12T04:11:02.186022+00:00"
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.corpus"
+  }
+}

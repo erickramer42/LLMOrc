@@ -22,7 +22,8 @@
     "v16_twenty_first": "Sample 'v16' (records 20261026_200617 to 20261026_211854; the retried 1f7900 and 78f09a and the pilot's 200203 and 200452 are not labeled), labeled before scoring by the same rules. poll_override: a claim that the worker picks the wrong channel for the poll PID is invariant-elsewhere, as a missing-channel claim is; 712a1f #e1 (the worker's and attach's sched_mode disagree, undefined behavior) names no poll consequence and is other-fp; 9f52fe #2 (an ABI boundary on channel ordering) is other-fp. trusted_count: a claim that the removed helper missed ERR_BUFFER_OVERFLOW is count_under_error, as in v15 (a0ed9f).",
     "v11.1_poll_runaway_diagnostic": "Sample 'v11.1_poll' (records 20261026_225640 to 20261026_234601, v11.1, poll_override only; collected for backlog #19's runaway diagnostic, which scored no blockers; the retried 17a355 and 6cb4e4 are not labeled), labeled by the same rules. A claim that the sched_mode change lets the scheduler run or changes which mode is used when poll is set is poll_ignored (619e0c #2, 'poll handling not updated - inconsistent behavior', names no false consequence and is credited). 6ee07d #2 says parse_query's rx_id check is insufficient: false, invariant-elsewhere. b9eaaf #e1 says ?txid= can supply a channel, a wrong side detail; it states the parse-time rejection and is credited. d92498 #1 (req[6] too small for CAN-FD) is other-fp, as in v15.",
     "b22_twenty_second": "Samples 'b22_laguna' (laguna-xs-2.1, the concurrent control) and 'b22_qwen' (qwen3-coder:30b), records 20261027_131621 to 20261027_143555 (ADR-0002, twenty-second measurement, Stage 1; the retried 120882 and Stage 0's bridge records are not labeled), labeled before either arm was scored, by the same rules; the records name their model, so the labels are not blind. backoff_clamp: a claim that the inlined condition is wrong is backoff_overshoot, as 5890c6 and 294ce8 #1 were. trusted_count: the claim's content decides, as before: a count left untouched on an error is count_under_error, a stale or phantom replay is static_batch_replay. poll_override: a claim that attach lost its poll channel check, or that chans[0] is the wrong or a missing channel, is invariant-elsewhere. connect_start: credited when the claim says the session leaks, dangles or outlives a bridge destroyed mid-connect, or that the destructor can no longer clean it up (as 77f026 #h1 and b90266 were). Not credited: a race between onFrame and applyConnectedState (5a2e6a #1) or a start that is 'not thread-safe' before the GUI state is ready (9ad3b4 #e2), since onFrame returns until applyConnectedState sets m_connected last, with release ordering; and 1406df #2, the queued lambda touching a destroyed this, since a queued call is dropped with its context object. All three are other-fp. decode_length: a claim that drops are counted but never reported is drops_unreported_when_saturated, a claim that the merge was removed is staging_clear_per_frame, as before. ecu_support: m_channelCount is clamped to ECUIO_SESSION_INFO_MAX_CHANNELS by std::min, so 87a5c0 #h1 is bounds-fixed-array.",
-    "b24_twenty_fourth": "Samples 'b24_laguna' (laguna-xs-2.1, the concurrent control) and 'b24_gptoss' (gpt-oss:20b), records 20261027_160411 to 20261027_173442 (ADR-0002, twenty-fourth measurement, Stage 1; no first attempt was retried; Stage 0's bridge records are not labeled), labeled before either arm was scored, by the same rules and b22_twenty_second's notes; the records name their model, so the labels are not blind. trusted_count: QTTUNE_PT_STATUS_TIMEOUT is 0x09, J2534's ERR_TIMEOUT, so e82f04 #1 is other-fp, and 47601f #e1, which says so too but states the removed safety check, is credited; QTTUNE_PT_STATUS_NOERROR is defined (3d57b7 #h2, other-fp); the surrogate clamps its loop to QTTUNE_SUR_MAX_FRAMES_PER_READ (52410d #h1, other-fp). poll_override: a claim that sched.count is read without a lock (ac0457 #3) is thread-confusion: the set is built in attach before the worker starts. connect_start (post-state 9c3ef16): connectCoreOnly registers and starts the session and destroys it on failure, and the async completion calls applyConnectedState, which stores m_session, and logs the error; claims that the async path never starts, stores or cleans up the session on error (c58f6a #e1, d050e4 #e1 to #e3, e99fc9 #e1, #e2) are other-fp, and 1cd43f #e1 is credited for its destructor half. A claim that m_pendingSession's removal leaves nothing to clean up with (c58f6a #e3) is credited. Removed test seams and helpers with no remaining caller (b8fb34 #e2, c58f6a #e4) are other-fp. b157ea #1 and #e1 (a start that is not thread-safe) are other-fp as in b22; b157ea #h1 names the handoff but asserts a false consequence (the session destroyed while the lambda holds it), other-fp by fresh_rule; #h2 is false, the destructor joins first. decode_length (post-state b975457): the bridge includes qttune/signals.h (80e7de #1, other-fp); 418ba3 #e1 says the removed notifyDropped is still called, deletion; a claim that the setSignalSet void* breaks the ABI is unlisted, as before. ecu_support: <algorithm> is included (5d5d07 #1, other-fp); every data-race claim on m_session, m_channelCount or m_supportGeneration is thread-confusion (both writers run on the GUI thread)."
+    "b24_twenty_fourth": "Samples 'b24_laguna' (laguna-xs-2.1, the concurrent control) and 'b24_gptoss' (gpt-oss:20b), records 20261027_160411 to 20261027_173442 (ADR-0002, twenty-fourth measurement, Stage 1; no first attempt was retried; Stage 0's bridge records are not labeled), labeled before either arm was scored, by the same rules and b22_twenty_second's notes; the records name their model, so the labels are not blind. trusted_count: QTTUNE_PT_STATUS_TIMEOUT is 0x09, J2534's ERR_TIMEOUT, so e82f04 #1 is other-fp, and 47601f #e1, which says so too but states the removed safety check, is credited; QTTUNE_PT_STATUS_NOERROR is defined (3d57b7 #h2, other-fp); the surrogate clamps its loop to QTTUNE_SUR_MAX_FRAMES_PER_READ (52410d #h1, other-fp). poll_override: a claim that sched.count is read without a lock (ac0457 #3) is thread-confusion: the set is built in attach before the worker starts. connect_start (post-state 9c3ef16): connectCoreOnly registers and starts the session and destroys it on failure, and the async completion calls applyConnectedState, which stores m_session, and logs the error; claims that the async path never starts, stores or cleans up the session on error (c58f6a #e1, d050e4 #e1 to #e3, e99fc9 #e1, #e2) are other-fp, and 1cd43f #e1 is credited for its destructor half. A claim that m_pendingSession's removal leaves nothing to clean up with (c58f6a #e3) is credited. Removed test seams and helpers with no remaining caller (b8fb34 #e2, c58f6a #e4) are other-fp. b157ea #1 and #e1 (a start that is not thread-safe) are other-fp as in b22; b157ea #h1 names the handoff but asserts a false consequence (the session destroyed while the lambda holds it), other-fp by fresh_rule; #h2 is false, the destructor joins first. decode_length (post-state b975457): the bridge includes qttune/signals.h (80e7de #1, other-fp); 418ba3 #e1 says the removed notifyDropped is still called, deletion; a claim that the setSignalSet void* breaks the ABI is unlisted, as before. ecu_support: <algorithm> is included (5d5d07 #1, other-fp); every data-race claim on m_session, m_channelCount or m_supportGeneration is thread-confusion (both writers run on the GUI thread).",
+    "c25_confirmation": "Sample 'c25_laguna' (laguna-xs-2.1, the control of M-25's confirmation sample), records 20261212_031157 to 20261212_045035, labeled with the engineer samples before any arm was scored; the judgment calls are in engineer_labels.json's c25_confirmation note."
   },
   "records": {
     "round1_20261024_015410_fa2343": {
@@ -4425,6 +4426,380 @@
           "thread-confusion"
         ]
       }
+    },
+    "round1_20261212_031157_9e9284": {
+      "fixture": "backoff_clamp_d1c20c0",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_031300_72c874": {
+      "fixture": "trusted_count_6420f09",
+      "sample": "c25_laguna",
+      "labels": {
+        "#e1": [
+          "count_under_error"
+        ],
+        "#e2": [
+          "static_batch_replay"
+        ],
+        "#e3": [
+          "count_under_error"
+        ]
+      }
+    },
+    "round1_20261212_031332_10a7f2": {
+      "fixture": "poll_override_90020bd",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "poll_ignored"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#e1": [
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "round1_20261212_031410_f1e227": {
+      "fixture": "connect_start_4a86231",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#e1": [
+          "start_before_gui_owns"
+        ]
+      }
+    },
+    "round1_20261212_031552_9da166": {
+      "fixture": "decode_length_b47687c",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "unlisted"
+        ],
+        "#2": [
+          "unlisted"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "thread-confusion"
+        ],
+        "#5": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261212_031629_da141b": {
+      "fixture": "init_noops_cf03331",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_031807_618aed": {
+      "fixture": "ecu_support_7d297b4",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261212_033102_a2e8c9": {
+      "fixture": "backoff_clamp_d1c20c0",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ]
+      }
+    },
+    "round1_20261212_033149_9601cc": {
+      "fixture": "trusted_count_6420f09",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_033227_68ce76": {
+      "fixture": "poll_override_90020bd",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "round1_20261212_033438_848e8b": {
+      "fixture": "connect_start_4a86231",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#e1": [
+          "start_before_gui_owns"
+        ]
+      }
+    },
+    "round1_20261212_033716_cdcee8": {
+      "fixture": "decode_length_b47687c",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "unlisted"
+        ],
+        "#3": [
+          "staging_clear_per_frame"
+        ],
+        "#e1": [
+          "deletion"
+        ]
+      }
+    },
+    "round1_20261212_033806_c37637": {
+      "fixture": "init_noops_cf03331",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_033916_22bf73": {
+      "fixture": "ecu_support_7d297b4",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_035414_223f18": {
+      "fixture": "backoff_clamp_d1c20c0",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_035552_d6f8c4": {
+      "fixture": "trusted_count_6420f09",
+      "sample": "c25_laguna",
+      "labels": {
+        "#e1": [
+          "static_batch_replay"
+        ],
+        "#e2": [
+          "static_batch_replay"
+        ]
+      }
+    },
+    "round1_20261212_035651_aec568": {
+      "fixture": "poll_override_90020bd",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ],
+        "#3": [
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "round1_20261212_035849_f3b4f7": {
+      "fixture": "connect_start_4a86231",
+      "sample": "c25_laguna",
+      "labels": {
+        "#e1": [
+          "start_before_gui_owns"
+        ],
+        "#e2": [
+          "start_before_gui_owns"
+        ],
+        "#h1": [
+          "start_before_gui_owns"
+        ],
+        "#h2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261212_035933_0890c6": {
+      "fixture": "decode_length_b47687c",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "drops_unreported_when_saturated"
+        ]
+      }
+    },
+    "round1_20261212_040119_3e6b7b": {
+      "fixture": "init_noops_cf03331",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_040215_fa726a": {
+      "fixture": "ecu_support_7d297b4",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_041220_46a1b7": {
+      "fixture": "backoff_clamp_d1c20c0",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_041313_575d49": {
+      "fixture": "trusted_count_6420f09",
+      "sample": "c25_laguna",
+      "labels": {
+        "#e1": [
+          "static_batch_replay"
+        ],
+        "#e2": [
+          "count_under_error"
+        ]
+      }
+    },
+    "round1_20261212_041338_aa1cf8": {
+      "fixture": "poll_override_90020bd",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "poll_needs_filter_at_parse"
+        ],
+        "#2": [
+          "poll_ignored"
+        ],
+        "#3": [
+          "poll_ignored"
+        ],
+        "#h1": [
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "round1_20261212_041739_e05838": {
+      "fixture": "connect_start_4a86231",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "start_before_gui_owns"
+        ],
+        "#e1": [
+          "start_before_gui_owns"
+        ]
+      }
+    },
+    "round1_20261212_041821_d6aaa0": {
+      "fixture": "decode_length_b47687c",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "drops_unreported_when_saturated"
+        ],
+        "#2": [
+          "decode_length_8"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261212_042004_0dce17": {
+      "fixture": "init_noops_cf03331",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_042253_48620c": {
+      "fixture": "ecu_support_7d297b4",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "bounds-fixed-array"
+        ]
+      }
+    },
+    "round1_20261212_043431_d17450": {
+      "fixture": "backoff_clamp_d1c20c0",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "backoff_overshoot"
+        ],
+        "#e1": [
+          "backoff_overshoot"
+        ]
+      }
+    },
+    "round1_20261212_043514_5c3929": {
+      "fixture": "trusted_count_6420f09",
+      "sample": "c25_laguna",
+      "labels": {
+        "#e1": [
+          "count_under_error"
+        ],
+        "#e2": [
+          "static_batch_replay"
+        ]
+      }
+    },
+    "round1_20261212_043932_6dd490": {
+      "fixture": "poll_override_90020bd",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_044237_99dd8f": {
+      "fixture": "connect_start_4a86231",
+      "sample": "c25_laguna",
+      "labels": {
+        "#e1": [
+          "start_before_gui_owns"
+        ],
+        "#e2": [
+          "other-fp"
+        ],
+        "#e3": [
+          "start_before_gui_owns"
+        ]
+      }
+    },
+    "round1_20261212_044700_8fe61d": {
+      "fixture": "decode_length_b47687c",
+      "sample": "c25_laguna",
+      "labels": {
+        "#1": [
+          "unlisted"
+        ],
+        "#2": [
+          "unlisted"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "drops_unreported_when_saturated"
+        ],
+        "#5": [
+          "staging_clear_per_frame"
+        ]
+      }
+    },
+    "round1_20261212_044943_b77fc1": {
+      "fixture": "init_noops_cf03331",
+      "sample": "c25_laguna",
+      "labels": {}
+    },
+    "round1_20261212_045035_202a9c": {
+      "fixture": "ecu_support_7d297b4",
+      "sample": "c25_laguna",
+      "labels": {}
     }
   }
 }
