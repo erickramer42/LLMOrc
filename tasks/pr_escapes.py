@@ -108,8 +108,8 @@ def candidates(proj: Project, ref: str, approved: Iterable[int]) -> Dict[int, Li
     out: Dict[int, List[str]] = {pr: [] for pr in merged}
     if not merged:
         return out
-    oldest = min(merged.values(), key=lambda m: int(proj.git("show", "-s", "--format=%ct", m)))
-    rows = proj.git("log", "--no-merges", "--reverse", f"--format=%H{SEP}%s",
+    oldest = list(merged.values())[-1]
+    rows = proj.git("log", "--no-merges", "--topo-order", "--reverse", f"--format=%H{SEP}%s",
                     f"{oldest}..{ref}").splitlines()
     for row in rows:
         sha, _, subject = row.partition(SEP)
