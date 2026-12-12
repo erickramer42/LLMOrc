@@ -34,7 +34,7 @@ from typing import List, Optional, Tuple
 import adjudication
 import diff_reader
 from diff_reader import diff_paths
-from tasks import board_split, kinds
+from tasks import board_split, board_worktrees, kinds
 from tasks.board_files import _deny, _index_context, _read_diff, _Sources
 from tasks.board_records import (CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, RETRY,
                                  STAMP, WITHDRAWN, TaskError, _bundle, _claim_order, _claims_row,
@@ -122,6 +122,8 @@ class Board:
         tmp = path.with_suffix(f".{secrets.token_hex(4)}.tmp")
         tmp.write_text(json.dumps(task, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
+        if task["state"] in FINISHED:
+            board_worktrees.prune(self, task)
 
     @contextlib.contextmanager
     def _locked(self, task_id: str):
@@ -542,10 +544,7 @@ class Board:
 
     def claim_worktree(self, task_id: str) -> Optional[str]:
         """The worktree a claim of the task made for its commit, or None."""
-        task = self._read(task_id)
-        claims = [task["claim"], *(c for h in ("claims", "superseded_claims", "withdrawn_claims")
-                                   for c in task.get(h) or [])]
-        return next((c["worktree"] for c in claims if c and c.get("worktree")), None)
+        return board_worktrees.made_by_claim(self._read(task_id))
 
     def submit_result(self, task_id: str, worker: str, items, note: str = "",
                       model: str = "") -> dict:

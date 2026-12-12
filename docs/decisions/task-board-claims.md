@@ -220,10 +220,16 @@ read (stdio) failed this way on #229.
   other side, finds the worktree through the checkout lookup. The claim record
   keeps `worktree` only for the claim that made it.
 - **Pruned with the read.** `pr-review` and `pr-watch` remove a worktree a claim
-  made by the rule ADR-0006 gives `pr-submit`'s: the read is over (review
-  posted, task failed or withdrawn), no open or claimed task is at its commit,
-  and the worktree is clean and still detached there. A task that is not a pull
-  request read never has its claim-made worktree pruned by the board.
+  made for a pull request read by the rule ADR-0006 gives `pr-submit`'s: the
+  read is over (review posted, task failed or withdrawn), no open or claimed
+  task is at its commit, and the worktree is clean and still detached there.
+- **Pruned with any other task.** When a task that is not a pull request read
+  finishes (done, failed or withdrawn), the board removes the worktrees claims
+  of finished tasks at that commit made (`tasks/board_worktrees.py`, run where
+  the board writes the finished task), unless a task at the commit is still
+  unfinished; the last task to finish at the commit removes it. A worktree
+  with changes or moved off the commit stays, and the board never forces a
+  removal.
 - **Unchanged.** The claim still refuses for uncommitted changes to a listed
   tracked file, and the rule files, hashes and checks do not move.
 
