@@ -45,7 +45,7 @@ class Gh(GitHub):
         """The open pull requests, lowest number first, each with its head,
         draft flag and mergeStateStatus."""
         args = ["gh", "pr", "list", "--repo", self.repo, "--state", "open", "--limit",
-                str(MAX_PULLS), "--json", "number,headRefOid,isDraft,mergeStateStatus"]
+                str(MAX_PULLS), "--json", "number,headRefOid,headRefName,isDraft,mergeStateStatus"]
         try:
             out = self._run(args, capture_output=True, check=False)
         except OSError as exc:

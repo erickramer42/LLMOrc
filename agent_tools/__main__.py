@@ -14,7 +14,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, board_rows, brief, build_log, ci, conflicts,  # noqa: E402
-                         lane_config, ctest_log, owner,
+                         lane_config, ctest_log, owner, round_digest,
                          findings, fix_pr, flake_history, fix_pr_plan, moves, mutants, ninja_state, precheck, prs,
                          pytest_log, release, release_plan, restack, review, runlog, unittest_log,
                          usage_log, where)
@@ -664,6 +664,19 @@ def owner_command(args) -> int:
     return 0
 
 
+def round_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        digest = round_digest.build(proj, records_dir())
+    except (review.ReviewError, OSError) as exc:
+        print(f"cannot start the round: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(round_digest.as_json(digest), 0)
+    print("\n".join(digest.lines()))
+    return 0
+
+
 def _json(payload: dict, status: int) -> int:
     payload["version"] = VERSION
     print(json.dumps(payload, indent=1, default=str))
@@ -796,6 +809,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     ow = sub.add_parser("owner", help="The lane and worktree holding a pull request's branch, read-only")
     ow.add_argument("pr", type=int)
     ow.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
+                                      "queue, each open pull request, main's CI and the file's drift")
+    rd.add_argument("--project", help="the projects.json project (default: the one with github)")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "
@@ -837,7 +853,8 @@ def dispatch(args) -> int:
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command,
             "brief": brief_command, "board": board_command,
-            "precheck": precheck_command, "owner": owner_command}[args.command](args)
+            "precheck": precheck_command, "owner": owner_command,
+            "round": round_command}[args.command](args)
 
 
 def main(argv=None) -> int:

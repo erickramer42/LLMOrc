@@ -154,3 +154,19 @@ A session driving a red pull request asks the same thing before it touches the b
 - **Exit status.** 0 for an answer, `no holder` included, 2 when gh, git or the project cannot answer.
 
 The lane match is a pointer, not an assignment: a row that merely mentions the number (a lane waiting on it) is listed beside the lane doing the work, and a lane that never wrote the number in its row is not found. The tests cover the porcelain's locked, bare locked, detached and prunable blocks, the whole-number match, the unread coordination file, the fork and the refusal of every git call but the two reads. `agent_tools` is at 0.23.0.
+
+## ADR-0081: One Digest of a Coordinator Round
+
+Status: Accepted
+Date: 2026-12-12
+
+A coordinator's round reads the coordination file, the action queue, each open pull request's review and CI and main's CI: five or six calls, each answer longer than the round needs. `python -m agent_tools round [--project P]` prints them as one digest of at most `BUDGET` (1,536 bytes), with no model and no write.
+
+- **Parts, in this order.** `now` (the first three bullets under the coordination file's `## Now`), `sessions` (the Sessions table's rows as lane and task), `queue` (the action list `tasks pr-actions` shows, imported from `tasks.pr_actions`, with `(since ...)` dropped and the list's heading kept only when it is stale), `prs`, `main` and `drift`. The file and table are found through the project's `lanes.json` (ADR-0070); the `## Now` heading is a constant.
+- **`prs`.** One `gh pr list` gives each open pull request's head and branch. Its line is the number, the head's first 8 characters, the latest recorded review (`CHANGES`, `APPROVE`, `COMMENT`, at the head or at another commit, or `no review`), the items of that review that hold at the head as `file:line` (`review.report`, at most 3 and a count, blockers first, `items not read (why)` when the head is not fetched) and a word for CI. Red CI adds the first failing job's first error line (`ci.report`). No hold is read from `pr-watch` here: `queue` carries it.
+- **`main`.** The newest push run of each workflow on main (`ci.flows`): `all N workflows success at <sha>`, else each workflow that is not a success with its state and commit, and for one still running the result of its newest finished run.
+- **`drift`.** A pull request number the coordination file lists as open that GitHub shows merged or closed, found with `gh pr view`, at most 8 lookups, and each open pull request no lane names (the match of ADR-0079, so `owner` and `round` agree). A number counts as listed open when it is in the first `- Open` line or a Sessions row, outside parentheses, in no clause that says merged or closed and not after since, after, from, by, via, of or before.
+- **Failures.** Each part reads on its own: a failed one prints `<part>: not read (<why>)` and the rest print; a failed lookup or CI read stays on its line. Exit status 0, and 2 for a bad argument or an unknown project.
+- **The budget.** Lines are capped at about 110 characters. When the total is over `BUDGET`, body lines are cut from the end of `now`, then `sessions`, `queue`, `prs`, `main` and `drift` to one line each, then to none, each cut counted as `... N more: --json lists all`; `--json` has every line and the byte count.
+
+The tests use a fake gh (GET, `pr list` and `pr view` only; any other call fails the test), review records and a temp coordination file, and pin the budget on 40 open pull requests with long bullets and rows, the order of the cuts, a failed source of each kind, one failed lookup, the number rules and the exit status. `agent_tools` is at 0.24.0.

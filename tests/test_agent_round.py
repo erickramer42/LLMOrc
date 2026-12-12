@@ -1,0 +1,302 @@
+"""agent_tools round with fake gh answers, review records and a temp coordination file: no network, no git."""
+
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+from urllib.parse import unquote
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import __main__ as cli  # noqa: E402
+from agent_tools import round_digest  # noqa: E402
+from tasks.projects import load_project  # noqa: E402
+
+NOW = datetime(2026, 12, 12, 17, 0, tzinfo=timezone.utc)
+MAIN_SHA = "8265ca9f" + "c" * 32
+OLD_MAIN = "60752f8e" + "d" * 32
+PRS = {250: ("fix/bt-picker", "d40a0a31" + "a" * 32), 254: ("fix/no-22-rows", "d23b83eb" + "b" * 32),
+       257: ("fix/elm-worker", "0811d060" + "e" * 32)}
+BOARD = [
+    "# Coordination", "", "## Now (2026-12-12)",
+    "- v0.9.1 released; main 8265ca9f (#234 merged).",
+    "- Open, all auto-merge: main fuzz red since #256 (a note #999); #257 REQUEST_CHANGES (havne2); "
+    "#250 waits on the fix; #255 reply sent. #258 merged, #259 closed.",
+    "", "## Sessions", "", "| Session | Model | Task |", "|---|---|---|",
+    "| havne1 | Opus | coordinator |",
+    "| havne2 | Opus | 12-12: #257 REQUEST_CHANGES fix; #261 after #260 |", "",
+    "## Owner", "- standing", "",
+]
+
+
+def run_row(workflow: int, name: str, status: str, conclusion: str | None, sha: str, run_id: int,
+            created: str) -> dict:
+    return {"id": run_id, "workflow_id": workflow, "name": name, "status": status, "conclusion": conclusion,
+            "head_sha": sha, "created_at": created, "event": "push"}
+
+
+class FakeGh:
+    """subprocess.run for gh: only GETs, pr list and pr view; every call is kept."""
+
+    def __init__(self, fail="", merged=None, pulls=None, main_runs=None):
+        self.fail, self.calls = fail, []
+        self.merged = merged if merged is not None else {255: "MERGED", 259: "CLOSED", 258: "MERGED"}
+        self.pulls = PRS if pulls is None else pulls
+        self.main_runs = main_runs if main_runs is not None else [
+            run_row(1, "CI", "completed", "success", MAIN_SHA, 5, "2026-12-12T16:00:00Z"),
+            run_row(2, "fuzz", "in_progress", None, MAIN_SHA, 6, "2026-12-12T16:01:00Z"),
+            run_row(2, "fuzz", "completed", "failure", OLD_MAIN, 4, "2026-12-12T15:00:00Z")]
+
+    def __call__(self, args, **_):
+        self.calls.append(list(args))
+        text = " ".join(args)
+        if self.fail and self.fail in text:
+            return self._out(b"", 1, b"HTTP 502")
+        if args[1:3] == ["pr", "list"]:
+            return self._ok([{"number": n, "headRefOid": sha, "headRefName": ref, "isDraft": False,
+                              "mergeStateStatus": "CLEAN"} for n, (ref, sha) in sorted(self.pulls.items())])
+        if args[1:3] == ["pr", "view"]:
+            return self._ok({"headRefName": "x", "headRefOid": "0" * 40, "state": self.merged.get(int(args[3]), "OPEN"),
+                             "isCrossRepository": False})
+        if args[1:4] != ["api", "-X", "GET"]:
+            raise AssertionError(f"gh may only read: {args}")
+        return self._api(unquote(args[4].split("repos/{owner}/{repo}/", 1)[1]))
+
+    def _api(self, path: str):
+        if path.startswith("pulls/"):
+            number = int(path.split("/")[1])
+            ref, sha = self.pulls[number]
+            return self._ok({"number": number, "state": "open", "head": {"ref": ref, "sha": sha}})
+        if path.startswith("actions/runs?branch=main"):
+            return self._ok({"workflow_runs": self.main_runs})
+        if path.startswith("actions/runs?branch="):
+            ref = path.split("branch=")[1].split("&")[0]
+            number = next(n for n, (r, _) in self.pulls.items() if r == ref)
+            sha = self.pulls[number][1]
+            red = number == 250
+            return self._ok({"workflow_runs": [
+                run_row(2, "fuzz", "completed", "failure" if red else "success", sha, 100 + number,
+                        "2026-12-12T16:30:00Z")]})
+        if path.endswith("/jobs?per_page=100"):
+            return self._ok({"jobs": [{"id": 77, "name": "fuzz smoke", "status": "completed",
+                                       "conclusion": "failure",
+                                       "steps": [{"name": "Run fuzz", "conclusion": "failure"}]}]})
+        if path == "actions/jobs/77/logs":
+            return self._out(b"##[group]Run fuzz\nrunning\n##[error]fuzz_conversation: deadly signal\n", 0)
+        raise AssertionError(f"unexpected gh call {path}")
+
+    def _ok(self, answer):
+        return self._out(json.dumps(answer).encode(), 0)
+
+    @staticmethod
+    def _out(out: bytes, code: int, err: bytes = b""):
+        return SimpleNamespace(returncode=code, stdout=out, stderr=err)
+
+
+class FakeRepo:
+    commit = PRS[250][1]
+
+    def lines(self, path):
+        return None if path == "gone.cpp" else ["int x;", "the quoted code", "int y;"]
+
+
+def standing(file: str, severity: str = "blocker", quote: str = "the quoted code") -> dict:
+    return {"severity": severity, "file": file, "quote": quote, "claim": f"claim about {file}"}
+
+
+def write_review(records: Path, number: int, head: str, event: str, items: list[dict]) -> None:
+    folder = records / "pr_reviews"
+    folder.mkdir(parents=True, exist_ok=True)
+    data = {"repo": "o/p", "pr": number, "head": head, "standing": items,
+            "review": {"event": event, "posted_utc": "2026-12-12T10:00:00Z"}}
+    (folder / f"o__p_pr{number}_{head[:12]}.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        root = self.dir / "proj"
+        (root / "state").mkdir(parents=True)
+        (self.dir / "profile").mkdir()
+        (self.dir / "profile" / "lanes.json").write_text(json.dumps({
+            "template": ["{lane} {task}"],
+            "board": {"file": "state/coordination.md", "section": "## Sessions",
+                      "max_lines": 40, "max_line_chars": 400}}), encoding="utf-8")
+        self.board = root / "state" / "coordination.md"
+        self.board.write_text("\n".join(BOARD) + "\n", encoding="utf-8")
+        (self.dir / "projects.json").write_text(json.dumps({"projects": {"havne": {
+            "root": "proj", "github": "o/p", "profile": "profile"}}}), encoding="utf-8")
+        self.records = self.dir / "records"
+        write_review(self.records, 250, PRS[250][1], "REQUEST_CHANGES",
+                     [standing("app/bt.cpp"), standing("gone.cpp"), standing("app/mac.mm", "concern")])
+        write_review(self.records, 257, "1" * 40, "APPROVE", [])
+        self.proj = load_project("havne", self.dir / "projects.json")
+        for target in (mock.patch.object(round_digest.review, "repo_at", lambda proj, head: FakeRepo()),
+                       mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(self.dir / "projects.json"),
+                                                    "LLMORCH_RECORDS_DIR": str(self.records)})):
+            target.start()
+            self.addCleanup(target.stop)
+
+    def build(self, fake=None):
+        fake = fake or FakeGh()
+        return round_digest.build(self.proj, self.records, fake, NOW), fake
+
+    def sections(self, digest) -> dict:
+        return {s.name: s for s in digest.sections}
+
+
+class DigestTest(Case):
+    def test_every_part_reads_in_order(self):
+        digest, fake = self.build()
+        text = "\n".join(digest.lines())
+        self.assertEqual([s.name for s in digest.sections], ["now", "sessions", "queue", "prs", "main", "drift"])
+        self.assertIn("v0.9.1 released", text)
+        self.assertIn("havne2: 12-12: #257 REQUEST_CHANGES fix", text)
+        self.assertIn("queue: not read (no action list yet", text)
+        prs = self.sections(digest)["prs"].lines
+        self.assertEqual(prs[0], "#250 d40a0a31 CHANGES at head; holds app/bt.cpp:2, app/mac.mm:2; ci red")
+        self.assertIn("fuzz_conversation: deadly signal", prs[1])
+        self.assertIn("#254 d23b83eb no review; ci ok", prs)
+        self.assertIn("#257 0811d060 APPROVE at 11111111; no items hold; ci ok", prs)
+        self.assertEqual(self.sections(digest)["main"].lines,
+                         ["fuzz in_progress at 8265ca9f (last done: failure at 60752f8e)"])
+        self.assertTrue(all(c[1:3] in (["pr", "list"], ["pr", "view"], ["api", "-X"]) for c in fake.calls))
+
+    def test_drift_names_listed_open_pull_requests_github_closed_and_open_ones_without_a_lane(self):
+        digest, fake = self.build()
+        self.assertEqual(self.sections(digest)["drift"].lines,
+                         ["listed open, on GitHub #255 merged", "open, no lane: #254"])
+        self.assertEqual([c[3] for c in fake.calls if c[1:3] == ["pr", "view"]], ["255", "261"])
+
+    def test_a_clean_file_and_main_green(self):
+        fake = FakeGh(merged={}, pulls={}, main_runs=[
+            run_row(1, "CI", "completed", "success", MAIN_SHA, 5, "2026-12-12T16:00:00Z")])
+        self.board.write_text("\n".join(BOARD[:4] + ["- Open: #257 waiting"] + BOARD[5:]) + "\n", encoding="utf-8")
+        digest, _ = self.build(fake)
+        found = self.sections(digest)
+        self.assertEqual(found["prs"].render(), ["prs: none"])
+        self.assertEqual(found["main"].lines, ["all 1 workflows success at 8265ca9f"])
+        self.assertEqual(found["drift"].render(), ["drift: none"])
+
+    def test_an_action_queue_reads_from_the_records(self):
+        folder = self.records / "pr_watch"
+        folder.mkdir(parents=True)
+        item = {"key": "o/p#250", "pr": 250, "what": "pr", "move": "author", "since": "2026-12-12T14:30:00Z",
+                "need": "fix it", "state": "reviewed: REQUEST_CHANGES"}
+        (folder / "havne.actions.json").write_text(json.dumps({
+            "project": "havne", "written_utc": "2026-12-12T16:59:00Z", "items": [item]}), encoding="utf-8")
+        queue = self.sections(self.build()[0])["queue"].lines
+        self.assertEqual(queue, ["red: o/p#250 on author for 2 h 30 min: fix it; reviewed: REQUEST_CHANGES"])
+
+
+class StaleQueueTest(Case):
+    def test_a_stale_action_list_keeps_its_heading(self):
+        folder = self.records / "pr_watch"
+        folder.mkdir(parents=True)
+        (folder / "havne.actions.json").write_text(json.dumps({
+            "project": "havne", "written_utc": "2026-12-12T12:00:00Z", "items": []}), encoding="utf-8")
+        queue = self.sections(self.build()[0])["queue"].lines
+        self.assertIn("over 20 minutes old", queue[0])
+
+
+class FailureTest(Case):
+    def test_each_failed_source_says_so_and_the_rest_still_prints(self):
+        cases = {"pr list": ("prs", "drift"), "actions/runs?branch=main": ("main",),
+                 "pr view": (), "pulls/250": ()}
+        for fail, names in cases.items():
+            with self.subTest(fail=fail):
+                found = self.sections(self.build(FakeGh(fail=fail))[0])
+                self.assertEqual(sorted(n for n, s in found.items() if s.error and n != "queue"), sorted(names))
+                self.assertTrue(found["now"].lines and found["sessions"].lines)
+        found = self.sections(self.build(FakeGh(fail="pulls/250"))[0])
+        self.assertIn("ci not read", found["prs"].lines[0])
+
+    def test_an_unreadable_board_leaves_the_github_parts(self):
+        self.board.unlink()
+        found = self.sections(self.build()[0])
+        self.assertTrue(found["now"].error and found["sessions"].error and found["drift"].error)
+        self.assertTrue(found["prs"].lines)
+
+    def test_unfetched_head_names_itself_in_the_pull_requests_line(self):
+        with mock.patch.object(round_digest.review, "repo_at",
+                               side_effect=round_digest.review.ReviewError("fetch the head")):
+            line = self.sections(self.build()[0])["prs"].lines[0]
+        self.assertIn("items not read (fetch the head)", line)
+
+
+class BudgetTest(Case):
+    def test_the_digest_never_passes_the_budget_and_cuts_the_least_needed_first(self):
+        many = {n: (f"fix/long-branch-name-{n}", f"{n:08x}" + "f" * 32) for n in range(300, 340)}
+        self.board.write_text("\n".join(
+            BOARD[:3] + [f"- {'long bullet ' * 20}{i}" for i in range(9)] + BOARD[3:7]
+            + [f"| lane{i} | Opus | {'task ' * 40} |" for i in range(12)]) + "\n", encoding="utf-8")
+        for n, (_, sha) in many.items():
+            write_review(self.records, n, sha, "REQUEST_CHANGES", [standing(f"src/file{n}.cpp")] * 5)
+        digest, _ = self.build(FakeGh(pulls=many, merged={}))
+        lines = digest.lines()
+        self.assertLessEqual(len("\n".join(lines).encode("utf-8")) + 1, round_digest.BUDGET)
+        found = self.sections(digest)
+        self.assertGreater(found["now"].cut, 0)
+        self.assertGreater(found["prs"].cut, 0)
+        self.assertIn(f"  ... {found['prs'].cut} more: --json lists all", lines)
+        self.assertEqual(len(found["now"].full), 11)
+        self.assertEqual(found["main"].render()[0][:5], "main:")
+
+    def test_json_lists_every_line_and_the_digest_size(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("subprocess.run", FakeGh()), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = cli.main(["round", "--project", "havne", "--json"])
+        answer = json.loads(out.getvalue())
+        self.assertEqual((status, answer["version"], answer["project"]), (0, cli.VERSION, "havne"))
+        self.assertEqual([s["name"] for s in answer["sections"]],
+                         ["now", "sessions", "queue", "prs", "main", "drift"])
+        self.assertLessEqual(answer["bytes"], round_digest.BUDGET)
+
+
+class LookupTest(Case):
+    def test_one_failed_lookup_is_named_and_the_rest_of_drift_stands(self):
+        drift = self.sections(self.build(FakeGh(fail="pr view 255"))[0])["drift"]
+        self.assertEqual(drift.lines, ["listed open, not looked up: #255", "open, no lane: #254"])
+
+
+class ListedOpenTest(unittest.TestCase):
+    def test_which_numbers_a_text_lists_as_open(self):
+        cases = [
+            ("main red since #256 (note #9); #257 REQUEST_CHANGES (havne2)", [257]),
+            ("#254 @d23b83eb, #260 reads claimed by pool. #255, #259 merged.", [254, 260]),
+            ("re-check main after #254 for dump 6", []),
+            ("#25 only and #2540 later", [25, 2540]),
+            ("see issue/#12 and a#13", []),
+            ("#7 closed; #8 waits", [8]),
+        ]
+        for text, want in cases:
+            with self.subTest(text=text):
+                self.assertEqual(round_digest.listed_open(text), want)
+
+
+class CommandLineTest(Case):
+    def test_exit_is_nonzero_only_for_bad_arguments(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            cli.main(["round", "--bogus"])
+        self.assertEqual(raised.exception.code, 2)
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["round", "--project", "nope"]), 2)
+        self.assertIn("cannot start the round", err.getvalue())
+        with mock.patch("subprocess.run", FakeGh(fail="gh")), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["round", "--project", "havne"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
