@@ -136,3 +136,21 @@ A push whose docs, comments or C++ break a check that CI runs costs a lane one c
 - **Output and status.** `name: pass`, `name: fail` with the script's first six lines, or `name: skipped (reason)`, where skipped means nothing for the check to look at (no changed C++). Exit 0 when nothing failed, 1 when a check failed or could not run, 2 when the repository or range cannot be read.
 
 Tests run the scripts and clang-tidy through a fake runner on ci.yml and tidy.sh lines recorded from Havne (`docs/fixtures/agent_precheck/`), and one test reads Havne's own ci.yml when its checkout is beside this one, so a renamed script fails there. The result cache, the generated moc headers and the Qt-free jobs' compile and test steps are not reproduced. `agent_tools` is at 0.22.0.
+
+## ADR-0079: Which Lane and Worktree Hold a Pull Request's Branch
+
+Status: Accepted
+Date: 2026-12-12
+
+A session driving a red pull request asks the same thing before it touches the branch: is a lane working on it, and which worktree has it checked out, since git refuses a second checkout of a branch another worktree holds. The answer is in three places (GitHub for the head, `git worktree list` for the checkouts, the coordination table for the lanes), so code reads them and prints one line each.
+
+`python -m agent_tools owner <pr> [--project P]` prints five lines: the branch, the head, the worktrees, the lanes and the fix.
+
+- **The pull request.** One `gh pr view` gives the head branch, the head commit, the state and whether the branch is a fork's.
+- **The worktrees.** `git worktree list --porcelain` in the project's checkout. A holder is a worktree with the branch checked out (marked when its commit is not the head) or one detached at the head. Each shows its path, locked (with git's reason), missing on disk, and clean or dirty from `git status --porcelain`, or dirty unknown when git cannot say. No holder prints `no holder`.
+- **The lanes.** The project's `lanes.json` names the coordination file and its Sessions table (ADR-0070). A Sessions row names the pull request when its text holds `#<pr>` as a whole number or the branch as a whole token (`#25` is not `#254`); the first `- Open` line of the file is split at each `; #<number>` and the segments naming it are printed too. A file that cannot be read leaves the other lines and prints `not read:` with the fix.
+- **The fix.** A worktree on the branch blocks a checkout of it: the line names the path to work in, or the lane to stop and release it, and warns against removing a locked or dirty worktree. A worktree detached at the head blocks nothing, so with no worktree on the branch the fix is none; a fork's branch is held by no local branch of its name.
+- **Read only.** The git call is refused unless it is one of the two reads above, the gh call is `pr view`, and nothing is checked out, added or removed.
+- **Exit status.** 0 for an answer, `no holder` included, 2 when gh, git or the project cannot answer.
+
+The lane match is a pointer, not an assignment: a row that merely mentions the number (a lane waiting on it) is listed beside the lane doing the work, and a lane that never wrote the number in its row is not found. The tests cover the porcelain's locked, bare locked, detached and prunable blocks, the whole-number match, the unread coordination file, the fork and the refusal of every git call but the two reads. `agent_tools` is at 0.23.0.
