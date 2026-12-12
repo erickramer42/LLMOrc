@@ -150,7 +150,7 @@ def _runs(gh: GitHub, branch: str, cache: dict) -> List[dict]:
     return cache[branch]["runs"]
 
 
-def _read_json(where: Path) -> dict:
+def read_json(where: Path) -> dict:
     try:
         got = json.loads(where.read_text(encoding="utf-8"))
         return got if isinstance(got, dict) else {}
@@ -158,13 +158,13 @@ def _read_json(where: Path) -> dict:
         return {}
 
 
-def _write(where: Path, data: str) -> None:
+def write_file(where: Path, data: str) -> None:
     part = where.with_name(where.name + ".part")
     part.write_text(data, encoding="utf-8", newline="\n")
     os.replace(part, where)
 
 
-def _send(where: Path, contents: List[str]) -> str:
+def send_texts(where: Path, contents: List[str]) -> str:
     """Sends the texts to the inbox file's session; returns why not, or ""."""
     inbox, why = pr_notify.read_inbox(where)
     if inbox is None:
@@ -198,13 +198,13 @@ def deliver(outbox: List[Tuple[dict, str]],
         else:
             own.setdefault(w["session"], []).append((w, said))
     for session, group in own.items():
-        if _send(Path(session), [t for _, t in group]):
+        if send_texts(Path(session), [t for _, t in group]):
             spill += [(w, f"for {Path(session).name} (gone): {t}") for w, t in group]
         else:
             lines += [f"sent: {t}" for _, t in group]
     if not spill:
         return lines, [], ""
-    why = _send(fallback, [t for _, t in spill]) if fallback else "no notify.inbox_file"
+    why = send_texts(fallback, [t for _, t in spill]) if fallback else "no notify.inbox_file"
     if why:
         return lines, [w for w, _ in spill], f"ci: {len(spill)} unsent, {why}"
     return lines + [f"sent: {t}" for _, t in spill], [], ""
@@ -247,10 +247,10 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
         lines += dropped
         if not waiters:
             if raw:
-                _write(where, "")
+                write_file(where, "")
             return lines
         state_file = _file(board, project, "ci_runs.json")
-        state = _read_json(state_file)
+        state = read_json(state_file)
         waited = sorted({w["branch"] for w in waiters})
         cache = {b: v for b, v in (state.get("branches") or {}).items() if b in waited}
         try:
@@ -269,6 +269,6 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
         left = {id(w) for w in keep + unsent}
         kept = [w for w in waiters if id(w) in left]
         tail = where.read_text(encoding="utf-8")[len(raw):]
-        _write(where, "".join(json.dumps(w, separators=(",", ":")) + "\n" for w in kept) + tail)
-        _write(state_file, json.dumps({"branches": cache, "unsent": why or None}, indent=2))
+        write_file(where, "".join(json.dumps(w, separators=(",", ":")) + "\n" for w in kept) + tail)
+        write_file(state_file, json.dumps({"branches": cache, "unsent": why or None}, indent=2))
     return lines

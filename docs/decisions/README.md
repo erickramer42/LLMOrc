@@ -54,11 +54,12 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
-How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, and the standing rule that permits it.
+How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, and how a red main is told apart from the author's red.
 
 - Approve at Green After a Hand Check (0044)
 - Approve at Green Watches Until the Checks Settle (0048)
 - Approve at Green Only Under a Signed Standing Rule (0063)
+- A Red Main Is Announced Once and Told Apart From the Author's Red (0082)
 
 ## [MCP Server](mcp-server.md)
 

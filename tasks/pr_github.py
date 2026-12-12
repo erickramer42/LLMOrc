@@ -152,11 +152,13 @@ class GitHub:
                 return value.strip()
         return None
 
-    def branch_runs(self, branch: str,
-                    etag: Optional[str]) -> Tuple[Optional[str], Optional[List[dict]]]:
-        """The branch's newest hundred workflow runs and the answer's ETag, or
-        (etag, None) when GitHub answers 304 to If-None-Match: nothing changed."""
-        path = f"actions/runs?branch={quote(branch, safe='')}&per_page=100"
+    def branch_runs(self, branch: str, etag: Optional[str],
+                    event: Optional[str] = None) -> Tuple[Optional[str], Optional[List[dict]]]:
+        """The branch's newest hundred workflow runs (of the event only, when
+        given) and the answer's ETag, or (etag, None) when GitHub answers 304
+        to If-None-Match: nothing changed."""
+        only = f"&event={quote(event, safe='')}" if event else ""
+        path = f"actions/runs?branch={quote(branch, safe='')}{only}&per_page=100"
         args = ["-i", "-X", "GET", f"repos/{self.repo}/{path}"]
         out = self._call((["-H", f"If-None-Match: {etag}"] if etag else []) + args)
         text = (out.stdout or b"").decode("utf-8", "replace").replace("\r\n", "\n")
@@ -172,11 +174,29 @@ class GitHub:
         return (tags[0] if tags else None), (json.loads(body or "null") or {}).get(
             "workflow_runs", [])
 
-    def failed_jobs(self, run_id: int) -> List[str]:
-        """The names of the run's finished jobs that did not pass, in GitHub's order."""
+    def red_jobs(self, run_id: int) -> List[dict]:
+        """The run's finished jobs that did not pass, in GitHub's order."""
         jobs = self._listed(f"actions/runs/{int(run_id)}/jobs?", "jobs", f"jobs of run {run_id}")
-        return [j["name"] for j in jobs
+        return [j for j in jobs
                 if j.get("status") == "completed" and j.get("conclusion") not in PASSED_CHECKS]
+
+    def failed_jobs(self, run_id: int) -> List[str]:
+        return [j["name"] for j in self.red_jobs(run_id)]
+
+    def job_log(self, job_id: int) -> Optional[str]:
+        """The job's log, or None when GitHub no longer has it."""
+        path = f"actions/jobs/{int(job_id)}/logs"
+        out = self._call(["-X", "GET", f"repos/{self.repo}/{path}"])
+        if out.returncode != 0:
+            detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
+            if "HTTP 404" in detail or "HTTP 410" in detail:
+                return None
+            raise TaskError(f"gh api GET {path} failed: {detail}")
+        return (out.stdout or b"").decode("utf-8", "replace")
+
+    def commit_pulls(self, sha: str) -> List[dict]:
+        """The pull requests GitHub associates with the commit, as it lists them."""
+        return self._api(f"commits/{sha}/pulls?per_page=100") or []
 
     def pull(self, number: int) -> dict:
         return _pull(self._api(f"pulls/{number}"))

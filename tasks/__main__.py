@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (board_handoff, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
+from tasks import (board_handoff, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
                    pr_notify, pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
@@ -363,18 +363,20 @@ def _ci_watch(board: Board, project: str) -> int:
 
     def github() -> GitHub:
         return GitHub(pr_review.github_project(board, project).github, secret)
-    try:
-        lines = [pr_service.redact(line, secret) for line in pr_ci.poll(board, project, github)]
-    except pr_service.Busy as exc:
-        print(json.dumps({"skipped": str(exc)}))
-        return 0
-    except OSError as exc:
-        print(json.dumps({"error": str(exc)}))
-        return 1
+    lines, skipped = [], []
+    for poll in (pr_ci.poll, main_ci.poll):
+        try:
+            lines += [pr_service.redact(line, secret) for line in poll(board, project, github)]
+        except pr_service.Busy as exc:
+            skipped.append(str(exc))
+        except OSError as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
     if lines:
         stamp = datetime.now().astimezone().isoformat(timespec="seconds")
         pr_service.append_log(pr_ci.log_path(board, project), [f"{stamp} {x}" for x in lines])
-    print(json.dumps({"lines": lines}, indent=2, ensure_ascii=False))
+    print(json.dumps({"lines": lines, **({"skipped": skipped} if skipped else {})}, indent=2,
+                     ensure_ascii=False))
     return 1 if any(x.startswith("error: ") for x in lines) else 0
 
 
@@ -454,7 +456,8 @@ def main(argv=None) -> int:
         now = datetime.now().astimezone()
         pool = pool_budget.current(board, args.project, now)
         print("\n".join(pr_actions.show(actions, now, args.move, args.red,
-                                        pr_service.STALE_MINUTES)
+                                        pr_service.STALE_MINUTES,
+                                        main_ci.red_on_main(board, args.project))
                         + ([pool_budget.describe(pool)] if pool else [])))
         return 0 if actions else 1
     try:

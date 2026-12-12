@@ -1,6 +1,6 @@
 # Pull Request Approval at Green
 
-How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, and the standing rule that permits it.
+How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, and how a red main is told apart from the author's red.
 
 ## ADR-0044: Approve at Green After a Hand Check
 
@@ -90,3 +90,33 @@ With no rule nothing is approved at green, so a project without one has no fallb
 approve without it. A rule deleted or edited without the pinned key's signature on `origin/main` stops every approval at
 green at the next post. The tests sign throwaway keys' commits in a bare remote and a clone, and each rule, record and
 head check is seen to fail with its check removed.
+
+## ADR-0082: A Red Main Is Announced Once and Told Apart From the Author's Red
+
+Status: Accepted
+Date: 2026-12-12
+
+A merge that breaks a job on main turns every later pull request's same job red, and each author's checks line reads as
+their own failure. Main's red is found once, when it starts, and named on the pull requests it reaches.
+
+- **The main pass** (`tasks/main_ci.py`) runs in every `ci-watch` pass beside the CI waiters (ADR-0013), under its own
+  `<name>.main_ci.lock`. It asks for `actions/runs?branch=main&event=push&per_page=100` with the last ETag, kept with
+  the runs in `<name>.main_ci.json`; a 304 asks nothing more. Each commit's runs are the newest of each workflow there,
+  and commits are ordered by their earliest run. A commit is decided once every run has finished and none was canceled
+  (a later push cancels an earlier one's run, which says nothing of the code); it is red when any run did not pass.
+- **A red streak** starts when the latest decided commit is red and the last one seen was green, or none was seen. Its
+  first red commit is the oldest red one after the last green one the runs reach. One line goes to the project's
+  `notify.inbox_file`: `main red from <sha12>, merged in #<n> <title>: <job>: <first line>; ...`, naming the pull
+  request whose merge commit it is (else a merged one GitHub associates with it, else `a push with no pull request`),
+  then each failed job of its first three with the first telling line agent_tools `ci` finds in its log (ADR-0038,
+  ADR-0071), and the count of the rest. When the streak ends, one `main green again at <sha12> (red from <sha12>)`.
+  A closed pipe keeps the line for the next pass and logs one `main: unsent, <why>` per change of reason; a `gh`
+  failure logs `error: main: ` and exits 1. Lines go to `<name>.ci.log`. Nothing is written to GitHub.
+- **`pr-actions` labels** a pull request whose `checks failed` line names a job that failed on main's latest decided
+  commit: `; main's red, not the author's: <jobs> also red on main at <sha12>`. The item keeps its move, need and red
+  state; the label only names what main shares.
+
+A red main reaches the project's session within a minute of its run finishing, with the merge that caused it, instead
+of through a later pull request's red and the flake history. The tests drive the pass with a fake `gh`, and each of
+the once-per-streak rule, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and the
+`ci-watch` wiring is seen to fail with its code removed.
