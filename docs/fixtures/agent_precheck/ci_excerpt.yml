@@ -1,0 +1,101 @@
+jobs:
+  scope:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    steps:
+
+      - name: Cap the committed Markdown at 42 files of 300 lines
+        shell: bash
+        run: |
+          python3 -P scripts/docs_size.py selftest
+          python3 -P scripts/docs_size.py check || { echo "::error::merge or cut Markdown: each failure names the file (scripts/docs_size.py)"; exit 1; }
+
+      - name: Check the flake waivers
+        shell: bash
+        run: |
+          python3 -P scripts/flake_waivers.py selftest
+          python3 -P scripts/flake_waivers.py check
+
+      - name: Check the coverage floor's threshold logic
+        shell: bash
+        run: python3 -I scripts/coverage_floor.py selftest
+
+      - name: Check the changelog.d fragments
+        shell: bash
+        run: |
+          python3 -P scripts/changelog.py selftest
+          python3 -P scripts/changelog.py check || { echo "::error::each changelog.d fragment is ### sections of '- ' bullets (scripts/changelog.py)"; exit 1; }
+
+      - name: Refuse includes, names, file writes and calls outside the source rules
+        if: ${{ steps.scope.outputs.docs_only != 'true' && !inputs.smoke_only }}
+        shell: bash
+        run: |
+          status=0
+          out=$(python3 -P scripts/source_rules.py check) || status=$?
+          echo "$out"
+          { echo "### Source rules"; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" != 0 ]; then
+            echo "::error::the tree breaks a source rule; each finding's fix line says what to do"
+            exit 1
+          fi
+
+      - name: Refuse a new source file past 1,000 lines or a listed one that grew
+        if: ${{ steps.scope.outputs.docs_only != 'true' && !inputs.smoke_only }}
+        shell: bash
+        run: python3 -I scripts/filelength_check.py
+
+
+  cited-tests:
+    needs: scope
+    if: ${{ needs.scope.result == 'success' && !inputs.smoke_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Refuse a doc that cites a test the tree lacks
+        run: python3 -P scripts/docs_lint.py lint
+
+      - name: Refuse a doc link to a missing file or heading
+        run: python3 -P scripts/docs_only.py lint
+
+
+  workflow-check:
+    needs: scope
+    if: ${{ needs.scope.outputs.docs_only != 'true' && !inputs.smoke_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # main's merge base for the comment check
+
+      - name: Check the workflows' structure
+        run: |
+          python3 -P scripts/workflow_check.py selftest
+          python3 -P scripts/workflow_check.py check
+
+      - name: Lint the workflows with actionlint
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$(go env GOPATH)/bin/actionlint" -ignore 'shellcheck reported issue in this script: SC[0-9]+:(info|style):' .github/workflows/*.yml
+
+      - name: Fail once aqtinstall 3.4.0 is on PyPI
+        run: |
+          latest=$(python3 -c 'import json,urllib.request as u; print(json.load(u.urlopen("https://pypi.org/pypi/aqtinstall/json", timeout=30))["info"]["version"])')
+          echo "aqtinstall on PyPI: $latest"
+          python3 -c 'import sys; v=tuple(int(x) for x in sys.argv[1].split(".")[:3]); sys.exit(1 if v >= (3, 4, 0) else 0)' "$latest"             || { echo "::error::aqtinstall $latest is on PyPI: return the Windows Qt installs to it (docs/ci.md, Temporary workarounds)"; exit 1; }
+
+      - name: Refuse added comments beyond directives and trap lines
+        shell: bash
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          base=$(git merge-base origin/main HEAD)
+          status=0
+          out=$(python3 -P scripts/comment_check.py check "$base" HEAD) || status=$?
+          echo "$out"
+          { echo "### Added comments over main's merge base"; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" != 0 ]; then
+            echo "::error::the branch adds comments; say it in code, or one trap: line"
+            exit 1
+          fi

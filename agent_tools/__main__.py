@@ -15,7 +15,7 @@ sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, board_rows, brief, build_log, ci, conflicts,  # noqa: E402
                          lane_config, ctest_log,
-                         findings, fix_pr, flake_history, fix_pr_plan, moves, mutants, ninja_state, prs,
+                         findings, fix_pr, flake_history, fix_pr_plan, moves, mutants, ninja_state, precheck, prs,
                          pytest_log, release, release_plan, restack, review, runlog, unittest_log,
                          usage_log, where)
 from tasks.board import records_dir  # noqa: E402
@@ -638,6 +638,20 @@ def board_command(args) -> int:
     return 0
 
 
+def precheck_command(args) -> int:
+    try:
+        repo = args.repo or str(_lane_project(args.project).root)
+        results = precheck.check(repo, args.range)
+    except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
+        print(f"cannot precheck: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if precheck.failed(results) else 0
+    if args.json:
+        return _json(precheck.as_json(results), status)
+    print("\n".join(precheck.describe(results)))
+    return status
+
+
 def _json(payload: dict, status: int) -> int:
     payload["version"] = VERSION
     print(json.dumps(payload, indent=1, default=str))
@@ -776,6 +790,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     sr.add_argument("--project", help="the projects.json project (default: the one with github)")
     sr.add_argument("--apply", action="store_true", help="write a tracked file too")
     sr.add_argument("--dry-run", action="store_true", help="show the diff and write nothing")
+    pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
+                                         "and clang-tidy on its changed C++")
+    pc.add_argument("range", help="base..head; head is the checkout's HEAD")
+    pc.add_argument("--project", help="the projects.json project (default: the one with github)")
+    pc.add_argument("--repo", help="a clone or worktree of the project (default: the project's root)")
     _add_common(sub)
     return parser, tuple(sub.choices)
 
@@ -801,7 +820,8 @@ def dispatch(args) -> int:
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command,
-            "brief": brief_command, "board": board_command}[args.command](args)
+            "brief": brief_command, "board": board_command,
+            "precheck": precheck_command}[args.command](args)
 
 
 def main(argv=None) -> int:

@@ -207,7 +207,8 @@ Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-determ
 [ADR-0059](decisions/agent-tools-fixes.md#adr-0059-a-pull-requests-fix-applied) for `fix-pr`,
 [ADR-0060](decisions/agent-tools-github.md#adr-0060-a-tests-or-jobs-ci-history-on-a-branch) for `flake-history`,
 [ADR-0061](decisions/agent-tools-fixes.md#adr-0061-restacking-a-branch-after-its-parent-squash-merged) for `restack`,
-[ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`,
+[ADR-0078](decisions/agent-tools.md#adr-0078-a-projects-cheap-ci-checks-run-locally-before-a-push) for `precheck`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -236,6 +237,7 @@ python -m agent_tools restack <branch> [--onto main] [--name N] [--project P]   
 python -m agent_tools restack <branch> --apply   # pushes the replay to a fresh branch (no force, never main) and opens a pull request with the old title and body; never closes the old one
 python -m agent_tools brief --lane <name> --task-file <file> [--project <name>]   # the lane's start footer from the profile's lanes.json: the template with the lane, the task and the tools checkout; no model
 python -m agent_tools board set-row <key> <text> [--project <name>] [--apply] [--dry-run]   # one row of the coordination table, found by its first cell, replaced in place; refuses an unknown key or a file past its line limit; a tracked file is a dry run until --apply
+python -m agent_tools precheck <base>..<head> [--project <name>] [--repo <checkout>]   # the project's cheap CI checks run locally: its docs, comment and file-length scripts from ci.yml's lines, and clang-tidy on the changed C++; one line per check; head is the checkout's HEAD
 ```
 
 Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2 for each):
@@ -246,6 +248,7 @@ Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2
 - `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start.
 - `review`: 1 when an open item holds at the head; 2 when no review is posted.
 - `affected`: 1 when a changed file names no test.
+- `precheck`: 1 when a check fails or cannot run (clang-tidy or its compile database missing included), 2 when the repository or range cannot be read.
 - `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows.
 - `conflicts`: 1 when the merge conflicts.
 - `prs`: 0, or 2 when `gh`, the records or the project cannot answer.

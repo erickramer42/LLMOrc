@@ -1,6 +1,6 @@
 # Agent Tools
 
-The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check and a lane's start footer and coordination row. The pull request and CI commands are in [agent-tools-github.md](agent-tools-github.md), the merge, fix, restack and release commands in [agent-tools-fixes.md](agent-tools-fixes.md).
+The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check, a lane's start footer and coordination row and the local CI precheck. The pull request and CI commands are in [agent-tools-github.md](agent-tools-github.md), the merge, fix, restack and release commands in [agent-tools-fixes.md](agent-tools-fixes.md).
 
 ## ADR-0007: Deterministic Tools for Hosted Agents
 
@@ -122,3 +122,17 @@ Both commands read `lanes.json` in the project's profile folder (the `profile` e
 - **Exit status.** 0 for a diff shown or written, 2 for a refusal.
 
 Each refusal and the byte-for-byte rule have a test that fails when its check is removed (the one-pass replacement, the line endings, the tracked dry run, the duplicate key, the blank-line end of the table, the line limit). The footer and the rows in the tests are copied from a project's real start message and coordination edits. `agent_tools` is at 0.20.0.
+
+## ADR-0078: A Project's Cheap CI Checks Run Locally Before a Push
+
+Status: Accepted
+Date: 2026-12-12
+
+A push whose docs, comments or C++ break a check that CI runs costs a lane one cycle of about 40 minutes to learn it, and the checks involved are scripts the project already holds. `python -m agent_tools precheck <base>..<head> [--project P] [--repo PATH]` runs them locally and prints one line per check, with no model and no write in the project.
+
+- **The commands come from ci.yml.** The tool reads the project's `.github/workflows/ci.yml` and takes each `python3 -P|-I scripts/X.py ...` line of the selected jobs (`SELECT`: the scope job's docs-size and file-length steps, cited-tests, workflow-check's comment check), so a flag CI changes is followed. `"$base"` and `HEAD` in a line are the range's two ends; any other shell variable is refused. A selected script with no line in its job is a failed check naming `SELECT`, so drift is loud. The scripts run from the checkout with `python -P`, never copies, and `PYTHONDONTWRITEBYTECODE` set.
+- **The range.** The head must be the checkout's HEAD, since the scripts read the tree; `--repo` takes a worktree that has it. The project's root is the default.
+- **clang-tidy.** It runs on the changed `.c`, `.cc`, `.cpp` and `.cxx` files under the folders `scripts/tidy.sh` filters to (read from that script) and on the sources that reach a changed header, directly or through other headers, same-stem first and at most 12 per header, said in the output. The compile database is `build-tidy-qt` or `build-tidy` under the checkout, and only one whose paths are this checkout's counts. The binary is `$CLANG_TIDY`, the project's `build-tidy-venv`, else PATH's, at the version `.github/clang-tidy-requirements.txt` pins (`CLANG_TIDY_ANY=1` accepts another). A changed source missing from the database, no database, no binary or another version is a failure with the fix, never a pass. A size-check line (function length, complexity) is counted and not judged: the baseline ratchet needs the whole tree, and CI keeps it.
+- **Output and status.** `name: pass`, `name: fail` with the script's first six lines, or `name: skipped (reason)`, where skipped means nothing for the check to look at (no changed C++). Exit 0 when nothing failed, 1 when a check failed or could not run, 2 when the repository or range cannot be read.
+
+Tests run the scripts and clang-tidy through a fake runner on ci.yml and tidy.sh lines recorded from Havne (`docs/fixtures/agent_precheck/`), and one test reads Havne's own ci.yml when its checkout is beside this one, so a renamed script fails there. The result cache, the generated moc headers and the Qt-free jobs' compile and test steps are not reproduced. `agent_tools` is at 0.22.0.

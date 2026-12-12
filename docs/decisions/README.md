@@ -128,6 +128,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - The Tests a Change Names (0041)
 - Whether a Change Only Moves Lines (0046)
 - A Lane's Start Footer and One Coordination Row, Without a Model (0070)
+- A Project's Cheap CI Checks Run Locally Before a Push (0078)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
