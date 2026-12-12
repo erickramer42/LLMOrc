@@ -27,7 +27,7 @@ workers with MCP use `list_tasks`, `claim_task`, `submit_result`,
 `claim_task` and `submit_result` need the review scope, `list_tasks` and
 `rules_for_paths` the read scope; none takes a review slot. An answer's items
 and note reach the audit log by hash and size only. Each record stamps
-`BOARD_VERSION` (`b28`), the kind's version and `JUDGE_VERSION`.
+`BOARD_VERSION` (`b29`), the kind's version and `JUDGE_VERSION`.
 
 **Projects.** A git-ignored `projects.json` names each project: its root, its
 rule folder (files whose `paths:` frontmatter says what they cover), the files
@@ -53,7 +53,8 @@ at a pull request read's head, `pr-submit` adds a detached worktree
 refuses). Once the read is over (review posted, task failed or withdrawn) and
 no open or claimed task is at that commit, `pr-review` and `pr-watch` remove
 it with `git worktree remove`, which keeps one with changes, and only while it
-is still detached there. These are the only writes the board makes to the
+is still detached there. A claim makes the same kind of worktree when the
+checkout a task was posted against has moved on (ADR-0075). These are the only writes the board makes to the
 project's clone.
 
 **Checks.** An item's quote must be in the named file as it reads at the task's

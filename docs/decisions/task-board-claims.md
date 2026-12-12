@@ -197,3 +197,34 @@ pull request reads keep arriving.
   experiment reads stay in the pass's waiting lines and the health file.
 - `AGING_MINUTES` is a constant in `tasks/board_records.py`; a change to it is
   a new ADR. The order needs no state beyond each task's post time.
+
+## ADR-0075: A Claim Makes the Worktree a Moved Checkout Left Behind
+
+Status: Accepted
+Date: 2026-12-11
+
+A task is posted only when a checkout has its commit as HEAD (ADR-0006), but a
+read waits for a worker, and the checkout it was posted against can move on in
+that time (the author's worktree takes the next push). The claim then refused
+with "no checkout of the project is at the commit" and the read sat open until
+its poster made a worktree by hand; a local client's claim of a pull request
+read (stdio) failed this way on #229.
+
+- **A claim finds or makes the checkout.** The claim looks for a checkout at the
+  task's commit as before. With none, and with a `worktrees` folder named for
+  the project, it adds a detached worktree `board-claim-<sha12>` there through
+  `Project.add_worktree`, the call `pr-submit` and the pool's shadow reads make,
+  and the bundle's `checkout` is that path. With no `worktrees` entry the claim
+  refuses as before.
+- **One worktree per commit.** A later claim, by any worker or of the pair's
+  other side, finds the worktree through the checkout lookup. The claim record
+  keeps `worktree` only for the claim that made it.
+- **Pruned with the read.** `pr-review` and `pr-watch` remove a worktree a claim
+  made by the rule ADR-0006 gives `pr-submit`'s: the read is over (review
+  posted, task failed or withdrawn), no open or claimed task is at its commit,
+  and the worktree is clean and still detached there. A task that is not a pull
+  request read never has its claim-made worktree pruned by the board.
+- **Unchanged.** The claim still refuses for uncommitted changes to a listed
+  tracked file, and the rule files, hashes and checks do not move.
+
+`BOARD_VERSION` is `b29`: a claim record may carry `worktree`.

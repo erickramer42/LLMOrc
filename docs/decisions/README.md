@@ -94,6 +94,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - A New Worker Name Tool (0030)
 - Stranded Tasks and Hand-Off to Named Workers (0042)
 - Claim Classes, with Aging as the Starvation Bound (0050)
+- A Claim Makes the Worktree a Moved Checkout Left Behind (0075)
 
 ## [Task Board Split Reads](task-board-splits.md)
 

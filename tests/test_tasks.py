@@ -204,6 +204,20 @@ class ClaimTests(BoardTestCase):
             self.board.claim(task_id, "lumo")
         self.assertEqual(self.record(task_id)["state"], "open")
 
+    def test_a_claim_with_no_checkout_makes_a_detached_worktree_when_the_project_names_a_folder(self):
+        data = json.loads(self.projects.read_text(encoding="utf-8"))
+        data["projects"]["demo"]["worktrees"] = "trees"
+        self.projects.write_text(json.dumps(data), encoding="utf-8")
+        task_id = self.post()
+        _git(self.work, "checkout", "-q", "--detach", self.base)
+        bundle = self.board.claim(task_id, "lumo")
+        tree = Path(bundle["checkout"])
+        self.assertEqual((tree.parent.name, _git(tree, "rev-parse", "HEAD")),
+                         ("trees", self.head))
+        self.assertEqual(self.record(task_id)["claim"]["worktree"], str(tree))
+        self.assertEqual(self.board.claim(task_id, "lumo")["checkout"], str(tree))
+        self.assertEqual(self.board.claim_worktree(task_id), str(tree))
+
     def test_no_checkout_at_the_commit_refuses_the_submission(self):
         # A branch moves on after its cold read; the worker would fail every claim.
         _git(self.work, "checkout", "-q", "--detach", self.base)
