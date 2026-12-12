@@ -142,6 +142,34 @@ function SpreadCells({ spread }: { spread: Spread }) {
   );
 }
 
+const FAMILY_SLOTS = 5;
+
+function familyColumns(view: CostView): { columns: Column[]; legend: { key: string; label: string }[] } {
+  const totals: Record<string, number> = {};
+  for (const d of view.board.reads_per_day) {
+    for (const [family, n] of Object.entries(d.by_family)) totals[family] = (totals[family] ?? 0) + n;
+  }
+  const ranked = Object.keys(totals).sort((a, b) => totals[b] - totals[a] || a.localeCompare(b));
+  const slot = (family: string) => {
+    const i = ranked.indexOf(family);
+    return i < FAMILY_SLOTS ? `f${i}` : `f${FAMILY_SLOTS}`;
+  };
+  const legend = ranked.slice(0, FAMILY_SLOTS).map((f, i) => ({ key: `f${i}`, label: f }));
+  if (ranked.length > FAMILY_SLOTS) legend.push({ key: `f${FAMILY_SLOTS}`, label: "other workers" });
+  const columns: Column[] = view.board.reads_per_day.map((d) => ({
+    label: d.day.slice(5),
+    title: `${d.day}: ${Object.values(d.by_family).reduce((s, n) => s + n, 0)} reads done`,
+    segments: legend.map((g) => ({
+      key: g.key,
+      label: g.label,
+      value: Object.entries(d.by_family)
+        .filter(([family]) => slot(family) === g.key)
+        .reduce((s, [, n]) => s + n, 0),
+    })),
+  }));
+  return { columns, legend };
+}
+
 function Pool({ view }: { view: CostView }) {
   const { pool, board } = view;
   const cap = pool.cap;
@@ -161,6 +189,13 @@ function Pool({ view }: { view: CostView }) {
   const today = pool.days[pool.days.length - 1];
   const topPerRead = Math.max(...pool.by_model.map((m) => m.usd_per_read), 0.01);
   const topDone = Math.max(...board.reads_by_worker.map((w) => w.done), 1);
+  const { columns: readColumns, legend: readLegend } = familyColumns(view);
+  const { saved } = view;
+  const savedColumns: Column[] = saved.per_day.map((d) => ({
+    label: d.day.slice(5),
+    title: `${d.day}: ${d.free_reads} free reads`,
+    segments: [{ key: "single", label: "estimated saved", value: d.saved_usd ?? 0 }],
+  }));
   return (
     <>
       <div className="tiles">
@@ -172,6 +207,9 @@ function Pool({ view }: { view: CostView }) {
           {pool.reads ? usd(pool.spent_usd / pool.reads) : "none"}</span> per read</div>
         <div className="tile"><span className="tile-value">
           {minutes(board.time_to_claim.all.median_minutes)}</span> median time to claim</div>
+        <div className="tile"><span className="tile-value">
+          {saved.total_usd === null ? "none" : `~${usd(saved.total_usd)}`}</span>
+          estimated saved by {saved.free_reads} free reads</div>
       </div>
 
       <h2 id="spend">Pool spend per day</h2>
@@ -179,6 +217,20 @@ function Pool({ view }: { view: CostView }) {
       <StackedBars name="Pool spend per day against the cap" columns={columns} rules={rules}
                    format={(n) => `$${Math.round(n)}`} />
       {!cap && <p className="note">No pool in projects.json for {view.project}: no cap shown.</p>}
+
+      <h2 id="reads">Reads done per day by worker</h2>
+      <Legend keys={readLegend} />
+      <StackedBars name="Reads done per day by worker family" columns={readColumns}
+                   format={(n) => `${Math.round(n)}`} />
+
+      <h2 id="saved">Estimated saved per day (an estimate, not a bill)</h2>
+      <p className="note">{saved.basis.text}.{" "}
+        {saved.basis.median_usd_per_done_pool_read === null
+          ? `The pool has no done read in the last ${view.days} days to price against, so no dollars are shown.`
+          : `Basis: median ${usd(saved.basis.median_usd_per_done_pool_read)} per done pool read over `
+            + `${saved.basis.pool_reads_priced} reads.`}</p>
+      <StackedBars name="Estimated saved per day" columns={savedColumns}
+                   format={(n) => `$${Number(n.toFixed(1))}`} />
 
       <h2 id="per-read">Dollars per read by model</h2>
       <table>

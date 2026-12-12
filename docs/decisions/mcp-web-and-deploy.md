@@ -78,10 +78,22 @@ not a second service with its own queue, job store and audit log.
     against the pool's `daily_usd` and `light_overflow_usd` from
     `projects.json`, split by the ledger's `side`, with the day's stage;
     dollars per read by model and side, reads not done counted apart; reads
-    by worker (the name without its per-read suffix) and time to first claim
-    (lapsed claims included), with open tasks' wait so far; and the savings
+    by worker (the name without its per-read suffix: 6 or 16 hex digits, or
+    digits) and time to first claim (lapsed claims included), with open
+    tasks' wait so far; reads done per local day of finishing by worker
+    family; an estimated saving per day; and the savings
     and baselines in `docs/measured_savings.json`, each with its sample and
     ADR-0002 section. A test checks each figure against its section.
+  - **The estimated saving** covers days the pool is off: its spend alone
+    shows $0 while other readers keep reading. Each day's free
+    reads, the done tasks not answered by a worker named with the pool's
+    `workers` prefix (Lumo over stdio, the tribunal, other workers), times
+    the median cost of the pool's done reads in the window. The response
+    carries the basis (the median, how many pool reads priced it, the rule in
+    words) and `estimate: true`; the page labels it an estimate, not a bill.
+    A window with no done pool read has nothing to price against: the
+    dollars are null and the page says so, never a guess. A task counts as a
+    read as the worker view already counts it, by its finishing day.
   - A damaged ledger line or unparsable task record answers 400 naming it,
     never skipped; the pool's budget check refuses the same ledger.
   - `/api/costs/sessions` reads the transcript folder in
@@ -101,8 +113,10 @@ not a second service with its own queue, job store and audit log.
     day range, tiles (today's spend against the cap, the window's spend and
     dollars per read, median time to claim), spend per day as bars stacked by
     side under the cap, session usage per day, and tables for every chart's
-    values, the per-read dollars, reads by worker, time to claim and the
-    measured figures. It refreshes each minute.
+    values, reads done per day stacked by worker family (the five most
+    frequent, the rest as one), the estimated saving per day with its basis,
+    the per-read dollars, reads by worker, time to claim and the measured
+    figures. It refreshes each minute.
 - **Not a bill.** The session estimate says what the tokens cost at list
   prices, whatever was charged for them.
 

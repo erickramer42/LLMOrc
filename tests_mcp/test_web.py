@@ -142,6 +142,9 @@ class CostViewTests(WebTestCase):
         self.assertEqual(refused.status_code, 403)
         self.assertEqual(got.status_code, 200, got.text)
         self.assertEqual(got.json()["pool"]["days"][0]["by_side"], {"A": 2.5})
+        saved = got.json()["saved"]
+        self.assertEqual((saved["estimate"], saved["free_reads"], saved["total_usd"]), (True, 0, 0.0))
+        self.assertEqual(saved["basis"]["median_usd_per_done_pool_read"], 2.5)
         self.assertEqual(self.client.get("/api/costs/sessions", headers=admin).status_code, 404)
         with open(ledger, "a", encoding="utf-8") as f:
             f.write("not json\n")

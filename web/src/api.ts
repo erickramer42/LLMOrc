@@ -148,12 +148,22 @@ export interface CostView {
     by_model: ModelRow[];
     spent_usd: number;
     reads: number;
+    done_reads: number;
+    median_usd_per_done_read: number | null;
   };
   board: {
+    reads_per_day: { day: string; by_family: Record<string, number> }[];
     reads_by_worker: WorkerRow[];
     time_to_claim: { all: Spread; by_worker: Record<string, Spread>; open_now: Spread };
   };
   savings: Saving[];
+  saved: {
+    estimate: boolean;
+    per_day: { day: string; free_reads: number; saved_usd: number | null }[];
+    free_reads: number;
+    total_usd: number | null;
+    basis: { median_usd_per_done_pool_read: number | null; pool_reads_priced: number; text: string };
+  };
 }
 
 export interface UsageRow {
