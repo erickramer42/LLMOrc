@@ -132,6 +132,17 @@ class CostViewTests(unittest.TestCase):
         self.assertEqual(sum(n for fam in by_day.values() for f, n in fam.items() if f == "tribunal"), 1)
         self.assertEqual(len(got["board"]["reads_per_day"]), 2)
 
+    def test_projects_name_the_first_pooled_one_as_the_default_and_a_missing_file_is_named(self):
+        self.assertEqual(cost_view.projects(self.board),
+                         {"projects": [{"name": "demo", "pool": True}], "default": "demo"})
+        self.board.projects_file.write_text(json.dumps({"projects": {"b": {}, "a": {}}}), encoding="utf-8")
+        self.assertEqual(cost_view.projects(self.board)["default"], "a")
+        self.board.projects_file.write_text(json.dumps({"projects": {}}), encoding="utf-8")
+        self.assertEqual(cost_view.projects(self.board), {"projects": [], "default": None})
+        self.board.projects_file.unlink()
+        with self.assertRaisesRegex(TaskError, "not a projects file"):
+            cost_view.projects(self.board)
+
     def test_with_no_pool_read_in_the_window_nothing_is_priced(self):
         self.write(task("b", 300, ("stdio-2c60d0fd785d401f", 200), finished=20))
         saved = cost_view.view(self.board, "demo", 2, NOW)["saved"]

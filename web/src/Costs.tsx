@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ApiError,
   CostView,
+  ProjectList,
   SessionView,
   Spread,
   getCosts,
+  getProjects,
   getSessionCosts,
 } from "./api";
 
@@ -20,6 +22,12 @@ const tokens = (n: number) =>
   n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
     : n >= 1e3 ? `${(n / 1e3).toFixed(0)}K` : `${n}`;
 const minutes = (n: number | null) => (n === null ? "none" : `${n} min`);
+
+function explain(e: ApiError): string | null {
+  if (e.status === 401) return null;
+  if (e.status === 403) return "This token has no admin scope; the Costs page needs one (token add --scope admin).";
+  return `${e.status}: ${e.message}`;
+}
 
 interface Segment {
   key: string;
@@ -302,8 +310,14 @@ function Sessions({ token, days }: { token: string; days: number }) {
   const [view, setView] = useState<SessionView | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
+    let live = true;
     setError(null);
-    getSessionCosts(token, days).then(setView).catch((e: ApiError) => setError(`${e.status}: ${e.message}`));
+    getSessionCosts(token, days)
+      .then((v) => live && setView(v))
+      .catch((e: ApiError) => live && setError(explain(e) ?? "needs a valid token"));
+    return () => {
+      live = false;
+    };
   }, [token, days]);
   if (error) return <p className="note">Session usage: {error}</p>;
   if (!view) return <p className="note">Loading session usage</p>;
@@ -348,41 +362,73 @@ function Sessions({ token, days }: { token: string; days: number }) {
 
 export function Costs({ token }: { token: string }) {
   const [project, setProject] = useState(() => sessionStorage.getItem("llmorch-project") ?? "");
+  const [projects, setProjects] = useState<ProjectList | null>(null);
   const [days, setDays] = useState(14);
   const [view, setView] = useState<CostView | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(() => {
-    if (!token || !project) return;
-    getCosts(token, project, days)
-      .then((v) => {
-        setView(v);
-        setError(null);
-      })
-      .catch((e: ApiError) => setError(`${e.status}: ${e.message}`));
-  }, [token, project, days]);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    refresh();
-    const timer = setInterval(refresh, 60000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+    setProjects(null);
+    if (!token) return;
+    let live = true;
+    getProjects(token)
+      .then((list) => {
+        if (!live) return;
+        setProjects(list);
+        setProject((now) => (list.projects.some((p) => p.name === now) ? now : list.default ?? ""));
+        setError(null);
+      })
+      .catch((e: ApiError) => live && setError(explain(e)));
+    return () => {
+      live = false;
+    };
+  }, [token]);
+
+  useEffect(() => sessionStorage.setItem("llmorch-project", project), [project]);
+
+  useEffect(() => {
+    if (!token || !project) return;
+    let live = true;
+    const load = () => {
+      setBusy(true);
+      getCosts(token, project, days)
+        .then((v) => {
+          if (!live) return;
+          setView(v);
+          setError(null);
+        })
+        .catch((e: ApiError) => live && setError(explain(e)))
+        .finally(() => live && setBusy(false));
+    };
+    load();
+    const timer = setInterval(load, 60000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [token, project, days]);
 
   return (
     <section className={`costs ${view && view.project !== project ? "stale" : ""}`}>
       <div className="filters">
-        <input placeholder="Project" value={project}
-               onChange={(e) => {
-                 sessionStorage.setItem("llmorch-project", e.target.value.trim());
-                 setProject(e.target.value.trim());
-               }} />
+        <select aria-label="Project" value={project} disabled={!projects?.projects.length}
+                onChange={(e) => setProject(e.target.value)}>
+          {!projects && <option value="">{token ? "Loading projects" : "Paste a token first"}</option>}
+          {projects?.projects.map((p) => (
+            <option key={p.name} value={p.name}>{p.name}{p.pool ? "" : " (no pool)"}</option>
+          ))}
+        </select>
         {RANGES.map((r) => (
           <button key={r} className={r === days ? "chosen" : ""} onClick={() => setDays(r)}>
             Last {r} days</button>
         ))}
         {view && <span className="note">as of {view.as_of.slice(0, 16).replace("T", " ")}</span>}
       </div>
+      {!token && <p className="note">Paste a bearer token in the box at the top to see costs. Mint one with
+        python -m mcp_server token add &lt;id&gt; --scope admin.</p>}
       {error && <p className="error">{error}</p>}
+      {busy && !view && <p className="note">Loading the cost view; the first load can take a few seconds.</p>}
       {view && <Pool view={view} />}
       {token && (
         <>

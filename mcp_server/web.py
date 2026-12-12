@@ -1,6 +1,7 @@
 """The optional web API and dashboard beside the MCP endpoint (ADR-0015): same queue, tokens, tenants and audit log."""
 
 import json
+import logging
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +22,7 @@ from tasks import cost_view
 from tasks.board import Board
 
 DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+SRC = Path(__file__).resolve().parent.parent / "web" / "src"
 EVENT_WAIT_S = 15.0
 STATUS_FOR = {"unauthenticated": 401, "insufficient_scope": 403, "rate_limited": 429}
 MAX_COST_DAYS = 60
@@ -122,7 +124,14 @@ def build_web_app(server, tokens: TokenStore, transcripts: Optional[Path] = None
         return check
 
     board = Board(server.board_code.directory, server.board_code.projects_file)
+    behind = stale_dist(DIST, SRC)
+    if behind:
+        logging.warning(behind)
     sessions = cost_view.Sessions(Path(transcripts)) if transcripts else None
+
+    @app.get("/api/projects")
+    async def project_names(request: Request, who: Caller = Depends(admin_only("cost_view"))):
+        return await _answer(guard, request, _cost_call(lambda: cost_view.projects(board)))
 
     @app.get("/api/costs")
     async def costs(request: Request, project: str, days: int = 14,
@@ -152,6 +161,20 @@ def build_web_app(server, tokens: TokenStore, transcripts: Optional[Path] = None
         return FileResponse(target)
 
     return app
+
+
+def stale_dist(dist: Path, src: Path) -> Optional[str]:
+    """Why the built dashboard is behind its sources, None when it is not or
+    there is nothing to compare."""
+    try:
+        built = min(p.stat().st_mtime for p in dist.rglob("*") if p.is_file())
+        edited = max((p for p in src.rglob("*") if p.is_file()), key=lambda p: p.stat().st_mtime)
+    except (OSError, ValueError):
+        return None
+    if edited.stat().st_mtime <= built:
+        return None
+    return (f"web/dist is older than web/src/{edited.relative_to(src).as_posix()}: the dashboard "
+            "served at /ui is out of date; run npm run build in web/")
 
 
 def _cost_call(work):

@@ -39,6 +39,12 @@ export class ApiError extends Error {
   }
 }
 
+let onRejected: ((message: string) => void) | null = null;
+
+export function watchRejectedTokens(listener: ((message: string) => void) | null): void {
+  onRejected = listener;
+}
+
 async function call<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
     ...init,
@@ -46,13 +52,15 @@ async function call<T>(token: string, path: string, init: RequestInit = {}): Pro
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new ApiError(res.status, String(body.detail ?? res.statusText));
+    const message = String(body.detail ?? res.statusText);
+    if (res.status === 401) onRejected?.(message);
+    throw new ApiError(res.status, message);
   }
   return body as T;
 }
 
-export const listReviews = (token: string) =>
-  call<{ reviews: ReviewRow[] }>(token, "/reviews?limit=50").then((b) => b.reviews);
+export const listReviews = (token: string, limit = 50) =>
+  call<{ reviews: ReviewRow[] }>(token, `/reviews?limit=${limit}`).then((b) => b.reviews);
 
 export const getReview = (token: string, id: string) =>
   call<ReviewState>(token, `/reviews/${id}?record=true`);
@@ -74,6 +82,7 @@ export async function followReview(
     signal,
   });
   if (!res.ok || !res.body) {
+    if (res.status === 401) onRejected?.(res.statusText);
     throw new ApiError(res.status, res.statusText);
   }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -188,6 +197,13 @@ export interface SessionView {
   top_sessions: UsageRow[];
   sessions: number;
 }
+
+export interface ProjectList {
+  projects: { name: string; pool: boolean }[];
+  default: string | null;
+}
+
+export const getProjects = (token: string) => call<ProjectList>(token, "/projects");
 
 export const getCosts = (token: string, project: string, days: number) =>
   call<CostView>(token, `/costs?project=${encodeURIComponent(project)}&days=${days}`);

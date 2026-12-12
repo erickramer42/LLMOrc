@@ -70,6 +70,15 @@ not a second service with its own queue, job store and audit log.
   browser `EventSource` cannot send a bearer token, so the page reads the
   stream with `fetch`. CI type-checks and builds it; the image builds it in a
   Node stage. There are no browser tests.
+- **First run.** The token box shows every keystroke but the page sees the
+  token only after 600 ms without typing, so a pasted or typed token makes one
+  set of requests, not one per character. A token the server rejects (401,
+  from any call, and one check of the review list when a token settles, which
+  every scope allows) shows an error beside the box on every page; the Costs
+  page says a 403 needs the `admin` scope. `python -m mcp_server token add`
+  prints where to paste the secret. At start the server logs a warning when
+  `web/dist` is older than the newest file in `web/src`, since `/ui` would
+  serve an out-of-date page.
 - **Cost view, admin only.** `GET /api/costs?project=<name>&days=N` (N 1 to
   60, default 14) and `GET /api/costs/sessions?days=N` (default 7) answer 403
   without the `admin` scope, since the figures span every tenant and the
@@ -94,6 +103,10 @@ not a second service with its own queue, job store and audit log.
     A window with no done pool read has nothing to price against: the
     dollars are null and the page says so, never a guess. A task counts as a
     read as the worker view already counts it, by its finishing day.
+  - `GET /api/projects` (admin) lists the names in `projects.json`, each with
+    whether it has a pool, and a default: the first with a pool, else the
+    first. It returns no paths. The Costs page's project is a dropdown of
+    these, the stored choice kept while it is still listed.
   - A damaged ledger line or unparsable task record answers 400 naming it,
     never skipped; the pool's budget check refuses the same ledger.
   - `/api/costs/sessions` reads the transcript folder in
@@ -109,7 +122,12 @@ not a second service with its own queue, job store and audit log.
     modification time changes. `token_burn.py --totals` prints the same on the
     command line; on one Havne session it matched ccusage on every token
     bucket and the estimate.
-  - The dashboard's Costs page (`#costs`) has a project field, a 7, 14 or 30
+  - A view costs the server about 0.2 s over 800 task files; the first
+    session read parses every transcript (about 2 s for 370 files) and is
+    cached after, so the slow part of a first visit is that read, and a
+    request per keystroke was what made it feel worse. Pages show a loading
+    line and drop an answer for a project or range no longer chosen.
+  - The dashboard's Costs page (`#costs`) has a project dropdown, a 7, 14 or 30
     day range, tiles (today's spend against the cap, the window's spend and
     dollars per read, median time to claim), spend per day as bars stacked by
     side under the cap, session usage per day, and tables for every chart's

@@ -36,7 +36,10 @@ def token_command(args) -> int:
             return 2
         print(f"Token for {args.id} ({', '.join(sorted(set(args.scope)))}, tenant "
               f"{args.tenant}); it is shown once "
-              f"and stored only as a hash in {store.path}:")
+              f"and stored only as a hash in {store.path}.")
+        print("Dashboard: open /ui/ on this server and paste the last line into the Bearer "
+              "token box at the top of the page (the page keeps it in that tab only; the "
+              "Costs page needs --scope admin).")
         print(token)
         return 0
     if args.action == "list":

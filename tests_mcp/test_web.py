@@ -1,6 +1,7 @@
 """Tests of the web API (ADR-0015): token and tenant rules, the event stream, cancel and the Host check."""
 
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -47,8 +48,13 @@ class WebTestCase(unittest.TestCase):
             raise OSError("stopped")
         queue = ReviewQueue(self.records, {"name": "mcp"}, max_pending=8, run=held)
         self.addCleanup(lambda: (self.release.set(), queue.join(10), queue.stop()))
+        projects = self.tmp / "projects.json"
+        projects.write_text(json.dumps({"projects": {"zeta": {"root": "."}, "alpha": {"root": "."},
+                                                     "beta": {"root": ".", "pool": {}}}}),
+                            encoding="utf-8")
         server = build_server(Settings(records_dir=self.records, index_dir=self.tmp,
-                                       tokens_file=store.path), queue, transport="http")
+                                       tokens_file=store.path, projects_file=projects),
+                              queue, transport="http")
         self.client = TestClient(build_web_app(server, store))
 
     def audit(self):
@@ -153,6 +159,44 @@ class CostViewTests(WebTestCase):
                          (400, "cost view: demo.costs.jsonl line 2 is not a ledger entry"))
         self.assertEqual([e["outcome"] for e in self.audit() if e.get("tool") == "cost_view"],
                          ["insufficient_scope", "ok", "not_found", "tool_error"])
+
+
+@unittest.skipIf(TestClient is None, "the web extra is not installed")
+class ProjectListTests(WebTestCase):
+
+    def test_project_names_are_listed_to_an_admin_only(self):
+        admin = {"Authorization": "Bearer " + TokenStore(self.tmp / "tokens.json").add(
+            "root", ["admin"], "red")}
+        self.assertEqual(self.client.get("/api/projects").status_code, 401)
+        self.assertEqual(self.client.get("/api/projects", headers=self.red).status_code, 403)
+        got = self.client.get("/api/projects", headers=admin)
+        self.assertEqual(got.status_code, 200, got.text)
+        self.assertEqual(got.json(), {"projects": [{"name": "alpha", "pool": False},
+                                                   {"name": "beta", "pool": True},
+                                                   {"name": "zeta", "pool": False}],
+                                      "default": "beta"})
+        self.assertNotIn("root", got.text)
+
+
+class StaleDashboardTests(unittest.TestCase):
+
+    def test_a_build_older_than_its_sources_is_named(self):
+        from mcp_server import web
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        dist, src = Path(tmp.name) / "dist", Path(tmp.name) / "src"
+        (dist / "assets").mkdir(parents=True)
+        src.mkdir()
+        built, edited = dist / "assets" / "app.js", src / "Costs.tsx"
+        built.write_text("x", encoding="utf-8")
+        edited.write_text("y", encoding="utf-8")
+        os.utime(built, (1000, 1000))
+        os.utime(edited, (2000, 2000))
+        self.assertIn("web/src/Costs.tsx", web.stale_dist(dist, src))
+        os.utime(edited, (500, 500))
+        self.assertIsNone(web.stale_dist(dist, src))
+        self.assertIsNone(web.stale_dist(Path(tmp.name) / "none", src))
+        self.assertIsNone(web.stale_dist(dist, Path(tmp.name) / "none"))
 
 
 @unittest.skipIf(TestClient is None, "the web extra is not installed")

@@ -9,6 +9,7 @@ import {
   getReview,
   listReviews,
   submitReview,
+  watchRejectedTokens,
 } from "./api";
 import { Costs } from "./Costs";
 
@@ -26,13 +27,22 @@ function rule(verdict: string | null): string {
   return "A person must review this change.";
 }
 
-function useToken(): [string, (t: string) => void] {
-  const [token, setToken] = useState(() => sessionStorage.getItem("llmorch-token") ?? "");
-  const save = (t: string) => {
-    sessionStorage.setItem("llmorch-token", t);
-    setToken(t);
-  };
-  return [token, save];
+export const SETTLE_MS = 600;
+
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+function useToken(): [string, (t: string) => void, string] {
+  const [typed, setTyped] = useState(() => sessionStorage.getItem("llmorch-token") ?? "");
+  const token = useSettled(typed, SETTLE_MS);
+  useEffect(() => sessionStorage.setItem("llmorch-token", token), [token]);
+  return [typed, (t: string) => setTyped(t.trim()), token];
 }
 
 function usePage(): [string, (p: string) => void] {
@@ -45,8 +55,9 @@ function usePage(): [string, (p: string) => void] {
 }
 
 export function App() {
-  const [token, setToken] = useToken();
+  const [typed, setTyped, token] = useToken();
   const [page, setPage] = usePage();
+  const [tokenError, setTokenError] = useState<string | null>(null);
   const [rows, setRows] = useState<ReviewRow[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,8 +69,16 @@ export function App() {
         setRows(r);
         setError(null);
       })
-      .catch((e: ApiError) => setError(`${e.status}: ${e.message}`));
+      .catch((e: ApiError) => setError(e.status === 401 ? null : `${e.status}: ${e.message}`));
   }, [token, page]);
+
+  useEffect(() => {
+    setTokenError(null);
+    if (!token) return;
+    watchRejectedTokens((message) => setTokenError(`Token rejected: ${message}`));
+    listReviews(token, 1).catch(() => undefined);
+    return () => watchRejectedTokens(null);
+  }, [token]);
 
   useEffect(() => {
     refresh();
@@ -78,10 +97,12 @@ export function App() {
         </nav>
         <input
           type="password"
-          placeholder="Bearer token"
-          value={token}
-          onChange={(e) => setToken(e.target.value.trim())}
+          placeholder="Bearer token (python -m mcp_server token add)"
+          aria-invalid={tokenError !== null}
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
         />
+        {tokenError && <span className="error token-error" role="alert">{tokenError}</span>}
       </header>
       {page === "costs" && <Costs token={token} />}
       {page === "reviews" && error && <p className="error">{error}</p>}

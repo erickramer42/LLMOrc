@@ -90,6 +90,21 @@ def _spread(values: List[float]) -> dict:
             if ordered else None}
 
 
+def projects(board: Board) -> dict:
+    """The project names in the projects file, with whether each has a pool, and
+    the one to show first: the first with a pool, else the first; names only."""
+    path = Path(board.projects_file or projects_path())
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))["projects"]
+        rows = [{"name": name, "pool": isinstance(e, dict) and isinstance(e.get("pool"), dict)}
+                for name, e in sorted(entries.items())]
+    except (OSError, ValueError, KeyError, AttributeError):
+        raise TaskError(f"{path.name} is not a projects file: copy projects.example.json "
+                        "and name your projects") from None
+    return {"projects": rows, "default": next((r["name"] for r in rows if r["pool"]),
+                                              rows[0]["name"] if rows else None)}
+
+
 def pool_prefix(board: Board, project: str) -> Optional[str]:
     """The prefix of the project's pool workers' names, None without a pool."""
     try:

@@ -12,6 +12,14 @@ header {
   gap: 1rem;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+}
+.token-error {
+  flex-basis: 100%;
+  text-align: right;
+}
+input[aria-invalid="true"] {
+  border: 1px solid #c33;
 }
 .layout {
   display: grid;
@@ -90,8 +98,9 @@ button.chosen {
   align-items: center;
   margin: 0.5rem 0 1rem;
 }
-.filters input {
-  width: 12rem;
+.filters select {
+  min-width: 12rem;
+  font: inherit;
 }
 .costs.stale > :not(.filters) {
   opacity: 0.5;
