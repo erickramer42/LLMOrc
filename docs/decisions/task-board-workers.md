@@ -81,12 +81,12 @@ the pass so no read of that pass reached the ledger.
 
 - **A started call counts.** Once the model command has started, a failed call
   is a ledger call. It costs the `total_cost_usd` its output reports, when the
-  output is a JSON object with a number there; else `FAILED_CALL_USD` ($6.00)
-  and the entry's `estimated` is true. A command that could not start costs
-  nothing. $6.00 is above every per-call cost the ledger holds (strong median
-  $3.91, max $5.88; light median $0.59, max $2.06), so an estimated call never
-  counts less than a real one did; it overstates a light-model call and the cap
-  errs toward stopping early.
+  output is a JSON object with a number there; else `FAILED_CALL_USD` ($6.00
+  with no price table, ADR-0074) and the entry's `estimated` is true. A command
+  that could not start costs nothing. $6.00 is above every per-call cost the
+  ledger holds (strong median $3.91, max $5.88; light median $0.59, max $2.06),
+  so an estimated call never counts less than a real one did; the cap errs
+  toward stopping early.
 - **Every read is recorded.** Any exception in a read after its claim ends that
   read as an error with the calls made so far; the pass goes on and writes the
   ledger and the health file.
@@ -279,22 +279,22 @@ dollar), reports no cost, so the pool needs a command for it and a price table.
 
 **The network boundary.** `scripts/openai_chat_cli.py` touches the network
 through `requests` only, beside `eval_harness/raw_call.py`, `mcp_server/` and
-`tasks/pr_github.py`; the pool only runs it. It posts stdin to `<base>/chat/completions` (`--base-url`, else `OPENAI_BASE_URL`)
-with the key from the variable `--key-env` names, and prints the pool's shape:
-`result`, `is_error`, `modelUsage` (`inputTokens` without cached ones,
-`outputTokens`, `cacheReadInputTokens`). The key is never in an argument, a
-printed line or a record.
+`tasks/pr_github.py`; the pool only runs it. It posts stdin to
+`<base>/chat/completions` (`--base-url`, else `OPENAI_BASE_URL`) with the key
+from the variable `--key-env` names (never in an argument, a printed line or a
+record) and prints `result`, `is_error`, `modelUsage` (`inputTokens` without
+cached ones, `outputTokens`, `cacheReadInputTokens`).
 
 **Fail closed.** A request error, a status other than 200, a body without token
 counts or reply text, a missing key and an empty prompt exit nonzero: a failed
-read. An empty reply with known usage still prints it, so the call is priced.
+read. An empty reply with usage still prints it, so the call is priced.
 
 **Prices.** `"prices"` in the `pool` entry maps model id prefixes to `input`,
-`output` and optional `cache_read` dollars per million tokens (default: the
-input price) and must cover `strong_model` and `light_model`, or the entry is
-an error. With a table a call costs its token counts at the longest matching
-prefix, whatever the command reports; no counts is a failed call at the fixed
-estimate (ADR-0032), and a failed call with counts costs those. So the ledger's
-`cost_usd`, and with it `daily_usd`, `pr_daily_usd` and the sample cap
-(ADR-0072), hold unchanged. A call that fails before the endpoint answers
-counts the fixed estimate.
+`output` and optional `cache_read` (default: `input`) dollars per million
+tokens, and must cover `strong_model` and `light_model`. A call, failed or not,
+costs its token counts at the longest matching prefix, not what the command
+reports; one without counts costs `FAILED_CALL_TOKENS` (1.6M) at its input
+price, `estimated`, not the $6.00 (ADR-0032): a cheap model's failures stay
+cheap. 1.6M bounds the dearest ledger call as uncached input ($3.19 light at $2
+list price, $5.88 strong at $4); dear output can cost more. `daily_usd`,
+`pr_daily_usd` and the sample cap (ADR-0072) hold unchanged.

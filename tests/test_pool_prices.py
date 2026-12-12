@@ -1,6 +1,7 @@
 """Tests of the worker pool pricing a call from its tokens (ADR-0074), with the model command faked."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -18,6 +19,7 @@ PRICE = {"input": 1.5, "output": 5.0, "cache_read": 0.3}
 PRICED = {**POOL, "prices": {STRONG: PRICE, LIGHT[:-2]: {"input": 0.5, "output": 2.0}}}
 TOKENS = {"inputTokens": 600_000, "outputTokens": 200_000, "cacheReadInputTokens": 400_000}
 SPEND = round(0.6 * 1.5 + 0.2 * 5.0 + 0.4 * 0.3, 6)
+GUESS = round(worker_pool.FAILED_CALL_TOKENS * 1.5 / 1_000_000, 6)
 
 
 def usage_answer(reply=None, error=False, **extra):
@@ -57,16 +59,19 @@ class PoolPriceTests(PullTestCase):
         self.assertEqual(worker_pool.ask(self.spec, LIGHT, "text", run=cli)[1]["total_cost_usd"],
                          round(0.6 * 0.5 + 0.2 * 2.0 + 0.4 * 0.5, 6))
 
-    def test_a_priced_call_with_no_token_counts_is_an_error_with_the_fixed_estimate(self):
-        for name, usage in (("empty", {}), ("text", {"inputTokens": "9", "outputTokens": 1}),
-                            ("no output", {"inputTokens": 9})):
+    def test_a_priced_call_with_no_token_counts_is_estimated_from_the_price_table(self):
+        for name, answer in (
+                ("empty", {**usage_answer(), "modelUsage": {STRONG: {}}}),
+                ("text", {**usage_answer(), "modelUsage": {STRONG: {"inputTokens": "9",
+                                                                    "outputTokens": 1}}}),
+                ("no output", {**usage_answer(), "modelUsage": {STRONG: {"inputTokens": 9}}}),
+                ("no usage", {"is_error": True, "result": "overloaded"}),
+                ("timeout", subprocess.TimeoutExpired("model-cli", 1800))):
             with self.subTest(name):
-                answer = {**usage_answer(), "modelUsage": {STRONG: usage}}
-                with self.assertRaisesRegex(worker_pool.PoolError, "token counts") as caught:
+                with self.assertRaises(worker_pool.PoolError) as caught:
                     worker_pool.ask(self.spec, STRONG, "text", run=FakeCli(answer))
                 self.assertEqual((caught.exception.usage["total_cost_usd"],
-                                  caught.exception.usage["estimated"]),
-                                 (worker_pool.FAILED_CALL_USD, True))
+                                  caught.exception.usage["estimated"]), (GUESS, True))
 
     def test_a_failed_priced_call_that_reported_tokens_counts_their_cost_not_the_estimate(self):
         failed = usage_answer(reply="", error=True)
@@ -89,3 +94,19 @@ class PoolPriceTests(PullTestCase):
         worker_pool.run_pass(self.board, "demo", max_reads=2, run=FakeCli())
         left = [self.board.peek(t)["state"] for t in reads]
         self.assertEqual(sorted(left), ["done", "done", "open"])
+
+    def test_the_daily_cap_stops_claims_at_the_line_with_estimated_priced_calls(self):
+        self.configure(pool={**PRICED, "daily_usd": 2 * GUESS, "light_overflow_usd": 0})
+        reads = [self.board.submit(kinds.LARGE_DIFF_READ, "demo", self.head, {"base": self.base},
+                                   caller=f"havne{n}")["task_id"] for n in (6, 7, 8)]
+        timeout = subprocess.TimeoutExpired("model-cli", 1800)
+        health = worker_pool.run_pass(self.board, "demo", max_reads=2,
+                                      run=FakeCli(timeout, {"is_error": True, "result": "x"}))
+        self.assertEqual((health["budget"]["spent_usd"], health["budget"]["stage"]),
+                         (round(2 * GUESS, 4), pool_budget.REACHED))
+        rows = pool_budget.entries(pool_budget.ledger_path(self.board, "demo"))
+        self.assertEqual([(e["cost_usd"], e["estimated"]) for e in rows],
+                         [(round(GUESS, 4), True)] * 2)
+        worker_pool.run_pass(self.board, "demo", max_reads=2, run=FakeCli())
+        left = [self.board.peek(t)["state"] for t in reads]
+        self.assertEqual(sorted(left), ["claimed", "claimed", "open"])

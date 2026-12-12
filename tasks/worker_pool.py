@@ -22,6 +22,7 @@ POOL_PROMPT_VERSION = "wp5"
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
 FAILED_CALL_USD = 6.0
+FAILED_CALL_TOKENS = 1_600_000
 STALE_MINUTES = 60
 SECRET_VARS = ("GH_TOKEN", "GITHUB_TOKEN", pr_github.TOKEN_VAR)
 NOTE_CUT = " [note cut]"
@@ -284,16 +285,19 @@ def _cost(result, model: str = "", price: Optional[pool_budget.Price] = None) ->
 def failed_call(stdout: Optional[bytes], started: float,
                 price: Optional[pool_budget.Price] = None, model: str = "") -> dict:
     """The usage of a model call that ran and failed: the cost its output
-    reports or its tokens price to, else FAILED_CALL_USD marked estimated
-    (ADR-0032)."""
+    reports or its tokens price to, else an estimate marked estimated:
+    FAILED_CALL_TOKENS at the model's input price when the pool has one
+    (ADR-0074), else FAILED_CALL_USD (ADR-0032)."""
     try:
         result = json.loads((stdout or b"").decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         result = None
     turns = result.get("num_turns") if isinstance(result, dict) else None
     cost = _cost(result, model, price)
+    guess = FAILED_CALL_USD if price is None else pool_budget.usd(
+        price, {"inputTokens": FAILED_CALL_TOKENS, "outputTokens": 0})
     usage = {"num_turns": turns if isinstance(turns, int) else None,
-             "total_cost_usd": FAILED_CALL_USD if cost is None else cost,
+             "total_cost_usd": guess if cost is None else cost,
              "duration_ms": round((time.monotonic() - started) * 1000)}
     return {**usage, "estimated": True} if cost is None else usage
 
