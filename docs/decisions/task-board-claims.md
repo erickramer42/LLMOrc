@@ -234,7 +234,12 @@ read (stdio) failed this way on #229.
   `worktrees` folder holds `board-claim-<sha12>` for the finished task's
   commit; a finish with no such worktree reads nothing. A task file that is
   not an object or lacks `commit`, `project`, `state` or `caller` is skipped.
-- **Unchanged.** The claim still refuses for uncommitted changes to a listed
-  tracked file, and the rule files, hashes and checks do not move.
+- **A dirty checkout is passed over.** A checkout at the commit with
+  uncommitted changes to a listed tracked file (an author still editing on
+  that branch) is not read: with a `worktrees` folder the claim uses its own
+  `board-claim-<sha12>` there, made if missing, and leaves the author's tree
+  alone; without one it refuses for the changes as before. Pull request reads
+  of #234 sat unclaimed this way.
+- **Unchanged.** The rule files, hashes and checks do not move.
 
 `BOARD_VERSION` is `b29`: a claim record may carry `worktree`.
