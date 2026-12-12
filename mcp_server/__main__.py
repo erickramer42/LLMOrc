@@ -38,7 +38,7 @@ def token_command(args) -> int:
               f"{args.tenant}); it is shown once "
               f"and stored only as a hash in {store.path}.")
         print("Dashboard: open /ui/ on this server and paste the last line into the Bearer "
-              "token box at the top of the page (the page keeps it in that tab only; the "
+              "token box at the top of the page (on 127.0.0.1 or localhost the browser keeps it, elsewhere only for that tab; the "
               "Costs page needs --scope admin).")
         print(token)
         return 0

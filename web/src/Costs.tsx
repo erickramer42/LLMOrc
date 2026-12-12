@@ -321,6 +321,10 @@ function Sessions({ token, days }: { token: string; days: number }) {
   }, [token, days]);
   if (error) return <p className="note">Session usage: {error}</p>;
   if (!view) return <p className="note">Loading session usage</p>;
+  if (!view.sessions) {
+    return <p className="note">No session calls in this range: {view.transcripts} transcripts
+      found in {view.folder} and the project folders directly under it.</p>;
+  }
   const columns: Column[] = view.per_day.map((d) => ({
     label: (d.day ?? "").slice(5),
     title: `${d.day}: ${d.calls} calls`,
@@ -347,11 +351,11 @@ function Sessions({ token, days }: { token: string; days: number }) {
       </table>
       <h3>Costliest sessions</h3>
       <table>
-        <thead><tr><th>Session</th><th>First day</th><th className="num">Calls</th>
+        <thead><tr><th>Session</th><th>Project</th><th>First day</th><th className="num">Calls</th>
           <th className="num">Estimate</th></tr></thead>
         <tbody>
           {view.top_sessions.map((s) => (
-            <tr key={s.session}><td title={s.session}>{s.session?.slice(0, 8)}</td><td>{s.first_day}</td>
+            <tr key={s.session}><td title={s.session}>{s.session?.slice(0, 8)}</td><td>{s.project}</td><td>{s.first_day}</td>
               <td className="num">{s.calls}</td><td className="num">{usd(s.estimate_usd)}</td></tr>
           ))}
         </tbody>

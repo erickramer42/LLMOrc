@@ -221,12 +221,23 @@ class Sessions:
         shown = set(window(today, days))
         since = _start(today, days)
         tally = token_burn.Tally(since, None)
-        for path in sorted(self.folder.glob("*.jsonl")):
+        paths = transcript_files(self.folder)
+        for path in paths:
             if datetime.fromtimestamp(path.stat().st_mtime).astimezone() >= since:
                 tally.usage.update({k: v for k, v in self._calls(path).items() if v[0] in shown})
+        project = {p.stem: (p.parent.name if p.parent != self.folder else "") for p in paths}
         per_session = token_burn.totals(tally, "session", prices)
+        for row in per_session:
+            row["project"] = project.get(row["session"], "")
         return {"days": days, "as_of": now.astimezone().isoformat(timespec="seconds"),
-                "label": "list-price estimate, not a bill",
+                "label": "list-price estimate, not a bill", "folder": str(self.folder),
+                "transcripts": len(paths),
                 "per_day": token_burn.totals(tally, "day", prices),
                 "top_sessions": sorted(per_session, key=lambda r: -r["estimate_usd"])[:TOP_SESSIONS],
                 "sessions": len(per_session)}
+
+
+def transcript_files(folder: Path) -> List[Path]:
+    """Main-session transcripts in folder and in each project folder directly
+    under it, so one setting covers a single project or every project."""
+    return sorted(list(folder.glob("*.jsonl")) + list(folder.glob("*/*.jsonl")))

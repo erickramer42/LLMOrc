@@ -157,6 +157,25 @@ class CostViewTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(cost_view.worker_family(name), family)
 
+    def test_sessions_read_the_folder_and_each_project_folder_under_it_and_no_deeper(self):
+        def call(msg_id):
+            return json.dumps({"type": "assistant", "timestamp": "2026-12-04T15:00:00Z",
+                               "message": {"id": msg_id, "model": "m-1", "content": [],
+                                           "usage": {"output_tokens": 1_000_000}}}) + "\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "proj" / "s2" / "nested").mkdir(parents=True)
+            (root / "s1.jsonl").write_text(call("a"), encoding="utf-8")
+            (root / "proj" / "s2.jsonl").write_text(call("b"), encoding="utf-8")
+            (root / "proj" / "s2" / "nested" / "deeper.jsonl").write_text(call("c"), encoding="utf-8")
+            (root / "prices.json").write_text(json.dumps({"prices": {"m-": {
+                "input": 1.0, "output": 2.0, "cache_read": 0.1}}}), encoding="utf-8")
+            view = cost_view.Sessions(root, root / "prices.json").view(2, NOW)
+        self.assertEqual(view["transcripts"], 2)
+        self.assertEqual(sorted((r["session"], r["project"], r["estimate_usd"])
+                                for r in view["top_sessions"]),
+                         [("s1", "", 2.0), ("s2", "proj", 2.0)])
+
     def test_each_measured_figure_is_in_its_adr_0002_section(self):
         text = "".join(p.read_text(encoding="utf-8") for p in sorted(ADR_SECTIONS.glob("measurements*.md")))
         for row in cost_view.savings():

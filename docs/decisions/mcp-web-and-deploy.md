@@ -78,7 +78,10 @@ not a second service with its own queue, job store and audit log.
   page says a 403 needs the `admin` scope. `python -m mcp_server token add`
   prints where to paste the secret. At start the server logs a warning when
   `web/dist` is older than the newest file in `web/src`, since `/ui` would
-  serve an out-of-date page.
+  serve an out-of-date page. Served from a loopback address the page keeps the
+  token in the browser's local storage, so it is pasted once; served from any
+  other host, only for the tab. Any page in the browser can send requests to
+  a loopback port, so the token stays required there.
 - **Cost view, admin only.** `GET /api/costs?project=<name>&days=N` (N 1 to
   60, default 14) and `GET /api/costs/sessions?days=N` (default 7) answer 403
   without the `admin` scope, since the figures span every tenant and the
@@ -110,9 +113,11 @@ not a second service with its own queue, job store and audit log.
   - A damaged ledger line or unparsable task record answers 400 naming it,
     never skipped; the pool's budget check refuses the same ledger.
   - `/api/costs/sessions` reads the transcript folder in
-    `LLMORCH_TRANSCRIPTS_DIR` through `scripts/token_burn.py` (main sessions
-    only): calls and tokens by billing bucket per local day and the ten
-    costliest sessions. Dollars are a list-price estimate, labeled as one:
+    `LLMORCH_TRANSCRIPTS_DIR`, and each project folder directly under it, so
+    the agent's projects folder covers every project, through
+    `scripts/token_burn.py` (main sessions only, none from deeper folders): calls and tokens by billing bucket per local day and the ten
+    costliest sessions with their project folder. With no session call in
+    the range the page says how many transcripts it found and where. Dollars are a list-price estimate, labeled as one:
     per-token prices from the git-ignored `prices.json`
     (`LLMORCH_PRICES_FILE`; `prices.example.json` shows the shape), cache
     writes at 1.25 times input for five minutes and 2 times for an hour, fast

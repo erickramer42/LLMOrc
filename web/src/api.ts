@@ -178,6 +178,7 @@ export interface CostView {
 export interface UsageRow {
   day?: string;
   session?: string;
+  project?: string;
   first_day?: string;
   calls: number;
   input: number;
@@ -193,6 +194,8 @@ export interface SessionView {
   days: number;
   as_of: string;
   label: string;
+  folder: string;
+  transcripts: number;
   per_day: UsageRow[];
   top_sessions: UsageRow[];
   sessions: number;

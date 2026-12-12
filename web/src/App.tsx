@@ -38,10 +38,13 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
+const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+const tokenStore = LOOPBACK ? localStorage : sessionStorage;
+
 function useToken(): [string, (t: string) => void, string] {
-  const [typed, setTyped] = useState(() => sessionStorage.getItem("llmorch-token") ?? "");
+  const [typed, setTyped] = useState(() => tokenStore.getItem("llmorch-token") ?? "");
   const token = useSettled(typed, SETTLE_MS);
-  useEffect(() => sessionStorage.setItem("llmorch-token", token), [token]);
+  useEffect(() => tokenStore.setItem("llmorch-token", token), [token]);
   return [typed, (t: string) => setTyped(t.trim()), token];
 }
 
