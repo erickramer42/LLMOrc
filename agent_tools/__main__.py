@@ -792,7 +792,8 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     sr.add_argument("--dry-run", action="store_true", help="show the diff and write nothing")
     pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
                                          "and clang-tidy on its changed C++")
-    pc.add_argument("range", help="base..head; head is the checkout's HEAD")
+    pc.add_argument("range", nargs="?", default="origin/main..HEAD",
+                    help="base..head; head is the checkout's HEAD (default origin/main..HEAD)")
     pc.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc.add_argument("--repo", help="a clone or worktree of the project (default: the project's root)")
     _add_common(sub)

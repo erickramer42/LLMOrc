@@ -14,6 +14,7 @@ WORKFLOW = ".github/workflows/ci.yml"
 TIDY_SCRIPT = "scripts/tidy.sh"
 TIDY_PIN = ".github/clang-tidy-requirements.txt"
 TREES = ("build-tidy-qt", "build-tidy")
+DATABASE = "compile_commands.json"
 VENV_TIDY = ("build-tidy-venv/Scripts/clang-tidy.exe", "build-tidy-venv/bin/clang-tidy")
 SELECT = (("scope", "docs_size.py"), ("scope", "filelength_check.py"), ("cited-tests", "docs_lint.py"),
           ("cited-tests", "docs_only.py"), ("workflow-check", "comment_check.py"))
@@ -61,17 +62,44 @@ def _git(run: Runner, repo: str, args: List[str]) -> str:
     return out
 
 
-def resolve_range(run: Runner, repo: str, spec: str) -> Tuple[str, str]:
-    """(base, head) commit ids of A..B; the head must be the checkout's HEAD, since the scripts read the tree."""
+def _try(run: Runner, repo: str, args: List[str]) -> Optional[str]:
+    code, out = run(["git", "--no-optional-locks", "-C", repo, *args], repo, None)
+    return out.strip() if code == 0 else None
+
+
+def _fresher(run: Runner, repo: str, ref: str) -> Optional[Tuple[str, int]]:
+    """(origin/ref, commits it is ahead) when the local branch ref is strictly behind it; no fetch."""
+    remote = f"origin/{ref}"
+    local = _try(run, repo, ["rev-parse", "--verify", "--quiet", f"refs/heads/{ref}"])
+    there = _try(run, repo, ["rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}"])
+    if not local or not there or local == there:
+        return None
+    if _try(run, repo, ["merge-base", "--is-ancestor", local, there]) is None:
+        return None
+    ahead = _try(run, repo, ["rev-list", "--count", f"{local}..{there}"])
+    return remote, int(ahead or 0)
+
+
+def resolve_range(run: Runner, repo: str, spec: str) -> Tuple[str, str, List[str]]:
+    """(base, head, notes): the commit ids of A..B, A read from origin/A when the local branch A is behind it.
+
+    The head must be the checkout's HEAD, since the scripts read the tree.
+    """
     parts = spec.split("..")
     if len(parts) != 2 or not all(parts):
         raise PrecheckError(f"not a range: {spec!r} (base..head)")
+    notes = []
+    fresher = _fresher(run, repo, parts[0])
+    if fresher:
+        notes.append(f"{parts[0]} is {fresher[1]} commits behind {fresher[0]}: read {fresher[0]} as the base "
+                     "(no fetch: fetch to refresh it)")
+        parts[0] = fresher[0]
     base, head, here = (_git(run, repo, ["rev-parse", "--verify", f"{r}^{{commit}}"]).strip()
                         for r in (*parts, "HEAD"))
     if head != here:
         raise PrecheckError(f"{parts[1]} is not the checkout's HEAD in {repo}: check it out, or pass the "
                             "worktree that has it with --repo")
-    return base, head
+    return base, head, notes
 
 
 def changed_files(run: Runner, repo: str, base: str, head: str) -> List[str]:
@@ -144,12 +172,18 @@ def _tidy_binary(repo: str, env: dict) -> Optional[str]:
     return shutil.which("clang-tidy", path=env.get("PATH"))
 
 
+def _trees(repo: str) -> List[str]:
+    """The folders holding a compile_commands.json: the repo's own tidy trees first, then each other build*/ one."""
+    found = [t for t in sorted(p.name for p in Path(repo).glob("build*") if (p / DATABASE).is_file())]
+    return sorted(found, key=lambda t: (t not in TREES, TREES.index(t) if t in TREES else 0, t))
+
+
 def _database(repo: str) -> Dict[str, str]:
-    """Each source file's repo-relative path in the newest compile database under the repo, with its tree."""
+    """Each source file's repo-relative path in the first compile database under the repo that lists it, with its tree."""
     root = Path(repo).resolve().as_posix().lower().rstrip("/") + "/"
     files: Dict[str, str] = {}
-    for tree in reversed(TREES):
-        path = Path(repo) / tree / "compile_commands.json"
+    for tree in reversed(_trees(repo)):
+        path = Path(repo) / tree / DATABASE
         try:
             entries = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -235,15 +269,24 @@ def tidy_check(repo: str, files: List[str], run: Runner, env: dict) -> Result:
     version = re.search(r"version ([0-9.]+)", out)
     if code != 0 or not version:
         return Result(name, "fail", [f"{binary} does not run: {out.strip()[:120]}"])
+    warning = []
     if version.group(1) != pin and env.get("CLANG_TIDY_ANY") != "1":
-        return Result(name, "fail", [_install_hint(f"clang-tidy at {binary} is {version.group(1)}; CI pins {pin}")])
+        if _major(version.group(1)) <= _major(pin):
+            return Result(name, "fail", [_install_hint(f"clang-tidy at {binary} is {version.group(1)}; CI pins {pin}")])
+        warning = [f"warning: clang-tidy {version.group(1)} is newer than CI's {pin}: a pass here is not "
+                   "proof CI passes"]
     database = _database(repo)
     if not database:
-        return Result(name, "fail", [f"no compile database under {Path(repo).resolve().as_posix()}/"
-                                     f"{{{','.join(TREES)}}}: run scripts/tidy.sh --qt <Qt kit> build-tidy-qt "
-                                     "in this checkout once (the database lists this checkout's paths)"])
+        return Result(name, "fail", [f"no {DATABASE} under {Path(repo).resolve().as_posix()}/build*/ with this "
+                                     "checkout's paths: configure one with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "
+                                     "(Havne's CMakeLists and presets don't set it), or run scripts/tidy.sh "
+                                     "--qt <Qt kit> build-tidy-qt here once"])
     targets, missing, notes = tidy_targets(repo, files, dirs, database)
-    return _run_tidy(repo, binary, database, targets, missing, notes, run)
+    return _run_tidy(repo, binary, database, targets, missing, warning + notes, run)
+
+
+def _major(version: str) -> int:
+    return int(version.split(".")[0]) if version[:1].isdigit() else 0
 
 
 def _install_hint(why: str) -> str:
@@ -273,11 +316,12 @@ def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[st
 
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None) -> List[Result]:
     env = dict(os.environ) if env is None else env
-    base, head = resolve_range(run, repo, spec)
+    base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
     if not workflow:
         raise PrecheckError(f"no {WORKFLOW} in {repo}: pass the project's checkout with --repo")
     commands, results = ci_commands(workflow, base, head)
+    results = [Result("range", "note", [n]) for n in notes] + results
     for name, argv in commands:
         code, out = run(argv, repo, None)
         results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
@@ -292,6 +336,9 @@ def failed(results: List[Result]) -> bool:
 def describe(results: List[Result]) -> List[str]:
     out = []
     for r in results:
+        if r.status == "note":
+            out.append(f"{r.name}: {r.detail[0]}")
+            continue
         if r.status == "skipped":
             out.append(f"{r.name}: skipped ({r.detail[0]})")
             continue
