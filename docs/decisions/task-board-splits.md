@@ -146,4 +146,4 @@ the change touches from one that is only there for context.
   against 2 for the control). Turning it on for a pool read waits on a registered measurement.
 
 `POOL_PROMPT_VERSION` is `wp6`: a read with the switch on has a different prompt. `PROMPT_VERSION`, `PACK_FORMAT_VERSION`
-and `JUDGE_VERSION` are unchanged. adr_check passes.
+and `JUDGE_VERSION` are unchanged.
