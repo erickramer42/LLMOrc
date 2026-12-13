@@ -102,7 +102,7 @@ python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfi
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
-Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/pr-reviews.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
+Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/pr-reviews.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. By day a live-model command waits for a quiet GPU (the profile's `gpu_quiet` block; `tribunal-worker` exits 0 without claiming when it is busy; `LLMORCH_GPU_GUARD=off` skips the wait) and unloads its Ollama models when it ends ([ADR-0088](decisions/review-pipeline-calls.md#adr-0088-a-live-model-run-waits-for-a-quiet-gpu-by-day-and-unloads-its-models-when-it-ends)). `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
 
 ## Pull request reviews
 

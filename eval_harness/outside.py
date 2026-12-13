@@ -37,6 +37,7 @@ from eval_harness import raw_call
 from eval_harness.common import load_records
 from eval_harness.corpus import LABELS_PATH as CORPUS_LABELS_PATH
 from eval_harness.corpus import MANIFEST_V2, load_manifest, select
+from gpu_run import live_run
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RECORDS_DIR = REPO_ROOT / "coach_artifacts"
@@ -454,10 +455,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     elif args.command == "run":
         if args.runs < 1:
             parser.error("--runs must be at least 1")
-        for fixture in fixtures(args.fixture):
-            for _ in range(args.runs):
-                for arm in (ARMS if args.arm == "both" else (args.arm,)):
-                    _local_run(fixture, arm, args.model)
+        with live_run():
+            for fixture in fixtures(args.fixture):
+                for _ in range(args.runs):
+                    for arm in (ARMS if args.arm == "both" else (args.arm,)):
+                        _local_run(fixture, arm, args.model)
     else:
         records = [r for r in load_records(args.records) if r[1]["metadata"].get("mode") == MODE]
         if args.command == "list":

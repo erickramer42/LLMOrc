@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from eval_harness.raw_call import review
+from gpu_run import live_run
 from reviewer_prompt import (REVIEWER_SYSTEM, HEADER_SCOPE_CLAUSE,
                              PROMPT_VERSION)
 
@@ -88,22 +89,23 @@ if __name__ == "__main__":
     print(f"Model: {MODEL} | Prompt: {PROMPT_VERSION} | Runs: {RUNS}\n")
 
     results = []
-    for i in range(RUNS):
-        out = call(MODEL, code)
-        verdict = str(out.get("verdict", "?"))
-        blockers = out.get("blockers", []) or []
-        questions = out.get("questions", []) or []
-        inflated = verdict == "reject" and not blockers
-        timed_out = verdict == "TIMEOUT"
-        results.append({"verdict": verdict, "blockers": blockers,
-                        "questions": questions, "inflated": inflated,
-                        "timed_out": timed_out,
-                        "failure_reason": out.get("failure_reason")})
-        tag = "TIMEOUT" if timed_out else ("INFLATED" if inflated else verdict.upper())
-        print(f"  run {i+1}: {tag:10} blockers={len(blockers)} "
-              f"questions={len(questions)}")
-        for b in blockers:
-            print(f"          BLOCKER: {b}")
+    with live_run():
+        for i in range(RUNS):
+            out = call(MODEL, code)
+            verdict = str(out.get("verdict", "?"))
+            blockers = out.get("blockers", []) or []
+            questions = out.get("questions", []) or []
+            inflated = verdict == "reject" and not blockers
+            timed_out = verdict == "TIMEOUT"
+            results.append({"verdict": verdict, "blockers": blockers,
+                            "questions": questions, "inflated": inflated,
+                            "timed_out": timed_out,
+                            "failure_reason": out.get("failure_reason")})
+            tag = "TIMEOUT" if timed_out else ("INFLATED" if inflated else verdict.upper())
+            print(f"  run {i+1}: {tag:10} blockers={len(blockers)} "
+                  f"questions={len(questions)}")
+            for b in blockers:
+                print(f"          BLOCKER: {b}")
 
     summary = summarize(results)
     print(f"\nBlocker-FP rate on scoped header review: {summary['blocker_fp_runs']}/{RUNS}")

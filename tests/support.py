@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -14,6 +15,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import agent_client  # noqa: E402
+
+os.environ["LLMORCH_GPU_GUARD"] = "off"
 
 # The client's retry notes are warnings on its logger; keep them out of
 # the test output. assertLogs still sees them.

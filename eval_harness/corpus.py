@@ -14,6 +14,7 @@ from eval_harness.common import (agent_model, call_costs, collect, demoted_tail,
                                  load_records, m1_hits, parse_blocker, read_input,
                                  reviewer_status)
 from file_metadata import identify_layer
+from gpu_run import live_run
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = REPO_ROOT / "docs" / "fixtures" / "corpus.json"
@@ -444,7 +445,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         role, measure, name = (("auto_engineer", run_round1_engineer, args.engineer_model)
                                if args.engineer else
                                ("code_reviewer", run_round1_review, args.reviewer_model))
-        with agent_model(role, name) as model:
+        with live_run(), agent_model(role, name) as model:
             for fixture in select(manifest, args.fixture):
                 print(f"== {fixture['id']}: {fixture['proposal']}")
                 collect(measure, _summary, model,

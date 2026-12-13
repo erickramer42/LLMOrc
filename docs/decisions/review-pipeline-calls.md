@@ -1,6 +1,6 @@
 # Review Pipeline Model Calls
 
-How a model call reaches a server and how calls overlap: the provider adapter, retries and backoff, call slots and the per-call timeout. The models and the adjudication are in [review-pipeline.md](review-pipeline.md).
+How a model call reaches a server and how calls overlap: the provider adapter, retries and backoff, call slots, the per-call timeout and the GPU quiet window. The models and the adjudication are in [review-pipeline.md](review-pipeline.md).
 
 ## ADR-0008: Provider Adapter: Ollama and the OpenAI Chat Completions API
 
@@ -56,3 +56,21 @@ A debate round sends the reviewer's request, waits for its reply, then sends the
 **Limits.** If the reviewer's call raises (a bug, not a failure reply), the engineer's thread runs to its end in the background while the error propagates. `requests`' timeout bounds the wait for each read from the socket; with `stream: false` a server sends nothing until it is done, so it bounds the generation, but a server that trickled bytes could run past it.
 
 **Why the default stays 1.** Whether two calls at once save wall time depends on the server. Ollama runs two models together only when both fit in memory and `OLLAMA_MAX_LOADED_MODELS` allows it; the reviewer and the engineer together do not fit in 12 GB at `NUM_CTX` 24576, so on the RTX 3060 Ollama swaps models between the two calls and two slots save no time. On vLLM 0.35.0 (`Qwen/Qwen3-4B-AWQ` for both roles, 6 full debates per arm) the median round-1 `wall_s` ratio of 2 slots to 1 was 0.91 against a registered 0.55 to 0.85, with no agent failures in either arm: the engineer's call (13 to 20 s) runs under the reviewer's, but it is about a quarter of a round and the reviewer's own length varies far more. Per the rule registered with it, the recommendation stays at 1 slot ([M-47](measurements-37-47.md)).
+
+## ADR-0088: A Live-Model Run Waits for a Quiet GPU by Day and Unloads Its Models When It Ends
+
+Status: Accepted
+Date: 2026-12-13
+
+A build or test run on the same machine needs the GPU's memory and the RAM the models hold, and a model stays loaded for minutes after its last call. A live-model command (the tribunal worker's pass, `orchestrator.py` with a model, the measurement runners) therefore does two things: by day it runs only in a quiet window, and whatever way it ends it asks Ollama to unload the models it used.
+
+**Decision.**
+
+- **Unload.** `agent_client` records each model it sends an Ollama request to; `agent_client.unload_models` sends one `keep_alive` 0 request per model, apart from the request a debate sends, so the pinned payload (ADR-0008) does not change. `eval_harness.raw_call` does the same for the probe's, the bake-off's and the outside measurement's calls. A failed unload is returned, not raised. `gpu_run.live_run` wraps a command and unloads in a `finally`, so a success, an exception and a refused start leave nothing loaded by this process. The nightly 04:05 unload task stays the backstop.
+- **Quiet window as profile data.** A profile's `profile.json` may hold a `gpu_quiet` block (read by `gpu_guard.load`): `night` (a local-time window that may cross midnight, with no guard inside it), `quiet_seconds` (120), `max_run_minutes` (30), `wait_minutes` (60), `poll_seconds` (10), `lock` (a file), `queues` (folders) and `processes` (names). `{temp}` stands for the temp folder. The GPU is quiet when the lock file is absent, every queue folder is empty and no listed process runs, and a run starts after that holds for `quiet_seconds` without a break. `profiles/havne` names `verify-turn/verify.lock`, `verify.build`, `verify.queue` and `cl.exe`, `ninja.exe`, `cmake.exe`; a profile without the block has no guard. `LLMORCH_GPU_GUARD=off` skips it.
+- **By day.** A measurement runner or `orchestrator.py` waits up to `wait_minutes` for the window, then exits with the busy reason; a run that began stops after `max_run_minutes`, or when a queue folder gains an entry. Stopping closes the window (`gpu_guard.closed`): the next model call, in `agent_client` and in `raw_call`, fails closed without a request ("GPU window closed: ..."), the debate ends as an agent failure and the run unloads. A request already in flight finishes first, bounded by its own timeout.
+- **The tribunal worker's pass** samples for `quiet_seconds` and exits 0 at the first busy sample, before it claims anything, naming the reason (`"quiet": false`); the next scheduled pass tries again. By night, inside `night`, no guard applies.
+
+**Why.** Havne's builds have priority on the GPU and the RAM, and its verify script already marks its own state in files and queue folders, so the guard reads that state and calls nothing of Havne's. The check is data so another project names its own lock, queues and compilers. A process list and folder listing are the only inputs, so a test needs a temp tree and a fake process list.
+
+**Limits.** A run is stopped between model calls, not inside one. A queue entry that appears and is gone within `poll_seconds` is not seen. The 30-minute cap is on one command, not on the day.

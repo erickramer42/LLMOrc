@@ -436,8 +436,20 @@ def _inbox(board: Board, project: str, to=None) -> int:
 
 
 def _tribunal(board: Board, project: str) -> int:
+    import gpu_guard
+    import gpu_run
     from tasks import tribunal_worker
-    out = tribunal_worker.run_once(board, project)
+    try:
+        folder = tribunal_worker.profile_of(board, project).folder
+    except ValueError:
+        folder = None
+    try:
+        with gpu_run.live_run(folder, patient=False, quiet_exit=False):
+            out = tribunal_worker.run_once(board, project)
+    except gpu_guard.NotQuiet as exc:
+        print(json.dumps({"project": project, "left": [], "read": None,
+                          "quiet": False, "why": f"the GPU is not quiet: {exc}"}))
+        return 0
     print(json.dumps(out, indent=2, ensure_ascii=False))
     read = out["read"] or {}
     return 1 if out.get("error") or read.get("outcome") in ("released", "skipped") else 0

@@ -39,5 +39,15 @@
     "note": "layer_unknown.txt"
   },
   "index": "c",
-  "index_file": "../../repo_context.json"
+  "index_file": "../../repo_context.json",
+  "gpu_quiet": {
+    "night": ["23:00", "04:00"],
+    "quiet_seconds": 120,
+    "max_run_minutes": 30,
+    "wait_minutes": 60,
+    "poll_seconds": 10,
+    "lock": "{temp}/verify-turn/verify.lock",
+    "queues": ["{temp}/verify-turn/verify.build", "{temp}/verify-turn/verify.queue"],
+    "processes": ["cl.exe", "ninja.exe", "cmake.exe"]
+  }
 }

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
 from diff_reader import IDENT, code_like
+from gpu_run import live_run
 
 
 # Inputs and records
@@ -248,7 +249,7 @@ def main(name: str, measure: Callable[..., dict], summary: Callable[[dict], str]
     if args.command == "run":
         if args.runs < 1:
             parser.error("--runs must be at least 1")
-        with agent_model("code_reviewer", args.reviewer_model) as model:
+        with live_run(), agent_model("code_reviewer", args.reviewer_model) as model:
             collect(measure, summary, model if args.reviewer_model else models,
                     args.proposal, read_input(args.diff) if args.diff else "",
                     read_input(args.context) if args.context else "",

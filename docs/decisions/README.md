@@ -169,10 +169,11 @@ The two local agents, their models, and the deterministic adjudication over thei
 
 ## [Review Pipeline Model Calls](review-pipeline-calls.md)
 
-How a model call reaches a server and how calls overlap: the provider adapter, retries and backoff, call slots and the per-call timeout.
+How a model call reaches a server and how calls overlap: the provider adapter, retries and backoff, call slots, the per-call timeout and the GPU quiet window.
 
 - Provider Adapter: Ollama and the OpenAI Chat Completions API (0008)
 - Concurrent Agent Calls (0017)
+- A Live-Model Run Waits for a Quiet GPU by Day and Unloads Its Models When It Ends (0088)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 

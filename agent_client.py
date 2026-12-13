@@ -16,6 +16,7 @@ from typing import Callable, List, Optional, Tuple
 
 import requests
 
+import gpu_guard
 from config import (CALL_TIMEOUT_S, MAX_INFLIGHT_CALLS, MODELS, NUM_CTX, NUM_PREDICT,
                     PROVIDERS, REQUEST_TIMEOUT_S, ROLE_PROVIDERS, TEMPERATURE_RETRY)
 
@@ -31,6 +32,8 @@ RETRY_BACKOFF_S = 5
 RETRY_BACKOFF_CAP_S = 60
 _JITTER = random.Random()
 SLOTS = threading.BoundedSemaphore(MAX_INFLIGHT_CALLS)
+USED_OLLAMA_MODELS = set()
+UNLOAD_TIMEOUT_S = 15
 FAILURE_TAIL_CHARS = 400  # how much of a failed reply telemetry keeps
 # An attempt that runs this long, or to the cap, keeps its whole thinking:
 # the material for telling a loop from a long search (backlog #19). About
@@ -181,6 +184,11 @@ def call_agent(model: str, system_prompt: str, transcript: str,
     reason = "no attempts made"
 
     for attempt in range(MAX_ATTEMPTS):
+        window = gpu_guard.closed()
+        if window:
+            reason = f"GPU window closed: {window}"
+            log.warning("    (%s: %s)", model, reason)
+            break
         if _left(deadline) == 0:
             reason = f"call timeout after {CALL_TIMEOUT_S:g}s; last attempt: {reason}"
             log.warning("    (%s: %s)", model, reason)
@@ -221,6 +229,8 @@ def send_once(model: str, messages: List[dict], temperature: float,
     provider = provider or provider_for(model)
     spec = PROVIDERS[provider]
     payload = _payload(spec["kind"], model, messages, temperature)
+    if spec["kind"] == "ollama":
+        USED_OLLAMA_MODELS.add(model)
     prompt_chars = sum(len(m["content"]) for m in messages)
     waiting = time.monotonic()
     if not SLOTS.acquire(timeout=_left(deadline)):
@@ -291,6 +301,24 @@ def _partial(kind: str, body: dict) -> dict:
         return {}
     message = body.get("message")
     return _ollama_fields(body, message if isinstance(message, dict) else {})
+
+
+def unload_models() -> List[dict]:
+    """Asks Ollama to unload each model this process sent a request to, one
+    keep_alive 0 request per model, apart from any debate payload; a failure
+    is returned, never raised. Returns [{model, unloaded, error}]."""
+    out = []
+    for model in sorted(USED_OLLAMA_MODELS):
+        spec = PROVIDERS["ollama"]
+        try:
+            resp = requests.post(spec["url"], json={"model": model, "messages": [],
+                                                    "keep_alive": 0}, timeout=UNLOAD_TIMEOUT_S)
+            resp.raise_for_status()
+            out.append({"model": model, "unloaded": True, "error": None})
+        except requests.exceptions.RequestException as exc:
+            out.append({"model": model, "unloaded": False, "error": type(exc).__name__})
+    USED_OLLAMA_MODELS.clear()
+    return out
 
 
 def _post(spec: dict, payload: dict, timeout: float):
