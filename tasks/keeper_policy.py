@@ -18,6 +18,7 @@ class Policy:
     stall_minutes: float = 10
     max_nudges: int = 3
     min_gap_seconds: float = 90
+    settle_seconds: float = 3
     max_per_hour: int = 12
     start_line: str = "/task-board-worker"
     default_line: str = "Continue the task. Read what you need with your tools and answer it with submit_result."
@@ -50,6 +51,7 @@ class Snapshot:
     nudges: Dict[str, Tuple[int, datetime]] = field(default_factory=dict)
     abandoned: Set[str] = field(default_factory=set)
     last_action: str = ""
+    quiet_since: Optional[datetime] = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,8 @@ def decide(s: Snapshot, p: Policy) -> Decision:
         return _hold("app-without-debug-port")
     if s.generating:
         return _hold("generating")
+    if s.generating is False and (s.quiet_since is None or s.now - s.quiet_since < timedelta(seconds=p.settle_seconds)):
+        return _hold("not-settled")
     last_tool = keeper_log.latest(s.events, keeper_log.TOOL, keeper_log.TOOL_FAILED)
     last_done = keeper_log.latest(s.events, keeper_log.NOTIFY)
     if s.generating is None and not (last_done and (last_tool is None or last_done >= last_tool)):

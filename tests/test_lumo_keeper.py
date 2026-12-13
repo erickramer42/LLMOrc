@@ -90,7 +90,12 @@ class PolicyTest(unittest.TestCase):
             ("the hourly cap holds", snap(actions=[T0 + timedelta(minutes=i) for i in range(1, 13)]), pol.HOLD, "hourly-cap"),
             ("two actions close together hold", snap(actions=recent, now=T0 + timedelta(minutes=59, seconds=30)), pol.HOLD, "min-gap"),
             ("the page saying finished beats a missing notification",
-             snap(events=[ev(1)], generating=False), pol.START_WORKER, "idle"),
+             snap(events=[ev(1)], generating=False, quiet_since=T0 + timedelta(minutes=59)), pol.START_WORKER, "idle"),
+            ("a first not-generating read holds", snap(generating=False), pol.HOLD, "not-settled"),
+            ("a not-generating read inside the settle time holds",
+             snap(generating=False, quiet_since=T0 + timedelta(minutes=60) - timedelta(seconds=2)), pol.HOLD, "not-settled"),
+            ("a not-generating read settled for the settle time acts",
+             snap(generating=False, quiet_since=T0 + timedelta(minutes=60) - timedelta(seconds=3)), pol.START_WORKER, "idle"),
         ]
         for name, s, action, reason in cases:
             with self.subTest(name):
@@ -280,6 +285,11 @@ class KeeperPassTest(unittest.TestCase):
         store.save({"port": 4321})
         return keeper.Keeper(cfg, board, store, deps, dry_run=dry_run), store
 
+    def quiet_for(self, store, seconds):
+        state = store.load()
+        state["quiet_since"] = (self.now - timedelta(seconds=seconds)).isoformat()
+        store.save(state)
+
     def actions(self, store):
         return [json.loads(line) for line in store.log_file.read_text(encoding="utf-8").splitlines()]
 
@@ -300,10 +310,32 @@ class KeeperPassTest(unittest.TestCase):
         rows = [(41, "invoke_tool connector=mcp-llm-orchestrator tool=claim_task"),
                 (30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")]
         k, store = self.make(board, rows, reading=(False, "Shall I read the next file?"))
+        self.quiet_for(store, 10)
         d = k.run_once()
         self.assertEqual((d.action, d.reply_class), (pol.CONTINUE, "ask"))
         self.assertEqual(self.calls[0][0:2], ("type", keeper.Policy.classes[0][2]))
         self.assertEqual(store.load()["nudges"][d.key]["count"], 1)
+
+    def test_a_single_not_generating_read_holds_and_a_generating_read_between_resets_it(self):
+        rows = [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")]
+        k, store = self.make(FakeBoard(self.folder), rows, reading=(False, ""))
+        d = k.run_once()
+        self.assertEqual((d.action, d.reason), (pol.HOLD, "not-settled"))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(store.load()["quiet_since"], self.now.isoformat())
+        first = self.now
+        self.now = first + timedelta(seconds=10)
+        k.deps.driver = lambda c, port: FakeDriver(self.calls, (True, ""))
+        self.assertEqual(k.run_once().reason, "generating")
+        self.assertNotIn("quiet_since", store.load())
+        self.now = first + timedelta(seconds=20)
+        k.deps.driver = lambda c, port: FakeDriver(self.calls, (False, ""))
+        self.assertEqual(k.run_once().reason, "not-settled")
+        self.assertEqual(self.calls, [])
+        self.now = first + timedelta(seconds=30)
+        self.assertEqual(k.run_once().action, pol.START_WORKER)
+        self.assertEqual(self.calls, [("type", "/task-board-worker", 1)])
+        self.assertNotIn("quiet_since", store.load())
 
     def test_a_claim_is_matched_to_the_utc_log_line_whatever_the_machine_zone(self):
         board = FakeBoard(self.folder, datetime(2026, 12, 13, 21, 55, 5, tzinfo=timezone.utc))
@@ -321,6 +353,7 @@ class KeeperPassTest(unittest.TestCase):
         rows = [(91, "invoke_tool connector=mcp-llm-orchestrator tool=claim_task"),
                 (80, "invoke_tool connector=filesystem tool=fs_read"), (79, "notify")]
         k, store = self.make(board, rows, reading=(False, "ok"))
+        self.quiet_for(store, 10)
         tid = "task_20261213_000000_aaaaaa"
         state = store.load()
         state["nudges"] = {tid: {"count": 3, "at": (self.now - timedelta(minutes=30)).isoformat()}}

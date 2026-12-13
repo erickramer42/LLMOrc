@@ -39,7 +39,7 @@ class Config:
     new_chat_selector: str = ""
     new_chat_url: str = ""
     start_presses: int = 1
-    settle_seconds: float = 3
+    settle_seconds: float = Policy.settle_seconds
     idle_minutes: float = Policy.idle_minutes
     stall_minutes: float = Policy.stall_minutes
     max_nudges: int = Policy.max_nudges
@@ -52,7 +52,7 @@ class Config:
     def policy(self) -> Policy:
         return Policy(idle_minutes=self.idle_minutes, stall_minutes=self.stall_minutes,
                       max_nudges=self.max_nudges, min_gap_seconds=self.min_gap_seconds,
-                      max_per_hour=self.max_per_hour, start_line=self.start_line,
+                      settle_seconds=self.settle_seconds, max_per_hour=self.max_per_hour, start_line=self.start_line,
                       default_line=self.default_line, classes=tuple(tuple(c) for c in self.classes))
 
 
@@ -229,7 +229,8 @@ class Keeper:
             claim=lumo_claim(self.board, events, self.cfg), killed=self._killed(),
             actions=[datetime.fromisoformat(a) for a in state.get("actions", [])],
             nudges={k: (v["count"], datetime.fromisoformat(v["at"])) for k, v in state.get("nudges", {}).items()},
-            abandoned=set(state.get("abandoned", [])), last_action=state.get("last_action", ""))
+            abandoned=set(state.get("abandoned", [])), last_action=state.get("last_action", ""),
+            quiet_since=datetime.fromisoformat(state["quiet_since"]) if state.get("quiet_since") else None)
 
     def _act(self, d: Decision, state: dict) -> Optional[str]:
         """Runs the decision; returns an error text, or None when it worked."""
@@ -256,11 +257,15 @@ class Keeper:
     def run_once(self) -> Decision:
         state = self.store.load()
         now = self.deps.now()
-        d = keeper_policy.decide(self.snapshot(state, now), self.cfg.policy())
+        snap = self.snapshot(state, now)
+        d = keeper_policy.decide(snap, self.cfg.policy())
+        changed = self._track_quiet(state, snap, now)
         if d.action == keeper_policy.HOLD:
             if state.get("last_reason") != d.reason:
                 self.store.log({"utc": now.strftime(STAMP), "action": "hold", "reason": d.reason})
                 state["last_reason"] = d.reason
+                changed = True
+            if changed:
                 self.store.save(state)
             return d
         error = self._act(d, state)
@@ -273,7 +278,18 @@ class Keeper:
         self.store.save(state)
         return d
 
+    @staticmethod
+    def _track_quiet(state: dict, snap: Snapshot, now: datetime) -> bool:
+        """Keeps the time of the first of the unbroken "not generating" reads; any other read clears it. True when the state changed."""
+        before = state.get("quiet_since")
+        if snap.generating is False:
+            state.setdefault("quiet_since", now.isoformat())
+        else:
+            state.pop("quiet_since", None)
+        return state.get("quiet_since") != before
+
     def _record(self, state: dict, d: Decision, now: datetime) -> None:
+        state.pop("quiet_since", None)
         cutoff = now - timedelta(hours=1)
         state["actions"] = [a for a in state.get("actions", []) if datetime.fromisoformat(a) > cutoff][-KEEP_ACTIONS:]
         state["actions"].append(now.isoformat())
