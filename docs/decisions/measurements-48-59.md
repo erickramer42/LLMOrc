@@ -133,7 +133,7 @@ Decision: None yet.
 ## M-51: Opus Checks Each Stored Blocker of the Local Reader
 
 Status: Registered, not run.
-Registered: (this commit)
+Registered: 5f2f9f9762fc0a9f715ba4a17106f85a0b409888
 
 Question: [M-41](measurements-37-47.md#m-41-the-corpus-v2-baseline) found 76 of 247 stored blockers valid (31%). Can a hosted
 check of each stored blocker, one at a time, lift the valid share of the blockers it supports above 90% without dropping valid
