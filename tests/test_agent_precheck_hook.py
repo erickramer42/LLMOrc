@@ -121,11 +121,12 @@ class RunsUnderSh(unittest.TestCase):
         self.hooks.mkdir()
         self.root = (root / "tool").as_posix()
 
-    def run_hook(self, local_code, tool_code, env_root=None):
+    def run_hook(self, local_code, tool_code, env_root=None, mode=0o755):
         text = precheck_hook.hook_text("havne", self.root)
         (self.hooks / "pre-push").write_text(text, encoding="utf-8", newline="\n")
         (self.hooks / "pre-push.local").write_text(
             f'#!/bin/sh\ncat > "$0.in"\nexit {local_code}\n', encoding="utf-8", newline="\n")
+        (self.hooks / "pre-push.local").chmod(mode)
         (self.tool / "__main__.py.code").write_text(str(tool_code), encoding="utf-8")
         env = dict(os.environ)
         env.pop("LLMORC_DIR", None)
@@ -142,6 +143,12 @@ class RunsUnderSh(unittest.TestCase):
                 line = "refs/heads/x a refs/heads/x b\n"
                 self.assertEqual((self.hooks / "pre-push.local.in").read_text(encoding="utf-8"), line)
                 self.assertEqual((self.tool / "__main__.py.in").read_text(encoding="utf-8"), line)
+
+    def test_a_local_hook_without_its_execute_bit_refuses_the_push(self):
+        done = self.run_hook(0, 0, mode=0o644)
+        if os.access(self.hooks / "pre-push.local", os.X_OK):
+            self.skipTest("this filesystem reports every file executable")
+        self.assertNotEqual(done.returncode, 0)
 
     def test_llmorc_dir_overrides_the_default_root(self):
         done = self.run_hook(0, 0, env_root=str(Path(self.dir.name) / "nowhere"))

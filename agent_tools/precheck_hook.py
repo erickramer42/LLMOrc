@@ -35,7 +35,7 @@ def hook_text(project: str, root: str) -> str:
         "status=0",
         f"LLMORC_DIR=${{LLMORC_DIR:-{shlex.quote(root)}}}",
         'HERE=$(dirname "$0")',
-        f'if [ -x "$HERE/{LOCAL}" ]; then',
+        f'if [ -e "$HERE/{LOCAL}" ]; then',
         f'    "$HERE/{LOCAL}" "$@" < "$IN" || status=$?',
         "fi",
         'PY=$(command -v python3 || command -v python)',
