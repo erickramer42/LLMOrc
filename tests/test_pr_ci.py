@@ -170,11 +170,12 @@ class ResultTests(CiTestCase):
                 self.gh.runs, self.gh.jobs = runs, jobs
                 self.wait()
                 self.assertEqual(self.poll(), [f"sent: {said}"])
-                self.assertEqual(self.sent, [("pipe-own", [said])])
+                self.assertEqual(self.sent, [("pipe-own", [said]),
+                                             ("pipe-havne1", [f"for lane.inbox.json: {said}"])])
                 self.assertEqual(self.waiting(), [])
                 asked = len(self.gh.calls)
                 self.assertEqual(self.poll(2), [])
-                self.assertEqual((len(self.sent), len(self.gh.calls)), (1, asked))
+                self.assertEqual((len(self.sent), len(self.gh.calls)), (2, asked))
 
     def test_an_unfinished_commit_waits_and_asks_again_with_its_etag(self):
         self.gh.runs = [run(11, 1, status="in_progress"), run(12, 2)]
@@ -232,6 +233,7 @@ class RouteTests(CiTestCase):
             ("the pipe is closed", lambda: self.closed.add("pipe-own"), "pipe-havne1",
              f"for lane.inbox.json (gone): {said}"),
         ]
+        copy = ("pipe-havne1", [f"for lane.inbox.json: {said}"])
         for name, change, pipe, content in cases:
             with self.subTest(name):
                 self.setUp()
@@ -239,7 +241,7 @@ class RouteTests(CiTestCase):
                 self.wait()
                 change()
                 self.poll()
-                self.assertEqual(self.sent, [(pipe, [content])])
+                self.assertEqual(self.sent, [(pipe, [content])] + [copy] * (pipe == "pipe-own"))
                 self.assertEqual(self.waiting(), [])
 
     def test_a_result_no_session_takes_is_kept_and_logged_once(self):
@@ -253,12 +255,37 @@ class RouteTests(CiTestCase):
         self.closed.clear()
         self.assertEqual(self.poll(3), [f"sent: CI 11 dev@{SHA[:12]}: green"])
 
+    def test_a_result_is_copied_to_the_project_inbox_and_the_copy_is_retried(self):
+        said = f"CI 11 dev@{SHA[:12]}: green"
+        self.gh.runs = [run(11, 1)]
+        self.wait()
+        self.closed.add("pipe-havne1")
+        self.assertEqual(self.poll(1), [f"sent: {said}", "ci: 1 copies unsent, pipe pipe-havne1 "
+                                                        "closed (FileNotFoundError)"])
+        self.assertEqual((self.sent, self.waiting()), ([("pipe-own", [said])], []))
+        self.assertEqual(self.poll(2), [])
+        self.closed.clear()
+        asked = len(self.gh.calls)
+        self.assertEqual(self.poll(3), [])
+        self.assertEqual(self.sent[1:], [("pipe-havne1", [f"for lane.inbox.json: {said}"])])
+        self.assertEqual((self.poll(4), len(self.sent), len(self.gh.calls)), ([], 2, asked))
+
+    def test_a_waiter_that_is_the_project_inbox_gets_no_copy(self):
+        self.gh.runs = [run(11, 1)]
+        pr_ci.register(self.board, "demo", pr_ci.waiter(str(self.fallback), "dev", SHA, None, T0))
+        self.poll()
+        self.assertEqual(self.sent, [("pipe-havne1", [f"CI 11 dev@{SHA[:12]}: green"])])
+
     def test_a_line_added_during_a_pass_is_kept(self):
         self.gh.runs = [run(11, 1)]
         self.wait()
         line = pr_ci.waiter(str(self.own), "feat/y", NEXT, None, T0)
+        added = []
 
         def send(address, data):
+            if added:
+                return
+            added.append(1)
             with open(pr_ci.waiters_path(self.board, "demo"), "a", encoding="utf-8") as out:
                 out.write(json.dumps(line) + "\n")
         with mock.patch.object(pr_notify, "send", side_effect=send):

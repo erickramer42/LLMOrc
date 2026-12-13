@@ -279,7 +279,8 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
   registered (`cleared`, as a session start or `/clear` does) or its pipe is closed (`gone`); then to the project's
   `notify.inbox_file` as `for <inbox file name> (<why>): <result>`. If that pipe is closed too, the waiter stays and one
   `ci: N unsent, <why>` line is logged per change of reason. `<name>.ci.log` takes `sent: `, `dropped: ` and `error: ci:
-  ` (a `gh` failure keeps the waiter and exits 1).
+  ` (a `gh` failure keeps the waiter and exits 1). Each result its own session took is also copied to the project's
+  inbox, and a copy no pipe takes is retried (ADR-0082).
 - The poller is its own command: the service pass runs every five minutes and asks about every open pull request, so a
   one-minute cadence there would multiply calls and hold its lock longer.
 

@@ -125,7 +125,7 @@ python -m tasks tribunal-worker --project <name>                             # a
 python -m tasks merge-review --project <name> [--since ISO] [--ref origin/main] [--dry-run]   # one cold read of each commit merged in the last day
 python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a second model's check of stored blockers
 python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
-python scripts/run_tasks.py ci-watch --project <name>                         # one pass: CI results to their waiters; one inbox line when main turns red and when it is green again (ADR-0082)
+python scripts/run_tasks.py ci-watch --project <name>                         # one pass: CI results to their waiters and copied to the project inbox; one inbox line for each main push, its red streak named (ADR-0082)
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
 python scripts/main_pull.py                                                   # CI-gated pull of the serving checkout
 python scripts/main_pull.py --when-green --session <inbox>                  # detached: wait on CI, pull if green and unclaimed, tell the session

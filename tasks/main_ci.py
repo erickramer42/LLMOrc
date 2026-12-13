@@ -1,4 +1,4 @@
-"""Main's push runs watched for red streaks (ADR-0082): one inbox line when main turns red, one when it is green again; GitHub only through pr_github's client, read-only."""
+"""Main's push runs watched (ADR-0082): one inbox line for each decided push, the red streak's start and end named; GitHub only through pr_github's client, read-only."""
 
 import json
 from pathlib import Path
@@ -14,6 +14,7 @@ BRANCH = "main"
 KEPT = pr_ci.KEPT + ("display_title",)
 LOGGED_JOBS = 3
 LOG_TRIES = 3
+CATCH_UP = 5
 UNDECIDED = {"cancelled"}
 GREEN, RED = pr_ci.GREEN, pr_ci.RED
 
@@ -47,18 +48,27 @@ def verdict(newest: List[dict]) -> Optional[str]:
     return RED if any(r.get("conclusion") not in PASSED_CHECKS for r in newest) else GREEN
 
 
-def streak(runs: List[dict]) -> Tuple[Optional[Tuple[str, str, List[dict]]], Optional[str]]:
-    """The latest decided commit as (sha, verdict, runs) and, when it is red,
-    the first red commit after the last green one the runs reach."""
-    decided = [(sha, v, rs) for sha, rs in commits(runs) for v in [verdict(rs)] if v]
-    if not decided:
-        return None, None
+def decide(runs: List[dict]) -> List[Tuple[str, str, List[dict]]]:
+    """Each decided commit as (sha, verdict, runs), the latest push first."""
+    return [(sha, v, rs) for sha, rs in commits(runs) for v in [verdict(rs)] if v]
+
+
+def start(decided: List[Tuple[str, str, List[dict]]], i: int = 0) -> Optional[str]:
+    """The first red commit after the last green one below decided[i], else
+    None when decided[i] is green."""
     first = None
-    for sha, v, _ in decided:
+    for sha, v, _ in decided[i:]:
         if v == GREEN:
             break
         first = sha
-    return decided[0], first
+    return first
+
+
+def streak(runs: List[dict]) -> Tuple[Optional[Tuple[str, str, List[dict]]], Optional[str]]:
+    """The latest decided commit as (sha, verdict, runs) and, when it is red,
+    the first red commit after the last green one the runs reach."""
+    decided = decide(runs)
+    return (decided[0], start(decided)) if decided else (None, None)
 
 
 def red_jobs(gh: GitHub, newest: List[dict]) -> List[dict]:
@@ -100,15 +110,22 @@ def merged_by(gh: GitHub, sha: str) -> Optional[dict]:
             or next((p for p in pulls if p.get("merged_at")), None))
 
 
-def red_text(gh: GitHub, sha: str, newest: List[dict]) -> Tuple[str, bool]:
+def signature(jobs: List[dict], lines: List[str]) -> list:
+    """What a red commit fails: its job names and the lines naming them."""
+    return [sorted(j.get("name") or "?" for j in jobs), lines]
+
+
+def red_text(gh: GitHub, sha: str, newest: List[dict]) -> Tuple[str, bool, list]:
     pull = merged_by(gh, sha)
     if pull:
         source = f"#{pull.get('number')} {pull.get('title') or ''}".rstrip()
     else:
         title = next((r.get("display_title") for r in newest if r.get("display_title")), "")
         source = "a push with no pull request" + (f" ({title})" if title else "")
-    lines, unread = excerpts(gh, red_jobs(gh, newest))
-    return f"main red from {sha[:12]}, merged in {source}: " + "; ".join(lines), unread
+    jobs = red_jobs(gh, newest)
+    lines, unread = excerpts(gh, jobs)
+    return (f"main red from {sha[:12]}, merged in {source}: " + "; ".join(lines), unread,
+            signature(jobs, lines))
 
 
 def _runs(gh: GitHub, state: dict) -> List[dict]:
@@ -139,36 +156,83 @@ def _send(state: dict, inbox: Optional[Path], text: str) -> List[str]:
     return [] if old == said else [said]
 
 
-def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path]) -> List[str]:
-    """Updates the state from main's runs and sends what a turn calls for."""
-    latest, first = streak(runs)
-    if latest is None:
-        return []
-    sha, said, newest = latest
-    _latest(gh, state, sha, said, newest)
+def _sent(lines: List[str]) -> bool:
+    return bool(lines) and lines[0].startswith("sent: ")
+
+
+def _red(gh: GitHub, state: dict, decided: list, i: int, runs: List[dict],
+         inbox: Optional[Path]) -> Tuple[List[str], bool]:
+    sha, _, newest = decided[i]
     was = state.get("streak") or {}
-    if said == GREEN:
-        lines = []
-        if was.get("red") and was.get("announced"):
-            lines = _send(state, inbox, f"main green again at {sha[:12]} "
-                                        f"(red from {was['first'][:12]})")
-            if not lines or not lines[0].startswith("sent: "):
-                return lines
-        state["streak"] = {"red": False, "sha": sha}
-        return lines
     if not was.get("red"):
-        was = state["streak"] = {"red": True, "first": first or sha, "announced": False}
-    if was["announced"]:
+        was = state["streak"] = {"red": True, "first": start(decided, i), "announced": False}
+    if not was["announced"]:
+        if not was.get("text"):
+            runs_of = dict(commits(runs)).get(was["first"]) or newest
+            text, unread, sig = red_text(gh, was["first"], runs_of)
+            was["tries"] = int(was.get("tries") or 0) + 1
+            if unread and was["tries"] < LOG_TRIES:
+                return [], False
+            was["text"], was["sig"] = text, sig
+        lines = _send(state, inbox, was["text"])
+        was["announced"] = _sent(lines)
+        was["tries"] = 0 if was["announced"] else was["tries"]
+        return lines, was["announced"]
+    jobs = red_jobs(gh, newest)
+    found, unread = excerpts(gh, jobs)
+    was["tries"] = int(was.get("tries") or 0) + 1
+    if unread and was["tries"] < LOG_TRIES:
+        return [], False
+    sig = signature(jobs, found)
+    if sig == was.get("sig"):
+        text = f"main still red at {sha[:12]}, same failures"
+    else:
+        text = f"main red changed at {sha[:12]}: " + "; ".join(found)
+    lines = _send(state, inbox, text)
+    if _sent(lines):
+        was["sig"], was["tries"] = sig, 0
+    return lines, _sent(lines)
+
+
+def _commit(gh: GitHub, state: dict, decided: list, i: int, runs: List[dict],
+            inbox: Optional[Path]) -> Tuple[List[str], bool]:
+    """The line for decided[i]; whether it went."""
+    sha, said, _ = decided[i]
+    if said == RED:
+        return _red(gh, state, decided, i, runs, inbox)
+    was = state.get("streak") or {}
+    if was.get("red") and was.get("announced"):
+        text = f"main green again at {sha[:12]} (red from {was['first'][:12]})"
+    else:
+        text = f"main green at {sha[:12]}"
+    lines = _send(state, inbox, text)
+    if _sent(lines):
+        state["streak"] = {"red": False, "sha": sha}
+    return lines, _sent(lines)
+
+
+def unreported(decided: list, state: dict) -> List[int]:
+    """Indexes into decided of the commits decided since the last one told,
+    oldest first, at most CATCH_UP; the latest alone when none was told."""
+    seen = state.get("reported")
+    at = next((i for i, (sha, _, _) in enumerate(decided) if sha == seen), None)
+    return list(range(min(1 if at is None else at, CATCH_UP) - 1, -1, -1))
+
+
+def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path]) -> List[str]:
+    """Updates the state from main's runs and sends a line for each push
+    decided since the last told, stopping at the first one unsent."""
+    decided = decide(runs)
+    if not decided:
         return []
-    if not was.get("text"):
-        runs_of = dict(commits(runs)).get(was["first"]) or newest
-        text, unread = red_text(gh, was["first"], runs_of)
-        was["tries"] = int(was.get("tries") or 0) + 1
-        if unread and was["tries"] < LOG_TRIES:
-            return []
-        was["text"] = text
-    lines = _send(state, inbox, was["text"])
-    was["announced"] = bool(lines) and lines[0].startswith("sent: ")
+    _latest(gh, state, decided[0][0], decided[0][1], decided[0][2])
+    lines = []
+    for i in unreported(decided, state):
+        got, done = _commit(gh, state, decided, i, runs, inbox)
+        lines += got
+        if not done:
+            break
+        state["reported"] = decided[i][0]
     return lines
 
 

@@ -97,7 +97,8 @@ Status: Accepted
 Date: 2026-12-12
 
 A merge that breaks a job on main turns every later pull request's same job red, and each author's checks line reads as
-their own failure. Main's red is found once, when it starts, and named on the pull requests it reaches.
+their own failure. Main's red is found once, when it starts, and named on the pull requests it reaches. Every push to
+main is also told to the project's session, so a green or red there never waits on a question.
 
 - **The main pass** (`tasks/main_ci.py`) runs in every `ci-watch` pass beside the CI waiters (ADR-0013), under its own
   `<name>.main_ci.lock`. It asks for `actions/runs?branch=main&event=push&per_page=100` with the last ETag, kept with
@@ -110,17 +111,33 @@ their own failure. Main's red is found once, when it starts, and named on the pu
   request whose merge commit it is (else a merged one GitHub associates with it, else `a push with no pull request`),
   then each failed job of its first three with the first telling line agent_tools `ci` finds in its log (ADR-0038,
   ADR-0071), and the count of the rest. When the streak ends, one `main green again at <sha12> (red from <sha12>)`.
-  A closed pipe keeps the line for the next pass and logs one `main: unsent, <why>` per change of reason; a `gh`
-  failure logs `error: main: ` and exits 1. Lines go to `<name>.ci.log`. Nothing is written to GitHub.
+- **One line for each decided push.** Beyond those two, each commit decided since the last one told gets a line, oldest
+  first, at most five a pass (the latest alone when none was told): `main green at
+  <sha12>`; inside a red streak `main still red at <sha12>, same failures` when the failed job names and each job's
+  first telling line equal the previous told push's, else `main red changed at <sha12>: <job>: <first line>; ...`
+  (a job added or gone, or a first line that moved). The pass keeps the last told commit as `reported` and the
+  streak's signature in `<name>.main_ci.json`, and stops at the first line unsent, so a closed pipe delays the rest and
+  loses none. A log read that fails is read again on the next two passes, as for the streak's first line.
+- **Delivery.** A closed pipe keeps the line for the next pass and logs one `main: unsent, <why>` per change of reason; a
+  `gh` failure logs `error: main: ` and exits 1. Lines go to `<name>.ci.log`. Nothing is written to GitHub.
   A log gh cannot read yet (a 404, or an error) is read again on the next two passes before the line goes with
   `no logs`; gh 2.103 refuses a log with escape sequences without `--allow-escape-sequences`, so the read passes it, as
   `ci` does, and asks again without it for an older gh. `pr-watch-health` exits 1 while a main line is unsent, naming
   `python -m tasks pr-notify-inbox --project <name>` as the fix.
+- **Lane results are copied.** Each waiter's `CI <run ids> <branch>@<sha12>: ...` result (ADR-0013) that its own session
+  took is also sent to the project's inbox as `for <inbox file name>: <result>`, unless that session is the project's
+  inbox. A copy no pipe takes stays in `<name>.ci_runs.json` (the newest 50) and is retried on every pass, with or
+  without a waiter, logging one `ci: N copies unsent, <why>` per change of reason.
+- **Callable on its own.** `main_ci.poll` and `pr_ci.poll` each take the board, project and a GitHub factory and hold
+  their own locks, so a push webhook can call either without `ci-watch`; both are deterministic, with no model call and
+  no poller of their own.
 - **`pr-actions` labels** a pull request whose `checks failed` line names a job that failed on main's latest decided
   commit: `; main's red, not the author's: <jobs> also red on main at <sha12>`. The item keeps its move, need and red
   state; the label only names what main shares.
 
 A red main reaches the project's session within a minute of its run finishing, with the merge that caused it, instead
-of through a later pull request's red and the flake history. The tests drive the pass with a fake `gh`, and each of
-the once-per-streak rule, the log read and its retry, the unsent problem, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and the
-`ci-watch` wiring is seen to fail with its code removed.
+of through a later pull request's red and the flake history, and a second failure stacked on a red main is told when
+it lands. The tests drive the pass with a fake `gh`, and each of the streak's two named lines, the per-push line, the
+changed-or-same signature, the catch-up order, the retry of an unsent push line, the lane copy and its retry, the log
+read and its retry, the unsent problem, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and
+the `ci-watch` wiring is seen to fail with its code removed.
