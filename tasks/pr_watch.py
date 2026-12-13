@@ -1,6 +1,7 @@
 """The next safe step for each open pull request (ADR-0013); GitHub only through pr_github's client."""
 
 import json
+import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -12,6 +13,8 @@ from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_reapprove import NotEligible
 from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
+
+SHADOW_BY_PR = re.compile(r"shadow-pr-(\d+)")
 
 
 def holds_path(board: Board) -> Path:
@@ -294,13 +297,28 @@ def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) ->
     return out
 
 
+def _copy_ids(board: Board, proj: Project, number: int) -> set:
+    """The task ids of the shadow copies the pull request's records list."""
+    return {c["task_id"] for _, record in pr_review.pr_records(board, proj.github, number)
+            for c in record.get("shadow_copies") or [] if c.get("task_id")}
+
+
 def _withdraw_ended(board: Board, proj: Project, gh: GitHub, live: set) -> List[str]:
     """Withdraws the open and claimed board work posted for a pull request that
-    is no longer open (ADR-0013); a pull request gh cannot answer for keeps its
-    work and gets an error line."""
+    is no longer open (ADR-0013), its shadow copies among it (ADR-0056); a pull
+    request gh cannot answer for keeps its work and gets an error line."""
     mine: Dict[int, List[str]] = {}
     try:
-        rows = board.list(limit=1_000_000, poster="pr-*")
+        rows = board.list(limit=1_000_000, poster="*pr-*")
+        copies: Dict[int, set] = {}
+        for row in rows:
+            shadow = SHADOW_BY_PR.fullmatch(row["poster"])
+            if shadow and row["project"] == proj.name and row["state"] in (OPEN, CLAIMED):
+                number = int(shadow[1])
+                if number not in copies:
+                    copies[number] = _copy_ids(board, proj, number)
+                if row["task_id"] in copies[number]:
+                    mine.setdefault(number, []).append(row["task_id"])
     except (TaskError, OSError, json.JSONDecodeError) as exc:
         return [f"error: ended pull requests' board work: {exc}"]
     for row in rows:

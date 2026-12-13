@@ -262,7 +262,9 @@ both is a config error. Each head the pool reads gets one copy per pattern, with
 the read's commit and payload, held for that pattern and posted as `shadow-pr-<n>`.
 A tribunal pattern keeps the eligibility check above; any other pattern's copy is
 posted as the read is. A copy posted for this list is withdrawn when its pull request
-moves on to another head, unlike the legacy switch's. The record's `shadow_copies`
+moves on to another head, and, while open or claimed, when pr-watch sees the pull
+request merged or closed (the reason names that, as for the read's own board work,
+ADR-0013), unlike the legacy switch's. The record's `shadow_copies`
 holds one entry per pattern: the pattern, the copy's task id or none, why, the
 check time, and, for a posted copy, `posted_utc`, so a measurement can hold a
 copy's answer to a window from its post (the Fiftieth Measurement's 24 hours).

@@ -13,7 +13,7 @@ for p in (TESTS.parent, TESTS):
 
 import debate  # noqa: E402
 import indexer  # noqa: E402
-from tasks import (pool_budget, pr_actions, pr_review, pr_service, pr_watch,  # noqa: E402
+from tasks import (pool_budget, pr_actions, pr_github, pr_review, pr_service, pr_watch,  # noqa: E402
                    tribunal_worker, worker_pool)
 from tasks.board import OPEN, TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
@@ -233,6 +233,36 @@ class ShadowReadersTests(Helpers):
         line, = self.watch()
         self.assertIn(f"shadow copy for stdio* {copies['stdio*']}", line)
         self.assertEqual(sum(t["poster"] == "shadow-pr-5" for t in self.board.list()), 2)
+
+    def test_an_ended_pull_requests_open_and_claimed_copies_are_withdrawn_with_the_reason(self):
+        for how, merged_at, sha, shown in (("merged", "2026-12-10T23:40:41Z", "a" * 40, "a" * 12),
+                                           ("closed", None, None, None)):
+            with self.subTest(how):
+                self.tearDown()
+                self.setUp()
+                shown = shown or self.head[:12]
+                _, real, copies = self.first_read()
+                self.board.claim(copies["stdio*"], "stdio-9b07")
+                self.fake.pull.update(state="closed", merged_at=merged_at, merge_commit_sha=sha)
+                with mock.patch.object(pr_github.GitHub, "pulls", return_value=[]):
+                    line, = pr_watch.watch_once(self.board, "demo", self.gh)
+                self.assertRegex(line, rf"^#5 {how} at {shown} \(withdrew .*\)$")
+                for task_id in (real, *copies.values()):
+                    self.assertEqual(self.board.peek(task_id)["withdrawn"]["reason"],
+                                     f"#5 {how} at {shown}")
+
+    def test_an_ended_pull_requests_finished_copy_and_the_legacy_copy_are_left_alone(self):
+        _, real, copies = self.first_read()
+        self.answer_as(copies["stdio*"], "stdio-9b07", [])
+        legacy = self.board.submit("large_diff_read", "demo", self.head, {"base": self.base,
+                                   "files": [], "question": "q"}, caller="shadow-pr-5",
+                                   workers=["tribunal*"])["task_id"]
+        self.fake.pull.update(state="closed", merged_at=None, merge_commit_sha=None)
+        with mock.patch.object(pr_github.GitHub, "pulls", return_value=[]):
+            pr_watch.watch_once(self.board, "demo", self.gh)
+        self.assertEqual(self.board.peek(copies["stdio*"])["state"], "done")
+        self.assertEqual(self.board.peek(legacy)["state"], OPEN)
+        self.assertEqual(self.board.peek(copies["tribunal*"])["state"], "withdrawn")
 
     def test_the_list_and_the_older_switch_name_one_way(self):
         self.configure(tribunal_shadow=True)
