@@ -31,6 +31,8 @@ BEFORE_REF = re.compile(r"\b(?:since|after|from|by|via|of|before)\s+$")
 CLOSED = re.compile(r"\b(?:merged|closed)\b", re.IGNORECASE)
 PARENS = re.compile(r"\([^)]*\)")
 SEGMENT = re.compile(r";\s*|\.\s+")
+IDLE = re.compile(r"(?:cleared|idle|done)\b", re.IGNORECASE)
+CONFLICT = "DIRTY"
 SINCE = re.compile(r" \(since [^)]*\)")
 EVENTS = {"APPROVE": "APPROVE", "REQUEST_CHANGES": "CHANGES", "COMMENT": "COMMENT"}
 
@@ -256,7 +258,39 @@ def drift_lines(ctx: Context) -> list[str]:
         out.append("listed open, not looked up: " + ", ".join(unread + ([f"{unchecked} more"] if unchecked else [])))
     if ctx.no_lane:
         out.append("open, no lane: " + ", ".join(f"#{n}" for n in ctx.no_lane))
+        out += [x for x in [assign_line(ctx, open_now)] if x]
     return out
+
+
+def _waiting(ctx: Context) -> list[tuple[str, int]]:
+    """(waiting since, number) of each lane-less open pull request that needs an author move, oldest first; a conflict with no queue item sorts last."""
+    queue = pr_actions.read(pr_actions.path(Board(ctx.records / "tasks"), ctx.proj.name)) or {}
+    since = {i["pr"]: i["since"] for i in queue.get("items", []) if i.get("what") == "pull" and i.get("move") == pr_actions.AUTHOR}
+    conflict = {int(r["number"]) for r in ctx.pulls if r.get("mergeStateStatus") == CONFLICT}
+    return sorted((since.get(n, "~"), n) for n in ctx.no_lane if n in since or n in conflict)
+
+
+def _idle_lanes(ctx: Context, open_now: set[int]) -> list[str]:
+    lanes = []
+    for numbers in board_rows.table_rows(ctx.board_lines, ctx.board_config["section"]).values():
+        for n in numbers:
+            cells = board_rows.cells(ctx.board_lines[n - 1])
+            if IDLE.match(cells[-1]) and not open_now & set(map(int, REF.findall(cells[-1]))):
+                lanes.append(cells[0])
+    return lanes
+
+
+def assign_line(ctx: Context, open_now: set[int]) -> str:
+    """One line suggesting an idle lane for each lane-less pull request waiting on its author; it writes nothing."""
+    waiting = _waiting(ctx)
+    if not waiting:
+        return ""
+    lanes = _idle_lanes(ctx, open_now)
+    given = [f"#{n} -> {lane} (idle)" for (_, n), lane in zip(waiting, lanes)]
+    short = [f"#{n}" for _, n in waiting[len(lanes):]]
+    if not given:
+        return "assign: none idle"
+    return shorten("assign: " + "; ".join(given) + (f"; none idle for {', '.join(short)}" if short else ""), LINE_CHARS + 30)
 
 
 def _lanes(ctx: Context) -> None:
