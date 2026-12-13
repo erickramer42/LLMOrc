@@ -15,7 +15,7 @@ sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, board_rows, brief, build_log, ci, conflicts,  # noqa: E402
                          lane_config, ctest_log, owner, round_digest,
-                         findings, fix_pr, flake_history, fix_pr_plan, moves, mutants, ninja_state, precheck, prs,
+                         findings, fix_pr, flake_history, fix_pr_plan, fuzz, fuzz_rerun, moves, mutants, ninja_state, precheck, prs,
                          pytest_log, release, release_plan, restack, review, runlog, unittest_log,
                          usage_log, where)
 from tasks.board import records_dir  # noqa: E402
@@ -311,6 +311,31 @@ def ci_command(args) -> int:
         return _json(ci.as_json(rep, args.errors) | {"digest": out}, status)
     print("\n".join(out))
     return status
+
+
+def fuzz_command(args) -> int:
+    ghs = []
+    try:
+        proj = review.project(args.project)
+        config = fuzz.load_config(proj)
+        tgt = ci.target(args.pr)
+        ghs = [ci.Gh(repo) for repo in _ci_repos(args, tgt)]
+        rep, notes = fuzz.collect(ghs, tgt, config, args.harness, args.out)
+        extra = fuzz_rerun.rerun(rep, args.checkout or str(proj.root), args.timeout) if args.rerun else []
+    except fuzz.NoRedFuzz as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except (fuzz.FuzzError, ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError, TypeError,
+            ValueError, OSError) as exc:
+        print(f"cannot read the fuzz crash: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = sum(gh.read_bytes for gh in ghs)
+    out = fuzz.describe(rep) + extra
+    if args.json:
+        return _json(fuzz.as_json(rep, out) | {"notes": notes}, 0)
+    print("\n".join(out))
+    return 0
 
 
 def usage_command(args) -> int:
@@ -741,6 +766,18 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                    help="also read the jobs of a red run a newer run superseded")
     g.add_argument("--errors", action="store_true",
                    help="each failed job's step and a few lines around its first error")
+    fz = sub.add_parser("fuzz", help="A pull request's fuzz crash from CI's artifact, through gh, read-only")
+    fz.add_argument("pr", help=ci.FORMS)
+    fz.add_argument("--project", help="the projects.json project (default: the one with github)")
+    fz.add_argument("--repo", help="a checkout, or OWNER/NAME (default: the project's github)")
+    fz.add_argument("--harness", help="read this failed harness first (default: the first failed)")
+    fz.add_argument("--out", help="the folder the unit and log are saved to (default: a new temp folder)")
+    fz.add_argument("--rerun", action="store_true",
+                    help="build the harness in --checkout on WSL or Linux and run the unit there; "
+                         "reports what is missing instead of building a toolchain")
+    fz.add_argument("--checkout", help="the clone at the run's commit for --rerun (default: the project's root)")
+    fz.add_argument("--timeout", type=int, default=fuzz_rerun.TIMEOUT,
+                    help=f"seconds before --rerun is stopped (default {fuzz_rerun.TIMEOUT})")
     u = sub.add_parser("usage", help="Calls counted in the local usage log")
     u.add_argument("--since", default="", help="a UTC date, YYYY-MM-DD")
     u.add_argument("--caller", help="count this caller's calls alone")
@@ -850,7 +887,7 @@ def dispatch(args) -> int:
         return 2
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
-            "where": where_command, "ci": ci_command, "usage": usage_command,
+            "where": where_command, "ci": ci_command, "fuzz": fuzz_command, "usage": usage_command,
             "run": run_command, "review": review_command,
             "affected": affected_command, "moves": moves_command,
             "conflicts": conflicts_command, "prs": prs_command,

@@ -133,6 +133,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - A Project's Cheap CI Checks Run Locally Before a Push (0078)
 - Which Lane and Worktree Hold a Pull Request's Branch (0079)
 - One Digest of a Coordinator Round (0081)
+- A Fuzz Crash From CI's Artifact in About One Kilobyte (0083)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
