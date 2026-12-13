@@ -251,3 +251,19 @@ read (stdio) failed this way on #229.
 - **Unchanged.** The rule files, hashes and checks do not move.
 
 `BOARD_VERSION` is `b30`: a claim record may carry `worktree`, a fallback `stale_minutes`.
+
+## ADR-0089: A Deterministic Keeper Keeps the Lumo Desktop App Working the Board
+
+Status: Accepted
+Date: 2026-12-13
+
+Lumo desktop, a Tauri app on WebView2, takes a board claim and then stalls: the reply ends with a question, a tool is refused, or the chat goes quiet, and the claim lapses unanswered (a gating read of #267 sat held 1.5 hours). A person typing one line would have kept it going. `python -m tasks lumo-keeper` types that line by rule, with no model.
+
+- **Launch.** `lumo-keeper launch` starts `lumo-desktop.exe` with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<random>`. The debug endpoint binds 127.0.0.1 only and the port is kept in the keeper's state file. A running app without a port is never closed: the keeper reports it and waits for a restart through `launch`.
+- **Reads.** The keeper reads Lumo's own log (`invoke_tool` lines, failed calls, the reply-done notification, app starts), the board's claimed tasks and, over the debug port, the last reply's text and whether a reply is still streaming. A claim is Lumo's when its worker matches `worker_pattern` and a `claim_task` call is in the log within `attribution_seconds` of the claim, so another stdio client's claim is not nudged.
+- **Rules (`tasks/keeper_policy.py`, one pure function).** Kill switch file, hourly cap and a minimum gap between actions hold first. App gone: relaunch. No claim, reply finished and quiet for `idle_minutes`: type `/task-board-worker`. A claim held, reply finished, no tool call for `stall_minutes`: type a fixed continue line; the reply's last 600 characters pick the line by the first matching class pattern, never by a model. A tool call after a nudge is progress and resets the count. After `max_nudges` with none, the claim is released with a reason, a new chat opens and the next pass types the start line. A page that cannot say whether it is streaming falls back to the log's notification.
+- **Bounds.** At most `max_per_hour` actions, a kill-switch file (`keeper/STOP` beside the board's records, or `kill_switch`), `--dry-run`, and every decision that acts or changes the hold reason is a line in `keeper/actions.jsonl`. Paths, thresholds, selectors and every line are config (`lumo_keeper.json`, shape in `lumo_keeper.example.json`).
+- **No dependency.** The debug protocol runs over a websocket the keeper speaks itself (`tasks/keeper_cdp.py`: handshake, masked text frames, pings, fragments), loopback only. This module and `tasks/keeper.py` (process and page I/O) are the loopback exceptions to the network boundary.
+- **Unverified until a live session.** The page selectors default to guesses. `lumo-keeper status` prints how many nodes each selector matches on the live page, and the first live use runs `watch --dry-run` before any action is allowed.
+
+Tests run on a recorded log excerpt, the websocket frames and handshake over a socket pair, and a pass with a fake page, app and board.

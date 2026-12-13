@@ -119,8 +119,8 @@ python -m tasks pr-review --project <name> --pr <n> --refuted "N=how"        # a
 python -m tasks pr-review --project <name> --pr <n> --read-in-full all --how "..."
 python -m tasks pr-review --project <name> --pr <n> --confirmed "N=how" | --comment "reason"
 python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release
-python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap
-python -m tasks worker-pool-health --project <name>                          # exit 1 with the problems; the budget line
+python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap; worker-pool-health: exit 1 with the problems, the budget line
+python -m tasks lumo-keeper launch|status|once|watch [--config F] [--dry-run]   # keep the Lumo desktop app working the board: launch with a loopback debug port, nudge a stalled chat by rule, kill switch keeper/STOP (ADR-0089)
 python -m tasks tribunal-worker --project <name>                             # a local debate answers one read held for tribunal*
 python -m tasks merge-review --project <name> [--since ISO] [--ref origin/main] [--dry-run]   # one cold read of each commit merged in the last day
 python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a second model's check of stored blockers

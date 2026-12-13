@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (board_handoff, gh_webhook, gh_webhook_service, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
+from tasks import (board_handoff, gh_webhook, gh_webhook_service, keeper, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
                    pr_notify, pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
@@ -259,6 +259,11 @@ def _session_parsers(sub) -> None:
     gs.add_argument("--port", type=int, default=gh_webhook.PORT, help="the loopback port the listener takes")
     gs.add_argument("--install", action="store_true", help="print the schtasks commands that start it at logon and every 10 minutes")
     gs.add_argument("--apply", action="store_true", help="with --install, run them")
+    lk = sub.add_parser("lumo-keeper", help="Keep the Lumo desktop app working the board: launch it with a loopback debug port, watch, nudge (ADR-0089)")
+    lk.add_argument("mode", choices=("launch", "status", "once", "watch"))
+    lk.add_argument("--config", help="the keeper's JSON config (default lumo_keeper.json beside the repo)")
+    lk.add_argument("--dry-run", action="store_true", help="decide and log, never act")
+    lk.add_argument("--passes", type=int, help="with watch, stop after this many passes")
     vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")
     vf.add_argument("--project", required=True)
     vf.add_argument("task_ids", nargs="+", help="done large diff reads")
@@ -479,6 +484,12 @@ def main(argv=None) -> int:
         try:
             return gh_webhook.serve(board, args.project, args.port, args.secret_env)
         except (TaskError, ProjectError, OSError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
+    if args.command == "lumo-keeper":
+        try:
+            return keeper.command(board, args.mode, args.config, args.dry_run, args.passes)
+        except (ValueError, OSError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 1
     if args.command == "gh-webhook-service":

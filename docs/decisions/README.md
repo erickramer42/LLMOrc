@@ -101,6 +101,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - Stranded Tasks and Hand-Off to Named Workers (0042)
 - Claim Classes, with Aging as the Starvation Bound (0050)
 - A Claim Makes the Worktree a Moved Checkout Left Behind (0075)
+- A Deterministic Keeper Keeps the Lumo Desktop App Working the Board (0089)
 
 ## [Task Board Split Reads](task-board-splits.md)
 
