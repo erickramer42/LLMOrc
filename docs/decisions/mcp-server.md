@@ -129,17 +129,15 @@ its caller before any work starts, records every call and bounds each caller.
   `tool_error`, `insufficient_scope`, `rate_limited`, `error`) with the
   review's id, status and verdict or the error's first line, the duration and,
   for a finished review, its token counts. A refusal records status, path and
-  client address and has no caller. Each client's identity is logged too, on
-  either transport: an `initialize` request writes a line with
-  `event: initialize`, and a 2026-protocol client, which sends no handshake
-  and puts its identity in every request's `_meta`, writes `event:
-  client_envelope` the first time a caller sends that client and capability
-  set. Both lines hold the client's name and version (cut at 200 characters),
-  the protocol version, the capabilities as sent (their top-level keys when
-  over 2,000 characters) and `sampling`, true when the client offers it, so a
-  client that can run a model for the server is known. A call's line is
-  written when the response starts, before it reaches the client; a test pins
-  the order. The log is
+  client address and has no caller. Each client's identity is logged on either
+  transport: `event: initialize` for an `initialize` request, and `event:
+  client_envelope` the first time a 2026-protocol client (no handshake; its
+  identity in each request's `_meta`) sends a new client and capability set.
+  Both hold the client's name and version (cut at 200 characters), the protocol
+  version, the capabilities (top-level keys when over 2,000 characters) and
+  `sampling`, true when the client can run a model for the server. A call's
+  line is written when the response starts, before it reaches the client; a
+  test pins the order. The log is
   opened for appending, one write per line under a lock, git-ignored, and not
   tamper-evident.
 - **Limits.** Per caller: 120 calls a minute (`LLMORCH_RATE_PER_MIN`), 20
@@ -251,14 +249,12 @@ token check.
   a `read` span per board task of the head (first, pair, full, re-read, replaced,
   tribunal shadow) with the reader, state, attempts, and from the pool ledger the
   model, route, calls, turns, cost and duration (the ledger holds no token
-  counts); a `queued` span from posting to the first claim and a `claim` span per
-  claim (lapsed, withdrawn, superseded or answered); and a `review posted` span
-  per review with its event as the verdict. The spans are built after the fact
+  counts); a `queued` span to the first claim, a `claim` span per claim and a
+  `review posted` span per review with its event as the verdict.
   from the task records, the pull request record and the ledger, and their ids
   come from the head, so the same head exported again is the same trace.
-  `python -m mcp_server.tracing_prs <project>` exports the latest reviewed head
-  (`--pr`, `--head`, or `--new` for each head reviewed since the last `--new`;
-  `--console` prints the spans); a head not yet reviewed is not exported.
+  `python -m mcp_server.tracing_prs <project>` exports reviewed heads; a head
+  not yet reviewed is not exported.
   `tests_mcp/test_tracing_prs.py` pins the span tree of a faked board.
 
 ## ADR-0012: Tenancy for the MCP Server
