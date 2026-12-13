@@ -74,8 +74,10 @@ Each is registered in ADR-0002 with its prediction before any sample.
   their bugs; the rewritten profile fact still finds nothing.
 - **49th:** reading a later head at push and holding only the
   approval for green, replayed offline over the Havne records from
-  2026-12-05 to 2026-12-12; registered 2026-12-13. Ships with at least
-  60 minutes saved per day at under 10% added pool spend.
+  2026-12-05 to 2026-12-12; recorded 2026-12-13: 127 minutes saved
+  per counted day, but 11.7% added pool spend (rule: under 10%); not
+  shipped, settling stays
+  ([M-49](docs/decisions/measurements-48-59.md#m-49-reading-a-later-head-at-push-replayed)).
 
 ## Known limitations
 

@@ -55,7 +55,7 @@ find; all-bug recall misses the rule by less than one run's find.
 
 ## M-49: Reading a Later Head at Push, Replayed
 
-Status: Registered, not run; scored offline from records, no model and no GPU.
+Status: Recorded; added spend is 11.7% of the pool's, over the 10% the rule allows, so nothing ships.
 Registered: d28e623d491569354291535427a08f553db89b0c
 
 Question: [ADR-0024](pr-reviews-gating.md#adr-0024-settled-heads-and-rare-full-reads) holds a later head's read until every
@@ -80,3 +80,14 @@ day; (3) under 10%.
 Ship rule: (1) at least 60 minutes per counted day and (3) under 10%: the candidate is built behind a setting and replaces
 settling for later heads, approvals still held for green. Otherwise settling stays. The result names what a replay cannot see:
 pool queueing when reads overlap, a read canceled by a newer head, and authors answering an earlier review.
+
+Result: scored 2026-12-13 from the records as of that day. Four counted days (2026-12-05, 06, 11 and 12; the pool was off from
+2026-12-07 to 2026-12-10). 59 reviewed later heads, 20 of them approvals; 6 more heads have no check run at GitHub, so no push
+time, and are left out. (1) 508.6 minutes saved, 127.2 per counted day, inside the predicted 100 to 130; approvals save almost
+nothing, since green comes after the settle point. (2) 12 heads replaced before they settled, at a mean $2.74 per later head's
+read: $32.92 added, $8.23 per counted day, over the predicted $5. (3) $281.27 of `done` pool spend over the counted days: 11.7%
+added, over the predicted under 10%. A replay cannot see pool queueing when reads overlap, a read canceled by a newer head, or
+authors answering an earlier review.
+
+Decision: not shipped; settling stays for later heads. The time saving holds, and the cost misses the rule by about one replaced
+head's read over four days.
