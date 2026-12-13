@@ -131,6 +131,27 @@ class MainPrecheck(unittest.TestCase):
         self.assertEqual(self.sent, [])
         self.assertEqual((self.clone.git("status", "--porcelain"), self.clone.git("rev-parse", "HEAD")), before)
 
+    def test_a_conflicting_pull_request_goes_to_the_conflict_step_until_it_settles(self):
+        base = lines(5)
+        c0 = self.clone.commit(base)
+        self.clone.git("checkout", "-q", "-b", "pr")
+        pr = self.clone.commit("one\n" + base[len("x0\n"):])
+        self.clone.git("checkout", "-q", "main")
+        main = self.clone.commit("two\n" + base[len("x0\n"):])
+        self.pulls = [{"number": 7, "head": pr, "base": c0, "branch": "pr"}]
+        calls, answers = [], [(["told"], False), (["told"], True)]
+        gh = SimpleNamespace(pulls=lambda: self.pulls)
+
+        def conflict(board, project, proj, pull, sha, inbox):
+            calls.append((pull["number"], sha))
+            return answers.pop(0)
+        with mock.patch.object(main_precheck.pr_review, "github_project", return_value=self.clone.project()), \
+                mock.patch.object(main_precheck.pr_review, "fetch", side_effect=lambda *a: []):
+            runs = [main_precheck.run(self.board, "havne", main, lambda: gh, None, check=fake_scripts,
+                                      conflict=conflict) for _ in range(3)]
+        self.assertEqual(calls, [(7, main)] * 2)
+        self.assertEqual(runs, [["told"], ["told"], []])
+
     def test_a_failure_that_cannot_be_sent_is_sent_at_the_next_pass(self):
         main, _ = self.setup_prs(298, 300, 299)
         with mock.patch.object(main_precheck.pr_ci, "send_texts", return_value="pipe closed"), \

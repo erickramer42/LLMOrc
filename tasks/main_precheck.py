@@ -99,10 +99,11 @@ def lane_waiters(board: Board, project: str, branch: str) -> List[dict]:
 
 
 def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inbox: Optional[Path],
-        check: Checker = cheap) -> List[str]:
+        check: Checker = cheap, conflict: Optional[Callable] = None) -> List[str]:
     """Checks every open pull request merged with main, once per (main, head); messages the lane
     registered on the branch, else the project's inbox, for each new failure, one message per pull
-    request; raises TaskError or ProjectError when the pull requests or the clone cannot be read."""
+    request; a pull request that conflicts goes to conflict(board, project, proj, pull, main, inbox) ->
+    (lines, settled); raises TaskError or ProjectError when the pull requests or the clone cannot be read."""
     gh = github()
     proj = pr_review.github_project(board, project)
     pulls = gh.pulls()
@@ -126,7 +127,10 @@ def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inb
             seen[key] = before
             continue
         if results is None:
-            seen[key] = {"main": main, "head": pull["head"], "failing": (before or {}).get("failing") or []}
+            handled, settled = conflict(board, project, proj, pull, main, inbox) if conflict else ([], True)
+            lines += handled
+            seen[key] = {"main": main if settled else None, "head": pull["head"],
+                         "failing": (before or {}).get("failing") or []}
             continue
         now = failures(results)
         fresh = new_failures(before, now)
