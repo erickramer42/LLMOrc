@@ -96,7 +96,7 @@ head's read over four days.
 ## M-50: Lumo's Pull Request Reads Against the Hosted Pool's, Paired
 
 Status: Registered, not scored.
-Registered: (this commit)
+Registered: cb9ca7dc9598e6ac0b0d8c841bbb54a1e3bb8488
 
 Question: are Lumo's reads of Havne pull requests worth paying for? Lumo's metered route is out of credit and gets none unless its
 reads show value. Sample: every Havne pull request head read both by Lumo (a `stdio` board worker or the pool's `lumo-max` route)
