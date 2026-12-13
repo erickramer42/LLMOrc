@@ -236,6 +236,22 @@ token check.
   `mcp_server/`, which the module rule names as an exception beside
   `agent_client.py`.
 
+  The board's pull request reads have the same switch and extra: one trace per
+  pull request head (`mcp_server/tracing_prs.py`), a `pull request head` span with
+  the repo, pull request, head, read kind, round and the posted review's event;
+  a `read` span per board task of the head (first, pair, full, re-read, replaced,
+  tribunal shadow) with the reader, state, attempts, and from the pool ledger the
+  model, route, calls, turns, cost and duration (the ledger holds no token
+  counts); a `queued` span from posting to the first claim and a `claim` span per
+  claim (lapsed, withdrawn, superseded or answered); and a `review posted` span
+  per review with its event as the verdict. The spans are built after the fact
+  from the task records, the pull request record and the ledger, and their ids
+  come from the head, so the same head exported again is the same trace.
+  `python -m mcp_server.tracing_prs <project>` exports the latest reviewed head
+  (`--pr`, `--head`, or `--new` for each head reviewed since the last `--new`;
+  `--console` prints the spans); a head not yet reviewed is not exported.
+  `tests_mcp/test_tracing_prs.py` pins the span tree of a faked board.
+
 ## ADR-0012: Tenancy for the MCP Server
 
 Status: Accepted

@@ -51,6 +51,7 @@ python -m mcp_server token add laptop --scope review      # HTTP tokens: add, li
 python -m mcp_server --http                               # 127.0.0.1:8765/mcp; non-loopback needs --certfile/--keyfile
 LLMORCH_WORKER_ID=a python <repo>/mcp_server              # servers on one records directory share its jobs; without the id each takes a free worker slot, so a restart resumes its jobs at once
 docker compose up -d                                      # server and Ollama; --profile tracing adds Jaeger
+python -m mcp_server.tracing_prs havne --console          # demo: the latest reviewed head as a trace; --pr, --head, --new; LLMORCH_OTEL=otlp sends it to Jaeger
 ```
 
 Tools: `review_diff`, `get_decision`, `list_decisions`, `cancel_review`,
@@ -60,8 +61,7 @@ Tools: `review_diff`, `get_decision`, `list_decisions`, `cancel_review`,
 dashboard at `/ui/` (build it with `cd web && npm ci && npm run build`; the server logs a warning when `web/dist` is older than `web/src`). `python -m mcp_server token add <id> --scope admin` prints how to paste the token into the dashboard's token box; the Costs page needs the `admin` scope.
 Limits, scopes, tenants and the audit log are in
 [ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits) and
-[ADR-0012](decisions/mcp-server.md#adr-0012-tenancy-for-the-mcp-server); clients tried are in
-[mcp-clients.md](mcp-clients.md).
+[ADR-0012](decisions/mcp-server.md#adr-0012-tenancy-for-the-mcp-server); clients tried are in [mcp-clients.md](mcp-clients.md).
 
 ## Task board
 
