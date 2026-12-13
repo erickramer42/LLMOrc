@@ -117,13 +117,14 @@ class SelectTests(unittest.TestCase):
         def rec(pr, head, posted):
             return {"pr": pr, "head": head, "review": {"posted_utc": posted} if posted else None}
         records = [rec(1, "aaa1", "2026-12-13T10:00:00Z"), rec(1, "aaa2", None),
-                   rec(2, "bbb1", "2026-12-13T11:00:00Z"), rec(2, "bbb2", "2026-12-13T12:00:00Z")]
+                   rec(2, "bbb2", "2026-12-13T12:00:00Z"), rec(2, "bbb1", "2026-12-13T11:00:00Z")]
         heads = lambda chosen: [r["head"] for r in chosen]  # noqa: E731
         self.assertEqual(heads(tracing_prs.select(records)), ["bbb2"])
         self.assertEqual(heads(tracing_prs.select(records, number=1)), ["aaa1"])
-        self.assertEqual(heads(tracing_prs.select(records, head="bbb")), ["bbb1", "bbb2"])
+        self.assertEqual(heads(tracing_prs.select(records, number=2)), ["bbb2"])
+        self.assertEqual(heads(tracing_prs.select(records, head="bbb")), ["bbb2", "bbb1"])
         self.assertEqual(heads(tracing_prs.select(
-            records, seen={"aaa1": "2026-12-13T10:00:00Z", "bbb1": "old"})), ["bbb1", "bbb2"])
+            records, seen={"aaa1": "2026-12-13T10:00:00Z", "bbb1": "old"})), ["bbb2", "bbb1"])
 
 
 if __name__ == "__main__":

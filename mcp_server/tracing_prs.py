@@ -195,15 +195,16 @@ def _claims(task: dict) -> List[dict]:
 def select(records: List[dict], number: Optional[int] = None, head: Optional[str] = None,
            seen: Optional[Dict[str, str]] = None) -> List[dict]:
     """The reviewed heads to export. With seen (head to the posted time already
-    exported), those with a newer review; with a pull request or a head, those;
-    with neither, the one most recently reviewed."""
+    exported), those with a newer review; with a head (prefix), those; with a
+    pull request or nothing, the one most recently reviewed."""
     reviewed = [r for r in records if r.get("review")]
     if seen is not None:
         return [r for r in reviewed if seen.get(r["head"]) != r["review"].get("posted_utc")]
-    if number is not None or head:
+    if head:
         return [r for r in reviewed if (number is None or r["pr"] == number)
-                and (not head or r["head"].startswith(head))]
-    return sorted(reviewed, key=lambda r: r["review"].get("posted_utc") or "")[-1:]
+                and r["head"].startswith(head)]
+    pool = [r for r in reviewed if number is None or r["pr"] == number]
+    return sorted(pool, key=lambda r: r["review"].get("posted_utc") or "")[-1:]
 
 
 def _state_path(board: Board, project: str) -> Path:
