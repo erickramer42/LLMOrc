@@ -95,7 +95,7 @@ head's read over four days.
 
 ## M-50: Lumo's Pull Request Reads Against the Hosted Pool's, Paired
 
-Status: Registered, not scored.
+Status: Registered, not scored; sampling starts when Lumo's shadow copies are built (amendment of 2026-12-13).
 Registered: cb9ca7dc9598e6ac0b0d8c841bbb54a1e3bb8488
 
 Question: are Lumo's reads of Havne pull requests worth paying for? Lumo's metered route is out of credit and gets none unless its
@@ -119,6 +119,13 @@ Ship rule: (1) at least 50% and (2) at least 0.3: Lumo's metered route gets cred
 whose blockers a hosted read checks. Undecided when Lumo stores fewer than 10 blockers or the hosted side has fewer than 10 valid
 ones: the window opens back to the first Lumo read, once. Otherwise no credit; Lumo's metered route stays off, and (3) is listed
 with each blocker's class.
+
+Amended 2026-12-13, after the records were listed and before any label: the window held 2 paired heads with 5
+blockers, so the sample becomes prospective. From the day Lumo's shadow copies start, each head the pool reads is also
+posted as a shadow copy held for `stdio` workers (Lumo desktop), never posted to the pull request and never gating its
+review; the sample is the first 30 heads both sides answer, a Lumo copy counting only when answered within 24 hours of
+its post. The predicted head count becomes 30; the other predictions and the ship rule stand. Undecided now extends
+the sample to 45 heads once, in place of opening the window back.
 
 Result: Not run.
 Decision: None yet.
