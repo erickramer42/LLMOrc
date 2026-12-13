@@ -56,7 +56,7 @@ find; all-bug recall misses the rule by less than one run's find.
 ## M-49: Reading a Later Head at Push, Replayed
 
 Status: Registered, not run; scored offline from records, no model and no GPU.
-Registered: the commit that adds this entry; the result entry cites its sha.
+Registered: d28e623d491569354291535427a08f553db89b0c
 
 Question: [ADR-0024](pr-reviews-gating.md#adr-0024-settled-heads-and-rare-full-reads) holds a later head's read until every
 check at the head has finished or 15 quiet minutes have passed, and skips a head a newer head replaces first. The candidate submits
