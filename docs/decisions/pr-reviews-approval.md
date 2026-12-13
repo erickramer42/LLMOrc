@@ -152,8 +152,8 @@ next tick. `tasks/gh_webhook.py` receives the events `gh webhook forward` delive
 hooks at once, with no model and no change to what each hook decides. The poll stays on (slice 1); retiring it waits for a
 day of events the owner has seen match it.
 
-- **The listener** is `python -m tasks gh-webhook --project <name> [--port 8765] [--secret-env GH_WEBHOOK_SECRET]`, an HTTP
-  server on 127.0.0.1 only. It answers at once and works the hooks in one thread, one delivery at a time, so a slow hook
+- **The listener** is `python -m tasks gh-webhook --project <name> [--port 8775] [--secret-env GH_WEBHOOK_SECRET]`, an HTTP
+  server on 127.0.0.1 only, port 8775 by default (the MCP server takes 8765); a port in use stops it with a message naming `--port`. It answers at once and works the hooks in one thread, one delivery at a time, so a slow hook
   never times a delivery out. It writes nothing to GitHub; the hooks read it through pr_github's client.
 - **The signature** (`X-Hub-Signature-256`, HMAC-SHA256 of the raw body) is checked with a constant-time compare when the
   secret variable is set, and a missing or wrong one is a 401; with no secret the listener takes unsigned bodies and says
@@ -181,5 +181,5 @@ day of events the owner has seen match it.
 The tests replay the payload fixtures in `docs/fixtures/webhook/`, written to the documented shape of each event and not yet
 recorded from GitHub; the first day's log is the check that real deliveries route as these do. Each of the signature
 rules, the dedupe (queued, worked, restarted, trimmed), the routing of every event and its exclusions, the other-repository
-rule, the skipped and error lines, the lock and conflict hook of `precheck`, the single-pull-request step, the size cap, the
-one inbox line beside the poll in either order and the command's wiring is seen to fail with its code removed.
+rule, the skipped and error lines, the lock and conflict hook of `precheck`, the single-pull-request step, the size cap, the port
+in use, the one inbox line beside the poll in either order and the command's wiring is seen to fail with its code removed.

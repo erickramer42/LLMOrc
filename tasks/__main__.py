@@ -251,7 +251,7 @@ def _session_parsers(sub) -> None:
     cv.add_argument("--project", required=True)
     gw = sub.add_parser("gh-webhook", help="Listen for the events gh webhook forward delivers (ADR-0085)")
     gw.add_argument("--project", required=True)
-    gw.add_argument("--port", type=int, default=8765, help="the loopback port to listen on")
+    gw.add_argument("--port", type=int, default=gh_webhook.PORT, help="the loopback port to listen on (8765 is the MCP server's)")
     gw.add_argument("--secret-env", default=gh_webhook.SECRET_VAR, metavar="NAME",
                     help="the environment variable holding the signing secret; unset means unsigned")
     vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")

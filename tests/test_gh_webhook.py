@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import socket
 import sys
 import threading
 import unittest
@@ -313,6 +314,22 @@ class ServerTests(ReceiverCase):
         self.addCleanup(http.shutdown)
         with mock.patch.object(gh_webhook, "MAX_BODY", 10):
             self.assertEqual(self.post(http.server_address[1], "workflow_run_main_completed")[0], 413)
+
+
+class PortTests(ReceiverCase):
+
+    def test_a_port_in_use_stops_the_listener_with_a_message_naming_port(self):
+        taken = socket.socket()
+        self.addCleanup(taken.close)
+        taken.bind((gh_webhook.HOST, 0))
+        taken.listen()
+        with self.assertRaises(OSError) as got:
+            gh_webhook.server(self.receiver(), taken.getsockname()[1])
+        self.assertIn(f"cannot listen on 127.0.0.1:{taken.getsockname()[1]}", str(got.exception))
+        self.assertIn("--port", str(got.exception))
+
+    def test_the_default_port_is_not_the_mcp_servers(self):
+        self.assertEqual(gh_webhook.PORT, 8775)
 
 
 class CommandTests(unittest.TestCase):

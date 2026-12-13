@@ -21,6 +21,7 @@ MAIN = "main"
 DELIVERIES_KEPT = 500
 MAX_BODY = 5 * 1024 * 1024
 HOST = "127.0.0.1"
+PORT = 8775
 Action = Tuple[str, Optional[object]]
 MAIN_CI, PR_CI, PRECHECK, WATCH = "main_ci", "pr_ci", "precheck", "watch"
 REVIEW_ACTIONS = {"submitted", "edited", "dismissed"}
@@ -205,8 +206,11 @@ def _handler(receiver: Receiver) -> type:
 
 
 def server(receiver: Receiver, port: int) -> ThreadingHTTPServer:
-    """A server for the receiver on the loopback address; port 0 picks a free one."""
-    http = ThreadingHTTPServer((HOST, port), _handler(receiver))
+    """A server for the receiver on the loopback address; port 0 picks a free one; raises OSError naming --port when the port is taken."""
+    try:
+        http = ThreadingHTTPServer((HOST, port), _handler(receiver))
+    except OSError as exc:
+        raise OSError(f"cannot listen on {HOST}:{port} ({exc.strerror or exc}); pass a free --port") from None
     http.daemon_threads = True
     return http
 
