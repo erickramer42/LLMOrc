@@ -193,7 +193,7 @@ class Pushed(unittest.TestCase):
     def test_table_of_pushed_refs(self):
         zero = precheck_hook.ZERO
         cases = [
-            ("update", f"refs/heads/x {HEAD} refs/heads/x {BASE}", [f"{BASE}..{HEAD}"], []),
+            ("update reads from origin/main", f"refs/heads/x {HEAD} refs/heads/x {BASE}", [f"origin/main..{HEAD}"], []),
             ("new branch reads from origin/main", f"refs/heads/x {HEAD} refs/heads/x {zero}",
              [f"origin/main..{HEAD}"], []),
             ("delete", f"(delete) {zero} refs/heads/x {BASE}", [], []),
@@ -203,6 +203,43 @@ class Pushed(unittest.TestCase):
         for name, line, ranges, notes in cases:
             with self.subTest(name):
                 self.assertEqual(precheck_hook.pushed_ranges([line], HEAD), (ranges, notes))
+
+
+class MergedMain(unittest.TestCase):
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, body):
+        (Path(self.repo) / name).parent.mkdir(parents=True, exist_ok=True)
+        (Path(self.repo) / name).write_text(body, encoding="utf-8")
+        self.git("add", name)
+        self.git("commit", "-q", "-m", name)
+
+    def test_files_a_merge_brought_in_from_main_are_not_the_change(self):
+        cases = [("pushed after merging main", False), ("main moved on after the merge", True)]
+        for name, moved in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as root:
+                self.repo = git_repo(Path(root))
+                self.git("checkout", "-q", "-b", "main")
+                self.commit("app/x.h", "1\n")
+                self.git("checkout", "-q", "-b", "pr")
+                self.commit(".github/workflows/ci.yml", "jobs: {}\n")
+                old = self.git("rev-parse", "HEAD")
+                self.git("checkout", "-q", "main")
+                self.commit("app/x.h", "2\n")
+                self.git("checkout", "-q", "pr")
+                self.git("merge", "-q", "--no-edit", "main")
+                if moved:
+                    self.git("checkout", "-q", "main")
+                    self.commit("app/x.h", "3\n")
+                    self.git("checkout", "-q", "pr")
+                self.git("update-ref", "refs/remotes/origin/main", "main")
+                head = self.git("rev-parse", "HEAD")
+                [spec], _ = precheck_hook.pushed_ranges([f"refs/heads/pr {head} refs/heads/pr {old}"], head)
+                base, head, _ = precheck.resolve_range(precheck.run_process, self.repo, spec)
+                self.assertEqual(precheck.changed_files(precheck.run_process, self.repo, base, head),
+                                 [".github/workflows/ci.yml"])
 
 
 class Hook(unittest.TestCase):

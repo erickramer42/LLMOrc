@@ -81,7 +81,8 @@ def _fresher(run: Runner, repo: str, ref: str) -> Optional[Tuple[str, int]]:
 
 
 def resolve_range(run: Runner, repo: str, spec: str) -> Tuple[str, str, List[str]]:
-    """(base, head, notes): the commit ids of A..B, A read from origin/A when the local branch A is behind it.
+    """(base, head, notes): the commit ids of A..B, A read from origin/A when the local branch A is behind it,
+    then from the merge-base of A and B, so files a merge brought in from A are not the change's.
 
     The head must be the checkout's HEAD, since the scripts read the tree.
     """
@@ -99,6 +100,11 @@ def resolve_range(run: Runner, repo: str, spec: str) -> Tuple[str, str, List[str
     if head != here:
         raise PrecheckError(f"{parts[1]} is not the checkout's HEAD in {repo}: check it out, or pass the "
                             "worktree that has it with --repo")
+    fork = _try(run, repo, ["merge-base", base, head])
+    if fork and fork != base:
+        notes.append(f"{parts[0]} is not an ancestor of {parts[1]}: read their merge-base {fork[:12]} as the base, "
+                     "as CI does")
+        base = fork
     return base, head, notes
 
 

@@ -104,20 +104,20 @@ def install_hook(repo: str, project: str, apply: bool, run: precheck.Runner = pr
 
 
 def pushed_ranges(lines: List[str], head: str) -> Tuple[List[str], List[str]]:
-    """(ranges to check, notes) from pre-push's stdin: only the checked-out head can be read, a new branch reads from origin/main."""
+    """(ranges to check, notes) from pre-push's stdin: only the checked-out head can be read, each from origin/main as CI does."""
     ranges: List[str] = []
     notes: List[str] = []
     for line in lines:
         parts = line.split()
         if len(parts) != 4:
             continue
-        ref, local, _, remote = parts
+        ref, local = parts[0], parts[1]
         if local == ZERO:
             continue
         if local != head:
             notes.append(f"{ref} is not the checkout's HEAD: its range was not checked")
             continue
-        ranges.append(f"{DEFAULT_BASE if remote == ZERO else remote}..{local}")
+        ranges.append(f"{DEFAULT_BASE}..{local}")
     return ranges, notes
 
 
@@ -130,10 +130,7 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
     ranges, notes = pushed_ranges(lines, out.strip())
     output, status = list(notes), 0
     for spec in ranges:
-        try:
-            results = check(repo, spec, run, env, compile_db=compile_db, soft=True)
-        except precheck.PrecheckError:
-            results = check(repo, f"{DEFAULT_BASE}..{spec.split('..')[1]}", run, env, compile_db=compile_db, soft=True)
+        results = check(repo, spec, run, env, compile_db=compile_db, soft=True)
         output += precheck.describe(results)
         status = 1 if precheck.failed(results) else status
     if status:
