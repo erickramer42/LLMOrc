@@ -29,6 +29,7 @@ class Config:
     worker_pattern: str = "stdio*"
     attribution_seconds: float = 90
     notify_module: str = keeper_log.NOTIFY_MODULE
+    log_timezone: str = "utc"
     poll_seconds: float = 30
     kill_switch: str = ""
     page_url_part: str = ""
@@ -215,7 +216,7 @@ class Keeper:
         return _path(self.cfg.kill_switch).is_file() if self.cfg.kill_switch else (self.store.dir / "STOP").is_file()
 
     def snapshot(self, state: dict, now: datetime) -> Snapshot:
-        events = keeper_log.parse(keeper_log.tail_text(_path(self.cfg.log)), self.cfg.notify_module)
+        events = keeper_log.parse(keeper_log.tail_text(_path(self.cfg.log)), self.cfg.notify_module, self.cfg.log_timezone)
         app = self._app(state)
         generating, text = None, ""
         if app == keeper_policy.RUNNING and not self._killed():

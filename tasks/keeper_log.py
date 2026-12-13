@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
@@ -13,6 +13,7 @@ LINE = re.compile(r"^\[(\d{4}-\d{2}-\d{2})\]\[(\d{2}:\d{2}:\d{2})\]\[([^\]]+)\]\
 CALL = re.compile(r"^invoke_tool connector=(\S+) tool=(\S+)\s*$")
 FAILED = re.compile(r"^invoke_tool (\S+?)\.(\S+) failed: (.*)$")
 STARTING = re.compile(r"^Lumo \S+ starting on ")
+TIMEZONES = ("utc", "local")
 
 
 @dataclass(frozen=True)
@@ -24,19 +25,22 @@ class Event:
     detail: str = ""
 
 
-def _stamp(day: str, clock: str) -> datetime:
-    return datetime.strptime(f"{day} {clock}", "%Y-%m-%d %H:%M:%S").astimezone()
+def _stamp(day: str, clock: str, zone: str) -> datetime:
+    naive = datetime.strptime(f"{day} {clock}", "%Y-%m-%d %H:%M:%S")
+    return naive.replace(tzinfo=timezone.utc) if zone == "utc" else naive.astimezone()
 
 
-def parse(text: str, notify_module: str = NOTIFY_MODULE) -> List[Event]:
-    """The log's tool calls, failed calls, reply-done notifications and app starts, in file order; local time stamps become aware."""
+def parse(text: str, notify_module: str = NOTIFY_MODULE, zone: str = "utc") -> List[Event]:
+    """The log's tool calls, failed calls, reply-done notifications and app starts, in file order; stamps are read in zone (utc or local) and become aware."""
+    if zone not in TIMEZONES:
+        raise ValueError(f"log timezone {zone!r} is not one of {TIMEZONES}")
     events = []
     for raw in text.splitlines():
         m = LINE.match(raw)
         if not m:
             continue
         day, clock, module, _level, body = m.groups()
-        ts = _stamp(day, clock)
+        ts = _stamp(day, clock, zone)
         if module == "lumo_lib::tools::commands":
             call, failed = CALL.match(body), FAILED.match(body)
             if call:

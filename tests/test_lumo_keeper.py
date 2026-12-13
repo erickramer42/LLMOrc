@@ -52,6 +52,14 @@ class LogTest(unittest.TestCase):
         self.assertEqual(got[-1], ("tool_failed", "filesystem", "fs_read", "access denied"))
         self.assertIsNotNone(keeper_log.parse(LOG)[0].ts.tzinfo)
 
+    def test_stamps_are_utc_unless_the_config_says_local(self):
+        line = "[2026-12-13][21:55:04][lumo_lib::tools::commands][INFO] invoke_tool connector=mcp-llm-orchestrator tool=claim_task"
+        claimed = datetime(2026, 12, 13, 21, 55, 5, tzinfo=timezone.utc)
+        self.assertEqual(keeper_log.parse(line)[0].ts, claimed - timedelta(seconds=1))
+        self.assertEqual(keeper_log.parse(line, zone="local")[0].ts, datetime(2026, 12, 13, 21, 55, 4).astimezone())
+        with self.assertRaises(ValueError):
+            keeper_log.parse(line, zone="pst")
+
     def test_the_tail_starts_on_a_whole_line_and_a_missing_file_is_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "Lumo.log"
@@ -249,7 +257,7 @@ class KeeperPassTest(unittest.TestCase):
         self.app = {"port": 4321, "alive": True, "process": True}
 
     def log_text(self, *rows):
-        local = lambda t: t.astimezone().strftime("[%Y-%m-%d][%H:%M:%S]")  # noqa: E731
+        local = lambda t: t.astimezone(timezone.utc).strftime("[%Y-%m-%d][%H:%M:%S]")  # noqa: E731
         lines = []
         for minutes, body in rows:
             module = "lumo_lib::notifications::windows" if body == "notify" else "lumo_lib::tools::commands"
@@ -296,6 +304,12 @@ class KeeperPassTest(unittest.TestCase):
         self.assertEqual((d.action, d.reply_class), (pol.CONTINUE, "ask"))
         self.assertEqual(self.calls[0][0:2], ("type", keeper.Policy.classes[0][2]))
         self.assertEqual(store.load()["nudges"][d.key]["count"], 1)
+
+    def test_a_claim_is_matched_to_the_utc_log_line_whatever_the_machine_zone(self):
+        board = FakeBoard(self.folder, datetime(2026, 12, 13, 21, 55, 5, tzinfo=timezone.utc))
+        text = "[2026-12-13][21:55:04][lumo_lib::tools::commands][INFO] invoke_tool connector=mcp-llm-orchestrator tool=claim_task"
+        found = keeper.lumo_claim(board, keeper_log.parse(text), keeper.Config())
+        self.assertEqual(found.task_id, "task_20261213_000000_aaaaaa")
 
     def test_a_claim_by_another_client_is_not_lumos(self):
         board = FakeBoard(self.folder, self.now - timedelta(minutes=40))
