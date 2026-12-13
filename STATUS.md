@@ -89,6 +89,11 @@ Each is registered in ADR-0002 with its prediction before any sample.
   The rule is met: a hosted check of local readers' blockers goes on
   the roadmap
   ([M-51](docs/decisions/measurements-48-59.md#m-51-opus-checks-each-stored-blocker-of-the-local-reader)).
+- **52nd:** a blind relabel of 40 of the 51st's blockers (20 supported,
+  20 not) from their text and diff alone; recorded 2026-12-13: 39 of 40
+  agree with the current labels on valid or not, 18 of 20 supported
+  labeled valid; both predictions held, the 93% stands
+  ([M-52](docs/decisions/measurements-48-59.md#m-52-a-blind-relabel-of-m-51s-sample-checking-the-shared-bias)).
 
 ## Known limitations
 

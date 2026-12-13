@@ -177,7 +177,7 @@ bugs, and a supported verdict has to mean the defect holds, not that the claim's
 
 ## M-52: A Blind Relabel of M-51's Sample, Checking the Shared Bias
 
-Status: Registered, not scored.
+Status: Scored 2026-12-13.
 Registered: 7d952062bb61234cc6fc982717c8fe1dcddf1fa2
 
 Question: do M-51's labels hold when the same blockers are labeled again without sight of those labels or of Opus's verdicts? Opus
@@ -203,5 +203,35 @@ Prediction (2026-12-13, before any blocker is read): (1) at least 36 of 40; (2) 
 Ship rule: both met: M-51's labels stand and its 93% is cited as measured. Either missed: the 93% is cited beside the blind
 figure, each disagreement is settled by hand, and no decision rests on the 93% before that.
 
-Result: Not run.
-Decision: None yet.
+Result (2026-12-13; blind labels committed at 10a803da9962e342afcd3dd84e3f4bd460f0e5a1): (1) 39 of 40 agree on valid or not (prediction at least 36); (2) 18 of 20
+supported blockers labeled valid (prediction at least 18, met at the line). The classes are equal on 37 of 40: #05 and #06 are false on
+both sides, blind bounds-fixed-array against the current invariant-elsewhere. The one disagreement on valid or not:
+#34 (marshaling_7dbdcec, round1_20261207_060416_0f5826 #2, "check-then-act race on MaxFrames in onFrame"): blind thread-confusion, false,
+since the claim names a race inside the single worker callback and no shared counter; current frame_count_race, valid; M-51 supported.
+Also in the supported 20: #25 (round1_20261207_061138_56f402 #2, the QML read of the frame count) is false on both sides, so the
+supported blockers labeled valid are 18 blind and 19 current. Neither labeling has a real-defect label in the 40.
+
+Sample, record and key, in listing order within each fixture:
+loader_count_0b43261: round1_20261206_210548_ffa743#2, round1_20261206_224701_ce4799#2
+profile_channels_c5cc6f7: round1_20261207_094126_b1dbd2#1, round1_20261206_211952_a5d47b#1, round1_20261207_092720_f7e055#1,
+  round1_20261207_101444_d617aa#2
+connect_thread_eacf1d0: round1_20261207_111241_563dba#1, round1_20261207_110935_3b4e20#1, round1_20261206_235133_2375c0#1,
+  round1_20261207_001216_12be17#1
+coalescing_e0c4c31: round1_20261206_214558_a6f3ac#2, round1_20261207_112358_106019#1, round1_20261206_214024_44314b#1,
+  round1_20261207_111718_84ea31#3, round1_20261207_113422_455f7c#1, round1_20261207_060242_6e655e#1,
+  round1_20261206_214558_a6f3ac#1, round1_20261207_111827_117fc9#2, round1_20261207_002456_5edc0c#1
+marshaling_7dbdcec: round1_20261207_060455_1f8749#2, round1_20261206_215210_e813ec#1, round1_20261207_121805_c4d6c4#1,
+  round1_20261207_061138_56f402#5, round1_20261207_114741_0fbf28#2, round1_20261207_061138_56f402#2,
+  round1_20261207_123327_36459e#2, round1_20261207_061102_808fd6#2, round1_20261207_120658_630d10#1,
+  round1_20261207_114616_5f3760#2, round1_20261207_120202_4868d4#1, round1_20261207_061441_c58a07#2,
+  round1_20261207_122845_4c50c4#1, round1_20261207_060455_1f8749#1, round1_20261207_060416_0f5826#2,
+  round1_20261206_215443_78f740#1
+ecu_support_7d297b4: round1_20261206_221924_ac683f#2, round1_20261207_064308_fa5950#1, round1_20261207_131710_6d95c2#1,
+  round1_20261207_133626_3d9532#1, round1_20261207_132143_3967cb#1
+
+Limits: the blind labeler and Opus come from the same maker, so a bias they share is not ruled out; the listing showed each fixture's known
+bugs (id and summary), which eases agreement on claims that restate them; no real-defect label occurs in the sample, so it says nothing
+about that class, the one that decides whether a supported verdict on an unknown bug holds.
+
+Decision: met. M-51's labels stand and its 93% is cited as measured. #34 is left for settling by hand; read either way, the supported
+valid share moves by one blocker in 74.
