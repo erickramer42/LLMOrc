@@ -233,5 +233,5 @@ Limits: the blind labeler and Opus come from the same maker, so a bias they shar
 bugs (id and summary), which eases agreement on claims that restate them; no real-defect label occurs in the sample, so it says nothing
 about that class, the one that decides whether a supported verdict on an unknown bug holds.
 
-Decision: met. M-51's labels stand and its 93% is cited as measured. #34 is left for settling by hand; read either way, the supported
-valid share moves by one blocker in 74.
+Decision: met. M-51's labels stand and its 93% is cited as measured. #34 is settled by hand as valid, `frame_count_race`: the claim
+names the unsynchronized read of the count in `onFrame`, the worker-thread side of the bug, so the current label stands.
