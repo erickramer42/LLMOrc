@@ -127,6 +127,7 @@ python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a 
 python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
 python scripts/run_tasks.py ci-watch --project <name>                         # one pass: CI results to their waiters and copied to the project inbox; one inbox line for each main push, its red streak named (ADR-0082)
 python scripts/run_tasks.py gh-webhook --project <name> [--port 8775]          # listen on 127.0.0.1 for the events gh webhook forward delivers; each runs its ci-watch, precheck or pr-watch hook at once, signed by GH_WEBHOOK_SECRET when set (ADR-0085)
+python scripts/run_tasks.py gh-webhook-service --project <name> [--install [--apply]]   # keep the listener and gh webhook forward running with a stored secret; --install prints the schtasks commands, --apply runs them (ADR-0085)
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
 python scripts/main_pull.py                                                   # CI-gated pull of the serving checkout
 python scripts/main_pull.py --when-green --session <inbox>                  # detached: wait on CI, pull if green and unclaimed, tell the session
@@ -200,7 +201,8 @@ schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
 ```
 
 `/RP *` lets the pr-watch task run while logged off; new tasks start only
-on AC power unless that condition is cleared.
+on AC power unless that condition is cleared. `gh-webhook-service --install --apply` creates the
+logon and repeating tasks for the webhook listener and forwarder.
 
 ## Agent tools
 

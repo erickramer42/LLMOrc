@@ -175,11 +175,37 @@ day of events the owner has seen match it.
   a hook another pass holds is logged `skipped: <hook>, another pass holds <file>` and the other pass does its work.
 - **Logging.** Each delivery's hook lines go to `<name>.ci.log` as `webhook <event> <delivery id 8>: <line>`, the token
   redacted as in `ci-watch`.
-- **Not done by the code.** Installing `gh webhook`, creating the forward and starting the listener are the owner's, who
-  needs admin on the repository.
+- **The service** is `python -m tasks gh-webhook-service --project <name> [--port 8775]`, one supervisor kept to a single
+  instance by an operating-system lock on `<name>.webhook_service.lock`: a second copy prints `skipped` and exits 0 at once.
+  It runs the listener and `gh webhook forward --events=workflow_run,check_suite,pull_request,pull_request_review
+  --repo=<github> --url=http://127.0.0.1:<port>/ --secret=<secret>` as child processes and restarts either when it exits,
+  after 5 seconds, doubling to 300 while the child keeps exiting within 2 minutes of its start and back to 5 after a longer
+  run. `<name>.webhook_service.log` takes a line for each start (pid) and each exit (code, run time, delay, the child's last
+  output line), the secret and token redacted; each child's output goes to `<name>.webhook_<child>.out`, rewritten at each
+  start. Killing the supervisor hard leaves its children running, so the next listener exits with the port message until the
+  old one is ended. The poll stays on.
+- **The secret** is 32 random bytes in hex, written once to `<name>.webhook.secret` beside the other `pr_watch` files in the
+  records directory (git-ignored with it) and reused at every restart. The listener gets it as `GH_WEBHOOK_SECRET` in its own
+  environment and the forwarder as `--secret`, so nothing is set up by hand; the forwarder's command line shows it to this
+  user's other processes.
+- **Install.** `--install` prints, and with `--apply` runs, three `schtasks` commands: `llmorch gh-webhook <name>` at logon,
+  `llmorch gh-webhook-repeat <name>` every 10 minutes (a no-op while the lock is held, so it also revives a dead supervisor),
+  and one run of the repeating task. Each runs `conhost.exe --headless` on the project's command as the logged-on user, whose
+  `gh` login the forwarder uses. The logon trigger needs an elevated prompt on some systems; the command that fails is named
+  after the others ran, and the repeating task alone starts the service within 10 minutes of logon. A command over
+  schtasks' 261 characters is refused.
+- **Health.** The supervisor writes `<name>.webhook_service.json` (its heartbeat every 30 seconds, each child's state, since,
+  restarts and last exit); a clean stop removes it. `pr-watch-health` reports a forwarder down more than 15 minutes, or a
+  supervisor that wrote nothing for 15 minutes, naming the log; with no file it says nothing.
+- **Not done by the code.** Installing `gh webhook` (`gh extension install cli/gh-webhook`) and the admin rights on the
+  repository that creating the forward needs are the owner's.
 
 The tests replay the payload fixtures in `docs/fixtures/webhook/`, written to the documented shape of each event and not yet
 recorded from GitHub; the first day's log is the check that real deliveries route as these do. Each of the signature
 rules, the dedupe (queued, worked, restarted, trimmed), the routing of every event and its exclusions, the other-repository
 rule, the skipped and error lines, the lock and conflict hook of `precheck`, the single-pull-request step, the size cap, the port
 in use, the one inbox line beside the poll in either order and the command's wiring is seen to fail with its code removed.
+The service's tests run fake processes and a fake clock: the single instance, the stored secret across restarts, each
+start and exit line, the doubling and cap of the delay and its reset, the child that cannot start, the secret kept out of
+the log, the clean stop, the three install commands and their failure and refusal cases, and the health problem for a
+forwarder down 16 minutes and not 14 are each seen to fail with their code removed.

@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (board_handoff, gh_webhook, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
+from tasks import (board_handoff, gh_webhook, gh_webhook_service, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
                    pr_notify, pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
@@ -254,6 +254,11 @@ def _session_parsers(sub) -> None:
     gw.add_argument("--port", type=int, default=gh_webhook.PORT, help="the loopback port to listen on (8765 is the MCP server's)")
     gw.add_argument("--secret-env", default=gh_webhook.SECRET_VAR, metavar="NAME",
                     help="the environment variable holding the signing secret; unset means unsigned")
+    gs = sub.add_parser("gh-webhook-service", help="Keep the listener and gh webhook forward running (ADR-0085)")
+    gs.add_argument("--project", required=True)
+    gs.add_argument("--port", type=int, default=gh_webhook.PORT, help="the loopback port the listener takes")
+    gs.add_argument("--install", action="store_true", help="print the schtasks commands that start it at logon and every 10 minutes")
+    gs.add_argument("--apply", action="store_true", help="with --install, run them")
     vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")
     vf.add_argument("--project", required=True)
     vf.add_argument("task_ids", nargs="+", help="done large diff reads")
@@ -327,6 +332,9 @@ def _health(board: Board, args) -> int:
                                 actions)
     stuck = None if pool else main_ci.unsent_problem(board, args.project)
     found += [stuck] if stuck else []
+    forwarder = None if pool else gh_webhook_service.forwarder_problem(
+        board, args.project, datetime.now().astimezone())
+    found += [forwarder] if forwarder else []
     out = {"healthy": not found, "problems": found, "health": health}
     if pool and (health or {}).get("budget"):
         out["budget_line"] = pool_budget.describe(health["budget"])
@@ -452,6 +460,8 @@ def main(argv=None) -> int:
         except (TaskError, ProjectError, OSError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 1
+    if args.command == "gh-webhook-service":
+        return gh_webhook_service.command(board, args.project, args.port, args.install, args.apply)
     if args.command in ("ci-wait", "ci-watch"):
         return _ci(board, args)
     if args.command in ("stranded", "hand-off"):
