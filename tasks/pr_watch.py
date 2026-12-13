@@ -66,6 +66,26 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
 
 
+def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
+               drafts: bool = False) -> List[str]:
+    """What an event on one pull request asks of watch_once (ADR-0085): that
+    pull request's step when it is open, then the withdrawals for the ended
+    ones, with its head and base fetched first."""
+    proj = pr_review.github_project(board, project)
+    gh = gh or GitHub(proj.github)
+    held = holds(board, project)
+    pulls = gh.pulls()
+    mine = [pull for pull in pulls if pull["number"] == number]
+    lines = pr_review.fetch(proj, mine) if mine else []
+    for pull in mine:
+        try:
+            step = _step(board, proj, gh, pull, held, drafts)
+        except (TaskError, ProjectError) as exc:
+            step = f"error: {exc}"
+        lines.append(f"#{number} {step}")
+    return lines + _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
+
+
 def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
           drafts: bool) -> str:
     number, head = pull["number"], pull["head"]

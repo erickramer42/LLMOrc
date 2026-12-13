@@ -1,0 +1,27 @@
+{
+  "action": "opened",
+  "pull_request": {
+    "number": 259,
+    "state": "open",
+    "merged": false,
+    "mergeable": null,
+    "mergeable_state": "unknown",
+    "head": {
+      "ref": "feat/x",
+      "sha": "cccccccccccccccccccccccccccccccccccccccc"
+    },
+    "base": {
+      "ref": "main",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "draft": false
+  },
+  "repository": {
+    "full_name": "erickramer42/havne",
+    "name": "havne",
+    "default_branch": "main"
+  },
+  "sender": {
+    "login": "someone"
+  }
+}

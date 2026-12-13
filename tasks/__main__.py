@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (board_handoff, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
+from tasks import (board_handoff, gh_webhook, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
                    pr_notify, pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
@@ -249,6 +249,11 @@ def _session_parsers(sub) -> None:
     cw.add_argument("--run-id", type=int, help="wait on this workflow run alone")
     cv = sub.add_parser("ci-watch", help="One pass sending finished CI to its waiters")
     cv.add_argument("--project", required=True)
+    gw = sub.add_parser("gh-webhook", help="Listen for the events gh webhook forward delivers (ADR-0085)")
+    gw.add_argument("--project", required=True)
+    gw.add_argument("--port", type=int, default=8765, help="the loopback port to listen on")
+    gw.add_argument("--secret-env", default=gh_webhook.SECRET_VAR, metavar="NAME",
+                    help="the environment variable holding the signing secret; unset means unsigned")
     vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")
     vf.add_argument("--project", required=True)
     vf.add_argument("task_ids", nargs="+", help="done large diff reads")
@@ -441,6 +446,12 @@ def main(argv=None) -> int:
         return _merge_review(board, args)
     if args.command == "pr-notify-inbox":
         return _inbox(board, args.project, args.to)
+    if args.command == "gh-webhook":
+        try:
+            return gh_webhook.serve(board, args.project, args.port, args.secret_env)
+        except (TaskError, ProjectError, OSError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
     if args.command in ("ci-wait", "ci-watch"):
         return _ci(board, args)
     if args.command in ("stranded", "hand-off"):

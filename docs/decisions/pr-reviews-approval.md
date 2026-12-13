@@ -141,3 +141,45 @@ it lands. The tests drive the pass with a fake `gh`, and each of the streak's tw
 changed-or-same signature, the catch-up order, the retry of an unsent push line, the lane copy and its retry, the log
 read and its retry, the unsent problem, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and
 the `ci-watch` wiring is seen to fail with its code removed.
+
+## ADR-0085: GitHub Webhook Events Run the Standalone Hooks Beside the Poll
+
+Status: Accepted
+Date: 2026-12-12
+
+`ci-watch` and `pr-watch` find a result by asking GitHub on a timer, so a finished run, a review or a new main waits for the
+next tick. `tasks/gh_webhook.py` receives the events `gh webhook forward` delivers to a local port and calls the standalone
+hooks at once, with no model and no change to what each hook decides. The poll stays on (slice 1); retiring it waits for a
+day of events the owner has seen match it.
+
+- **The listener** is `python -m tasks gh-webhook --project <name> [--port 8765] [--secret-env GH_WEBHOOK_SECRET]`, an HTTP
+  server on 127.0.0.1 only. It answers at once and works the hooks in one thread, one delivery at a time, so a slow hook
+  never times a delivery out. It writes nothing to GitHub; the hooks read it through pr_github's client.
+- **The signature** (`X-Hub-Signature-256`, HMAC-SHA256 of the raw body) is checked with a constant-time compare when the
+  secret variable is set, and a missing or wrong one is a 401; with no secret the listener takes unsigned bodies and says
+  so (`signed: false`) when it starts. A body over 5 MiB is a 413, one with no JSON object or no `X-GitHub-Event` or
+  `X-GitHub-Delivery` header a 400, a repository other than the project's `github` is ignored.
+- **Dedupe** is by `X-GitHub-Delivery`: a delivery id queued, worked or among the last 500 kept in
+  `<name>.webhook.json` is answered 200 and not run, so a redelivery or a restart repeats nothing. The id is kept after its
+  hooks ran, and a hook that failed is logged, not retried; the poll covers it.
+- **Routing** (`route`) turns an event into hooks: `workflow_run` or `check_suite` on `main` (a push run) into
+  `main_ci.poll`, on another branch and `completed` into `pr_ci.poll`; `pull_request_review` submitted, edited or
+  dismissed into `pr_watch.watch_pull` (that pull request's step, then the withdrawals for ended ones, under the pr-watch
+  lock); `pull_request` closed into `watch_pull` and, when merged, `main_ci.poll`; `pull_request` synchronize, or a payload
+  whose `mergeable_state` is `dirty`, on an open pull request based on main into `main_ci.precheck` with the payload's base
+  commit. `main_ci.precheck` runs `main_precheck.run` under the main lock with `main_conflicts.handle` as its conflict
+  hook (ADR-0078, ADR-0084), so one merge decides whether a pull request conflicts, and the Markdown-only merge and the
+  message to the inbox are the ones the poll's pass makes. Any other event is ignored.
+- **Idempotent with the poll.** Every hook holds the lock of the poll that shares its state (`main_ci.lock`, `ci.lock`, the
+  pr-watch lock) and decides from that state, so an event then a `ci-watch` pass, or the reverse, tells the inbox one line;
+  a hook another pass holds is logged `skipped: <hook>, another pass holds <file>` and the other pass does its work.
+- **Logging.** Each delivery's hook lines go to `<name>.ci.log` as `webhook <event> <delivery id 8>: <line>`, the token
+  redacted as in `ci-watch`.
+- **Not done by the code.** Installing `gh webhook`, creating the forward and starting the listener are the owner's, who
+  needs admin on the repository.
+
+The tests replay the payload fixtures in `docs/fixtures/webhook/`, written to the documented shape of each event and not yet
+recorded from GitHub; the first day's log is the check that real deliveries route as these do. Each of the signature
+rules, the dedupe (queued, worked, restarted, trimmed), the routing of every event and its exclusions, the other-repository
+rule, the skipped and error lines, the lock and conflict hook of `precheck`, the single-pull-request step, the size cap, the
+one inbox line beside the poll in either order and the command's wiring is seen to fail with its code removed.

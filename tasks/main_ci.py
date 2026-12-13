@@ -251,6 +251,16 @@ def _precheck(board: Board, project: str, github: Callable[[], GitHub], state: d
     return lines
 
 
+def precheck(board: Board, project: str, github: Callable[[], GitHub], main: str) -> List[str]:
+    """Runs the open pull requests' cheap checks against main under the main lock the pass poll runs them in (ADR-0085); raises pr_service.Busy when another pass runs."""
+    with pr_service.lock(_file(board, project, "main_ci.lock")):
+        try:
+            return main_precheck.run(board, project, main, github, pr_notify.inbox_file(board, project),
+                                     conflict=main_conflicts.handle)
+        except (TaskError, ProjectError, OSError) as exc:
+            return [f"error: main precheck: {exc}"]
+
+
 def poll(board: Board, project: str, github: Callable[[], GitHub]) -> List[str]:
     """One pass under the project's main lock: one conditional request for
     main's push runs, more only when the latest decided commit changes;

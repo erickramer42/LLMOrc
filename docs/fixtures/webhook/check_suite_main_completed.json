@@ -1,0 +1,18 @@
+{
+  "action": "completed",
+  "check_suite": {
+    "id": 5,
+    "head_branch": "main",
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "status": "completed",
+    "conclusion": "success"
+  },
+  "repository": {
+    "full_name": "erickramer42/havne",
+    "name": "havne",
+    "default_branch": "main"
+  },
+  "sender": {
+    "login": "someone"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "action": "labeled",
+  "label": {
+    "name": "needs-rebase"
+  },
+  "pull_request": {
+    "number": 258,
+    "state": "open",
+    "merged": false,
+    "mergeable": false,
+    "mergeable_state": "dirty",
+    "head": {
+      "ref": "feat/x",
+      "sha": "cccccccccccccccccccccccccccccccccccccccc"
+    },
+    "base": {
+      "ref": "main",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "draft": false
+  },
+  "repository": {
+    "full_name": "erickramer42/havne",
+    "name": "havne",
+    "default_branch": "main"
+  },
+  "sender": {
+    "login": "someone"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "action": "dismissed",
+  "review": {
+    "id": 31,
+    "state": "dismissed",
+    "commit_id": "cccccccccccccccccccccccccccccccccccccccc"
+  },
+  "pull_request": {
+    "number": 256,
+    "state": "open",
+    "merged": false,
+    "mergeable": null,
+    "mergeable_state": "unknown",
+    "head": {
+      "ref": "feat/x",
+      "sha": "cccccccccccccccccccccccccccccccccccccccc"
+    },
+    "base": {
+      "ref": "main",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "draft": false
+  },
+  "repository": {
+    "full_name": "erickramer42/havne",
+    "name": "havne",
+    "default_branch": "main"
+  },
+  "sender": {
+    "login": "someone"
+  }
+}

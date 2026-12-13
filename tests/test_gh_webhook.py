@@ -1,0 +1,327 @@
+"""Webhook events from gh webhook forward (ADR-0085): signature, delivery dedupe, the routing of each event to its hook, and no second message beside the ci-watch poll; payloads are the committed fixtures."""
+
+import hashlib
+import hmac
+import json
+import sys
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from test_main_ci import A, B, C, MainCiTestCase, run  # noqa: E402
+from tasks import gh_webhook, main_ci, main_conflicts, main_precheck, pr_ci, pr_notify, pr_review, pr_service, pr_watch  # noqa: E402
+from tasks import __main__ as cli  # noqa: E402
+from tasks.board import TaskError  # noqa: E402
+from tasks.pr_github import GitHub  # noqa: E402
+
+FIXTURES = TESTS.parent / "docs" / "fixtures" / "webhook"
+EVENT_OF = {"workflow_run": "workflow_run", "check_suite": "check_suite",
+            "pull_request_review": "pull_request_review", "pull_request": "pull_request"}
+MAIN_SHA = "a" * 40
+
+
+def fixture(name: str) -> dict:
+    return json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def event_of(name: str) -> str:
+    return next(e for e in sorted(EVENT_OF, key=len, reverse=True) if name.startswith(e))
+
+
+def headers(name: str, delivery: str = "d-1", secret: str = "", body: bytes = b"") -> dict:
+    out = {"X-GitHub-Event": event_of(name), "X-GitHub-Delivery": delivery}
+    if secret:
+        out["X-Hub-Signature-256"] = gh_webhook.signature(secret, body)
+    return out
+
+
+def body_of(name: str) -> bytes:
+    return (FIXTURES / f"{name}.json").read_bytes()
+
+
+class RouteTests(unittest.TestCase):
+
+    def test_each_event_asks_for_its_hooks(self):
+        main, ci, pre, watch = gh_webhook.MAIN_CI, gh_webhook.PR_CI, gh_webhook.PRECHECK, gh_webhook.WATCH
+        cases = [
+            ("a main push run, any action", "workflow_run_main_completed", [(main, None)]),
+            ("a main push run starting", "workflow_run_main_requested", [(main, None)]),
+            ("a branch run finished", "workflow_run_branch_completed", [(ci, None)]),
+            ("a branch run still going", "workflow_run_branch_in_progress", []),
+            ("a main check suite", "check_suite_main_completed", [(main, None)]),
+            ("a branch check suite", "check_suite_branch_completed", [(ci, None)]),
+            ("a review submitted", "pull_request_review_submitted", [(watch, 256)]),
+            ("a review dismissed", "pull_request_review_dismissed", [(watch, 256)]),
+            ("a merge", "pull_request_closed_merged", [(watch, 256), (main, None)]),
+            ("a close without a merge", "pull_request_closed_unmerged", [(watch, 257)]),
+            ("a new head", "pull_request_synchronize", [(pre, MAIN_SHA)]),
+            ("a pull request GitHub calls dirty", "pull_request_dirty", [(pre, MAIN_SHA)]),
+            ("an opened pull request", "pull_request_opened", []),
+        ]
+        for what, name, want in cases:
+            with self.subTest(what):
+                self.assertEqual(gh_webhook.route(event_of(name), fixture(name)), want)
+
+    def test_a_pull_request_not_on_main_or_not_open_gets_no_precheck(self):
+        for what, edit in [("a stacked base", lambda p: p["base"].update(ref="dev")),
+                           ("a closed pull request", lambda p: p.update(state="closed")),
+                           ("a base with no commit", lambda p: p["base"].update(sha="main"))]:
+            with self.subTest(what):
+                payload = fixture("pull_request_synchronize")
+                edit(payload["pull_request"])
+                self.assertEqual(gh_webhook.route("pull_request", payload), [])
+
+    def test_an_event_no_hook_reads_asks_for_nothing(self):
+        self.assertEqual(gh_webhook.route("ping", {"zen": "x"}), [])
+        self.assertEqual(gh_webhook.route("pull_request_review", {"action": "created"}), [])
+
+
+class ReceiverCase(MainCiTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.secret = ""
+
+    def github(self):
+        return GitHub("o/demo", "tok", run=self.gh)
+
+    def receiver(self, secret: str = ""):
+        self.secret = secret
+        return gh_webhook.Receiver(self.board, "demo", self.github, secret)
+
+    def deliver(self, receiver, name: str, delivery: str = "d-1"):
+        body = json.dumps({**fixture(name), "repository": {"full_name": "o/demo"}}).encode("utf-8")
+        return receiver.accept(headers(name, delivery, self.secret, body), body)
+
+
+class AcceptTests(ReceiverCase):
+
+    def test_a_secret_set_accepts_only_the_signed_body(self):
+        receiver = self.receiver("s3cret")
+        body = json.dumps({**fixture("workflow_run_main_completed"),
+                           "repository": {"full_name": "o/demo"}}).encode("utf-8")
+        good = headers("workflow_run_main_completed", "d-1", "s3cret", body)
+        forged = {**good, "X-Hub-Signature-256": gh_webhook.signature("other", body)}
+        unsigned = {k: v for k, v in good.items() if k != "X-Hub-Signature-256"}
+        self.assertEqual(receiver.accept(forged, body)[0], 401)
+        self.assertEqual(receiver.accept(unsigned, body)[0], 401)
+        self.assertEqual(receiver.accept(good, body + b" ")[0], 401)
+        self.assertEqual(receiver.accept(good, body), (202, "queued"))
+
+    def test_no_secret_accepts_an_unsigned_body(self):
+        self.assertEqual(self.deliver(self.receiver(), "workflow_run_main_completed"), (202, "queued"))
+
+    def test_the_signature_is_the_body_hmac(self):
+        want = "sha256=" + hmac.new(b"k", b"{}", hashlib.sha256).hexdigest()
+        self.assertEqual(gh_webhook.signature("k", b"{}"), want)
+
+    def test_a_delivery_that_cannot_be_read_is_refused(self):
+        receiver = self.receiver()
+        base = {"X-GitHub-Event": "workflow_run", "X-GitHub-Delivery": "d-9"}
+        self.assertEqual(receiver.accept({"X-GitHub-Event": "ping"}, b"{}")[0], 400)
+        self.assertEqual(receiver.accept(base, b"not json")[0], 400)
+        self.assertEqual(receiver.accept(base, b"[1]")[0], 400)
+        self.assertTrue(receiver.jobs.empty())
+
+    def test_an_event_of_another_repository_is_ignored(self):
+        receiver = self.receiver()
+        body = body_of("workflow_run_main_completed")
+        self.assertEqual(receiver.accept(headers("workflow_run_main_completed", "d-2"), body), (200, "ignored"))
+        self.assertTrue(receiver.jobs.empty())
+
+    def test_an_event_no_hook_reads_is_ignored(self):
+        self.assertEqual(self.deliver(self.receiver(), "pull_request_opened"), (200, "ignored"))
+
+
+class DedupeTests(ReceiverCase):
+
+    def test_a_delivery_id_runs_once_queued_worked_or_after_a_restart(self):
+        receiver = self.receiver()
+        with mock.patch.object(main_ci, "poll", return_value=[]) as poll:
+            self.assertEqual(self.deliver(receiver, "workflow_run_main_completed", "d-1")[0], 202)
+            self.assertEqual(self.deliver(receiver, "workflow_run_main_completed", "d-1"), (200, "duplicate"))
+            receiver.drain()
+            self.assertEqual(self.deliver(receiver, "workflow_run_main_completed", "d-1"), (200, "duplicate"))
+            again = self.receiver()
+            self.assertEqual(self.deliver(again, "workflow_run_main_completed", "d-1"), (200, "duplicate"))
+            self.assertEqual(self.deliver(again, "workflow_run_main_completed", "d-2")[0], 202)
+            again.drain()
+        self.assertEqual(poll.call_count, 2)
+
+    def test_the_saved_ids_are_the_newest_few(self):
+        receiver = self.receiver()
+        with mock.patch.object(gh_webhook, "DELIVERIES_KEPT", 2), mock.patch.object(main_ci, "poll", return_value=[]):
+            for n in range(3):
+                self.deliver(receiver, "workflow_run_main_completed", f"d-{n}")
+            receiver.drain()
+        saved = json.loads(gh_webhook.state_path(self.board, "demo").read_text(encoding="utf-8"))
+        self.assertEqual(saved["delivered"], ["d-1", "d-2"])
+
+
+class DispatchTests(ReceiverCase):
+
+    def run_event(self, name: str):
+        receiver = self.receiver()
+        self.assertEqual(self.deliver(receiver, name, f"d-{name}")[0], 202)
+        return receiver, receiver.drain()
+
+    def test_each_event_runs_its_hook_with_its_argument(self):
+        cases = [
+            ("workflow_run_main_completed", main_ci, "poll", None),
+            ("workflow_run_branch_completed", pr_ci, "poll", None),
+            ("pull_request_synchronize", main_ci, "precheck", (3, MAIN_SHA)),
+            ("pull_request_review_submitted", pr_watch, "watch_pull", (2, 256)),
+        ]
+        for name, owner, hook, arg in cases:
+            with self.subTest(name), mock.patch.object(owner, hook, return_value=[f"{hook} ran"]) as hooked:
+                _, lines = self.run_event(name)
+                self.assertEqual(lines, [f"{hook} ran"])
+                self.assertEqual(hooked.call_args.args[:2], (self.board, "demo"))
+                if arg:
+                    self.assertEqual(hooked.call_args.args[arg[0]], arg[1])
+
+    def test_a_merge_steps_the_pull_request_and_polls_main(self):
+        with mock.patch.object(pr_watch, "watch_pull", return_value=["#256 merged"]) as watch, \
+                mock.patch.object(main_ci, "poll", return_value=["polled"]) as poll:
+            _, lines = self.run_event("pull_request_closed_merged")
+        self.assertEqual(lines, ["#256 merged", "polled"])
+        self.assertEqual(watch.call_args.args[2], 256)
+        poll.assert_called_once()
+
+    def test_a_hook_another_pass_holds_is_one_line_and_the_rest_still_run(self):
+        with mock.patch.object(pr_watch, "watch_pull", side_effect=pr_service.Busy("another pass holds x.lock")), \
+                mock.patch.object(main_ci, "poll", return_value=["polled"]):
+            _, lines = self.run_event("pull_request_closed_merged")
+        self.assertEqual(lines, ["skipped: watch 256, another pass holds x.lock", "polled"])
+
+    def test_a_hook_that_cannot_read_github_is_an_error_line_and_the_id_is_kept(self):
+        with mock.patch.object(pr_ci, "poll", side_effect=TaskError("gh down")):
+            receiver, lines = self.run_event("workflow_run_branch_completed")
+        self.assertEqual(lines, ["error: webhook pr_ci: gh down"])
+        self.assertEqual(self.deliver(receiver, "workflow_run_branch_completed", "d-workflow_run_branch_completed"),
+                         (200, "duplicate"))
+
+    def test_the_lines_go_to_the_ci_log_named_for_the_event_and_delivery(self):
+        with mock.patch.object(main_ci, "poll", return_value=["sent: main green at aaaa"]):
+            self.run_event("workflow_run_main_completed")
+        text = pr_ci.log_path(self.board, "demo").read_text(encoding="utf-8")
+        self.assertIn("webhook workflow_run d-workfl: sent: main green at aaaa", text)
+
+
+class HooksTests(ReceiverCase):
+
+    def test_precheck_runs_the_pull_requests_against_the_event_main_with_the_conflict_hook(self):
+        main_ci_run = self.prechecks
+        self.assertEqual(main_ci.precheck(self.board, "demo", self.github, MAIN_SHA), [])
+        args, kwargs = main_ci_run.call_args
+        self.assertEqual(args[:3], (self.board, "demo", MAIN_SHA))
+        self.assertIs(kwargs["conflict"], main_conflicts.handle)
+        self.assertEqual(args[4], pr_notify.inbox_file(self.board, "demo"))
+
+    def test_precheck_waits_for_a_pass_holding_the_main_lock(self):
+        with pr_service.lock(main_ci._file(self.board, "demo", "main_ci.lock")):
+            with self.assertRaises(pr_service.Busy):
+                main_ci.precheck(self.board, "demo", self.github, MAIN_SHA)
+
+    def test_a_precheck_that_cannot_run_is_an_error_line(self):
+        self.prechecks.side_effect = main_precheck.ProjectError("no clone")
+        self.assertEqual(main_ci.precheck(self.board, "demo", self.github, MAIN_SHA),
+                         ["error: main precheck: no clone"])
+
+    def test_watch_pull_steps_only_the_named_pull_request_and_withdraws_the_ended(self):
+        pulls = [{"number": 255, "head": B, "base": A, "draft": False},
+                 {"number": 256, "head": C, "base": A, "draft": False}]
+        fake = mock.Mock(pulls=mock.Mock(return_value=pulls))
+        with mock.patch.object(pr_watch, "_step", return_value="waiting on a read") as step, \
+                mock.patch.object(pr_watch, "_withdraw_ended", return_value=["#254 merged at aaaa"]) as ended, \
+                mock.patch.object(pr_review, "fetch", return_value=[]) as fetched:
+            lines = pr_watch.watch_pull(self.board, "demo", 256, fake)
+        self.assertEqual(lines, ["#256 waiting on a read", "#254 merged at aaaa"])
+        self.assertEqual([c.args[3]["number"] for c in step.call_args_list], [256])
+        self.assertEqual(ended.call_args.args[3], {255, 256})
+        self.assertEqual(fetched.call_args.args[1], [pulls[1]])
+
+    def test_watch_pull_of_a_pull_request_no_longer_open_only_withdraws(self):
+        fake = mock.Mock(pulls=mock.Mock(return_value=[]))
+        with mock.patch.object(pr_watch, "_step") as step, \
+                mock.patch.object(pr_watch, "_withdraw_ended", return_value=["#256 merged at cccc"]):
+            self.assertEqual(pr_watch.watch_pull(self.board, "demo", 256, fake), ["#256 merged at cccc"])
+        step.assert_not_called()
+
+
+class WithThePollTests(ReceiverCase):
+
+    def test_an_event_then_the_poll_tells_the_inbox_one_line(self):
+        self.gh.runs = [run(1, A, 0)]
+        receiver = self.receiver()
+        self.deliver(receiver, "workflow_run_main_completed")
+        with mock.patch.object(pr_notify, "send", side_effect=self.send):
+            receiver.drain()
+        self.assertEqual(self.poll(), [])
+        self.assertEqual(self.sent, [f"main green at {A[:12]}"])
+
+    def test_the_poll_then_an_event_tells_the_inbox_one_line(self):
+        self.gh.runs = [run(1, A, 0)]
+        self.assertEqual(self.poll(), [f"sent: main green at {A[:12]}"])
+        receiver = self.receiver()
+        self.deliver(receiver, "workflow_run_main_completed")
+        with mock.patch.object(pr_notify, "send", side_effect=self.send):
+            self.assertEqual(receiver.drain(), [])
+        self.assertEqual(self.sent, [f"main green at {A[:12]}"])
+
+
+class ServerTests(ReceiverCase):
+
+    def post(self, port: int, name: str, secret: str = "", delivery: str = "d-1", data=None):
+        body = data if data is not None else json.dumps({**fixture(name), "repository": {"full_name": "o/demo"}}).encode("utf-8")
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/", data=body, headers=headers(name, delivery, secret, body))
+        try:
+            with urllib.request.urlopen(req, timeout=5) as got:
+                return got.status, got.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode("utf-8")
+
+    def test_the_listener_answers_each_delivery_over_loopback(self):
+        receiver = self.receiver("s3cret")
+        http = gh_webhook.server(receiver, 0)
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        self.addCleanup(http.server_close)
+        self.addCleanup(http.shutdown)
+        port = http.server_address[1]
+        self.assertEqual(http.server_address[0], "127.0.0.1")
+        self.assertEqual(self.post(port, "workflow_run_main_completed", "s3cret"), (202, "queued"))
+        self.assertEqual(self.post(port, "workflow_run_main_completed", "s3cret"), (200, "duplicate"))
+        self.assertEqual(self.post(port, "workflow_run_main_completed", "wrong", "d-2")[0], 401)
+        with self.assertRaises(urllib.error.HTTPError) as got:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5)
+        self.assertEqual(got.exception.code, 405)
+        self.assertEqual(receiver.jobs.qsize(), 1)
+
+    def test_a_body_over_the_cap_is_refused_unread(self):
+        receiver = self.receiver()
+        http = gh_webhook.server(receiver, 0)
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        self.addCleanup(http.server_close)
+        self.addCleanup(http.shutdown)
+        with mock.patch.object(gh_webhook, "MAX_BODY", 10):
+            self.assertEqual(self.post(http.server_address[1], "workflow_run_main_completed")[0], 413)
+
+
+class CommandTests(unittest.TestCase):
+
+    def test_gh_webhook_listens_for_the_project_on_the_given_port(self):
+        with mock.patch.object(gh_webhook, "serve", return_value=0) as serve, mock.patch.object(cli, "Board"):
+            self.assertEqual(cli.main(["gh-webhook", "--project", "demo", "--port", "9001"]), 0)
+        self.assertEqual(serve.call_args.args[1:], ("demo", 9001, "GH_WEBHOOK_SECRET"))
+
+
+if __name__ == "__main__":
+    unittest.main()

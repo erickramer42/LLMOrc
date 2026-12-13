@@ -60,6 +60,7 @@ How `scripts/approve_at_green.py` approves a hand-checked head once its checks f
 - Approve at Green Watches Until the Checks Settle (0048)
 - Approve at Green Only Under a Signed Standing Rule (0063)
 - A Red Main Is Announced Once and Told Apart From the Author's Red (0082)
+- GitHub Webhook Events Run the Standalone Hooks Beside the Poll (0085)
 
 ## [MCP Server](mcp-server.md)
 
