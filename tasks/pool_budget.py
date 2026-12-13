@@ -13,6 +13,9 @@ WARN_SHARE = 0.8
 MODEL_SLOT = "{model}"
 TOP_PRS = 3
 MAX_TOKENS_FLAG = "--max-tokens"
+ROUTE = "uncopied"
+ROUTE_KEY = "uncopied_route"
+MERGE_ROUTE = MERGE_KEY = "merge_review"
 
 
 class Limits(NamedTuple):
@@ -70,7 +73,8 @@ def sample(project: str, entry: dict) -> Optional[Sample]:
 
 
 def sample_spent(rows: List[dict], since: datetime) -> float:
-    """The dollars of the ledger's done reads at or after since; raises
+    """The dollars of the ledger's done reads of the pool's own route at or
+    after since (a side route's rows, ADR-0077, are not the sample); raises
     TaskError on a done read with no time, so an unreadable ledger claims nothing."""
     total = 0.0
     for e in rows:
@@ -82,7 +86,7 @@ def sample_spent(rows: List[dict], since: datetime) -> float:
         except (KeyError, TypeError, ValueError):
             raise TaskError(f"ledger entry of {e.get('task_id')} has no time with its UTC "
                             "offset") from None
-        total += e["cost_usd"] if later else 0.0
+        total += e["cost_usd"] if later and not e.get("route") else 0.0
     return round(total, 4)
 
 
@@ -93,7 +97,8 @@ class Price(NamedTuple):
     cache_read: float
 
 
-def prices(project: str, entry: dict, strong: str, light: str) -> Tuple[Tuple[str, Price], ...]:
+def prices(project: str, entry: dict, strong: str, light: str,
+           where: str = "pool") -> Tuple[Tuple[str, Price], ...]:
     """The pool entry's price table by model id prefix, () when it has none;
     raises ProjectError on a bad price or a table that leaves the strong or
     light model unpriced, so no call goes unpriced."""
@@ -101,20 +106,20 @@ def prices(project: str, entry: dict, strong: str, light: str) -> Tuple[Tuple[st
     if table is None:
         return ()
     if not isinstance(table, dict) or not table:
-        raise ProjectError(f"project {project!r}: pool.prices takes a table of model id "
+        raise ProjectError(f"project {project!r}: {where}.prices takes a table of model id "
                            "prefixes to prices")
     out = []
     for name, row in table.items():
         cache = row.get("cache_read", row.get("input")) if isinstance(row, dict) else None
         if not isinstance(row, dict) or not all(
                 _dollars(v) and v >= 0 for v in (row.get("input"), row.get("output"), cache)):
-            raise ProjectError(f"project {project!r}: pool.prices[{name!r}] takes input and "
+            raise ProjectError(f"project {project!r}: {where}.prices[{name!r}] takes input and "
                                "output, and optionally cache_read, each zero or more dollars "
                                "per million tokens")
         out.append((name, Price(float(row["input"]), float(row["output"]), float(cache))))
     for role, model in (("strong_model", strong), ("light_model", light)):
         if price_of(tuple(out), model) is None:
-            raise ProjectError(f"project {project!r}: pool.prices names no price for {role} "
+            raise ProjectError(f"project {project!r}: {where}.prices names no price for {role} "
                                f"{model!r}")
     return tuple(out)
 
@@ -139,6 +144,67 @@ def usd(price: Price, usage) -> Optional[float]:
                   + counts[2] * price.cache_read) / 1_000_000, 6)
 
 
+class Route(NamedTuple):
+    """The side route (ADR-0077): the command with MODEL_SLOT, its model, its
+    price table, the output figure of its --max-tokens and its own day cap."""
+    command: Tuple[str, ...]
+    model: str
+    prices: Tuple[Tuple[str, Price], ...]
+    max_output_tokens: int
+    daily_usd: float
+
+
+def command_of(project: str, entry: dict, where: str) -> List[str]:
+    """The entry's command, checked: a list of strings with MODEL_SLOT once;
+    raises ProjectError."""
+    command = entry.get("command") if isinstance(entry, dict) else None
+    if (not isinstance(command, list) or not command
+            or not all(isinstance(a, str) for a in command)
+            or sum(a.count(MODEL_SLOT) for a in command) != 1):
+        raise ProjectError(f"project {project!r}: {where}.command takes a list of strings "
+                           f"with {MODEL_SLOT} once")
+    return command
+
+
+def route(project: str, entry: dict) -> Optional[Route]:
+    """The pool entry's side route for heads with no tribunal shadow copy, None
+    when it has none; raises ProjectError on one without a model, a price for
+    it, estimate_from_prompt true with a positive --max-tokens, or a positive
+    daily_usd."""
+    raw = entry.get(ROUTE_KEY)
+    if raw is None:
+        return None
+    where = f"pool.{ROUTE_KEY}"
+    if not isinstance(raw, dict):
+        raise ProjectError(f"project {project!r}: {where} takes an object")
+    command = command_of(project, raw, where)
+    model, daily = raw.get("model"), raw.get("daily_usd")
+    if not isinstance(model, str) or not model.strip():
+        raise ProjectError(f"project {project!r}: {where}.model takes a non-empty string")
+    if not _dollars(daily) or daily <= 0:
+        raise ProjectError(f"project {project!r}: {where}.daily_usd takes a positive number "
+                           "of dollars")
+    if raw.get("prices") is None:
+        raise ProjectError(f"project {project!r}: {where}.prices takes a price for {model!r}")
+    table = prices(project, raw, model, model, where)
+    max_out = max_output_tokens(command)
+    if raw.get("estimate_from_prompt") is not True or not max_out:
+        raise ProjectError(f"project {project!r}: {where} takes estimate_from_prompt true and "
+                           "a positive --max-tokens N in its command, to price a failed call")
+    return Route(tuple(command), model, table, max_out, float(daily))
+
+
+def merge_cap(project: str, entry: dict) -> float:
+    """The day cap of merge-review's reads (ADR-0080); raises ProjectError
+    when the pool entry has none."""
+    raw = entry.get(MERGE_KEY)
+    daily = raw.get("daily_usd") if isinstance(raw, dict) else None
+    if not _dollars(daily) or daily <= 0:
+        raise ProjectError(f"project {project!r}: pool.{MERGE_KEY} takes "
+                           "{\"daily_usd\": <a positive number of dollars>}")
+    return float(daily)
+
+
 class PoolSpec(NamedTuple):
     """A project's pool from projects.json: the command, with MODEL_SLOT
     where the model goes; the strong and light models; the paths that take
@@ -146,7 +212,8 @@ class PoolSpec(NamedTuple):
     whether a second model checks each blocker (pr_verify); and the
     shadow-only mode, or None; the price table by model id prefix, empty
     when the command reports its own cost; and, for a single-call command,
-    estimate_from_prompt with the output figure of its --max-tokens."""
+    estimate_from_prompt with the output figure of its --max-tokens; and the
+    side route, or None (ADR-0077)."""
     command: Tuple[str, ...]
     strong: str
     light: str
@@ -158,10 +225,11 @@ class PoolSpec(NamedTuple):
     prices: Tuple[Tuple[str, Price], ...] = ()
     estimate_from_prompt: bool = False
     max_output_tokens: int = 0
+    route: Optional[Route] = None
 
 
-def pool_spec(board: Board, project: str) -> PoolSpec:
-    """The project's pool entry, checked; raises ProjectError."""
+def pool_entry(board: Board, project: str):
+    """The project's pool entry as written; raises ProjectError when it has none."""
     path = Path(board.projects_file or projects_path())
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))["projects"][project]["pool"]
@@ -169,12 +237,13 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
         entry = None
     if entry is None:
         raise ProjectError(f"project {project!r} has no pool in {path.name}")
-    command = entry.get("command") if isinstance(entry, dict) else None
-    if (not isinstance(command, list) or not command
-            or not all(isinstance(a, str) for a in command)
-            or sum(a.count(MODEL_SLOT) for a in command) != 1):
-        raise ProjectError(f"project {project!r}: pool.command takes a list of strings "
-                           f"with {MODEL_SLOT} once")
+    return entry
+
+
+def pool_spec(board: Board, project: str) -> PoolSpec:
+    """The project's pool entry, checked; raises ProjectError."""
+    entry = pool_entry(board, project)
+    command = command_of(project, entry, "pool")
     texts = [entry.get(k) for k in ("strong_model", "light_model", "workers")]
     if not all(isinstance(t, str) and t.strip() for t in texts):
         raise ProjectError(f"project {project!r}: pool takes strong_model, light_model and "
@@ -193,9 +262,10 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
     if from_prompt and table and not max_out:
         raise ProjectError(f"project {project!r}: pool.estimate_from_prompt needs a positive "
                            "output cap to price a failed call; add --max-tokens N to pool.command")
+    shadow_only = sample(project, entry)
     return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
-                    limits(project, entry), check, sample(project, entry),
-                    table, from_prompt, max_out)
+                    limits(project, entry), check, shadow_only, table, from_prompt, max_out,
+                    route(project, entry) if shadow_only else None)
 
 
 def max_output_tokens(command: List[str]) -> int:
@@ -253,7 +323,7 @@ def entry(read: dict, when: datetime) -> dict:
             "cost_usd": round(sum(c["total_cost_usd"] for c in calls), 4),
             "estimated": any(c.get("estimated") for c in calls),
             "duration_ms": sum(c.get("duration_ms") or 0 for c in calls),
-            "secs": read.get("secs")}
+            "secs": read.get("secs"), **({"route": read["route"]} if read.get("route") else {})}
 
 
 def append(path: Path, entries: List[dict]) -> None:
@@ -317,12 +387,19 @@ def today(path: Path, when: datetime, limits: Limits) -> dict:
     """The day's spend, reads, dollars per read, stage, limits and costliest
     pull requests, for the health file."""
     day = day_of(when)
-    rows = [e for e in entries(path) if e["day"] == day]
+    rows = [e for e in entries(path) if e["day"] == day and not e.get("route")]
     dollars, reads = round(sum(e["cost_usd"] for e in rows), 4), len(rows)
     return {"day": day, "spent_usd": dollars, "reads": reads,
             "usd_per_read": round(dollars / reads, 2) if reads else None,
             "stage": stage(dollars, limits), "daily_usd": limits.daily_usd,
             "light_overflow_usd": limits.light_overflow_usd, "top_prs": costliest(rows)}
+
+
+def route_spent(rows: List[dict], when: datetime, name: str = ROUTE) -> float:
+    """The day's dollars of the named route's rows, failed reads included."""
+    day = day_of(when)
+    return round(sum(e["cost_usd"] for e in rows
+                     if e.get("route") == name and e["day"] == day), 4)
 
 
 def describe(budget: dict) -> str:

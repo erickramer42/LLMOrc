@@ -12,6 +12,14 @@ header {
   gap: 1rem;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+}
+.token-error {
+  flex-basis: 100%;
+  text-align: right;
+}
+input[aria-invalid="true"] {
+  border: 1px solid #c33;
 }
 .layout {
   display: grid;
@@ -61,6 +69,9 @@ pre {
   --series-1: #257de0;
   --series-2: #f47230;
   --series-3: #00b894;
+  --series-4: #9b59b6;
+  --series-5: #d4a017;
+  --series-6: #8a8a8a;
 }
 @media (prefers-color-scheme: dark) {
   .costs, .chart {
@@ -69,6 +80,9 @@ pre {
     --series-1: #338ced;
     --series-2: #e76624;
     --series-3: #00a888;
+    --series-4: #a66bc2;
+    --series-5: #e0b030;
+    --series-6: #9c9c9c;
   }
 }
 nav button, .filters button {
@@ -84,8 +98,9 @@ button.chosen {
   align-items: center;
   margin: 0.5rem 0 1rem;
 }
-.filters input {
-  width: 12rem;
+.filters select {
+  min-width: 12rem;
+  font: inherit;
 }
 .costs.stale > :not(.filters) {
   opacity: 0.5;
@@ -135,6 +150,12 @@ button.chosen {
 .fill-single { fill: var(--series-1); background: var(--series-1); }
 .fill-A { fill: var(--series-2); background: var(--series-2); }
 .fill-B { fill: var(--series-3); background: var(--series-3); }
+.fill-f0 { fill: var(--series-1); background: var(--series-1); }
+.fill-f1 { fill: var(--series-2); background: var(--series-2); }
+.fill-f2 { fill: var(--series-3); background: var(--series-3); }
+.fill-f3 { fill: var(--series-4); background: var(--series-4); }
+.fill-f4 { fill: var(--series-5); background: var(--series-5); }
+.fill-f5 { fill: var(--series-6); background: var(--series-6); }
 .tooltip {
   position: absolute;
   top: 0;
@@ -158,6 +179,12 @@ button.chosen {
 .key-single { background: var(--series-1); }
 .key-A { background: var(--series-2); }
 .key-B { background: var(--series-3); }
+.key-f0 { background: var(--series-1); }
+.key-f1 { background: var(--series-2); }
+.key-f2 { background: var(--series-3); }
+.key-f3 { background: var(--series-4); }
+.key-f4 { background: var(--series-5); }
+.key-f5 { background: var(--series-6); }
 .legend span {
   margin-right: 1rem;
 }

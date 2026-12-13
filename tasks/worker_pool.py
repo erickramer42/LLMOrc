@@ -18,7 +18,8 @@ from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ
 from tasks.projects import ProjectError
 
-POOL_PROMPT_VERSION = "wp5"
+POOL_PROMPT_VERSION = "wp6"
+MAX_CONTEXT_NAMES = 40
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
 FAILED_CALL_USD = 6.0
@@ -202,9 +203,27 @@ def prompt(bundle: dict, diff: Optional[str]) -> str:
                                                  ensure_ascii=False), "=== REPLIES ==="]
         parts += [f"{r['author']} at {r['created_utc']}:\n{r['text']}"
                   for r in bundle.get("replies") or []]
+    parts += _index_lines(bundle.get("index_context"))
     for f in bundle["files"] + bundle.get("shared", []):
-        parts += [f"=== FILE {f['path']} ===", _read(f["read_from"])]
+        mark = " (context: defines or calls a changed name, not changed here)" if f.get(
+            "context") else ""
+        parts += [f"=== FILE {f['path']}{mark} ===", _read(f["read_from"])]
     return "\n".join(parts) + "\n"
+
+
+def _index_lines(names: Optional[dict]) -> List[str]:
+    """The index context as lines, one per changed name with where it is
+    defined and called from, at most MAX_CONTEXT_NAMES names."""
+    if not names:
+        return []
+    out = ["=== INDEX CONTEXT (not part of the change) ==="]
+    for name in list(names)[:MAX_CONTEXT_NAMES]:
+        site = names[name]
+        out.append(f"{name}: defined at {', '.join(site['defined']) or 'none'}; called from "
+                   f"{', '.join(site['called_from']) or 'none'}")
+    if len(names) > MAX_CONTEXT_NAMES:
+        out.append(f"... {len(names) - MAX_CONTEXT_NAMES} more names")
+    return out
 
 
 def _squashed(text: str) -> List[str]:
@@ -462,13 +481,16 @@ def estimate(board: Board, project: str, ledger: List[dict], row: dict, model: s
 
 
 def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: float,
-               max_reads: int, ledger: List[dict]) -> Tuple[List[Tuple[dict, str]], List[str]]:
+               max_reads: int, ledger: List[dict],
+               skip: frozenset = frozenset()) -> Tuple[List[Tuple[dict, str]], List[str]]:
     """Up to max_reads eligible reads with their models that the day's spend
     lets a pass claim, and a line for the reads it holds back: none once the
     budget is reached, and light-model reads only past the daily cap. Each
     read taken reserves its estimate, which counts as spent for the reads
-    after it. The shadow-only mode first narrows the reads (sampled)."""
-    rows, lines = sampled(board, project, spec, eligible(board, project, spec), ledger)
+    after it. The side route's reads (skip) are not the pool's; the shadow-only
+    mode then narrows the rest (sampled)."""
+    rows, lines = sampled(board, project, spec, [r for r in eligible(board, project, spec)
+                                                 if r["task_id"] not in skip], ledger)
     stage = pool_budget.stage(spent, spec.limits)
     if stage == pool_budget.REACHED:
         return [], lines + [f"budget reached: no read claimed, {len(rows)} wait"] + returned(
@@ -495,6 +517,41 @@ def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: fl
     return taken, lines
 
 
+def route_spec(spec: pool_budget.PoolSpec) -> pool_budget.PoolSpec:
+    """The pool's spec as the side route reads: its command, model and prices,
+    and its own day cap."""
+    side = spec.route
+    return spec._replace(command=side.command, strong=side.model, light=side.model,
+                         prices=side.prices, estimate_from_prompt=True,
+                         max_output_tokens=side.max_output_tokens,
+                         limits=pool_budget.Limits(side.daily_usd, 0.0), sample=None, route=None)
+
+
+def route_plan(board: Board, project: str, spec: pool_budget.PoolSpec, ledger: List[dict],
+               when: datetime, max_reads: int) -> Tuple[List[dict], frozenset, List[str]]:
+    """The side route's reads for this pass (ADR-0077): up to max_reads
+    eligible reads at heads with no tribunal shadow copy, none past its day
+    cap, each taken reserving its estimate; every uncopied read, which the
+    pool leaves alone while the cap holds; and a line when the cap is reached.
+    Without the route or the shadow-only mode, nothing."""
+    side = spec.route
+    if side is None:
+        return [], frozenset(), []
+    rows = [r for r in eligible(board, project, spec) if not shadow_copied(board, project, r)]
+    spent = pool_budget.route_spent(ledger, when)
+    if spent >= side.daily_usd:
+        return [], frozenset(), [f"uncopied route cap reached: ${spent:.2f} of "
+                                 f"${side.daily_usd:g} spent today; no read claimed, "
+                                 f"{len(rows)} wait"] if rows else []
+    taken, reserved = [], 0.0
+    for row in rows:
+        if len(taken) == max_reads or spent + reserved >= side.daily_usd:
+            break
+        taken.append(row)
+        reserved += estimate(board, project, ledger, row, side.model)
+    return taken, frozenset(r["task_id"] for r in rows), []
+
+
 def pr_flags(board: Board, project: str, cap: Optional[float], by_pr: Dict[int, float],
              day: str, prior: dict) -> Tuple[List[str], dict]:
     """A line per pull request whose day's pool spend (by_pr) passed the per
@@ -508,12 +565,12 @@ def pr_flags(board: Board, project: str, cap: Optional[float], by_pr: Dict[int, 
     if not new:
         return [], {"day": day, "prs": done}
     texts = [f"#{n} passed ${cap:.0f} today: ${by_pr[n]:.2f} in pool reads" for n in new]
-    why = _send_flags(board, project, texts)
+    why = send_inbox(board, project, texts)
     lines = [f"pull request flag: {t}" + (f" (not sent: {why})" if why else "") for t in texts]
     return lines, {"day": day, "prs": sorted(done + new)}
 
 
-def _send_flags(board: Board, project: str, texts: List[str]) -> str:
+def send_inbox(board: Board, project: str, texts: List[str]) -> str:
     """Sends the texts to the project's inbox; returns why not, or ""."""
     try:
         where = pr_notify.inbox_file(board, project)
@@ -562,6 +619,14 @@ def _sample_view(spec: pool_budget.PoolSpec, ledger: List[dict]) -> Optional[dic
             "spent_usd": pool_budget.sample_spent(ledger, spec.sample.since)}
 
 
+def _route_view(spec: pool_budget.PoolSpec, ledger: List[dict], when: datetime) -> Optional[dict]:
+    """The side route's day, cap and spend so far, for the health file."""
+    if spec.route is None:
+        return None
+    return {"day": pool_budget.day_of(when), "daily_usd": spec.route.daily_usd,
+            "spent_usd": pool_budget.route_spent(ledger, when)}
+
+
 def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
              run: Callable = subprocess.run, timeout: float = CALL_TIMEOUT_S,
              now: Callable[[], datetime] = datetime.now) -> dict:
@@ -573,18 +638,25 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
     with pr_service.lock(where.lock):
         started = pr_service._stamp(now)
         prior = pr_service.read_health(where.health) or {}
-        budget, warned, reads, sample = None, prior.get("warned_day"), [], None
+        budget, warned, reads, sample, side = None, prior.get("warned_day"), [], None, None
         flagged = prior.get("pr_flagged")
         try:
             spec = pool_budget.pool_spec(board, project)
             ledger = pool_budget.ledger_path(board, project)
             spent = pool_budget.today(ledger, now(), spec.limits)["spent_usd"]
             rows_so_far = pool_budget.entries(ledger)
+            side_rows, skip, side_lines = route_plan(board, project, spec, rows_so_far, now(),
+                                                     max(1, max_reads))
             rows, lines = affordable(board, project, spec, spent, max(1, max_reads),
-                                     rows_so_far)
-            with ThreadPoolExecutor(max_workers=max(1, max_reads)) as pool:
-                reads = list(pool.map(lambda p: read_one(board, project, spec, p[0], p[1], run,
-                                                         timeout), rows))
+                                     rows_so_far, skip)
+            lines += side_lines
+            jobs = ([(spec, r, m, "") for r, m in rows]
+                    + [(route_spec(spec), r, spec.route.model, pool_budget.ROUTE)
+                       for r in side_rows])
+            with ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
+                reads = list(pool.map(
+                    lambda j: {**read_one(board, project, j[0], j[1], j[2], run, timeout),
+                               **({"route": j[3]} if j[3] else {})}, jobs))
             lines = [line(r) for r in reads] + lines
             done_at = now()
             pool_budget.append(ledger, [pool_budget.entry(r, done_at)
@@ -596,6 +668,7 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                                                               done_at), budget["day"], prior)
             lines += warning + flags
             sample = _sample_view(spec, pool_budget.entries(ledger))
+            side = _route_view(spec, pool_budget.entries(ledger), done_at)
         except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
             lines = [line(r) for r in reads] + [f"error: {exc}"]
         errors = [x for x in lines if " error: " in f" {x}"]
@@ -611,6 +684,8 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                   "budget": budget, "warned_day": warned, "pr_flagged": flagged}
         if sample:
             health["sample"] = sample
+        if side:
+            health["uncopied_route"] = side
         pr_service.append_log(where.log, [f"{started} {x}" for x in lines]
                               + [f"{ended} pass {result}, {len(reads)} reads"])
         pr_service._write_health(where.health, health)

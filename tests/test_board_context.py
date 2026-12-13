@@ -12,7 +12,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 import index_symbols  # noqa: E402
-from tasks import board_context, kinds  # noqa: E402
+from tasks import board_context, kinds, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.board_context import Hunk  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
@@ -188,6 +188,37 @@ class IndexReadTests(BoardTestCase):
                               "does not have")):
             with self.subTest(why), self.assertRaisesRegex(TaskError, why):
                 self.post_read(**payload)
+
+    def test_the_pool_prompt_marks_context_files_and_lists_names_capped_and_off_it_adds_nothing(
+            self):
+        off = self.board.claim(self.post_read(), "pool-1")
+        self.assertTrue(all("context" not in f for f in off["files"]))
+        path = self.work / "core" / "a.cpp"
+        plain = {"task_id": "t", "commit": "c", "instructions": "I", "question": "Q",
+                 "files": [{"path": "core/a.cpp", "read_from": str(path)}]}
+        self.assertEqual(
+            worker_pool.prompt(plain, "D"),
+            "\n".join(["I", worker_pool.NO_TOOLS, "Task t, commit c.", "Question: Q", "",
+                       "=== DIFF ===", "D", "=== FILE core/a.cpp ===",
+                       path.read_text(encoding="utf-8")]) + "\n")
+        self.configure(index_reads=True)
+        bundle = self.board.claim(self.post_read(), "pool-2")
+        self.assertEqual([f["path"] for f in bundle["files"] if f.get("context")],
+                         ["core/util.cpp", "core/util.h", "core/user.cpp"])
+        text = worker_pool.prompt(bundle, "D")
+        self.assertIn("=== INDEX CONTEXT (not part of the change) ===\ntick: defined at "
+                      "core/a.cpp:3; called from none\nclamp_ticks: defined at core/util.cpp:2, "
+                      "core/util.h:1; called from core/user.cpp:2\nb_step: defined at "
+                      "core/b.cpp:1; called from none\n=== FILE core/a.cpp ===", text)
+        self.assertIn("=== FILE core/util.h (context: defines or calls a changed name, not "
+                      "changed here) ===", text)
+        self.assertIn("=== FILE core/a.cpp ===", text)
+        names = {f"n{i}": {"defined": [f"f{i}.c:1"], "called_from": []} for i in range(3)}
+        with mock.patch.object(worker_pool, "MAX_CONTEXT_NAMES", 2):
+            lines = worker_pool._index_lines(names)
+        self.assertEqual(lines[1:], ["n0: defined at f0.c:1; called from none",
+                                     "n1: defined at f1.c:1; called from none",
+                                     "... 1 more names"])
 
     def test_the_switch_takes_true_or_false(self):
         self.configure(index_reads="yes")

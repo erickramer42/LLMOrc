@@ -182,13 +182,26 @@ def _age(item: dict, now: datetime) -> str:
     return f"{hours} h {minutes} min" if hours else f"{minutes} min"
 
 
-def describe(item: dict, now: datetime) -> str:
+def mains_red(item: dict, main: Optional[dict]) -> str:
+    """The label for a pull request whose failed checks include a job red on
+    main's latest decided commit (main_ci.red_on_main), else ""."""
+    if not main or item["what"] != "pull" or not item["state"].startswith("checks failed"):
+        return ""
+    failed = ", " + WITHDREW.sub("", item["state"]).partition(": ")[2]
+    shared = [job for job in main["jobs"] if f", {job}=" in failed]
+    if not shared:
+        return ""
+    return (f"; main's red, not the author's: {', '.join(shared)} also red on main at "
+            f"{main['sha'][:12]}")
+
+
+def describe(item: dict, now: datetime, main: Optional[dict] = None) -> str:
     name = (f"read {item['key']}" + (f" (#{item['pr']})" if item["pr"] is not None else "")
             if item["what"] == "read" else item["key"])
     since = _utc(item["since"]).astimezone().strftime("%Y-%m-%d %H:%M")
     red = "red: " if is_red(item, now) else ""
     return (f"{red}{name} waits on the {item['move']} for {_age(item, now)} (since {since}): "
-            f"{item['need']}; {item['state']}")
+            f"{item['need']}; {item['state']}{mains_red(item, main)}")
 
 
 def red_lines(actions: Optional[dict], now: datetime) -> List[str]:
@@ -214,9 +227,11 @@ def update(board: Board, project: str, steps: Optional[Dict[int, dict]], reads: 
 
 
 def show(actions: Optional[dict], now: datetime, moves: Optional[List[str]] = None,
-         red_only: bool = False, stale_minutes: float = 20) -> List[str]:
+         red_only: bool = False, stale_minutes: float = 20,
+         main: Optional[dict] = None) -> List[str]:
     """The lines pr-actions prints: when the list was written, then each item
-    with one of the moves (every move when None), red ones only with red_only."""
+    with one of the moves (every move when None), red ones only with red_only;
+    main labels failed checks main shares (mains_red)."""
     if not actions:
         return ["no action list yet: no pr-watch-service pass has written one"]
     written = _utc(actions["written_utc"])
@@ -228,4 +243,4 @@ def show(actions: Optional[dict], now: datetime, moves: Optional[List[str]] = No
     if not items:
         return [head, f"nothing waits on {' or '.join(moves or MOVES)}"
                 + (" past its limit" if red_only else "")]
-    return [head] + [describe(i, now) for i in items]
+    return [head] + [describe(i, now, main) for i in items]

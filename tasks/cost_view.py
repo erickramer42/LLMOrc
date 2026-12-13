@@ -10,11 +10,12 @@ from typing import Dict, List, Optional
 from scripts import token_burn
 from tasks import pool_budget
 from tasks.board import Board, TaskError
+from tasks.board_records import _finished_utc
 from tasks.projects import projects_path
 
 SAVINGS_FILE = Path(__file__).resolve().parent.parent / "docs" / "measured_savings.json"
 SINGLE = "single"
-WORKER_SUFFIX = re.compile(r"-(?:[0-9a-f]{6}|\d+)$")
+WORKER_SUFFIX = re.compile(r"-(?:[0-9a-f]{6}|[0-9a-f]{16}|\d+)$")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 TOP_SESSIONS = 10
 
@@ -35,12 +36,14 @@ def pool(board: Board, project: str, today: date, days: int) -> dict:
     rows = [r for r in pool_budget.entries(pool_budget.ledger_path(board, project))
             if r["day"] in days_shown]
     cap = pool_budget.configured(Path(board.projects_file or projects_path()), project)
-    per_day = {d: {"day": d, "spent_usd": 0.0, "reads": 0, "by_side": {}} for d in days_shown}
+    per_day = {d: {"day": d, "spent_usd": 0.0, "reads": 0, "by_side": {}, "route_usd": 0.0}
+               for d in days_shown}
     models: Dict[tuple, dict] = {}
     for r in rows:
         side = r.get("side") or SINGLE
         day = per_day[r["day"]]
         day["spent_usd"] += r["cost_usd"]
+        day["route_usd"] += r["cost_usd"] if r.get("route") else 0.0
         day["reads"] += 1
         day["by_side"][side] = day["by_side"].get(side, 0.0) + r["cost_usd"]
         key = (r.get("model") or "unknown", side)
@@ -52,14 +55,17 @@ def pool(board: Board, project: str, today: date, days: int) -> dict:
     for day in per_day.values():
         day["spent_usd"] = round(day["spent_usd"], 2)
         day["by_side"] = {k: round(v, 2) for k, v in day["by_side"].items()}
-        day["stage"] = pool_budget.stage(day["spent_usd"], cap) if cap else None
+        own = day.pop("route_usd")
+        day["stage"] = pool_budget.stage(round(day["spent_usd"] - own, 2), cap) if cap else None
     by_model = sorted(models.values(), key=lambda g: (-g["cost_usd"], g["model"], g["side"]))
     for g in by_model:
         g["cost_usd"] = round(g["cost_usd"], 2)
         g["usd_per_read"] = round(g["cost_usd"] / g["reads"], 2)
+    done = [r["cost_usd"] for r in rows if r.get("outcome") == "done"]
     return {"cap": cap._asdict() if cap else None, "days": list(per_day.values()),
             "by_model": by_model, "spent_usd": round(sum(r["cost_usd"] for r in rows), 2),
-            "reads": len(rows)}
+            "reads": len(rows), "done_reads": len(done),
+            "median_usd_per_done_read": round(median(done), 4) if done else None}
 
 
 def _utc(stamp: str) -> datetime:
@@ -68,7 +74,8 @@ def _utc(stamp: str) -> datetime:
 
 def worker_family(worker: str) -> str:
     """A worker's name without the per-read or per-session suffix: the pool's
-    havne-sub-pool-3f9a1c and havne-sub-pool-77e0b2 are one row."""
+    havne-sub-pool-3f9a1c and havne-sub-pool-77e0b2 are one row, and
+    stdio-2c60d0fd785d401f is stdio."""
     return WORKER_SUFFIX.sub("", worker)
 
 
@@ -86,10 +93,40 @@ def _spread(values: List[float]) -> dict:
             if ordered else None}
 
 
-def board_view(board: Board, project: str, since: datetime, now: datetime) -> dict:
+def projects(board: Board) -> dict:
+    """The project names in the projects file, with whether each has a pool, and
+    the one to show first: the first with a pool, else the first; names only."""
+    path = Path(board.projects_file or projects_path())
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))["projects"]
+        rows = [{"name": name, "pool": isinstance(e, dict) and isinstance(e.get("pool"), dict)}
+                for name, e in sorted(entries.items())]
+    except (OSError, ValueError, KeyError, AttributeError):
+        raise TaskError(f"{path.name} is not a projects file: copy projects.example.json "
+                        "and name your projects") from None
+    return {"projects": rows, "default": next((r["name"] for r in rows if r["pool"]),
+                                              rows[0]["name"] if rows else None)}
+
+
+def pool_prefix(board: Board, project: str) -> Optional[str]:
+    """The prefix of the project's pool workers' names, None without a pool."""
+    try:
+        entry = json.loads(Path(board.projects_file or projects_path()).read_text(
+            encoding="utf-8"))["projects"][project]["pool"]["workers"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return entry if isinstance(entry, str) and entry else None
+
+
+def board_view(board: Board, project: str, since: datetime, now: datetime,
+               prefix: Optional[str] = None) -> dict:
     """Reads by worker and time to first claim for the project's tasks
-    posted since the window began; open tasks give their wait so far."""
+    posted since the window began; open tasks give their wait so far. Done
+    reads are also counted per local day of finishing, by worker family, and
+    those not answered by a worker with the pool's prefix as free."""
     workers: Dict[str, dict] = {}
+    per_day: Dict[str, Dict[str, int]] = {}
+    free_days: Dict[str, int] = {}
     waits: Dict[str, List[float]] = {}
     open_waits = []
     for path in sorted(board.dir.glob("task_*.json")):
@@ -112,7 +149,14 @@ def board_view(board: Board, project: str, since: datetime, now: datetime) -> di
         row = workers.setdefault(answered, {"worker": answered, "done": 0, "failed": 0,
                                             "withdrawn": 0, "other": 0})
         row[task["state"] if task["state"] in ("done", "failed", "withdrawn") else "other"] += 1
-    return {"reads_by_worker": sorted(workers.values(), key=lambda r: (-r["done"], r["worker"])),
+        if task["state"] == "done":
+            day = _utc(_finished_utc(task)).astimezone().date().isoformat()
+            per_day.setdefault(day, {})
+            per_day[day][answered] = per_day[day].get(answered, 0) + 1
+            if not (prefix and (task["claim"] or claim)["worker"].startswith(prefix)):
+                free_days[day] = free_days.get(day, 0) + 1
+    return {"reads_per_day": per_day, "free_reads_per_day": free_days,
+            "reads_by_worker": sorted(workers.values(), key=lambda r: (-r["done"], r["worker"])),
             "time_to_claim": {"all": _spread([w for ws in waits.values() for w in ws]),
                               "by_worker": {k: _spread(v) for k, v in sorted(waits.items())},
                               "open_now": _spread(open_waits)}}
@@ -122,13 +166,36 @@ def savings(path: Path = SAVINGS_FILE) -> List[dict]:
     return json.loads(path.read_text(encoding="utf-8"))["savings"]
 
 
+def saved(days_shown: List[str], free_days: Dict[str, int], pool_view: dict) -> dict:
+    """An estimate of what the free reads of each day would have cost the pool:
+    their count times the median cost of the pool's done reads in the window.
+    The basis is returned with it; with no pool read to price against, no dollars."""
+    price = pool_view["median_usd_per_done_read"]
+    per_day = [{"day": d, "free_reads": free_days.get(d, 0),
+                "saved_usd": round(free_days.get(d, 0) * price, 2) if price is not None else None}
+               for d in days_shown]
+    free = sum(r["free_reads"] for r in per_day)
+    return {"estimate": True, "per_day": per_day, "free_reads": free,
+            "total_usd": round(free * price, 2) if price is not None else None,
+            "basis": {"median_usd_per_done_pool_read": price,
+                      "pool_reads_priced": pool_view["done_reads"],
+                      "text": "free reads (not by a pool worker) times the median cost of the "
+                              "pool's done reads in this window; an estimate, not a bill"}}
+
+
 def view(board: Board, project: str, days: int, now: datetime) -> dict:
     today = now.astimezone().date()
     start = _start(today, days)
+    shown = window(today, days)
+    spent = pool(board, project, today, days)
+    reads = board_view(board, project, start.astimezone(timezone.utc), now,
+                       pool_prefix(board, project))
+    free_days = reads.pop("free_reads_per_day")
+    by_day = reads.pop("reads_per_day")
+    reads["reads_per_day"] = [{"day": d, "by_family": by_day.get(d, {})} for d in shown]
     return {"project": project, "days": days, "as_of": now.astimezone().isoformat(timespec="seconds"),
-            "pool": pool(board, project, today, days),
-            "board": board_view(board, project, start.astimezone(timezone.utc), now),
-            "savings": savings()}
+            "pool": spent, "board": reads, "savings": savings(),
+            "saved": saved(shown, free_days, spent)}
 
 
 class Sessions:
@@ -157,12 +224,23 @@ class Sessions:
         shown = set(window(today, days))
         since = _start(today, days)
         tally = token_burn.Tally(since, None)
-        for path in sorted(self.folder.glob("*.jsonl")):
+        paths = transcript_files(self.folder)
+        for path in paths:
             if datetime.fromtimestamp(path.stat().st_mtime).astimezone() >= since:
                 tally.usage.update({k: v for k, v in self._calls(path).items() if v[0] in shown})
+        project = {p.stem: (p.parent.name if p.parent != self.folder else "") for p in paths}
         per_session = token_burn.totals(tally, "session", prices)
+        for row in per_session:
+            row["project"] = project.get(row["session"], "")
         return {"days": days, "as_of": now.astimezone().isoformat(timespec="seconds"),
-                "label": "list-price estimate, not a bill",
+                "label": "list-price estimate, not a bill", "folder": str(self.folder),
+                "transcripts": len(paths),
                 "per_day": token_burn.totals(tally, "day", prices),
                 "top_sessions": sorted(per_session, key=lambda r: -r["estimate_usd"])[:TOP_SESSIONS],
                 "sessions": len(per_session)}
+
+
+def transcript_files(folder: Path) -> List[Path]:
+    """Main-session transcripts in folder and in each project folder directly
+    under it, so one setting covers a single project or every project."""
+    return sorted(list(folder.glob("*.jsonl")) + list(folder.glob("*/*.jsonl")))

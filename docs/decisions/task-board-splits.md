@@ -122,3 +122,28 @@ The always files are named, not dropped, so a reader that did not read part 1
 still finds them. The saving comes only when one worker takes several parts; a
 Lumo chat with a fresh worker name per part still reads them on every part, and
 the pool pays for them on every part it reads.
+
+## ADR-0076: A Pool Read Shows the Index Context Marked as Context
+
+Status: Accepted
+Date: 2026-12-12
+
+A project's `index_reads` switch (the Fortieth Measurement's F1 and F4, M-40) already adds, for each name a changed
+hunk defines or calls, the files that define it and the first files that call it (`tasks/board_context.py`, from the
+symbol index that `agent_tools/where.py` reads): 4 definition files and 4 caller files a name at most, 24 files a read,
+12 sites a name and side, tests left out of the callers. The claim lists the sites under `index_context`. The pool's
+prompt gave those files the same header as the changed ones and left the sites out, so the model could not tell a file
+the change touches from one that is only there for context.
+
+- **Marked files.** A claim's file that came from the index carries `"context": true`; a read without the switch has no
+  such key.
+- **The pool prompt.** An `=== INDEX CONTEXT (not part of the change) ===` block lists each name with its definition
+  and caller sites, at most `MAX_CONTEXT_NAMES` (40) names and a count of the rest, and a context file's header says
+  `(context: defines or calls a changed name, not changed here)`. A read with no index context gets neither: its prompt
+  is byte for byte what it was.
+- **Quotes** from a context file are checked as quotes from any listed file.
+- **Unchanged.** The switch stays off by default; no measurement has shipped it (M-40: F1 and F4 caught 0 of 8 targets
+  against 2 for the control). Turning it on for a pool read waits on a registered measurement.
+
+`POOL_PROMPT_VERSION` is `wp6`: a read with the switch on has a different prompt. `PROMPT_VERSION`, `PACK_FORMAT_VERSION`
+and `JUDGE_VERSION` are unchanged.

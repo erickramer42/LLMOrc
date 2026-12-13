@@ -14,8 +14,8 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, board_rows, brief, build_log, ci, conflicts,  # noqa: E402
-                         lane_config, ctest_log,
-                         findings, fix_pr, flake_history, fix_pr_plan, moves, mutants, ninja_state, prs,
+                         lane_config, ctest_log, owner, round_digest,
+                         findings, fix_pr, flake_history, fix_pr_plan, fuzz, fuzz_rerun, moves, mutants, ninja_state, precheck, prs,
                          pytest_log, release, release_plan, restack, review, runlog, unittest_log,
                          usage_log, where)
 from tasks.board import records_dir  # noqa: E402
@@ -313,6 +313,31 @@ def ci_command(args) -> int:
     return status
 
 
+def fuzz_command(args) -> int:
+    ghs = []
+    try:
+        proj = review.project(args.project)
+        config = fuzz.load_config(proj)
+        tgt = ci.target(args.pr)
+        ghs = [ci.Gh(repo) for repo in _ci_repos(args, tgt)]
+        rep, notes = fuzz.collect(ghs, tgt, config, args.harness, args.out)
+        extra = fuzz_rerun.rerun(rep, args.checkout or str(proj.root), args.timeout) if args.rerun else []
+    except fuzz.NoRedFuzz as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except (fuzz.FuzzError, ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError, TypeError,
+            ValueError, OSError) as exc:
+        print(f"cannot read the fuzz crash: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = sum(gh.read_bytes for gh in ghs)
+    out = fuzz.describe(rep) + extra
+    if args.json:
+        return _json(fuzz.as_json(rep, out) | {"notes": notes}, 0)
+    print("\n".join(out))
+    return 0
+
+
 def usage_command(args) -> int:
     path = usage_log.log_path()
     if path is None:
@@ -607,12 +632,12 @@ def _lane_project(name):
 
 def brief_command(args) -> int:
     try:
-        footer = brief.build(_lane_project(args.project), args.lane, args.task_file)
+        footer = brief.build(_lane_project(args.project), args.lane, args.task_file, args.pr)
     except lane_config.LaneConfigError as exc:
         print(f"cannot brief: {exc}", file=sys.stderr)
         return 2
     if args.json:
-        return _json({"lane": args.lane, "footer": footer}, 0)
+        return _json({"lane": args.lane, "footer": footer} | ({"pr": args.pr} if args.pr else {}), 0)
     print(footer)
     return 0
 
@@ -635,6 +660,45 @@ def board_command(args) -> int:
         return _json({"key": edit.key, "line": edit.line_no, "old": edit.old, "new": edit.new,
                       "written": edit.written, "diff": board_rows.diff(edit), "note": held}, 0)
     print("\n".join(board_rows.diff(edit) + ([held] if held else [])))
+    return 0
+
+
+def precheck_command(args) -> int:
+    try:
+        repo = args.repo or str(_lane_project(args.project).root)
+        results = precheck.check(repo, args.range)
+    except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
+        print(f"cannot precheck: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if precheck.failed(results) else 0
+    if args.json:
+        return _json(precheck.as_json(results), status)
+    print("\n".join(precheck.describe(results)))
+    return status
+
+
+def owner_command(args) -> int:
+    try:
+        answer = owner.find(review.project(args.project), args.pr)
+    except (owner.OwnerError, review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"cannot find the owner: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(owner.as_json(answer) | {"digest": owner.describe(answer)}, 0)
+    print("\n".join(owner.describe(answer)))
+    return 0
+
+
+def round_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        digest = round_digest.build(proj, records_dir())
+    except (review.ReviewError, OSError) as exc:
+        print(f"cannot start the round: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(round_digest.as_json(digest), 0)
+    print("\n".join(digest.lines()))
     return 0
 
 
@@ -702,6 +766,18 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                    help="also read the jobs of a red run a newer run superseded")
     g.add_argument("--errors", action="store_true",
                    help="each failed job's step and a few lines around its first error")
+    fz = sub.add_parser("fuzz", help="A pull request's fuzz crash from CI's artifact, through gh, read-only")
+    fz.add_argument("pr", help=ci.FORMS)
+    fz.add_argument("--project", help="the projects.json project (default: the one with github)")
+    fz.add_argument("--repo", help="a checkout, or OWNER/NAME (default: the project's github)")
+    fz.add_argument("--harness", help="read this failed harness first (default: the first failed)")
+    fz.add_argument("--out", help="the folder the unit and log are saved to (default: a new temp folder)")
+    fz.add_argument("--rerun", action="store_true",
+                    help="build the harness in --checkout on WSL or Linux and run the unit there; "
+                         "reports what is missing instead of building a toolchain")
+    fz.add_argument("--checkout", help="the clone at the run's commit for --rerun (default: the project's root)")
+    fz.add_argument("--timeout", type=int, default=fuzz_rerun.TIMEOUT,
+                    help=f"seconds before --rerun is stopped (default {fuzz_rerun.TIMEOUT})")
     u = sub.add_parser("usage", help="Calls counted in the local usage log")
     u.add_argument("--since", default="", help="a UTC date, YYYY-MM-DD")
     u.add_argument("--caller", help="count this caller's calls alone")
@@ -763,10 +839,20 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     r.add_argument("--name", help="the fresh branch --apply pushes (default <branch>-restack)")
     r.add_argument("--project", help="the projects.json project (default: the one with github)")
     r.add_argument("--apply", action="store_true", help="push the fresh branch (no force) and open its pull request")
-    b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file")
+    b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file "
+                                     "or a pull request")
     b.add_argument("--lane", required=True, help="the lane's name, one word")
-    b.add_argument("--task-file", required=True, help="a file holding the lane's task")
+    task = b.add_mutually_exclusive_group(required=True)
+    task.add_argument("--task-file", help="a file holding the lane's task")
+    task.add_argument("--pr", type=int, help="a pull request to fix: its branch, head, worktree, holding "
+                                             "review items and red CI jobs, read only")
     b.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ow = sub.add_parser("owner", help="The lane and worktree holding a pull request's branch, read-only")
+    ow.add_argument("pr", type=int)
+    ow.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
+                                      "queue, each open pull request, main's CI and the file's drift")
+    rd.add_argument("--project", help="the projects.json project (default: the one with github)")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "
@@ -776,6 +862,12 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     sr.add_argument("--project", help="the projects.json project (default: the one with github)")
     sr.add_argument("--apply", action="store_true", help="write a tracked file too")
     sr.add_argument("--dry-run", action="store_true", help="show the diff and write nothing")
+    pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
+                                         "and clang-tidy on its changed C++")
+    pc.add_argument("range", nargs="?", default="origin/main..HEAD",
+                    help="base..head; head is the checkout's HEAD (default origin/main..HEAD)")
+    pc.add_argument("--project", help="the projects.json project (default: the one with github)")
+    pc.add_argument("--repo", help="a clone or worktree of the project (default: the project's root)")
     _add_common(sub)
     return parser, tuple(sub.choices)
 
@@ -795,13 +887,15 @@ def dispatch(args) -> int:
         return 2
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
-            "where": where_command, "ci": ci_command, "usage": usage_command,
+            "where": where_command, "ci": ci_command, "fuzz": fuzz_command, "usage": usage_command,
             "run": run_command, "review": review_command,
             "affected": affected_command, "moves": moves_command,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command,
-            "brief": brief_command, "board": board_command}[args.command](args)
+            "brief": brief_command, "board": board_command,
+            "precheck": precheck_command, "owner": owner_command,
+            "round": round_command}[args.command](args)
 
 
 def main(argv=None) -> int:

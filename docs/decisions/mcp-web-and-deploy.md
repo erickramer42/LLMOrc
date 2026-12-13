@@ -70,6 +70,18 @@ not a second service with its own queue, job store and audit log.
   browser `EventSource` cannot send a bearer token, so the page reads the
   stream with `fetch`. CI type-checks and builds it; the image builds it in a
   Node stage. There are no browser tests.
+- **First run.** The token box shows every keystroke but the page sees the
+  token only after 600 ms without typing, so a pasted or typed token makes one
+  set of requests, not one per character. A token the server rejects (401,
+  from any call, and one check of the review list when a token settles, which
+  every scope allows) shows an error beside the box on every page; the Costs
+  page says a 403 needs the `admin` scope. `python -m mcp_server token add`
+  prints where to paste the secret. At start the server logs a warning when
+  `web/dist` is older than the newest file in `web/src`, since `/ui` would
+  serve an out-of-date page. Served from a loopback address the page keeps the
+  token in the browser's local storage, so it is pasted once; served from any
+  other host, only for the tab. Any page in the browser can send requests to
+  a loopback port, so the token stays required there.
 - **Cost view, admin only.** `GET /api/costs?project=<name>&days=N` (N 1 to
   60, default 14) and `GET /api/costs/sessions?days=N` (default 7) answer 403
   without the `admin` scope, since the figures span every tenant and the
@@ -78,16 +90,34 @@ not a second service with its own queue, job store and audit log.
     against the pool's `daily_usd` and `light_overflow_usd` from
     `projects.json`, split by the ledger's `side`, with the day's stage;
     dollars per read by model and side, reads not done counted apart; reads
-    by worker (the name without its per-read suffix) and time to first claim
-    (lapsed claims included), with open tasks' wait so far; and the savings
+    by worker (the name without its per-read suffix: 6 or 16 hex digits, or
+    digits) and time to first claim (lapsed claims included), with open
+    tasks' wait so far; reads done per local day of finishing by worker
+    family; an estimated saving per day; and the savings
     and baselines in `docs/measured_savings.json`, each with its sample and
     ADR-0002 section. A test checks each figure against its section.
+  - **The estimated saving** covers days the pool is off: its spend alone
+    shows $0 while other readers keep reading. Each day's free
+    reads, the done tasks not answered by a worker named with the pool's
+    `workers` prefix (Lumo over stdio, the tribunal, other workers), times
+    the median cost of the pool's done reads in the window. The response
+    carries the basis (the median, how many pool reads priced it, the rule in
+    words) and `estimate: true`; the page labels it an estimate, not a bill.
+    A window with no done pool read has nothing to price against: the
+    dollars are null and the page says so, never a guess. A task counts as a
+    read as the worker view already counts it, by its finishing day.
+  - `GET /api/projects` (admin) lists the names in `projects.json`, each with
+    whether it has a pool, and a default: the first with a pool, else the
+    first. It returns no paths. The Costs page's project is a dropdown of
+    these, the stored choice kept while it is still listed.
   - A damaged ledger line or unparsable task record answers 400 naming it,
     never skipped; the pool's budget check refuses the same ledger.
   - `/api/costs/sessions` reads the transcript folder in
-    `LLMORCH_TRANSCRIPTS_DIR` through `scripts/token_burn.py` (main sessions
-    only): calls and tokens by billing bucket per local day and the ten
-    costliest sessions. Dollars are a list-price estimate, labeled as one:
+    `LLMORCH_TRANSCRIPTS_DIR`, and each project folder directly under it, so
+    the agent's projects folder covers every project, through
+    `scripts/token_burn.py` (main sessions only, none from deeper folders): calls and tokens by billing bucket per local day and the ten
+    costliest sessions with their project folder. With no session call in
+    the range the page says how many transcripts it found and where. Dollars are a list-price estimate, labeled as one:
     per-token prices from the git-ignored `prices.json`
     (`LLMORCH_PRICES_FILE`; `prices.example.json` shows the shape), cache
     writes at 1.25 times input for five minutes and 2 times for an hour, fast
@@ -97,12 +127,19 @@ not a second service with its own queue, job store and audit log.
     modification time changes. `token_burn.py --totals` prints the same on the
     command line; on one Havne session it matched ccusage on every token
     bucket and the estimate.
-  - The dashboard's Costs page (`#costs`) has a project field, a 7, 14 or 30
+  - A view costs the server about 0.2 s over 800 task files; the first
+    session read parses every transcript (about 2 s for 370 files) and is
+    cached after, so the slow part of a first visit is that read, and a
+    request per keystroke was what made it feel worse. Pages show a loading
+    line and drop an answer for a project or range no longer chosen.
+  - The dashboard's Costs page (`#costs`) has a project dropdown, a 7, 14 or 30
     day range, tiles (today's spend against the cap, the window's spend and
     dollars per read, median time to claim), spend per day as bars stacked by
     side under the cap, session usage per day, and tables for every chart's
-    values, the per-read dollars, reads by worker, time to claim and the
-    measured figures. It refreshes each minute.
+    values, reads done per day stacked by worker family (the five most
+    frequent, the rest as one), the estimated saving per day with its basis,
+    the per-read dollars, reads by worker, time to claim and the measured
+    figures. It refreshes each minute.
 - **Not a bill.** The session estimate says what the tokens cost at list
   prices, whatever was charged for them.
 

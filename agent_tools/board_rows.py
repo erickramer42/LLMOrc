@@ -21,13 +21,12 @@ class Edit:
     written: bool = False
 
 
-def _cells(line: str) -> list[str]:
+def cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
 def _is_rule(line: str) -> bool:
-    cells = _cells(line)
-    return all(c and set(c) <= set("-: ") for c in cells)
+    return all(c and set(c) <= set("-: ") for c in cells(line))
 
 
 def table_rows(lines: list[str], section: str) -> dict:
@@ -48,7 +47,7 @@ def table_rows(lines: list[str], section: str) -> dict:
         seen += 1
         if seen == 1 or _is_rule(line):
             continue
-        rows.setdefault(_cells(line)[0], []).append(i + 1)
+        rows.setdefault(cells(line)[0], []).append(i + 1)
     return rows
 
 
@@ -57,16 +56,16 @@ def new_row(old: str, key: str, text: str, limit: int) -> str:
     if "\n" in text or "\r" in text:
         raise lane_config.LaneConfigError("the text is one line: join it, or write it as a cell")
     if text.startswith("|"):
-        if _cells(text)[0] != key:
+        if cells(text)[0] != key:
             raise lane_config.LaneConfigError(
-                f"the row's first cell is {_cells(text)[0]!r}, not {key!r}: start it with | {key} |")
+                f"the row's first cell is {cells(text)[0]!r}, not {key!r}: start it with | {key} |")
         row = text
     else:
         if "|" in text:
             raise lane_config.LaneConfigError("a | in the text splits the cell: write it as /, or pass "
                                               "the whole row starting with |")
-        cells = old.rstrip().rstrip("|").rsplit("|", 1)[0]
-        row = f"{cells}| {text} |"
+        head = old.rstrip().rstrip("|").rsplit("|", 1)[0]
+        row = f"{head}| {text} |"
     if len(row) > limit:
         raise lane_config.LaneConfigError(f"the row is {len(row)} characters, the limit is {limit}: "
                                           f"shorten the text")

@@ -1,6 +1,6 @@
 # Agent Tools
 
-The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check and a lane's start footer and coordination row. The pull request and CI commands are in [agent-tools-github.md](agent-tools-github.md), the merge, fix, restack and release commands in [agent-tools-fixes.md](agent-tools-fixes.md).
+The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check, a lane's start footer and coordination row and the local CI precheck. The pull request and CI commands are in [agent-tools-github.md](agent-tools-github.md), the merge, fix, restack and release commands in [agent-tools-fixes.md](agent-tools-fixes.md).
 
 ## ADR-0007: Deterministic Tools for Hosted Agents
 
@@ -108,10 +108,12 @@ A project that runs several agent lanes repeats two chores every session: writin
 
 Both commands read `lanes.json` in the project's profile folder (the `profile` entry of its `projects.json` project); no project is named in code. The file holds `template`, a list of lines, and `board`, the table's place and limits. A missing file, a template without `{lane}` or `{task}`, or a placeholder it does not know is refused with the fix.
 
-`python -m agent_tools brief --lane L --task-file F [--project P]` prints the template's lines with the lane's name, the task file's text and `{tools_dir}`, the checkout the command runs from.
+`python -m agent_tools brief --lane L (--task-file F | --pr N) [--project P]` prints the template's lines with the lane's name, the task and `{tools_dir}`, the checkout the command runs from. The task is the task file's text, or with `--pr` the pull request's facts, read-only.
 
 - **One pass.** Each placeholder is replaced once, in one pass, so a `{lane}` inside the task stays text.
-- **Refused.** A lane name with a space, a task file that is missing or empty.
+- **Refused.** A lane name with a space, a task file that is missing or empty, both `--task-file` and `--pr` or neither, a pull request that is not open or that gh cannot read.
+- **The pull request's task.** Its number, title, branch and head sha8; the worktree holding the branch and the fix when one blocks a checkout (`owner`, ADR-0079); the review items that hold at the head as severity, `file:line` and the claim's first words, blockers first (`review`); each red CI job with its first error (`ci`), marked when the same job is red on main's newest push run of that workflow. A part that cannot be read says so on its line and the rest stands. The text is capped at 2,000 bytes: the lists show 8 items and 4 jobs, and a line past the cap is counted with the commands that list all.
+- **The template.** The Havne profile's tools line names `owner` and `round`, and says to run `precheck` (bare, so origin/main..HEAD) before `land.sh`; its terminal rule is unchanged.
 
 `python -m agent_tools board set-row <key> <text> [--project P] [--apply] [--dry-run]` replaces one row of the table under the `board.section` heading.
 
@@ -121,4 +123,68 @@ Both commands read `lanes.json` in the project's profile folder (the `profile` e
 - **Dry run.** The output is the unified diff. A file git tracks is written only with `--apply`; one it does not track (a shared state folder outside any repository) is written at once, and `--dry-run` writes nothing in either case.
 - **Exit status.** 0 for a diff shown or written, 2 for a refusal.
 
-Each refusal and the byte-for-byte rule have a test that fails when its check is removed (the one-pass replacement, the line endings, the tracked dry run, the duplicate key, the blank-line end of the table, the line limit). The footer and the rows in the tests are copied from a project's real start message and coordination edits. `agent_tools` is at 0.20.0.
+Each refusal and the byte-for-byte rule have a test that fails when its check is removed (the one-pass replacement, the line endings, the tracked dry run, the duplicate key, the blank-line end of the table, the line limit). The footer and the rows in the tests are copied from a project's real start message and coordination edits. The pull request's task is tested with a fake gh that refuses every call but `pr view` and GET, and with git's two reads: the full text, a job red only on the pull request, an unread part, a closed pull request, the size cap with the lists widened so only the cap holds, the exclusive flags, a task file's footer byte for byte, and the profile's template. `agent_tools` is at 0.25.0.
+
+## ADR-0078: A Project's Cheap CI Checks Run Locally Before a Push
+
+Status: Accepted
+Date: 2026-12-12
+
+A push whose docs, comments or C++ break a check that CI runs costs a lane one cycle of about 40 minutes to learn it, and the checks involved are scripts the project already holds. `python -m agent_tools precheck <base>..<head> [--project P] [--repo PATH]` runs them locally and prints one line per check, with no model and no write in the project.
+
+- **The commands come from ci.yml.** The tool reads the project's `.github/workflows/ci.yml` and takes each `python3 -P|-I scripts/X.py ...` line of the selected jobs (`SELECT`: the scope job's docs-size and file-length steps, cited-tests, workflow-check's comment check), so a flag CI changes is followed. `"$base"` and `HEAD` in a line are the range's two ends; any other shell variable is refused. A selected script with no line in its job is a failed check naming `SELECT`, so drift is loud. The scripts run from the checkout with `python -P`, never copies, and `PYTHONDONTWRITEBYTECODE` set.
+- **The range.** The head must be the checkout's HEAD, since the scripts read the tree; `--repo` takes a worktree that has it. The project's root is the default, and with no range the tool reads `origin/main..HEAD`. A base that is a local branch strictly behind `origin/<branch>` is read from the remote ref, and a `range:` line says so with the commit count (a stale local `main` otherwise counts every merged commit's comments as the branch's); nothing is fetched.
+- **clang-tidy.** It runs on the changed `.c`, `.cc`, `.cpp` and `.cxx` files under the folders `scripts/tidy.sh` filters to (read from that script) and on the sources that reach a changed header, directly or through other headers, same-stem first and at most 12 per header, said in the output. The compile database is a `compile_commands.json` in `build-tidy-qt`, `build-tidy` or any other `build*/` folder of the checkout, in that order, and only one whose paths are this checkout's counts; with none, the failure says to configure with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` (Havne's CMakeLists and presets do not set it) or to run `scripts/tidy.sh --qt`. The binary is `$CLANG_TIDY`, the project's `build-tidy-venv`, else PATH's, at the version `.github/clang-tidy-requirements.txt` pins; a newer major runs with a warning that a pass is not proof CI passes, an older one or another version of the same major fails, and `CLANG_TIDY_ANY=1` accepts any. A changed source missing from the database, no database, no binary or another version is a failure with the fix, never a pass. A size-check line (function length, complexity) is counted and not judged: the baseline ratchet needs the whole tree, and CI keeps it.
+- **Output and status.** `name: pass`, `name: fail` with the script's first six lines, or `name: skipped (reason)`, where skipped means nothing for the check to look at (no changed C++). Exit 0 when nothing failed, 1 when a check failed or could not run, 2 when the repository or range cannot be read.
+
+Tests run the scripts and clang-tidy through a fake runner on ci.yml and tidy.sh lines recorded from Havne (`docs/fixtures/agent_precheck/`), and one test reads Havne's own ci.yml when its checkout is beside this one, so a renamed script fails there. The result cache, the generated moc headers and the Qt-free jobs' compile and test steps are not reproduced. `agent_tools` is at 0.22.0.
+
+## ADR-0079: Which Lane and Worktree Hold a Pull Request's Branch
+
+Status: Accepted
+Date: 2026-12-12
+
+A session driving a red pull request asks the same thing before it touches the branch: is a lane working on it, and which worktree has it checked out, since git refuses a second checkout of a branch another worktree holds. The answer is in three places (GitHub for the head, `git worktree list` for the checkouts, the coordination table for the lanes), so code reads them and prints one line each.
+
+`python -m agent_tools owner <pr> [--project P]` prints five lines: the branch, the head, the worktrees, the lanes and the fix.
+
+- **The pull request.** One `gh pr view` gives the head branch, the head commit, the state and whether the branch is a fork's.
+- **The worktrees.** `git worktree list --porcelain` in the project's checkout. A holder is a worktree with the branch checked out (marked when its commit is not the head) or one detached at the head. Each shows its path, locked (with git's reason), missing on disk, and clean or dirty from `git status --porcelain`, or dirty unknown when git cannot say. No holder prints `no holder`.
+- **The lanes.** The project's `lanes.json` names the coordination file and its Sessions table (ADR-0070). A Sessions row names the pull request when its text holds `#<pr>` as a whole number or the branch as a whole token (`#25` is not `#254`); the first `- Open` line of the file is split at each `; #<number>` and the segments naming it are printed too. A file that cannot be read leaves the other lines and prints `not read:` with the fix.
+- **The fix.** A worktree on the branch blocks a checkout of it: the line names the path to work in, or the lane to stop and release it, and warns against removing a locked or dirty worktree. A worktree detached at the head blocks nothing, so with no worktree on the branch the fix is none; a fork's branch is held by no local branch of its name.
+- **Read only.** The git call is refused unless it is one of the two reads above, the gh call is `pr view`, and nothing is checked out, added or removed.
+- **Exit status.** 0 for an answer, `no holder` included, 2 when gh, git or the project cannot answer.
+
+The lane match is a pointer, not an assignment: a row that merely mentions the number (a lane waiting on it) is listed beside the lane doing the work, and a lane that never wrote the number in its row is not found. The tests cover the porcelain's locked, bare locked, detached and prunable blocks, the whole-number match, the unread coordination file, the fork and the refusal of every git call but the two reads. `agent_tools` is at 0.23.0.
+
+## ADR-0081: One Digest of a Coordinator Round
+
+Status: Accepted
+Date: 2026-12-12
+
+A coordinator's round reads the coordination file, the action queue, each open pull request's review and CI and main's CI: five or six calls, each answer longer than the round needs. `python -m agent_tools round [--project P]` prints them as one digest of at most `BUDGET` (1,536 bytes), with no model and no write.
+
+- **Parts, in this order.** `now` (the first three bullets under the coordination file's `## Now`), `sessions` (the Sessions table's rows as lane and task), `queue` (the action list `tasks pr-actions` shows, imported from `tasks.pr_actions`, with `(since ...)` dropped and the list's heading kept only when it is stale), `prs`, `main` and `drift`. The file and table are found through the project's `lanes.json` (ADR-0070); the `## Now` heading is a constant.
+- **`prs`.** One `gh pr list` gives each open pull request's head and branch. Its line is the number, the head's first 8 characters, the latest recorded review (`CHANGES`, `APPROVE`, `COMMENT`, at the head or at another commit, or `no review`), the items of that review that hold at the head as `file:line` (`review.report`, at most 3 and a count, blockers first, `items not read (why)` when the head is not fetched) and a word for CI. Red CI adds the first failing job's first error line (`ci.report`). No hold is read from `pr-watch` here: `queue` carries it.
+- **`main`.** The newest push run of each workflow on main (`ci.flows`): `all N workflows success at <sha>`, else each workflow that is not a success with its state and commit, and for one still running the result of its newest finished run.
+- **`drift`.** A pull request number the coordination file lists as open that GitHub shows merged or closed, found with `gh pr view`, at most 8 lookups, and each open pull request no lane names (the match of ADR-0079, so `owner` and `round` agree). A number counts as listed open when it is in the first `- Open` line or a Sessions row, outside parentheses, in no clause that says merged or closed and not after since, after, from, by, via, of or before.
+- **Failures.** Each part reads on its own: a failed one prints `<part>: not read (<why>)` and the rest print; a failed lookup or CI read stays on its line. Exit status 0, and 2 for a bad argument or an unknown project.
+- **The budget.** Lines are capped at about 110 characters. When the total is over `BUDGET`, body lines are cut from the end of `now`, then `sessions`, `queue`, `prs`, `main` and `drift` to one line each, then to none, each cut counted as `... N more: --json lists all`; `--json` has every line and the byte count.
+
+The tests use a fake gh (GET, `pr list` and `pr view` only; any other call fails the test), review records and a temp coordination file, and pin the budget on 40 open pull requests with long bullets and rows, the order of the cuts, a failed source of each kind, one failed lookup, the number rules and the exit status. `agent_tools` is at 0.24.0.
+
+## ADR-0083: A Fuzz Crash From CI's Artifact in About One Kilobyte
+
+Status: Accepted
+Date: 2026-12-12
+
+A red fuzz job uploads one artifact: the harnesses' crash units and every log, about a megabyte of libFuzzer progress lines around the few that matter. `python -m agent_tools fuzz <N|#N|url|run id> [--project P] [--harness H] [--out DIR] [--json]` reads the newest run with a red fuzz job and prints the harness, the unit, the verdict, the harness's own stack frames and the command that reruns it, at most `BYTES` (1,300). The project's `fuzz.json` in its profile folder names the CI job and artifact, the folders in the artifact and the build and run commands; no project is named in code, and a missing or incomplete file is refused with the fix.
+
+- **Run.** The pull request's branch runs, newest first, up to 6 red ones; the first whose job is red under the configured name. A run id or URL reads that run alone. A pull request with no such run exits 1 with the sentence; a run that uploaded no artifact, an expired one, one over 40 MB or one that is not a zip exits 2 with the fix (`ci --errors` for a job that failed before any harness ran).
+- **Read only.** The calls are `gh api -X GET` (ADR-0049), the artifact's zip included; the zip is held in memory. Only each harness's unit and the first harness's log are written, to `--out` or a new temp folder, under names that match the libFuzzer unit pattern or a word and `.log`, never under the zip's own paths. A member over 8 times its cap is not read.
+- **Harnesses.** Those the artifact's `failed` list names and those with a unit (`crash`, `leak`, `timeout`, `oom`, `slow-unit`); the first, or `--harness`, gets the full block, each of the next 3 one line, the rest a count.
+- **The log.** CI's own symbolized output is read, not rebuilt. The verdict is the `SUMMARY:` line (else the `ERROR:` line) with the runner's workspace prefix dropped; a UBSan `runtime error:` line and an ASan `READ` or `WRITE of size` line follow it. The stack is the first one after the error line, cut to the frames in the harness's own code: the sanitizer, libFuzzer and libc frames that open it are skipped, and it ends at `LLVMFuzzerTestOneInput`, at libFuzzer's caller frames or after 5 frames. The unit's first 24 bytes are shown as hex with the rest counted.
+- **The repro line.** The build commands and the run command from `fuzz.json` with the harness and the saved unit, a Windows path as its `/mnt` form, for a Linux checkout of the run's commit. The size cap drops stack frames before anything else.
+- **`--rerun`.** Runs that command in `--checkout` (default: the project's root) through WSL on Windows or bash elsewhere, and prints reproduced with the verdict and frames, not reproduced, or the last lines of a failed build. It refuses a checkout not at the run's commit, and it names the missing parts (WSL, clang, cmake, make, the libFuzzer runtime, checked with the one-line link CI uses) and stops without building a toolchain. The build tree is `build-fuzz` in the checkout, as CI's; `--timeout` (1,800 s) stops a long build.
+
+The log reading is tested on the deadly-signal crash and unit recorded from a Havne CI run (`docs/fixtures/agent_fuzz`, the unit decoded from the log's own Base64 line) and on ASan, UBSan and timeout logs written in libFuzzer's format. The command is tested on a fake gh that refuses everything but GET: the newest red run over a newer one with another red job, a run id, each refusal, the other harnesses, `--harness`, the size cap with 12 harnesses and 400-character names, a zip member that tries to leave the folder, and the rerun with a fake shell (a checkout at another commit, a missing tool, reproduced, not reproduced, a failed build, the timeout). `agent_tools` is at 0.26.0.

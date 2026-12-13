@@ -1,0 +1,330 @@
+"""The agent tools' precheck on a project's ci.yml lines recorded from Havne (docs/fixtures/agent_precheck) and a fake process runner."""
+
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import __main__ as cli  # noqa: E402
+from agent_tools import precheck  # noqa: E402
+
+FIXTURES = REPO_ROOT / "docs" / "fixtures" / "agent_precheck"
+HAVNE_CI = REPO_ROOT.parent / "qttune" / ".github" / "workflows" / "ci.yml"
+BASE, HEAD, FRESH = "b" * 40, "a" * 40, "d" * 40
+PIN = "clang-tidy==22.1.8 \\\n    --hash=sha256:00\n"
+
+
+def fixture(name: str) -> str:
+    return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+class FakeRun:
+    """A runner: git answers the range and the changed files, scripts and clang-tidy answer from a table."""
+
+    def __init__(self, changed=(), head=HEAD, scripts=None, tidy_version="22.1.8", tidy_out=None, behind=None):
+        self.behind = behind
+        self.changed, self.head, self.scripts = list(changed), head, scripts or {}
+        self.tidy_version, self.tidy_out, self.calls = tidy_version, tidy_out or {}, []
+
+    def __call__(self, argv, cwd, env):
+        self.calls.append(argv)
+        if argv[0] == "git":
+            args = argv[4:]
+            if args[0] == "rev-parse" and "--quiet" in args:
+                ref = args[-1]
+                if self.behind is not None and ref in ("refs/heads/base", "refs/remotes/origin/base"):
+                    return 0, ("l" * 40 if ref.startswith("refs/heads") else FRESH) + "\n"
+                return 1, ""
+            if args[0] == "merge-base":
+                return 0, ""
+            if args[0] == "rev-list":
+                return 0, f"{self.behind}\n"
+            if args[0] == "rev-parse":
+                ref = args[2].split("^")[0]
+                known = {"base": BASE, "head": HEAD, "origin/base": FRESH}
+                return 0, (self.head if ref == "HEAD" else known.get(ref, "?")) + "\n"
+            if args[0] == "diff":
+                return 0, "".join(f"{p}\0" for p in self.changed)
+        if argv[0].endswith("clang-tidy"):
+            if argv[1] == "--version":
+                return 0, f"LLVM version {self.tidy_version}\n"
+            return self.tidy_out.get(argv[-1], (0, ""))
+        for needle, answer in self.scripts.items():
+            if needle in " ".join(argv):
+                return answer
+        return 0, ""
+
+
+class Repo:
+    def __init__(self, tidy=True, database=("core/src/a.cpp", "core/src/b.cpp", "app/c.cpp"),
+                 sources=None):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name)
+        self.write(".github/workflows/ci.yml", fixture("ci_excerpt.yml"))
+        self.write("scripts/tidy.sh", fixture("tidy_filter.sh"))
+        self.write(".github/clang-tidy-requirements.txt", PIN)
+        for name, body in (sources or {}).items():
+            self.write(name, body)
+        if database is not None:
+            root = self.path.resolve().as_posix()
+            entries = [{"directory": f"{root}/build-tidy-qt", "file": f"{root}/{n}"} for n in database]
+            self.write("build-tidy-qt/compile_commands.json", json.dumps(entries))
+        self.tidy = self.path / "bin" / "clang-tidy"
+        if tidy:
+            self.write("bin/clang-tidy", "")
+
+    def write(self, rel, text):
+        target = self.path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def check(self, fake, env=None):
+        env = {"CLANG_TIDY": str(self.tidy)} if env is None else env
+        return precheck.check(str(self.path), "base..head", fake, env)
+
+    def close(self):
+        self.dir.cleanup()
+
+
+class CiLines(unittest.TestCase):
+    def test_commands_come_from_the_recorded_jobs(self):
+        found, lost = precheck.ci_commands(fixture("ci_excerpt.yml"), BASE, HEAD)
+        self.assertEqual(lost, [])
+        self.assertEqual([(n, a[1:]) for n, a in found], [
+            ("docs_size selftest", ["-P", "scripts/docs_size.py", "selftest"]),
+            ("docs_size check", ["-P", "scripts/docs_size.py", "check"]),
+            ("filelength_check", ["-I", "scripts/filelength_check.py"]),
+            ("docs_lint lint", ["-P", "scripts/docs_lint.py", "lint"]),
+            ("docs_only lint", ["-P", "scripts/docs_only.py", "lint"]),
+            ("comment_check check", ["-P", "scripts/comment_check.py", "check", BASE, HEAD])])
+
+    def test_a_line_ci_dropped_fails_the_check_and_names_the_table(self):
+        text = fixture("ci_excerpt.yml").replace("scripts/docs_lint.py", "scripts/docs_lint2.py")
+        found, lost = precheck.ci_commands(text, BASE, HEAD)
+        self.assertEqual([r.name for r in lost], ["docs_lint.py"])
+        self.assertIn("update SELECT in agent_tools/precheck.py", lost[0].detail[0])
+        self.assertNotIn("docs_lint lint", [n for n, _ in found])
+
+    def test_an_unknown_shell_variable_is_refused(self):
+        text = fixture("ci_excerpt.yml").replace('"$base" HEAD', '"$other" HEAD')
+        with self.assertRaisesRegex(precheck.PrecheckError, r"\$other"):
+            precheck.ci_commands(text, BASE, HEAD)
+
+    @unittest.skipUnless(HAVNE_CI.is_file(), "no Havne checkout beside this one")
+    def test_every_selected_script_is_still_in_havne_ci(self):
+        found, lost = precheck.ci_commands(HAVNE_CI.read_text(encoding="utf-8"), BASE, HEAD)
+        self.assertEqual(lost, [])
+        self.assertGreaterEqual(len(found), len(precheck.SELECT))
+
+
+class Scripts(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.close)
+
+    def test_all_pass_and_nothing_to_tidy_is_skipped(self):
+        results = self.repo.check(FakeRun(changed=["docs/x.md"]))
+        self.assertEqual([r.status for r in results], ["pass"] * 6 + ["skipped"])
+        self.assertFalse(precheck.failed(results))
+        self.assertIn("clang-tidy: skipped (no changed C or C++ under core/, surrogate/, cli/, app/)",
+                      precheck.describe(results))
+
+    def test_a_failing_script_shows_its_first_lines_and_fails_the_run(self):
+        noisy = "\n".join(f"line {i}" for i in range(9))
+        fake = FakeRun(scripts={"docs_size.py check": (1, noisy)})
+        results = self.repo.check(fake)
+        text = precheck.describe(results)
+        self.assertTrue(precheck.failed(results))
+        self.assertIn("docs_size check: fail", text)
+        self.assertIn("  line 0", text)
+        self.assertIn("  ... 3 more lines", text)
+        self.assertNotIn("  line 8", text)
+
+    def test_the_scripts_run_from_the_checkout_and_the_range_reaches_comment_check(self):
+        fake = FakeRun()
+        self.repo.check(fake)
+        argv = next(a for a in fake.calls if "comment_check.py" in " ".join(a))
+        self.assertEqual(argv[2:], ["scripts/comment_check.py", "check", BASE, HEAD])
+
+    def test_a_head_that_is_not_the_checkouts_is_refused(self):
+        with self.assertRaisesRegex(precheck.PrecheckError, "not the checkout's HEAD"):
+            self.repo.check(FakeRun(head="c" * 40))
+
+    def test_a_local_base_behind_its_remote_is_read_from_the_remote_and_says_so(self):
+        fake = FakeRun(behind=7)
+        results = self.repo.check(fake)
+        self.assertEqual(results[0].name, "range")
+        self.assertIn("base is 7 commits behind origin/base: read origin/base as the base", results[0].detail[0])
+        argv = next(a for a in fake.calls if "comment_check.py" in " ".join(a))
+        self.assertEqual(argv[-2:], [FRESH, HEAD])
+        self.assertFalse(precheck.failed(results))
+        self.assertTrue(precheck.describe(results)[0].startswith("range: base is 7 commits behind"))
+
+    def test_a_base_with_no_newer_remote_gets_no_note(self):
+        results = self.repo.check(FakeRun())
+        self.assertNotIn("range", [r.name for r in results])
+
+    def test_a_range_without_two_ends_is_refused(self):
+        with self.assertRaisesRegex(precheck.PrecheckError, "not a range"):
+            precheck.check(str(self.repo.path), "base", FakeRun(), {})
+
+
+class Tidy(unittest.TestCase):
+    def repo(self, **kw):
+        repo = Repo(**kw)
+        self.addCleanup(repo.close)
+        return repo
+
+    def tidy(self, repo, fake, env=None):
+        return repo.check(fake, env)[-1]
+
+    def test_a_changed_source_runs_with_its_tree_and_passes(self):
+        repo, fake = self.repo(), FakeRun(changed=["core/src/a.cpp", "README.md"])
+        result = self.tidy(repo, fake)
+        self.assertEqual(result.status, "pass")
+        runs = [a for a in fake.calls if a[0].endswith("clang-tidy") and a[1] == "-p"]
+        self.assertEqual([a[2:] for a in runs], [["build-tidy-qt", "--quiet", "core/src/a.cpp"]])
+
+    def test_a_warning_fails_and_a_size_line_does_not(self):
+        warn = "core/src/a.cpp:3:1: warning: bad [bugprone-x]\n"
+        size = "core/src/b.cpp:9:1: warning: too long [readability-function-size]\n"
+        fake = FakeRun(changed=["core/src/a.cpp", "core/src/b.cpp"],
+                       tidy_out={"core/src/a.cpp": (1, warn), "core/src/b.cpp": (1, size)})
+        result = self.tidy(self.repo(), fake)
+        self.assertEqual(result.status, "fail")
+        self.assertEqual([d for d in result.detail if "warning" in d], [warn.strip()])
+        self.assertIn("size checks not judged here (1 lines)", result.detail[-1])
+
+    def test_a_crash_without_a_diagnostic_fails(self):
+        fake = FakeRun(changed=["core/src/a.cpp"], tidy_out={"core/src/a.cpp": (3, "boom")})
+        result = self.tidy(self.repo(), fake)
+        self.assertEqual(result.status, "fail")
+        self.assertIn("clang-tidy exited 3", result.detail[0])
+
+    def test_a_source_missing_from_the_database_fails_with_the_fix(self):
+        fake = FakeRun(changed=["cli/new.cpp"])
+        result = self.tidy(self.repo(), fake)
+        self.assertEqual(result.status, "fail")
+        self.assertIn("cli/new.cpp is not in a compile database", result.detail[0])
+        self.assertIn("scripts/tidy.sh --qt", result.detail[0])
+
+    def test_no_clang_tidy_fails_and_says_how_to_get_it(self):
+        result = self.tidy(self.repo(tidy=False), FakeRun(changed=["core/src/a.cpp"]), {"PATH": ""})
+        self.assertEqual(result.status, "fail")
+        self.assertIn("clang-tidy is not installed", result.detail[0])
+        self.assertIn("clang-tidy-requirements.txt", result.detail[0])
+
+    def test_another_version_fails_unless_asked_for(self):
+        fake = FakeRun(changed=["core/src/a.cpp"], tidy_version="19.1.0")
+        repo = self.repo()
+        result = self.tidy(repo, fake)
+        self.assertEqual(result.status, "fail")
+        self.assertIn("is 19.1.0; CI pins 22.1.8", result.detail[0])
+        env = {"CLANG_TIDY": str(repo.tidy), "CLANG_TIDY_ANY": "1"}
+        self.assertEqual(self.tidy(repo, fake, env).status, "pass")
+
+    def test_no_compile_database_fails_and_says_which(self):
+        result = self.tidy(self.repo(database=None), FakeRun(changed=["core/src/a.cpp"]))
+        self.assertEqual(result.status, "fail")
+        self.assertIn("no compile_commands.json under", result.detail[0])
+        self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", result.detail[0])
+
+    def test_a_database_in_another_build_folder_is_found(self):
+        repo = self.repo(database=None)
+        root = repo.path.resolve().as_posix()
+        repo.write("build/compile_commands.json", json.dumps([{"directory": root, "file": f"{root}/core/src/a.cpp"}]))
+        fake = FakeRun(changed=["core/src/a.cpp"])
+        self.assertEqual(self.tidy(repo, fake).status, "pass")
+        run = next(a for a in fake.calls if a[0].endswith("clang-tidy") and a[1] == "-p")
+        self.assertEqual(run[2], "build")
+
+    def test_the_tidy_trees_win_over_other_build_folders(self):
+        repo = self.repo()
+        root = repo.path.resolve().as_posix()
+        repo.write("build/compile_commands.json", json.dumps([{"directory": root, "file": f"{root}/core/src/a.cpp"}]))
+        fake = FakeRun(changed=["core/src/a.cpp"])
+        self.tidy(repo, fake)
+        run = next(a for a in fake.calls if a[0].endswith("clang-tidy") and a[1] == "-p")
+        self.assertEqual(run[2], "build-tidy-qt")
+
+    def test_a_newer_major_runs_with_a_warning_and_an_older_one_fails(self):
+        repo = self.repo()
+        newer = self.tidy(repo, FakeRun(changed=["core/src/a.cpp"], tidy_version="23.1.4"))
+        self.assertEqual(newer.status, "pass")
+        self.assertIn("23.1.4 is newer than CI's 22.1.8: a pass here is not proof CI passes", newer.detail[0])
+        older = self.tidy(repo, FakeRun(changed=["core/src/a.cpp"], tidy_version="21.9.9"))
+        self.assertEqual(older.status, "fail")
+
+    def test_a_database_from_another_checkout_is_not_used(self):
+        repo = self.repo(database=None)
+        entry = [{"directory": "/elsewhere", "file": "/elsewhere/core/src/a.cpp"}]
+        repo.write("build-tidy/compile_commands.json", json.dumps(entry))
+        result = self.tidy(repo, FakeRun(changed=["core/src/a.cpp"]))
+        self.assertIn("no compile_commands.json under", result.detail[0])
+        self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", result.detail[0])
+
+    def test_a_changed_header_runs_the_sources_that_reach_it_through_other_headers(self):
+        sources = {"core/src/a.cpp": '#include "mid.h"\n', "core/src/b.cpp": '#include "other.h"\n',
+                   "core/src/mid.h": '#include "low.h"\n', "core/src/low.h": "\n"}
+        fake = FakeRun(changed=["core/src/low.h"])
+        result = self.tidy(self.repo(sources=sources), fake)
+        ran = [a[-1] for a in fake.calls if a[0].endswith("clang-tidy") and a[1] == "-p"]
+        self.assertEqual((result.status, ran), ("pass", ["core/src/a.cpp"]))
+
+    def test_a_header_no_source_reaches_is_named_and_runs_nothing(self):
+        fake = FakeRun(changed=["core/src/lonely.h"])
+        result = self.tidy(self.repo(sources={"core/src/lonely.h": "\n"}), fake)
+        self.assertIn("core/src/lonely.h: no source in the compile database includes it", result.detail)
+
+    def test_a_widely_included_header_runs_a_capped_set_and_says_so(self):
+        names = [f"core/src/s{i:02d}.cpp" for i in range(precheck.MAX_PER_HEADER + 3)]
+        sources = {n: '#include "wide.h"\n' for n in names} | {"core/src/wide.h": "\n"}
+        repo = self.repo(database=names, sources=sources)
+        fake = FakeRun(changed=["core/src/wide.h"])
+        result = self.tidy(repo, fake)
+        ran = [a for a in fake.calls if a[0].endswith("clang-tidy") and a[1] == "-p"]
+        self.assertEqual(len(ran), precheck.MAX_PER_HEADER)
+        self.assertIn(f"core/src/wide.h: {precheck.MAX_PER_HEADER} of {len(names)} sources including it",
+                      result.detail)
+
+    def test_a_tidy_script_without_a_folder_filter_fails(self):
+        repo = self.repo()
+        repo.write("scripts/tidy.sh", "echo none\n")
+        result = self.tidy(repo, FakeRun(changed=["core/src/a.cpp"]))
+        self.assertEqual(result.status, "fail")
+        self.assertIn("update tidy_dirs", result.detail[0])
+
+
+class CommandLine(unittest.TestCase):
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = cli.main(list(argv))
+        return status, out.getvalue(), err.getvalue()
+
+    def test_a_missing_checkout_is_a_refusal_with_status_2(self):
+        with tempfile.TemporaryDirectory() as empty:
+            status, _, err = self.run_cli("precheck", "a..b", "--repo", empty)
+        self.assertEqual(status, 2)
+        self.assertIn("cannot precheck", err)
+
+    def test_the_range_defaults_to_origin_main_to_head(self):
+        self.assertEqual(cli.parse(["precheck"]).range, "origin/main..HEAD")
+
+    def test_json_and_the_exit_status_follow_the_results(self):
+        results = [precheck.Result("x", "pass", []), precheck.Result("clang-tidy", "skipped", ["no C++"])]
+        self.assertEqual(precheck.as_json(results)["ok"], True)
+        results.append(precheck.Result("y", "fail", ["why"]))
+        payload = precheck.as_json(results)
+        self.assertEqual((payload["ok"], payload["checks"][2]["detail"]), (False, ["why"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

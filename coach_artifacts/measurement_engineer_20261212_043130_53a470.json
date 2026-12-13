@@ -1,0 +1,131 @@
+{
+  "metadata": {
+    "debate_id": "engineer_20261212_043130_53a470",
+    "created_utc": "2026-12-12T04:32:02.557233+00:00",
+    "prompt_version": "v11.1-critiques-feedback",
+    "judge_version": "j11-addressed-text",
+    "models_used": {
+      "code_reviewer": "laguna-xs-2.1",
+      "auto_engineer": "gpt-oss:20b"
+    },
+    "providers_used": {
+      "code_reviewer": "ollama",
+      "auto_engineer": "ollama"
+    },
+    "mode": "round1_engineer",
+    "max_rounds": 1,
+    "temperature_exploration": 0.7,
+    "temperature_retry": 0.05,
+    "num_ctx": 24576,
+    "num_predict": 12288,
+    "max_inflight_calls": 1,
+    "call_timeout_s": null,
+    "context_char_limit": 8000,
+    "input_check": {
+      "request_chars": 11543,
+      "estimated_tokens": 3848,
+      "token_limit": 12288,
+      "verdict": null,
+      "reason": null,
+      "addressed_text": []
+    },
+    "repo_context_pack": {
+      "budget": 6000,
+      "used": 836,
+      "sections": {
+        "modified_files": 2,
+        "types": 2,
+        "constants": 0,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "entries": 4,
+      "index_version": "idx_20261024_014115",
+      "index_commit": "90020bd3fbd85fa70b2cf902c67f544272cd4e2e",
+      "format_version": "f3-diff-authoritative",
+      "error": null,
+      "base_check": {
+        "checked": 2,
+        "mismatched": []
+      },
+      "shown": {
+        "modified_files": 2,
+        "types": 2,
+        "constants": 0,
+        "call_sites": 0,
+        "related_call_sites": 0,
+        "omitted": 0
+      },
+      "truncated": false,
+      "index_file": "docs/fixtures/corpus/poll_override_90020bd/repo_context.json",
+      "sha256": "a7ec3ecadb5ba6a2714373bb41685c9ed6d9237f853f90caf3e8fe403f2ef505",
+      "text": "/*** REPO CONTEXT \u2014 INDEXED SNAPSHOT ***/\n\n--- MODIFIED FILES (machine-written summaries of the indexed version) ---\n[app/qml/SettingsPage.qml] (app): File/layer: app/qml/SettingsPage.qml | Qt6 Quick, UI layer\n[core/src/j2534_transport.cpp] (core): File/layer: core/src/j2534_transport.cpp | C++17, Qt-free, Win32-guarded\n\n--- KNOWN TYPES ---\nqttune_session_t (opaque): typedef struct qttune_session qttune_session_t;  // Forward-declared opaque handle types\nqttune_status_t (enum): typedef enum { QT_OK = 0, QT_ERR_NULL_ARGUMENT = 1, QT_ERR_NOT_IMPLEMENTED = 2, QT_ERR_NO_TRANSPORT = 3, QT_ERR_OUT_OF_MEMORY = 4, QT_ERR_SESSION_CLOSED = 5, QT_ERR_ALREADY_REGISTERED = 6, QT_ERR_LOAD_FAILED = 7, QT_ERR_VEHICLE_TIMEOUT = 8, QT_ERR_TRANSPORT_HARD_FAILURE = 9, } qttune_status_t;  // Status codes - append-only evolution for ABI stability"
+    },
+    "profile": "havne",
+    "prompt_fingerprint": "45cc2b200fa76e7a"
+  },
+  "inputs": {
+    "proposal": "J2534 request modes: the set scheduler owns requests whenever the profile has mux defs, ?poll= is rejected at parse time unless ?filter= gives it a channel, and the single-PID poll request is built on the first channel.",
+    "original_proposal": "J2534 request modes: the set scheduler owns requests whenever the profile has mux defs, ?poll= is rejected at parse time unless ?filter= gives it a channel, and the single-PID poll request is built on the first channel.",
+    "header_artifact": false,
+    "file_path": "app/qml/SettingsPage.qml",
+    "layer": "app",
+    "diff_sha256": "c3337f1e7432e16043222073e7fb887b908ced89f377c5a3014e3b065803ad36",
+    "diff_chars": 6734,
+    "context_sha256": null,
+    "context_chars": 0,
+    "context_truncated": false
+  },
+  "outputs": {
+    "final_verdict": "NOT_ADJUDICATED - ROUND1_MEASUREMENT",
+    "round_history": [
+      {
+        "round": 1,
+        "auto_engineer": {
+          "verdict": "reject",
+          "blockers": [],
+          "concerns": [
+            "Scheduler mode is now always active when a set is present, which may suppress intended single\u2011PID polling when no mux set is defined.",
+            "The removal of the poll_pid == 0 check from the sched_mode calculation could lead to unintended behavior in future profiles.",
+            "Documentation for the new poll handling logic and its interaction with the scheduler is missing.",
+            "line 438: poll PID loop uses t->chans[0].tx_id instead of the channel determined by the PID, potentially sending requests to an incorrect CAN ID."
+          ],
+          "questions": [
+            "What is the rationale for hard\u2011coding the first channel for Mode\u201101 requests?",
+            "Will this change affect manufacturer plugins that rely on poll_pid routing to specific channels?"
+          ],
+          "reasoning": "The change to always use the first channel for Mode\u201101 requests demonstrably violates J2534 domain correctness by potentially sending requests to the wrong CAN ID, which is a blocker."
+        },
+        "hedge_demotions": {
+          "engineer_demoted": 1
+        },
+        "telemetry": {
+          "auto_engineer": [
+            {
+              "attempt": 0,
+              "temperature": 0.7,
+              "prompt_chars": 9997,
+              "prompt_eval_count": 2722,
+              "eval_count": 1359,
+              "thinking_chars": 5036,
+              "content_chars": 1047,
+              "done_reason": "stop",
+              "wall_s": 32.14,
+              "outcome": "ok",
+              "provider": "ollama",
+              "reply": "{\n    \"verdict\": \"reject\",\n    \"blockers\": [\n        \"line 438: poll PID loop uses t->chans[0].tx_id instead of the channel determined by the PID, potentially sending requests to an incorrect CAN ID.\"\n    ],\n    \"concerns\": [\n        \"Scheduler mode is now always active when a set is present, which may suppress intended single\u2011PID polling when no mux set is defined.\",\n        \"The removal of the poll_pid == 0 check from the sched_mode calculation could lead to unintended behavior in future profiles.\",\n        \"Documentation for the new poll handling logic and its interaction with the scheduler is missing.\"\n    ],\n    \"questions\": [\n        \"What is the rationale for hard\u2011coding the first channel for Mode\u201101 requests?\",\n        \"Will this change affect manufacturer plugins that rely on poll_pid routing to specific channels?\"\n    ],\n    \"reasoning\": \"The change to always use the first channel for Mode\u201101 requests demonstrably violates J2534 domain correctness by potentially sending requests to the wrong CAN ID, which is a blocker.\"\n}",
+              "slot_wait_s": 0.0
+            }
+          ]
+        },
+        "timestamp": "2026-12-12T04:32:02.557168+00:00"
+      }
+    ],
+    "agent_failures": []
+  },
+  "audit_trail": {
+    "artifact_type": "measurement_record",
+    "intended_consumer": "eval_harness.corpus"
+  }
+}

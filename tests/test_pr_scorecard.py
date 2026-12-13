@@ -212,9 +212,34 @@ class ScorecardTests(unittest.TestCase):
         text = "\n".join(pr_scorecard.show(self.card()))
         for source in ("[board]", "[records]", "[pool ledger]", "[board, pr_skipped]"):
             self.assertIn(source, text)
-        self.assertEqual(text.count("not derivable"), len(pr_scorecard.NOT_DERIVABLE))
+        self.assertEqual(text.count("not derivable,"), len(pr_scorecard.NOT_DERIVABLE))
         self.assertIn("bugs escaped review", text)
         self.assertLessEqual(len(text.splitlines()), 24)
+
+    def test_a_ref_that_could_not_be_fetched_is_named_on_the_screen(self):
+        refresh = mock.patch.object(pr_scorecard.pr_escapes, "refresh", return_value="no route")
+        found = mock.patch.object(pr_scorecard.pr_escapes, "candidates", return_value={})
+        with refresh, found:
+            text = " | ".join(pr_scorecard.show(self.card()))
+        self.assertIn("origin/main not refreshed, the window may be stale: no route", text)
+
+    def test_escape_candidates_say_why_they_are_missing_and_wait_for_labels(self):
+        got = self.card()["escape_candidates"]
+        self.assertEqual(got["ref"], "origin/main")
+        self.assertIn("git log", got["error"])
+        text = "\n".join(pr_scorecard.show(self.card()))
+        self.assertIn("escape candidates not computed on origin/main", text)
+        with mock.patch.object(pr_scorecard.pr_escapes, "candidates", return_value={1: ["a" * 40]}):
+            labels = self.root / "labels.json"
+            labels.write_text(json.dumps({"escaped": [{"pr": 1, "fix": "aaaaaaa"}]}), encoding="utf-8")
+            card = pr_scorecard.scorecard(self.board, "demo", SINCE, "main", labels)
+            plain = pr_scorecard.scorecard(self.board, "demo", SINCE, "main")
+        self.assertEqual(card["escape_candidates"]["labels"]["escaped_pairs"], 1)
+        self.assertNotIn("bugs_escaped_review", card["not_derivable"])
+        self.assertIn("bugs_escaped_review", plain["not_derivable"])
+        self.assertIsNone(plain["escape_candidates"]["labels"])
+        self.assertEqual(plain["escape_candidates"]["candidate_fixes"], 1)
+        self.assertIn("hand-labeled escapes 1 PR-fix pairs in 1 PRs", "\n".join(pr_scorecard.show(card)))
 
     def test_refusals_name_the_fix(self):
         with self.assertRaisesRegex(TaskError, "names no github repository"):

@@ -8,8 +8,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (board_handoff, pool_budget, pr_actions, pr_ci, pr_hand_check, pr_notify,
-                   pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
+from tasks import (board_handoff, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
+                   pr_notify, pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
 from tasks.pr_github import GitHub
@@ -166,6 +166,11 @@ def _watch_parsers(sub) -> None:
     sc.add_argument("--project", required=True)
     sc.add_argument("--since", metavar="YYYY-MM-DD", help="a local date; earlier events are left out")
     sc.add_argument("--json", action="store_true", help="every figure and its source as JSON")
+    sc.add_argument("--main-ref", default=pr_scorecard.MAIN_REF, metavar="REF",
+                    help="the branch whose later fix commits are escape candidates; origin/<branch> is fetched first")
+    sc.add_argument("--escape-labels", metavar="FILE",
+                    help='JSON {"escaped": [{"pr": N, "fix": sha}], "not_escaped": [...]}; only '
+                    "these make an escaped count")
 
 
 def _pool_parsers(sub) -> None:
@@ -184,6 +189,17 @@ def _pool_parsers(sub) -> None:
     tw = sub.add_parser("tribunal-worker", help="Answer one read held for a tribunal worker "
                         "with a local debate")
     tw.add_argument("--project", required=True)
+    mr = sub.add_parser("merge-review", help="Read each commit merged to the main line in the "
+                        "window once, through the pool's side route under its own day cap")
+    mr.add_argument("--project", required=True)
+    mr.add_argument("--since", type=datetime.fromisoformat, metavar="ISO",
+                    help=f"the window's start (default: {merge_review.WINDOW_HOURS} hours ago)")
+    mr.add_argument("--ref", default=merge_review.REF,
+                    help="the main line, fetched first when origin/<branch>")
+    mr.add_argument("--dry-run", action="store_true",
+                    help="say what would be read; no read, record, ledger row or digest")
+    mr.add_argument("--timeout", type=float, default=worker_pool.CALL_TIMEOUT_S,
+                    help="seconds one model call may take")
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
@@ -282,6 +298,20 @@ def _pool(board: Board, args) -> int:
     return 0 if health["last_pass"]["result"] == pr_service.OK else 1
 
 
+def _merge_review(board: Board, args) -> int:
+    try:
+        out = merge_review.run_pass(board, args.project, args.since, args.ref, args.dry_run,
+                                    timeout=args.timeout)
+    except pr_service.Busy as exc:
+        print(json.dumps({"skipped": str(exc)}))
+        return 0
+    except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 1 if merge_review.failed(out) else 0
+
+
 def _health(board: Board, args) -> int:
     pool = args.command == "worker-pool-health"
     where = (worker_pool if pool else pr_service).paths(board, args.project).health
@@ -333,18 +363,20 @@ def _ci_watch(board: Board, project: str) -> int:
 
     def github() -> GitHub:
         return GitHub(pr_review.github_project(board, project).github, secret)
-    try:
-        lines = [pr_service.redact(line, secret) for line in pr_ci.poll(board, project, github)]
-    except pr_service.Busy as exc:
-        print(json.dumps({"skipped": str(exc)}))
-        return 0
-    except OSError as exc:
-        print(json.dumps({"error": str(exc)}))
-        return 1
+    lines, skipped = [], []
+    for poll in (pr_ci.poll, main_ci.poll):
+        try:
+            lines += [pr_service.redact(line, secret) for line in poll(board, project, github)]
+        except pr_service.Busy as exc:
+            skipped.append(str(exc))
+        except OSError as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
     if lines:
         stamp = datetime.now().astimezone().isoformat(timespec="seconds")
         pr_service.append_log(pr_ci.log_path(board, project), [f"{stamp} {x}" for x in lines])
-    print(json.dumps({"lines": lines}, indent=2, ensure_ascii=False))
+    print(json.dumps({"lines": lines, **({"skipped": skipped} if skipped else {})}, indent=2,
+                     ensure_ascii=False))
     return 1 if any(x.startswith("error: ") for x in lines) else 0
 
 
@@ -403,6 +435,8 @@ def main(argv=None) -> int:
         return _pool(board, args)
     if args.command == "tribunal-worker":
         return _tribunal(board, args.project)
+    if args.command == "merge-review":
+        return _merge_review(board, args)
     if args.command == "pr-notify-inbox":
         return _inbox(board, args.project, args.to)
     if args.command in ("ci-wait", "ci-watch"):
@@ -411,7 +445,8 @@ def main(argv=None) -> int:
         return _hand_off(board, args)
     if args.command == "pr-scorecard":
         try:
-            print(pr_scorecard.run(board, args.project, args.since, args.json))
+            print(pr_scorecard.run(board, args.project, args.since, args.json,
+                                  args.main_ref, args.escape_labels))
         except (TaskError, OSError, ValueError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 1
@@ -421,7 +456,8 @@ def main(argv=None) -> int:
         now = datetime.now().astimezone()
         pool = pool_budget.current(board, args.project, now)
         print("\n".join(pr_actions.show(actions, now, args.move, args.red,
-                                        pr_service.STALE_MINUTES)
+                                        pr_service.STALE_MINUTES,
+                                        main_ci.red_on_main(board, args.project))
                         + ([pool_budget.describe(pool)] if pool else [])))
         return 0 if actions else 1
     try:

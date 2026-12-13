@@ -1,0 +1,38 @@
+#5928	REDUCE cov: 766 ft: 3082 corp: 305/33Kb lim: 164 exec/s: 1482 rss: 382Mb L: 134/164 MS: 3 ChangeBit-ChangeBinInt-EraseBytes-
+#5950	REDUCE cov: 766 ft: 3082 corp: 305/33Kb lim: 164 exec/s: 1487 rss: 382Mb L: 113/164 MS: 2 ChangeBit-EraseBytes-
+#5951	REDUCE cov: 766 ft: 3082 corp: 305/33Kb lim: 164 exec/s: 1487 rss: 382Mb L: 139/164 MS: 1 EraseBytes-
+#6011	NEW    cov: 767 ft: 3083 corp: 306/33Kb lim: 164 exec/s: 1502 rss: 382Mb L: 2/164 MS: 5 CrossOver-EraseBytes-ChangeByte-ChangeByte-EraseBytes-
+==4349== ERROR: libFuzzer: deadly signal
+    #0 0x5593ceeadb25 in __sanitizer_print_stack_trace (/home/runner/work/havne/havne/build-fuzz/fuzz/fuzz_conversation+0x17db25) (BuildId: 8d0d32d7d41afe148502e24ee038f16ce02eca96)
+    #1 0x5593cedbe9ac in fuzzer::PrintStackTrace() (/home/runner/work/havne/havne/build-fuzz/fuzz/fuzz_conversation+0x8e9ac) (BuildId: 8d0d32d7d41afe148502e24ee038f16ce02eca96)
+    #2 0x5593ceda2bc7 in fuzzer::Fuzzer::CrashCallback() (/home/runner/work/havne/havne/build-fuzz/fuzz/fuzz_conversation+0x72bc7) (BuildId: 8d0d32d7d41afe148502e24ee038f16ce02eca96)
+    #3 0x703868847dcf  (/usr/lib/x86_64-linux-gnu/libc.so.6+0x47dcf) (BuildId: 86304dcc94791043688c314c38955023b3ccc64a)
+    #4 0x7038688ae0cb in pthread_kill (/usr/lib/x86_64-linux-gnu/libc.so.6+0xae0cb) (BuildId: 86304dcc94791043688c314c38955023b3ccc64a)
+    #5 0x703868847c9d in raise (/usr/lib/x86_64-linux-gnu/libc.so.6+0x47c9d) (BuildId: 86304dcc94791043688c314c38955023b3ccc64a)
+    #6 0x7038688288eb in abort (/usr/lib/x86_64-linux-gnu/libc.so.6+0x288eb) (BuildId: 86304dcc94791043688c314c38955023b3ccc64a)
+    #7 0x5593ceeeca0d in (anonymous namespace)::pass(bool) /home/runner/work/havne/havne/fuzz/fuzz_conversation.cpp
+    #8 0x5593ceee9642 in (anonymous namespace)::op((anonymous namespace)::harness&) /home/runner/work/havne/havne/fuzz/fuzz_conversation.cpp
+    #9 0x5593ceee9642 in LLVMFuzzerTestOneInput /home/runner/work/havne/havne/fuzz/fuzz_conversation.cpp:509:9
+    #10 0x5593ceda42bf in fuzzer::Fuzzer::ExecuteCallback(unsigned char const*, unsigned long) (/home/runner/work/havne/havne/build-fuzz/fuzz/fuzz_conversation+0x742bf) (BuildId: 8d0d32d7d41afe148502e24ee038f16ce02eca96)
+    #11 0x5593ceda38f9 in fuzzer::Fuzzer::RunOne(unsigned char const*, unsigned long, bool, fuzzer::InputInfo*, bool, bool*) (/home/runner/work/havne/havne/build-fuzz/fuzz/fuzz_conversation+0x738f9) (BuildId: 8d0d32d7d41afe148502e24ee038f16ce02eca96)
+    #12 0x5593ceda5319 in fuzzer::Fuzzer::MutateAndTestOne() (/home/runner/work/havne/havne/build-fuzz/fuzz/fuzz_conversation+0x75319) (BuildId: 8d0d32d7d41afe148502e24ee038f16ce02eca96)
+    #13 0x5593ceda6465 in fuzzer::Fuzzer::Loop(std::vector<fuzzer::SizedFile, std::allocator<fuzzer::SizedFile>>&) (/home/runner/work/havne/havne/build-fuzz/fuzz/fuzz_conversation+0x76465) (BuildId: 8d0d32d7d41afe148502e24ee038f16ce02eca96)
+    #14 0x5593ced928e0 in fuzzer::FuzzerDriver(int*, char***, int (*)(unsigned char const*, unsigned long)) (/home/runner/work/havne/havne/build-fuzz/fuzz/fuzz_conversation+0x628e0) (BuildId: 8d0d32d7d41afe148502e24ee038f16ce02eca96)
+    #15 0x5593cedbf516 in main (/home/runner/work/havne/havne/build-fuzz/fuzz/fuzz_conversation+0x8f516) (BuildId: 8d0d32d7d41afe148502e24ee038f16ce02eca96)
+    #16 0x70386882a8c0  (/usr/lib/x86_64-linux-gnu/libc.so.6+0x2a8c0) (BuildId: 86304dcc94791043688c314c38955023b3ccc64a)
+    #17 0x70386882a9d7 in __libc_start_main (/usr/lib/x86_64-linux-gnu/libc.so.6+0x2a9d7) (BuildId: 86304dcc94791043688c314c38955023b3ccc64a)
+    #18 0x5593ced86994 in _start (/home/runner/work/havne/havne/build-fuzz/fuzz/fuzz_conversation+0x56994) (BuildId: 8d0d32d7d41afe148502e24ee038f16ce02eca96)
+
+NOTE: libFuzzer has rudimentary signal handlers.
+      Combine libFuzzer with AddressSanitizer or similar for better crash reports.
+SUMMARY: libFuzzer: deadly signal
+MS: 2 InsertRepeatedBytes-ChangeBinInt-; base unit: 0c7f2635922fc077bb2ba1e3c07a975819e272ef
+0x99,0x0,0x3,0x0,0x0,0xfd,0xff,0xf3,0xf3,0xf3,0xff,0xfb,0x0,0x0,0xc,0xc,0xc,0x0,0x94,0x1d,0x3,0xe5,0xe5,0x36,0x0,0x0,0x0,0xe5,0xc,0xc,0xc,0x99,0x0,0x1d,0x1d,0xe5,0x1d,0x1d,0x3,0xe5,0x1d,0x36,0x0,0x0,0x0,0xfd,0xff,0xff,0xff,0xe5,0xe5,0xe5,0x0,0x0,0xe5,0xe5,0xe5,0x0,0x0,0x0,0x3f,0xc,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xc,0xc,0xc,0x71,0x71,0x71,0x71,0x71,0x71,0x71,0x71,0xc,0xc,0xc,0xc,0xc,
+\231\000\003\000\000\375\377\363\363\363\377\373\000\000\014\014\014\000\224\035\003\345\3456\000\000\000\345\014\014\014\231\000\035\035\345\035\035\003\345\0356\000\000\000\375\377\377\377\345\345\345\000\000\345\345\345\000\000\000?\014\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\014\014\014qqqqqqqq\014\014\014\014\014
+artifact_prefix='artifacts/fuzz_conversation-'; Test unit written to artifacts/fuzz_conversation-crash-9ab1c73f3f47a9c972fe0c356334cafd6228108d
+Base64: mQADAAD9//Pz8//7AAAMDAwAlB0D5eU2AAAA5QwMDJkAHR3lHR0D5R02AAAA/f///+Xl5QAA5eXlAAAAPwz/////////////////////////////////////////////////////////////////////////////////////////////DAwMcXFxcXFxcXEMDAwMDA==
+stat::number_of_executed_units: 6138
+stat::average_exec_per_sec:     1534
+stat::new_units_added:          416
+stat::slowest_unit_time_sec:    0
+stat::peak_rss_mb:              382

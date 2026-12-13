@@ -1,0 +1,99 @@
+"""The task text of a lane's brief for fixing a pull request, from gh, git and the review records, read-only (ADR-0070)."""
+
+import json
+
+from agent_tools import ci, lane_config, owner, review
+from agent_tools.logtext import shorten
+from agent_tools.runlog import fit
+from tasks.board import TaskError
+
+TASK_BYTES = 2000
+CUT_NOTE_BYTES = 110
+ITEMS_SHOWN = 8
+JOBS_SHOWN = 4
+CLAIM_CHARS = 90
+ERROR_CHARS = 150
+FIX_CHARS = 230
+MAIN = "main"
+FAILS = (ci.CiError, review.ReviewError, owner.OwnerError, lane_config.LaneConfigError, TaskError,
+         OSError, ValueError, KeyError, TypeError, json.JSONDecodeError)
+
+
+def _why(exc: Exception) -> str:
+    return shorten(" ".join(str(exc).split()), 100)
+
+
+def item_lines(proj, answer: owner.Answer) -> list[str]:
+    """The review items that hold at the head: severity, file:line and the claim's first words."""
+    try:
+        rep = review.report(proj.github, answer.pr, answer.state, review.repo_at(proj, answer.head))
+    except FAILS as exc:
+        return [f"review items: not read ({_why(exc)})"]
+    held = sorted((i for i in rep.items if i.state == review.HOLDS), key=lambda i: i.severity != "blocker")
+    if not held:
+        return ["review items: none hold at the head"]
+    out = [f"review items holding at the head ({len(held)}):"]
+    out += [f"- {i.severity} {i.file}:{i.line}: {shorten(i.claim, CLAIM_CHARS)}" for i in held[:ITEMS_SHOWN]]
+    if len(held) > ITEMS_SHOWN:
+        out.append(f"- ... {len(held) - ITEMS_SHOWN} more: agent_tools review {answer.pr}")
+    return out
+
+
+def _main_red(gh: ci.Gh, flow: ci.Flow) -> tuple[set[str], str]:
+    """The failing job names of the workflow's newest push run on main when it is red, and its sha8."""
+    runs = (gh.json(f"actions/runs?branch={MAIN}&event=push&per_page=30") or {}).get("workflow_runs") or []
+    on_main = next((f for f in ci.flows(runs) if f.name == flow.name), None)
+    if on_main is None or not on_main.red_now:
+        return set(), ""
+    jobs, _ = ci.run_jobs(gh, on_main.newest)
+    return {j.name for j in jobs}, (on_main.newest.get("head_sha") or "")[:8]
+
+
+def ci_lines(proj, answer: owner.Answer, run=None) -> list[str]:
+    """The red jobs with their first error, each marked when the same job is red on main."""
+    try:
+        gh = ci.Gh(proj.github, run)
+        rep = ci.report(gh, answer.pr)
+        red = [f for f in rep.flows if f.red_now]
+        if not red:
+            running = any(f.newest.get("status") != "completed" for f in rep.flows)
+            return ["ci: " + ("running, nothing red now" if running else "green" if rep.flows else "no runs yet")]
+        out, shown = ["ci red now:"], 0
+        for flow in red:
+            try:
+                names, sha = _main_red(gh, flow)
+                note = ""
+            except FAILS as exc:
+                names, sha, note = set(), "", f" (main not read: {_why(exc)})"
+            jobs = flow.jobs or [None]
+            for job in jobs:
+                shown += 1
+                if shown > JOBS_SHOWN:
+                    continue
+                text = (f"{job.name}: {job.line}" if job else f"{flow.name} red, jobs not read")
+                mark = f" [also red on main at {sha}]" if job and job.name in names else note
+                out.append(f"- {shorten(text, ERROR_CHARS)}{mark}")
+        if shown > JOBS_SHOWN:
+            out.append(f"- ... {shown - JOBS_SHOWN} more: agent_tools ci {answer.pr}")
+        return out
+    except FAILS as exc:
+        return [f"ci: not read ({_why(exc)})"]
+
+
+def task(proj, number: int, run=None) -> str:
+    """The pull request's facts as a task for the lane that fixes it; a part that cannot be read says so."""
+    try:
+        answer = owner.find(proj, number, run, run)
+    except FAILS as exc:
+        raise lane_config.LaneConfigError(f"cannot read pull request #{number}: {_why(exc)}") from None
+    if answer.state != "open":
+        raise lane_config.LaneConfigError(f"pull request #{number} is {answer.state}: there is nothing to fix")
+    head = [f"fix pull request #{number} {shorten(answer.title, 100)} (branch {answer.branch}, head {answer.head[:8]}).",
+            f"worktree: {owner.where(answer)}"]
+    if any(h.how == "branch" for h in answer.holders) and not answer.cross_repo:
+        head.append(f"fix: {shorten(owner.fix(answer), FIX_CHARS)}")
+    body = item_lines(proj, answer) + ci_lines(proj, answer, run)
+    out, cut = fit(head, body, TASK_BYTES - CUT_NOTE_BYTES)
+    if cut:
+        out.append(f"... {cut} more lines: agent_tools review {number} and ci {number}")
+    return "\n".join(out)

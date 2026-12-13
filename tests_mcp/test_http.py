@@ -395,6 +395,7 @@ class TokenStoreTests(HttpTestCase):
         added = run("add", "ci", "--scope", "read")
         self.assertEqual(added.returncode, 0, added.stderr)
         token = added.stdout.strip().splitlines()[-1]
+        self.assertIn("paste the last line into the Bearer token box", added.stdout)
         self.assertEqual(TokenStore(self.tmp / "cli.json").verify(token)["id"], "ci")
         self.assertIn("ci\tread", run("list").stdout)
         self.assertEqual(run("revoke", "ci").returncode, 0)

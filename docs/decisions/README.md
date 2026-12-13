@@ -54,11 +54,12 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
-How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, and the standing rule that permits it.
+How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, and how a red main is told apart from the author's red.
 
 - Approve at Green After a Hand Check (0044)
 - Approve at Green Watches Until the Checks Settle (0048)
 - Approve at Green Only Under a Signed Standing Rule (0063)
+- A Red Main Is Announced Once and Told Apart From the Author's Red (0082)
 
 ## [MCP Server](mcp-server.md)
 
@@ -105,6 +106,7 @@ How a large pull request read is split into parts for a worker that reads in par
 - Split Reads for a Worker That Reads Large Diffs in Part (0025)
 - Split Parts Held for the Split Rule's Pattern (0033)
 - A Split Read's Later Parts Name the Always Files Once (0037)
+- A Pool Read Shows the Index Context Marked as Context (0076)
 
 ## [Task Board Workers](task-board-workers.md)
 
@@ -115,10 +117,12 @@ The headless worker pool's budget, ledger and and reply parsing.
 - The Pool Keeps the Replies the Parser Discarded (0064)
 - The Pool's Shadow-Only Mode Reads Shadow-Copied Heads Under a Sample Cap (0072)
 - The Pool Can Read Through an OpenAI-Compatible Endpoint, Priced From Tokens (0074)
+- The Pool Can Read Heads With No Shadow Copy Through a Side Route (0077)
+- Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route (0080)
 
 ## [Agent Tools](agent-tools.md)
 
-The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check and a lane's start footer and coordination row.
+The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check, a lane's start footer and coordination row and the lane and worktree holding a pull request's branch.
 
 - Deterministic Tools for Hosted Agents (0007)
 - The Usage Log Names Its Caller (0053)
@@ -126,6 +130,10 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - The Tests a Change Names (0041)
 - Whether a Change Only Moves Lines (0046)
 - A Lane's Start Footer and One Coordination Row, Without a Model (0070)
+- A Project's Cheap CI Checks Run Locally Before a Push (0078)
+- Which Lane and Worktree Hold a Pull Request's Branch (0079)
+- One Digest of a Coordinator Round (0081)
+- A Fuzz Crash From CI's Artifact in About One Kilobyte (0083)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 

@@ -520,8 +520,8 @@ class Board:
     def _claim(self, task: dict, worker: str) -> dict:
         try:
             proj = self._project(task["project"])
-            checkout, made = _claim_checkout(proj, task["commit"])
             tracked = [p for p in task["files"] if proj.tracked(task["commit"], p)]
+            checkout, made = _claim_checkout(proj, task["commit"], tracked)
             dirty = proj.dirty(checkout, tracked)
             if dirty:
                 raise TaskError(f"the checkout has changes to {', '.join(dirty)}; "
@@ -728,15 +728,21 @@ def _lock_file(lock: Path, busy: str):
         lock.unlink(missing_ok=True)
 
 
-def _claim_checkout(proj: Project, commit: str) -> Tuple[Path, bool]:
-    """The checkout at the commit, else a detached worktree made for it when
-    the project names a worktrees folder; whether one was made."""
+def _claim_checkout(proj: Project, commit: str, tracked: List[str]) -> Tuple[Path, bool]:
+    """The checkout at the commit when it has no changes to the tracked files,
+    else the claim's own detached worktree there (made if missing) when the
+    project names a worktrees folder; whether the claim's worktree is used."""
     try:
-        return proj.checkout(commit), False
+        checkout = proj.checkout(commit)
+        if proj.worktrees is None or not proj.dirty(checkout, tracked):
+            return checkout, False
     except ProjectError:
         if proj.worktrees is None:
             raise
-    return proj.add_worktree(commit, CLAIM_WORKTREE.format(head=commit[:12])), True
+    own = proj.root / proj.worktrees / CLAIM_WORKTREE.format(head=commit[:12])
+    if own.is_dir():
+        return own.resolve(), True
+    return proj.add_worktree(commit, own.name), True
 
 
 def _fallback(task: dict) -> Optional[dict]:

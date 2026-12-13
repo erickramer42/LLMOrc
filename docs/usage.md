@@ -57,7 +57,7 @@ Tools: `review_diff`, `get_decision`, `list_decisions`, `cancel_review`,
 `verify_findings`, and the board's `list_tasks`, `claim_task`,
 `submit_result`, `rules_for_paths`, `new_worker_name`. Over HTTP the server adds
 `/metrics`, `/healthz`, `/readyz`, a REST API under `/api`, and the
-dashboard at `/ui/` (build it with `cd web && npm ci && npm run build`).
+dashboard at `/ui/` (build it with `cd web && npm ci && npm run build`; the server logs a warning when `web/dist` is older than `web/src`). `python -m mcp_server token add <id> --scope admin` prints how to paste the token into the dashboard's token box; the Costs page needs the `admin` scope.
 Limits, scopes, tenants and the audit log are in
 [ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits) and
 [ADR-0012](decisions/mcp-server.md#adr-0012-tenancy-for-the-mcp-server); clients tried are in
@@ -112,8 +112,8 @@ Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 
 python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews
 python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post a read of a pull request
 python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files
-python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on
-python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json]   # posted reviews, blockers and how they ended, cost, waits, lapsed reads, from the stored records
+python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on; a failed check also red on main is labeled main's (ADR-0082)
+python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json] [--main-ref REF] [--escape-labels FILE]   # posted reviews, blockers and how they ended, cost, waits, lapsed reads, and later fix commits that touch an approved pull request's lines (fetches origin/<branch> first; candidates; escapes only from the labels file, labeled per pull request and fix)
 python -m tasks pr-watch-health --project <name>             # exit 1 with the problems
 python -m tasks pr-review --project <name> --pr <n> --refuted "N=how"        # a finding shown wrong by hand
 python -m tasks pr-review --project <name> --pr <n> --read-in-full all --how "..."
@@ -122,8 +122,10 @@ python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # o
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap
 python -m tasks worker-pool-health --project <name>                          # exit 1 with the problems; the budget line
 python -m tasks tribunal-worker --project <name>                             # a local debate answers one read held for tribunal*
+python -m tasks merge-review --project <name> [--since ISO] [--ref origin/main] [--dry-run]   # one cold read of each commit merged in the last day
 python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a second model's check of stored blockers
 python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
+python scripts/run_tasks.py ci-watch --project <name>                         # one pass: CI results to their waiters; one inbox line when main turns red and when it is green again (ADR-0082)
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
 python scripts/main_pull.py                                                   # CI-gated pull of the serving checkout
 python scripts/main_pull.py --when-green --session <inbox>                  # detached: wait on CI, pull if green and unclaimed, tell the session
@@ -167,6 +169,17 @@ call with no counts from the prompt's bytes and the command's `--max-tokens`,
 which that field requires with a price table
 ([ADR-0074](decisions/task-board-workers.md#adr-0074-the-pool-can-read-through-an-openai-compatible-endpoint-priced-from-tokens)).
 
+`"uncopied_route"` in the `pool` entry (`command` with `--max-tokens N`, `model`,
+`prices`, `"estimate_from_prompt": true`, `daily_usd`) reads, while the shadow-only
+mode is on, the heads with no shadow copy through a hosted endpoint under its own day
+cap, never a copied head
+([ADR-0077](decisions/task-board-workers.md#adr-0077-the-pool-can-read-heads-with-no-shadow-copy-through-a-side-route)).
+`merge-review` reads each merged commit once through that route's command and
+model, whatever the shadow-only mode, under `"merge_review": {"daily_usd": 5}`
+in the `pool` entry, its own ledger key; it posts nothing, keeps a record per
+merge and a dated digest, and sends one inbox line when it finds anything
+([ADR-0080](decisions/task-board-workers.md#adr-0080-each-commit-merged-to-the-main-line-gets-one-cold-read-through-the-side-route)).
+
 Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):
 
@@ -175,6 +188,8 @@ schtasks /Create /TN "llmorch pr-watch <name>" /SC MINUTE /MO 5 /RU %USERNAME% /
   /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" pr-watch-service --project <name> --drafts"
 schtasks /Create /TN "llmorch worker-pool <name>" /SC MINUTE /MO 2 /F ^
   /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" worker-pool --project <name>"
+schtasks /Create /TN "llmorch merge-review <name>" /SC DAILY /ST 02:30 /F ^
+  /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" merge-review --project <name>"
 schtasks /Create /TN "llmorch ci-watch <name>" /SC MINUTE /MO 1 /F ^
   /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" ci-watch --project <name>"
 schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
@@ -201,7 +216,10 @@ Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-determ
 [ADR-0059](decisions/agent-tools-fixes.md#adr-0059-a-pull-requests-fix-applied) for `fix-pr`,
 [ADR-0060](decisions/agent-tools-github.md#adr-0060-a-tests-or-jobs-ci-history-on-a-branch) for `flake-history`,
 [ADR-0061](decisions/agent-tools-fixes.md#adr-0061-restacking-a-branch-after-its-parent-squash-merged) for `restack`,
-[ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`,
+[ADR-0078](decisions/agent-tools.md#adr-0078-a-projects-cheap-ci-checks-run-locally-before-a-push) for `precheck`,
+[ADR-0079](decisions/agent-tools.md#adr-0079-which-lane-and-worktree-hold-a-pull-requests-branch) for `owner`,
+[ADR-0081](decisions/agent-tools.md#adr-0081-one-digest-of-a-coordinator-round) for `round`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -229,7 +247,13 @@ python -m agent_tools flake-history <case|job> [--branch main] [--runs 10] [--pr
 python -m agent_tools restack <branch> [--onto main] [--name N] [--project P]   # a stacked branch replayed onto main without the commits a squash merge already put there: kept and dropped commits, the first conflict's files, the old pull request; a dry run
 python -m agent_tools restack <branch> --apply   # pushes the replay to a fresh branch (no force, never main) and opens a pull request with the old title and body; never closes the old one
 python -m agent_tools brief --lane <name> --task-file <file> [--project <name>]   # the lane's start footer from the profile's lanes.json: the template with the lane, the task and the tools checkout; no model
+python -m agent_tools brief --lane <name> --pr <number> [--project <name>]   # the same footer with the task built from an open pull request, read only: branch, head, the worktree holding it, holding review items as file:line, red CI jobs with their first error and whether main is red too; at most 2,000 bytes; exclusive with --task-file
+python -m agent_tools fuzz <N|#N|url|run id> [--project <name>] [--harness H] [--out DIR] [--json]   # a red fuzz job's crash from CI's artifact, read only through gh: harness, unit size and hex head, the verdict, the harness's own stack frames and the command that reruns the saved unit; at most 1,300 bytes; reads the project's fuzz.json
+python -m agent_tools fuzz <pr> --rerun [--checkout <dir>] [--timeout S]   # builds the harness in a checkout at the run's commit on WSL or Linux and runs the unit; names what is missing instead of building a toolchain
+python -m agent_tools owner <pr> [--project <name>]   # five lines: the pull request's branch and head, the worktrees holding the branch or detached at the head (locked, dirty), the lanes naming it in the coordination file, the fix when a worktree blocks a checkout; read only
+python -m agent_tools round [--project <name>]   # one digest under 1.5 KB for a coordinator round: the coordination file's Now and Sessions, the action queue, each open pull request's head, review, holding items and first CI error, main's push CI, and the file's drift from GitHub; a failed part says so; read only
 python -m agent_tools board set-row <key> <text> [--project <name>] [--apply] [--dry-run]   # one row of the coordination table, found by its first cell, replaced in place; refuses an unknown key or a file past its line limit; a tracked file is a dry run until --apply
+python -m agent_tools precheck [<base>..<head>] [--project <name>] [--repo <checkout>]   # no range: origin/main..HEAD; a local base behind its origin/ ref is read from the remote and said so; the project's cheap CI checks run locally: its docs, comment and file-length scripts from ci.yml's lines, and clang-tidy on the changed C++; one line per check; head is the checkout's HEAD
 ```
 
 Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2 for each):
@@ -240,6 +264,7 @@ Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2
 - `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start.
 - `review`: 1 when an open item holds at the head; 2 when no review is posted.
 - `affected`: 1 when a changed file names no test.
+- `precheck`: 1 when a check fails or cannot run (clang-tidy or its compile database missing included), 2 when the repository or range cannot be read.
 - `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows.
 - `conflicts`: 1 when the merge conflicts.
 - `prs`: 0, or 2 when `gh`, the records or the project cannot answer.

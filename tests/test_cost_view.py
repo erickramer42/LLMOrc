@@ -32,8 +32,9 @@ def stamp(minutes_before_now):
     return (NOW - timedelta(minutes=minutes_before_now)).strftime(cost_view.STAMP)
 
 
-def task(name, created, claim=None, state="done", expired=(), project="demo"):
+def task(name, created, claim=None, state="done", expired=(), project="demo", finished=None):
     return name, {"task_id": name, "project": project, "state": state, "created_utc": stamp(created),
+                  "attempts": [], **({"finished_utc": stamp(finished)} if finished else {}),
                   "claim": claim and {"worker": claim[0], "claimed_utc": stamp(claim[1])},
                   "claims": [{"worker": w, "claimed_utc": stamp(at), "expired_utc": stamp(at - 60)}
                              for w, at in expired]}
@@ -71,6 +72,13 @@ class CostViewTests(unittest.TestCase):
                           ("strong-1", "A", 1, 0, 6.0)])
         self.assertEqual((view["spent_usd"], view["reads"]), (21.5, 4))
 
+    def test_the_side_routes_spend_shows_in_the_day_but_not_against_the_pools_cap(self):
+        self.ledger(read("2026-12-04", 4.0), {**read("2026-12-04", 9.0, model="side-1"),
+                                              "route": pool_budget.ROUTE})
+        day = cost_view.pool(self.board, "demo", NOW.astimezone().date(), 1)["days"][0]
+        self.assertEqual((day["spent_usd"], day["stage"]), (13.0, pool_budget.OPEN))
+        self.assertNotIn("route_usd", day)
+
     def test_a_damaged_ledger_line_is_named_not_skipped(self):
         path = pool_budget.ledger_path(self.board, "demo")
         self.ledger(read("2026-12-04", 1.0))
@@ -81,7 +89,7 @@ class CostViewTests(unittest.TestCase):
 
     def test_time_to_first_claim_and_reads_by_worker_family(self):
         rows = [task("a", 30, ("demo-pool-aaaaaa", 20)),
-                task("b", 100, ("stdio", 10), expired=[("demo-pool-bbbbbb", 90)]),
+                task("b", 100, ("stdio-2c60d0fd785d401f", 10), expired=[("demo-pool-bbbbbb", 90)]),
                 task("c", 50, ("demo-sub-12", 46), state="withdrawn"),
                 task("d", 40, None, state="open"),
                 task("e", 20, ("stdio", 10), project="other"),
@@ -98,6 +106,82 @@ class CostViewTests(unittest.TestCase):
                                                           "p90_minutes": 10.0})
         self.assertEqual(claim["all"]["n"], 3)
         self.assertEqual(claim["open_now"], {"n": 1, "median_minutes": 40.0, "p90_minutes": 40.0})
+
+    def write(self, *rows):
+        for name, record in rows:
+            (self.board.dir / f"task_{name}.json").write_text(json.dumps(record), encoding="utf-8")
+
+    def test_free_reads_per_day_are_priced_at_the_pool_median_and_labeled_an_estimate(self):
+        today = pool_budget.day_of(NOW)
+        self.ledger(read(today, 2.0), read(today, 4.0), read(today, 10.0, outcome="error"))
+        self.write(task("a", 300, ("demo-pool-aaaaaa", 200), finished=10),
+                   task("b", 300, ("stdio-2c60d0fd785d401f", 200), finished=20),
+                   task("c", 2000, ("stdio-0123456789abcdef", 1900), finished=1200),
+                   task("d", 300, ("tribunal-1a2b3c4d5e6f7a8b", 200), finished=30),
+                   task("e", 300, ("stdio", 200), state="failed", finished=40))
+        got = cost_view.view(self.board, "demo", 2, NOW)
+
+        def local(minutes):
+            return (NOW - timedelta(minutes=minutes)).astimezone().date().isoformat()
+        free = {}
+        for minutes in (20, 1200, 30):
+            free[local(minutes)] = free.get(local(minutes), 0) + 1
+        saved = got["saved"]
+        self.assertTrue(saved["estimate"])
+        self.assertEqual(saved["basis"]["median_usd_per_done_pool_read"], 3.0)
+        self.assertEqual(saved["basis"]["pool_reads_priced"], 2)
+        self.assertIn("estimate", saved["basis"]["text"])
+        self.assertEqual({r["day"]: r["free_reads"] for r in saved["per_day"] if r["free_reads"]}, free)
+        self.assertEqual((saved["free_reads"], saved["total_usd"]), (3, 9.0))
+        by_day = {r["day"]: r["by_family"] for r in got["board"]["reads_per_day"]}
+        self.assertEqual(by_day[local(10)]["demo-pool"], 1)
+        self.assertEqual(sum(n for fam in by_day.values() for f, n in fam.items() if f == "stdio"), 2)
+        self.assertEqual(sum(n for fam in by_day.values() for f, n in fam.items() if f == "tribunal"), 1)
+        self.assertEqual(len(got["board"]["reads_per_day"]), 2)
+
+    def test_projects_name_the_first_pooled_one_as_the_default_and_a_missing_file_is_named(self):
+        self.assertEqual(cost_view.projects(self.board),
+                         {"projects": [{"name": "demo", "pool": True}], "default": "demo"})
+        self.board.projects_file.write_text(json.dumps({"projects": {"b": {}, "a": {}}}), encoding="utf-8")
+        self.assertEqual(cost_view.projects(self.board)["default"], "a")
+        self.board.projects_file.write_text(json.dumps({"projects": {}}), encoding="utf-8")
+        self.assertEqual(cost_view.projects(self.board), {"projects": [], "default": None})
+        self.board.projects_file.unlink()
+        with self.assertRaisesRegex(TaskError, "not a projects file"):
+            cost_view.projects(self.board)
+
+    def test_with_no_pool_read_in_the_window_nothing_is_priced(self):
+        self.write(task("b", 300, ("stdio-2c60d0fd785d401f", 200), finished=20))
+        saved = cost_view.view(self.board, "demo", 2, NOW)["saved"]
+        self.assertEqual((saved["free_reads"], saved["total_usd"], saved["basis"]["pool_reads_priced"]),
+                         (1, None, 0))
+        self.assertTrue(all(r["saved_usd"] is None for r in saved["per_day"]))
+
+    def test_worker_names_lose_their_per_read_and_per_session_suffix(self):
+        for name, family in (("demo-pool-abc123", "demo-pool"), ("demo-sub-12", "demo-sub"),
+                             ("stdio-2c60d0fd785d401f", "stdio"), ("stdio", "stdio"),
+                             ("tribunal-1a2b3c4d5e6f7a8b", "tribunal"), ("lumo-stdio", "lumo-stdio")):
+            with self.subTest(name=name):
+                self.assertEqual(cost_view.worker_family(name), family)
+
+    def test_sessions_read_the_folder_and_each_project_folder_under_it_and_no_deeper(self):
+        def call(msg_id):
+            return json.dumps({"type": "assistant", "timestamp": "2026-12-04T15:00:00Z",
+                               "message": {"id": msg_id, "model": "m-1", "content": [],
+                                           "usage": {"output_tokens": 1_000_000}}}) + "\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "proj" / "s2" / "nested").mkdir(parents=True)
+            (root / "s1.jsonl").write_text(call("a"), encoding="utf-8")
+            (root / "proj" / "s2.jsonl").write_text(call("b"), encoding="utf-8")
+            (root / "proj" / "s2" / "nested" / "deeper.jsonl").write_text(call("c"), encoding="utf-8")
+            (root / "prices.json").write_text(json.dumps({"prices": {"m-": {
+                "input": 1.0, "output": 2.0, "cache_read": 0.1}}}), encoding="utf-8")
+            view = cost_view.Sessions(root, root / "prices.json").view(2, NOW)
+        self.assertEqual(view["transcripts"], 2)
+        self.assertEqual(sorted((r["session"], r["project"], r["estimate_usd"])
+                                for r in view["top_sessions"]),
+                         [("s1", "", 2.0), ("s2", "proj", 2.0)])
 
     def test_each_measured_figure_is_in_its_adr_0002_section(self):
         text = "".join(p.read_text(encoding="utf-8") for p in sorted(ADR_SECTIONS.glob("measurements*.md")))

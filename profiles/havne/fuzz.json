@@ -1,0 +1,12 @@
+{
+  "job": "fuzz",
+  "artifact": "fuzz-artifacts",
+  "unit_dir": "artifacts",
+  "log_dir": "fuzz-logs",
+  "failed_file": "failed",
+  "build": [
+    "cmake -B build-fuzz -DCMAKE_BUILD_TYPE=RelWithDebInfo -DHAVNE_BUILD_CORE_ONLY=ON -DBUILD_TESTING=OFF -DECUIO_BUILD_FUZZERS=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++",
+    "cmake --build build-fuzz --target {harness}"
+  ],
+  "run": "./build-fuzz/fuzz/{harness} {unit}"
+}

@@ -147,6 +147,24 @@ class CiRulesTest(unittest.TestCase):
                                  rule)
 
 
+class WaiversTest(unittest.TestCase):
+    def test_known_flakes_forms(self):
+        cases = [
+            ("added, expiry, note", "A.b 2026-12-08 2026-12-12 port reuse, issue 41\n",
+             {"A.b": ("2026-12-12", "port reuse, issue 41")}),
+            ("case, until, id", "A.b  2026-12-12  w1\n", {"A.b": ("2026-12-12", "w1")}),
+            ("both forms and a comment", "# header\nA.b 2026-12-08 2026-12-12 timing race\n"
+             "C.d 2026-12-10 w2\n", {"A.b": ("2026-12-12", "timing race"),
+                                     "C.d": ("2026-12-10", "w2")}),
+            ("two dates and no note", "A.b 2026-12-08 2026-12-12\n", {}),
+            ("a bad date", "A.b soon 2026-12-12 note\n", {}),
+            ("no text", None, {}),
+        ]
+        for why, text, want in cases:
+            with self.subTest(why):
+                self.assertEqual(fix_pr.waivers(text), want)
+
+
 class PlanTest(unittest.TestCase):
     def plan(self, f):
         return fix_pr_plan.plan(f, CFG, "2026-12-06")

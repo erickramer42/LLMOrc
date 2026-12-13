@@ -230,6 +230,18 @@ class ClaimTests(BoardTestCase):
         with self.assertRaisesRegex(TaskError, "changes to core/a.cpp"):
             self.board.claim(self.post(), "lumo")
 
+    def test_a_dirty_checkout_at_the_commit_gives_the_claim_its_own_worktree(self):
+        data = json.loads(self.projects.read_text(encoding="utf-8"))
+        data["projects"]["demo"]["worktrees"] = "trees"
+        self.projects.write_text(json.dumps(data), encoding="utf-8")
+        task_id = self.post()
+        (self.work / "core" / "a.cpp").write_text(BASE, encoding="utf-8")
+        tree = Path(self.board.claim(task_id, "lumo")["checkout"])
+        self.assertEqual((tree.name, _git(tree, "status", "--porcelain")),
+                         (f"board-claim-{self.head[:12]}", ""))
+        self.assertEqual(self.board.claim(task_id, "lumo")["checkout"], str(tree))
+        self.assertEqual((self.work / "core" / "a.cpp").read_text(encoding="utf-8"), BASE)
+
     def test_only_one_worker_holds_a_claim(self):
         task_id = self.post()
         first = self.board.claim(task_id, "lumo")

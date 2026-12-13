@@ -150,7 +150,7 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
   or `abi` pull request is never approved from one side: a COMMENT says both must answer. A push withdraws either side.
   `frozen_from` freezes a file only when both sides marked it full.
 - *The pool's quote check.* Before it answers, the worker pool checks each item's quote against the file text it gave
-  the model and returns those it cannot find once, naming each (prompt `wp5`).
+  the model and returns those it cannot find once, naming each (prompt `wp6`).
 - *Blocker checks.* With `"check_blockers": true` in the project's `pool` entry, `pr-watch` posts, once a read is done
   and before its review, a `second_read` per new blocker that holds (and per blocker a scoped full read adds): the
   claim, file, quote, the read's other changed files the claim names, and a question saying a reviewer raised it, held
@@ -258,8 +258,8 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
 - `<name>.ci_waiters.jsonl` holds `{"session": <inbox file path>, "branch", "sha" (full lowercase), "run_id"?,
   "registered_utc"}`; `python -m tasks ci-wait` checks the fields, stamps the time and appends under the CI lock
   (waiting up to 30 seconds for a running pass), right after the push.
-- `python -m tasks ci-watch --project <name>`, run every minute by a scheduled task, is one pass under `<name>.ci.lock`.
-  With no waiter it asks GitHub nothing; else per waited branch it requests `actions/runs?branch=<branch>&per_page=100`
+- `python -m tasks ci-watch --project <name>`, run every minute by a scheduled task, is one pass under `<name>.ci.lock`,
+  then main's pass (ADR-0082). With no waiter the first asks GitHub nothing; else per waited branch it requests `actions/runs?branch=<branch>&per_page=100`
   with `If-None-Match` set to the last ETag, kept with its runs in `<name>.ci_runs.json` (a 304 reuses them). A waiter's
   runs are the newest of each workflow at its commit, or its `run_id` alone. Once each has completed it sends `CI <run
   ids> <branch>@<sha12>: green` or `: red: <failed jobs>` (`run <id> <conclusion>` for a failed run with no failed job),
@@ -277,5 +277,5 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
   one-minute cadence there would multiply calls and hold its lock longer.
 
 **Versions.** `review_rules` `r11`; blocker checks `bc1`; `second_read` `sr3`; `large_diff_read` `ld9` (the board keeps
-earlier instructions for reads in flight); the pool's prompt `wp5`. No rule here changes the board's checks or
+earlier instructions for reads in flight); the pool's prompt `wp6`. No rule here changes the board's checks or
 `JUDGE_VERSION`.

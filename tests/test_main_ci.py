@@ -1,0 +1,202 @@
+"""Tests of main's red streaks (ADR-0082): one line when main turns red naming the merge, one when it is green again, and pr-actions' label for a red main shares."""
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import main_ci, pr_actions, pr_notify  # noqa: E402
+from tasks import __main__ as cli  # noqa: E402
+from tasks.board import Board  # noqa: E402
+from tasks.pr_github import GitHub  # noqa: E402
+
+A, B, C, D = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+T0 = datetime(2026, 12, 12, 9, 0, tzinfo=timezone.utc)
+LOG = ("2026-12-12T09:00:00.0000000Z ##[group]Run ./fuzz.sh\n"
+       "2026-12-12T09:00:00.0000000Z ##[endgroup]\n"
+       "2026-12-12T09:00:01.0000000Z ##[error]fuzz_parser: crash on input 3\n")
+
+
+def run(rid, sha, minute, conclusion="success", flow=1, status="completed"):
+    return {"id": rid, "workflow_id": flow, "name": f"wf{flow}", "head_sha": sha,
+            "status": status, "conclusion": conclusion if status == "completed" else None,
+            "created_at": f"2026-12-12T09:{minute:02d}:00Z", "run_attempt": 1,
+            "event": "push", "display_title": f"commit {sha[:4]}"}
+
+
+def job(jid, name, conclusion="failure"):
+    return {"id": jid, "name": name, "status": "completed", "conclusion": conclusion,
+            "steps": [{"name": "Run ./fuzz.sh", "conclusion": conclusion}]}
+
+
+class FakeGh:
+    """Stands in for subprocess.run of gh: main's push runs with an ETag that
+    answers 304 while unchanged, each run's jobs, job logs and a commit's pulls."""
+
+    def __init__(self):
+        self.runs, self.jobs, self.logs, self.pulls, self.calls = [], {}, {}, {}, []
+
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+        self.calls.append(list(args))
+        path = args[-1]
+        if "/jobs?" in path:
+            jobs = self.jobs[int(path.split("/runs/")[1].split("/")[0])]
+            return self.ok(json.dumps({"total_count": len(jobs), "jobs": jobs}))
+        if path.endswith("/logs"):
+            return self.ok(self.logs[int(path.split("/jobs/")[1].split("/")[0])])
+        if "/pulls?" in path:
+            return self.ok(json.dumps(self.pulls.get(path.split("/commits/")[1][:40], [])))
+        assert "actions/runs?branch=main&event=push&" in path, path
+        body = json.dumps({"total_count": len(self.runs), "workflow_runs": self.runs})
+        etag = f'W/"{hashlib.sha1(body.encode()).hexdigest()}"'
+        if f"If-None-Match: {etag}" in args:
+            return SimpleNamespace(returncode=1, stdout=b"HTTP/2.0 304 Not Modified\r\n\r\n",
+                                   stderr=b"gh: HTTP 304")
+        return self.ok(f"HTTP/2.0 200 OK\r\nEtag: {etag}\r\n\r\n{body}")
+
+    @staticmethod
+    def ok(text):
+        return SimpleNamespace(returncode=0, stdout=text.encode(), stderr=b"")
+
+
+class MainCiTestCase(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.inbox = self.tmp / "havne1.inbox.json"
+        self.projects = self.tmp / "projects.json"
+        self.projects.write_text(json.dumps({"projects": {"demo": {
+            "root": ".", "github": "o/demo", "notify": {"inbox_file": str(self.inbox)}}}}), encoding="utf-8")
+        self.board = Board(self.tmp / "records" / "tasks", self.projects)
+        pr_notify.write_inbox(self.inbox, {pr_notify.SOCKET_VAR: "pipe-havne1",
+                                           pr_notify.TOKEN_VAR: "tok"}, T0)
+        self.gh, self.sent, self.closed = FakeGh(), [], False
+        self.gh.jobs = {12: [job(501, "fuzz"), job(502, "lint", "success")], 13: [job(503, "fuzz")]}
+        self.gh.logs = {501: LOG, 503: LOG}
+        self.gh.pulls = {B: [{"number": 256, "title": "fuzz: grow the corpus",
+                              "merge_commit_sha": B, "merged_at": "2026-12-12T08:59:00Z"}]}
+
+    def send(self, address, data):
+        if self.closed:
+            raise FileNotFoundError(2, "gone")
+        self.sent += [json.loads(x)["message"]["content"]
+                      for x in data.decode("utf-8").splitlines()[1:]]
+
+    def poll(self):
+        with mock.patch.object(pr_notify, "send", side_effect=self.send):
+            return main_ci.poll(self.board, "demo", lambda: GitHub("o/demo", "tok", run=self.gh))
+
+
+class StreakTests(MainCiTestCase):
+
+    def test_the_latest_decided_commit_and_the_first_red_after_green(self):
+        cases = [
+            ("green", [run(11, A, 1)], (A, "green"), None),
+            ("red since the first red after green",
+             [run(10, "e" * 40, 0, "failure"), run(11, A, 1), run(12, B, 2, "failure"),
+              run(13, C, 3, "failure")], (C, "red"), B),
+            ("a running or canceled commit decides nothing",
+             [run(12, B, 2, "failure"), run(13, C, 3, "cancelled"), run(14, D, 4, status="queued")],
+             (B, "red"), B),
+            ("a rerun at a commit is its newest run",
+             [run(12, B, 2, "failure"), dict(run(15, B, 2), run_attempt=2)], (B, "green"), None),
+            ("one workflow red makes the commit red",
+             [run(11, A, 1), run(16, A, 1, "failure", flow=2)], (A, "red"), A),
+        ]
+        for name, runs, latest, first in cases:
+            with self.subTest(name):
+                got, got_first = main_ci.streak(runs)
+                self.assertEqual((got[0], got[1], got_first), (*latest, first))
+        self.assertEqual(main_ci.streak([run(14, D, 4, status="in_progress")]), (None, None))
+
+
+class NoticeTests(MainCiTestCase):
+
+    def test_a_red_streak_is_named_once_and_its_end_once(self):
+        red = (f"main red from {B[:12]}, merged in #256 fuzz: grow the corpus: "
+               "fuzz: fuzz_parser: crash on input 3")
+        self.gh.runs = [run(11, A, 1)]
+        self.assertEqual(self.poll(), [])
+        self.gh.runs.append(run(12, B, 2, "failure"))
+        self.assertEqual(self.poll(), [f"sent: {red}"])
+        self.gh.runs.append(run(13, C, 3, "failure"))
+        self.assertEqual(self.poll(), [])
+        asked = len(self.gh.calls)
+        self.assertEqual(self.poll(), [])
+        self.assertEqual(len(self.gh.calls), asked + 1)
+        self.gh.runs.append(run(14, D, 4))
+        self.assertEqual(self.poll(), [f"sent: main green again at {D[:12]} (red from {B[:12]})"])
+        self.assertEqual(self.poll(), [])
+        self.assertEqual(self.sent, [red, f"main green again at {D[:12]} (red from {B[:12]})"])
+
+    def test_main_green_at_the_first_look_sends_nothing(self):
+        self.gh.runs = [run(11, A, 1)]
+        self.assertEqual((self.poll(), self.sent), ([], []))
+
+    def test_a_red_no_pipe_takes_is_logged_once_and_sent_later(self):
+        self.gh.runs = [run(11, A, 1), run(12, B, 2, "failure")]
+        self.closed = True
+        self.assertEqual(self.poll(), ["main: unsent, pipe pipe-havne1 closed (FileNotFoundError)"])
+        self.assertEqual(self.poll(), [])
+        self.closed = False
+        self.assertEqual(len(self.poll()), 1)
+        self.assertEqual(self.poll(), [])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_ci_watch_runs_the_main_pass_beside_the_waiters(self):
+        self.gh.runs = [run(11, A, 1), run(12, B, 2, "failure")]
+        env = {"LLMORCH_RECORDS_DIR": str(self.tmp / "records"),
+               "LLMORCH_PROJECTS_FILE": str(self.projects), "LLMORC_GH_TOKEN": "tok"}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
+                mock.patch.object(cli, "GitHub", lambda repo, tok: GitHub(repo, tok, run=self.gh)), \
+                mock.patch.object(pr_notify, "send", side_effect=self.send):
+            code = cli.main(["ci-watch", "--project", "demo"])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual(len(json.loads(out.getvalue())["lines"]), 1)
+        self.assertTrue(self.sent[0].startswith(f"main red from {B[:12]}"))
+
+
+class LabelTests(MainCiTestCase):
+
+    def test_a_failed_check_main_shares_is_labeled_and_stays_red(self):
+        self.gh.runs = [run(11, A, 1), run(13, C, 3, "failure")]
+        self.poll()
+        main = main_ci.red_on_main(self.board, "demo")
+        self.assertEqual(main, {"sha": C, "jobs": ["fuzz"]})
+        item = {"key": "#258", "what": "pull", "pr": 258, "head": "e" * 40, "move": "author",
+                "need": "fix the failed checks and push", "since": "2026-12-12T07:00:00Z",
+                "state": "checks failed, the review is not posted: fuzz=failure, build=failure"}
+        later = datetime(2026, 12, 12, 9, 0, tzinfo=timezone.utc)
+        said = pr_actions.describe(item, later, main)
+        self.assertTrue(said.startswith("red: #258 waits on the author"), said)
+        self.assertTrue(said.endswith(f"; main's red, not the author's: fuzz also red on main "
+                                      f"at {C[:12]}"), said)
+        for name, state in (("another job failed", "checks failed, the review is not posted: "
+                                                   "fuzz-extra=failure"),
+                            ("not a checks line", "waiting on checks for the review: 2 queued")):
+            with self.subTest(name):
+                self.assertNotIn("main's red", pr_actions.describe(dict(item, state=state),
+                                                                   later, main))
+        self.gh.runs.append(run(14, D, 4))
+        self.poll()
+        self.assertIsNone(main_ci.red_on_main(self.board, "demo"))
+
+
+if __name__ == "__main__":
+    unittest.main()
