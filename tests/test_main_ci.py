@@ -280,6 +280,25 @@ class PushLineTests(MainCiTestCase):
                     again = self.streak_then(run(14, D, 4, "failure"), jobs, logs)
                     self.assertEqual(again, [f"sent: main still red at {D[:12]}, same failures"])
 
+    def test_a_rerun_of_the_red_commit_holds_the_red_state_until_it_finishes(self):
+        self.gh.runs = [run(11, A, 1), run(12, B, 2, "failure")]
+        self.assertEqual(len(self.poll()), 1)
+        self.gh.runs = [run(11, A, 1), dict(run(12, B, 2, status="queued"), run_attempt=2)]
+        self.assertEqual((self.poll(), self.poll()), ([], []))
+        self.gh.runs[1]["status"] = "in_progress"
+        self.assertEqual(self.poll(), [])
+        self.gh.runs[1] = dict(run(12, B, 2), run_attempt=2)
+        again = f"main green again at {B[:12]} (red from {B[:12]})"
+        self.assertEqual((self.poll(), self.poll(), self.sent[1:]), ([f"sent: {again}"], [], [again]))
+
+    def test_a_rerun_that_fails_again_tells_nothing_more(self):
+        self.gh.runs = [run(11, A, 1), run(12, B, 2, "failure")]
+        self.poll()
+        self.gh.runs[1] = dict(run(12, B, 2, status="queued"), run_attempt=2)
+        self.poll()
+        self.gh.runs[1] = dict(run(12, B, 2, "failure"), run_attempt=2)
+        self.assertEqual((self.poll(), len(self.sent)), ([], 1))
+
     def test_pushes_decided_between_passes_are_each_told_oldest_first(self):
         self.gh.runs = [run(11, A, 1)]
         self.poll()

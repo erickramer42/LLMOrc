@@ -194,6 +194,13 @@ def _red(gh: GitHub, state: dict, decided: list, i: int, runs: List[dict],
     return lines, _sent(lines)
 
 
+def _before(runs: List[dict], sha: str, first: Optional[str]) -> bool:
+    """True when sha was pushed before the streak's first red commit, so a rerun
+    of that commit still queued or running holds the red state."""
+    order = [s for s, _ in commits(runs)]
+    return first in order and sha in order and order.index(sha) > order.index(first)
+
+
 def _commit(gh: GitHub, state: dict, decided: list, i: int, runs: List[dict],
             inbox: Optional[Path]) -> Tuple[List[str], bool]:
     """The line for decided[i]; whether it went."""
@@ -201,6 +208,8 @@ def _commit(gh: GitHub, state: dict, decided: list, i: int, runs: List[dict],
     if said == RED:
         return _red(gh, state, decided, i, runs, inbox)
     was = state.get("streak") or {}
+    if was.get("red") and _before(runs, sha, was.get("first")):
+        return [], False
     if was.get("red") and was.get("announced"):
         text = f"main green again at {sha[:12]} (red from {was['first'][:12]})"
     else:
@@ -213,9 +222,12 @@ def _commit(gh: GitHub, state: dict, decided: list, i: int, runs: List[dict],
 
 def unreported(decided: list, state: dict) -> List[int]:
     """Indexes into decided of the commits decided since the last one told,
-    oldest first, at most CATCH_UP; the latest alone when none was told."""
-    seen = state.get("reported")
+    oldest first, at most CATCH_UP; the latest alone when none was told; the
+    last told commit again when a rerun changed its verdict."""
+    seen, told = state.get("reported"), state.get("told")
     at = next((i for i, (sha, _, _) in enumerate(decided) if sha == seen), None)
+    if at is not None and told and decided[at][1] != told:
+        at += 1
     return list(range(min(1 if at is None else at, CATCH_UP) - 1, -1, -1))
 
 
@@ -232,7 +244,7 @@ def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path]) -> Li
         lines += got
         if not done:
             break
-        state["reported"] = decided[i][0]
+        state["reported"], state["told"] = decided[i][0], decided[i][1]
     return lines
 
 

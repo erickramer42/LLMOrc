@@ -111,6 +111,10 @@ main is also told to the project's session, so a green or red there never waits 
   request whose merge commit it is (else a merged one GitHub associates with it, else `a push with no pull request`),
   then each failed job of its first three with the first telling line agent_tools `ci` finds in its log (ADR-0038,
   ADR-0071), and the count of the rest. When the streak ends, one `main green again at <sha12> (red from <sha12>)`.
+  A run queued or in progress at the streak's first red commit, as a rerun of its failed jobs leaves it, holds the red
+  state: green ends the streak only from a completed run at that commit or a newer one, never from an older commit's
+  last completed run. The pass keeps the verdict it last told (`told`), so a rerun that turns the told commit green says
+  `main green again at <sha12> (red from <sha12>)` once, and one that fails again says nothing more.
 - **One line for each decided push.** Beyond those two, each commit decided since the last one told gets a line, oldest
   first, at most five a pass (the latest alone when none was told): `main green at
   <sha12>`; inside a red streak `main still red at <sha12>, same failures` when the failed job names and each job's
