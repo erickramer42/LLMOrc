@@ -51,8 +51,7 @@ python -m mcp_server token add laptop --scope review      # HTTP tokens: add, li
 python -m mcp_server --http                               # 127.0.0.1:8765/mcp; non-loopback needs --certfile/--keyfile
 LLMORCH_WORKER_ID=a python <repo>/mcp_server              # servers on one records directory share its jobs; without the id each takes a free worker slot, so a restart resumes its jobs at once
 docker compose up -d                                      # server and Ollama; --profile tracing adds Jaeger
-python -m mcp_server.tracing_prs havne --console          # demo: the latest reviewed head as a trace; --pr, --head, --new; LLMORCH_OTEL=otlp sends it to Jaeger
-# Jaeger without docker: run the Jaeger all-in-one binary (OTLP http on 4318, UI on 16686), then: LLMORCH_OTEL=otlp OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 python -m mcp_server.tracing_prs havne --pr N
+python -m mcp_server.tracing_prs havne --console          # demo: the latest reviewed head as a trace; --pr, --head, --new; LLMORCH_OTEL=otlp sends it to Jaeger (without docker: the all-in-one binary, OTLP http on 4318, UI on 16686, and OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318)
 ```
 
 Tools: `review_diff`, `get_decision`, `list_decisions`, `cancel_review`,

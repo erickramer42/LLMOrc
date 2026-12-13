@@ -253,9 +253,8 @@ token check.
   `review posted` span per review with its event as the verdict.
   from the task records, the pull request record and the ledger, and their ids
   come from the head, so the same head exported again is the same trace.
-  `python -m mcp_server.tracing_prs <project>` exports reviewed heads (with
-  `--pr`, the head most recently reviewed, not every head of it; `--head` takes
-  a sha prefix); a head not yet reviewed is not exported.
+  `python -m mcp_server.tracing_prs <project>` exports reviewed heads (`--pr`:
+  its most recently reviewed head; `--head`: a sha prefix), never unreviewed ones.
   `tests_mcp/test_tracing_prs.py` pins the span tree of a faked board.
 
 ## ADR-0012: Tenancy for the MCP Server
