@@ -21,7 +21,8 @@ from typing import Callable, Optional, Tuple
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.shared.exceptions import MCPError
-from mcp_types import INVALID_REQUEST, CallToolResult, TextContent
+from mcp_types import (CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, INVALID_REQUEST,
+                       PROTOCOL_VERSION_META_KEY, CallToolResult, TextContent)
 from pydantic import BaseModel
 
 from mcp_server import __version__
@@ -33,6 +34,9 @@ REVIEW_TOOLS = ("review_diff", "cancel_review", "verify_findings", "claim_task",
                 "submit_result")
 GPU_TOOLS = ("review_diff",)
 AUDITED = ("tools/call", "resources/read")
+MAX_CLIENT_FIELD_CHARS = 200
+MAX_CAPABILITIES_CHARS = 2000
+MAX_CLIENTS_SEEN = 1000
 STDIO_CALLER = "stdio"
 STDIO_WORKER = f"{STDIO_CALLER}-{uuid.uuid4().hex[:8]}"
 
@@ -54,6 +58,10 @@ def note_audit(**fields) -> None:
     extra = audit_extra.get()
     if extra is not None:
         extra.update(fields)
+
+
+def _short(value) -> Optional[str]:
+    return None if value is None else str(value)[:MAX_CLIENT_FIELD_CHARS]
 
 
 def _now() -> str:
@@ -162,6 +170,7 @@ class Guard:
         self.limiter = limiter
         self.active_reviews = active_reviews
         self.max_reviews_per_caller = max_reviews_per_caller
+        self._clients: set = set()
 
     def _caller(self):
         token = get_access_token()
@@ -216,7 +225,44 @@ class Guard:
                 return "rate_limited", refusal
         return None
 
+    def _audit_client(self, event: str, info, caps, protocol_version) -> None:
+        info = info if isinstance(info, dict) else {}
+        caps = caps if isinstance(caps, dict) else {}
+        if len(json.dumps(caps, default=str)) > MAX_CAPABILITIES_CHARS:
+            caps = {"keys": sorted(caps)}
+        caller, _scopes, tenant = self._caller()
+        fields = {"client_name": _short(info.get("name")),
+                  "client_version": _short(info.get("version")),
+                  "protocol_version": _short(protocol_version)}
+        if event == "client_envelope":
+            seen = json.dumps([caller, fields, caps], sort_keys=True, default=str)
+            if seen in self._clients:
+                return
+            if len(self._clients) >= MAX_CLIENTS_SEEN:
+                self._clients.clear()
+            self._clients.add(seen)
+        self.audit.write({"transport": self.transport, "caller": caller, "tenant": tenant,
+                          "event": event, **fields, "sampling": "sampling" in caps,
+                          "capabilities": caps})
+
+    def _audit_handshake(self, ctx) -> None:
+        """The client's identity and capabilities: an `initialize` request each
+        time, a per-request `_meta` envelope (2026 protocol) the first time a
+        caller sends that client and capability set."""
+        params = ctx.params or {}
+        if ctx.method == "initialize":
+            self._audit_client("initialize", params.get("clientInfo"), params.get("capabilities"),
+                               params.get("protocolVersion"))
+            return
+        meta = params.get("_meta")
+        if isinstance(meta, dict) and PROTOCOL_VERSION_META_KEY in meta:
+            self._audit_client("client_envelope", meta.get(CLIENT_INFO_META_KEY),
+                               meta.get(CLIENT_CAPABILITIES_META_KEY),
+                               meta.get(PROTOCOL_VERSION_META_KEY))
+
     async def __call__(self, ctx, call_next):
+        if ctx.request_id is not None:
+            self._audit_handshake(ctx)
         if ctx.request_id is None or ctx.method not in AUDITED:
             return await call_next(ctx)
         started = time.monotonic()

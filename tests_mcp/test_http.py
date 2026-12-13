@@ -22,6 +22,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from mcp import Client  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
+from mcp_types import Implementation  # noqa: E402
 
 import agent_client  # noqa: E402
 import debate  # noqa: E402
@@ -198,6 +199,26 @@ class AuthTests(HttpTestCase):
         self.assertTrue(all(e["server_version"] == __version__ for e in lines))
 
 
+class InitializeAuditTests(HttpTestCase):
+
+    def test_a_clients_identity_is_audited_with_the_token_id_in_both_protocol_modes(self):
+        self.start()
+
+        async def go(mode):
+            headers = {"Authorization": f"Bearer {self.read_token}"}
+            async with httpx2.AsyncClient(headers=headers, timeout=30) as hc:
+                async with Client(streamable_http_client(self.url, http_client=hc), mode=mode,
+                                  client_info=Implementation(name="lumo", version="9.1")) as c:
+                    await c.list_tools()
+        anyio.run(go, "legacy")
+        anyio.run(go, "auto")
+        lines = [e for e in self.audit() if e.get("event") in ("initialize", "client_envelope")]
+        self.assertEqual([(e["event"], e["transport"], e["caller"], e["tenant"], e["client_name"],
+                           e["client_version"], e["sampling"]) for e in lines],
+                         [("initialize", "http", "reader", "default", "lumo", "9.1", False),
+                          ("client_envelope", "http", "reader", "default", "lumo", "9.1", False)])
+
+
 class VerifyScopeTests(HttpTestCase):
 
     def test_verify_findings_needs_the_review_scope_and_no_review_slot(self):
@@ -270,7 +291,7 @@ class LimitTests(HttpTestCase):
         self.assertIn("rate_limited", results[3].content[0].text)
         # Another caller has its own window
         self.assertFalse(self.calls(self.review_token, ("list_decisions", {}))[0].is_error)
-        outcomes = [e["outcome"] for e in self.audit() if e.get("caller") == "reader"]
+        outcomes = [e["outcome"] for e in self.audit() if e.get("caller") == "reader" and "outcome" in e]
         self.assertEqual(outcomes, ["ok", "ok", "ok", "rate_limited"])
 
     def test_reviews_over_the_hourly_limit_are_refused(self):

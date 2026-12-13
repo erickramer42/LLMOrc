@@ -81,7 +81,7 @@ class IsolationTests(TenancyTestCase):
         self.assertTrue(cancel.is_error)
         self.assertEqual(listed.structured_content["reviews"], [])
         self.assertIsInstance(resource, Exception)
-        blue = [e for e in self.audit() if e["caller"] == "bob"]
+        blue = [e for e in self.audit() if e["caller"] == "bob" and "event" not in e]
         self.assertEqual([(e.get("tool") or e.get("uri"), e.get("cross_tenant")) for e in blue],
                          [("get_decision", True), ("cancel_review", None),
                           ("list_decisions", None), (f"decision://{STORED_ID}", True)])
