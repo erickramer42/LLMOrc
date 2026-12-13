@@ -12,12 +12,13 @@ A decision is an entry in an area file under this folder. A new ADR is an entry 
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown, pulls main when green, and describes another codebase as a profile.
+How this repository records decisions, checks its comments and Markdown, pulls main when green, guards the main checkout's refs, and describes another codebase as a profile.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
 - Committed Markdown Has a File Cap and a Line Cap (0066)
 - The Comment Check Covers TypeScript, PowerShell and YAML, ASCII Comments and Module Docstrings (0065)
+- A Committed Guard for the Main Checkout's Refs (0086)
 - Main Pull When Green (0043)
 - Project Profiles (0016)
 - A Drafted Profile in One Command (0051)

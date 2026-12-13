@@ -1,6 +1,6 @@
 # Repo Process
 
-How this repository records decisions, checks its comments and Markdown, pulls main when green, and describes another codebase as a profile.
+How this repository records decisions, checks its comments and Markdown, pulls main when green, guards the main checkout's refs, and describes another codebase as a profile.
 
 ## ADR-0067: ADRs Are Entries in Area Files, and One Check Accepts Both Forms
 
@@ -73,6 +73,19 @@ Date: 2026-12-11
 - **Exit contract.** `check` and `staged` exit 1 on any of the three refusals and print one line per hit and one advice line per kind. `count` also prints `non_ascii_comment_lines` and `multi_line_module_docstrings`, the existing tree's debt in the two new rules; it still exits 0.
 
 A comment inside a block scalar (a `run: |` body) is data to this check; it does not read shell inside YAML. A JSX text node that holds an apostrophe followed by `//` on one line can read as a comment; a string never runs past its line, so one line is the most affected. `selftest` pins each language and each rule, and was seen to fail with each one's code removed.
+
+## ADR-0086: A Committed Guard for the Main Checkout's Refs
+
+Status: Accepted
+Date: 2026-12-13
+
+The main checkout runs the scheduled pr-watch and serves the board, so its branch moves only in `scripts/main_pull.py` runs (`LLMORC_MAIN_PULL=1`). `scripts/main_ref_guard.sh` is that rule as a `reference-transaction` hook, committed so a clone gets it.
+
+- **Install.** `sh scripts/main_ref_guard.sh install` is a dry run and says what it would write; `--apply` copies the script to the checkout's `hooks/reference-transaction`. It runs only from the main checkout. A hook already there that is not a copy of this script, found by its `MARKER` line, is foreign: the command exits 1 and leaves it. An older copy of this script is replaced.
+- **Refused.** In the `prepared` state, a move of a guarded branch (`git config mainRefGuard.branches`, default `dev main`) from any checkout, and a move of `HEAD` in the main checkout: commit, reset, switch, checkout, `update-ref`. A ref that keeps its value (packing) and a delete pass.
+- **Allowed.** A linked worktree's own `HEAD` and branches; `git worktree add -b` and `--detach` run in the main checkout, which write the new worktree's `HEAD` in the same process and pass only when the main `HEAD` is not locked and an initializing worktree holds a `HEAD.lock` with exactly that value; any other branch ref.
+- **Known gap.** A hook sees ref moves, not the index or tree. A refused `git reset --hard` has already rewritten the index and the working tree when the ref update is refused, so the checkout then holds the target's files under an unmoved `HEAD`. `git status` shows it; `git reset --hard HEAD` restores it. The guard is a tripwire for ref moves, not a lock on the checkout.
+- **Test.** `tests/test_main_ref_guard.py` runs the matrix in a temp clone: each refused move, each allowed worktree add, a worktree's commits and switches, the pull gate, the install modes, and the `reset --hard` gap.
 
 ## ADR-0043: Main Pull When Green
 
