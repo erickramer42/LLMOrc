@@ -320,6 +320,8 @@ def _health(board: Board, args) -> int:
     found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
                                 args.errors, getattr(args, "expiry_days", pr_service.EXPIRY_DAYS),
                                 actions)
+    stuck = None if pool else main_ci.unsent_problem(board, args.project)
+    found += [stuck] if stuck else []
     out = {"healthy": not found, "problems": found, "health": health}
     if pool and (health or {}).get("budget"):
         out["budget_line"] = pool_budget.describe(health["budget"])

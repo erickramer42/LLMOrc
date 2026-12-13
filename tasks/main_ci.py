@@ -13,6 +13,7 @@ from tasks.projects import ProjectError
 BRANCH = "main"
 KEPT = pr_ci.KEPT + ("display_title",)
 LOGGED_JOBS = 3
+LOG_TRIES = 3
 UNDECIDED = {"cancelled"}
 GREEN, RED = pr_ci.GREEN, pr_ci.RED
 
@@ -70,11 +71,12 @@ def red_jobs(gh: GitHub, newest: List[dict]) -> List[dict]:
     return out
 
 
-def excerpts(gh: GitHub, jobs: List[dict]) -> List[str]:
+def excerpts(gh: GitHub, jobs: List[dict]) -> Tuple[List[str], bool]:
     """Each failed job with its first telling line (agent_tools ci's reading
-    of its log), for the first LOGGED_JOBS jobs; the rest counted."""
+    of its log), for the first LOGGED_JOBS jobs; the rest counted; and whether
+    a log could not be read."""
     names = [j.get("name") or "?" for j in jobs]
-    out = []
+    out, unread = [], False
     for job in jobs[:LOGGED_JOBS]:
         if "id" not in job:
             out.append(job["name"])
@@ -83,10 +85,11 @@ def excerpts(gh: GitHub, jobs: List[dict]) -> List[str]:
             text = gh.job_log(job["id"])
         except TaskError:
             text = None
+        unread = unread or not text
         others = [n for n in names if n != job.get("name")]
         out.append(f"{job.get('name') or '?'}: {digest_job(job, text, others).line}")
     more = len(jobs) - LOGGED_JOBS
-    return out + ([f"+{more} more failed job{'s' * (more != 1)}"] if more > 0 else [])
+    return out + ([f"+{more} more failed job{'s' * (more != 1)}"] if more > 0 else []), unread
 
 
 def merged_by(gh: GitHub, sha: str) -> Optional[dict]:
@@ -97,15 +100,15 @@ def merged_by(gh: GitHub, sha: str) -> Optional[dict]:
             or next((p for p in pulls if p.get("merged_at")), None))
 
 
-def red_text(gh: GitHub, sha: str, newest: List[dict]) -> str:
+def red_text(gh: GitHub, sha: str, newest: List[dict]) -> Tuple[str, bool]:
     pull = merged_by(gh, sha)
     if pull:
         source = f"#{pull.get('number')} {pull.get('title') or ''}".rstrip()
     else:
         title = next((r.get("display_title") for r in newest if r.get("display_title")), "")
         source = "a push with no pull request" + (f" ({title})" if title else "")
-    return (f"main red from {sha[:12]}, merged in {source}: "
-            + "; ".join(excerpts(gh, red_jobs(gh, newest))))
+    lines, unread = excerpts(gh, red_jobs(gh, newest))
+    return f"main red from {sha[:12]}, merged in {source}: " + "; ".join(lines), unread
 
 
 def _runs(gh: GitHub, state: dict) -> List[dict]:
@@ -159,7 +162,11 @@ def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path]) -> Li
         return []
     if not was.get("text"):
         runs_of = dict(commits(runs)).get(was["first"]) or newest
-        was["text"] = red_text(gh, was["first"], runs_of)
+        text, unread = red_text(gh, was["first"], runs_of)
+        was["tries"] = int(was.get("tries") or 0) + 1
+        if unread and was["tries"] < LOG_TRIES:
+            return []
+        was["text"] = text
     lines = _send(state, inbox, was["text"])
     was["announced"] = bool(lines) and lines[0].startswith("sent: ")
     return lines
@@ -190,3 +197,12 @@ def red_on_main(board: Board, project: str) -> Optional[dict]:
     if latest.get("red") and latest.get("sha"):
         return {"sha": latest["sha"], "jobs": list(latest.get("jobs") or [])}
     return None
+
+
+def unsent_problem(board: Board, project: str) -> Optional[str]:
+    """Why a main notice sits unsent, with the fix, else None."""
+    why = pr_ci.read_json(state_path(board, project)).get("unsent")
+    if not why:
+        return None
+    return (f"{why}; the inbox is stale: run python -m tasks pr-notify-inbox --project "
+            f"{project} in the session")

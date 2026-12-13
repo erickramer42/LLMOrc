@@ -284,6 +284,17 @@ def max_output_tokens(command: List[str]) -> int:
     return 0
 
 
+def with_max_tokens(command: List[str], n: int) -> List[str]:
+    """The command with the number after --max-tokens (or --max-tokens=N) set to n."""
+    out = list(command)
+    for i, arg in enumerate(out):
+        if arg.startswith(MAX_TOKENS_FLAG + "="):
+            out[i] = f"{MAX_TOKENS_FLAG}={n}"
+        elif arg == MAX_TOKENS_FLAG and i + 1 < len(out):
+            out[i + 1] = str(n)
+    return out
+
+
 def prompt_bound(text: str, max_output: int) -> dict:
     """Token counts no read of this prompt can exceed: its UTF-8 bytes as
     the input (a token is at least a byte), max_output as the output."""

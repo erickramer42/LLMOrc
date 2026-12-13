@@ -112,11 +112,15 @@ their own failure. Main's red is found once, when it starts, and named on the pu
   ADR-0071), and the count of the rest. When the streak ends, one `main green again at <sha12> (red from <sha12>)`.
   A closed pipe keeps the line for the next pass and logs one `main: unsent, <why>` per change of reason; a `gh`
   failure logs `error: main: ` and exits 1. Lines go to `<name>.ci.log`. Nothing is written to GitHub.
+  A log gh cannot read yet (a 404, or an error) is read again on the next two passes before the line goes with
+  `no logs`; gh 2.103 refuses a log with escape sequences without `--allow-escape-sequences`, so the read passes it, as
+  `ci` does, and asks again without it for an older gh. `pr-watch-health` exits 1 while a main line is unsent, naming
+  `python -m tasks pr-notify-inbox --project <name>` as the fix.
 - **`pr-actions` labels** a pull request whose `checks failed` line names a job that failed on main's latest decided
   commit: `; main's red, not the author's: <jobs> also red on main at <sha12>`. The item keeps its move, need and red
   state; the label only names what main shares.
 
 A red main reaches the project's session within a minute of its run finishing, with the merge that caused it, instead
 of through a later pull request's red and the flake history. The tests drive the pass with a fake `gh`, and each of
-the once-per-streak rule, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and the
+the once-per-streak rule, the log read and its retry, the unsent problem, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and the
 `ci-watch` wiring is seen to fail with its code removed.

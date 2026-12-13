@@ -48,6 +48,7 @@ class FakeGh:
 
     def __init__(self):
         self.runs, self.jobs, self.logs, self.pulls, self.calls = [], {}, {}, {}, []
+        self.strict, self.not_ready = False, 0
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
         self.calls.append(list(args))
@@ -56,6 +57,11 @@ class FakeGh:
             jobs = self.jobs[int(path.split("/runs/")[1].split("/")[0])]
             return self.ok(json.dumps({"total_count": len(jobs), "jobs": jobs}))
         if path.endswith("/logs"):
+            if self.strict and "--allow-escape-sequences" not in args:
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: unsafe output")
+            if self.not_ready:
+                self.not_ready -= 1
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: HTTP 404")
             return self.ok(self.logs[int(path.split("/jobs/")[1].split("/")[0])])
         if "/pulls?" in path:
             return self.ok(json.dumps(self.pulls.get(path.split("/commits/")[1][:40], [])))
@@ -143,6 +149,34 @@ class NoticeTests(MainCiTestCase):
         self.assertEqual(self.poll(), [f"sent: main green again at {D[:12]} (red from {B[:12]})"])
         self.assertEqual(self.poll(), [])
         self.assertEqual(self.sent, [red, f"main green again at {D[:12]} (red from {B[:12]})"])
+
+    def test_a_log_gh_refuses_without_the_escape_flag_is_read_with_it(self):
+        self.gh.strict = True
+        self.gh.runs = [run(11, A, 1), run(12, B, 2, "failure")]
+        self.assertIn("fuzz: fuzz_parser: crash on input 3", self.poll()[0])
+
+    def test_logs_not_ready_are_read_again_before_the_notice_goes(self):
+        self.gh.not_ready = 2
+        self.gh.runs = [run(11, A, 1), run(12, B, 2, "failure")]
+        self.assertEqual((self.poll(), self.poll(), self.sent), ([], [], []))
+        self.assertIn("crash on input 3", self.poll()[0])
+        self.gh.not_ready = 99
+        self.tearDown()
+        self.setUp()
+        self.gh.not_ready = 99
+        self.gh.runs = [run(11, A, 1), run(12, B, 2, "failure")]
+        self.assertEqual([self.poll(), self.poll()], [[], []])
+        self.assertIn("fuzz: no logs", self.poll()[0])
+
+    def test_pr_watch_health_names_the_fix_for_an_unsent_main_notice(self):
+        self.gh.runs = [run(11, A, 1), run(12, B, 2, "failure")]
+        self.closed = True
+        self.poll()
+        self.assertIn("run python -m tasks pr-notify-inbox --project demo in the session",
+                      main_ci.unsent_problem(self.board, "demo"))
+        self.closed = False
+        self.poll()
+        self.assertIsNone(main_ci.unsent_problem(self.board, "demo"))
 
     def test_main_green_at_the_first_look_sends_nothing(self):
         self.gh.runs = [run(11, A, 1)]

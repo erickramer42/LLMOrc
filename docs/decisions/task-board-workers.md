@@ -241,15 +241,15 @@ pass logs `uncopied route cap reached: $<spent> of $<cap> spent today; no read
 claimed, <n> wait`. The flag line (ADR-0045) counts both routes; `uncopied_route` in
 the health file holds the day, the cap and the spend.
 
-**Fail closed.** A failed call costs its tokens or its prompt-based estimate
-(ADR-0074). A route read that errors (an HTTP 5xx, a timeout, an empty reply, no
-items list) has its claim ended at once, so the read is open for the next pass; its
-ledger row carries `commit`, `fault` and `why`. The pool's own reads keep the lapse.
-Two `failure` rows at one head (pull request and commit), on any day, send it to the
-pool whatever the shadow-only mode, the day budget and sample cap holding. An error
-naming HTTP 402 or 429 is a `credit` fault, no failure of its head: the route is off
-for the local day, the pool reads every uncopied head, and the pass sends one inbox
-line naming it; `uncopied_route` holds `off`.
+**Fail closed.** A failed call costs its tokens or its prompt-based estimate (ADR-0074). A route read that errors (an HTTP
+5xx, a timeout, an empty reply, no items list) has its claim ended at once, so the read is open for the next pass; its ledger
+row carries `commit`, `fault` and `why`. A pool read that exits with no answer ends its claim the same way (one waiting on a
+retry finishes on that answer). Two `failure` rows at one head (pull request and commit), on any day, send it to the pool
+whatever the shadow-only mode, the day budget and sample cap holding. An error naming HTTP 402 or 429 is a `credit` fault, no
+failure of its head: the route is off for the local day, the pool reads every uncopied head, and the pass sends one inbox
+line naming it; `uncopied_route` holds `off`. Before claiming, a pass asks the route's command one token (`--max-tokens 1`,
+prompt `ok`): HTTP 402 or 429 turns the route off as above with no read claimed; any other failure is left to the reads. A
+head's second route failure sends one inbox line.
 
 ## ADR-0080: Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route
 

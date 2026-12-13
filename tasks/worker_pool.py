@@ -22,6 +22,9 @@ POOL_PROMPT_VERSION = "wp6"
 MAX_CONTEXT_NAMES = 40
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
+CHECK_TIMEOUT_S = 60
+CHECK_PROMPT = "ok"
+CHECK_TASK = "credit-check"
 FAILED_CALL_USD = 6.0
 FAILED_CALL_TOKENS = 1_600_000
 STALE_MINUTES = 60
@@ -385,7 +388,8 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
              run: Callable = subprocess.run, timeout: float = CALL_TIMEOUT_S) -> dict:
     """Claims one read, answers it and sends the answer, the rejected items
     once more on a retry. On a failure nothing more is sent and the claim
-    lapses; the outcome says why."""
+    ends at once, the read open for the next pass (ADR-0077); the outcome says
+    why."""
     worker = worker_id(spec.prefix, row["task_id"])
     pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
     number = int(pr[1]) if pr else None
@@ -420,8 +424,13 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
         if getattr(exc, "usage", None):
             out["calls"] = out.get("calls", []) + [exc.usage]
         known = isinstance(exc, (PoolError, TaskError, OSError, KeyError))
-        return {**out, "outcome": "error", "why": str(exc) if known
-                else f"{type(exc).__name__}: {exc}",
+        why = str(exc) if known else f"{type(exc).__name__}: {exc}"
+        try:
+            board.release(out.get("part", row["task_id"]), f"the read failed: {why[:200]}")
+            out["reopened"] = True
+        except TaskError:
+            pass
+        return {**out, "outcome": "error", "why": why,
                 "secs": round(time.monotonic() - started, 1)}
     return {**out, "outcome": answer["state"], "secs": round(time.monotonic() - started, 1),
             **_counts(answer)}
@@ -558,27 +567,63 @@ def waived(board: Board, project: str, spec: pool_budget.PoolSpec, ledger: List[
 
 def fail_route(board: Board, project: str, reads: List[dict], when: datetime) -> List[str]:
     """Settles the side route's failed reads (ADR-0077): each is marked with
-    its fault and its claim ended at once, so the read is open for the next
-    pass; and, when a read hit a credit or quota error, one inbox line
+    its fault; and, when a read hit a credit or quota error, one inbox line
     naming it, as the lines to log."""
     failed = [r for r in reads if r.get("route") == pool_budget.ROUTE
               and r["outcome"] == "error"]
     for r in failed:
         r["fault"] = pool_budget.fault_of(r["why"])
-        try:
-            board.release(r.get("part", r["task_id"]),
-                          f"the uncopied route failed: {r['why'][:200]}")
-            r["reopened"] = True
-        except TaskError:
-            continue
     credit = [r for r in failed if r["fault"] == pool_budget.FAULT_CREDIT]
-    if not credit:
-        return []
+    return _off_lines(board, project, credit[0]["why"], when) if credit else []
+
+
+def _off_lines(board: Board, project: str, reason: str, when: datetime) -> List[str]:
     text = (f"uncopied route off for {pool_budget.day_of(when)}: "
-            f"{' '.join(credit[0]['why'].split())[:pool_budget.WHY_CHARS]}; its heads go to "
-            "the pool")
+            f"{' '.join(reason.split())[:pool_budget.WHY_CHARS]}; its heads go to the pool")
     why = send_inbox(board, project, [text])
     return [text + (f" (not sent: {why})" if why else "")]
+
+
+def credit_check(board: Board, project: str, spec: pool_budget.PoolSpec, ledger: Path,
+                 when: datetime, run: Callable = subprocess.run) -> List[str]:
+    """A one-token call through the side route's command before it claims
+    (ADR-0077): on an HTTP 402 or 429 the route is off for the day as a
+    failed read's credit error turns it off, with the ledger row and the
+    inbox line; any other failure leaves the reads to find it."""
+    side = route_spec(spec)
+    probe = side._replace(command=pool_budget.with_max_tokens(side.command, 1),
+                          max_output_tokens=1)
+    try:
+        ask(probe, spec.route.model, CHECK_PROMPT, run, CHECK_TIMEOUT_S)
+    except PoolError as exc:
+        if pool_budget.fault_of(str(exc)) != pool_budget.FAULT_CREDIT:
+            return []
+        read = {"task_id": CHECK_TASK, "pr": None, "worker": CHECK_TASK, "outcome": "error",
+                "model": spec.route.model, "calls": [exc.usage] if exc.usage else [],
+                "route": pool_budget.ROUTE, "fault": pool_budget.FAULT_CREDIT, "why": str(exc)}
+        pool_budget.append(ledger, [pool_budget.entry(read, when)])
+        return _off_lines(board, project, str(exc), when)
+    return []
+
+
+def fell_back(board: Board, project: str, reads: List[dict], before: List[dict]) -> List[str]:
+    """One inbox line for each head the side route's failures in this pass
+    sent to the pool, its second failure (before: the ledger before the
+    pass), as the lines to log."""
+    count: Dict[Tuple[Optional[int], str], int] = {}
+    for r in reads:
+        if r.get("route") == pool_budget.ROUTE and r.get("fault") == pool_budget.FAULT_FAILURE:
+            key = (r["pr"], r["commit"])
+            count[key] = count.get(key, 0) + 1
+    texts = [f"{'#' + str(pr) if pr is not None else 'a head'} at {commit[:12]}: the uncopied "
+             "route failed twice; the pool reads it"
+             for (pr, commit), n in count.items()
+             if pool_budget.head_failures(before, pr, commit) < pool_budget.ROUTE_FAILURES
+             <= pool_budget.head_failures(before, pr, commit) + n]
+    if not texts:
+        return []
+    why = send_inbox(board, project, texts)
+    return [t + (f" (not sent: {why})" if why else "") for t in texts]
 
 
 def route_plan(board: Board, project: str, spec: pool_budget.PoolSpec, ledger: List[dict],
@@ -703,6 +748,13 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
             rows_so_far = pool_budget.entries(ledger)
             side_rows, skip, side_lines = route_plan(board, project, spec, rows_so_far, now(),
                                                      max(1, max_reads))
+            if side_rows:
+                off = credit_check(board, project, spec, ledger, now(), run)
+                if off:
+                    rows_so_far = pool_budget.entries(ledger)
+                    side_rows, skip, side_lines = route_plan(board, project, spec, rows_so_far,
+                                                             now(), max(1, max_reads))
+                    side_lines = off + side_lines
             rows, lines = affordable(board, project, spec, spent, max(1, max_reads),
                                      rows_so_far, skip,
                                      waived(board, project, spec, rows_so_far, now()))
@@ -715,7 +767,8 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                     lambda j: {**read_one(board, project, j[0], j[1], j[2], run, timeout),
                                **({"route": j[3]} if j[3] else {})}, jobs))
             done_at = now()
-            notes = fail_route(board, project, reads, done_at)
+            notes = fail_route(board, project, reads, done_at) + fell_back(
+                board, project, reads, rows_so_far)
             lines = [line(r) for r in reads] + lines + notes
             pool_budget.append(ledger, [pool_budget.entry(r, done_at) for r in reads
                                         if r.get("calls") or r.get("fault")])

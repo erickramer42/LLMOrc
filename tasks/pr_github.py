@@ -186,7 +186,10 @@ class GitHub:
     def job_log(self, job_id: int) -> Optional[str]:
         """The job's log, or None when GitHub no longer has it."""
         path = f"actions/jobs/{int(job_id)}/logs"
-        out = self._call(["-X", "GET", f"repos/{self.repo}/{path}"])
+        args = ["-X", "GET", f"repos/{self.repo}/{path}"]
+        out = self._call(["--allow-escape-sequences", *args])
+        if out.returncode != 0 and b"unknown flag" in (out.stderr or b""):
+            out = self._call(args)
         if out.returncode != 0:
             detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
             if "HTTP 404" in detail or "HTTP 410" in detail:

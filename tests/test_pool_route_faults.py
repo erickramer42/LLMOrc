@@ -51,7 +51,7 @@ class PoolRouteFaultTests(test_pr_review.PullTestCase):
                 self.assertEqual(health["last_pass"]["result"], "error")
                 self.assertEqual(self.board.peek(task_id)["state"], "open")
                 self.assertIsNone(self.record(task_id)["claim"])
-                self.assertIn("the uncopied route failed", self.record(task_id)[
+                self.assertIn("the read failed", self.record(task_id)[
                     "withdrawn_claims"][0]["reason"])
                 log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
                 self.assertIn("the read is reopened for the next pass", log)
@@ -140,6 +140,50 @@ class PoolRouteFaultTests(test_pr_review.PullTestCase):
         self.assertEqual(self.board.peek(task_id)["state"], "done")
         self.assertNotIn("off", health["uncopied_route"])
 
+    def test_a_credit_check_before_the_route_claims_turns_it_off_with_no_read_sent(self):
+        first = self.post(5)
+        cli = FakeCli(answer(), credit=NO_CREDIT)
+        with mock.patch.object(worker_pool, "send_inbox", return_value="") as inbox:
+            health = self.run_pool(cli)
+        self.assertEqual(len(cli.checks), 1)
+        self.assertEqual(cli.checks[0][cli.checks[0].index("--max-tokens") + 1], "1")
+        self.assertEqual([c["args"][0] for c in cli.calls], ["model-cli"])
+        self.assertEqual(inbox.call_count, 1)
+        self.assertIn("HTTP 429", inbox.call_args.args[2][0])
+        self.assertEqual(self.board.peek(first)["state"], "done")
+        self.assertIn("HTTP 429", health["uncopied_route"]["off"])
+        self.assertEqual([(e["fault"], e["route"]) for e in self.ledger()[:1]],
+                         [(pool_budget.FAULT_CREDIT, pool_budget.ROUTE)])
+        again = FakeCli(answer(), credit=NO_CREDIT)
+        self.post(6)
+        self.run_pool(again)
+        self.assertEqual(again.checks, [])
+
+    def test_a_credit_check_that_fails_otherwise_or_passes_lets_the_route_read(self):
+        for name, check in (("passes", None), ("gateway", GATEWAY), ("timeout", TIMEOUT)):
+            with self.subTest(name):
+                self.post(5)
+                cli = FakeCli(answer(), credit=check)
+                health = self.run_pool(cli)
+                self.assertEqual(len(cli.checks), 1)
+                self.assertEqual([c["args"][0] for c in cli.calls], ["side-cli"])
+                self.assertNotIn("off", health["uncopied_route"])
+            self.tearDown()
+            self.setUp()
+
+    def test_the_second_failure_at_a_head_sends_one_inbox_line_and_the_first_none(self):
+        self.post(5)
+        with mock.patch.object(worker_pool, "send_inbox", return_value="") as inbox:
+            self.run_pool(FakeCli(GATEWAY))
+            self.assertEqual(inbox.call_count, 0)
+            health = self.run_pool(FakeCli(GATEWAY))
+            self.assertEqual(inbox.call_count, 1)
+            self.assertIn(f"#5 at {self.head[:12]}: the uncopied route failed twice; the pool "
+                          "reads it", inbox.call_args.args[2][0])
+            self.assertEqual(health["last_pass"]["result"], "error")
+            self.run_pool(FakeCli(answer()))
+            self.assertEqual(inbox.call_count, 1)
+
     def test_an_inbox_that_fails_is_logged_and_the_route_is_still_off(self):
         self.post(5)
         with mock.patch.object(worker_pool, "send_inbox", return_value="pipe closed"):
@@ -148,7 +192,7 @@ class PoolRouteFaultTests(test_pr_review.PullTestCase):
         self.assertIn("(not sent: pipe closed)", log)
         self.assertIsNotNone(pool_budget.route_off(self.ledger(), datetime.now()))
 
-    def test_only_the_routes_reads_reopen_on_a_failure_whatever_the_shadow_only_setting(self):
+    def test_a_pool_read_reopens_on_a_failure_with_no_route_fault_whatever_the_shadow_only_setting(self):
         for name, pool in (("copied head", {**SAMPLE, "uncopied_route": WIDE}),
                            ("mode off", {**POOL, "uncopied_route": WIDE})):
             with self.subTest(name):
@@ -160,9 +204,9 @@ class PoolRouteFaultTests(test_pr_review.PullTestCase):
                     task_id = self.post(5)
                 health = self.run_pool(FakeCli(GATEWAY))
                 self.assertEqual(health["last_pass"]["reads"][0]["outcome"], "error")
-                self.assertEqual(self.board.peek(task_id)["state"], "claimed")
+                self.assertEqual(self.board.peek(task_id)["state"], "open")
                 self.assertEqual([e.get("fault") for e in self.ledger()], [None])
-                self.assertIn("left to lapse", worker_pool.paths(
+                self.assertIn("the read is reopened", worker_pool.paths(
                     self.board, "demo").log.read_text(encoding="utf-8"))
             self.tearDown()
             self.setUp()
