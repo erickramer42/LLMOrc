@@ -71,11 +71,14 @@ revisions use its earlier name, `QtTune`):
 | Blockers must quote post-change code (10 samples) | 17 of 18 (94%) |
 | Shipped: code fenced as data, claim-quote linkage (19 samples) | 30 of 32 (94%), 0.11 false positives per review |
 
-On a corpus of seven other real Havne diffs (66 samples), 64% of stored
-blockers are valid, with a mean recall of 0.41 per known bug. On nine
-harder diffs (corpus v2, 43 runs), the local reviewer's blockers are 32%
-valid with recall 0.16, against Opus's 86% and 0.58 on the same requests
-([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)). The quote
+Corpus v2 is nine other real Havne diffs, the commits that brought
+each bug in. There (285 runs), 31% of the local reviewer's stored
+blockers are valid, with a mean recall of 0.16 per known bug
+([M-41](docs/decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
+Opus scores 86% and 0.58 on the same requests
+([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
+Corpus v1's 64% and 0.41 are leaked: its reversed fixes carry comments
+that name the bug. The quote
 rule costs recall where a bug is a deleted safety check, and one
 false-positive class has resisted every lever tried. Details:
 [results](docs/results.md) and the

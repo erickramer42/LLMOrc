@@ -19,10 +19,12 @@ file in [file-map.md](docs/file-map.md).
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `dbf587d` on 2026-12-13: 200 pull requests read, 419 posted reviews (222 approve, 108 request changes, 89 comment), 75 blockers stored (10 refuted by hand, 53 dropped at a later head, 12 open at the last review), pool cost $534.24 over 201 reads ($2.66 each), median 20 minutes from first sight of a head to its first posted review (p90 149); escape candidates only: 17 later fix commits blame to 20 of the 61 merged pull requests the pool approved, unlabeled ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
-**Headline numbers (judge j8, round-1 samples, hand-labeled):** on the
-bridge fixture (19 runs), 30 of 32 stored blockers valid (94%), 0.11
-false positives per review; on the corpus of seven real diffs (66
-runs), 64% valid and mean recall 0.41 per known bug.
+**Headline numbers (round-1 samples, hand-labeled):** on the bridge
+fixture (judge j8, 19 runs), 30 of 32 stored blockers valid (94%), 0.11
+false positives per review; on corpus v2's nine forward diffs (judge
+j11, 285 runs), 76 of 247 valid (31%) and mean recall 0.16 per known
+bug. Corpus v1's 64% and 0.41 (66 runs) are leaked: its reversed fixes
+carry comments that name the bug.
 
 ## In progress
 
@@ -44,8 +46,11 @@ Each is registered in ADR-0002 with its prediction before any sample.
   gemma stays
   ([M-25](docs/decisions/measurements-25-36.md#m-25-the-engineer-at-verdict-level-offline)).
 - **41st:** the corpus v2 baseline, 315 round-1 runs in three stages
-  on forward diffs of the commits that brought each bug in; registered,
-  sampling from 2026-12-06.
+  on forward diffs of the commits that brought each bug in; recorded
+  2026-12-13: 31% of stored blockers valid, mean recall 0.158, six
+  predictions held and five missed; 5 runs per fixture match 35, so
+  later corpus measurements sample 5
+  ([M-41](docs/decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
 - **42nd:** the local tribunal's shadow reads of 30 Havne pull request
   heads, scored against the pool's reads of the same heads; registered,
   sampling needs the worker pool on.

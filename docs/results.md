@@ -12,10 +12,12 @@ selection is [ADR-0001](decisions/review-pipeline.md#adr-0001-agent-tribunal-mod
   blockers are valid on that diff.
 - From that diff alone, the reviewer found two real bugs that had
   shipped in Havne and were fixed later.
-- On a corpus of seven other real diffs, precision is lower: 64% of
-  stored blockers are valid, with a mean recall of 0.41 per known bug.
-  That gap is the current frontier, and six measured attempts to close
-  it are published below, failures included.
+- On nine other real diffs, the commits that brought each bug in
+  (corpus v2, 285 runs), precision is lower: 31% of stored blockers are
+  valid, with a mean recall of 0.16 per known bug. Corpus v1's 64% and
+  0.41 are leaked, since its reversed fixes carry comments that name
+  the bug. That gap is the current frontier, and the measured attempts
+  to close it are published below, failures included.
 - Handing a second read of findings to another model through the task
   board cost the submitting session about 14% of the tokens of a hosted
   cold read, on one Havne diff.
@@ -132,6 +134,21 @@ What the corpus showed:
   its quote's hunk does not contain becomes a question. On a fresh
   sample, labeled before replay, it cut false positives from 0.39 to
   0.30 per review with recall unchanged, and shipped as judge j8.
+
+Corpus v1's diffs reverse fixes, whose comments often name the bug, so
+its numbers are an upper bound. Corpus v2 is nine forward diffs of the
+commits that brought 11 known bugs in (seven with bugs, two clean),
+35 runs each
+([M-41](decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)):
+
+| Measurement | Runs | Valid share | False blockers per run | Mean recall per bug |
+|---|---|---|---|---|
+| Baseline, j11 (forty-first) | 285 | 31% (76 of 247) | 0.60 | 0.16 |
+
+Two bugs carry most of the recall, the hardcoded 8-byte decode (28 of
+33 runs) and the frame-count race (23 of 34); five of the eleven are
+never stored. Thread confusion is 62 of the 171 false blockers. Five
+runs per fixture land within 1 point and 0.01 of the 35-run values.
 
 ## Levers that did not ship
 
