@@ -11,8 +11,8 @@ OBD-II scan tool, on one 12 GB GPU.
 
 ## Highlights
 
-- It is Havne's required reviewer: 161 pull requests and 357 posted
-  reviews by 2026-12-11, approving only by fixed rules after green CI
+- It is Havne's required reviewer: 200 pull requests and 419 posted
+  reviews by 2026-12-13, approving only by fixed rules after green CI
   ([ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board),
   `pr-scorecard`).
 - Readers are treated as faulty parts: the board checks every quote, a

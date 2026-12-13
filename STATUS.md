@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-11.
+Last updated: 2026-12-13.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -17,7 +17,7 @@ file in [file-map.md](docs/file-map.md).
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
 | Tests | 802 regression tests and 92 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
-| Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `3362c07` on 2026-12-11: 161 pull requests read, 357 posted reviews (185 approve, 98 request changes, 74 comment), 64 blockers stored (10 refuted by hand, 43 dropped at a later head, 11 open at the last review), pool cost $412.56 over 133 reads ($3.10 each), median 23 minutes from first sight of a head to its first posted review (p90 166); escaped bugs not derivable ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
+| Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `dbf587d` on 2026-12-13: 200 pull requests read, 419 posted reviews (222 approve, 108 request changes, 89 comment), 75 blockers stored (10 refuted by hand, 53 dropped at a later head, 12 open at the last review), pool cost $534.24 over 201 reads ($2.66 each), median 20 minutes from first sight of a head to its first posted review (p90 149); escape candidates only: 17 later fix commits blame to 20 of the 61 merged pull requests the pool approved, unlabeled ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
 **Headline numbers (judge j8, round-1 samples, hand-labeled):** on the
 bridge fixture (19 runs), 30 of 32 stored blockers valid (94%), 0.11
