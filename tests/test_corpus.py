@@ -468,7 +468,7 @@ class CorpusTests(NoSleep):
         with fake_ollama(REVIEWER_CLEAN) as post, contextlib.redirect_stdout(out):
             corpus.main([*argv, "run", "--fixture", "init_noops_cf03331", "--runs", "1"])
         path = out.getvalue().split("[1/1] ", 1)[1].split(": ", 1)[0]
-        return post.call_args.kwargs["json"], json.loads(Path(path).read_text(encoding="utf-8"))
+        return post.call_args_list[0].kwargs["json"], json.loads(Path(path).read_text(encoding="utf-8"))
 
     @staticmethod
     def _stable(record):

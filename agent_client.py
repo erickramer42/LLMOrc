@@ -315,7 +315,7 @@ def unload_models() -> List[dict]:
                                                     "keep_alive": 0}, timeout=UNLOAD_TIMEOUT_S)
             resp.raise_for_status()
             out.append({"model": model, "unloaded": True, "error": None})
-        except requests.exceptions.RequestException as exc:
+        except Exception as exc:  # noqa: BLE001
             out.append({"model": model, "unloaded": False, "error": type(exc).__name__})
     USED_OLLAMA_MODELS.clear()
     return out

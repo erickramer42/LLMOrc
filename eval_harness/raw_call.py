@@ -30,7 +30,7 @@ def unload() -> None:
         try:
             requests.post(OLLAMA, json={"model": model, "messages": [], "keep_alive": 0},
                           timeout=UNLOAD_TIMEOUT_S)
-        except requests.exceptions.RequestException:
+        except Exception:  # noqa: BLE001
             continue
     USED.clear()
 
