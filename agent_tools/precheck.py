@@ -314,7 +314,8 @@ def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[st
     return Result("clang-tidy", "pass", notes + tail)
 
 
-def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None) -> List[Result]:
+def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True
+          ) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -325,7 +326,8 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     for name, argv in commands:
         code, out = run(argv, repo, None)
         results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
-    results.append(tidy_check(repo, changed_files(run, repo, base, head), run, env))
+    if tidy:
+        results.append(tidy_check(repo, changed_files(run, repo, base, head), run, env))
     return results
 
 

@@ -1,0 +1,147 @@
+"""Open pull requests merged with a new main and checked by precheck's cheap checks (ADR-0078): real git merges, a fake script runner, a fake inbox."""
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from agent_tools import precheck  # noqa: E402
+from tasks import main_precheck  # noqa: E402
+from tasks.board import Board  # noqa: E402
+
+CI = (TESTS.parent / "docs" / "fixtures" / "agent_precheck" / "ci_excerpt.yml").read_text(encoding="utf-8")
+LIMIT = 300
+DOC = "docs/elm327.md"
+
+
+def git(root, *args):
+    done = subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          capture_output=True, check=True)
+    return done.stdout.decode("utf-8").strip()
+
+
+def lines(n, tag="x"):
+    return "".join(f"{tag}{i}\n" for i in range(n))
+
+
+class Clone:
+    def __init__(self, root: Path):
+        self.root = root
+        root.mkdir(parents=True)
+        git(root, "init", "-q", "-b", "main")
+        (root / ".github" / "workflows").mkdir(parents=True)
+        (root / ".github" / "workflows" / "ci.yml").write_text(CI, encoding="utf-8")
+        (root / "docs").mkdir()
+
+    def commit(self, text: str, path: str = DOC) -> str:
+        (self.root / path).write_text(text, encoding="utf-8")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "c")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def git(self, *args: str) -> str:
+        return git(self.root, *args)
+
+    def project(self):
+        root = self.root
+
+        def run_git(*args, cwd=None):
+            return git(cwd or root, *args)
+        return SimpleNamespace(root=root, github="o/r", git=run_git, resolve=lambda s: git(root, "rev-parse", s))
+
+
+def fake_scripts(repo: str, main: str):
+    """docs_size fails a doc over the limit, read from the tree the checks run in; the other selected scripts pass."""
+    def runner(argv, cwd, env):
+        if argv[:2] == [sys.executable, "-P"] and argv[2].endswith("docs_size.py") and argv[3] == "check":
+            n = len((Path(cwd) / DOC).read_text(encoding="utf-8").splitlines())
+            if n > LIMIT:
+                return 1, f"{DOC}: {n} lines, limit {LIMIT}\n"
+        return 0, ""
+    return precheck.check(repo, f"{main}..HEAD", run=runner, env={}, tidy=False)
+
+
+class MainPrecheck(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.clone = Clone(Path(self.tmp.name) / "clone")
+        self.board = Board(Path(self.tmp.name) / "board" / "tasks")
+        self.sent, self.pulls = [], []
+
+    def setup_prs(self, base_n, main_n, pr_n, prepend=True):
+        base = lines(base_n)
+        c0 = self.clone.commit(base)
+        self.clone.git("checkout", "-q", "-b", "pr")
+        pr = self.clone.commit("p\n" + base if prepend else base + lines(pr_n - base_n, "p"))
+        self.clone.git("checkout", "-q", "main")
+        main = self.clone.commit(base + lines(main_n - base_n, "m"))
+        self.pulls = [{"number": 250, "head": pr, "base": c0, "branch": "pr"}]
+        return main, pr
+
+    def run_once(self, main):
+        gh = SimpleNamespace(pulls=lambda: self.pulls)
+        inbox = Path(self.tmp.name) / "inbox.json"
+        with mock.patch.object(main_precheck.pr_review, "github_project", return_value=self.clone.project()), \
+                mock.patch.object(main_precheck.pr_review, "fetch", return_value=[]), \
+                mock.patch.object(main_precheck.pr_ci, "send_texts",
+                                  side_effect=lambda w, texts: self.sent.extend(texts) or ""):
+            return main_precheck.run(self.board, "havne", main, lambda: gh, inbox, check=fake_scripts)
+
+    def test_a_merge_that_passes_alone_but_not_together_fails_once(self):
+        cases = [("both under the limit", 290, 295, 291, 0),
+                 ("main fills the file, the PR adds one line (#250 at 7b9a7616)", 298, 300, 299, 1)]
+        for name, base_n, main_n, pr_n, expect in cases:
+            with self.subTest(name):
+                self.sent.clear()
+                self.setUp()
+                main, _ = self.setup_prs(base_n, main_n, pr_n)
+                lines_out = self.run_once(main)
+                self.assertEqual(len(self.sent), expect, lines_out)
+                if expect:
+                    text = self.sent[0]
+                    self.assertIn("docs_size", text)
+                    self.assertIn(DOC, text)
+                    self.assertIn("Fix:", text)
+                    self.assertIn("#250", text)
+                    self.run_once(main)
+                    self.assertEqual(len(self.sent), 1, "the same failure at the same commits stays quiet")
+                    again = self.clone.commit("z\n", "docs/other.md")
+                    self.run_once(again)
+                    self.assertEqual(len(self.sent), 1, "a new main with the same failure stays quiet")
+
+    def test_the_checkout_is_untouched_and_a_conflict_is_skipped(self):
+        base = lines(5)
+        c0 = self.clone.commit(base)
+        self.clone.git("checkout", "-q", "-b", "pr")
+        pr = self.clone.commit("one\n" + base[len("x0\n"):])
+        self.clone.git("checkout", "-q", "main")
+        main = self.clone.commit("two\n" + base[len("x0\n"):])
+        self.pulls = [{"number": 7, "head": pr, "base": c0, "branch": "pr"}]
+        before = (self.clone.git("status", "--porcelain"), self.clone.git("rev-parse", "HEAD"))
+        self.assertEqual(self.run_once(main), [])
+        self.assertEqual(self.sent, [])
+        self.assertEqual((self.clone.git("status", "--porcelain"), self.clone.git("rev-parse", "HEAD")), before)
+
+    def test_a_failure_that_cannot_be_sent_is_sent_at_the_next_pass(self):
+        main, _ = self.setup_prs(298, 300, 299)
+        with mock.patch.object(main_precheck.pr_ci, "send_texts", return_value="pipe closed"), \
+                mock.patch.object(main_precheck.pr_review, "github_project", return_value=self.clone.project()), \
+                mock.patch.object(main_precheck.pr_review, "fetch", return_value=[]):
+            out = main_precheck.run(self.board, "havne", main, lambda: SimpleNamespace(pulls=lambda: self.pulls),
+                                    Path(self.tmp.name) / "inbox.json", check=fake_scripts)
+        self.assertTrue(any("unsent" in x for x in out), out)
+        self.run_once(main)
+        self.assertEqual(len(self.sent), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

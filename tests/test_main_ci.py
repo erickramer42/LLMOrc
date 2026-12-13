@@ -18,7 +18,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import main_ci, pr_actions, pr_notify  # noqa: E402
+from tasks import main_ci, main_precheck, pr_actions, pr_notify  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
@@ -92,6 +92,9 @@ class MainCiTestCase(unittest.TestCase):
         pr_notify.write_inbox(self.inbox, {pr_notify.SOCKET_VAR: "pipe-havne1",
                                            pr_notify.TOKEN_VAR: "tok"}, T0)
         self.gh, self.sent, self.closed = FakeGh(), [], False
+        patch = mock.patch.object(main_precheck, "run", return_value=[])
+        self.prechecks = patch.start()
+        self.addCleanup(patch.stop)
         self.gh.jobs = {12: [job(501, "fuzz"), job(502, "lint", "success")], 13: [job(503, "fuzz")]}
         self.gh.logs = {501: LOG, 503: LOG}
         self.gh.pulls = {B: [{"number": 256, "title": "fuzz: grow the corpus",
@@ -106,6 +109,25 @@ class MainCiTestCase(unittest.TestCase):
     def poll(self):
         with mock.patch.object(pr_notify, "send", side_effect=self.send):
             return main_ci.poll(self.board, "demo", lambda: GitHub("o/demo", "tok", run=self.gh))
+
+
+class PrecheckHookTests(MainCiTestCase):
+    def test_each_new_main_commit_runs_the_pull_request_checks_once(self):
+        self.gh.runs = [run(1, A, 0)]
+        self.poll()
+        self.poll()
+        self.assertEqual([c.args[2] for c in self.prechecks.call_args_list], [A])
+        self.gh.runs = [run(2, B, 5), run(1, A, 0)]
+        self.poll()
+        self.assertEqual([c.args[2] for c in self.prechecks.call_args_list], [A, B])
+
+    def test_a_precheck_that_cannot_run_is_one_error_line_and_tried_again(self):
+        self.gh.runs = [run(1, A, 0)]
+        self.prechecks.side_effect = main_precheck.ProjectError("no clone")
+        self.assertEqual(self.poll(), ["error: main precheck: no clone"])
+        self.prechecks.side_effect = None
+        self.poll()
+        self.assertEqual(self.prechecks.call_count, 2)
 
 
 class StreakTests(MainCiTestCase):

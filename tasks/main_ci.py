@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools.ci import digest_job
-from tasks import pr_ci, pr_notify, pr_service
+from tasks import main_precheck, pr_ci, pr_notify, pr_service
 from tasks.board import Board, TaskError
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
 from tasks.projects import ProjectError
@@ -172,6 +172,21 @@ def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path]) -> Li
     return lines
 
 
+def _precheck(board: Board, project: str, github: Callable[[], GitHub], state: dict,
+              runs: List[dict], inbox: Optional[Path]) -> List[str]:
+    """Runs the open pull requests' cheap checks once for each new main commit (ADR-0078)."""
+    newest = commits(runs)
+    if not newest or state.get("prechecked") == newest[0][0]:
+        return []
+    sha = newest[0][0]
+    try:
+        lines = main_precheck.run(board, project, sha, github, inbox)
+    except (TaskError, ProjectError, OSError) as exc:
+        return [f"error: main precheck: {exc}"]
+    state["prechecked"] = sha
+    return lines
+
+
 def poll(board: Board, project: str, github: Callable[[], GitHub]) -> List[str]:
     """One pass under the project's main lock: one conditional request for
     main's push runs, more only when the latest decided commit changes;
@@ -184,7 +199,9 @@ def poll(board: Board, project: str, github: Callable[[], GitHub]) -> List[str]:
         except (TaskError, ProjectError) as exc:
             return [f"error: main: {exc}"]
         try:
-            lines = step(gh, state, _runs(gh, state), inbox)
+            runs = _runs(gh, state)
+            lines = step(gh, state, runs, inbox)
+            lines += _precheck(board, project, github, state, runs, inbox)
         except TaskError as exc:
             lines = [f"error: main: {exc}"]
         pr_ci.write_file(where, json.dumps(state, indent=2, ensure_ascii=False))
