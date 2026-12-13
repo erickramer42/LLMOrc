@@ -146,15 +146,18 @@ changed-or-same signature, the catch-up order, the retry of an unsent push line,
 read and its retry, the unsent problem, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and
 the `ci-watch` wiring is seen to fail with its code removed.
 
-## ADR-0085: GitHub Webhook Events Run the Standalone Hooks Beside the Poll
+## ADR-0085: GitHub Webhook Events Run the Standalone Hooks, the Poll Is the Fallback
 
 Status: Accepted
 Date: 2026-12-12
 
 `ci-watch` and `pr-watch` find a result by asking GitHub on a timer, so a finished run, a review or a new main waits for the
 next tick. `tasks/gh_webhook.py` receives the events `gh webhook forward` delivers to a local port and calls the standalone
-hooks at once, with no model and no change to what each hook decides. The poll stays on (slice 1); retiring it waits for a
-day of events the owner has seen match it.
+hooks at once, with no model and no change to what each hook decides. The `ci-watch` poll runs only as a fallback (slice 2): the
+log of the first day of events (12-13 01:00 to 13:54 local, 403 deliveries) shows each kind arriving and its hook running,
+`workflow_run` and `check_suite` (main red and green lines, waiters' CI results), `pull_request_review` (reviewed and
+settling lines), `pull_request` closed with the merge (each merge of the day, within a minute of its `mergedAt`) and
+`pull_request` dirty (`conflicts #270`, the inbox message).
 
 - **The listener** is `python -m tasks gh-webhook --project <name> [--port 8775] [--secret-env GH_WEBHOOK_SECRET]`, an HTTP
   server on 127.0.0.1 only, port 8775 by default (the MCP server takes 8765); a port in use stops it with a message naming `--port`. It answers at once and works the hooks in one thread, one delivery at a time, so a slow hook
@@ -177,6 +180,14 @@ day of events the owner has seen match it.
 - **Idempotent with the poll.** Every hook holds the lock of the poll that shares its state (`main_ci.lock`, `ci.lock`, the
   pr-watch lock) and decides from that state, so an event then a `ci-watch` pass, or the reverse, tells the inbox one line;
   a hook another pass holds is logged `skipped: <hook>, another pass holds <file>` and the other pass does its work.
+- **The fallback** is `ci-watch` itself, still scheduled every minute. A pass that finds the events cover it prints
+  `skipped` and asks GitHub nothing: a complete pass began under 15 minutes ago, the supervisor wrote its state within 2
+  minutes, the listener and the forwarder are both up and started before that pass, and no waiter registered after it
+  (`<name>.ci_watch.json` keeps the last complete pass; one that errored or was skipped for a lock is not recorded). Any
+  other pass runs in full, so the poll comes back at once when the service is down, stale or restarted and a full pass
+  at least every 15 minutes covers what an event can lose: a delivery GitHub or the forwarder dropped, a hook another pass
+  held (`skipped:` lines), a hook that failed (not retried), a result sent to a closed pipe and retried, a log not yet
+  readable and read again on the next passes, a waiter's 12-hour expiry. `pr-watch`'s five-minute pass is unchanged.
 - **Logging.** Each delivery's hook lines go to `<name>.ci.log` as `webhook <event> <delivery id 8>: <line>`, the token
   redacted as in `ci-watch`.
 - **The service** is `python -m tasks gh-webhook-service --project <name> [--port 8775]`, one supervisor kept to a single
@@ -187,7 +198,7 @@ day of events the owner has seen match it.
   run. `<name>.webhook_service.log` takes a line for each start (pid) and each exit (code, run time, delay, the child's last
   output line), the secret and token redacted; each child's output goes to `<name>.webhook_<child>.out`, rewritten at each
   start. Killing the supervisor hard leaves its children running, so the next listener exits with the port message until the
-  old one is ended. The poll stays on.
+  old one is ended.
 - **The secret** is 32 random bytes in hex, written once to `<name>.webhook.secret` beside the other `pr_watch` files in the
   records directory (git-ignored with it) and reused at every restart. The listener gets it as `GH_WEBHOOK_SECRET` in its own
   environment and the forwarder as `--secret`, so nothing is set up by hand; the forwarder's command line shows it to this

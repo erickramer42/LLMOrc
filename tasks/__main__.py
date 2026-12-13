@@ -374,6 +374,11 @@ def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
 
 
 def _ci_watch(board: Board, project: str) -> int:
+    began = datetime.now().astimezone()
+    why = gh_webhook_service.covered(board, project, began, gh_webhook_service.last_pass(board, project))
+    if why:
+        print(json.dumps({"lines": [], "skipped": [why]}, indent=2))
+        return 0
     secret = pr_service.token()
 
     def github() -> GitHub:
@@ -392,7 +397,11 @@ def _ci_watch(board: Board, project: str) -> int:
         pr_service.append_log(pr_ci.log_path(board, project), [f"{stamp} {x}" for x in lines])
     print(json.dumps({"lines": lines, **({"skipped": skipped} if skipped else {})}, indent=2,
                      ensure_ascii=False))
-    return 1 if any(x.startswith("error: ") for x in lines) else 0
+    failed = any(x.startswith("error: ") for x in lines)
+    if not failed and not skipped:
+        pr_ci.write_file(gh_webhook_service.pass_path(board, project),
+                         json.dumps({"last": began.isoformat(timespec="seconds")}))
+    return 1 if failed else 0
 
 
 def _ci(board: Board, args) -> int:

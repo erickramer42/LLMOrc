@@ -23,6 +23,8 @@ BEAT = 30
 TAIL = 300
 DOWN_MINUTES = 15
 REPEAT_MINUTES = 10
+FALLBACK_MINUTES = 15
+FRESH_MINUTES = 2
 TR_MAX = 261
 RUN_TASKS = Path(__file__).resolve().parent.parent / "scripts" / "run_tasks.py"
 LISTENER, FORWARDER = "listener", "forwarder"
@@ -229,6 +231,42 @@ def forwarder_problem(board: Board, project: str, now: datetime, minutes: float 
         return (f"the gh webhook forwarder has been down {int((now - went).total_seconds() // 60)} minutes "
                 f"(since {_stamp(went)}, last exit {fwd.get('last_exit')}); {where} says why")
     return None
+
+
+def pass_path(board: Board, project: str) -> Path:
+    return _file(board, project, "ci_watch.json")
+
+
+def last_pass(board: Board, project: str) -> Optional[datetime]:
+    """When the last complete ci-watch pass began, else None."""
+    try:
+        return datetime.fromisoformat(str(pr_ci.read_json(pass_path(board, project)).get("last")))
+    except ValueError:
+        return None
+
+
+def covered(board: Board, project: str, now: datetime, last: Optional[datetime]) -> Optional[str]:
+    """Why a ci-watch pass can wait for the webhook events (ADR-0085), else None when it must run: a
+    complete pass within FALLBACK_MINUTES, the supervisor's beat within FRESH_MINUTES, the listener
+    and the forwarder both up since before that pass, and no waiter registered after it."""
+    if last is None or now - last >= timedelta(minutes=FALLBACK_MINUTES):
+        return None
+    state = pr_ci.read_json(state_path(board, project))
+    try:
+        if now - datetime.fromisoformat(str(state.get("supervisor"))) > timedelta(minutes=FRESH_MINUTES):
+            return None
+        kids = state.get("children") or {}
+        for name in (LISTENER, FORWARDER):
+            kid = kids.get(name) or {}
+            if kid.get("state") != "up" or datetime.fromisoformat(str(kid.get("since"))) > last:
+                return None
+        if pr_ci.waiters_path(board, project).stat().st_mtime > last.timestamp():
+            return None
+    except FileNotFoundError:
+        pass
+    except (ValueError, OSError):
+        return None
+    return f"webhook events cover this pass; the fallback pass is due by {_stamp(last + timedelta(minutes=FALLBACK_MINUTES))}"
 
 
 def install_commands(project: str, port: int = gh_webhook.PORT, python: str = sys.executable) -> List[List[str]]:

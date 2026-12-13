@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -15,12 +16,17 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from test_main_ci import MainCiTestCase  # noqa: E402
-from tasks import gh_webhook_service as svc, pr_service  # noqa: E402
+from test_main_ci import MainCiTestCase, run  # noqa: E402
+from tasks import gh_webhook_service as svc, pr_ci, pr_notify, pr_service  # noqa: E402
+from tasks.pr_github import GitHub  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 
 T0 = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+
+
+def run_green(rid):
+    return run(rid, "a" * 40, 1)
 
 
 class Proc:
@@ -225,6 +231,68 @@ class HealthTests(ServiceCase):
             clock.now.return_value = later
             cli.main(["pr-watch-health", "--project", "demo"])
         self.assertTrue(any("forwarder has been down" in p for p in json.loads(out.getvalue())["problems"]))
+
+
+class CoverTests(ServiceCase):
+
+    def covered(self, minutes, last_minutes=1, beat=True):
+        self.tick()
+        now = T0 + timedelta(minutes=minutes)
+        if beat:
+            self.sup._write(now)
+        return svc.covered(self.board, "demo", now, T0 + timedelta(minutes=last_minutes))
+
+    def test_a_pass_waits_for_the_events_only_while_nothing_could_have_been_lost(self):
+        waiters = pr_ci.waiters_path(self.board, "demo")
+        waiters.parent.mkdir(parents=True, exist_ok=True)
+        waiters.write_text("{}", encoding="utf-8")
+        os.utime(waiters, (T0.timestamp(), T0.timestamp()))
+        self.assertIsNone(self.covered(5, beat=False))
+        self.assertIn("fallback pass is due by", self.covered(2))
+        self.assertIsNone(svc.covered(self.board, "demo", T0 + timedelta(minutes=2), None))
+        self.assertIsNone(self.covered(2, last_minutes=-1))
+        self.assertIsNone(self.covered(17, last_minutes=1))
+        os.utime(waiters, (T0.timestamp() + 90, T0.timestamp() + 90))
+        self.assertIsNone(self.covered(2))
+
+    def test_a_child_that_is_down_or_restarted_since_the_last_pass_forces_a_pass(self):
+        self.tick()
+        self.fakes.last(svc.FORWARDER).code = 1
+        self.tick(30)
+        now = self.fakes.now + timedelta(minutes=1)
+        self.sup._write(now)
+        self.assertIsNone(svc.covered(self.board, "demo", now, T0 + timedelta(seconds=10)))
+        self.tick(10)
+        self.assertEqual(self.state()["children"]["forwarder"]["state"], "up")
+        self.sup._write(self.fakes.now)
+        again = svc.covered(self.board, "demo", self.fakes.now, T0 + timedelta(seconds=10))
+        self.assertIsNone(again)
+        self.assertIn("due by", svc.covered(self.board, "demo", self.fakes.now, self.fakes.now))
+
+    def test_ci_watch_runs_a_pass_unless_the_events_cover_it_and_records_a_complete_one(self):
+        env = {"LLMORCH_RECORDS_DIR": str(self.tmp / "records"),
+               "LLMORCH_PROJECTS_FILE": str(self.projects), "LLMORC_GH_TOKEN": "tok"}
+        self.gh.runs = [run_green(11)]
+        self.fakes.now = datetime.now().astimezone() - timedelta(minutes=5)
+        self.tick()
+        self.sup._write(datetime.now().astimezone())
+
+        def watch():
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out),                     mock.patch.object(cli, "GitHub", lambda repo, tok: GitHub(repo, tok, run=self.gh)),                     mock.patch.object(pr_notify, "send", side_effect=self.send):
+                code = cli.main(["ci-watch", "--project", "demo"])
+            return code, json.loads(out.getvalue()), len(self.gh.calls)
+
+        first = watch()
+        self.assertEqual((first[0], len(first[1]["lines"])), (0, 1))
+        second = watch()
+        self.assertEqual((second[0], second[1]["lines"], second[2]), (0, [], first[2]))
+        self.assertIn("webhook events cover this pass", second[1]["skipped"][0])
+        self.fakes.last(svc.FORWARDER).code = 1
+        self.tick(60)
+        third = watch()
+        self.assertGreater(third[2], first[2])
+        self.assertNotIn("skipped", third[1])
 
 
 class InstallTests(unittest.TestCase):
