@@ -129,3 +129,38 @@ the sample to 45 heads once, in place of opening the window back.
 
 Result: Not run.
 Decision: None yet.
+
+## M-51: Opus Checks Each Stored Blocker of the Local Reader
+
+Status: Registered, not run.
+Registered: (this commit)
+
+Question: [M-41](measurements-37-47.md#m-41-the-corpus-v2-baseline) found 76 of 247 stored blockers valid (31%). Can a hosted
+check of each stored blocker, one at a time, lift the valid share of the blockers it supports above 90% without dropping valid
+ones? Sample: the 247 stored blockers of M-41's 285 labeled first attempts; `corpus_v2_labels.json` is the truth (76 valid:
+`frame_count_race` 40, `decode_length_8` 28, `staging_clear_per_frame` 3, `count_under_error` 2, `payload_length_unclamped` 2,
+`start_before_gui_owns` 1; 171 false: other-fp 95, thread-confusion 62, bounds-fixed-array 10, invariant-elsewhere 4).
+
+Verifier: `claude-opus-5-5` through the headless CLI with tools off, one turn per call, as M-44. It sees one finding as stored,
+its fixture's diff and the pack its reader got, never the labels or other findings. The instructions are the second read's
+(`sr4`, [ADR-0019](review-pipeline-checks.md#adr-0019-a-blocker-quotes-its-cause)'s area) for one finding with the material
+inline: a JSON answer with `supported`, `refuted` or `unclear`, a quote and a one-sentence reason. A `supported` answer whose
+quote (8 or more characters that are not spaces) is not in the diff's added or unchanged lines or the pack, or whose reason
+matches `HEDGE_PATTERNS`, comes back once with the reason; after that it is unverified. A call with no parsable answer is retried
+once. Only a checked `supported` holds: `refuted`, `unclear`, unverified and failed count as not supported, never as approve.
+Calls stop when spend passes $25; a blocker not checked then counts as not supported, and the result says so.
+
+Measures: (1) precision, the valid share of the supported blockers; (2) valid blockers dropped, of 76; (3) recall per known bug
+after the filter, runs whose supported stored blockers find the bug, beside M-41's; (4) cost; (5) failed and unverified calls.
+
+Prediction (2026-12-13, before any call): (1) 55 to 80% (20 to 55 false blockers supported, most of them thread-confusion
+claims that read like `frame_count_race`); (2) 2 to 12 valid dropped; (3) mean recall 0.13 to 0.158 (M-41: 0.158),
+`decode_length_8` and `frame_count_race` within 3 runs of M-41's 28 of 33 and 23 of 34; (4) $8 to $20; (5) at most 3 failed.
+The ship rule is missed on precision. The labeler is an Opus-family model, a shared bias that favors agreement.
+
+Ship rule: (1) at least 90% and (2) at most 7 valid dropped (10% of 76): a hosted check of each stored blocker from a local
+reader goes on the roadmap, built behind a setting under its own ADR; no verdict changes before then. Otherwise it is not built,
+and the result lists the supported false blockers by class and the dropped valid ones by bug.
+
+Result: Not run.
+Decision: None yet.
