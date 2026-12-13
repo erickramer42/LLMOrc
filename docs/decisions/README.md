@@ -258,3 +258,4 @@ The review pipeline's measurements from M-48: each prediction as registered, the
 - Reading a Later Head at Push, Replayed (M-49)
 - Lumo's Pull Request Reads Against the Hosted Pool's, Paired (M-50)
 - Opus Checks Each Stored Blocker of the Local Reader (M-51)
+- A Blind Relabel of M-51's Sample, Checking the Shared Bias (M-52)

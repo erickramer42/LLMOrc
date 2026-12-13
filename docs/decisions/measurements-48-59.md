@@ -174,3 +174,34 @@ an Opus-family model, so agreement is partly shared bias.
 Decision: met, with no margin on dropped valid blockers. A hosted check of each stored blocker from a local reader goes on the
 roadmap, built behind a setting under its own ADR; no verdict changes before then. The recall it costs falls on the rarely found
 bugs, and a supported verdict has to mean the defect holds, not that the claim's facts are true.
+
+## M-52: A Blind Relabel of M-51's Sample, Checking the Shared Bias
+
+Status: Registered, not scored.
+Registered: pending
+
+Question: do M-51's labels hold when the same blockers are labeled again without sight of those labels or of Opus's verdicts? Opus
+labeled the 247 stored blockers of the corpus v2 baseline (M-41) and then checked them in M-51 (69 of 74 supported blockers valid,
+93%), so a bias the two share could inflate the 93%.
+
+Sample: 40 of the 247 stored blockers, drawn by `random.Random(52)`: `sample(supported, 20)`, then `sample(others, 20)`, each pool
+sorted by (record, key), `supported` being M-51's verdict `supported` and `others` its `refuted` and `unclear`. A script writes the
+listing to a scratch file: the 40 grouped by fixture in manifest order, shuffled within a fixture by the same generator and
+numbered in that order; each fixture's diff and known bugs (id, summary, file) once, then each blocker's text alone. The script
+reads the verdicts and prints none of them. The 40 record ids and keys are recorded in the result.
+
+Labels: one per blocker, from the listing alone, before the labels file's `records` and `notes`, M-51's verdicts or any note is
+opened; of the labels file only its `classes` and `valid` keys are read. A label is a known-bug id or a class from `classes`;
+`valid` is a known-bug id or `real-defect`. A bug is credited by what the claim states, never by a symbol. The labels are
+committed as their own file before any comparison.
+
+Measures: (1) the blockers on which the blind label and the current label agree on valid or not, of 40; (2) the supported 20
+labeled valid, of 20; (3) each disagreement, with both labels.
+
+Prediction (2026-12-13, before any blocker is read): (1) at least 36 of 40; (2) at least 18 of 20.
+
+Ship rule: both met: M-51's labels stand and its 93% is cited as measured. Either missed: the 93% is cited beside the blind
+figure, each disagreement is settled by hand, and no decision rests on the 93% before that.
+
+Result: Not run.
+Decision: None yet.
