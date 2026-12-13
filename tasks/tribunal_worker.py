@@ -208,13 +208,23 @@ def shadow(board: Board, project: str, number: int, task_id: str) -> dict:
     """Posts a copy of a pull request's read, held for tribunal workers and
     posted as SHADOW_CALLER, when its diff passes the input check
     (ADR-0056); the copy's task id, or None, and why, either way."""
+    return copy(board, project, number, task_id, PREFIX + "*")
+
+
+def copy(board: Board, project: str, number: int, task_id: str, pattern: str) -> dict:
+    """Posts a copy of a pull request's read held for the worker pattern, as
+    SHADOW_CALLER: for a tribunal pattern only when the diff passes the input
+    check, for any other as is; the copy's task id, or None, and why, either
+    way (ADR-0056)."""
     task = _task(board, task_id)
-    passes, _, why = eligibility(board, project, task, profile_of(board, project),
-                                 folder(board))
-    if not passes:
-        return {"task_id": None, "eligible": False, "why": why}
+    why = "posted as the read is"
+    if pattern.startswith(PREFIX):
+        passes, _, why = eligibility(board, project, task, profile_of(board, project),
+                                     folder(board))
+        if not passes:
+            return {"task_id": None, "eligible": False, "why": why}
     out = board.submit(LARGE_DIFF_READ, project, task["commit"], task["payload"],
-                       caller=SHADOW_CALLER.format(n=number), workers=[PREFIX + "*"])
+                       caller=SHADOW_CALLER.format(n=number), workers=[pattern])
     return {"task_id": out["task_id"], "eligible": True, "why": why}
 
 

@@ -242,6 +242,12 @@ def _submitted(out: dict, head: str) -> str:
 
 def _shadowed(record: dict) -> str:
     """Names the read's tribunal shadow copy, or why none was posted (ADR-0056)."""
+    copies = record.get("shadow_copies")
+    if copies:
+        return "; " + "; ".join(
+            f"shadow copy for {c['pattern']} {c['task_id']}" if c["task_id"] else
+            f"no shadow copy for {c['pattern']}: {c.get('error') or c.get('why')}"
+            for c in copies)
     entry = record.get("tribunal_shadow")
     if not entry:
         return ""
@@ -270,14 +276,15 @@ def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) ->
     """Withdraws this pull request's open reads at older heads: side B of a
     measured pair only with side A, either of two first readers alone, a
     full read of the files a reviewed read had in part, and the checks of
-    its blockers; a read still open or claimed after its review was posted
-    (a hand review) goes too."""
+    its blockers, and its shadow copies (ADR-0056); a read still open or claimed
+    after its review was posted (a hand review) goes too."""
     out = []
     for _, record in pr_review.pr_records(board, proj.github, number):
         if record["head"] == head or not record.get("task_id"):
             continue
         ids = [(record.get("full_read") or {}).get("task_id")]
         ids += [c["task_id"] for c in (record.get("checks") or {}).get("items", [])]
+        ids += [c["task_id"] for c in record.get("shadow_copies") or []]
         if pr_pair.is_union(record) or board.peek(record["task_id"])["state"] in (OPEN, CLAIMED):
             ids += [record["task_id"], record.get("pair_task")]
         for task_id in filter(None, ids):

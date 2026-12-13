@@ -93,7 +93,9 @@ def shadow_copied(board: Board, project: str, row: dict) -> bool:
     """Whether the read's pull request head has a tribunal shadow copy, as
     its pr-submit record names (ADR-0056)."""
     record = record_of(board, project, row)
-    return bool(record and (record.get("tribunal_shadow") or {}).get("task_id"))
+    return bool(record and ((record.get("tribunal_shadow") or {}).get("task_id")
+                            or any(c["task_id"] and c["pattern"].startswith("tribunal")
+                                   for c in record.get("shadow_copies") or [])))
 
 
 def sampled(board: Board, project: str, spec: pool_budget.PoolSpec, rows: List[dict],

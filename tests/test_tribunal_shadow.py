@@ -24,21 +24,10 @@ from test_worker_pool import POOL, FakeCli  # noqa: E402
 TASK = r"task_\d{8}_\d{6}_[0-9a-f]{6}"
 
 
-class ShadowTests(PullTestCase):
-
-    def setUp(self):
-        super().setUp()
-        self.configure(tribunal_shadow=True)
+class Helpers(PullTestCase):
 
     def watch(self):
         return pr_watch.watch_once(self.board, "demo", self.gh)
-
-    def first_read(self):
-        """The pass's line, the pull request's read and its shadow copy."""
-        line, = self.watch()
-        real, copy = line.split()[3], line.split()[-1]
-        self.assertEqual(self.record(copy)["caller"], "shadow-pr-5")
-        return line, real, copy
 
     def pr_record(self):
         return json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
@@ -47,6 +36,23 @@ class ShadowTests(PullTestCase):
     def answer_as(self, task_id, worker, items, note="Read core/a.cpp (full)."):
         self.board.claim(task_id, worker)
         self.board.submit_result(task_id, worker, items, note)
+
+    def push(self, head):
+        self.fake.pull["head"]["sha"] = head
+
+
+class ShadowTests(Helpers):
+
+    def setUp(self):
+        super().setUp()
+        self.configure(tribunal_shadow=True)
+
+    def first_read(self):
+        """The pass's line, the pull request's read and its shadow copy."""
+        line, = self.watch()
+        real, copy = line.split()[3], line.split()[-1]
+        self.assertEqual(self.record(copy)["caller"], "shadow-pr-5")
+        return line, real, copy
 
     def test_the_switch_is_off_by_default_and_takes_true_or_false(self):
         self.configure(tribunal_shadow=False)
@@ -147,3 +153,91 @@ class ShadowTests(PullTestCase):
         self.assertEqual(self.record(copy)["workers"], ["tribunal*"])
         with self.assertRaisesRegex(TaskError, "held for workers matching tribunal"):
             self.board.claim(copy, spec.prefix + "1")
+
+
+class ShadowReadersTests(Helpers):
+
+    READERS = ["tribunal*", "stdio*"]
+
+    def setUp(self):
+        super().setUp()
+        self.configure(tribunal_shadow=False, shadow_readers=self.READERS)
+
+    def first_read(self):
+        """The pass's line, the pull request's read and its copies by pattern."""
+        line, = self.watch()
+        real = line.split()[3]
+        copies = {c["pattern"]: c["task_id"] for c in self.pr_record()["shadow_copies"]}
+        return line, real, copies
+
+    def test_legacy_switch_keeps_its_entry_its_copy_and_its_copy_after_a_push(self):
+        self.configure(tribunal_shadow=True, shadow_readers=[])
+        _, real, copy = ShadowTests.first_read(self)
+        record = self.pr_record()
+        self.assertNotIn("shadow_copies", record)
+        self.assertEqual(sorted(record["tribunal_shadow"]),
+                         ["checked_utc", "eligible", "task_id", "why"])
+        self.assertEqual(self.record(copy)["workers"], ["tribunal*"])
+        self.push(self.commit_on(self.head, "README.md", "more\n"))
+        self.watch()
+        self.assertEqual(self.board.peek(copy)["state"], OPEN)
+        self.assertEqual(self.board.peek(real)["state"], "withdrawn")
+
+    def test_each_pattern_gets_one_copy_held_for_it_with_its_post_time(self):
+        line, real, copies = self.first_read()
+        self.assertEqual(sorted(copies), sorted(self.READERS))
+        self.assertRegex(line, rf"^#5 submitted: read {real} at {self.head[:12]}; "
+                               rf"shadow copy for tribunal\* {copies['tribunal*']}; "
+                               rf"shadow copy for stdio\* {copies['stdio*']}$")
+        for pattern, task_id in copies.items():
+            copy = self.record(task_id)
+            self.assertEqual((copy["workers"], copy["caller"]), ([pattern], "shadow-pr-5"))
+            self.assertEqual(copy["payload"], self.record(real)["payload"])
+        record = self.pr_record()
+        self.assertNotIn("tribunal_shadow", record)
+        self.assertTrue(all(c["posted_utc"] and c["eligible"] for c in record["shadow_copies"]))
+        self.assertEqual([r["task_id"] for r in tribunal_worker.held(self.board, "demo")],
+                         [copies["tribunal*"]])
+
+    def test_a_copy_is_no_part_of_the_review_and_a_push_withdraws_both(self):
+        _, real, copies = self.first_read()
+        self.answer_as(copies["stdio*"], "stdio-9b07", [blocker()])
+        self.assertEqual(self.watch(), [f"#5 waiting: read {real} is open"])
+        self.answer_as(real, "lumo", [])
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.assertNotIn(blocker()["claim"], self.fake.posted[0]["body"])
+        self.assertEqual(pr_watch.holds(self.board, "demo"), {})
+        self.push(self.commit_on(self.head, "README.md", "more\n"))
+        self.watch()
+        self.assertEqual(self.board.peek(copies["tribunal*"])["state"], "withdrawn")
+        self.assertEqual(self.board.peek(copies["stdio*"])["state"], "done")
+
+    def test_a_pattern_that_cannot_copy_is_named_and_the_others_still_post(self):
+        with mock.patch.object(debate, "NUM_PREDICT", debate.NUM_CTX):
+            line, real, copies = self.first_read()
+        self.assertEqual(sorted(copies), sorted(self.READERS))
+        self.assertIsNone(copies["tribunal*"])
+        self.assertRegex(line, r"no shadow copy for tribunal\*: .*over the limit.*; "
+                               rf"shadow copy for stdio\* {copies['stdio*']}$")
+        with mock.patch.object(tribunal_worker, "copy", side_effect=RuntimeError("board down")), \
+                self.assertLogs("tasks.pr_review", "WARNING"):
+            pr_review.record_path(self.board, "owner/demo", 5, self.head).unlink()
+            self.board.withdraw(real, "next case")
+            line, = self.watch()
+        self.assertEqual(sum(t["poster"] == "shadow-pr-5" for t in self.board.list()), 1)
+        self.assertIn("no shadow copy for stdio*: RuntimeError: board down", line)
+
+    def test_a_fresh_read_at_the_same_head_keeps_the_copies_already_posted(self):
+        _, real, copies = self.first_read()
+        self.board.withdraw(real, "the reader stopped")
+        line, = self.watch()
+        self.assertIn(f"shadow copy for stdio* {copies['stdio*']}", line)
+        self.assertEqual(sum(t["poster"] == "shadow-pr-5" for t in self.board.list()), 2)
+
+    def test_the_list_and_the_older_switch_name_one_way(self):
+        self.configure(tribunal_shadow=True)
+        with self.assertRaisesRegex(ProjectError, "shadow_readers or tribunal_shadow, not both"):
+            load_project("demo", self.projects)
+        self.configure(tribunal_shadow=False, shadow_readers="stdio*")
+        with self.assertRaisesRegex(ProjectError, "shadow_readers takes a list"):
+            load_project("demo", self.projects)

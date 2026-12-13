@@ -101,6 +101,7 @@ class Project:
     test_paths: Tuple[str, ...] = TEST_PATHS
     index_reads: bool = False
     tribunal_shadow: bool = False
+    shadow_readers: Tuple[str, ...] = ()
     approval_rule: Optional[str] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
@@ -343,6 +344,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    index_reads=_flag(entry.get("index_reads", False), "index_reads", name),
                    tribunal_shadow=_flag(entry.get("tribunal_shadow", False), "tribunal_shadow",
                                          name),
+                   shadow_readers=_shadow_readers(entry, name),
                    approval_rule=_approval_rule(entry.get("approval_rule"), name))
 
 
@@ -359,6 +361,15 @@ def _flag(value, key: str, name: str) -> bool:
     if not isinstance(value, bool):
         raise ProjectError(f"project {name!r}: {key} takes true or false")
     return value
+
+
+def _shadow_readers(entry: dict, name: str) -> Tuple[str, ...]:
+    """The worker patterns that get a shadow copy of each read (ADR-0056); the
+    older tribunal_shadow switch and this list name one way, not both."""
+    readers = _texts(entry.get("shadow_readers", []), "shadow_readers", name)
+    if readers and entry.get("tribunal_shadow"):
+        raise ProjectError(f"project {name!r}: set shadow_readers or tribunal_shadow, not both")
+    return readers
 
 
 def _texts(value, key: str, name: str) -> Tuple[str, ...]:

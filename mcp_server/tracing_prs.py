@@ -67,6 +67,7 @@ def _roles(record: dict) -> List[Tuple[str, Optional[str]]]:
     out += [("reread", r.get("task_id")) for r in record.get("rereads") or []]
     for e in record.get("earlier_reads") or []:
         out += [("replaced", e.get("task_id")), ("replaced", e.get("pair_task"))]
+    out += [("shadow", c.get("task_id")) for c in record.get("shadow_copies") or []]
     return out + [("shadow", shadow)]
 
 

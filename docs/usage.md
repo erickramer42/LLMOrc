@@ -87,7 +87,7 @@ connection: hunks that call each other share a part of at most 400
 changed lines. `"tribunal_shadow": true` (off by default,
 [ADR-0056](decisions/pr-reviews.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)) has pr-watch post
 a copy of each pull request read whose diff passes the debate's input
-check, held for `tribunal*` as `shadow-pr-<n>`, outside the review.
+check, held for `tribunal*` as `shadow-pr-<n>`, outside the review. `"shadow_readers": ["tribunal*", "stdio*"]` takes its place and posts one copy per worker pattern, withdrawn when the pull request moves on.
 
 ```sh
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--workers <pattern>]

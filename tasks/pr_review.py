@@ -382,6 +382,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         if made:
             record["worktree"] = str(made)
         record.update(_tribunal_shadow(board, proj, number, record, old))
+        record.update(_shadow_copies(board, proj, number, record, old))
     if old is not None:
         _replaced(board, old, record, earlier)
     _save(path, record)
@@ -406,6 +407,32 @@ def _tribunal_shadow(board: Board, proj: Project, number: int, record: dict,
         entry = {"task_id": None, "error": f"{type(exc).__name__}: {exc}"}
         log.warning("#%s: no tribunal shadow copy: %s", number, entry["error"])
     return {"tribunal_shadow": {**entry, "checked_utc": _now()}}
+
+
+def _shadow_copies(board: Board, proj: Project, number: int, record: dict,
+                   old: Optional[dict]) -> dict:
+    """The record's shadow_copies (ADR-0056), one entry per worker pattern in
+    the project's shadow_readers: the replaced read's entry when it posted a
+    copy at this head, else tribunal_worker.copy's, with its post time. A
+    failure is logged as the entry's error and never stops the read."""
+    if not proj.shadow_readers:
+        return {}
+    kept = {e["pattern"]: e for e in (old or {}).get("shadow_copies") or [] if e.get("task_id")}
+    out = []
+    for pattern in proj.shadow_readers:
+        if pattern in kept:
+            out.append(kept[pattern])
+            continue
+        try:
+            from tasks import tribunal_worker
+            entry = tribunal_worker.copy(board, proj.name, number, record["task_id"], pattern)
+        except Exception as exc:  # noqa: BLE001
+            entry = {"task_id": None, "error": f"{type(exc).__name__}: {exc}"}
+            log.warning("#%s: no shadow copy for %s: %s", number, pattern, entry["error"])
+        now = _now()
+        out.append({"pattern": pattern, **entry, "checked_utc": now,
+                    **({"posted_utc": now} if entry["task_id"] else {})})
+    return {"shadow_copies": out}
 
 
 def _author_replies(gh: GitHub, number: int, pull: dict, records: List[dict],
