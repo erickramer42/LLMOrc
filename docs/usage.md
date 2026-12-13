@@ -172,7 +172,9 @@ which that field requires with a price table
 `"uncopied_route"` in the `pool` entry (`command` with `--max-tokens N`, `model`,
 `prices`, `"estimate_from_prompt": true`, `daily_usd`) reads, while the shadow-only
 mode is on, the heads with no shadow copy through a hosted endpoint under its own day
-cap, never a copied head
+cap, never a copied head. A failed route read reopens at once for the next pass;
+a head with two route failures, and every uncopied head once an HTTP 402 or 429
+turns the route off for the local day (one inbox line), go to the pool
 ([ADR-0077](decisions/task-board-workers.md#adr-0077-the-pool-can-read-heads-with-no-shadow-copy-through-a-side-route)).
 `merge-review` reads each merged commit once through that route's command and
 model, whatever the shadow-only mode, under `"merge_review": {"daily_usd": 5}`

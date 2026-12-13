@@ -94,10 +94,11 @@ def shadow_copied(board: Board, project: str, row: dict) -> bool:
 
 
 def sampled(board: Board, project: str, spec: pool_budget.PoolSpec, rows: List[dict],
-            ledger: List[dict]) -> Tuple[List[dict], List[str]]:
-    """In the shadow-only mode (ADR-0072), the rows at shadow-copied heads,
-    none once the sample's done reads reach its cap, and the lines for the
-    rest; with the mode off, every row."""
+            ledger: List[dict], waived: frozenset = frozenset()
+            ) -> Tuple[List[dict], List[str]]:
+    """In the shadow-only mode (ADR-0072), the rows at shadow-copied heads
+    and the waived ones (ADR-0077), none once the sample's done reads reach
+    its cap, and the lines for the rest; with the mode off, every row."""
     if spec.sample is None:
         return rows, []
     spent = pool_budget.sample_spent(ledger, spec.sample.since)
@@ -105,7 +106,7 @@ def sampled(board: Board, project: str, spec: pool_budget.PoolSpec, rows: List[d
         return [], [f"sample cap reached: ${spent:.2f} of ${spec.sample.usd:g} spent on done "
                     f"reads since {spec.sample.since.isoformat()}; no read claimed, "
                     f"{len(rows)} wait"] + returned(board, rows, "the pool's sample cap is reached")
-    kept = [r for r in rows if shadow_copied(board, project, r)]
+    kept = [r for r in rows if r["task_id"] in waived or shadow_copied(board, project, r)]
     return kept, returned(board, [r for r in rows if r not in kept],
                           "the pool reads only shadow-copied heads")
 
@@ -389,12 +390,14 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
     pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
     number = int(pr[1]) if pr else None
     out = {"task_id": row["task_id"], "pr": number, "poster": row["poster"], "worker": worker,
-           "side": row.get("side")}
+           "side": row.get("side"), "commit": row["commit"]}
     started = time.monotonic()
     try:
         bundle = board.claim(row["task_id"], worker)
     except TaskError as exc:
         return {**out, "outcome": "skipped", "why": str(exc)}
+    if bundle["task_id"] != row["task_id"]:
+        out["part"] = bundle["task_id"]
     try:
         diff = _read(bundle["diff"]["read_from"]) if bundle.get("diff") else None
         out["model"] = model
@@ -439,7 +442,9 @@ def line(read: dict) -> str:
         return f"skipped: {head}: {read['why']}"
     who = f"as {read['worker']}" + (f" on {read['model']}" if "model" in read else "")
     if read["outcome"] == "error":
-        return f"{head} {who}: error: {read['why']}; the claim is left to lapse{_spend(read)}"
+        after = ("the read is reopened for the next pass" if read.get("reopened")
+                 else "the claim is left to lapse")
+        return f"{head} {who}: error: {read['why']}; {after}{_spend(read)}"
     counts = ", ".join(f"{read[k]} {k}" for k in ("blockers", "concerns", "supported", "refuted",
                                                  "unclear", "unverified") if k in read)
     return f"{head} {who}: {read['outcome']}, {counts}{_spend(read)}"
@@ -481,16 +486,16 @@ def estimate(board: Board, project: str, ledger: List[dict], row: dict, model: s
 
 
 def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: float,
-               max_reads: int, ledger: List[dict],
-               skip: frozenset = frozenset()) -> Tuple[List[Tuple[dict, str]], List[str]]:
+               max_reads: int, ledger: List[dict], skip: frozenset = frozenset(),
+               waive: frozenset = frozenset()) -> Tuple[List[Tuple[dict, str]], List[str]]:
     """Up to max_reads eligible reads with their models that the day's spend
     lets a pass claim, and a line for the reads it holds back: none once the
     budget is reached, and light-model reads only past the daily cap. Each
     read taken reserves its estimate, which counts as spent for the reads
     after it. The side route's reads (skip) are not the pool's; the shadow-only
-    mode then narrows the rest (sampled)."""
+    mode then narrows the rest (sampled), but for the reads it waives."""
     rows, lines = sampled(board, project, spec, [r for r in eligible(board, project, spec)
-                                                 if r["task_id"] not in skip], ledger)
+                                                 if r["task_id"] not in skip], ledger, waive)
     stage = pool_budget.stage(spent, spec.limits)
     if stage == pool_budget.REACHED:
         return [], lines + [f"budget reached: no read claimed, {len(rows)} wait"] + returned(
@@ -527,17 +532,67 @@ def route_spec(spec: pool_budget.PoolSpec) -> pool_budget.PoolSpec:
                          limits=pool_budget.Limits(side.daily_usd, 0.0), sample=None, route=None)
 
 
+def uncopied(board: Board, project: str, spec: pool_budget.PoolSpec) -> List[dict]:
+    """The eligible reads at heads with no tribunal shadow copy."""
+    return [r for r in eligible(board, project, spec) if not shadow_copied(board, project, r)]
+
+
+def failed_twice(ledger: List[dict], row: dict) -> bool:
+    """Whether the side route has failed twice on the read's head (ADR-0077)."""
+    pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
+    return pool_budget.head_failures(ledger, int(pr[1]) if pr else None,
+                                     row["commit"]) >= pool_budget.ROUTE_FAILURES
+
+
+def waived(board: Board, project: str, spec: pool_budget.PoolSpec, ledger: List[dict],
+           when: datetime) -> frozenset:
+    """The ids of the uncopied reads the pool reads whatever the shadow-only
+    mode (ADR-0077): every one while the route is off for the day, else those
+    at a head where it failed twice. None without the route."""
+    if spec.route is None:
+        return frozenset()
+    off = pool_budget.route_off(ledger, when) is not None
+    return frozenset(r["task_id"] for r in uncopied(board, project, spec)
+                     if off or failed_twice(ledger, r))
+
+
+def fail_route(board: Board, project: str, reads: List[dict], when: datetime) -> List[str]:
+    """Settles the side route's failed reads (ADR-0077): each is marked with
+    its fault and its claim ended at once, so the read is open for the next
+    pass; and, when a read hit a credit or quota error, one inbox line
+    naming it, as the lines to log."""
+    failed = [r for r in reads if r.get("route") == pool_budget.ROUTE
+              and r["outcome"] == "error"]
+    for r in failed:
+        r["fault"] = pool_budget.fault_of(r["why"])
+        try:
+            board.release(r.get("part", r["task_id"]),
+                          f"the uncopied route failed: {r['why'][:200]}")
+            r["reopened"] = True
+        except TaskError:
+            continue
+    credit = [r for r in failed if r["fault"] == pool_budget.FAULT_CREDIT]
+    if not credit:
+        return []
+    text = (f"uncopied route off for {pool_budget.day_of(when)}: "
+            f"{' '.join(credit[0]['why'].split())[:pool_budget.WHY_CHARS]}; its heads go to "
+            "the pool")
+    why = send_inbox(board, project, [text])
+    return [text + (f" (not sent: {why})" if why else "")]
+
+
 def route_plan(board: Board, project: str, spec: pool_budget.PoolSpec, ledger: List[dict],
                when: datetime, max_reads: int) -> Tuple[List[dict], frozenset, List[str]]:
     """The side route's reads for this pass (ADR-0077): up to max_reads
     eligible reads at heads with no tribunal shadow copy, none past its day
     cap, each taken reserving its estimate; every uncopied read, which the
     pool leaves alone while the cap holds; and a line when the cap is reached.
-    Without the route or the shadow-only mode, nothing."""
+    Nothing without the route or the shadow-only mode, once the route is off
+    for the day, and for a head where it failed twice, which the pool reads."""
     side = spec.route
-    if side is None:
+    if side is None or pool_budget.route_off(ledger, when) is not None:
         return [], frozenset(), []
-    rows = [r for r in eligible(board, project, spec) if not shadow_copied(board, project, r)]
+    rows = [r for r in uncopied(board, project, spec) if not failed_twice(ledger, r)]
     spent = pool_budget.route_spent(ledger, when)
     if spent >= side.daily_usd:
         return [], frozenset(), [f"uncopied route cap reached: ${spent:.2f} of "
@@ -623,8 +678,9 @@ def _route_view(spec: pool_budget.PoolSpec, ledger: List[dict], when: datetime) 
     """The side route's day, cap and spend so far, for the health file."""
     if spec.route is None:
         return None
+    off = pool_budget.route_off(ledger, when)
     return {"day": pool_budget.day_of(when), "daily_usd": spec.route.daily_usd,
-            "spent_usd": pool_budget.route_spent(ledger, when)}
+            "spent_usd": pool_budget.route_spent(ledger, when), **({"off": off} if off else {})}
 
 
 def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
@@ -648,7 +704,8 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
             side_rows, skip, side_lines = route_plan(board, project, spec, rows_so_far, now(),
                                                      max(1, max_reads))
             rows, lines = affordable(board, project, spec, spent, max(1, max_reads),
-                                     rows_so_far, skip)
+                                     rows_so_far, skip,
+                                     waived(board, project, spec, rows_so_far, now()))
             lines += side_lines
             jobs = ([(spec, r, m, "") for r, m in rows]
                     + [(route_spec(spec), r, spec.route.model, pool_budget.ROUTE)
@@ -657,10 +714,11 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                 reads = list(pool.map(
                     lambda j: {**read_one(board, project, j[0], j[1], j[2], run, timeout),
                                **({"route": j[3]} if j[3] else {})}, jobs))
-            lines = [line(r) for r in reads] + lines
             done_at = now()
-            pool_budget.append(ledger, [pool_budget.entry(r, done_at)
-                                        for r in reads if r.get("calls")])
+            notes = fail_route(board, project, reads, done_at)
+            lines = [line(r) for r in reads] + lines + notes
+            pool_budget.append(ledger, [pool_budget.entry(r, done_at) for r in reads
+                                        if r.get("calls") or r.get("fault")])
             budget = pool_budget.today(ledger, done_at, spec.limits)
             warning, warned = _warning(budget, prior)
             flags, flagged = pr_flags(board, project, spec.limits.pr_daily_usd,
