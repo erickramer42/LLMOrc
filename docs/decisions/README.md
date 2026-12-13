@@ -254,3 +254,4 @@ The review pipeline's measurements from M-48: each prediction as registered, the
 
 - Fewer Computed Facts in the Pack on Corpus v2 (M-48)
 - Reading a Later Head at Push, Replayed (M-49)
+- Lumo's Pull Request Reads Against the Hosted Pool's, Paired (M-50)

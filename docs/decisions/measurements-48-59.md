@@ -91,3 +91,34 @@ authors answering an earlier review.
 
 Decision: not shipped; settling stays for later heads. The time saving holds, and the cost misses the rule by about one replaced
 head's read over four days.
+
+
+## M-50: Lumo's Pull Request Reads Against the Hosted Pool's, Paired
+
+Status: Registered, not scored.
+Registered: (this commit)
+
+Question: are Lumo's reads of Havne pull requests worth paying for? Lumo's metered route is out of credit and gets none unless its
+reads show value. Sample: every Havne pull request head read both by Lumo (a `stdio` board worker or the pool's `lumo-max` route)
+and by the pool's hosted route (its Opus or Sonnet model), at the same head and scope, with the first of those
+reads done 2026-12-03 00:00 to 2026-12-13 23:59 local; the 40 most recent such heads when there are more. From the board, the
+review records and the pool ledger; no new read is made.
+
+Labels: every stored blocker on both sides is labeled `valid` (the defect it claims is shown by the code at that head) or `false`,
+before scoring, from a list that hides which side stored it, shuffled within each head. A Lumo blocker matches a hosted one when it
+names the same defect at the same place.
+
+Measures: (1) Lumo's precision, the valid share of its blockers; (2) Lumo's recall, the share of the hosted side's valid blockers
+that a valid Lumo blocker matches; (3) valid Lumo blockers no hosted read on the head stored; (4) the hosted side's precision, for
+scale.
+
+Prediction (2026-12-13, before any sample; the 36th's baseline labeled 6 of 18 Lumo blockers valid): heads in the sample 20 to
+40; (1) 25 to 45%; (2) 0.15 to 0.35; (3) 0 to 3; (4) 70 to 90%.
+
+Ship rule: (1) at least 50% and (2) at least 0.3: Lumo's metered route gets credit again under its daily cap, as a first reader
+whose blockers a hosted read checks. Undecided when Lumo stores fewer than 10 blockers or the hosted side has fewer than 10 valid
+ones: the window opens back to the first Lumo read, once. Otherwise no credit; Lumo's metered route stays off, and (3) is listed
+with each blocker's class.
+
+Result: Not run.
+Decision: None yet.
