@@ -39,11 +39,11 @@ from tasks.board_files import _deny, _index_context, _read_diff, _Sources
 from tasks.board_records import (CLAIM_WORKTREE, CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, RETRY,
                                  STAMP, WITHDRAWN, TaskError, _bundle, _claim_order, _claims_row,
                                  _diff_stats, _finished_utc, _holds_row, _may_claim, _notes,
-                                 _patterns, _since, _spec, _view)
+                                 _patterns, _since, _spec, _stale_read, _view)
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b29"
+BOARD_VERSION = "b30"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
@@ -357,7 +357,8 @@ class Board:
                 task = {**task, "state": view["state"], "finished_utc": view.get("finished_utc")}
             if state and task["state"] != state:
                 continue
-            if worker is not None and not _may_claim(task, worker):
+            if worker is not None and not _may_claim(task, worker) and not self._stale_for(
+                    task, worker, now):
                 continue
             order[task["task_id"]] = _claim_order(task, now)
             finished = _finished_utc(task)
@@ -459,6 +460,29 @@ class Board:
                                 f"{self._due(held).strftime(STAMP)}, before claiming another")
             return self._claim_locked(task_id, worker)
 
+    def _stale_for(self, task: dict, worker: str, now: datetime) -> bool:
+        """Whether the worker is the project's pool and the task an open pull
+        request read unclaimed past the project's stale_minutes, so the pool
+        may claim it whatever it is held for (ADR-0050)."""
+        try:
+            project = self._project(task["project"])
+        except ProjectError:
+            return False
+        return bool(project.pool_workers
+                    and fnmatch.fnmatchcase(worker, project.pool_workers + "*")
+                    and _stale_read(task, now, project.pool_stale_minutes))
+
+    def stale_notice(self, task_id: str) -> Optional[dict]:
+        """The task's fallback to the pool for a stale read, once: the entry,
+        marked as told, or None when there is none to tell."""
+        with self._locked(task_id) as task:
+            for entry in task.get("fallbacks") or []:
+                if "stale_minutes" in entry and "told_utc" not in entry:
+                    entry["told_utc"] = _now()
+                    self._write(task)
+                    return entry
+        return None
+
     def _held_by(self, worker: str, task_id: str) -> Optional[dict]:
         """A task other than task_id the worker holds a live claim on, or None."""
         for path in sorted(self.dir.glob("task_*.json")) if self.dir.is_dir() else []:
@@ -477,6 +501,12 @@ class Board:
                 self._write(task)
             if task["state"] in FINISHED:
                 raise TaskError(f"task {task_id} is {task['state']}")
+            if not _may_claim(task, worker) and self._stale_for(task, worker, _utc()):
+                pool = self._project(task["project"]).pool_workers + "*"
+                task["workers"] = [pool]
+                task.setdefault("fallbacks", []).append({
+                    "worker": None, "pool": pool, "held_utc": _now(),
+                    "stale_minutes": self._project(task["project"]).pool_stale_minutes})
             if not _may_claim(task, worker):
                 raise TaskError(f"task {task_id} is held for workers matching "
                                 f"{', '.join(task['workers'])}")

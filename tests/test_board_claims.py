@@ -170,6 +170,72 @@ class ClaimLeaseTests(BoardTestCase):
                          (["stdio"], "reserved for stdio"))
         self.assertFalse(self.board.end_fallback(read, "already ended"))
 
+    def post_held(self, poster, workers=None):
+        with at(0):
+            task_id = self.post_as(poster)
+            if workers:
+                self.board.reserve(task_id, workers)
+        return task_id
+
+    def test_an_unclaimed_pull_request_read_goes_to_the_pool_past_its_stale_minutes(self):
+        self.configure(pool={"workers": POOL})
+        cases = {"fresh": ("pr-1", ["stdio*"], 14, False),
+                 "stale, reserved": ("pr-2", ["stdio*"], 15, True),
+                 "stale, unheld": ("pr-3", None, 15, True),
+                 "experiment read": ("m36-fast", ["stdio*"], 600, False)}
+        ids = {name: self.post_held(poster, workers)
+               for name, (poster, workers, _, _) in cases.items()}
+        for n, (name, (_, workers, minutes, taken)) in enumerate(cases.items()):
+            with self.subTest(name), at(minutes):
+                listed = [r["task_id"] for r in self.board.list("open", worker=POOL + str(n))]
+                self.assertEqual(ids[name] in listed, taken)
+                if taken:
+                    self.assertEqual(self.board.claim(ids[name], POOL + str(n))["task_id"],
+                                     ids[name])
+                    view = self.board.peek(ids[name])
+                    self.assertEqual([(f["stale_minutes"], f["pool"]) for f in view.get("fallbacks", [])],
+                                     [(15, POOL + "*")] if workers else [])
+                else:
+                    with self.assertRaisesRegex(TaskError, "held for workers"):
+                        self.board.claim(ids[name], POOL + "9")
+
+    def test_only_the_pool_takes_a_stale_read_and_a_claimed_one_stays(self):
+        self.configure(pool={"workers": POOL})
+        held, claimed = self.post_held("pr-4", ["stdio*"]), self.post_held("pr-5", None)
+        with at(1):
+            self.board.claim(claimed, "stdio")
+        with at(20):
+            self.assertEqual([r["task_id"] for r in self.board.list("open", worker=POOL + "1")],
+                             [held])
+            with self.assertRaisesRegex(TaskError, "held for workers"):
+                self.board.claim(held, "other")
+            with self.assertRaisesRegex(TaskError, "claimed by another worker"):
+                self.board.claim(claimed, POOL + "1")
+
+    def test_the_threshold_is_the_projects_and_a_read_is_taken_once(self):
+        self.configure(pool={"workers": POOL, "stale_minutes": 30})
+        read = self.post_held("pr-6", ["stdio*"])
+        with at(29):
+            self.assertEqual(self.board.list("open", worker=POOL + "1"), [])
+        with at(30):
+            self.board.claim(read, POOL + "1")
+        with at(31):
+            self.assertEqual(self.board.stale_notice(read)["stale_minutes"], 30)
+            self.assertIsNone(self.board.stale_notice(read))
+        with at(95):
+            self.assertIsNone(self.board.peek(read).get("workers"))
+            self.assertEqual(self.board.list("open", worker=POOL + "1")[0]["task_id"], read)
+        self.board.reserve(read, ["stdio*"])
+        with at(96):
+            self.assertEqual(self.board.list("open", worker=POOL + "1"), [])
+
+    def test_a_bad_threshold_is_refused(self):
+        for value in (0, "15", True):
+            with self.subTest(value=value):
+                self.configure(pool={"workers": POOL, "stale_minutes": value})
+                with self.assertRaisesRegex(ProjectError, "stale_minutes"):
+                    load_project("demo", self.projects)
+
 
 class ClaimWorktreePruneTests(BoardTestCase):
 

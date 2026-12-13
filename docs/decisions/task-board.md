@@ -27,7 +27,7 @@ workers with MCP use `list_tasks`, `claim_task`, `submit_result`,
 `claim_task` and `submit_result` need the review scope, `list_tasks` and
 `rules_for_paths` the read scope; none takes a review slot. An answer's items
 and note reach the audit log by hash and size only. Each record stamps
-`BOARD_VERSION` (`b29`), the kind's version and `JUDGE_VERSION`.
+`BOARD_VERSION` (`b30`), the kind's version and `JUDGE_VERSION`.
 
 **Projects.** A git-ignored `projects.json` names each project: its root, its
 rule folder (files whose `paths:` frontmatter says what they cover), the files

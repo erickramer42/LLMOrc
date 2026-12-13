@@ -191,6 +191,14 @@ pull request reads keep arriving.
   to the workers it is held for; the order applies within what a worker may
   claim.
 - **No preemption.** A worker holds one claim for its lease.
+- **A stale read goes to the pool.** An open pull request read (not a split
+  part, not a pair's side) posted `pool.stale_minutes` (15) or more before the
+  list, with no claim holding it, is listed to and claimable by the pool's
+  workers whatever its `workers` list or reservation says. The pool's claim
+  holds it for the pool as a fallback (ADR-0042) whose entry carries
+  `stale_minutes`, and the pass logs and sends one inbox line for it. A claimed
+  task is never taken, and a read the pool took once is not taken again after
+  its fallback ends.
 - **Fail closed.** A task whose poster is not `pr-<n>` is second class; a post
   stamp that does not parse never ages.
 - **The action list** keeps only pull request reads, held ones included;
@@ -242,4 +250,4 @@ read (stdio) failed this way on #229.
   of #234 sat unclaimed this way.
 - **Unchanged.** The rule files, hashes and checks do not move.
 
-`BOARD_VERSION` is `b29`: a claim record may carry `worktree`.
+`BOARD_VERSION` is `b30`: a claim record may carry `worktree`, a fallback `stale_minutes`.

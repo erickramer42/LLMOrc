@@ -626,6 +626,25 @@ def fell_back(board: Board, project: str, reads: List[dict], before: List[dict])
     return [t + (f" (not sent: {why})" if why else "") for t in texts]
 
 
+def stale_taken(board: Board, project: str, reads: List[dict]) -> List[str]:
+    """One inbox line for each read this pass claimed after it sat unclaimed
+    past the project's stale minutes (ADR-0050), as the lines to log."""
+    texts = []
+    for r in reads:
+        try:
+            entry = board.stale_notice(r["task_id"])
+        except TaskError:
+            continue
+        if entry:
+            texts.append(f"{'#' + str(r['pr']) if r['pr'] is not None else r['task_id']} at "
+                         f"{r['commit']}: unclaimed {entry['stale_minutes']} minutes, so the "
+                         f"pool reads it ({r['task_id']})")
+    if not texts:
+        return []
+    why = send_inbox(board, project, texts)
+    return [t + (f" (not sent: {why})" if why else "") for t in texts]
+
+
 def route_plan(board: Board, project: str, spec: pool_budget.PoolSpec, ledger: List[dict],
                when: datetime, max_reads: int) -> Tuple[List[dict], frozenset, List[str]]:
     """The side route's reads for this pass (ADR-0077): up to max_reads
@@ -768,7 +787,7 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                                **({"route": j[3]} if j[3] else {})}, jobs))
             done_at = now()
             notes = fail_route(board, project, reads, done_at) + fell_back(
-                board, project, reads, rows_so_far)
+                board, project, reads, rows_so_far) + stale_taken(board, project, reads)
             lines = [line(r) for r in reads] + lines + notes
             pool_budget.append(ledger, [pool_budget.entry(r, done_at) for r in reads
                                         if r.get("calls") or r.get("fault")])

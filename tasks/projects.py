@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
 CLAIM_MINUTES = 60
 PAIR_WAIT_MINUTES = 60
+STALE_READ_MINUTES = 15
 PART_FILES = 4
 PART_LINES = 600
 FOLLOW_UP_PATHS = ("docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**")
@@ -93,6 +94,7 @@ class Project:
     claim_minutes: int = CLAIM_MINUTES
     worker_claim_minutes: Tuple[Tuple[str, int], ...] = ()
     pool_workers: Optional[str] = None
+    pool_stale_minutes: int = STALE_READ_MINUTES
     refuse_pr_text: Tuple[str, ...] = ()
     refuse_pr_headings: Tuple[str, ...] = ()
     follow_up_paths: Tuple[str, ...] = FOLLOW_UP_PATHS
@@ -320,6 +322,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
                    worker_claim_minutes=_worker_leases(entry.get("worker_claim_minutes", {}), name),
                    pool_workers=_pool_workers(entry.get("pool")),
+                   pool_stale_minutes=_stale_minutes(entry.get("pool"), name),
                    refuse_pr_text=_texts(entry.get("refuse_pr_text", []), "refuse_pr_text", name),
                    refuse_pr_headings=_texts(entry.get("refuse_pr_headings", []),
                                              "refuse_pr_headings", name),
@@ -373,6 +376,14 @@ def _pool_workers(entry) -> Optional[str]:
     pool's other fields are checked where it runs (tasks.pool_budget)."""
     workers = entry.get("workers") if isinstance(entry, dict) else None
     return workers if isinstance(workers, str) and workers.strip() else None
+
+
+def _stale_minutes(entry, name: str) -> int:
+    """The minutes an open pull request read waits before the pool may claim it
+    whatever its hold (ADR-0050); pool.stale_minutes, else STALE_READ_MINUTES."""
+    if not isinstance(entry, dict) or "stale_minutes" not in entry:
+        return STALE_READ_MINUTES
+    return _claim_minutes(entry["stale_minutes"], name, "pool.stale_minutes")
 
 
 def _pair_rule(entry, name: str) -> Optional[PairRule]:
