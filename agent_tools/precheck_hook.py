@@ -1,6 +1,8 @@
 """The git pre-push hook that runs precheck on the pushed range, and its install."""
 
+import os
 import re
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -9,6 +11,7 @@ from typing import Callable, List, NamedTuple, Optional, Tuple
 from . import precheck
 
 MARKER = ": agent_tools precheck pre-push hook"
+LOCAL = "pre-push.local"
 ZERO = "0" * 40
 NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 DEFAULT_BASE = "origin/main"
@@ -21,18 +24,32 @@ class Install(NamedTuple):
     note: str
 
 
-def hook_text(project: str) -> str:
+def hook_text(project: str, root: str) -> str:
     if not NAME.match(project):
         raise precheck.PrecheckError(f"project name {project!r} cannot go in a hook: use letters, digits, _ . -")
     return "\n".join([
         "#!/bin/sh", MARKER,
-        'if [ -z "$LLMORC_DIR" ]; then',
-        '    echo "precheck: set LLMORC_DIR to the llmOrchestrator checkout; this push was not checked" >&2',
-        "    exit 0",
+        'IN=$(mktemp) || exit 1',
+        'trap \'rm -f "$IN"\' EXIT',
+        'cat > "$IN"',
+        "status=0",
+        f"LLMORC_DIR=${{LLMORC_DIR:-{shlex.quote(root)}}}",
+        'HERE=$(dirname "$0")',
+        f'if [ -x "$HERE/{LOCAL}" ]; then',
+        f'    "$HERE/{LOCAL}" "$@" < "$IN" || status=$?',
         "fi",
         'PY=$(command -v python3 || command -v python)',
-        f'PYTHONPATH="$LLMORC_DIR" exec "$PY" -m agent_tools precheck --pre-push --project {project}',
+        'if [ ! -d "$LLMORC_DIR" ]; then',
+        '    echo "precheck: no llmOrchestrator checkout at $LLMORC_DIR (set LLMORC_DIR); this push was not prechecked" >&2',
+        "else",
+        f'    PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --project {project} < "$IN" || status=$?',
+        "fi",
+        'exit "$status"',
         ""])
+
+
+def own_root() -> str:
+    return Path(__file__).resolve().parent.parent.as_posix()
 
 
 def hook_path(run: precheck.Runner, repo: str) -> Path:
@@ -43,21 +60,27 @@ def hook_path(run: precheck.Runner, repo: str) -> Path:
     return path if path.is_absolute() else Path(repo) / path
 
 
-def install(repo: str, project: str, apply: bool, run: precheck.Runner = precheck.run_process) -> Install:
-    text = hook_text(project)
+def install(repo: str, project: str, apply: bool, run: precheck.Runner = precheck.run_process,
+            root: str = "") -> Install:
+    text = hook_text(project, root or own_root())
     path = hook_path(run, repo)
-    held = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-    if held and MARKER not in held:
-        raise precheck.PrecheckError(f"{path} is a pre-push hook this tool did not write: move it aside or fold "
-                                     "its lines into a hook that calls precheck, then install again")
+    local = path.with_name(LOCAL)
+    held = path.read_bytes().decode("utf-8", "replace") if path.is_file() else ""
+    chain = bool(held) and MARKER not in held
+    if chain and local.exists():
+        raise precheck.PrecheckError(f"{path} is a pre-push hook this tool did not write and {local} already "
+                                     "exists: fold them into one hook that calls precheck, then install again")
     if held == text:
         return Install(path, text, False, f"already installed at {path}")
+    move = f"; it moves the existing hook to {local.name} unchanged and runs it first" if chain else ""
     if not apply:
-        return Install(path, text, False, f"dry run: nothing written; pass --apply to write {path}")
+        return Install(path, text, False, f"dry run: nothing written; pass --apply to write {path}{move}")
     path.parent.mkdir(parents=True, exist_ok=True)
+    if chain:
+        os.replace(path, local)
     path.write_text(text, encoding="utf-8", newline="\n")
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    return Install(path, text, True, f"wrote {path}")
+    return Install(path, text, True, f"wrote {path}" + (f"; moved the existing hook to {local.name}" if chain else ""))
 
 
 def pushed_ranges(lines: List[str], head: str) -> Tuple[List[str], List[str]]:

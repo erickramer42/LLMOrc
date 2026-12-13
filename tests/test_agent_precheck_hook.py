@@ -1,6 +1,8 @@
 """The precheck pre-push hook: install into a temp git repo, the pushed ranges, a compile database outside the checkout."""
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,24 +36,46 @@ class Install(unittest.TestCase):
         self.assertIn("--pre-push --project havne", done.text)
         self.assertIn("pass --apply", done.note)
 
-    def test_apply_writes_an_executable_hook_with_no_machine_path(self):
+    def test_apply_writes_an_executable_hook_with_the_installing_checkout_as_default_root(self):
         done = precheck_hook.install(self.repo, "havne", apply=True)
         self.assertTrue(done.written)
         text = self.hook.read_text(encoding="utf-8")
         self.assertEqual(text, done.text)
         self.assertTrue(text.startswith("#!/bin/sh\n"))
+        self.assertIn(f"${{LLMORC_DIR:-{REPO_ROOT.as_posix()}}}", text)
         self.assertNotIn(self.dir.name, text)
-        self.assertNotIn(str(REPO_ROOT), text)
-        self.assertIn("$LLMORC_DIR", text)
         self.assertTrue(self.hook.stat().st_mode & 0o100 or sys.platform == "win32")
 
-    def test_a_foreign_hook_is_never_overwritten_apply_or_not(self):
+    def test_a_foreign_hook_is_chained_not_overwritten(self):
         self.hook.parent.mkdir(parents=True, exist_ok=True)
-        self.hook.write_text("#!/bin/sh\necho mine\n", encoding="utf-8")
+        mine = b"#!/bin/sh\r\necho mine\n"
+        self.hook.write_bytes(mine)
+        local = self.hook.with_name("pre-push.local")
+        dry = precheck_hook.install(self.repo, "havne", apply=False)
+        self.assertIn("moves the existing hook to pre-push.local", dry.note)
+        self.assertEqual(self.hook.read_bytes(), mine)
+        done = precheck_hook.install(self.repo, "havne", apply=True)
+        self.assertEqual((done.written, local.read_bytes()), (True, mine))
+        self.assertIn("pre-push.local", self.hook.read_text(encoding="utf-8"))
+
+    def test_a_rerun_never_chains_itself_or_touches_the_local_hook(self):
+        self.hook.parent.mkdir(parents=True, exist_ok=True)
+        self.hook.write_bytes(b"#!/bin/sh\necho mine\n")
+        precheck_hook.install(self.repo, "havne", apply=True)
+        local = self.hook.with_name("pre-push.local")
+        for _ in range(2):
+            precheck_hook.install(self.repo, "other", apply=True)
+        self.assertEqual(local.read_bytes(), b"#!/bin/sh\necho mine\n")
+        self.assertNotIn(precheck_hook.MARKER, local.read_text(encoding="utf-8"))
+
+    def test_a_foreign_hook_beside_an_existing_local_one_is_refused(self):
+        self.hook.parent.mkdir(parents=True, exist_ok=True)
+        self.hook.write_bytes(b"#!/bin/sh\necho a\n")
+        self.hook.with_name("pre-push.local").write_bytes(b"#!/bin/sh\necho b\n")
         for apply in (False, True):
-            with self.assertRaisesRegex(precheck.PrecheckError, "did not write"):
+            with self.assertRaisesRegex(precheck.PrecheckError, "already exists"):
                 precheck_hook.install(self.repo, "havne", apply=apply)
-        self.assertEqual(self.hook.read_text(encoding="utf-8"), "#!/bin/sh\necho mine\n")
+        self.assertEqual(self.hook.read_bytes(), b"#!/bin/sh\necho a\n")
 
     def test_installing_twice_is_quiet_and_a_managed_hook_is_replaced(self):
         precheck_hook.install(self.repo, "havne", apply=True)
@@ -60,6 +84,7 @@ class Install(unittest.TestCase):
         other = precheck_hook.install(self.repo, "other", apply=True)
         self.assertTrue(other.written)
         self.assertIn("--project other", self.hook.read_text(encoding="utf-8"))
+        self.assertFalse(self.hook.with_name("pre-push.local").exists())
 
     def test_a_project_name_that_is_not_shell_safe_is_refused(self):
         with self.assertRaisesRegex(precheck.PrecheckError, "cannot go in a hook"):
@@ -78,6 +103,50 @@ class Flags(unittest.TestCase):
         from agent_tools import __main__ as cli
         args = cli.parse(["precheck", "--install-hook", "--project", "havne"])
         self.assertEqual((args.install_hook, args.apply, args.pre_push), (True, False, False))
+
+
+@unittest.skipUnless(shutil.which("sh"), "no sh")
+class RunsUnderSh(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        root = Path(self.dir.name)
+        self.tool = root / "tool" / "agent_tools"
+        self.tool.mkdir(parents=True)
+        (self.tool / "__init__.py").write_text("", encoding="utf-8")
+        (self.tool / "__main__.py").write_text(
+            "import sys\nopen(sys.argv[0] + '.in', 'w').write(sys.stdin.read())\nsys.exit(int(open(sys.argv[0] + '.code').read()))\n",
+            encoding="utf-8")
+        self.hooks = root / "hooks"
+        self.hooks.mkdir()
+        self.root = (root / "tool").as_posix()
+
+    def run_hook(self, local_code, tool_code, env_root=None):
+        text = precheck_hook.hook_text("havne", self.root)
+        (self.hooks / "pre-push").write_text(text, encoding="utf-8", newline="\n")
+        (self.hooks / "pre-push.local").write_text(
+            f'#!/bin/sh\ncat > "$0.in"\nexit {local_code}\n', encoding="utf-8", newline="\n")
+        (self.tool / "__main__.py.code").write_text(str(tool_code), encoding="utf-8")
+        env = dict(os.environ)
+        env.pop("LLMORC_DIR", None)
+        if env_root:
+            env["LLMORC_DIR"] = env_root
+        return subprocess.run(["sh", str(self.hooks / "pre-push"), "origin", "url"], input="refs/heads/x a refs/heads/x b\n",
+                              text=True, capture_output=True, env=env, cwd=self.dir.name, check=False)
+
+    def test_stdin_reaches_both_hooks_and_either_failure_fails_the_push(self):
+        for local, tool, want in ((0, 0, 0), (3, 0, 3), (0, 5, 5)):
+            with self.subTest(local=local, tool=tool):
+                done = self.run_hook(local, tool)
+                self.assertEqual(done.returncode, want, done.stderr)
+                line = "refs/heads/x a refs/heads/x b\n"
+                self.assertEqual((self.hooks / "pre-push.local.in").read_text(encoding="utf-8"), line)
+                self.assertEqual((self.tool / "__main__.py.in").read_text(encoding="utf-8"), line)
+
+    def test_llmorc_dir_overrides_the_default_root(self):
+        done = self.run_hook(0, 0, env_root=str(Path(self.dir.name) / "nowhere"))
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("no llmOrchestrator checkout at", done.stderr)
 
 
 class Pushed(unittest.TestCase):
