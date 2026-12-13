@@ -132,7 +132,7 @@ Decision: None yet.
 
 ## M-51: Opus Checks Each Stored Blocker of the Local Reader
 
-Status: Registered, not run.
+Status: Recorded; 93% of supported blockers valid and 7 valid dropped, so the rule is met.
 Registered: 5f2f9f9762fc0a9f715ba4a17106f85a0b409888
 
 Question: [M-41](measurements-37-47.md#m-41-the-corpus-v2-baseline) found 76 of 247 stored blockers valid (31%). Can a hosted
@@ -162,5 +162,15 @@ Ship rule: (1) at least 90% and (2) at most 7 valid dropped (10% of 76): a hoste
 reader goes on the roadmap, built behind a setting under its own ADR; no verdict changes before then. Otherwise it is not built,
 and the result lists the supported false blockers by class and the dropped valid ones by bug.
 
-Result: Not run.
-Decision: None yet.
+Result: ran 2026-12-13, 247 calls for $7.63, none failed, retried or sent back; verdicts in `eval_harness/corpus_v2_m51_verdicts.json`.
+(1) 69 of 74 supported blockers valid (93.2%), above the predicted 55 to 80%; the 5 false ones are other-fp 4 and thread-confusion 1,
+and one of them is supported with a reason saying the claim is no defect. Of the 171 false blockers, 128 refuted and 38 unclear.
+(2) 7 of 76 valid dropped (4 unclear, 3 refuted): `staging_clear_per_frame` 3, `decode_length_8` 2, `count_under_error` 2; every
+`frame_count_race` blocker holds. (3) Mean recall 0.142 against M-41's 0.158: `staging_clear_per_frame` 3 to 0 of 33 runs,
+`count_under_error` 1 to 0 of 31, `decode_length_8` 28 to 26 of 33, `frame_count_race` 23 of 34 and the rest unchanged. (4) $7.63,
+under the predicted $8 to $20. (5) 0 failed. Held: (2), (3), (5); missed: (1), (4), and the predicted ship-rule miss. The labeler is
+an Opus-family model, so agreement is partly shared bias.
+
+Decision: met, with no margin on dropped valid blockers. A hosted check of each stored blocker from a local reader goes on the
+roadmap, built behind a setting under its own ADR; no verdict changes before then. The recall it costs falls on the rarely found
+bugs, and a supported verdict has to mean the defect holds, not that the claim's facts are true.

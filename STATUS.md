@@ -83,6 +83,12 @@ Each is registered in ADR-0002 with its prediction before any sample.
   per counted day, but 11.7% added pool spend (rule: under 10%); not
   shipped, settling stays
   ([M-49](docs/decisions/measurements-48-59.md#m-49-reading-a-later-head-at-push-replayed)).
+- **51st:** Opus checking each of the corpus v2 baseline's 247 stored
+  blockers alone; recorded 2026-12-13: 69 of 74 supported blockers
+  valid (93%), 7 of 76 valid dropped, mean recall 0.158 to 0.142, $7.63.
+  The rule is met: a hosted check of local readers' blockers goes on
+  the roadmap
+  ([M-51](docs/decisions/measurements-48-59.md#m-51-opus-checks-each-stored-blocker-of-the-local-reader)).
 
 ## Known limitations
 
