@@ -15,8 +15,8 @@ sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, board_rows, brief, build_log, ci, conflicts,  # noqa: E402
                          lane_config, ctest_log, owner, round_digest,
-                         findings, fix_pr, flake_history, fix_pr_plan, fuzz, fuzz_rerun, moves, mutants, ninja_state, precheck, prs,
-                         pytest_log, release, release_plan, restack, review, runlog, unittest_log,
+                         findings, fix_pr, flake_history, fix_pr_plan, fuzz, fuzz_rerun, moves, mutants, ninja_state,
+                         precheck, precheck_hook, prs, pytest_log, release, release_plan, restack, review, runlog, unittest_log,
                          usage_log, where)
 from tasks.board import records_dir  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
@@ -665,8 +665,16 @@ def board_command(args) -> int:
 
 def precheck_command(args) -> int:
     try:
-        repo = args.repo or str(_lane_project(args.project).root)
-        results = precheck.check(repo, args.range)
+        proj = _precheck_project(args)
+        repo = args.repo or str(proj.root)
+        if args.install_hook:
+            return _install_hook(args, repo, proj.name)
+        compile_db = args.compile_db or (lane_config.precheck(proj).get("compile_db", "") if proj else "")
+        if args.pre_push:
+            status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db)
+            print("\n".join(lines))
+            return status
+        results = precheck.check(repo, args.range, compile_db=compile_db)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)
         return 2
@@ -675,6 +683,24 @@ def precheck_command(args) -> int:
         return _json(precheck.as_json(results), status)
     print("\n".join(precheck.describe(results)))
     return status
+
+
+def _precheck_project(args):
+    try:
+        return _lane_project(args.project)
+    except lane_config.LaneConfigError:
+        if args.repo and not (args.install_hook or args.pre_push):
+            return None
+        raise
+
+
+def _install_hook(args, repo: str, project: str) -> int:
+    done = precheck_hook.install(repo, project, args.apply)
+    if args.json:
+        return _json({"path": str(done.path), "written": done.written, "hook": done.text, "note": done.note}, 0)
+    print(done.text if not done.written else "", end="")
+    print(done.note)
+    return 0
 
 
 def owner_command(args) -> int:
@@ -868,6 +894,13 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                     help="base..head; head is the checkout's HEAD (default origin/main..HEAD)")
     pc.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc.add_argument("--repo", help="a clone or worktree of the project (default: the project's root)")
+    pc.add_argument("--compile-db", help="a compile_commands.json outside the checkout, such as a WSL build's "
+                                         "(default: the project's lanes.json precheck.compile_db)")
+    pc.add_argument("--install-hook", action="store_true",
+                    help="print the pre-push hook for the project; with --apply, write it")
+    pc.add_argument("--apply", action="store_true", help="write the hook")
+    pc.add_argument("--pre-push", action="store_true",
+                    help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
     _add_common(sub)
     return parser, tuple(sub.choices)
 

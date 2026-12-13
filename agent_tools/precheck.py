@@ -178,6 +178,26 @@ def _trees(repo: str) -> List[str]:
     return sorted(found, key=lambda t: (t not in TREES, TREES.index(t) if t in TREES else 0, t))
 
 
+def _external_database(repo: str, db_path: str) -> Dict[str, str]:
+    """Each source in a compile database kept outside the checkout (a WSL build), by its repo-relative path, with its folder."""
+    path = Path(db_path).expanduser()
+    path = path if path.is_absolute() else Path(repo) / path
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    files: Dict[str, str] = {}
+    for entry in entries:
+        name = str(entry.get("file", "")).replace("\\", "/")
+        parts = name.split("/")
+        for i in range(len(parts)):
+            rel = "/".join(parts[i:])
+            if i and (Path(repo) / rel).is_file():
+                files[rel] = str(path.parent)
+                break
+    return files
+
+
 def _database(repo: str) -> Dict[str, str]:
     """Each source file's repo-relative path in the first compile database under the repo that lists it, with its tree."""
     root = Path(repo).resolve().as_posix().lower().rstrip("/") + "/"
@@ -252,8 +272,10 @@ def tidy_targets(repo: str, files: List[str], dirs: Tuple[str, ...], database: D
     return list(dict.fromkeys(run)), missing, notes
 
 
-def tidy_check(repo: str, files: List[str], run: Runner, env: dict) -> Result:
+def tidy_check(repo: str, files: List[str], run: Runner, env: dict, compile_db: str = "", soft: bool = False
+               ) -> Result:
     name = "clang-tidy"
+    cannot = "skipped" if soft else "fail"
     try:
         dirs = tidy_dirs(_read(repo, TIDY_SCRIPT))
     except PrecheckError as exc:
@@ -264,7 +286,7 @@ def tidy_check(repo: str, files: List[str], run: Runner, env: dict) -> Result:
     binary = _tidy_binary(repo, env)
     pin = tidy_pin(_read(repo, TIDY_PIN))
     if not binary:
-        return Result(name, "fail", [_install_hint("clang-tidy is not installed")])
+        return Result(name, cannot, [_install_hint("clang-tidy is not installed")])
     code, out = run([binary, "--version"], repo, None)
     version = re.search(r"version ([0-9.]+)", out)
     if code != 0 or not version:
@@ -272,17 +294,23 @@ def tidy_check(repo: str, files: List[str], run: Runner, env: dict) -> Result:
     warning = []
     if version.group(1) != pin and env.get("CLANG_TIDY_ANY") != "1":
         if _major(version.group(1)) <= _major(pin):
-            return Result(name, "fail", [_install_hint(f"clang-tidy at {binary} is {version.group(1)}; CI pins {pin}")])
+            return Result(name, cannot, [_install_hint(f"clang-tidy at {binary} is {version.group(1)}; CI pins {pin}")])
         warning = [f"warning: clang-tidy {version.group(1)} is newer than CI's {pin}: a pass here is not "
                    "proof CI passes"]
-    database = _database(repo)
+    database = _external_database(repo, compile_db) if compile_db else _database(repo)
     if not database:
-        return Result(name, "fail", [f"no {DATABASE} under {Path(repo).resolve().as_posix()}/build*/ with this "
-                                     "checkout's paths: configure one with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "
-                                     "(Havne's CMakeLists and presets don't set it), or run scripts/tidy.sh "
-                                     "--qt <Qt kit> build-tidy-qt here once"])
+        return Result(name, cannot, [_no_database(repo, compile_db)])
     targets, missing, notes = tidy_targets(repo, files, dirs, database)
     return _run_tidy(repo, binary, database, targets, missing, warning + notes, run)
+
+
+def _no_database(repo: str, compile_db: str) -> str:
+    if compile_db:
+        return (f"no usable {DATABASE} at {compile_db} (the project's compile_db): configure the WSL build with "
+                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON and point compile_db at its folder's file")
+    return (f"no {DATABASE} under {Path(repo).resolve().as_posix()}/build*/ with this checkout's paths: configure "
+            "one with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON (Havne's CMakeLists and presets don't set it), or run "
+            "scripts/tidy.sh --qt <Qt kit> build-tidy-qt here once")
 
 
 def _major(version: str) -> int:
@@ -314,8 +342,8 @@ def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[st
     return Result("clang-tidy", "pass", notes + tail)
 
 
-def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True
-          ) -> List[Result]:
+def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
+          compile_db: str = "", soft: bool = False) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -327,7 +355,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
         code, out = run(argv, repo, None)
         results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
     if tidy:
-        results.append(tidy_check(repo, changed_files(run, repo, base, head), run, env))
+        results.append(tidy_check(repo, changed_files(run, repo, base, head), run, env, compile_db, soft))
     return results
 
 

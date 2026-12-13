@@ -48,7 +48,7 @@ class FakeRun:
                 return 0, f"{self.behind}\n"
             if args[0] == "rev-parse":
                 ref = args[2].split("^")[0]
-                known = {"base": BASE, "head": HEAD, "origin/base": FRESH}
+                known = {"base": BASE, "head": HEAD, "origin/base": FRESH, BASE: BASE, HEAD: HEAD}
                 return 0, (self.head if ref == "HEAD" else known.get(ref, "?")) + "\n"
             if args[0] == "diff":
                 return 0, "".join(f"{p}\0" for p in self.changed)

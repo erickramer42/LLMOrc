@@ -61,3 +61,20 @@ def board(config: dict, name: str = "lanes.json") -> dict:
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise LaneConfigError(f"{name}: board.{key} is a whole number, 1 or more")
     return section
+
+
+def precheck(proj) -> dict:
+    """The project's optional precheck section: compile_db, a path to the WSL build's compile_commands.json."""
+    path = None if proj.profile is None else proj.profile / "lanes.json"
+    if path is None or not path.is_file():
+        return {}
+    try:
+        section = json.loads(path.read_text(encoding="utf-8")).get("precheck", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(section, dict) or not all(isinstance(v, str) and v.strip() for v in section.values()):
+        raise LaneConfigError(f"{path.name}: precheck is an object of non-empty strings (compile_db)")
+    unknown = sorted(set(section) - {"compile_db"})
+    if unknown:
+        raise LaneConfigError(f"{path.name}: precheck has {unknown[0]}; its key is compile_db")
+    return section
