@@ -15,6 +15,8 @@ LOCAL = "pre-push.local"
 ZERO = "0" * 40
 NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 DEFAULT_BASE = "origin/main"
+KEEPALIVE_OPTIONS = "-o ServerAliveInterval=15 -o ServerAliveCountMax=8"
+KEEPALIVE = f"ssh {KEEPALIVE_OPTIONS}"
 
 
 class Install(NamedTuple):
@@ -60,8 +62,26 @@ def hook_path(run: precheck.Runner, repo: str) -> Path:
     return path if path.is_absolute() else Path(repo) / path
 
 
+def keepalive(repo: str, apply: bool, run: precheck.Runner) -> str:
+    code, out = run(["git", "--no-optional-locks", "-C", repo, "config", "--get", "core.sshCommand"], repo, None)
+    if code == 0 and out.strip():
+        return f"core.sshCommand is set ({out.strip()}) and left alone: add {KEEPALIVE_OPTIONS} to it so GitHub does not drop the connection during a long precheck"
+    if not apply:
+        return f"it would set core.sshCommand to {KEEPALIVE}"
+    code, out = run(["git", "-C", repo, "config", "core.sshCommand", KEEPALIVE], repo, None)
+    if code != 0:
+        raise precheck.PrecheckError(f"cannot set core.sshCommand in {repo}: {out.strip()[:120]}")
+    return f"set core.sshCommand to {KEEPALIVE}"
+
+
 def install(repo: str, project: str, apply: bool, run: precheck.Runner = precheck.run_process,
             root: str = "") -> Install:
+    done = install_hook(repo, project, apply, run, root)
+    return done._replace(note=f"{done.note}; {keepalive(repo, apply, run)}")
+
+
+def install_hook(repo: str, project: str, apply: bool, run: precheck.Runner = precheck.run_process,
+                 root: str = "") -> Install:
     text = hook_text(project, root or own_root())
     path = hook_path(run, repo)
     local = path.with_name(LOCAL)

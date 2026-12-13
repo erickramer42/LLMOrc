@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -96,6 +97,38 @@ class Install(unittest.TestCase):
         precheck_hook.install(self.repo, "havne", apply=True)
         self.assertTrue((custom / "pre-push").is_file())
         self.assertFalse(self.hook.exists())
+
+
+class Keepalive(Install):
+    def setUp(self):
+        super().setUp()
+        empty = Path(self.dir.name) / "empty.gitconfig"
+        empty.write_text("", encoding="utf-8")
+        patch = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(empty), "GIT_CONFIG_NOSYSTEM": "1"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def ssh(self) -> str:
+        done = subprocess.run(["git", "-C", self.repo, "config", "--get", "core.sshCommand"],
+                              capture_output=True, text=True)
+        return done.stdout.strip()
+
+    def test_the_ssh_keepalive_is_set_only_when_unset_and_applied(self):
+        mine = "ssh -i key"
+        cases = (("unset", "", False, "", "would set core.sshCommand"),
+                 ("unset", "", True, precheck_hook.KEEPALIVE, "set core.sshCommand to ssh -o ServerAliveInterval=15"),
+                 ("set", mine, False, mine, "left alone"),
+                 ("set", mine, True, mine, "left alone"))
+        for name, before, apply, after, note in cases:
+            with self.subTest(name, apply=apply):
+                subprocess.run(["git", "-C", self.repo, "config", "--unset-all", "core.sshCommand"])
+                if before:
+                    subprocess.run(["git", "-C", self.repo, "config", "core.sshCommand", before], check=True)
+                done = precheck_hook.install(self.repo, "havne", apply=apply)
+                self.assertEqual(self.ssh(), after)
+                self.assertIn(note, done.note)
+                if before:
+                    self.assertIn("ServerAliveInterval=15", done.note)
 
 
 class Flags(unittest.TestCase):
