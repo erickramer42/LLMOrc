@@ -178,7 +178,7 @@ precision (the valid share of its blockers) and its recall (the share of the poo
 describes)? The first 30 shadow copies it answers (one that fails or times out is listed, not counted),
 `v11.1-critiques-feedback`, judge `j11-addressed-text`, `laguna-xs-2.1`; passes run 00:00 to 08:00 local only (amendment
 `64e15b40fd9315a9de56de3686481396de2d894d`, 2026-12-06, before any sample). Both sides' blockers are labeled `valid` or
-`false` before scoring. Amended 2026-12-11, before any sample: the pool reads only shadow-copied heads; $100 of its spend ends the sample.
+`false` before scoring. Amended 2026-12-11, before any sample: the pool reads only shadow-copied heads; $100 of its spend ends the sample. Amended 2026-12-13 after 21 answered heads, scheduling only: passes start 23:00 to 03:20 local, and the models unload by 04:05, to keep memory free for Havne's jobs.
 
 Prediction (2026-12-06; corpus v2's first stage found 32% valid and recall 0.16, the bridge fixture 94%): posted reads eligible for a
 copy 40 to 65%; stored tribunal blockers per answered head 0.3 to 1.0; precision 35 to 65%; recall against the pool's valid blockers
