@@ -46,6 +46,7 @@ class Answer:
     lanes: list[tuple[str, str]] = field(default_factory=list)
     open_line: list[str] = field(default_factory=list)
     lanes_note: str = ""
+    title: str = ""
 
 
 def _run(run, args: list[str], what: str):
@@ -69,7 +70,7 @@ def git_read(root, args: tuple[str, ...], run=None) -> str:
 def pull(github: str, number: int, run=None) -> dict:
     """The pull request's head branch, head commit, state and whether it comes from a fork."""
     args = ["gh", "pr", "view", str(number), "--repo", github, "--json",
-            "headRefName,headRefOid,state,isCrossRepository"]
+            "headRefName,headRefOid,state,isCrossRepository,title"]
     return json.loads(_run(run or subprocess.run, args, f"gh pr view {number}"))
 
 
@@ -135,7 +136,7 @@ def lanes_for(proj, branch: str, number: int) -> tuple[list[tuple[str, str]], li
 def find(proj, number: int, gh_run=None, git_run=None) -> Answer:
     view = pull(proj.github, number, gh_run)
     answer = Answer(number, view["state"].lower(), view["headRefName"], view["headRefOid"],
-                    bool(view.get("isCrossRepository")))
+                    bool(view.get("isCrossRepository")), title=view.get("title") or "")
     trees = parse_trees(git_read(proj.root, ("worktree", "list", "--porcelain"), git_run))
     answer.holders = holders(trees, answer.branch, answer.head)
     for holder in answer.holders:
@@ -173,14 +174,17 @@ def fix(answer: Answer) -> str:
             f"to stop and release it ({lanes}); never remove a locked or dirty worktree")
 
 
+def where(answer: Answer) -> str:
+    return "; ".join(_worktree(h, answer.head) for h in answer.holders) or NO_HOLDER
+
+
 def describe(answer: Answer) -> list[str]:
-    where = "; ".join(_worktree(h, answer.head) for h in answer.holders) or NO_HOLDER
     named = [f"{name} ({task})" for name, task in answer.lanes] + [f"Open line ({x})" for x in answer.open_line]
     lanes = " ; ".join(named) or answer.lanes_note or NO_HOLDER
     return [f"branch: {answer.branch}" + (" (a fork's)" if answer.cross_repo else "")
             + f" | pr #{answer.pr} {answer.state}",
             f"head: {answer.head[:8]}",
-            f"worktree: {where}",
+            f"worktree: {where(answer)}",
             f"lane: {lanes}",
             f"fix: {fix(answer)}"]
 

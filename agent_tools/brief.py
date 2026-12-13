@@ -1,9 +1,9 @@
-"""A lane's start footer from the project's lanes.json template and a task file; no model."""
+"""A lane's start footer from the project's lanes.json template and a task file or a pull request; no model."""
 
 import re
 from pathlib import Path
 
-from agent_tools import lane_config
+from agent_tools import brief_pr, lane_config
 from agent_tools.lane_config import PLACEHOLDER
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -24,9 +24,12 @@ def task_text(path: str) -> str:
     return text
 
 
-def build(proj, lane: str, task_file: str) -> str:
+def build(proj, lane: str, task_file: str | None = None, pr: int | None = None, run=None) -> str:
     if not lane or re.search(r"\s", lane):
         raise lane_config.LaneConfigError("the lane name is one word with no spaces: pass --lane <name>")
+    if (task_file is None) == (pr is None):
+        raise lane_config.LaneConfigError("give the task once: --task-file <file> or --pr <number>")
     config = lane_config.load(proj)
-    values = {"lane": lane, "task": task_text(task_file), "tools_dir": REPO_ROOT.as_posix()}
+    task = task_text(task_file) if pr is None else brief_pr.task(proj, pr, run)
+    values = {"lane": lane, "task": task, "tools_dir": REPO_ROOT.as_posix()}
     return render(config["template"], values)

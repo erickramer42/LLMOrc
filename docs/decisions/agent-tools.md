@@ -108,10 +108,12 @@ A project that runs several agent lanes repeats two chores every session: writin
 
 Both commands read `lanes.json` in the project's profile folder (the `profile` entry of its `projects.json` project); no project is named in code. The file holds `template`, a list of lines, and `board`, the table's place and limits. A missing file, a template without `{lane}` or `{task}`, or a placeholder it does not know is refused with the fix.
 
-`python -m agent_tools brief --lane L --task-file F [--project P]` prints the template's lines with the lane's name, the task file's text and `{tools_dir}`, the checkout the command runs from.
+`python -m agent_tools brief --lane L (--task-file F | --pr N) [--project P]` prints the template's lines with the lane's name, the task and `{tools_dir}`, the checkout the command runs from. The task is the task file's text, or with `--pr` the pull request's facts, read-only.
 
 - **One pass.** Each placeholder is replaced once, in one pass, so a `{lane}` inside the task stays text.
-- **Refused.** A lane name with a space, a task file that is missing or empty.
+- **Refused.** A lane name with a space, a task file that is missing or empty, both `--task-file` and `--pr` or neither, a pull request that is not open or that gh cannot read.
+- **The pull request's task.** Its number, title, branch and head sha8; the worktree holding the branch and the fix when one blocks a checkout (`owner`, ADR-0079); the review items that hold at the head as severity, `file:line` and the claim's first words, blockers first (`review`); each red CI job with its first error (`ci`), marked when the same job is red on main's newest push run of that workflow. A part that cannot be read says so on its line and the rest stands. The text is capped at 2,000 bytes: the lists show 8 items and 4 jobs, and a line past the cap is counted with the commands that list all.
+- **The template.** The Havne profile's tools line names `owner` and `round`, and says to run `precheck` (bare, so origin/main..HEAD) before `land.sh`; its terminal rule is unchanged.
 
 `python -m agent_tools board set-row <key> <text> [--project P] [--apply] [--dry-run]` replaces one row of the table under the `board.section` heading.
 
@@ -121,7 +123,7 @@ Both commands read `lanes.json` in the project's profile folder (the `profile` e
 - **Dry run.** The output is the unified diff. A file git tracks is written only with `--apply`; one it does not track (a shared state folder outside any repository) is written at once, and `--dry-run` writes nothing in either case.
 - **Exit status.** 0 for a diff shown or written, 2 for a refusal.
 
-Each refusal and the byte-for-byte rule have a test that fails when its check is removed (the one-pass replacement, the line endings, the tracked dry run, the duplicate key, the blank-line end of the table, the line limit). The footer and the rows in the tests are copied from a project's real start message and coordination edits. `agent_tools` is at 0.20.0.
+Each refusal and the byte-for-byte rule have a test that fails when its check is removed (the one-pass replacement, the line endings, the tracked dry run, the duplicate key, the blank-line end of the table, the line limit). The footer and the rows in the tests are copied from a project's real start message and coordination edits. The pull request's task is tested with a fake gh that refuses every call but `pr view` and GET, and with git's two reads: the full text, a job red only on the pull request, an unread part, a closed pull request, the size cap with the lists widened so only the cap holds, the exclusive flags, a task file's footer byte for byte, and the profile's template. `agent_tools` is at 0.25.0.
 
 ## ADR-0078: A Project's Cheap CI Checks Run Locally Before a Push
 

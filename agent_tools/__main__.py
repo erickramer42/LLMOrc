@@ -607,12 +607,12 @@ def _lane_project(name):
 
 def brief_command(args) -> int:
     try:
-        footer = brief.build(_lane_project(args.project), args.lane, args.task_file)
+        footer = brief.build(_lane_project(args.project), args.lane, args.task_file, args.pr)
     except lane_config.LaneConfigError as exc:
         print(f"cannot brief: {exc}", file=sys.stderr)
         return 2
     if args.json:
-        return _json({"lane": args.lane, "footer": footer}, 0)
+        return _json({"lane": args.lane, "footer": footer} | ({"pr": args.pr} if args.pr else {}), 0)
     print(footer)
     return 0
 
@@ -802,9 +802,13 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     r.add_argument("--name", help="the fresh branch --apply pushes (default <branch>-restack)")
     r.add_argument("--project", help="the projects.json project (default: the one with github)")
     r.add_argument("--apply", action="store_true", help="push the fresh branch (no force) and open its pull request")
-    b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file")
+    b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file "
+                                     "or a pull request")
     b.add_argument("--lane", required=True, help="the lane's name, one word")
-    b.add_argument("--task-file", required=True, help="a file holding the lane's task")
+    task = b.add_mutually_exclusive_group(required=True)
+    task.add_argument("--task-file", help="a file holding the lane's task")
+    task.add_argument("--pr", type=int, help="a pull request to fix: its branch, head, worktree, holding "
+                                             "review items and red CI jobs, read only")
     b.add_argument("--project", help="the projects.json project (default: the one with github)")
     ow = sub.add_parser("owner", help="The lane and worktree holding a pull request's branch, read-only")
     ow.add_argument("pr", type=int)
