@@ -265,6 +265,8 @@ class Board:
                          "caller_tokens": None, "claim_chars": 0, "worker_chars": 0}}
         if context:
             task["context"] = context
+        if proj.comments_forbidden():
+            task["comments"] = "forbidden"
         if part:
             shared = ([f for f in proj.always if f not in cited + named]
                       if part["number"] > 1 else [])

@@ -30,7 +30,7 @@ HUNK_KEY = re.compile(r"-\d+,\d+ \+\d+,\d+")
 MAX_REPLIES = 20
 
 SECOND_READ = "second_read"
-SECOND_READ_VERSION = "sr3"
+SECOND_READ_VERSION = "sr4"
 SECOND_READ_INSTRUCTIONS = """\
 Second read. Another reviewer raised the findings below about the code at
 this task's commit. For each finding, decide from the code whether it holds.
@@ -61,7 +61,10 @@ and refute it only with code that shows it is wrong.
 """
 
 LARGE_DIFF_READ = "large_diff_read"
-LARGE_DIFF_READ_VERSION = "ld9"
+LARGE_DIFF_READ_VERSION = "ld10"
+NO_COMMENTS = (
+    "\nThis project forbids code comments. Never ask for a comment to be added: evidence\n"
+    "goes in the pull request body or an ADR, never a code comment.\n")
 LD7_INSTRUCTIONS = """\
 Large diff read. Review the change from this task's base commit to its
 commit. Read the diff first, at the read_from path under diff. Then read the
@@ -572,7 +575,8 @@ KINDS = {SECOND_READ: {"version": SECOND_READ_VERSION,
                        "item": second_read_item, "checked": second_read_checked,
                        "result": second_read_result,
                        "row": lambda task: {"findings": len(task["payload"]["findings"])},
-                       "diff": False, "note": False},
+                       "diff": False, "note": False,
+                       "kept": {"sr3": {"instructions": SECOND_READ_INSTRUCTIONS}}},
          LARGE_DIFF_READ: {"version": LARGE_DIFF_READ_VERSION,
                            "instructions": LARGE_DIFF_READ_INSTRUCTIONS,
                            "payload": large_diff_payload, "cited": cited_paths,
@@ -580,7 +584,8 @@ KINDS = {SECOND_READ: {"version": SECOND_READ_VERSION,
                            "result": large_diff_result,
                            "row": lambda task: {"changed_lines": task["diff"]["changed_lines"]},
                            "diff": True, "note": True,
-                           "kept": {"ld5": {"instructions": LD5_INSTRUCTIONS,
+                           "kept": {"ld9": {"instructions": LARGE_DIFF_READ_INSTRUCTIONS},
+                                    "ld5": {"instructions": LD5_INSTRUCTIONS,
                                             "item": ld5_item, "checked": ld5_checked},
                                     "ld6": {"instructions": LD6_INSTRUCTIONS},
                                     "ld7": {"instructions": LD7_INSTRUCTIONS},

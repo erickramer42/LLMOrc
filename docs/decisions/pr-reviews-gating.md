@@ -208,3 +208,27 @@ limits it to the full-read rule's COMMENT on a labeled pull request.
 A pull request whose only hold is a note that missed a file is approved after one hand read of those files, with no push
 or model read. The hand read is a claim by whoever ran it: the review names the files and how they were read.
 `review_rules` `r11`.
+
+## ADR-0087: A Project That Forbids Comments Never Gets a Read That Asks for One
+
+Status: Accepted
+Date: 2026-12-13
+
+A read asked for a comment on a new row of a Havne header ("the new row carries no comment naming the feature, its
+release and its evidence"), where Havne's comment check refuses any added comment that is not a directive or a one-line
+trap. A finding like that cannot be acted on and costs the author a round.
+
+- **The setting.** A project's `profile.json` may say `"comments": "forbidden"` (the Havne profile does). Any other
+  value, a missing key or an unreadable file leaves comments allowed, so the guard never drops a finding on a profile it
+  cannot read.
+- **The guard.** With the setting on, a new finding of either severity whose claim asks for an added comment or docstring,
+  or says one is missing ("no comment", "add a comment", "needs a docstring", "undocumented"), is a follow-up row with the
+  reason "it asks for a comment the project forbids": logged with the others, never a blocker, a concern or a request for
+  changes. The patterns are a table in `pr_rules`. A claim about a comment that is wrong, stale or refused by the comment
+  check holds as before, and so does every finding when the setting is off.
+- **The instructions.** A task posted for such a project ends its `second_read` and `large_diff_read` instructions with
+  a line saying the project forbids comments and evidence goes in the pull request body or an ADR, never a code comment.
+  A task for any other project reads the instructions as before. The kinds move to `sr4` and `ld10`; the board keeps
+  `sr3` and `ld9` for reads in flight.
+
+`review_rules` `r12`; `second_read` `sr4`; `large_diff_read` `ld10`.

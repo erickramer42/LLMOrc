@@ -116,7 +116,7 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
   record keeps the first approval as `review`, later ones in `attribution_reviews`, and the open match as
   `attribution_hold`.
 
-**Classifying a read's findings** (`pr_rules`, `review_rules` `r11`). The verdict still comes from checked items and these rules.
+**Classifying a read's findings** (`pr_rules`, `review_rules` `r12`). The verdict still comes from checked items and these rules.
 
 - *Full and delta reads.* A first read is full; a later one is full or delta by ADR-0024. A delta read is the diff from
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
@@ -167,7 +167,7 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
 - *A re-read on the author's reply.* When the review at the head is a COMMENT or REQUEST_CHANGES from a done read with
   no standing blocker and at least one holding concern, and the author account has posted a reply (pull request comment,
   review comment or review body) after the head's first review that no earlier re-read took, `pr-watch` posts a
-  `second_read` (`sr3`) of those concerns with every new reply, fenced as data behind a mark hashed from its text; a
+  `second_read` (`sr4`) of those concerns with every new reply, fenced as data behind a mark hashed from its text; a
   reply set over 20 replies or 20,000 characters gets none. At most two re-reads run per head; after that the action
   list gives the reply to the reviewer. A read in part of a `safety` or `abi` pull request gets none. A concern drops
   only when the re-read's item for it passed the board's checks with verdict `refuted`; `supported`, `unclear` or
@@ -284,6 +284,6 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
 - The poller is its own command: the service pass runs every five minutes and asks about every open pull request, so a
   one-minute cadence there would multiply calls and hold its lock longer.
 
-**Versions.** `review_rules` `r11`; blocker checks `bc1`; `second_read` `sr3`; `large_diff_read` `ld9` (the board keeps
+**Versions.** `review_rules` `r12`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld10` (the board keeps
 earlier instructions for reads in flight); the pool's prompt `wp6`. No rule here changes the board's checks or
 `JUDGE_VERSION`.

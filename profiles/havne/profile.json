@@ -1,5 +1,6 @@
 {
   "name": "havne",
+  "comments": "forbidden",
   "prompt_version": "v11.1-critiques-feedback",
   "texts": {
     "reviewer": "reviewer.txt",

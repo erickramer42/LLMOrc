@@ -117,7 +117,8 @@ def _spec(task: dict) -> dict:
 def _bundle(task: dict, directory: Path) -> dict:
     kind = _spec(task)
     bundle = {"task_id": task["task_id"], "kind": task["kind"], "kind_version": kind["version"],
-              "instructions": kind["instructions"], "commit": task["commit"],
+              "instructions": kind["instructions"]
+              + (kinds.NO_COMMENTS if task.get("comments") == "forbidden" else ""), "commit": task["commit"],
               "checkout": task["claim"]["checkout"]}
     if task.get("diff"):
         bundle["diff"] = {"read_from": str(directory / task["diff"]["path"]),

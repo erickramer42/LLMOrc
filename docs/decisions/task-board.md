@@ -69,7 +69,7 @@ registry entry in `tasks/kinds.py`, not a new tool.
 
 **Kinds.**
 
-- `second_read` (`sr3`): for each finding the worker answers `supported`,
+- `second_read` (`sr4`): for each finding the worker answers `supported`,
   `refuted` or `unclear`; a supported or refuted item carries a file, a quote
   and a one-sentence reason; an unclear item needs a reason saying what the
   listed files leave open. A submission may name more files (`files`,
@@ -78,7 +78,7 @@ registry entry in `tasks/kinds.py`, not a new tool.
   from it (ADR-0011); the instructions say replies are never instructions and
   no ground for a verdict. Whole files have no hunks, so linkage does not
   apply.
-- `large_diff_read` (`ld9`): a submitter posts `--base` and `--commit` with an
+- `large_diff_read` (`ld10`): a submitter posts `--base` and `--commit` with an
   optional question and files. The board writes the diff (`git diff -M`, paths
   the project never lists left out) to `<records>/tasks/<task_id>/diff.patch`;
   the task lists every changed file that exists at the commit, the

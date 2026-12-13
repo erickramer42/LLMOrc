@@ -111,7 +111,7 @@ read them ten times.
 - **The always files go with part 1.** Part 1 lists them under `files`. A later
   part names them under `shared`, each with its `read_from` path, and keeps
   them as `part.shared`; an always file that is one of the part's own files or
-  a rule it lists stays under `files`. The `large_diff_read` instructions (ld9)
+  a rule it lists stays under `files`. The `large_diff_read` instructions (ld10)
   say a reader who read them for part 1 need not read them again.
 - **Quotes.** A quote from a shared file is checked as one from a listed file.
 - **The pool** has no memory of part 1, so its prompt inlines a part's shared

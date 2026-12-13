@@ -52,6 +52,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - Only a Blocker Requests Changes on a Safety or ABI Pull Request; Its Concerns Go to the Owner (0035)
 - A Review Lists Only What Is New (0036)
 - A Full Read by Hand Lifts the COMMENT on Files a Note Left Unnamed (0054)
+- A Project That Forbids Comments Never Gets a Read That Asks for One (0087)
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 

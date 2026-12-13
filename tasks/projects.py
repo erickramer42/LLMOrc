@@ -110,6 +110,16 @@ class Project:
         return next((m for p, m in self.worker_claim_minutes if worker_matches(worker, p)),
                     self.claim_minutes)
 
+    def comments_forbidden(self) -> bool:
+        """Whether the profile's profile.json sets comments to forbidden; false when it is unreadable."""
+        if self.profile is None:
+            return False
+        try:
+            spec = json.loads((self.profile / "profile.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(spec, dict) and spec.get("comments") == "forbidden"
+
     def git(self, *args: str, cwd: Optional[Path] = None) -> str:
         try:
             # --no-optional-locks: status never rewrites the index of a tree others build in
