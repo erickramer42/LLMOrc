@@ -208,12 +208,22 @@ class Tidy(unittest.TestCase):
         self.assertEqual(result.status, "fail")
         self.assertIn("clang-tidy exited 3", result.detail[0])
 
-    def test_a_source_missing_from_the_database_fails_with_the_fix(self):
-        fake = FakeRun(changed=["cli/new.cpp"])
-        result = self.tidy(self.repo(), fake)
-        self.assertEqual(result.status, "fail")
-        self.assertIn("cli/new.cpp is not in a compile database", result.detail[0])
-        self.assertIn("scripts/tidy.sh --qt", result.detail[0])
+    def test_a_source_missing_from_the_database_is_skipped_with_a_note_and_never_fails(self):
+        warn = "core/src/a.cpp:3:1: warning: bad [bugprone-x]\n"
+        cases = [
+            ("only the missing file", ["cli/new.cpp"], {}, "pass"),
+            ("missing beside a clean one", ["cli/new.cpp", "core/src/a.cpp"], {}, "pass"),
+            ("missing beside a finding", ["cli/new.cpp", "core/src/a.cpp"], {"core/src/a.cpp": (1, warn)}, "fail"),
+        ]
+        for name, changed, out, status in cases:
+            with self.subTest(name):
+                fake = FakeRun(changed=changed, tidy_out=out)
+                result = self.tidy(self.repo(), fake)
+                self.assertEqual(result.status, status)
+                self.assertIn("cli/new.cpp: not in the compile database, skipped "
+                              "(a platform CI's tidy does not compile)", result.detail)
+                ran = [a[-1] for a in fake.calls if a[0].endswith("clang-tidy") and a[1] == "-p"]
+                self.assertNotIn("cli/new.cpp", ran)
 
     def test_no_clang_tidy_fails_and_says_how_to_get_it(self):
         result = self.tidy(self.repo(tidy=False), FakeRun(changed=["core/src/a.cpp"]), {"PATH": ""})

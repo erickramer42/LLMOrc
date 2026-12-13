@@ -333,9 +333,9 @@ def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[st
         found += [f"{ln[:LINE_CHARS]}" for ln in lines if not SIZE_CHECK.search(ln)]
         if code != 0 and not lines:
             found.append(f"{path}: clang-tidy exited {code}: {out.strip()[:120]}")
-    problems = [f"{m} is not in a compile database under this checkout: configure a tree with it "
-                "(scripts/tidy.sh --qt <Qt kit> build-tidy-qt)" for m in missing]
-    detail = problems + list(dict.fromkeys(found))
+    notes = notes + [f"{m}: not in the compile database, skipped (a platform CI's tidy does not compile)"
+                     for m in missing]
+    detail = list(dict.fromkeys(found))
     tail = [f"{len(targets)} files; size checks not judged here ({sized} lines): CI's baseline ratchet does that"]
     if detail:
         return Result("clang-tidy", "fail", detail[:FIRST_LINES] + notes + tail)
