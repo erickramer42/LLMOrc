@@ -52,3 +52,31 @@ Beside the targets, `decode_length_8` 3 of 5 and `frame_count_race` 1 of 5; the 
 
 Decision: not shipped; facts stay off. The cap and length facts carry the lift and the rewritten sibling fact still leads to no
 find; all-bug recall misses the rule by less than one run's find.
+
+## M-49: Reading a Later Head at Push, Replayed
+
+Status: Registered, not run; scored offline from records, no model and no GPU.
+Registered: the commit that adds this entry; the result entry cites its sha.
+
+Question: [ADR-0024](pr-reviews-gating.md#adr-0024-settled-heads-and-rare-full-reads) holds a later head's read until every
+check at the head has finished or 15 quiet minutes have passed, and skips a head a newer head replaces first. The candidate submits
+a later head's read at push and holds only an approval until the head is green. What would it have saved in time and cost in
+reads over the records so far? A replay, not a live run: no pull request sees the candidate.
+
+Sample: every later head of a Havne pull request (a head after the pull request's first read) first seen from 2026-12-05 00:00
+to 2026-12-12 23:59 local, from the review records in `pr_reviews/`, `pr_skipped.jsonl` and the pool ledger. A head's push time is
+the earliest check run started at it (GitHub check runs); its settle time is the earlier of its last check run's completion and
+push plus 15 minutes; its green time is the last check run's completion when every check passed. A read's duration is its ledger
+row's `secs`. A day counts when the pool ledger has a `done` row that day.
+
+Measures: (1) minutes saved per counted day, summed over reviewed later heads: the current post time (settle plus duration)
+minus the candidate's (push plus duration; for an approval, the later of that and green), floored at 0. (2) Added dollars per
+counted day: each head replaced before it settled, priced at the window's mean `done` ledger cost of a later head's read.
+(3) Added dollars as a share of the pool's `done` spend over the counted days.
+
+Prediction (2026-12-13, before any sample): (1) 100 to 130 minutes saved per counted day; (2) at most $5 added per counted
+day; (3) under 10%.
+
+Ship rule: (1) at least 60 minutes per counted day and (3) under 10%: the candidate is built behind a setting and replaces
+settling for later heads, approvals still held for green. Otherwise settling stays. The result names what a replay cannot see:
+pool queueing when reads overlap, a read canceled by a newer head, and authors answering an earlier review.

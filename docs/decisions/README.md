@@ -253,3 +253,4 @@ The review pipeline's measurements M-37 to M-47: each prediction as registered, 
 The review pipeline's measurements from M-48: each prediction as registered, the result and the decision.
 
 - Fewer Computed Facts in the Pack on Corpus v2 (M-48)
+- Reading a Later Head at Push, Replayed (M-49)
