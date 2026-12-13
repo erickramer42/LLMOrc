@@ -26,6 +26,7 @@ FIRST_LINES = 6
 LINE_CHARS = 160
 SIZE_CHECK = re.compile(r"\[readability-function-(size|cognitive-complexity)\]$")
 DIAGNOSTIC = re.compile(r"(warning|error): ")
+DIAGNOSTIC_AT = re.compile(r"^(.+?):\d+:\d+: (warning|error): ")
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 INCLUDE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
 CI_LINE = re.compile(r"python3 (-[PI]) (scripts/\w+\.py)([^|)&;\n]*)")
@@ -307,7 +308,7 @@ def tidy_check(repo: str, files: List[str], run: Runner, env: dict, compile_db: 
     if not database:
         return Result(name, cannot, [_no_database(repo, compile_db)])
     targets, missing, notes = tidy_targets(repo, files, dirs, database)
-    return _run_tidy(repo, binary, database, targets, missing, warning + notes, run)
+    return _run_tidy(repo, binary, database, targets, missing, warning + notes, run, files if warning else None)
 
 
 def _no_database(repo: str, compile_db: str) -> str:
@@ -328,21 +329,35 @@ def _install_hint(why: str) -> str:
             f"--require-hashes -r {TIDY_PIN} (bin/pip off Windows), or set CLANG_TIDY")
 
 
+def _elsewhere(line: str, changed: Optional[List[str]]) -> bool:
+    """True when a newer clang-tidy than CI's flags a file the range does not change: CI's version is the judge."""
+    where = DIAGNOSTIC_AT.match(line)
+    if changed is None or not where:
+        return False
+    path = where.group(1)
+    return not any(path == f or path.endswith("/" + f) for f in changed)
+
+
 def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[str], missing: List[str],
-              notes: List[str], run: Runner) -> Result:
+              notes: List[str], run: Runner, changed: Optional[List[str]] = None) -> Result:
     found: List[str] = []
-    sized = 0
+    sized = elsewhere = 0
     for path in targets:
         code, out = run([binary, "-p", database[path], "--quiet", path], repo, None)
         lines = sorted({ln.replace("\\", "/") for ln in out.splitlines() if DIAGNOSTIC.search(ln)})
         sized += sum(1 for ln in lines if SIZE_CHECK.search(ln))
-        found += [f"{ln[:LINE_CHARS]}" for ln in lines if not SIZE_CHECK.search(ln)]
+        judged = [ln for ln in lines if not SIZE_CHECK.search(ln)]
+        elsewhere += sum(1 for ln in judged if _elsewhere(ln, changed))
+        found += [f"{ln[:LINE_CHARS]}" for ln in judged if not _elsewhere(ln, changed)]
         if code != 0 and not lines:
             found.append(f"{path}: clang-tidy exited {code}: {out.strip()[:120]}")
     notes = notes + [f"{m}: not in the compile database, skipped (a platform CI's tidy does not compile)"
                      for m in missing]
     detail = list(dict.fromkeys(found))
     tail = [f"{len(targets)} files; size checks not judged here ({sized} lines): CI's baseline ratchet does that"]
+    if elsewhere:
+        tail.append(f"{elsewhere} lines in files the range does not change not judged: this clang-tidy is newer "
+                    "than CI's, so run CI's pinned version to see them")
     if detail:
         return Result("clang-tidy", "fail", detail[:FIRST_LINES] + notes + tail)
     return Result("clang-tidy", "pass", notes + tail)

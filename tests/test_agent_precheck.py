@@ -202,6 +202,21 @@ class Tidy(unittest.TestCase):
         self.assertEqual([d for d in result.detail if "warning" in d], [warn.strip()])
         self.assertIn("size checks not judged here (1 lines)", result.detail[-1])
 
+    def test_a_newer_clang_tidy_judges_only_the_files_the_range_changes(self):
+        own = "E:/x/core/src/a.cpp:3:1: warning: bad [bugprone-x]"
+        other = "E:/x/core/src/h.h:173:1: warning: newer rule [portability-y]"
+        cases = [("CI's version judges every file", "22.1.8", [own, other], False),
+                 ("a newer one only the changed files", "23.1.4", [own], True)]
+        for name, version, failing, noted in cases:
+            with self.subTest(name):
+                fake = FakeRun(changed=["core/src/a.cpp"], tidy_version=version,
+                               tidy_out={"core/src/a.cpp": (1, f"{own}\n{other}\n")})
+                result = self.tidy(self.repo(), fake)
+                self.assertEqual(result.status, "fail")
+                self.assertEqual(sorted(d for d in result.detail if ": warning: " in d), sorted(failing))
+                self.assertEqual(any("1 lines in files the range does not change" in d for d in result.detail),
+                                 noted)
+
     def test_a_crash_without_a_diagnostic_fails(self):
         fake = FakeRun(changed=["core/src/a.cpp"], tidy_out={"core/src/a.cpp": (3, "boom")})
         result = self.tidy(self.repo(), fake)
