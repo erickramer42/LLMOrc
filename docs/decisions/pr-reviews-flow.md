@@ -186,9 +186,16 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
   goes to the reviewer for `--read-in-full`. A push withdraws an open full read, and so does a review that no longer
   holds for files in part. It freezes nothing.
 - *Fresh reads.* `pr-submit --fresh` replaces a read at the head that failed or was withdrawn before any review was
-  posted; the record keeps each replaced read in `earlier_reads`. A head takes two at most; `pr-watch` submits them
-  (`submitted: read <task>, replacing <task> (failed)`). After two, a failed read posts its COMMENT and a withdrawn one
-  stays stopped. A claim that expires with no answer reopens (ADR-0022) rather than failing.
+  posted, or that is done but cannot approve for a reason the read's answer decides (a blocker's check gave no
+  verdict, a quote not checked, a changed file left unnamed, no sign the diff was read: `pr_review.unanswered`; a
+  label hold is not one). The record keeps each replaced read in `earlier_reads` with the reason. A head takes two at
+  most; `pr-watch` submits them (`submitted: read <task>, replacing <task> (failed)`, or `(done, not approvable)`).
+  Only after two does a failed or unanswered read post its COMMENT, and a withdrawn one stays stopped. A claim that
+  expires with no answer reopens (ADR-0022) rather than failing.
+- *A COMMENT over a standing block.* When the head's review is a COMMENT (not an escalated one, ADR-0034) and an
+  earlier REQUEST_CHANGES of the account that no record shows dismissed still blocks the merge, the pass sends the
+  project's notify inbox one line, once per head (`<records>/pr_watch/<project>.noted.json`): `#N <head8> | a COMMENT
+  stands at this head and the REQUEST_CHANGES at <head8> still blocks the merge`. A failed send is tried again next pass.
 
 **Dismissing a stale block** (`tasks/pr_dismiss.py`, ADR-0034 limits which reviews). On each pass over a reviewed head
 whose review is not a REQUEST_CHANGES and rests on a done read at that head naming every changed file as read, the pass

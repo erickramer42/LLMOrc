@@ -38,6 +38,16 @@ def _stale(board: Board, repo: str, number: int, record: dict) -> Dict[int, str]
     return out
 
 
+def blocking(board: Board, repo: str, number: int, record: dict) -> Dict[int, str]:
+    """Each REQUEST_CHANGES the records hold posted before the head's review
+    that no record shows dismissed: its id and head, the blocks still on the
+    pull request."""
+    gone = {int(d["id"]) for _, other in pr_review.pr_records(board, repo, number)
+            for review in [other.get("review") or {}] + list(other.get("earlier") or [])
+            for d in review.get("dismissed") or []}
+    return {i: h for i, h in _stale(board, repo, number, record).items() if i not in gone}
+
+
 def _dismiss(gh: GitHub, number: int, record: dict, stale: Dict[int, str],
              done: List[dict]) -> None:
     """Dismisses each stale review GitHub still lists as CHANGES_REQUESTED

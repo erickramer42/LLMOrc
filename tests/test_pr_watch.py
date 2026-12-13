@@ -305,6 +305,96 @@ class DismissTests(PullTestCase):
     def listings(self):
         return sum("pulls/5/reviews?" in p for p in self.fake.paths)
 
+    def reread_unanswered(self, times):
+        """Answers each fresh read the pass posts with a note that names no file."""
+        for _ in range(times):
+            line, = self.watch()
+            self.assertRegex(line, rf"^#5 submitted: read {TASK} at \w+, replacing {TASK} "
+                                   r"\(done, not approvable\)$")
+            self.answer_unnamed(line.split()[3])
+
+    def read_unnamed(self):
+        self.answer_unnamed(self.watch()[0].split()[3])
+
+    def answer_unnamed(self, task_id):
+        self.answer(task_id, [self.FIXED], "Read the change.")
+        self.board.submit_result(task_id, "lumo", [self.FIXED], "Read the change.")
+
+    def sent_lines(self):
+        inbox = self.tmp / "havne.inbox.json"
+        inbox.write_text(json.dumps({"socket": "pipe", "token": "tok"}), encoding="utf-8")
+        self.configure(notify={"inbox_file": str(inbox)})
+        sent = []
+        self.enterContext(mock.patch.object(pr_notify, "send",
+                                            side_effect=lambda a, d: sent.append(d)))
+        return sent
+
+    def test_a_read_that_cannot_approve_is_read_again_twice_before_a_comment(self):
+        fix = self.requested_then_pushed()
+        self.read_unnamed()
+        self.reread_unanswered(2)
+        self.assertEqual(self.watch(), [f"#5 posted: COMMENT at {fix[:12]}"])
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, fix)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual([(r["state"], "does not name" in r["why"])
+                          for r in record["earlier_reads"]], [("done", True)] * 2)
+        self.assertEqual([p["event"] for p in self.fake.posted], ["REQUEST_CHANGES", "COMMENT"])
+
+    def test_a_read_that_approves_is_not_read_again(self):
+        fix = self.requested_then_pushed()
+        self.read([self.FIXED])
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {fix[:12]}"])
+
+    def test_one_inbox_line_names_a_comment_over_a_standing_request_changes(self):
+        sent = self.sent_lines()
+        fix = self.requested_then_pushed()
+        self.read_unnamed()
+        self.reread_unanswered(2)
+        self.assertEqual(self.watch(), [f"#5 posted: COMMENT at {fix[:12]}"])
+        line, = self.watch()
+        wanted = (f"#5 {fix[:8]} | a COMMENT stands at this head and the REQUEST_CHANGES at "
+                  f"{self.head[:8]} still blocks the merge")
+        self.assertEqual(line, f"#5 reviewed: COMMENT at {fix[:12]}; noted: {wanted}")
+        self.assertIn(wanted, sent[0].decode("utf-8"))
+        self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {fix[:12]}"])
+        self.assertEqual(len(sent), 1)
+
+    def test_an_unsent_inbox_line_is_tried_again_next_pass(self):
+        inbox = self.tmp / "havne.inbox.json"
+        self.configure(notify={"inbox_file": str(inbox)})
+        fix = self.requested_then_pushed()
+        self.read_unnamed()
+        self.reread_unanswered(2)
+        self.watch()
+        line, = self.watch()
+        self.assertRegex(line, rf"^#5 reviewed: COMMENT at {fix[:12]}; notify: the line for #5 "
+                               r".* is unsent, no inbox file at ")
+        sent = self.sent_lines()
+        line, = self.watch()
+        self.assertIn("; noted: #5 ", line)
+        self.assertEqual(len(sent), 1)
+
+    def test_a_dismissed_request_changes_no_longer_blocks_so_no_line_is_sent(self):
+        sent = self.sent_lines()
+        fix = self.requested_then_pushed()
+        self.read_unnamed()
+        self.reread_unanswered(2)
+        self.watch()
+        path = pr_review.record_path(self.board, "owner/demo", 5, fix)
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["review"]["dismissed"] = [{"id": 7, "head": self.head}]
+        pr_review._save(path, record)
+        self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {fix[:12]}"])
+        self.assertEqual(sent, [])
+
+    def test_no_inbox_line_without_a_standing_request_changes_or_for_an_approval(self):
+        sent = self.sent_lines()
+        self.read_unnamed()
+        self.reread_unanswered(2)
+        self.assertEqual(self.watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
+        self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {self.head[:12]}"])
+        self.assertEqual(sent, [])
+
     def test_a_later_read_with_no_blocker_dismisses_the_earlier_request_changes_once(self):
         self.fake.threads["pulls/5/reviews"] += [
             {"id": 1000 + n, "user": {"login": "someone"}, "state": "COMMENTED", "body": "x",
@@ -350,8 +440,8 @@ class DismissTests(PullTestCase):
             pr_review.review(self.board, "demo", 5, self.gh)
 
         def unread_file(fix):
-            task_id = self.read([self.FIXED], note="Read the change.")
-            self.board.submit_result(task_id, "lumo", [self.FIXED], "Read the change.")
+            self.read_unnamed()
+            self.reread_unanswered(2)
 
         def another_account(fix):
             self.fake.threads["pulls/5/reviews"][0]["user"]["login"] = "someone"

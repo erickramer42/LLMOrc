@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_pair, pr_reapprove, pr_reread,
-                   pr_review, pr_settle, pr_verify)
+from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_notify, pr_pair, pr_reapprove,
+                   pr_reread, pr_review, pr_settle, pr_verify)
 from tasks.board import (CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError,
                          _now)
 from tasks.pr_github import GitHub, NotGreen
@@ -108,7 +108,8 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
     record = json.loads(path.read_text(encoding="utf-8"))
     if record["review"]:
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
-        return _reviewed(board, proj, gh, number, head, path, record) + dismissed
+        return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
+                + _blocked(board, proj, number, head, record))
     view = pr_pair.view(board, proj, record)
     if view["state"] in (OPEN, CLAIMED) and "sides" in view:
         return "waiting: " + pr_pair.waiting(view)
@@ -125,6 +126,10 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                               lambda: pr_review._save(path, record))
     if checking:
         return checking
+    if (len(record.get("earlier_reads") or []) < pr_review.FRESH_READS
+            and pr_review.unanswered(board, proj, record)):
+        out = pr_review.submit(board, proj.name, number, gh, fresh=True)
+        return _submitted(out, head) + f", replacing {record['task_id']} (done, not approvable)"
     try:
         out = pr_review.review(board, proj.name, number, gh, require_checks=True)
     except NotGreen as exc:
@@ -152,6 +157,23 @@ def _reviewed(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
         if acted:
             return acted
     return f"reviewed: {record['review']['event']} at {head[:12]}"
+
+
+def _blocked(board: Board, proj: Project, number: int, head: str, record: dict) -> str:
+    """The pass's suffix naming the one inbox line sent when a COMMENT stands at
+    the head while an earlier REQUEST_CHANGES of this account still blocks
+    the merge; an escalated COMMENT is the owner's hold already."""
+    review = record["review"]
+    if review["event"] != pr_review.COMMENT or review.get("escalated"):
+        return ""
+    heads = sorted({h[:8] for h in pr_dismiss.blocking(board, proj.github, number,
+                                                         record).values()})
+    if not heads:
+        return ""
+    line = pr_notify.note(board, proj.name, f"#{number} {head} comment-over-block",
+                          f"#{number} {head[:8]} | a COMMENT stands at this head and the "
+                          f"REQUEST_CHANGES at {', '.join(heads)} still blocks the merge")
+    return f"; {line}" if line else ""
 
 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,

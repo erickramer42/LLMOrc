@@ -325,8 +325,9 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     keeps side A's copy as the record's task and side B's as pair_task: two
     first readers whose review takes both answers, or side B measured only
     under a rule without first_read. With fresh,
-    a read at the head that failed or was withdrawn before any review is
-    replaced, at most FRESH_READS times, and kept in earlier_reads."""
+    a read at the head that failed or was withdrawn before any review, or is
+    done but unanswered, is replaced, at most FRESH_READS times, and kept in
+    earlier_reads."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -336,7 +337,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         if not fresh:
             raise TaskError(f"#{number} at {pull['head'][:12]} already has a read: {path.name}")
         old = json.loads(path.read_text(encoding="utf-8"))
-        earlier = _earlier_reads(board, old)
+        earlier = _earlier_reads(board, proj, old)
     try:
         head = proj.resolve(pull["head"])
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
@@ -434,20 +435,36 @@ def _delta_replies(proj: Project, records: List[dict], record: dict,
     return {"replies": [{k: r[k] for k in ("author", "created_utc", "text")} for r in sent]}
 
 
-def _earlier_reads(board: Board, record: dict) -> List[dict]:
+def unanswered(board: Board, proj: Project, record: dict) -> Optional[str]:
+    """Why a done read with no review yet would post a COMMENT that is no
+    approval, because its answer cannot be trusted (a blocker's check gave no
+    verdict, a quote was not checked, a changed file was left unnamed, no sign
+    the diff was read), else None; a failed read is not this, and nothing is posted."""
+    raw = pr_pair.view(board, proj, record)
+    if raw["state"] != DONE or record.get("review"):
+        return None
+    labeled = bool(FULL_READ_LABELS.intersection(record.get("labels") or []))
+    view, _ = pr_verify.apply(board, proj, record, raw, labeled, set())
+    event, why = decide(view)
+    return why if event == COMMENT else None
+
+
+def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
     """The record's earlier reads with its own added, when its read failed or
-    was withdrawn before any review and the head has fresh reads left."""
+    was withdrawn before any review, or is done but unanswered, and the head
+    has fresh reads left."""
     at = f"#{record['pr']} at {record['head'][:12]}"
     if record.get("review") or not record.get("task_id"):
         raise TaskError(f"{at} already has a review")
     view = {**board.peek(record["task_id"]), "state": pr_pair.state(board, record)}
-    if view["state"] not in (FAILED, WITHDRAWN):
-        raise TaskError(f"{at}: read {record['task_id']} is {view['state']}; only a failed "
-                        "or withdrawn read is replaced")
+    cannot = unanswered(board, proj, record)
+    if view["state"] not in (FAILED, WITHDRAWN) and not cannot:
+        raise TaskError(f"{at}: read {record['task_id']} is {view['state']}; only a failed, "
+                        "withdrawn or unanswered read is replaced")
     earlier = list(record.get("earlier_reads") or [])
     if len(earlier) >= FRESH_READS:
         raise TaskError(f"{at} already had {FRESH_READS} fresh reads")
-    why = view.get("failure") or (view.get("withdrawn") or {}).get("reason") or ""
+    why = cannot or view.get("failure") or (view.get("withdrawn") or {}).get("reason") or ""
     entry = {"task_id": record["task_id"], "state": view["state"], "why": why,
              "created_utc": record["created_utc"], "replaced_utc": _now()}
     if record.get("pair_task"):

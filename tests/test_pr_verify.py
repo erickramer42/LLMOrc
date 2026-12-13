@@ -95,6 +95,7 @@ class CheckTests(PullTestCase):
         _, check = self.lumo_blocker()
         record = self.record()
         record["checks"]["until_utc"] = "2000-01-01T00:00:00Z"
+        record["earlier_reads"] = [{}] * pr_review.FRESH_READS
         pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
         self.assertEqual(self.watch(), f"#5 posted: {COMMENT} at {self.head[:12]}")
         self.assertEqual(self.board.peek(check)["state"], "withdrawn")
@@ -104,6 +105,15 @@ class CheckTests(PullTestCase):
                       "wait)", body)
         self.fake.threads["issues/5/comments"] += [reply(1)]
         self.assertIn("submitted: re-read ", self.watch())
+
+    def test_a_check_with_no_answer_first_gets_the_read_again(self):
+        self.lumo_blocker()
+        record = self.record()
+        record["checks"]["until_utc"] = "2000-01-01T00:00:00Z"
+        pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
+        self.assertRegex(self.watch(), r"^#5 submitted: read task_\S+ at \w+, replacing "
+                                       r"task_\S+ \(done, not approvable\)$")
+        self.assertEqual(self.fake.posted, [])
 
     def test_a_later_blocker_s_check_joins_the_checks_already_posted(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)

@@ -83,6 +83,35 @@ def sent_path(board: Board, project: str) -> Path:
     return pr_actions.path(board, project).with_name(f"{project}.notified.json")
 
 
+def noted_path(board: Board, project: str) -> Path:
+    return sent_path(board, project).with_name(f"{project}.noted.json")
+
+
+def note(board: Board, project: str, key_text: str, text: str) -> str:
+    """Sends one line to the project's session once per key_text, kept in
+    its own store; returns the pass's line, "" when none was due, no inbox is
+    configured or the line was sent before, and the reason when the send failed
+    (tried again next pass)."""
+    try:
+        where = inbox_file(board, project)
+    except ProjectError as exc:
+        return f"notify: {exc}"
+    store = noted_path(board, project)
+    if where is None or key_text in _sent(store):
+        return ""
+    inbox, why = read_inbox(where)
+    if inbox is not None:
+        try:
+            send(inbox["socket"], texts(inbox["token"], [text]))
+        except OSError as exc:
+            why = f"pipe {inbox['socket']} closed ({type(exc).__name__})"
+    if inbox is None or why:
+        return f"notify: the line for {key_text} is unsent, {why}"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    _keep(store, _sent(store) + [key_text])
+    return f"noted: {text}"
+
+
 def key(item: dict) -> str:
     return f"#{item['pr']} {item['head']} {item['need']}"
 
