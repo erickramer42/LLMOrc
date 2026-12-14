@@ -1,0 +1,176 @@
+"""The agent_tools command line's parser, one subparser per tool."""
+
+import argparse
+
+from agent_tools import conflicts, ci, flake_history, fuzz_rerun, usage_log
+
+
+def _leaves(parent):
+    nested = getattr(parent, "nested", None)
+    return list(nested.choices.values()) if nested else [parent]
+
+
+def _add_common(sub) -> None:
+    for name, p in ((n, leaf) for n, parent in sub.choices.items() for leaf in _leaves(parent)):
+        p.add_argument("--json", action="store_true")
+        if name != "usage":
+            p.add_argument("--caller", help=f"who calls, for the usage log (default: "
+                                            f"${usage_log.CALLER_ENV}, else the git repository's name)")
+
+
+def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
+    """The command line's parser and its subcommands' names."""
+    parser = argparse.ArgumentParser(prog="python -m agent_tools",
+                                     description="Short answers about builds, tests, findings, "
+                                                 "mutants and symbols.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("ctest", help="What failed in a ctest log, and where")
+    c.add_argument("log")
+    c.add_argument("--build-dir")
+    c.add_argument("--config", default="Release")
+    c.add_argument("--no-stale", action="store_true")
+    b = sub.add_parser("build", help="What broke in a build log")
+    b.add_argument("log")
+    b.add_argument("--build-dir")
+    t = sub.add_parser("tests", help="What failed in a pytest or unittest log")
+    t.add_argument("log")
+    s = sub.add_parser("stale", help="Test binaries older than their sources")
+    s.add_argument("--build-dir", required=True)
+    s.add_argument("--config", default="Release")
+    s.add_argument("targets", nargs="*")
+    f = sub.add_parser("findings", help="Check findings' quotes and names at a commit")
+    f.add_argument("source", help="a file of findings, or - for stdin")
+    f.add_argument("--repo", required=True, help="a clone or worktree")
+    f.add_argument("--commit", default="HEAD")
+    m = sub.add_parser("mutants", help="Run a mutant plan: apply, build, test, restore")
+    m.add_argument("plan", nargs="?")
+    m.add_argument("--worktree", required=True)
+    m.add_argument("--no-baseline", action="store_true")
+    m.add_argument("--recover", action="store_true", help="put back a dead run's backup")
+    m.add_argument("--step", help=argparse.SUPPRESS)
+    m.add_argument("--logs", help=argparse.SUPPRESS)
+    w = sub.add_parser("where", help="A symbol's definitions, callers and tests at a commit")
+    w.add_argument("symbol", help="a name, Class::name or Class.name")
+    w.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    w.add_argument("--commit", default="HEAD")
+    g = sub.add_parser("ci", help="A pull request's failing CI jobs, through gh, read-only")
+    g.add_argument("pr", help=ci.FORMS)
+    named = g.add_mutually_exclusive_group()
+    named.add_argument("--repo", help="a checkout, or OWNER/NAME (default: a URL's, else here, "
+                                      "then the default project's)")
+    named.add_argument("--project", help="the projects.json project")
+    g.add_argument("--superseded", action="store_true",
+                   help="also read the jobs of a red run a newer run superseded")
+    g.add_argument("--errors", action="store_true",
+                   help="each failed job's step and a few lines around its first error")
+    fz = sub.add_parser("fuzz", help="A pull request's fuzz crash from CI's artifact, through gh, read-only")
+    fz.add_argument("pr", help=ci.FORMS)
+    fz.add_argument("--project", help="the projects.json project (default: the one with github)")
+    fz.add_argument("--repo", help="a checkout, or OWNER/NAME (default: the project's github)")
+    fz.add_argument("--harness", help="read this failed harness first (default: the first failed)")
+    fz.add_argument("--out", help="the folder the unit and log are saved to (default: a new temp folder)")
+    fz.add_argument("--rerun", action="store_true",
+                    help="build the harness in --checkout on WSL or Linux and run the unit there; "
+                         "reports what is missing instead of building a toolchain")
+    fz.add_argument("--checkout", help="the clone at the run's commit for --rerun (default: the project's root)")
+    fz.add_argument("--timeout", type=int, default=fuzz_rerun.TIMEOUT,
+                    help=f"seconds before --rerun is stopped (default {fuzz_rerun.TIMEOUT})")
+    u = sub.add_parser("usage", help="Calls counted in the local usage log")
+    u.add_argument("--since", default="", help="a UTC date, YYYY-MM-DD")
+    u.add_argument("--caller", help="count this caller's calls alone")
+    r = sub.add_parser("run", help="Run a build or test command: its log to a file, a summary")
+    r.add_argument("--log", help="the log file (default: a new file under logs/agent_tools_run)")
+    r.add_argument("--cwd", help="the directory to run in (default: here)")
+    r.add_argument("--timeout", type=float, default=1800,
+                   help="seconds before the process tree is killed; 0 for none (default 1800)")
+    r.add_argument("cmd", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
+    v = sub.add_parser("review", help="A pull request's open review items, checked at its head")
+    v.add_argument("pr", type=int)
+    v.add_argument("--project", help="the projects.json project (default: the one with github)")
+    v.add_argument("--head", help="the commit to check at (default: the head, through gh)")
+    a = sub.add_parser("affected", help="The tests a git range's changed files name")
+    a.add_argument("range", help="base..head, or base...head from their merge base")
+    a.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    o = sub.add_parser("moves", help="Whether a git range only moves lines, and its new lines")
+    o.add_argument("range", help="base..head, or base...head from their merge base")
+    o.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    o.add_argument("--ignore-whitespace", action="store_true",
+                   help="match lines with their ends trimmed and inner runs of whitespace as one")
+    o.add_argument("--max-new", type=int, help="exit 1 when more added lines than this are new")
+    k = sub.add_parser("conflicts", help="A merge's conflicts, dry-run with git merge-tree")
+    k.add_argument("target", help="a pull request number (fetched) or a local branch or commit")
+    k.add_argument("--onto", default="main", help="the branch merged in (default: main)")
+    k.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    k.add_argument("--remote", default="origin")
+    k.add_argument("--resolve-changelog", action="store_true",
+                   help="write each conflicted CHANGELOG.md's Unreleased union to a file")
+    k.add_argument("--out-dir", default=str(conflicts.DEFAULT_DIR))
+    q = sub.add_parser("prs", help="Each open pull request's checks, review, hold and whose move")
+    where = q.add_mutually_exclusive_group()
+    where.add_argument("--repo", help="OWNER/NAME (default: the project's)")
+    where.add_argument("--project", help="the projects.json project (default: the one with github)")
+    e = sub.add_parser("release", help="A release's trigger and steps, a dry run: no git or GitHub "
+                                       "writes")
+    e.add_argument("--project", help="the projects.json project (default: the one with github)")
+    e.add_argument("--version", help="X.Y.Z (default: the roadmap's first untagged release)")
+    e.add_argument("--config", help="the release config (default: profiles/<project>/release.json)")
+    x = sub.add_parser("fix-pr", help="A pull request's fix plan, a dry run: each step's rule "
+                                      "or model input, no model call and no push")
+    x.add_argument("pr", type=int)
+    x.add_argument("--project", help="the projects.json project (default: the one with github)")
+    x.add_argument("--config", help="the fix-pr config (default: profiles/<project>/fix_pr.json)")
+    x.add_argument("--apply", action="store_true", help="run the plan, gate it and push (ADR-0059)")
+    h = sub.add_parser("flake-history", help="A ctest case's or CI job's pass or fail on each recent "
+                                             "commit of a branch, and a drafted flake line")
+    h.add_argument("target", help="a ctest case, or a CI job's name (a matrix leg's too)")
+    h.add_argument("--branch", default="main")
+    h.add_argument("--runs", type=int, default=flake_history.DEFAULT_RUNS,
+                   help=f"commits to read, 1 to {flake_history.MAX_RUNS} (default "
+                        f"{flake_history.DEFAULT_RUNS})")
+    h.add_argument("--project", help="the projects.json project (default: the one with github)")
+    h.add_argument("--kind", choices=("auto", "job", "case"), default="auto")
+    r = sub.add_parser("restack", help="Replay a branch onto its target without the commits a squash "
+                                       "merge already put there; a dry run unless --apply")
+    r.add_argument("branch", help="the stacked branch, pushed to origin or local")
+    r.add_argument("--onto", default="main", help="the target branch (default main)")
+    r.add_argument("--name", help="the fresh branch --apply pushes (default <branch>-restack)")
+    r.add_argument("--project", help="the projects.json project (default: the one with github)")
+    r.add_argument("--apply", action="store_true", help="push the fresh branch (no force) and open its pull request")
+    b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file "
+                                     "or a pull request")
+    b.add_argument("--lane", required=True, help="the lane's name, one word")
+    task = b.add_mutually_exclusive_group(required=True)
+    task.add_argument("--task-file", help="a file holding the lane's task")
+    task.add_argument("--pr", type=int, help="a pull request to fix: its branch, head, worktree, holding "
+                                             "review items and red CI jobs, read only")
+    b.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ow = sub.add_parser("owner", help="The lane and worktree holding a pull request's branch, read-only")
+    ow.add_argument("pr", type=int)
+    ow.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
+                                      "queue, each open pull request, main's CI and the file's drift")
+    rd.add_argument("--project", help="the projects.json project (default: the one with github)")
+    d = sub.add_parser("board", help="Edit the project's coordination table")
+    d.nested = d.add_subparsers(dest="board_command")
+    sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "
+                                             "run when the file is tracked")
+    sr.add_argument("key", help="the row's first cell, the lane name exactly")
+    sr.add_argument("text", help="the Task cell's new text, or a whole row starting with |")
+    sr.add_argument("--project", help="the projects.json project (default: the one with github)")
+    sr.add_argument("--apply", action="store_true", help="write a tracked file too")
+    sr.add_argument("--dry-run", action="store_true", help="show the diff and write nothing")
+    pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
+                                         "and clang-tidy on its changed C++")
+    pc.add_argument("range", nargs="?", default="origin/main..HEAD",
+                    help="base..head; head is the checkout's HEAD (default origin/main..HEAD)")
+    pc.add_argument("--project", help="the projects.json project (default: the one with github)")
+    pc.add_argument("--repo", help="a clone or worktree of the project (default: the project's root)")
+    pc.add_argument("--compile-db", help="a compile_commands.json outside the checkout, such as a WSL build's "
+                                         "(default: the project's lanes.json precheck.compile_db)")
+    pc.add_argument("--install-hook", action="store_true",
+                    help="print the pre-push hook for the project; with --apply, write it")
+    pc.add_argument("--apply", action="store_true", help="write the hook")
+    pc.add_argument("--pre-push", action="store_true",
+                    help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
+    _add_common(sub)
+    return parser, tuple(sub.choices)
