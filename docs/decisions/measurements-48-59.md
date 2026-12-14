@@ -239,7 +239,7 @@ names the unsynchronized read of the count in `onFrame`, the worker-thread side 
 ## M-53: Deterministic Gates on Stored Blockers, Held Out
 
 Status: Registered, not scored.
-Registered: (this commit)
+Registered: e33a77154cc6fbe07ddf93aae82c10bd90b7e565
 
 Question: do [ADR-0090](review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers-off-by-default)'s gates raise
 the valid share of stored blockers on records they were not tuned on, without a model? G1 (thread roles), G2 (claim types) and G3
