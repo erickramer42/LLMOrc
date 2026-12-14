@@ -104,6 +104,7 @@ class Project:
     shadow_readers: Tuple[str, ...] = ()
     approval_rule: Optional[str] = None
     hand_check_blockers: bool = True
+    owner: Optional[str] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -348,7 +349,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    shadow_readers=_shadow_readers(entry, name),
                    approval_rule=_approval_rule(entry.get("approval_rule"), name),
                    hand_check_blockers=_flag(entry.get("hand_check_blockers", True),
-                                             "hand_check_blockers", name))
+                                             "hand_check_blockers", name),
+                   owner=_login(entry.get("owner"), name))
 
 
 def _approval_rule(value, name: str) -> Optional[str]:
@@ -358,6 +360,15 @@ def _approval_rule(value, name: str) -> Optional[str]:
     if not isinstance(value, str):
         raise ProjectError(f"project {name!r}: approval_rule takes a path in this repository")
     return relative_path(value)
+
+
+def _login(value, name: str) -> Optional[str]:
+    """The GitHub login whose `settled ...: accepted` comments settle a blocker (ADR-0094)."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", value):
+        raise ProjectError(f"project {name!r}: owner takes a GitHub login")
+    return value
 
 
 def _flag(value, key: str, name: str) -> bool:

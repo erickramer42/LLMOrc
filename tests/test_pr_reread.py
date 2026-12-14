@@ -69,11 +69,12 @@ class RereadTests(PullTestCase):
         self.assertEqual([json.loads(r)["reread"] for r in audit.splitlines()], [task_id])
 
     def test_a_blocker_refuted_by_hand_lets_a_reply_re_read_the_concerns_and_stays_refuted(self):
+        self.fake.threads.update({"issues/6/comments": [], "pulls/6/comments": [],
+                                  "pulls/6/reviews": []})
         rec = pr_review.submit(self.board, "demo", 6, self.gh)
         self.answer(rec["task_id"], [blocker(), {**CONCERN, "finding": 1}])
         pr_review.review(self.board, "demo", 6, self.gh)
-        self.fake.threads.update({"issues/6/comments": [reply(1)], "pulls/6/comments": [],
-                                  "pulls/6/reviews": []})
+        self.fake.threads["issues/6/comments"].append(reply(1))
         self.assertIsNone(self.step(6))
         pr_review.review(self.board, "demo", 6, self.gh, refuted={0: "the cap is the spec"})
         self.reread("refuted", 6)

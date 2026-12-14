@@ -11,7 +11,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r14"
+REVIEW_RULES = "r15"
 AFTER_FIRST = "a concern after the first posted review does not hold this one"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
@@ -240,7 +240,8 @@ def _unchanged(proj: Project, record: dict) -> List[Tuple[dict, Set[int]]]:
     cannot diff."""
     out, diffs = [], {}
     head = record["head"]
-    for ref in (record.get("refuted_before") or []) + (record.get("answered_before") or []):
+    for ref in ((record.get("refuted_before") or []) + (record.get("answered_before") or [])
+                + (record.get("settled_before") or [])):
         try:
             if ref["head"] not in diffs:
                 diffs[ref["head"]] = touched(proj, ref["head"], head)
@@ -266,7 +267,7 @@ def _refuted_before(item: dict, proj: Project, head: str,
             continue
         spans = _spans(proj, head, item) if spans is None else spans
         if spans & lines:
-            verb = "answered" if "reply" in ref else "refuted"
+            verb = "answered" if "reply" in ref else "settled" if "settled" in ref else "refuted"
             return f"{verb} at {ref['head'][:12]}, unchanged: {ref['how']}"
     return None
 

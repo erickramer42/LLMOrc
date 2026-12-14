@@ -8,7 +8,8 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from tasks import kinds, pr_answers, pr_escalate, pr_hand_check, pr_pair, pr_rules, pr_verify
+from tasks import (kinds, pr_answers, pr_escalate, pr_hand_check, pr_pair, pr_rules, pr_settled,
+                   pr_verify)
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.pr_rules import pr_records
@@ -354,6 +355,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     record.update(pr_rules.frozen(board, proj, records, head,
                                   lambda r: pr_pair.view(board, proj, r)))
     record.update(pr_rules.carried(records, head))
+    record.update(pr_settled.carried(board, proj.github, number, head))
     replies = _author_replies(gh, number, pull, records, head)
     record.update(pr_answers.answered(proj, records, replies, head))
     sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
@@ -365,7 +367,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     else:
         made = _checkout(proj, number, head)
         try:
-            payload = {"base": record.get("delta_from", base), "files": [],
+            payload = {"base": record.get("delta_from", base),
+                       "files": pr_settled.rule_files(proj, record),
                        "question": QUESTION.format(n=number),
                        "earlier": record.get("earlier_findings") or [],
                        **_delta_replies(proj, records, record, replies),
@@ -664,6 +667,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     view, rows = pr_verify.apply(board, proj, record, raw, bool(labels), set(confirmed))
     view, gone, kept = pr_rules.refutations(board, view, record, refuted, confirmed)
+    pr_settled.settle(board, proj, gh, pull, record, view)
     view, rows, waits = pr_hand_check.gate(board, proj.github, record, view, rows, hand_gate)
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)

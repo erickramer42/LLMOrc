@@ -1,6 +1,6 @@
 # Pull Request Approval at Green
 
-How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, and how a red main is told apart from the author's red.
+How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, how a red main is told apart from the author's red, and how a settled comment settles a held blocker.
 
 ## ADR-0044: Approve at Green After a Hand Check
 
@@ -231,3 +231,37 @@ The service's tests run fake processes and a fake clock: the single instance, th
 start and exit line, the doubling and cap of the delay and its reset, the child that cannot start, the secret kept out of
 the log, the clean stop, the three install commands and their failure and refusal cases, and the health problem for a
 forwarder down 16 minutes and not 14 are each seen to fail with their code removed.
+
+## ADR-0094: A Settled Comment Settles a Blocker With No Session Online, Only When Code Verifies It
+
+Status: Accepted
+Date: 2026-12-14
+
+A blocker `pr-watch` holds for a hand check waited for a session even when the author had already fixed the line, shown a
+test, pointed at a rule or been told by the project's owner to accept it. This adds to ADR-0013's hand check and ADR-0034's
+answered concerns and replaces neither: a model's label and an author's prose still settle nothing alone.
+
+- **The comment.** A line of a comment by the pull request's author or the project's owner (`projects.json` `owner`, a
+  GitHub login, never named in code) of the form `settled <file:line>: fixed <sha>`, `test <file:line>`,
+  `rule <path#anchor>` or `accepted`, with `file:line` inside the blocker's quoted lines at the head (for `fixed`, at the
+  parent of the fix).
+- **What verifies each form.** `fixed`: the commit is one commit of the pull request and its quote is gone or changed
+  there. `test`: the file and a non-blank line exist at the head. `rule`: the file exists in the project (tracked at the
+  head, else in the working tree), the anchor is one of its headings, and the file names the blocker's file or a directory
+  holding it, or its `paths:` globs match it. `accepted`: the comment's author is the configured owner login; with none
+  configured, nothing is accepted. A line that fails is kept as unverified with why and settles nothing.
+- **Where.** `tasks/pr_settled.py` runs in `pr_review.review` on a done read that holds a blocker, before the hand check
+  gate. It keeps `<repo>_pr<n>_<head12>.settled.json` and writes the settled blocker's row into the head's hand check
+  (`pr_hand_check.settle`), so the gate keeps it as a concern, the review lists it as "settled by comment" and
+  `review.hand_checks` records it. A hand check's own row for the finding stands over a settled comment. A read that is
+  not done, or holds no blocker, settles nothing, so a failed or empty read never becomes an approval.
+- **Later heads.** A comment that settled a blocker is not read again at another head. The next read's record takes
+  `settled_before`: each settled blocker as a refutation by hand, with the lines it cites. A new finding on the same
+  lines, unchanged since that head and its cited lines too, is a follow-up row with why `settled at <sha12>, unchanged:
+  <how>` (ADR-0026's rule), a blocker included, so the read neither raises it as a hold nor holds on it. A `rule` line's
+  file, when tracked at the next head, is added to the read's files, beside the rule files its paths and the project's
+  `always` list already put in the task, so the reader sees what the rule settles.
+
+Each form's pass and fail, the owner and author check, the comment settled once, the carry and its end when the lines
+change, the rule file in the next read's files and the not-done read are seen to fail with their code removed. The
+reader's prompt is unchanged; `review_rules` `r15`.

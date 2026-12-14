@@ -66,6 +66,7 @@ fingerprint.
 | Setting | Where | What it does |
 |---|---|---|
 | `"comments": "forbidden"` | `profile.json` | The codebase takes no code comments: each board task for the project tells its reader never to ask for one, and a pull request finding that asks for one is dropped as a follow-up. Absent, comments are allowed. |
+| `"owner"` | `projects.json` | A GitHub login, none by default: only its `settled <file:line>: accepted` comments settle a held blocker, and a settled line of the other forms checks against the code ([ADR-0094](decisions/pr-reviews-approval.md#adr-0094-a-settled-comment-settles-a-blocker-with-no-session-online-only-when-code-verifies-it)). |
 | `"hand_check_blockers"` | `projects.json` | True unless set false: pr-watch posts no review while a read's blocker has no hand check at the head ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)). |
 | `"shadow_readers"` | `projects.json` | A list of worker patterns, `[]` by default: pr-watch posts a copy of each pull request read for each pattern, outside the review, and withdraws it when the pull request moves on ([ADR-0056](decisions/pr-reviews.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)). It replaces `tribunal_shadow`; a project sets one or the other. |
 

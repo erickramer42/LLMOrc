@@ -214,6 +214,12 @@ class GitHub:
     def replies(self, number: int, author: str) -> List[dict]:
         """The author's comments, review comments and review bodies on the
         pull request, each {id, author, created_utc, text}, oldest first."""
+        return self.comments(number, (author,))
+
+    def comments(self, number: int, logins: Iterable[str]) -> List[dict]:
+        """The comments, review comments and review bodies on the pull request
+        by any of the logins, each {id, author, created_utc, text}, oldest first."""
+        wanted = {x.lower(): x for x in logins}
         out = []
         for prefix, path, stamp in (("c", f"issues/{number}/comments", "created_at"),
                                     ("rc", f"pulls/{number}/comments", "created_at"),
@@ -221,10 +227,10 @@ class GitHub:
             page = 1
             while True:
                 got = self._api(f"{path}?per_page=100&page={page}") or []
-                out += [{"id": f"{prefix}{c['id']}", "author": author,
+                out += [{"id": f"{prefix}{c['id']}", "author": c["user"]["login"],
                          "created_utc": c[stamp], "text": c["body"]} for c in got
-                        if (c.get("user") or {}).get("login") == author and c.get(stamp)
-                        and (c.get("body") or "").strip()]
+                        if ((c.get("user") or {}).get("login") or "").lower() in wanted
+                        and c.get(stamp) and (c.get("body") or "").strip()]
                 if len(got) < 100:
                     break
                 page += 1
