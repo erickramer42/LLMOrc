@@ -177,10 +177,11 @@ def stored_reason(key: str) -> Optional[str]:
 
 def current_judge(record: dict) -> str:
     """The variant that reproduces a record's stored split: flinked for
-    records stamped j8 or j9 (linkage; j9 changed only the board's), j7
-    for earlier ones."""
+    records stamped j8 or later (linkage; the later judges add checks
+    replay does not model), j7 for earlier ones."""
     version = str(record.get("metadata", {}).get("judge_version") or "")
-    return "flinked" if version.startswith(("j8", "j9")) else "j7"
+    number = re.match(r"j(\d+)", version)
+    return "flinked" if number and int(number.group(1)) >= 8 else "j7"
 
 
 def as_stored(reason: Optional[str]) -> Optional[str]:

@@ -634,7 +634,7 @@ class VerifyFindingsTests(unittest.TestCase):
         # record stored it (kept, #e for quote or link, #h for hedge).
         fixtures = {debate.text_sha256(d.read_text(encoding="utf-8")): d
                     for d, _ in golden_tests.judge_fixtures().values()}
-        checked = 0
+        checked, judges = 0, set()
         for path in sorted(Path(REPO_ROOT, "coach_artifacts").glob(
                 "measurement_round1_*.json")):
             rec = json.loads(path.read_text(encoding="utf-8"))
@@ -658,9 +658,18 @@ class VerifyFindingsTests(unittest.TestCase):
                 stored = {"#e": ("quote", "link"), "#h": ("hedge",)}.get(item.key[:2], ("kept",))
                 self.assertIn(result["outcome"], stored, f"{path.name} {item.key}")
                 checked += 1
+                judges.add(meta["judge_version"])
         if not checked:
             self.skipTest("j8 records not present")
         self.assertGreater(checked, 500)
+        self.assertLessEqual({"j10-board-blocker-cause", "j11-addressed-text"}, judges)
+
+    def test_replay_reads_every_judge_from_j8_on_with_linkage(self):
+        for version, variant in (("j7-input-checks", "j7"), ("j8-claim-quote-linkage", "flinked"),
+                                 ("j1-shadow", "j7"), ("j10-board-blocker-cause", "flinked"),
+                                 ("j14-gates-on", "flinked"), ("", "j7")):
+            self.assertEqual(replay.current_judge({"metadata": {"judge_version": version}}),
+                             variant, version)
 
     def test_only_the_blocker_fields_are_read(self):
         # The hedge check reads every field but the quote; a caller's
