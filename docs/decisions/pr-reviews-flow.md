@@ -125,7 +125,7 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
   record keeps the first approval as `review`, later ones in `attribution_reviews`, and the open match as
   `attribution_hold`.
 
-**Classifying a read's findings** (`pr_rules`, `review_rules` `r12`). The verdict still comes from checked items and these rules.
+**Classifying a read's findings** (`pr_rules`, `review_rules` `r13`). The verdict still comes from checked items and these rules.
 
 - *Full and delta reads.* A first read is full; a later one is full or delta by ADR-0024. A delta read is the diff from
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
@@ -139,7 +139,7 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
   `test/**`). On a `safety` or `abi` pull request a concern quoting code in a test file (`test_paths`, default
   `tests/**`, `test/**`) still holds. Rows post under their own heading (ADR-0036), never hold the review or carry into
   the next read, and go to `<records>/pr_reviews/<repo>.followups.jsonl` for hand labels (ADR-0002). Blockers are not
-  reclassified.
+  reclassified. After a pull request's first posted review every concern is a row too (ADR-0092).
 - *Frozen code.* A record keeps `frozen_from`, the head of the first full read that was done and reviewed, with
   `frozen_files` (changed and marked read in full) and `frozen_partial`. A failed or withdrawn read, an over-cap change
   and a result predating the full/part marks (`large_diff_read` before `ld3`) freeze nothing. For a read with
@@ -294,6 +294,6 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
 - The poller is its own command: the service pass runs every five minutes and asks about every open pull request, so a
   one-minute cadence there would multiply calls and hold its lock longer.
 
-**Versions.** `review_rules` `r12`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld10` (the board keeps
+**Versions.** `review_rules` `r13`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld10` (the board keeps
 earlier instructions for reads in flight); the pool's prompt `wp6`. No rule here changes the board's checks or
 `JUDGE_VERSION`.

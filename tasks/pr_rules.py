@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r12 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0087): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r13 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0087, ADR-0092): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -11,7 +11,8 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r12"
+REVIEW_RULES = "r13"
+AFTER_FIRST = "a concern after the first posted review does not hold this one"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
@@ -298,6 +299,23 @@ def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
     return stand, dropped
 
 
+def pr_records(board: Board, repo: str, number: Optional[int] = None) -> List[Tuple[Path, dict]]:
+    """The records of one pull request, or of every one, with their paths."""
+    folder = board.dir.parent / "pr_reviews"
+    pr = str(number) if number is not None else r"\d+"
+    name = re.compile(rf"{re.escape(repo.replace('/', '__'))}_pr{pr}_[0-9a-f]{{12}}[.]json")
+    paths = sorted(folder.iterdir()) if folder.is_dir() else []
+    return [(p, json.loads(p.read_text(encoding="utf-8"))) for p in paths if name.fullmatch(p.name)]
+
+
+def posted_before(board: Board, record: dict) -> bool:
+    """Whether the pull request has a posted review at another head than the record's."""
+    if "repo" not in record or "pr" not in record:
+        return False
+    return any(r.get("review") and r["head"] != record["head"]
+               for _, r in pr_records(board, record["repo"], record["pr"]))
+
+
 def gate_blockers(board: Board, view: dict, labeled: bool) -> Set[int]:
     """The numbers a full read merged into a safety or abi read gives its own
     blockers, SCOPED on, kept or named as also (ADR-0028)."""
@@ -320,6 +338,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     refuted = _unchanged(proj, record)
     no_comments = proj.comments_forbidden()
     gate = gate_blockers(board, view, labeled)
+    later = posted_before(board, record)
     held: Dict[str, List[dict]] = {"blockers": [], "concerns": []}
     followups = []
     for key in ("blockers", "concerns"):
@@ -327,6 +346,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             whole = key == "blockers" and bool(gate & {item["finding"], item.get("also")})
             why = _follow_up(item, proj, labeled, None if whole else lines, record["head"],
                              frozen, refuted, no_comments)
+            why = why or (AFTER_FIRST if later and key == "concerns" else None)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     for u in result.get("unverified") or []:
         item = sent(board, view, u)
@@ -334,7 +354,12 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             followups.append({**item, "why": f"unverified: {u['why']}"})
     stand, dropped = _earlier(record, result)
     held["blockers"] += [f for f in stand if f["severity"] == "blocker"]
-    held["concerns"] += [f for f in stand if f["severity"] == "concern"]
+    for f in stand:
+        if f["severity"] == "concern" and later:
+            if (f["file"], f["quote"]) not in {(r["file"], r["quote"]) for r in followups}:
+                followups.append({**f, "why": AFTER_FIRST})
+        elif f["severity"] == "concern":
+            held["concerns"].append(f)
     kept = [u for u in result.get("unverified") or [] if u["finding"] in confirmed]
     return ({**view, "result": {**result, **held, "unverified": kept}},
             {"followups": followups, "dropped": dropped})

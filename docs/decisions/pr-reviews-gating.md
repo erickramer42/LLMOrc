@@ -235,3 +235,25 @@ trap. A finding like that cannot be acted on and costs the author a round.
   `sr3` and `ld9` for reads in flight.
 
 `review_rules` `r12`; `second_read` `sr4`; `large_diff_read` `ld10`.
+
+## ADR-0092: After the First Posted Review, Every Concern Is a Follow-Up
+
+Status: Accepted
+Date: 2026-12-14
+
+Each push to a pull request got a fresh read, and a read finds concerns in code the author already answered or the
+first review already raised. Held concerns made a later review a COMMENT, or on a `safety` or `abi` pull request a hold
+for the owner, round after round, with no blocker behind them.
+
+- **The rule.** Once a pull request has a posted review at any head, every concern at a later head, new or repeated
+  (a stood earlier finding included), is a follow-up row with the reason "a concern after the first posted review does
+  not hold this one". It posts under "Follow-ups (these do not hold this review):" (ADR-0036), and a row the last review
+  already kept is counted, not listed again. A concern the other follow-up rules already name keeps its own reason.
+- **What stays.** The first review keeps its concerns as before. A blocker holds as before, and so does an unverified
+  finding. A read with no blocker then takes the no-concern path: it approves, and on a `safety` or `abi` pull request
+  no concern is left to go to the owner (ADR-0035), so the read approves when every changed file was read in full. A
+  concern confirmed by hand still goes to the owner.
+- **Where.** `pr_rules.apply` decides it from the pull request's other records, so the posting, the re-read and the
+  unanswered check all see the same view. `pr_records` lives in `pr_rules` and `pr_review` re-exports it.
+
+`review_rules` `r13`.

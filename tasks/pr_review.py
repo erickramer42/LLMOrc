@@ -11,6 +11,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 from tasks import kinds, pr_answers, pr_escalate, pr_hand_check, pr_pair, pr_rules, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
+from tasks.pr_rules import pr_records
 from tasks.projects import STDIO, Project, ProjectError, load_project, worker_matches
 
 log = logging.getLogger(__name__)
@@ -757,12 +758,3 @@ def _green(gh: GitHub, head: str, until: float, unrun_cancels: Tuple[str, ...]) 
         if checks.failed or time.monotonic() >= until:
             raise NotGreen(head, checks)
         time.sleep(min(CHECKS_POLL_S, max(0.0, until - time.monotonic())))
-
-
-def pr_records(board: Board, repo: str, number: Optional[int] = None) -> List[Tuple[Path, dict]]:
-    """The records of one pull request, or of every one, with their paths."""
-    folder = board.dir.parent / "pr_reviews"
-    pr = str(number) if number is not None else r"\d+"
-    name = re.compile(rf"{re.escape(repo.replace('/', '__'))}_pr{pr}_[0-9a-f]{{12}}[.]json")
-    paths = sorted(folder.iterdir()) if folder.is_dir() else []
-    return [(p, json.loads(p.read_text(encoding="utf-8"))) for p in paths if name.fullmatch(p.name)]
