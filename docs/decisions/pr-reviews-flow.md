@@ -247,8 +247,8 @@ credentials (a public repository; a private one fails each pass), then runs `pr-
 **The action list.** Each pass rewrites `<name>.actions.json`: one item per open pull request (head, whose move, what it
 needs, the pass's line, since when), then one per open pull request read (ADR-0021). Moves: `author` (answer a COMMENT
 or REQUEST_CHANGES, fix failed checks, remove refused text, mark a draft ready), `worker` (claim and answer a read),
-`reviewer` (a hold, a failed read, an unfetched head, an unknown line), `owner` (merge an approved head, or decide an
-escalation or labeled concerns, ADR-0034 and ADR-0035), `checks`. Since is when the head and move were first seen
+`reviewer` (a hold, a failed read, an unfetched head, an unknown line), `owner` (merge an approved head with no auto-merge
+set, ADR-0034, or decide labeled concerns, ADR-0035), `checks` (also an approved head with auto-merge set). Since is when the head and move were first seen
 together or the answered review was posted; a pass that reaches no pull request, or errors for one, keeps the earlier
 item. An item turns red at an author's move 60 minutes old (a draft's included), a reviewer's move 60 minutes old while
 no read of that pull request is open (a hold older than an hour shows red), or a read unclaimed 10 minutes; the pass

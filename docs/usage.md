@@ -113,12 +113,12 @@ Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 
 python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews
 python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post a read of a pull request
 python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files
-python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on; a failed check also red on main is labeled main's (ADR-0082)
+python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on; an approved head with no auto-merge set is the owner's (ADR-0034); a failed check also red on main is labeled main's (ADR-0082)
 python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json] [--main-ref REF] [--escape-labels FILE]   # posted reviews, blockers and how they ended, cost, waits, lapsed reads, and later fix commits that touch an approved pull request's lines (fetches origin/<branch> first; candidates; escapes only from the labels file, labeled per pull request and fix)
 python -m tasks pr-watch-health --project <name>             # exit 1 with the problems
 python -m tasks pr-review --project <name> --pr <n> --refuted "N=how" | --confirmed "N=how" | --comment "reason" | --read-in-full all --how "..."
 python -m tasks pr-hand-check-blocker --project <name> --pr <n> --head <sha> --finding N --confirm|--refute --reason "..." --quote "<code>" [--file F]   # a blocker pr-watch holds, checked by hand; pr-hand-check-waiting --project <name> lists them
-python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release
+python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release; a hand hold, which an escalation never places
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap; worker-pool-health: exit 1 with the problems, the budget line
 python -m tasks lumo-keeper launch|status|once|watch [--config F] [--dry-run]   # keep the Lumo desktop app working the board: launch with a loopback debug port, nudge a stalled chat by rule, kill switch keeper/STOP (ADR-0089)
 python -m tasks tribunal-worker --project <name>                             # a local debate answers one read held for tribunal*

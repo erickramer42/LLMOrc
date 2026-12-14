@@ -164,13 +164,13 @@ class LinesTest(Run):
 
 
 def pull(event=None, at_head=True, failed=(), pending=(), passed=("build=success",),
-         hold=None, draft=False, failed_read=False, **review_) -> prs.Pull:
+         hold=None, draft=False, failed_read=False, auto_merge=False, **review_) -> prs.Pull:
     rec = None if event is None else {
         "head": HEAD7 if at_head else OLD, **{k: v for k, v in review_.items() if k == "attribution_hold"},
         "review": {"event": event, "posted_utc": "x",
                    **{k: v for k, v in review_.items() if k != "attribution_hold"}}}
     return prs.Pull(7, HEAD7, draft, "CLEAN", Checks(list(passed), list(pending), list(failed), []),
-                    rec, hold, failed_read)
+                    rec, hold, failed_read, auto_merge)
 
 
 class WhoseTest(unittest.TestCase):
@@ -181,6 +181,7 @@ class WhoseTest(unittest.TestCase):
             ("held for the owner", pull(hold=pr_escalate.HOLD + "decide it"), "owner"),
             ("held otherwise", pull("APPROVE", hold="a design call"), "reviewer"),
             ("approved at the head", pull("APPROVE"), "owner"),
+            ("approved with auto-merge set", pull("APPROVE", auto_merge=True), "checks"),
             ("changes requested at the head", pull("REQUEST_CHANGES"), "author"),
             ("refused text after the approval", pull("APPROVE", attribution_hold={"d": 1}),
              "author"),

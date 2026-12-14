@@ -5,16 +5,16 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_hand_check, pr_notify, pr_pair,
+from tasks import (pr_actions, pr_dismiss, pr_full_read, pr_hand_check, pr_notify, pr_pair,
                    pr_reapprove, pr_reread, pr_review, pr_settle, pr_verify)
-from tasks.board import (CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError,
-                         _now)
+from tasks.board import CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError
 from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_reapprove import NotEligible
 from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
 
 SHADOW_BY_PR = re.compile(r"shadow-pr-(\d+)")
+READY = "; " + pr_actions.READY
 
 
 def holds_path(board: Board) -> Path:
@@ -99,24 +99,26 @@ def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, s
     if pull["draft"] and not drafts:
         return f"skipped: a draft{after}"
     try:
-        line = _next(board, proj, gh, number, head) + after
+        line = _next(board, proj, gh, number, head)
     except Attributed as exc:
-        line = _attributed(board, proj, gh, number, head, exc.matches) + after
-    return _escalation_hold(board, proj, number, head, line)
+        line = _attributed(board, proj, gh, number, head, exc.matches)
+    return line + _ready(board, proj, gh, pull) + after
 
 
-def _escalation_hold(board: Board, proj: Project, number: int, head: str, line: str) -> str:
-    """Holds the pull request once per head for an escalated review there
-    (pr_escalate), naming the hold first on the pass's line."""
-    path = pr_review.record_path(board, proj.github, number, head)
+def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
+    """The pass's suffix for a head with the reviewer account's APPROVE, every check passed and
+    no auto-merge set: the owner merges it by hand (pr_actions gives the move)."""
+    if pull.get("auto_merge"):
+        return ""
+    path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
     record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    reason = pr_escalate.reason(record)
-    if reason is None:
-        return line
-    hold(board, proj.name, number, reason)
-    record["review"]["escalated"]["held_utc"] = _now()
-    pr_review._save(path, record)
-    return f"held: {reason}; {line}"
+    if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get(
+            "attribution_hold"):
+        return ""
+    try:
+        return READY if gh.checks(pull["head"], proj.unrun_cancels).green else ""
+    except TaskError:
+        return ""
 
 
 def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
@@ -188,7 +190,7 @@ def _reviewed(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
 def _blocked(board: Board, proj: Project, number: int, head: str, record: dict) -> str:
     """The pass's suffix naming the one inbox line sent when a COMMENT stands at
     the head while an earlier REQUEST_CHANGES of this account still blocks
-    the merge; an escalated COMMENT is the owner's hold already."""
+    the merge; an escalated COMMENT lists the owner's items already."""
     review = record["review"]
     if review["event"] != pr_review.COMMENT or review.get("escalated"):
         return ""

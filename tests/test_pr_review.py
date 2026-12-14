@@ -51,7 +51,8 @@ class FakeGh:
 
     def __init__(self, head, base, state="open"):
         self.pull = {"number": 5, "state": state, "draft": False, "head": {"sha": head},
-                     "base": {"sha": base}, "labels": [], "title": "Count ticks",
+                     "base": {"sha": base}, "labels": [], "auto_merge": {"merge_method": "merge"},
+                     "title": "Count ticks",
                      "body": "Counts ticks up to ten."}
         self.commits = [{"sha": head, "commit": {"message": "Count ticks"}}]
         self.status = {"statuses": [{"context": "ci-result", "state": "success"}]}

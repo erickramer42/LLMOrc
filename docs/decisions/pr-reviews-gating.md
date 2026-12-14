@@ -87,7 +87,7 @@ A labeled pull request whose gate full read finds a blocker anywhere in its chan
 approval. A false blocker in code the delta did not touch holds the review until a hand check refutes it. `review_rules`
 `r7`.
 
-## ADR-0034: Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Is Held
+## ADR-0034: Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Goes to the Owner
 
 Status: Accepted
 Date: 2026-12-05
@@ -117,17 +117,18 @@ dismiss an earlier REQUEST_CHANGES.
   <path:N-M>`. A cited line not found at the new head, or git that cannot diff, carries nothing. The other follow-up
   rules come first. Blockers are left out: a reply is the author's text, and a blocker drops only by a fix or a hand
   check.
-- **A third round is held.** A pull request's REQUEST_CHANGES rounds are its other heads whose latest review is a
+- **A third round goes to the owner.** A pull request's REQUEST_CHANGES rounds are its other heads whose latest review is a
   REQUEST_CHANGES, posted after its latest APPROVE and its latest escalation. When a review would request changes and
   the pull request has two such rounds (`MAX_ROUNDS`), or its head already had an escalation, the review is a COMMENT
-  instead: its first lines name the heads where changes were requested, say the items go to the owner and that pr-watch
-  holds the pull request until released, and then list the blockers and concerns as a REQUEST_CHANGES would. The review
-  keeps `escalated` with those heads. The pass holds the pull request in `pr-hold`'s file, once per head, with the
-  reason `for the owner: changes were requested at <n> earlier heads; review <id> at <sha12> lists the items`; its line
-  starts `held: for the owner`. The action list gives that move to `owner` (decide the items, then `pr-hold --release`),
-  and the notify push sends that need, not `merge-ready`. After a release rounds count afresh from the escalation. An
-  escalated COMMENT dismisses no earlier REQUEST_CHANGES, since its blockers may stand; only a review that finds none
-  standing dismisses.
+  instead: its first lines name the heads where changes were requested and say the items go to the owner, and then list
+  the blockers and concerns as a REQUEST_CHANGES would. The review keeps `escalated` with those heads. pr-watch places
+  no hold: it reads and reviews every new head as it does any other, and rounds count afresh from the escalation, so a
+  pull request gets at most two rounds of requested changes before each COMMENT. An escalated COMMENT dismisses no
+  earlier REQUEST_CHANGES, since its blockers may stand; only a review that finds none standing dismisses.
+- **The owner's one stop is the merge.** When the head has the reviewer account's APPROVE, every check passed and
+  GitHub's `auto_merge` on the pull request is empty, the pass's line ends `; ready: manual merge (auto-merge not
+  set)`. The action list gives that item to `owner` (merge it) and the notify push sends it once per head as
+  `merge-ready`. An approved head with auto-merge set, or with a check not passed, is on `checks` and sends nothing.
 
 A delta read costs its replies' text, at most 20,000 characters. A concern answered with a wrong citation rests until
 its lines or the cited lines change; the row names the reply, so a reviewer can reopen it. The match is textual: a reply
@@ -156,7 +157,7 @@ shown. This supersedes ADR-0013's concern hold for labeled pull requests and its
   full read merged in, or a changed file read in part gets its own COMMENT and full read before any concern reaches the
   owner. A full read by hand that leaves concerns standing is still refused. Re-reads stay: an author's reply to the
   owner's COMMENT gets a re-read of its concerns, and a re-read that refutes them all approves. Refutations by hand and
-  the strong model for these reads are unchanged, as is the third-round hold (ADR-0034).
+  the strong model for these reads are unchanged, as is the third-round escalation (ADR-0034).
 
 A labeled pull request with no standing blocker never gets REQUEST_CHANGES; its concerns wait on the owner, and a
 COMMENT does not approve, so the merge still waits for an approval. An owner's COMMENT dismisses earlier REQUEST_CHANGES

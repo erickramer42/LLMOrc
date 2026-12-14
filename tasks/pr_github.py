@@ -59,6 +59,7 @@ def _pull(data: dict) -> dict:
             "head": data["head"]["sha"], "branch": data["head"].get("ref"),
             "head_repo": ((data["head"].get("repo") or {}).get("full_name") or ""), "base": data["base"]["sha"],
             "labels": [label["name"] for label in data.get("labels") or []],
+            "auto_merge": bool(data.get("auto_merge")),
             "author": (data.get("user") or {}).get("login")}
 
 

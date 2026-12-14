@@ -276,8 +276,11 @@ class ServiceTests(PullTestCase):
 class HealthTests(unittest.TestCase):
 
     def test_each_pr_watch_step_names_whose_move_it_is(self):
-        cases = [("reviewed: APPROVE at abc", False, "owner"),
-                 ("reapproved: abc from the approval at def", False, "owner"),
+        ready = "; " + pr_actions.READY
+        cases = [("reviewed: APPROVE at abc" + ready, False, "owner"),
+                 ("reapproved: abc from the approval at def" + ready, False, "owner"),
+                 ("reviewed: APPROVE at abc", False, "checks"),
+                 ("reapproved: abc from the approval at def", False, "checks"),
                  ("reviewed: COMMENT at abc", False, "author"),
                  ("reviewed: COMMENT at abc", True, "reviewer"),
                  ("posted: REQUEST_CHANGES at abc, refused text in title after the approval",

@@ -18,13 +18,14 @@ UNCLAIMED_MINUTES = 10
 EVENT = re.compile(r"^(?:reviewed|posted): (APPROVE|COMMENT|REQUEST_CHANGES) at ")
 WITHDREW = re.compile(r" \(withdrew [^)]*\)$")
 MERGE_IT = "merge it"
+READY = "ready: manual merge (auto-merge not set)"
+AUTO_MERGE = "wait for its checks or for GitHub's auto-merge"
 STEPS = (
     ("held: " + pr_escalate.HOLD, OWNER,
-     "decide the items its review lists, then release the hold (pr-hold --release)"),
+     "decide what its reason names, then release the hold (pr-hold --release)"),
     ("held:", REVIEWER, "release the hold or act on its reason"),
     ("skipped: a draft", AUTHOR, "mark it ready for review"),
     ("fetch:", REVIEWER, "fetch its head into the clone"),
-    ("reapproved:", OWNER, MERGE_IT),
     ("blocked: refused text", AUTHOR, "remove the refused text the review names"),
     ("checks failed", AUTHOR, "fix the failed checks and push"),
     ("waiting on checks", CHECKS, "wait for its checks"),
@@ -62,8 +63,8 @@ def classify(step: str, failed_read: bool = False, in_part: bool = False,
     the owner (ADR-0035)."""
     step = WITHDREW.sub("", step)
     event = EVENT.match(step)
-    if event and event[1] == pr_review.APPROVE:
-        return OWNER, MERGE_IT
+    if (event and event[1] == pr_review.APPROVE) or step.startswith("reapproved:"):
+        return (OWNER, MERGE_IT) if READY in step else (CHECKS, AUTO_MERGE)
     if event and failed_read:
         return REVIEWER, "the read failed: post a fresh read or review it by hand"
     if event and in_part:
