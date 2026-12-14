@@ -46,6 +46,8 @@ interface Rule {
   label: string;
 }
 
+const RULE_SCALE = 4;
+
 function niceMax(top: number): number {
   if (top <= 0) return 1;
   const step = 10 ** Math.floor(Math.log10(top));
@@ -65,7 +67,10 @@ function StackedBars({ columns, rules = [], format, name }: {
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
   const totals = columns.map((c) => c.segments.reduce((s, g) => s + g.value, 0));
-  const top = niceMax(Math.max(...totals, ...rules.map((r) => r.value), 0) * 1.05);
+  const dataTop = Math.max(...totals, 0);
+  const onScale = rules.filter((r) => dataTop === 0 || r.value <= RULE_SCALE * dataTop);
+  const offScale = rules.filter((r) => !onScale.includes(r));
+  const top = niceMax(Math.max(dataTop, ...onScale.map((r) => r.value)) * 1.05);
   const y = (v: number) => pad.top + plotH - (v / top) * plotH;
   const slot = plotW / Math.max(columns.length, 1);
   const barW = Math.max(4, Math.min(32, slot - 6));
@@ -109,7 +114,7 @@ function StackedBars({ columns, rules = [], format, name }: {
             </g>
           );
         })}
-        {rules.map((r) => (
+        {onScale.map((r) => (
           <g key={r.label}>
             <line className="rule" x1={pad.left} x2={pad.left + plotW} y1={y(r.value)} y2={y(r.value)} />
             <text className="tick" x={pad.left + plotW + 4} y={y(r.value) + 4}>{r.label}</text>
@@ -117,6 +122,9 @@ function StackedBars({ columns, rules = [], format, name }: {
         ))}
         <line className="axis" x1={pad.left} x2={pad.left + plotW} y1={y(0)} y2={y(0)} />
       </svg>
+      {offScale.length > 0 && (
+        <p className="note">Above this chart's scale: {offScale.map((r) => r.label).join(", ")}.</p>
+      )}
       {shown && hover !== null && (
         <div className="tooltip" style={{ left: `${((pad.left + (hover + 0.5) * slot) / width) * 100}%` }}>
           <div className="tip-title">{shown.title}</div>
