@@ -24,7 +24,7 @@ BOARD_CODE = ("tasks/board.py", "tasks/board_split.py", "tasks/board_records.py"
               "tasks/projects.py", "tasks/quotes.py", "adjudication.py", "diff_reader.py")
 RESTART_FILES = ("adjudication.py", "agent_client.py", "agent_tools/__init__.py",
                  "agent_tools/where.py", "blocker_gates.py", "config.py", "debate.py", "diff_reader.py",
-                 "gpu_guard.py", "index_symbols.py",
+                 "gpu_guard.py", "hosted_check.py", "index_symbols.py",
                  "mcp_server/__init__.py", "mcp_server/__main__.py", "mcp_server/board_code.py",
                  "mcp_server/guard.py", "mcp_server/health.py", "mcp_server/http_server.py",
                  "mcp_server/job_store.py", "mcp_server/jobs.py", "mcp_server/metrics.py",

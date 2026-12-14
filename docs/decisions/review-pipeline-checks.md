@@ -1,6 +1,6 @@
 # Review Pipeline Checks
 
-The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), and the gates on a debate's stored blockers. The models and the adjudication rules are in [review-pipeline.md](review-pipeline.md).
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker. The models and the adjudication rules are in [review-pipeline.md](review-pipeline.md).
 
 ## ADR-0005: Checking Other Reviewers' Findings
 
@@ -102,3 +102,22 @@ Date: 2026-12-13
 **Fails toward the blocker.** Every unknown keeps a blocker: no named state, a file not read, a function of a file without Qt (no GUI role), a name the index and the changed files do not define. A gate never approves on its own; it moves a blocker to the questions, so a round whose blockers are all gated can converge with open questions. That is why the gates are off until a measurement ships them.
 
 **Limits.** The map covers the changed files only, so a callback registered in another file is not seen. A race claimed between two GUI accesses of state a worker also uses stands. The vote multiplies the reviewer's calls per round by `k`. [M-53](measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out) measures the gates on held-out records.
+
+## ADR-0091: A Hosted Check of Each Stored Blocker, Off by Default
+
+Status: Accepted
+Date: 2026-12-13
+
+A local reader's stored blockers are 31% valid ([M-41](measurements-37-47.md#m-41-the-corpus-v2-baseline)). A hosted model that checks each one alone, against its diff and pack, supported 74 of 247 of them, 69 valid (93%), and dropped 7 of 76 valid ones ([M-51](measurements-48-59.md#m-51-opus-checks-each-stored-blocker-of-the-local-reader); [M-52](measurements-48-59.md#m-52-a-blind-relabel-of-m-51s-sample-checking-the-shared-bias) relabeled the sample blind and its labels stand).
+
+**Decision.**
+
+- **A deterministic step after adjudication, behind a setting.** `LLMORCH_HOSTED_CHECK_COMMAND` (a JSON list of strings, empty by default, so `config.HOSTED_CHECK` is off) names the hosted model's headless command and turns it on; one element holds `{system_file}`, where the command reads the system prompt from, and the command runs one turn with tools off, takes the finding on stdin and prints the CLI's JSON result, as M-51's verifier did. The model is the command's own. A debate runs it on each round's reviewer blockers after the evidence and hedge checks, before the verdict is derived (`hosted_check.check_round`); a pull request read runs it at pr-watch's step on each new blocker the read holds, before the review is built (`tasks/pr_hosted.py`). With the setting off no call is made and no record changes shape. The measurement modes never run it.
+- **One blocker, one call.** `hosted_check.py` sends each blocker alone, as stored (`claim`, `file`, `quote`), with the diff and the pack the reader got (a read's changed files at its commit for the board), to that command. The instructions and the parsing are M-51's, byte for byte (`HOSTED_CHECK_VERSION` `hc1`): an answer is `supported`, `refuted` or `unclear` with a quote and a one-sentence reason. A `supported` answer whose quote (8 or more non-space characters) is not in the diff's added or unchanged lines or the pack, or whose reason matches `HEDGE_PATTERNS`, goes back once with the reason. A call with no parsable answer is retried once.
+- **Supported keeps the blocker; refuted or unclear demotes it to a concern**, appended to the reviewer's questions in a debate and `severity: concern` on a read. Never to approve: the verdict is derived from what remains, as for any other demotion.
+- **Fail closed, and counted.** A call that fails, times out (`LLMORCH_HOSTED_CHECK_TIMEOUT_S`, 300), has no parsable answer twice, or is sent back and still unsound (`unverified`) keeps the blocker. A blocker met after the spend cap, or with no diff to check against, is `skipped` and keeps. M-51 counted unverified as not supported; none occurred there, and here a verifier that cannot answer soundly is a failure, not a verdict.
+- **A cap per run.** `LLMORCH_HOSTED_CHECK_CAP_USD` (2.0) is checked before each call: a debate has one cap, a pull request head's record one, and the spend so far is kept in the record, so a later pass continues from it. The call that crosses the cap finishes.
+- **Each verdict is in the run record.** A debate round's entry gains `hosted_check` (a row per blocker with its verdict, quote, reason, calls, `cost_usd` and `secs`, and a summary of counts, spend and cap) and the record's metadata the setting; a pull request record gains `hosted` (the same rows by finding, a summary and the spend) and its review body a section naming each blocker's check. A blocker raised again in a later round is not checked again.
+- **Versions.** `JUDGE_VERSION` `j13-hosted-check`. Prompt, pack and board versions do not change: the local reader sees nothing new, and a task is read and checked as before.
+
+**Costs.** A debate or review waits for each call, about 30 seconds, one after another. M-51's $7.63 for 247 blockers is $0.03 each. The recall it costs falls on the rarely found bugs (`staging_clear_per_frame` 3 to 0 of 33 runs). A supported verdict has to mean the defect holds, not that the claim's facts are true. The shipped pipeline's precision and recall with the step on are not measured: that is a live measurement of its own, registered before it runs.

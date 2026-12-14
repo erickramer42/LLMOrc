@@ -178,12 +178,13 @@ How a model call reaches a server and how calls overlap: the provider adapter, r
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
-The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), and the gates on a debate's stored blockers.
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker.
 
 - Checking Other Reviewers' Findings (0005)
 - Prompt-Injection Cases Against the Deterministic Layer (0011)
 - A Blocker Quotes Its Cause (0019)
 - Deterministic Gates on Stored Blockers, Off by Default (0090)
+- A Hosted Check of Each Stored Blocker, Off by Default (0091)
 
 ## [Measurements 1 to 12](measurements-01-12.md)
 

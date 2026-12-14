@@ -27,6 +27,8 @@ from adjudication import (AGENT_FAILURE_VERDICT, INPUT_TOO_LARGE_VERDICT,
                           normalize_agent_output)
 from agent_client import call_agent, failure_result, max_inflight
 import blocker_gates
+import config
+import hosted_check
 import profiles
 from config import (CHARS_PER_TOKEN_FLOOR, MAX_DEBATE_ROUNDS, MODELS, NUM_CTX,
                     NUM_PREDICT, ROLE_PROVIDERS, TEMPERATURE_EXPLORATION,
@@ -419,6 +421,8 @@ def _run_settings(setup: _Setup, mode: str, max_rounds: int,
         "context_char_limit": CONTEXT_CHAR_LIMIT,
         "input_check": input_check,
         "repo_context_pack": setup.pack_report,
+        **({"hosted_check": hosted_check.settings()}
+           if config.HOSTED_CHECK and mode == DEBATE_MODE else {}),
         "profile": setup.profile.name,
         "prompt_fingerprint": _prompt_fingerprint(
             setup.reviewer_prompt, setup.profile.engineer, STATIC_TEMPLATE,
@@ -539,9 +543,12 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
         agent_failures: List[str] = []
         final_verdict = None
         critiques = _critiques_section(round_history[-1]) if round_history else ""
+        checker = hosted_check.Checker() if config.HOSTED_CHECK else None
         for round_num in range(len(round_history) + 1, MAX_DEBATE_ROUNDS + 1):
             entry = _run_round(setup, proposal, round_num, critiques=critiques,
                                on_progress=on_progress)
+            if checker is not None:
+                entry = hosted_check.check_round(entry, code_diff, setup.pack_text, checker)
             round_history.append(entry)
 
             # Fail closed on unusable agent output

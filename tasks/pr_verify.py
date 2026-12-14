@@ -1,13 +1,14 @@
-"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, and a blocker the check does not support kept as a concern; the board and files only, no network."""
+"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, and a blocker the check does not support kept as a concern, then the hosted check (ADR-0091) beside it; the board and files only, no network but the hosted call in hosted_check."""
 
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+import config
 from diff_reader import diff_paths
 from tasks import board as boards
-from tasks import kinds, pool_budget, pr_rules
+from tasks import kinds, pool_budget, pr_hosted, pr_rules
 from tasks.board import CLAIMED, DONE, OPEN, STAMP, Board, TaskError, _now
 from tasks.projects import PAIR_WAIT_MINUTES, Project, ProjectError, load_project
 
@@ -103,6 +104,10 @@ def due(board: Board, proj: Project, record: dict, view: dict) -> List[dict]:
     return [b for b in held if pr_rules.is_new(b["finding"])]
 
 
+def _hosted_source(board: Board, proj: Project, record: dict, blocker: dict) -> Tuple[str, str]:
+    return pr_hosted.material(board, proj, _task(board, _source(record, blocker["finding"])[0]))
+
+
 def _late(until_utc: str) -> bool:
     return boards._utc() >= datetime.strptime(until_utc, STAMP).replace(tzinfo=timezone.utc)
 
@@ -145,6 +150,9 @@ def step(board: Board, proj: Project, record: dict, view: dict,
     the read holds that has none, then wait for them up to the first
     readers' wait, and past it withdraw those not answered. None when the
     review may post."""
+    if view["state"] == DONE and config.HOSTED_CHECK:
+        pr_hosted.step(record, due(board, proj, record, view),
+                       lambda b: _hosted_source(board, proj, record, b), save)
     if view["state"] != DONE or spec is None or not spec.check_blockers:
         return None
     added = _post_due(board, proj, record, view, spec, record.get("checks"))
@@ -205,6 +213,12 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     when its check supports it, and is otherwise a concern; rows gain each
     check, and the result names in unchecked those whose check gave no
     verdict. While a check is open or claimed, the view is claimed."""
+    view, rows = _apply_checks(board, proj, record, view, labeled, confirmed)
+    return pr_hosted.apply(record, view, rows) if view["state"] == DONE else (view, rows)
+
+
+def _apply_checks(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
+                  confirmed) -> Tuple[dict, dict]:
     view, rows = pr_rules.apply(board, proj, record, view, labeled, confirmed)
     items = {c["finding"]: c for c in (record.get("checks") or {}).get("items", [])}
     if view["state"] != DONE or not items:
@@ -246,6 +260,10 @@ def body_lines(rows: dict, line_of) -> List[str]:
         out += ["", "Blockers checked by a second model (a blocker holds only when the check "
                     "supports it with a quote of its own):", ""]
         out += [f"- `{pr_rules._where(c, line_of)}`: {_check_line(c)}" for c in rows["checks"]]
+    if rows.get("hosted"):
+        out += ["", "Blockers checked by a hosted model (a blocker holds unless its check "
+                    "refutes it or finds it unclear):", ""]
+        out += [f"- `{pr_rules._where(c, line_of)}`: {pr_hosted.line(c)}" for c in rows["hosted"]]
     return out
 
 
