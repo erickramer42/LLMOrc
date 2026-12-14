@@ -16,31 +16,31 @@
     {
       "path": "adjudication.py",
       "purpose": "Deterministic adjudication: schema validation, verdict derivation and hedge demotion. Pure functions: no I/O, no LLM calls. Fully unit-testable in CI.",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "89f57e6ceaca21dc99bfc3bb8abf407f33c4ba1c"
     },
     {
       "path": "agent_client.py",
       "purpose": "Ollama client: a single agent turn with JSON-mode enforcement and retries. The only module that talks to the network. Retry notes go to the 'agent_client' logger as warnings; with no logging\u2026",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "ca540a3afbee18a4620786309210fe842994e9f1"
     },
     {
       "path": "config.py",
       "purpose": "Central configuration: models, runtime parameters, prompt composition. Single place to swap models or tune knobs for debates, the measurements, the golden suite and the indexer. The probe and the\u2026",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "cf05af7d8293a23b730e89b43d775a2961a613d5"
     },
     {
       "path": "debate.py",
       "purpose": "Debate orchestration: the loop, guardrail application, judging, and decision-record persistence. Also the measurement modes: round 1's reviewer alone, which sends the same first transcript as a\u2026",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "a7ae470ff3181b9c5321ec33c633a4f8186ce3d5"
     },
     {
       "path": "diff_reader.py",
       "purpose": "Unified-diff reading, shared by layer identification (debate.py), retrieval and its index-base check (retrieval.py) and the evidence check (adjudication.py). Pure: no I/O.",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "b4a7c8d2958887980e927bc44b43d44bee934196"
     },
     {
@@ -100,115 +100,115 @@
     {
       "path": "eval_harness/__init__.py",
       "purpose": "Evaluation harness for multi-agent review tribunal.",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "97bd409a1a44f0281f17aca91ba0bc84a441afbf"
     },
     {
       "path": "eval_harness/bakeoff.py",
       "purpose": "Reviewer slot bake-off. One model at a time, isolated calls.",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "34315713f707596f83b9daa9c8dc1ac57782a726"
     },
     {
       "path": "eval_harness/common.py",
       "purpose": "What the measurement scripts share: the round-1 and round-2 command line, collecting samples, reading inputs and records, per-role model selection, and the scoring helpers (attempt status, call\u2026",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "273615247bb9b7bacc351576bdc5e3c1ce0a7391"
     },
     {
       "path": "eval_harness/corpus.py",
       "purpose": "The stable real-diff corpus (backlog #7): list its fixtures, collect round-1 reviewer samples on one or all of them, each with the repo context index of its own base, and score the records against\u2026",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "243347e765c559246ee7f8185d2097e5303a7425"
     },
     {
       "path": "eval_harness/probe.py",
       "purpose": "False-positive probe with scoped prompts and verdict-aware metrics. Outputs a timestamped JSON record with PROMPT_VERSION. example usage: python -m eval_harness.probe --model laguna-xs-2.1 --fixture .",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "911da73d9ace6ebf773db8ffbad6eb2c0fbb7953"
     },
     {
       "path": "eval_harness/raw_call.py",
       "purpose": "The probe's and the bake-off's model call.",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "10f9f859ec1b68f7c5f4032ffa13f5b4296dc726"
     },
     {
       "path": "eval_harness/repair.py",
       "purpose": "The repair pass measured paired on archived round-1 replies (ADR-0002, seventeenth measurement).",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "695a5cb817a8b13598c81578565924faa5bac715"
     },
     {
       "path": "eval_harness/replay.py",
       "purpose": "Archived round-1 reviewer replies, re-judged offline under deterministic judge variants (ADR-0002, thirteenth measurement). No model.",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "1fb84170ec7a89ceb45432b348c1cdb4d767ce72"
     },
     {
       "path": "eval_harness/round1.py",
       "purpose": "Round-1 reviewer measurements: collect samples, score them.",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "f7c4c0a1026b35eddf05134ea74cd8d9147256a0"
     },
     {
       "path": "eval_harness/round2.py",
       "purpose": "The round-2 pair measurement (ADR-0002, eleventh measurement): collect samples, list them for scoring.",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "6fcbb1b5211b321e26de51e39a34be1bb030c3e9"
     },
     {
       "path": "eval_harness/runaway.py",
       "purpose": "Does a long reply repeat itself? (backlog #19)",
-      "layer": "unknown",
+      "layer": "eval_harness",
       "blob": "66542507a9e407ef2dd5baf11587d7968ec19e9b"
     },
     {
       "path": "file_metadata.py",
       "purpose": "File-to-layer mapping for context-aware review. Injects layer metadata into review transcripts so the reviewer knows which rules apply to which file paths. Layer rules match QtTune's actual repo\u2026",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "f4babcb82bff30cacf6f3b93643d051b1f44288b"
     },
     {
       "path": "golden_tests.py",
       "purpose": "Golden test suite: reviewer unit tests via live model, plus deterministic guardrail regression tests (no LLM): the hedge units and the judge cases.",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "621660e0b0f8ddf9848d671b553af27cbadca891"
     },
     {
       "path": "indexer.py",
       "purpose": "Offline repo indexer: builds repo_context.json for a target codebase.",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "974c8276b4a52f93add027896ef280465d368eb5"
     },
     {
       "path": "mcp_server/__init__.py",
       "purpose": "MCP server for the tribunal (ADR-0003): reviews submitted as jobs, the decision records and the repo index, over the official MCP Python SDK.",
-      "layer": "unknown",
+      "layer": "mcp_server",
       "blob": "8dd0ab9d76a9d5df1d55c5a6113f134a8de44dd5"
     },
     {
       "path": "mcp_server/__main__.py",
       "purpose": "Run the MCP server over stdio: `python -m mcp_server` from the repo root, or `python <repo>/mcp_server` from any directory.",
-      "layer": "unknown",
+      "layer": "mcp_server",
       "blob": "7d060e78eff129816e32992c191416c9e677c8a3"
     },
     {
       "path": "mcp_server/jobs.py",
       "purpose": "The review queue: one worker thread runs debates one at a time, since they share one GPU, and a bounded queue holds the rest (ADR-0003).",
-      "layer": "unknown",
+      "layer": "mcp_server",
       "blob": "eac7fef82b11162aa827330002ef709b6117b350"
     },
     {
       "path": "mcp_server/server.py",
       "purpose": "The MCP server: tools to submit a review and read decision records, and read-only resources for the records and the repo index (ADR-0003).",
-      "layer": "unknown",
+      "layer": "mcp_server",
       "blob": "3e41d7d7bd938a6f52ff2750f0ff8698b0e28cf0"
     },
     {
       "path": "orchestrator.py",
       "purpose": "QtTune Agent Tribunal \u2014 CLI entrypoint.",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "57cffab10b4e23b4727a131807048ffdabc93e25"
     },
     {
@@ -220,19 +220,19 @@
     {
       "path": "retrieval.py",
       "purpose": "Debate-time retrieval from the repo context index: the context pack (build_context_pack) that debate.py injects into the transcript, and the check that the index describes the diff's base.",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "bfaab469ea10fb1ae1c7208c500f8986be054219"
     },
     {
       "path": "review_fixtures.py",
       "purpose": "Code snippets with a known answer, shared by the golden suite (golden_tests.py) and the bake-off (eval_harness/bakeoff.py). Both send them to a model as written, so an edit changes what those runs\u2026",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "35bc82e39d2b9800fbc58ac9f3e8a2818cecd374"
     },
     {
       "path": "reviewer_prompt.py",
       "purpose": "Canonical agent system prompts: the single source of truth. Imported by config.py (prompt composition), debate.py, golden_tests.py and eval_harness/probe.py and bakeoff.py. Any edit to a prompt here\u2026",
-      "layer": "unknown",
+      "layer": "core",
       "blob": "ed573869e75e8084ee4b6e9a6b47cc7b579e4b9b"
     },
     {
@@ -244,19 +244,19 @@
     {
       "path": "tests/test_deterministic.py",
       "purpose": "Deterministic regression tests: no Ollama, no network, CI-safe.",
-      "layer": "unknown",
+      "layer": "tests",
       "blob": "57c3710bb1c52f63d0620acc2ed0cb3220b13086"
     },
     {
       "path": "tests/test_retrieval.py",
       "purpose": "Deterministic tests for retrieval (build_context_pack) and the indexer's queued-connection call-site harvester. No network, no Ollama.",
-      "layer": "unknown",
+      "layer": "tests",
       "blob": "8e4a3858a24fe304ecfa30ff3372f54bc37c5a60"
     },
     {
       "path": "tests_mcp/test_server.py",
       "purpose": "MCP server tests (ADR-0003): an in-process MCP client calls every tool and resource against the fake model server; one test launches the server over stdio from another directory. No Ollama, no\u2026",
-      "layer": "unknown",
+      "layer": "tests_mcp",
       "blob": "a25ce6fd149efd2d36b7db5a393d7d370eed2214"
     }
   ],

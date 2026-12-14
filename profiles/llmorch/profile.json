@@ -1,0 +1,81 @@
+{
+  "name": "llmorch",
+  "prompt_version": "llmorch-1",
+  "texts": {
+    "reviewer": "reviewer.txt",
+    "impl_scope": "impl_scope.txt",
+    "header_scope": "header_scope.txt",
+    "engineer": "engineer.txt",
+    "transcript_header": "transcript_header.txt"
+  },
+  "layers": [
+    {
+      "layer": "agent_tools",
+      "patterns": [
+        "(^|[/\\s])agent_tools/"
+      ],
+      "note": "layer_agent_tools.txt"
+    },
+    {
+      "layer": "eval_harness",
+      "patterns": [
+        "(^|[/\\s])eval_harness/"
+      ],
+      "note": "layer_eval_harness.txt"
+    },
+    {
+      "layer": "examples",
+      "patterns": [
+        "(^|[/\\s])examples/"
+      ],
+      "note": "layer_examples.txt"
+    },
+    {
+      "layer": "mcp_server",
+      "patterns": [
+        "(^|[/\\s])mcp_server/"
+      ],
+      "note": "layer_mcp_server.txt"
+    },
+    {
+      "layer": "scripts",
+      "patterns": [
+        "(^|[/\\s])scripts/"
+      ],
+      "note": "layer_scripts.txt"
+    },
+    {
+      "layer": "tasks",
+      "patterns": [
+        "(^|[/\\s])tasks/"
+      ],
+      "note": "layer_tasks.txt"
+    },
+    {
+      "layer": "tests",
+      "patterns": [
+        "(^|[/\\s])tests/"
+      ],
+      "note": "layer_tests.txt"
+    },
+    {
+      "layer": "tests_mcp",
+      "patterns": [
+        "(^|[/\\s])tests_mcp/"
+      ],
+      "note": "layer_tests_mcp.txt"
+    },
+    {
+      "layer": "core",
+      "patterns": [
+        "^[^/]+\\.py$"
+      ],
+      "note": "layer_core.txt"
+    }
+  ],
+  "fallback": {
+    "layer": "unknown",
+    "note": "layer_unknown.txt"
+  },
+  "index": "python"
+}

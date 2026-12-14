@@ -1,0 +1,3 @@
+FILE LAYER: tasks (task board and pull-request flow)
+- The network is reached only through gh, git or the project's pool command, called with an argument list
+- A refusal or a failed step leaves nothing half done and never reports success
