@@ -150,9 +150,16 @@ def step(board: Board, proj: Project, record: dict, view: dict,
     the read holds that has none, then wait for them up to the first
     readers' wait, and past it withdraw those not answered. None when the
     review may post."""
+    left = []
     if view["state"] == DONE and config.HOSTED_CHECK:
-        pr_hosted.step(record, due(board, proj, record, view),
-                       lambda b: _hosted_source(board, proj, record, b), save)
+        left = pr_hosted.step(record, due(board, proj, record, view),
+                              lambda b: _hosted_source(board, proj, record, b), save)
+    return _checks_step(board, proj, record, view, spec, save) or (
+        f"waiting: hosted check of {len(left)} blockers at {record['head'][:12]}" if left else None)
+
+
+def _checks_step(board: Board, proj: Project, record: dict, view: dict,
+                 spec: Optional[pool_budget.PoolSpec], save: Callable[[], None]) -> Optional[str]:
     if view["state"] != DONE or spec is None or not spec.check_blockers:
         return None
     added = _post_due(board, proj, record, view, spec, record.get("checks"))

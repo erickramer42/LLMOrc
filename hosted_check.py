@@ -17,6 +17,8 @@ SUPPORTED, REFUTED, UNCLEAR = "supported", "refuted", "unclear"
 UNVERIFIED, FAILED, SKIPPED = "unverified", "failed", "skipped"
 ANSWERS = (SUPPORTED, REFUTED, UNCLEAR)
 DEMOTING = (REFUTED, UNCLEAR)
+RETRYABLE = (FAILED, SKIPPED)
+CAP_REACHED = "the run's spend cap is reached"
 
 INSTRUCTIONS = """\
 Second read. Another reviewer raised the finding below about the change in
@@ -126,7 +128,7 @@ class Checker:
 
     def _call(self, system: str, user: str) -> dict:
         if self.spent >= self.cap:
-            return {"ok": False, "capped": True, "error": "the run's spend cap is reached",
+            return {"ok": False, "capped": True, "error": CAP_REACHED,
                     "cost": 0.0, "secs": 0.0}
         started = time.monotonic()
         out: dict = {"ok": False, "cost": 0.0}

@@ -2,6 +2,7 @@
 
 import json
 import sys
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -14,7 +15,7 @@ import config  # noqa: E402
 import hosted_check  # noqa: E402
 from tasks import pr_hosted, pr_review, pr_watch  # noqa: E402
 from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
-from test_hosted_check import GARBLED, REASON, TIMEOUT, Runner, cli  # noqa: E402
+from test_hosted_check import CLI_ERROR, GARBLED, REASON, TIMEOUT, Runner, cli  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 
 
@@ -58,15 +59,30 @@ class HostedCheckTests(PullTestCase):
                 self.assertIn(f"kept as a concern: the hosted check answered {name}: {REASON}", body)
                 self.assertEqual([s["severity"] for s in self.record()["standing"]], ["concern"])
 
-    def test_a_failed_check_keeps_the_blocker_and_is_counted(self):
+    def test_a_failed_check_holds_the_review_until_its_tries_are_spent_then_keeps_the_blocker(self):
         for name, answers in (("a timeout", [TIMEOUT, TIMEOUT]), ("garbled", [GARBLED, GARBLED])):
             with self.subTest(name):
                 self.setUp()
                 self.blocked_read()
+                for _ in range(config.HOSTED_CHECK_RETRIES):
+                    self.assertEqual(self.watch(*answers),
+                                     f"#5 waiting: hosted check of 1 blockers at {self.head[:12]}")
+                    self.assertEqual(self.fake.posted, [])
                 self.assertEqual(self.watch(*answers),
                                  f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
                 self.assertIn("holds: the hosted check gave no verdict (failed", self.fake.posted[-1]["body"])
-                self.assertEqual(self.record()["hosted"]["summary"]["failed"], 1)
+                hosted = self.record()["hosted"]
+                self.assertEqual(hosted["summary"]["failed"], 1)
+                self.assertEqual(hosted["items"][0]["attempts"], 1 + config.HOSTED_CHECK_RETRIES)
+
+    def test_a_retried_check_that_answers_decides_the_review(self):
+        self.blocked_read()
+        self.assertEqual(self.watch(TIMEOUT, TIMEOUT),
+                         f"#5 waiting: hosted check of 1 blockers at {self.head[:12]}")
+        self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)),
+                         f"#5 posted: {APPROVE} at {self.head[:12]}")
+        item = self.record()["hosted"]["items"][0]
+        self.assertEqual((item["verdict"], item["attempts"], item["calls"]), ("refuted", 2, 3))
 
     def test_a_capped_check_keeps_the_blocker(self):
         self.blocked_read()
@@ -75,6 +91,14 @@ class HostedCheckTests(PullTestCase):
         self.assertEqual(line, f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
         self.assertEqual(self.run_mock.call_count, 0)
         self.assertEqual(self.record()["hosted"]["summary"]["skipped"], 1)
+
+    def test_the_review_does_not_post_while_the_step_leaves_a_blocker_waiting(self):
+        self.blocked_read()
+        with mock.patch.object(pr_hosted, "step", return_value=[blocker()]):
+            self.assertEqual(self.watch(), f"#5 waiting: hosted check of 1 blockers at {self.head[:12]}")
+        self.assertEqual((self.fake.posted, self.run_mock.call_count), ([], 0))
+        self.assertEqual(self.watch(cli("supported", quote=NEW_LINE)),
+                         f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
 
     def test_with_the_setting_off_no_call_is_made_and_the_record_has_no_check(self):
         self.blocked_read()
@@ -90,3 +114,166 @@ class HostedCheckTests(PullTestCase):
             pr_hosted.step(record, [blocker()], lambda b: ("+" + NEW_LINE, ""),
                            lambda: saved.append(1), runner)
         self.assertEqual((len(runner.calls), len(record["hosted"]["items"]), len(saved)), (1, 1, 1))
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+class TickRunner(Runner):
+    """A Runner whose each call takes secs on the clock."""
+
+    def __init__(self, clock, secs, *replies):
+        super().__init__(*replies)
+        self.clock, self.secs = clock, secs
+
+    def __call__(self, system, user):
+        self.clock.now += self.secs
+        return super().__call__(system, user)
+
+
+def source(b):
+    if b["claim"] == "unreadable":
+        raise OSError("gone")
+    return "+" + NEW_LINE, ""
+
+
+def run_step(record, blockers, replies, clock=None, secs=0.0, budget=1000.0, src=source):
+    clock = clock or Clock()
+    runner = TickRunner(clock, secs, *replies)
+    left = pr_hosted.step(record, blockers, src, lambda: None, runner, clock, budget)
+    return runner, left
+
+
+FAIL = [TIMEOUT, TIMEOUT]
+OK = [cli("supported", quote=NEW_LINE)]
+REFUTE = [cli("refuted", quote=NEW_LINE)]
+UNSOUND = cli("supported", quote="not in the diff at all")
+
+
+class RetryTests(unittest.TestCase):
+
+    def test_each_step_retries_a_failed_or_skipped_row_until_a_verdict_or_the_tries_end(self):
+        bad = blocker(claim="unreadable")
+        cases = [
+            ("failed then supported", blocker(), [FAIL, OK], 2, "supported", 2, []),
+            ("failed twice then refuted", blocker(), [FAIL, FAIL, REFUTE], 3, "refuted", 3, []),
+            ("failed on every try", blocker(), [FAIL, FAIL, FAIL, []], 4, "failed", 3, []),
+            ("a cli error then supported", blocker(), [[CLI_ERROR, CLI_ERROR], OK], 2, "supported", 2, []),
+            ("material unreadable on every try", bad, [[], [], [], []], 4, "skipped", 3, []),
+            ("supported is not retried", blocker(), [OK, []], 2, "supported", 1, []),
+            ("refuted is not retried", blocker(), [REFUTE, []], 2, "refuted", 1, []),
+            ("unverified is not retried", blocker(), [[UNSOUND, UNSOUND], []], 2, "unverified", 1, []),
+        ]
+        for name, b, replies, steps, verdict, attempts, waiting in cases:
+            with self.subTest(name):
+                record, calls = {}, 0
+                for r in replies[:steps]:
+                    runner, left = run_step(record, [b], r)
+                    calls += len(runner.calls)
+                item = record["hosted"]["items"][0]
+                self.assertEqual((item["verdict"], item["attempts"]), (verdict, attempts))
+                self.assertEqual(left, waiting)
+                self.assertEqual(len(record["hosted"]["items"]), 1)
+
+    def test_a_row_still_waiting_is_returned_and_one_with_no_tries_left_is_not(self):
+        record = {}
+        _, left = run_step(record, [blocker()], FAIL)
+        self.assertEqual(left, [blocker()])
+        run_step(record, [blocker()], FAIL)
+        _, left = run_step(record, [blocker()], FAIL)
+        self.assertEqual(left, [])
+        runner, left = run_step(record, [blocker()], [])
+        self.assertEqual((runner.calls, left), ([], []))
+
+    def test_the_retries_setting_bounds_the_tries(self):
+        for retries, attempts in ((0, 1), (1, 2), (4, 5)):
+            with self.subTest(retries), mock.patch.object(config, "HOSTED_CHECK_RETRIES", retries):
+                record = {}
+                for _ in range(8):
+                    run_step(record, [blocker()], FAIL)
+                self.assertEqual(record["hosted"]["items"][0]["attempts"], attempts)
+
+    def test_a_retry_adds_to_the_row_cost_and_calls_and_the_summary_counts_the_row_once(self):
+        record = {}
+        err = {**CLI_ERROR, "total_cost_usd": 0.07}
+        run_step(record, [blocker()], [err, err])
+        run_step(record, [blocker()], [cli("refuted", quote=NEW_LINE, cost=0.05)])
+        item = record["hosted"]["items"][0]
+        self.assertEqual((item["calls"], item["cost_usd"]), (3, 0.19))
+        summary = record["hosted"]["summary"]
+        self.assertEqual((summary["refuted"], summary["failed"], summary["cost_usd"]), (1, 0, 0.19))
+        self.assertEqual(record["hosted"]["spent_usd"], 0.19)
+
+    def test_new_blockers_are_checked_before_retries(self):
+        record = {}
+        run_step(record, [blocker(finding=0)], FAIL)
+        runner, left = run_step(record, [blocker(finding=0), blocker(finding=1)], [OK[0], OK[0]],
+                                budget=0.5, secs=1.0)
+        self.assertEqual([i["finding"] for i in record["hosted"]["items"]], [0, 1])
+        self.assertEqual((len(runner.calls), [b["finding"] for b in left]), (1, [0]))
+
+    def test_a_capped_row_waits_for_the_spend_to_allow_and_costs_no_try(self):
+        record = {}
+        with mock.patch.object(config, "HOSTED_CHECK_CAP_USD", 0.0):
+            runner, left = run_step(record, [blocker()], [])
+            self.assertEqual((runner.calls, left), ([], []))
+            runner, left = run_step(record, [blocker()], [])
+        item = record["hosted"]["items"][0]
+        self.assertEqual((item["verdict"], item["attempts"], runner.calls, left), ("skipped", 0, [], []))
+        with mock.patch.object(config, "HOSTED_CHECK_CAP_USD", 1.0):
+            runner, left = run_step(record, [blocker()], OK)
+        item = record["hosted"]["items"][0]
+        self.assertEqual((item["verdict"], item["attempts"], len(runner.calls), left),
+                         ("supported", 1, 1, []))
+
+    def test_a_cap_reached_by_spend_is_not_retried_whatever_the_tries_left(self):
+        record = {}
+        with mock.patch.object(config, "HOSTED_CHECK_CAP_USD", 0.05):
+            run_step(record, [blocker(finding=0)], [cli("supported", quote=NEW_LINE, cost=0.06)])
+            run_step(record, [blocker(finding=0), blocker(finding=1)], [])
+            runner, left = run_step(record, [blocker(finding=0), blocker(finding=1)], [])
+        self.assertEqual((runner.calls, left), ([], []))
+        self.assertEqual([i["verdict"] for i in record["hosted"]["items"]], ["supported", "skipped"])
+
+
+class BudgetTests(unittest.TestCase):
+
+    def blockers(self, n):
+        return [blocker(finding=i, claim=f"claim {i}") for i in range(n)]
+
+    def test_a_step_starts_no_blocker_once_its_budget_is_spent(self):
+        for n, secs, budget, checked in ((3, 400, 600, 2), (3, 400, 400, 1), (3, 400, 1200, 3),
+                                         (3, 1, 1000, 3), (3, 400, 1, 1)):
+            with self.subTest(n=n, secs=secs, budget=budget):
+                record = {}
+                runner, left = run_step(record, self.blockers(n), [OK[0]] * n, secs=secs, budget=budget)
+                self.assertEqual(len(runner.calls), checked)
+                self.assertEqual([b["finding"] for b in left], list(range(checked, n)))
+                self.assertEqual(len(record["hosted"]["items"]), checked)
+
+    def test_blockers_past_the_budget_are_checked_by_later_steps_and_none_is_dropped(self):
+        record, clock = {}, Clock()
+        waits = []
+        for _ in range(4):
+            _, left = run_step(record, self.blockers(5), [OK[0]] * 5, clock, 400, 600)
+            waits.append(len(left))
+        self.assertEqual(waits, [3, 1, 0, 0])
+        self.assertEqual(sorted(i["finding"] for i in record["hosted"]["items"]), [0, 1, 2, 3, 4])
+
+    def test_the_budget_is_counted_from_each_steps_start_not_the_clock_s_zero(self):
+        clock = Clock()
+        clock.now = 10_000.0
+        runner, left = run_step({}, self.blockers(2), [OK[0]] * 2, clock, 0.0, 600)
+        self.assertEqual((len(runner.calls), left), (2, []))
+
+    def test_the_setting_is_the_default_budget(self):
+        clock = Clock()
+        runner = TickRunner(clock, 400.0, OK[0], OK[0])
+        with mock.patch.object(config, "HOSTED_CHECK_STEP_BUDGET_S", 100.0):
+            left = pr_hosted.step({}, self.blockers(2), source, lambda: None, runner, clock)
+        self.assertEqual((len(runner.calls), len(left)), (1, 1))
