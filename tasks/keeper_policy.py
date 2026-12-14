@@ -52,6 +52,7 @@ class Snapshot:
     abandoned: Set[str] = field(default_factory=set)
     last_action: str = ""
     quiet_since: Optional[datetime] = None
+    claimable: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,8 @@ def decide(s: Snapshot, p: Policy) -> Decision:
     if count >= p.max_nudges:
         return Decision(NEW_CHAT, "no-progress", key=key, release=claim.task_id if claim else "")
     if not claim:
+        if s.claimable is False:
+            return _hold("board-empty")
         return Decision(START_WORKER, "idle", key=key, line=p.start_line, count=count + 1)
     name, line = classify(s.reply_text, p)
     return Decision(CONTINUE, "stalled", key=key, line=line, count=count + 1, reply_class=name)

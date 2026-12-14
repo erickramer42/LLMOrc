@@ -155,6 +155,15 @@ def lumo_claim(board: Board, events: List[keeper_log.Event], cfg: Config) -> Opt
     return max(found, key=lambda c: c.claimed, default=None)
 
 
+def board_claimable(board: Board, cfg: Config) -> Optional[bool]:
+    """Whether the board has an open task the worker pattern's client may claim; None when the board cannot be read."""
+    probe = cfg.worker_pattern.replace("*", "-")
+    try:
+        return bool(board.list(state="open", limit=1, worker=probe))
+    except (TaskError, OSError, ValueError):
+        return None
+
+
 class Driver:
     """The page operations the keeper needs; the real one runs over CDP."""
 
@@ -230,7 +239,8 @@ class Keeper:
             actions=[datetime.fromisoformat(a) for a in state.get("actions", [])],
             nudges={k: (v["count"], datetime.fromisoformat(v["at"])) for k, v in state.get("nudges", {}).items()},
             abandoned=set(state.get("abandoned", [])), last_action=state.get("last_action", ""),
-            quiet_since=datetime.fromisoformat(state["quiet_since"]) if state.get("quiet_since") else None)
+            quiet_since=datetime.fromisoformat(state["quiet_since"]) if state.get("quiet_since") else None,
+            claimable=board_claimable(self.board, self.cfg))
 
     def _act(self, d: Decision, state: dict) -> Optional[str]:
         """Runs the decision; returns an error text, or None when it worked."""
