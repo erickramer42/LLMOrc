@@ -295,8 +295,7 @@ def ci_command(args) -> int:
     try:
         tgt = ci.target(args.pr)
         ghs = [ci.Gh(repo) for repo in _ci_repos(args, tgt)]
-        gh, pull, notes, by_run = ci.locate(ghs, tgt)
-        rep = ci.report(gh, pull.get("number") or tgt.number, args.superseded or by_run, pull, notes)
+        rep = ci.read(ghs, tgt, args.superseded)
     except (ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError, TypeError,
             ValueError) as exc:
         print(f"cannot read CI: {exc}", file=sys.stderr)

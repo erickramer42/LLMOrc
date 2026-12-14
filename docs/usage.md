@@ -237,7 +237,8 @@ python -m agent_tools findings <file> --repo <clone> [--commit <sha>]
 python -m agent_tools mutants <plan.json> --worktree <dir>   # --recover after a run that died
 python -m agent_tools where <symbol> [--repo <clone>] [--commit <sha>]
 python -m agent_tools ci <pr> [--repo .] [--superseded]   # failing jobs of each workflow's newest run, via gh
-python -m agent_tools ci <N|#N|url|run id> [--repo OWNER/NAME | --project P]   # a run id or URL reads its pull request; from another checkout, the default project's
+python -m agent_tools ci <N|#N|url|run id|sha> [--repo OWNER/NAME | --project P]   # a run id or URL reads its pull request, or the run alone when it has none (a push to main); a sha (7 to 40 hex digits) or commit URL reads that commit's runs; from another checkout, the default project's
+python -m agent_tools ci <pr>   # under each failed job, the lines naming its failure when the log is a flake gate, docs size, clang-tidy size baseline or gtest failure: case and stderr, FAIL line, baseline line, file:line with Expected and Which is
 python -m agent_tools ci <pr> --errors   # also each job's failing step and a few lines around its first error, about 1 KB
 python -m agent_tools usage [--since YYYY-MM-DD] [--caller C]   # calls per caller; a tool's --caller C or AGENT_TOOLS_CALLER names it, else the git repository's name
 python -m agent_tools run [--log <file>] [--cwd <dir>] [--timeout 1800] -- <command> [args]   # full log to a file, about 1 KB of summary

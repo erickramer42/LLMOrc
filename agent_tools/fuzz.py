@@ -181,6 +181,9 @@ def save(zf: zipfile.ZipFile, config: dict, found: Found, folder: Path, log: boo
 
 def collect(ghs: list[ci.Gh], tgt: ci.Target, config: dict, only: str | None,
             out: str | None) -> tuple[Report, list[str]]:
+    if tgt.sha:
+        raise ci.CiError("fuzz reads a pull request's crash: pass the pull request as N, #N or its URL, "
+                         "or a workflow run of it as its id or URL")
     gh, pull, notes, by_run = ci.locate(ghs, tgt)
     run = red_fuzz_run(gh, pull, tgt.number if by_run else None, config)
     zf, size = fetch_zip(gh, run, config)

@@ -18,11 +18,13 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import ci, usage_log  # noqa: E402
+from agent_tools import ci, ci_found, usage_log  # noqa: E402
 
 FIXTURES = REPO_ROOT / "docs" / "fixtures" / "agent_ci"
 RED_RUN = "47475688241"
 RUNS_PATH = "actions/runs?branch=fix%2Fv091-flash-journal-identity&per_page=100"
+MAIN_RUN = "49177475669"
+MAIN_SHA = "6d9518138e2e34fa406c0c35903501bd43266b80"
 
 
 def fixture(name: str) -> bytes:
@@ -85,6 +87,40 @@ class JobDigestTest(unittest.TestCase):
                 self.assertLessEqual(len(got.context), ci.CONTEXT_LINES)
                 named = line.split(":")[0].split()[1:] if line.startswith(("Failed ", "Timeout ")) else []
                 self.assertEqual(got.tests[:1], named)
+
+    def test_each_job_type_prints_the_lines_that_name_its_failure(self):
+        flake_stderr = "flake gate stderr: FAKE_J2534_DLL_PATH is not set: run this test through ctest"
+        cases = [
+            ("flake_gate, one binary crashed", 151194415815,
+             ["flake gate case: J2534QueryParamTest.MalformedQueriesRejectedAtSessionCreate", flake_stderr]),
+            ("flake_gate, two binaries crashed", 150998302837,
+             ["flake gate case: J2534QueryParamTest.MalformedQueriesRejectedAtSessionCreate",
+              "flake gate case: J2534SurrogateTest.ACloseNamesHowTheChildEnded", flake_stderr]),
+            ("docs_size", 151266639523,
+             ["FAIL docs/surrogate.md: 304 lines, the cap is 300: cut it or split by purpose"]),
+            ("clang-tidy, a function past the threshold", 145493564634,
+             ["tidy FAIL 1 function(s) past a size threshold (80 lines, cognitive complexity 40) and not "
+              "in scripts/tidy-size-baseline.txt:", "cli/operation_lines.h  operation_services  (81 lines)"]),
+            ("clang-tidy, a listed function grew", 151237354185,
+             ['tidy FAIL 1 listed function(s) of scripts/tidy-size-baseline.txt grew (lines/complexity, '
+              '"-" within the threshold):', "cli/usage.cpp  usage  273/- -> 282/-"]),
+            ("gtest", 151287213558,
+             ["tests/test_socketcan_clock.cpp:158: Failure", "Expected equality of these values:",
+              "c.status", "Which is: 7", "ECUIO_ERR_BAD_URI", "Which is: 12"]),
+            ("a test of no known type", 145483074058, []),
+            ("a build error", 145534586395, []),
+        ]
+        for name, job_id, found in cases:
+            with self.subTest(name):
+                text = (FIXTURES / f"job_{job_id}.txt").read_text(encoding="utf-8")
+                job = {"name": "j", "id": job_id, "status": "completed", "conclusion": "failure",
+                       "steps": []}
+                self.assertEqual(ci.digest_job(job, text, []).found, found)
+
+    def test_a_flake_gate_failing_case_is_named_from_the_summary_line(self):
+        lines = ["flake gate: test_a x20: ATest.One ATest.Two",
+                 "flake gate: failed under --gtest_repeat=20 --gtest_shuffle: ATest.Two"]
+        self.assertEqual(ci_found.flake_gate(lines), ["flake gate case: ATest.Two"])
 
     def test_infra_failures_are_told_from_the_step_or_its_text(self):
         stamp = "2026-12-05T01:00:00.0000000Z "
@@ -254,7 +290,12 @@ class CallShapeTest(unittest.TestCase):
         cases = [("225", ci.Target(225)), ("#225", ci.Target(225)),
                  ("https://github.com/o/havne/pull/225", ci.Target(225, "o/havne")),
                  ("https://github.com/o/havne/pull/225/files#diff", ci.Target(225, "o/havne")),
-                 ("https://github.com/o/havne/actions/runs/4883/job/1", ci.Target(4883, "o/havne", True))]
+                 ("https://github.com/o/havne/actions/runs/4883/job/1", ci.Target(4883, "o/havne", True)),
+                 ("6d951813", ci.Target(0, sha="6d951813")),
+                 ("6D9518138E2E34FA406C0C35903501BD43266B80",
+                  ci.Target(0, sha="6d9518138e2e34fa406c0c35903501bd43266b80")),
+                 ("https://github.com/o/havne/commit/6d951813", ci.Target(0, "o/havne", sha="6d951813")),
+                 ("1234567", ci.Target(1234567))]
         for text, want in cases:
             with self.subTest(text):
                 self.assertEqual(ci.target(text), want)
@@ -281,18 +322,64 @@ class CallShapeTest(unittest.TestCase):
                 self.assertEqual("pass --superseded" in text, "run" not in name, text)
 
     def test_every_refusal_names_the_fix(self):
-        run_alone = self.answers([])
-        run_alone[f"pulls?head=owner:{quote(self.BRANCH, safe='')}&state=all&per_page=1"] = b"[]"
         cases = [("branch", {}, ["fix/x"], "N, #N or its URL"),
                  ("nowhere", {"here": {}, "owner/name": {}}, ["999"],
                   "pass --repo OWNER/NAME or --project NAME"),
-                 ("run of no pull request", {"owner/name": run_alone}, [self.RUN, "--repo", "owner/name"],
-                  f"gh run view {self.RUN} --log-failed")]
+                 ("commit nowhere", {"here": {}, "owner/name": {}}, ["abcdef1"],
+                  "pass --repo OWNER/NAME or --project NAME")]
         for name, by_repo, argv, fix in cases:
             with self.subTest(name):
                 status, out, err = self.call(by_repo, *argv)
                 self.assertEqual((status, out), (2, ""))
                 self.assertIn(fix, err)
+
+    def test_a_run_of_no_pull_request_still_names_its_log_to_the_commands_that_need_one(self):
+        gh = ci.Gh("owner/name", run=FakeGh(self.main_answers()))
+        with self.assertRaises(ci.NoPull) as caught:
+            ci.locate([gh], ci.Target(int(MAIN_RUN), run=True))
+        self.assertIn(f"gh run view {MAIN_RUN} --log-failed", str(caught.exception))
+
+    def main_answers(self) -> dict:
+        return {f"actions/runs/{MAIN_RUN}": fixture(f"run_{MAIN_RUN}.json"),
+                "pulls?head=erickramer42:main&state=all&per_page=1": b"[]",
+                f"actions/runs/{MAIN_RUN}/jobs?per_page=100": fixture(f"jobs_{MAIN_RUN}.json"),
+                "actions/jobs/151287213558/logs": fixture("job_151287213558.txt"),
+                f"commits/{MAIN_SHA[:8]}": fixture(f"commit_{MAIN_SHA[:8]}.json"),
+                f"commits/{MAIN_SHA}": fixture(f"commit_{MAIN_SHA[:8]}.json"),
+                f"actions/runs?head_sha={MAIN_SHA}&per_page=100": fixture(f"runs_{MAIN_SHA[:8]}.json")}
+
+    def test_a_run_of_no_pull_request_and_a_commit_on_main_are_read_by_their_runs(self):
+        by_repo = {"owner/name": self.main_answers()}
+        head = f"at {MAIN_SHA[:12]}: "
+        cases = [("run id", [MAIN_RUN, "--repo", "owner/name"], f"ci run {MAIN_RUN} main {head}1 workflows",
+                  f"(run {MAIN_RUN} belongs to no pull request)"),
+                 ("run url", [f"https://github.com/owner/name/actions/runs/{MAIN_RUN}"],
+                  f"ci run {MAIN_RUN} main {head}1 workflows", f"(run {MAIN_RUN} belongs"),
+                 ("short sha", [MAIN_SHA[:8], "--repo", "owner/name"],
+                  f"ci commit {MAIN_SHA[:8]} main {head}2 workflows", ""),
+                 ("full sha", [MAIN_SHA, "--repo", "owner/name"],
+                  f"ci commit {MAIN_SHA[:8]} main {head}2 workflows", ""),
+                 ("commit url", [f"https://github.com/owner/name/commit/{MAIN_SHA}"],
+                  f"ci commit {MAIN_SHA[:8]} main {head}2 workflows", "")]
+        for name, argv, header, note in cases:
+            with self.subTest(name):
+                status, out, err = self.call(by_repo, *argv)
+                self.assertEqual((status, err), (1, ""))
+                self.assertTrue(out.startswith(header), out)
+                self.assertIn(note, out)
+                self.assertIn(f"CI: failure, run {MAIN_RUN} at the head", out)
+                self.assertIn("  [real] core-and-tests: Failed SocketCanTest.TheUriIsCheckedBeforeAnyInterface:",
+                              out)
+                self.assertIn("    > Expected equality of these values:\n    > c.status\n    > Which is: 7\n"
+                              "    > ECUIO_ERR_BAD_URI\n    > Which is: 12\n", out)
+                self.assertIn("[infra] core-sanitizers (2/2): no logs (job failure)", out)
+
+    def test_json_names_the_commit_not_a_pull_request(self):
+        status, out, _ = self.call({"owner/name": self.main_answers()}, MAIN_SHA[:8], "--repo",
+                                   "owner/name", "--json")
+        answer = json.loads(out)
+        self.assertEqual((status, answer["pull"], answer["target"], answer["head"]),
+                         (1, None, f"commit {MAIN_SHA[:8]}", MAIN_SHA))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,48 @@
+{
+ "total_count": 4,
+ "jobs": [
+  {
+   "id": 151287213552,
+   "name": "fuzz",
+   "status": "completed",
+   "conclusion": "success",
+   "steps": []
+  },
+  {
+   "id": 151287213557,
+   "name": "core-sanitizers (2/2)",
+   "status": "completed",
+   "conclusion": "failure",
+   "steps": [
+    {
+     "name": "Run tests",
+     "conclusion": "failure"
+    }
+   ]
+  },
+  {
+   "id": 151287213558,
+   "name": "core-and-tests",
+   "status": "completed",
+   "conclusion": "failure",
+   "steps": [
+    {
+     "name": "Run tests",
+     "conclusion": "failure"
+    }
+   ]
+  },
+  {
+   "id": 151297571891,
+   "name": "ci-result",
+   "status": "completed",
+   "conclusion": "failure",
+   "steps": [
+    {
+     "name": "Judge every job, excusing a canceled macOS or iOS job",
+     "conclusion": "failure"
+    }
+   ]
+  }
+ ]
+}

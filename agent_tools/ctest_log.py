@@ -28,7 +28,7 @@ _PY_EXC = re.compile(r"^\w+(?:\.\w+)*(?:Error|Exception|Exit)\b.*")
 _ANY_ERROR = re.compile(r"\berror\b|\bassert|\bfatal\b|\bexception\b", re.IGNORECASE)
 _RUNNING = re.compile(r"^\[ RUN      \] (.*)$|^PASS   : (.*)$")
 _GTEST_END = re.compile(r"^\[  FAILED  \]|^\[       OK \]")
-_DETAIL_LINES = 4
+_DETAIL_LINES = 6
 
 PASSED = "Passed"
 

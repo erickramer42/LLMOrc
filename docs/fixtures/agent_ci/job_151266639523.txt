@@ -1,0 +1,17 @@
+﻿2026-12-13T22:29:51.7419093Z Current runner version: '2.338.2'
+2026-12-13T22:29:51.7441721Z ##[group]Runner Image Provisioner
+2026-12-13T22:29:57.0497039Z ##[group]Run python3 -P scripts/docs_size.py selftest
+2026-12-13T22:29:57.0497465Z [36;1mpython3 -P scripts/docs_size.py selftest[0m
+2026-12-13T22:29:57.0498021Z [36;1mpython3 -P scripts/docs_size.py check || { echo "::error::merge or cut Markdown: each failure names the file (scripts/docs_size.py)"; exit 1; }[0m
+2026-12-13T22:29:57.0529546Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-13T22:29:57.0529871Z env:
+2026-12-13T22:29:57.0530083Z   CMAKE_BUILD_PARALLEL_LEVEL: 4
+2026-12-13T22:29:57.0530328Z   CTEST_PARALLEL_LEVEL: 4
+2026-12-13T22:29:57.0530563Z   HAVNE_WARNINGS_AS_ERRORS: ON
+2026-12-13T22:29:57.0530799Z   ECUIO_SEAMS_REQUIRED: 1
+2026-12-13T22:29:57.0531019Z ##[endgroup]
+2026-12-13T22:29:57.0733875Z docs_size selftest: 0 failure(s)
+2026-12-13T22:29:57.0944231Z FAIL docs/surrogate.md: 304 lines, the cap is 300: cut it or split by purpose
+2026-12-13T22:29:57.0944995Z docs size: 42 Markdown files, 9607 lines, 1 problem(s)
+2026-12-13T22:29:57.0991455Z ##[error]merge or cut Markdown: each failure names the file (scripts/docs_size.py)
+2026-12-13T22:29:57.0999726Z ##[error]Process completed with exit code 1.

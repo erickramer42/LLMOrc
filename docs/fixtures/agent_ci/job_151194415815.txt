@@ -1,0 +1,37 @@
+﻿2026-12-13T18:56:38.0928253Z Current runner version: '2.338.2'
+2026-12-13T18:56:38.0944459Z ##[group]Runner Image Provisioner
+2026-12-13T19:05:15.2730579Z ##[group]Run git fetch -q --no-tags --depth=2 origin "$GITHUB_SHA"
+2026-12-13T19:05:15.2730900Z [36;1mgit fetch -q --no-tags --depth=2 origin "$GITHUB_SHA"[0m
+2026-12-13T19:05:15.2731111Z [36;1mpy=$(command -v python3 || command -v python)[0m
+2026-12-13T19:05:15.2731590Z [36;1m"$py" -I scripts/flake_gate.py check HEAD^1 HEAD build Release || { echo "::error::a case this pull request adds or changes fails under --gtest_repeat --gtest_shuffle (scripts/flake_gate.py): the log names it"; exit 1; }[0m
+2026-12-13T19:05:15.2738977Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+2026-12-13T19:05:15.2739194Z env:
+2026-12-13T19:05:15.2739306Z   CMAKE_BUILD_PARALLEL_LEVEL: 4
+2026-12-13T19:05:15.2739444Z   CTEST_PARALLEL_LEVEL: 8
+2026-12-13T19:05:15.2739574Z   HAVNE_WARNINGS_AS_ERRORS: ON
+2026-12-13T19:05:15.2739703Z   ECUIO_SEAMS_REQUIRED: 1
+2026-12-13T19:05:15.2739845Z   QT_PREFIX: D:\a\havne\havne\Qt\6.12.0\msvc2022_64
+2026-12-13T19:05:15.2740040Z   SCCACHE_DIR: D:\a\_temp\sccache-cache
+2026-12-13T19:05:15.2740184Z   SCCACHE_CACHE_SIZE: 1G
+2026-12-13T19:05:15.2740303Z   SCCACHE_REF: 274_merge
+2026-12-13T19:05:15.2740447Z   SCCACHE_TIER: main seed (run 49142845741, 2284 files)
+2026-12-13T19:05:15.2740605Z ##[endgroup]
+2026-12-13T19:05:15.9510959Z flake gate: test_elm327.exe x20: Elm327SessionTest.RefusalsNameTheirCause
+2026-12-13T19:05:15.9661862Z flake gate: test_j2534_stream.exe x20: J2534QueryParamTest.MalformedQueriesRejectedAtSessionCreate
+2026-12-13T19:05:15.9723798Z FAKE_J2534_DLL_PATH is not set: run this test through ctest
+2026-12-13T19:05:15.9724027Z 
+2026-12-13T19:05:15.9724152Z Running main() from \build\_deps\googletest-src\googletest\src\gtest_main.cc
+2026-12-13T19:05:15.9724315Z 
+2026-12-13T19:05:15.9724374Z Repeating all tests (iteration 1) . . .
+2026-12-13T19:05:15.9724475Z 
+2026-12-13T19:05:15.9724618Z Note: Google Test filter = J2534QueryParamTest.MalformedQueriesRejectedAtSessionCreate
+2026-12-13T19:05:15.9724902Z Note: Randomizing tests' orders with a seed of 5166 .
+2026-12-13T19:05:15.9725081Z [==========] Running 1 test from 1 test suite.
+2026-12-13T19:05:15.9725280Z [----------] Global test environment set-up.
+2026-12-13T19:05:15.9725437Z [----------] 1 test from J2534QueryParamTest
+2026-12-13T19:05:15.9725649Z [ RUN      ] J2534QueryParamTest.MalformedQueriesRejectedAtSessionCreate
+2026-12-13T19:05:15.9725807Z 
+2026-12-13T19:05:15.9726180Z flake gate: test_obd2.exe x20: RequestGapTest.TheLongestPeriodIsTakenAndOneMoreIsRefused
+2026-12-13T19:05:15.9793693Z flake gate: failed under --gtest_repeat=20 --gtest_shuffle: test_j2534_stream.exe (exit 3)
+2026-12-13T19:05:15.9857179Z ##[error]a case this pull request adds or changes fails under --gtest_repeat --gtest_shuffle (scripts/flake_gate.py): the log names it
+2026-12-13T19:05:15.9870014Z ##[error]Process completed with exit code 1.
