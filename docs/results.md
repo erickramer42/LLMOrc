@@ -179,8 +179,11 @@ read (14%, under the registered bar of half); Lumo answered all three
 findings and every quote passed the check. It is one diff, and the
 session's count is its own estimate
 ([ADR-0002](decisions/measurements-25-36.md#m-27-the-task-boards-saving)).
-Whether the board's checked answers are right is measured in the 30th
-and 36th.
+On 40 pull request reads (2026-12-13, labeled blind and hand-checked), 8
+of 9 passed blockers and 28 of 71 settled concerns are right; the
+blockers' Wilson lower bound is 56.5%
+([M-30](decisions/measurements-25-36.md#m-30-are-the-boards-passed-findings-right)).
+The 36th measures a check against Lumo's false blockers.
 
 ## Other reviewers' findings
 
