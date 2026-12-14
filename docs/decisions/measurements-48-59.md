@@ -278,7 +278,7 @@ All three reach 83% but lose 6 valid blockers, over the 3 the rule allows, so th
 ## M-54: The Hosted Blocker Check on Pull Request Reads, Live
 
 Status: Registered, not scored.
-Registered: <sha>
+Registered: 45d0966bbae66b1a8819e58d408d6edb3748fd23
 
 Question: with `LLMORCH_HOSTED_CHECK_COMMAND` set ([ADR-0091](review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)),
 does the check keep valid blockers and demote false ones on Havne pull request reads as on M-51's fixtures (93% of supported valid, 7 of 76
