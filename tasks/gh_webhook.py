@@ -23,7 +23,8 @@ MAX_BODY = 5 * 1024 * 1024
 HOST = "127.0.0.1"
 PORT = 8775
 Action = Tuple[str, Optional[object]]
-MAIN_CI, PR_CI, PRECHECK, WATCH = "main_ci", "pr_ci", "precheck", "watch"
+MAIN_CI, PR_CI, PRECHECK, WATCH, REGISTER = "main_ci", "pr_ci", "precheck", "watch", "register"
+BRANCH_REF = "refs/heads/"
 REVIEW_ACTIONS = {"submitted", "edited", "dismissed"}
 
 
@@ -65,6 +66,14 @@ def _pull_actions(action: str, payload: dict) -> List[Action]:
     return []
 
 
+def _push_actions(payload: dict) -> List[Action]:
+    ref, sha = str(payload.get("ref") or ""), str(payload.get("after") or "")
+    branch = ref[len(BRANCH_REF):] if ref.startswith(BRANCH_REF) else ""
+    if not branch or branch == MAIN or payload.get("deleted") or not pr_ci.SHA.match(sha):
+        return []
+    return [(REGISTER, (branch, sha))]
+
+
 def route(event: str, payload: dict) -> List[Action]:
     """The hooks an event asks for, as (name, argument): [] for an event no hook reads."""
     action = str(payload.get("action") or "")
@@ -77,12 +86,28 @@ def route(event: str, payload: dict) -> List[Action]:
         return [(WATCH, number)] if isinstance(number, int) else []
     if event == "pull_request":
         return _pull_actions(action, payload)
+    if event == "push":
+        return _push_actions(payload)
     return []
 
 
 def _watch(board: Board, project: str, number: int, github: Callable[[], GitHub]) -> List[str]:
     with pr_service.lock(pr_service.paths(board, project).lock):
         return pr_watch.watch_pull(board, project, number, github())
+
+
+def _register(board: Board, project: str, github: Callable[[], GitHub], branch: str, sha: str) -> List[str]:
+    """Registers the project's inbox as the waiter of a pushed commit when an open pull request has it
+    as its head; nothing when none does or a waiter for it is kept."""
+    inbox = pr_notify.inbox_file(board, project)
+    if inbox is None:
+        return [f"error: webhook register {branch}: project {project!r} has no notify.inbox_file"]
+    if not any(p["branch"] == branch and p["head"] == sha for p in github().pulls()):
+        return []
+    line = pr_ci.waiter(str(inbox), branch, sha, None, datetime.now())
+    if not pr_ci.register_once(board, project, line):
+        return []
+    return [f"registered: CI of {branch}@{sha[:12]}"]
 
 
 def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, arg) -> List[str]:
@@ -92,6 +117,8 @@ def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, a
         return pr_ci.poll(board, project, github)
     if name == PRECHECK:
         return main_ci.precheck(board, project, github, arg)
+    if name == REGISTER:
+        return _register(board, project, github, *arg)
     return _watch(board, project, arg, github)
 
 
@@ -100,7 +127,7 @@ def dispatch(board: Board, project: str, actions: List[Action], github: Callable
     read GitHub or the clone, is one line and the rest still run."""
     lines = []
     for name, arg in actions:
-        label = name if arg is None else f"{name} {arg}"
+        label = name if arg is None else f"{name} {arg if not isinstance(arg, tuple) else arg[0]}"
         try:
             lines += _hook(board, project, github, name, arg)
         except pr_service.Busy as exc:

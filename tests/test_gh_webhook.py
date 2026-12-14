@@ -25,7 +25,7 @@ from tasks.pr_github import GitHub  # noqa: E402
 
 FIXTURES = TESTS.parent / "docs" / "fixtures" / "webhook"
 EVENT_OF = {"workflow_run": "workflow_run", "check_suite": "check_suite",
-            "pull_request_review": "pull_request_review", "pull_request": "pull_request"}
+            "pull_request_review": "pull_request_review", "pull_request": "pull_request", "push": "push"}
 MAIN_SHA = "a" * 40
 
 

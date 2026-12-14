@@ -48,6 +48,7 @@ class FakeGh:
 
     def __init__(self):
         self.runs, self.jobs, self.logs, self.pulls, self.calls = [], {}, {}, {}, []
+        self.open_pulls = []
         self.strict, self.not_ready = False, 0
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
@@ -63,6 +64,8 @@ class FakeGh:
                 self.not_ready -= 1
                 return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: HTTP 404")
             return self.ok(self.logs[int(path.split("/jobs/")[1].split("/")[0])])
+        if path.endswith("/pulls?state=open&per_page=100"):
+            return self.ok(json.dumps(self.open_pulls))
         if "/pulls?" in path:
             return self.ok(json.dumps(self.pulls.get(path.split("/commits/")[1][:40], [])))
         assert "actions/runs?branch=main&event=push&" in path, path

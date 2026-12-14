@@ -114,7 +114,7 @@ class SecretTests(ServiceCase):
             self.assertIn(f"--secret={key}", forwarder.argv)
             self.assertIn("--repo=o/demo", forwarder.argv)
             self.assertIn("--url=http://127.0.0.1:9001/", forwarder.argv)
-            self.assertIn("--events=workflow_run,check_suite,pull_request,pull_request_review", forwarder.argv)
+            self.assertIn("--events=workflow_run,check_suite,pull_request,pull_request_review,push", forwarder.argv)
 
 
 class LockTests(ServiceCase):

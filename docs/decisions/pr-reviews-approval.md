@@ -176,7 +176,13 @@ settling lines), `pull_request` closed with the merge (each merge of the day, wi
   whose `mergeable_state` is `dirty`, on an open pull request based on main into `main_ci.precheck` with the payload's base
   commit. `main_ci.precheck` runs `main_precheck.run` under the main lock with `main_conflicts.handle` as its conflict
   hook (ADR-0078, ADR-0084), so one merge decides whether a pull request conflicts, and the Markdown-only merge and the
-  message to the inbox are the ones the poll's pass makes. Any other event is ignored.
+  message to the inbox are the ones the poll's pass makes. A `push` to a branch other than `main` (not a delete or a tag)
+  asks for a CI registration: the hook lists the open pull requests and, when one has that branch at the pushed commit,
+  adds the project's `notify.inbox_file` as the `ci_waiters` line for the branch and commit, so a lane gets its CI result
+  with no `pr-ci` call. It adds nothing when a line for that branch and commit is kept, and the poll drops the inbox's
+  line beside a session's line for the same pair (the session's result is copied to the inbox), so each head has one
+  registration whichever comes first. A push with no open pull request at that commit, to `main`, of a tag or a delete is
+  ignored; a project with no inbox is one error line. Any other event is ignored.
 - **Idempotent with the poll.** Every hook holds the lock of the poll that shares its state (`main_ci.lock`, `ci.lock`, the
   pr-watch lock) and decides from that state, so an event then a `ci-watch` pass, or the reverse, tells the inbox one line;
   a hook another pass holds is logged `skipped: <hook>, another pass holds <file>` and the other pass does its work.
@@ -192,7 +198,7 @@ settling lines), `pull_request` closed with the merge (each merge of the day, wi
   redacted as in `ci-watch`.
 - **The service** is `python -m tasks gh-webhook-service --project <name> [--port 8775]`, one supervisor kept to a single
   instance by an operating-system lock on `<name>.webhook_service.lock`: a second copy prints `skipped` and exits 0 at once.
-  It runs the listener and `gh webhook forward --events=workflow_run,check_suite,pull_request,pull_request_review
+  It runs the listener and `gh webhook forward --events=workflow_run,check_suite,pull_request,pull_request_review,push
   --repo=<github> --url=http://127.0.0.1:<port>/ --secret=<secret>` as child processes and restarts either when it exits,
   after 5 seconds, doubling to 300 while the child keeps exiting within 2 minutes of its start and back to 5 after a longer
   run. `<name>.webhook_service.log` takes a line for each start (pid) and each exit (code, run time, delay, the child's last
@@ -219,7 +225,7 @@ The tests replay the payload fixtures in `docs/fixtures/webhook/`, written to th
 recorded from GitHub; the first day's log is the check that real deliveries route as these do. Each of the signature
 rules, the dedupe (queued, worked, restarted, trimmed), the routing of every event and its exclusions, the other-repository
 rule, the skipped and error lines, the lock and conflict hook of `precheck`, the single-pull-request step, the size cap, the port
-in use, the one inbox line beside the poll in either order and the command's wiring is seen to fail with its code removed.
+in use, the one inbox line beside the poll in either order, the push registration (an open pull request at the commit; none, another branch, another head, main, a delete, a tag and a project with no inbox register nothing; one line per head beside a lane's) and the command's wiring is seen to fail with its code removed.
 The service's tests run fake processes and a fake clock: the single instance, the stored secret across restarts, each
 start and exit line, the doubling and cap of the delay and its reset, the child that cannot start, the secret kept out of
 the log, the clean stop, the three install commands and their failure and refusal cases, and the health problem for a

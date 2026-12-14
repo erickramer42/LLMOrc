@@ -15,7 +15,7 @@ from typing import Callable, Dict, List, Optional
 from tasks import gh_webhook, pr_ci, pr_review, pr_service
 from tasks.board import Board, TaskError
 
-EVENTS = "workflow_run,check_suite,pull_request,pull_request_review"
+EVENTS = "workflow_run,check_suite,pull_request,pull_request_review,push"
 BACKOFF_FIRST = 5
 BACKOFF_MAX = 300
 STEADY = 120

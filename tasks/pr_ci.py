@@ -54,14 +54,16 @@ def waiter(session: str, branch: str, sha: str, run_id: Optional[int], now: date
             "registered_utc": _stamp(now)}
 
 
-def register(board: Board, project: str, line: dict, wait_s: float = REGISTER_WAIT_S) -> Path:
-    """Appends the waiter under the pass's lock, waiting up to wait_s for a
-    running pass; raises pr_service.Busy past that."""
+def _append(board: Board, project: str, line: dict, wait_s: float, once: bool) -> Optional[Path]:
     where = waiters_path(board, project)
     deadline = time.monotonic() + wait_s
     while True:
         try:
             with pr_service.lock(_file(board, project, "ci.lock")):
+                if once and where.is_file() and any(
+                        (w["branch"], w["sha"]) == (line["branch"], line["sha"])
+                        for w in _parse(where.read_text(encoding="utf-8"))[0]):
+                    return None
                 with open(where, "a", encoding="utf-8", newline="\n") as out:
                     out.write(json.dumps(line, separators=(",", ":")) + "\n")
                 return where
@@ -69,6 +71,18 @@ def register(board: Board, project: str, line: dict, wait_s: float = REGISTER_WA
             if time.monotonic() >= deadline:
                 raise
             time.sleep(0.5)
+
+
+def register(board: Board, project: str, line: dict, wait_s: float = REGISTER_WAIT_S) -> Path:
+    """Appends the waiter under the pass's lock, waiting up to wait_s for a
+    running pass; raises pr_service.Busy past that."""
+    return _append(board, project, line, wait_s, False)
+
+
+def register_once(board: Board, project: str, line: dict, wait_s: float = REGISTER_WAIT_S) -> bool:
+    """register unless a waiter for the line's branch at its commit is already
+    kept, whoever it is for; False then."""
+    return _append(board, project, line, wait_s, True) is not None
 
 
 def _parse(raw: str) -> Tuple[List[dict], List[str]]:
@@ -88,16 +102,20 @@ def _parse(raw: str) -> Tuple[List[dict], List[str]]:
     return waiters, errors
 
 
-def latest(waiters: List[dict]) -> Tuple[List[dict], List[str]]:
+def latest(waiters: List[dict], fallback: Optional[Path] = None) -> Tuple[List[dict], List[str]]:
     """The waiters left once a later line for the same branch at another commit
-    drops the earlier ones, and repeats of a line drop."""
+    drops the earlier ones, repeats of a line drop, and a line for the project's
+    own inbox drops beside a session's line for the same branch and commit
+    (that session's result is copied to the inbox)."""
     newest = {w["branch"]: w["sha"] for w in waiters}
+    owned = {(w["branch"], w["sha"]) for w in waiters if fallback is None or Path(w["session"]) != fallback}
     out, seen, lines = [], set(), []
     for w in waiters:
         same = (w["session"], w["branch"], w["sha"], w.get("run_id"))
         if w["sha"] != newest[w["branch"]]:
             lines.append(f"dropped: {_name(w)}, superseded by {newest[w['branch']][:12]}")
-        elif same not in seen:
+        elif same not in seen and not (fallback is not None and Path(w["session"]) == fallback
+                                       and (w["branch"], w["sha"]) in owned):
             seen.add(same)
             out.append(w)
     return out, lines
@@ -259,7 +277,11 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
     with pr_service.lock(_file(board, project, "ci.lock")):
         raw = where.read_text(encoding="utf-8") if where.is_file() else ""
         waiters, lines = _parse(raw)
-        waiters, dropped = latest(waiters)
+        try:
+            inbox = pr_notify.inbox_file(board, project)
+        except ProjectError:
+            inbox = None
+        waiters, dropped = latest(waiters, inbox)
         lines += dropped
         state_file = _file(board, project, "ci_runs.json")
         state = read_json(state_file)

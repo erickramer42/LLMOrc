@@ -146,7 +146,8 @@ class RunsUnderSh(unittest.TestCase):
         root = Path(self.dir.name)
         self.tool = root / "tool" / "agent_tools"
         self.tool.mkdir(parents=True)
-        (self.tool / "__init__.py").write_text("", encoding="utf-8")
+        for name in ("__init__", "precheck", "precheck_hook"):
+            (self.tool / f"{name}.py").write_text("", encoding="utf-8")
         (self.tool / "__main__.py").write_text(
             "import sys\nopen(sys.argv[0] + '.in', 'w').write(sys.stdin.read())\nsys.exit(int(open(sys.argv[0] + '.code').read()))\n",
             encoding="utf-8")
@@ -187,6 +188,25 @@ class RunsUnderSh(unittest.TestCase):
         done = self.run_hook(0, 0, env_root=str(Path(self.dir.name) / "nowhere"))
         self.assertEqual(done.returncode, 0)
         self.assertIn("no llmOrchestrator checkout at", done.stderr)
+
+    def test_a_checkout_that_lacks_precheck_or_cannot_import_it_refuses_the_push(self):
+        def lacks():
+            (self.tool / "precheck.py").unlink()
+
+        def broken():
+            (self.tool / "precheck_hook.py").write_text("raise ImportError('boom')\n", encoding="utf-8")
+
+        for what, damage, why in (("no precheck module", lacks, "has no agent_tools/precheck.py"),
+                                  ("a module that cannot import", broken, "cannot import precheck")):
+            with self.subTest(what):
+                damage()
+                done = self.run_hook(0, 0)
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertIn("llmOrchestrator checkout broken: ", done.stderr)
+                self.assertIn(why, done.stderr)
+                self.assertFalse((self.tool / "__main__.py.in").exists())
+                (self.tool / "precheck.py").write_text("", encoding="utf-8")
+                (self.tool / "precheck_hook.py").write_text("", encoding="utf-8")
 
 
 class Pushed(unittest.TestCase):
