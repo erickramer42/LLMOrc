@@ -1,0 +1,40 @@
+[
+ {
+  "additions": 1,
+  "deletions": 1,
+  "filename": "app/CMakeLists.txt",
+  "status": "modified"
+ },
+ {
+  "additions": 2,
+  "deletions": 0,
+  "filename": "changelog.d/feat-j2534-linux.txt",
+  "status": "added"
+ },
+ {
+  "additions": 2,
+  "deletions": 1,
+  "filename": "docs/adr/README.md",
+  "patch": "@@ -66,7 +66,7 @@ What leaves the program and what comes in: scrubbed exports, PCAP, candump and C\n \n ## [j2534](j2534.md)\n \n-J2534 on Windows: the x86 surrogate, loader routing, the shared types and the vendor-call relay.\n+J2534 on Windows and Linux: the surrogates, loader routing, the shared types and the vendor-call relay.\n \n - Host 32-bit J2534 DLLs in an x86 surrogate process (0008)\n - Route in-proc vs surrogate at the loader by PE machine type (0009)\n@@ -75,6 +75,7 @@ J2534 on Windows: the x86 surrogate, loader routing, the shared types and the ve\n - J2534 transport adoption (0012)\n - Single-threaded surrogate child; reads travel over the pipe (0014)\n - One J2534 backend (0025)\n+- J2534 on Linux loads a library named by path in a child process (0070)\n \n ## [recordings](recordings.md)\n ",
+  "status": "modified"
+ },
+ {
+  "additions": 44,
+  "deletions": 0,
+  "filename": "docs/adr/j2534.md",
+  "patch": "@@ -250,3 +250,47 @@ round trip, negligible at the read cap) and a missing x64 surrogate failing the\n backends with parity tests (every change still written twice, x64 unproven, no log or isolation); one shared\n vendor-call layer compiled into both hosts (keeps two hosts for a direct-call speed nothing needs); refusing x64\n DLLs (the x64 surrogate already builds and runs in CI, so supporting it costs one copy and one check).\n+\n+## ADR-0070: J2534 on Linux loads a library named by path in a child process\n+\n+**Status:** Accepted. Extends ADR-0025 to Linux; ADR-0008, ADR-0011 and ADR-0014 hold for the child.\n+\n+**Context:** Open-source J2534 drivers exist for Linux, each serving its own device (the OpenPort 2.0 driver\n+at github.com/NikolaKozina/j2534, BSD-3, over libusb). Linux has no registry of installed drivers. A driver\n+runs vendor code that can crash or hang: the OBDX Pro VX's `PassThruOpen` hangs with no adapter attached.\n+\n+**Decision:**\n+- `j2534:///path/to/libj2534.so` names the library by its absolute path; an empty or relative selector, or a\n+  vendor name, is `ECUIO_ERR_BAD_URI` (\"name the J2534 library by its absolute path\"). Discovery stays\n+  Windows-only (`ECUIO_ERR_NOT_IMPLEMENTED`). The query keys are Windows'.\n+- The library loads in a child, `ecuio-j2534-surrogate` beside the app, the core library or at\n+  `ECUIO_SURROGATE_EXE`, never in the app: a crash or hang ends or wedges the child, the app reports a hard\n+  failure and a close kills it. The child is the Windows surrogate's request loop, compiled for Linux: one\n+  thread, the same opcodes, wire structs, fingerprint, ioctl whitelist and exit codes, `dlopen` (RTLD_NOW)\n+  and `dlsym` in place of `LoadLibraryExW` and `GetProcAddress`. The core's transport, worker and client are\n+  the Windows code; only the spawn, the pipe's bytes and the child's life differ by host.\n+- The pipe is a `socketpair`, the child's end its descriptor 3, and a status pipe's write end its descriptor 4;\n+  every other descriptor closes before `exec`.\n+  A keeper thread forks the child and waits for it; the child's `PR_SET_PDEATHSIG` (SIGKILL) follows that\n+  thread, so a close or the app's death kills it, as the Windows job object does. The child is cloned with its pidfd\n+  (Linux 5.4 or newer; an older kernel fails the open), and the keeper waits and kills through it: a host that\n+  reaps the child itself (SIGCHLD ignored, `waitpid(-1)`) leaves no PID for a kill to reach. The keeper reaps\n+  only under the handle's lock, the one a kill by PID holds. The child writes its exit code to its descriptor\n+  4 before it returns, so a host that reaps it still learns a load failure; a child ended by a signal then\n+  leaves the code unknown, and a close rests on its answer to `OP_SHUTDOWN`. A child ended by a signal\n+  reports `128 +` the signal (a kill is 137).\n+- The session log is `$TMPDIR/ecuio-surrogate-<pid>-<n>.log` (`/tmp` without `TMPDIR`), mode 0600, created\n+  new; the newest 50 are kept. There is no fixed name to rotate.\n+- The child calls a vendor's function through a pointer returning `int32_t`: the open-source driver declares\n+  `int32_t` returns and `unsigned long` fields, so `PASSTHRU_MSG` and `SCONFIG` keep `j2534_ptypes.h`'s\n+  `unsigned long` (8 bytes on LP64, as the driver compiles them). `?baud=` and `?flags=` are held to 32 bits,\n+  the wire's width, on every platform.\n+- The fake vendor library builds as `fake_j2534.so` from the fake DLL's sources (`tests/win32_shim.h` stands\n+  in for the Win32 calls; the control page is POSIX shared memory). CI's Linux job runs the J2534 suites\n+  (`test_j2534_surrogate`, `test_j2534_stream`, `test_j2534_health`) through the Linux child.\n+\n+**Why:** One code path for core and transport, and the isolation ADR-0025 gives Windows: a library hanging in\n+`PassThruOpen` costs the open's window, not the app. Refused: `dlopen` in the app (a hang or crash takes the\n+app and its recording); a separate Linux backend (two implementations of the vendor calls again); discovery\n+from a configuration file (no standard location exists, and a path is what each driver documents). No adapter\n+has run on Linux yet: the proof is the fake library; a driver's device is a bench step.",
+  "status": "modified"
+ },
+ {
+  "additions": 4,
+  "deletions": 4,
+  "filename": "docs/j2534.md",
+  "status": "modified"
+ },
+ {
+  "additions": 5,
+  "deletions": 5,
+  "filename": "docs/surrogate.md",
+  "status": "modified"
+ }
+]

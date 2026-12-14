@@ -270,6 +270,73 @@ class LookupTest(Case):
         self.assertEqual(drift.lines, ["listed open, not looked up: #255", "open, no lane: #254"])
 
 
+class AssignTest(Case):
+    def queue(self, items: dict) -> None:
+        folder = self.records / "pr_watch"
+        folder.mkdir(parents=True, exist_ok=True)
+        rows = [{"key": f"#{n}", "pr": n, "what": "pull", "move": move, "since": since, "need": "x", "state": "x"}
+                for n, (move, since) in items.items()]
+        (folder / "havne.actions.json").write_text(json.dumps({
+            "project": "havne", "written_utc": "2026-12-12T16:59:00Z", "items": rows}), encoding="utf-8")
+
+    def lanes(self, *rows: str) -> None:
+        lines = [x for x in BOARD if not x.startswith("| havne2")]
+        at = lines.index("| havne1 | Opus | coordinator |") + 1
+        lines = [x.replace("#250 waits on the fix; ", "").replace("(havne2)", "(havne6)") for x in lines]
+        self.board.write_text("\n".join(lines[:at] + list(rows) + lines[at:]) + "\n", encoding="utf-8")
+
+    def assign(self, fake=None) -> list[str]:
+        return [x for x in self.sections(self.build(fake)[0])["drift"].lines if x.startswith("assign")]
+
+    def test_the_oldest_waiting_pull_request_gets_the_first_idle_lane(self):
+        self.queue({257: ("author", "2026-12-12T09:00:00Z"), 250: ("author", "2026-12-12T10:00:00Z"),
+                    254: ("author", "2026-12-12T08:00:00Z")})
+        self.lanes("| havne3 | Sonnet | cleared |", "| havne4 | Sonnet | idle: #257 merged |",
+                   "| havne5 | Sonnet | done; waits #257 |", "| havne6 | Sonnet | 12-12: #257 fix |")
+        self.assertEqual(self.assign(), ["assign: #254 -> havne3 (idle); none idle for #250"])
+
+    def test_two_waiting_pull_requests_take_lanes_oldest_first_and_the_rest_wait(self):
+        self.queue({254: ("author", "2026-12-12T08:00:00Z"), 250: ("author", "2026-12-12T07:00:00Z")})
+        self.lanes("| havne3 | Sonnet | cleared |")
+        self.assertEqual(self.assign(), ["assign: #250 -> havne3 (idle); none idle for #254"])
+
+    def test_none_idle_when_every_lane_is_busy(self):
+        self.queue({254: ("author", "2026-12-12T08:00:00Z")})
+        self.assertEqual(self.assign(), ["assign: none idle"])
+
+    def test_a_conflict_waits_for_an_author_and_a_reviewers_move_does_not(self):
+        self.queue({254: ("reviewer", "2026-12-12T08:00:00Z")})
+        self.lanes("| havne3 | Sonnet | idle |")
+        self.assertEqual(self.assign(), [])
+        fake = FakeGh()
+        plain = fake.__call__
+
+        def dirty(args, **kw):
+            out = plain(args, **kw)
+            if args[1:3] == ["pr", "list"]:
+                rows = json.loads(out.stdout)
+                for row in rows:
+                    row["mergeStateStatus"] = "DIRTY" if row["number"] == 254 else "CLEAN"
+                return fake._ok(rows)
+            return out
+        self.assertEqual(self.assign(dirty), ["assign: #254 -> havne3 (idle)"])
+
+    def test_nothing_is_written(self):
+        self.queue({254: ("author", "2026-12-12T08:00:00Z")})
+        before = sorted(p.name for p in self.dir.rglob("*") if p.is_file())
+        text = self.board.read_text(encoding="utf-8")
+        self.assign()
+        self.assertEqual(sorted(p.name for p in self.dir.rglob("*") if p.is_file()), before)
+        self.assertEqual(self.board.read_text(encoding="utf-8"), text)
+
+    def test_the_line_counts_in_the_budget(self):
+        self.queue({254: ("author", "2026-12-12T08:00:00Z")})
+        digest, _ = self.build()
+        self.assertLessEqual(round_digest.size(digest.sections, digest.lines()[0]), round_digest.BUDGET)
+        round_digest.trim(digest, 0)
+        self.assertEqual(self.sections(digest)["drift"].lines, [])
+
+
 class ListedOpenTest(unittest.TestCase):
     def test_which_numbers_a_text_lists_as_open(self):
         cases = [

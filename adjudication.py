@@ -26,7 +26,7 @@ from diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # also demotes a blocker whose claim names code identifiers, none of
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
-JUDGE_VERSION = "j11-addressed-text"
+JUDGE_VERSION = "j14-gates-on"
 
 
 # Verdicts

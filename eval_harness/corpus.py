@@ -13,7 +13,8 @@ from diff_reader import diff_paths
 from eval_harness.common import (agent_model, call_costs, collect, demoted_tail,
                                  load_records, m1_hits, parse_blocker, read_input,
                                  reviewer_status)
-from file_metadata import identify_layer
+from gpu_run import live_run
+from profiles import Profile, ProfileError, load as load_profile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = REPO_ROOT / "docs" / "fixtures" / "corpus.json"
@@ -101,18 +102,18 @@ def select(manifest: dict, ids: List[str]) -> List[dict]:
     return [by_id[i] for i in ids]
 
 
-def describe(fixture: dict) -> dict:
+def describe(fixture: dict, profile: Optional[Profile] = None) -> dict:
     """What a review of the fixture would send, without a model: the
     diff's size and files, the layer of its note, the pack retrieved from
     the fixture's index with its base check, and the input check."""
     diff = read_input(str(fixture["diff_path"]))
-    setup = debate._prepare(diff, "", False, str(fixture["index_path"]))
+    setup = debate._prepare(diff, "", False, str(fixture["index_path"]), profile)
     check = debate._input_check(setup, fixture["proposal"], diff, "")
     report = setup.pack_report
     return {
         "id": fixture["id"], "kind": fixture["kind"],
         "diff_chars": len(diff), "files": len(diff_paths(diff)),
-        "layer": identify_layer(setup.file_path),
+        "layer": setup.layer,
         "pack_chars": len(setup.pack_text),
         "pack_error": report.get("error"),
         "base_mismatched": debate._base_mismatch(report),
@@ -404,6 +405,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--manifest", default=str(MANIFEST),
                         help="The corpus manifest (default: docs/fixtures/corpus.json; "
                              "v2 is docs/fixtures/corpus_v2.json)")
+    parser.add_argument("--profile", metavar="FOLDER",
+                        help="The profile folder whose prompts, layers and index "
+                             "list and run use (default: profiles/havne)")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="Each fixture's size, layer, pack and input check")
     run_p = sub.add_parser("run", help="Collect round-1 reviewer samples")
@@ -431,8 +435,14 @@ def main(argv: Optional[List[str]] = None) -> None:
     args = parser.parse_args(argv)
 
     manifest = load_manifest(Path(args.manifest))
+    profile = None
+    if args.profile:
+        try:
+            profile = load_profile(Path(args.profile))
+        except ProfileError as exc:
+            parser.error(str(exc))
     if args.command == "list":
-        print_listing([describe(f) for f in manifest["fixtures"]])
+        print_listing([describe(f, profile) for f in manifest["fixtures"]])
         return
     if args.command == "run":
         if args.runs < 1:
@@ -444,12 +454,13 @@ def main(argv: Optional[List[str]] = None) -> None:
         role, measure, name = (("auto_engineer", run_round1_engineer, args.engineer_model)
                                if args.engineer else
                                ("code_reviewer", run_round1_review, args.reviewer_model))
-        with agent_model(role, name) as model:
+        with live_run(), agent_model(role, name) as model:
             for fixture in select(manifest, args.fixture):
                 print(f"== {fixture['id']}: {fixture['proposal']}")
                 collect(measure, _summary, model,
                         fixture["proposal"], read_input(str(fixture["diff_path"])), "",
-                        False, args.runs, str(fixture["index_path"]), manifest["name"])
+                        False, args.runs, str(fixture["index_path"]), manifest["name"],
+                        profile)
         return
     sys.stdout.reconfigure(encoding="utf-8")
     records = load_records(args.records)

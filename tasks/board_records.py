@@ -74,14 +74,24 @@ def _claim_order(task: dict, now: datetime) -> tuple:
     return (not first, posted, part.get("number", 0), task["task_id"])
 
 
-def _aged(posted: str, now: datetime) -> bool:
-    """Whether posted, a UTC stamp, is AGING_MINUTES or more before now; a
-    stamp that does not parse never ages."""
+def _aged(posted: str, now: datetime, minutes: int = AGING_MINUTES) -> bool:
+    """Whether posted, a UTC stamp, is minutes or more before now; a stamp
+    that does not parse never ages."""
     try:
         then = datetime.strptime(posted, STAMP).replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
         return False
-    return now - then >= timedelta(minutes=AGING_MINUTES)
+    return now - then >= timedelta(minutes=minutes)
+
+
+def _stale_read(task: dict, now: datetime, minutes: int) -> bool:
+    """Whether the task is an open pull request read, not a part or a pair's
+    side, posted minutes or more ago, that no pool claim has yet taken as
+    stale (ADR-0050)."""
+    return (task["state"] == OPEN and POSTED_BY_PR.fullmatch(task["caller"]) is not None
+            and not task.get("pair") and not task.get("part") and not task.get("split")
+            and not any("stale_minutes" in f for f in task.get("fallbacks") or [])
+            and _aged(task["created_utc"], now, minutes))
 
 
 def _may_claim(task: dict, worker: str) -> bool:
@@ -107,7 +117,8 @@ def _spec(task: dict) -> dict:
 def _bundle(task: dict, directory: Path) -> dict:
     kind = _spec(task)
     bundle = {"task_id": task["task_id"], "kind": task["kind"], "kind_version": kind["version"],
-              "instructions": kind["instructions"], "commit": task["commit"],
+              "instructions": kind["instructions"]
+              + (kinds.NO_COMMENTS if task.get("comments") == "forbidden" else ""), "commit": task["commit"],
               "checkout": task["claim"]["checkout"]}
     if task.get("diff"):
         bundle["diff"] = {"read_from": str(directory / task["diff"]["path"]),

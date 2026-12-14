@@ -129,8 +129,15 @@ its caller before any work starts, records every call and bounds each caller.
   `tool_error`, `insufficient_scope`, `rate_limited`, `error`) with the
   review's id, status and verdict or the error's first line, the duration and,
   for a finished review, its token counts. A refusal records status, path and
-  client address and has no caller. The line is written when the response
-  starts, before it reaches the client; a test pins the order. The log is
+  client address and has no caller. Each client's identity is logged on either
+  transport: `event: initialize` for an `initialize` request, and `event:
+  client_envelope` the first time a 2026-protocol client (no handshake; its
+  identity in each request's `_meta`) sends a new client and capability set.
+  Both hold the client's name and version (cut at 200 characters), the protocol
+  version, the capabilities (top-level keys when over 2,000 characters) and
+  `sampling`, true when the client can run a model for the server. A call's
+  line is written when the response starts, before it reaches the client; a
+  test pins the order. The log is
   opened for appending, one write per line under a lock, git-ignored, and not
   tamper-evident.
 - **Limits.** Per caller: 120 calls a minute (`LLMORCH_RATE_PER_MIN`), 20
@@ -235,6 +242,20 @@ token check.
   id is an attribute, not the trace id. The exporter's network use sits inside
   `mcp_server/`, which the module rule names as an exception beside
   `agent_client.py`.
+
+  The board's pull request reads have the same switch and extra: one trace per
+  pull request head (`mcp_server/tracing_prs.py`), a `pull request head` span with
+  the repo, pull request, head, read kind, round and the posted review's event;
+  a `read` span per board task of the head (first, pair, full, re-read, replaced,
+  tribunal shadow) with the reader, state, attempts, and from the pool ledger the
+  model, route, calls, turns, cost and duration (the ledger holds no token
+  counts); a `queued` span to the first claim, a `claim` span per claim and a
+  `review posted` span per review with its event as the verdict.
+  from the task records, the pull request record and the ledger, and their ids
+  come from the head, so the same head exported again is the same trace.
+  `python -m mcp_server.tracing_prs <project>` exports reviewed heads (`--pr`:
+  its most recently reviewed head; `--head`: a sha prefix), never unreviewed ones.
+  `tests_mcp/test_tracing_prs.py` pins the span tree of a faked board.
 
 ## ADR-0012: Tenancy for the MCP Server
 

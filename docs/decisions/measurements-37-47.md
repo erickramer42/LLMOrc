@@ -149,22 +149,22 @@ Decision: no rule ships. F1 and F4 stay behind the project switch `index_reads`,
 
 ## M-41: The Corpus v2 Baseline
 
-Status: Stage 1 run from 2026-12-06 and reported in M-44; stages 2 and 3 are not recorded here.
+Status: Recorded 2026-12-13; six predictions held and five missed; nothing ships.
 Registered: 8f554eed9bbf6949d27fa9a52adf743e15ad0b23
 
-Question: what do the corpus v1 numbers (64% of stored blockers valid, mean recall 0.41 per known bug) become on corpus v2,
-the forward diffs of the commits that introduced 11 known bugs (v1's are fixes reversed, with comments that name the bug)?
-Nine fixtures (seven with bugs, two clean), round-1 samples of 5, 10 and 20 runs each, prompt `v11.1-critiques-feedback`,
-judge `j11-addressed-text`, `laguna-xs-2.1`, each stored blocker labeled before scoring.
+Question: what do the corpus v1 numbers (64% of stored blockers valid, mean recall 0.41 per known bug) become on corpus v2, the forward diffs
+of the commits that introduced 11 known bugs (v1's are fixes reversed, with comments that name the bug)? Nine fixtures (seven with bugs, two
+clean), round-1 samples of 5, 10 and 20 runs each, prompt `v11.1-critiques-feedback`, judge `j11-addressed-text`, `laguna-xs-2.1`, each stored blocker labeled before scoring.
 
 Prediction (2026-12-06, before any sample): stored blockers per run 1.0 to 2.5 on bug fixtures and 0.3 to 1.5 on clean ones; valid
 share, pooled, 40 to 65%; mean recall per known bug 0.20 to 0.40; `decode_length_8` found 0.6 to 1.0 of runs; `backoff_overshoot` 0
 to 0.3; `start_before_gui_owns` and `frame_count_race` 0.4 to 0.9 each; `poll_needs_filter_at_parse` 0 to 0.1; first attempts that
 run away under 5%; pooled valid share and mean recall at 5 per fixture within 10 points and 0.10 of the values at 35.
 
-Result: stage 1 (records `20261206_205459` to `221958`, 43 first attempts), as rescored in M-44: 12 of 38 stored blockers
-valid (32%), mean recall 0.164, 0.60 stored blockers per run on clean fixtures.
-Decision: nothing ships from a baseline; a later corpus measurement uses the smallest stage within 10 points and 0.10.
+Result: 315 records of 2026-12-06 and 07 (`20261206_205459` to `20261207_133913`), 285 first attempts scored, the 30 retried or failed excluded; labels by claim, pushed before each stage was scored (stage 1 `493910b`, stages 2 and 3 `6dd31e9`).
+At 35 per fixture: 76 of 247 stored blockers valid (31%), mean recall 0.158 per known bug (0.176 counting demoted items), stored blockers per run 0.98 on bug fixtures and 0.51 on clean ones, false blockers 0.600 per run (other-fp 95, thread-confusion 62, bounds-fixed-array 10, invariant-elsewhere 4).
+Runs storing each bug: `decode_length_8` 28 of 33, `frame_count_race` 23 of 34, `staging_clear_per_frame` 3 of 33, `payload_length_unclamped` 2 of 34, `count_under_error` 1 of 31, `start_before_gui_owns` 1 of 29, the other five 0. At 5 per fixture (43 runs) 32% and 0.164, at 15 (126) 32% and 0.158; 29 of 315 first attempts ran to the token cap (9%). Held: clean-fixture blockers, `decode_length_8`, `backoff_overshoot`, `frame_count_race`, `poll_needs_filter_at_parse`, stage agreement; missed: bug-fixture blockers, valid share, recall, `start_before_gui_owns`, runaways.
+Decision: nothing ships from a baseline. 31% and 0.158 over 285 runs are the corpus v2 baseline and headline, v1's 64% and 0.41 kept beside them as leaked; a later corpus measurement samples 5 runs per fixture.
 
 ## M-42: The Tribunal's Shadow Reads of Havne Pull Requests
 
@@ -178,7 +178,7 @@ precision (the valid share of its blockers) and its recall (the share of the poo
 describes)? The first 30 shadow copies it answers (one that fails or times out is listed, not counted),
 `v11.1-critiques-feedback`, judge `j11-addressed-text`, `laguna-xs-2.1`; passes run 00:00 to 08:00 local only (amendment
 `64e15b40fd9315a9de56de3686481396de2d894d`, 2026-12-06, before any sample). Both sides' blockers are labeled `valid` or
-`false` before scoring. Amended 2026-12-11, before any sample: the pool reads only shadow-copied heads; $100 of its spend ends the sample.
+`false` before scoring. Amended 2026-12-11, before any sample: the pool reads only shadow-copied heads; $100 of its spend ends the sample. Amended 2026-12-13 after 21 answered heads, scheduling only: passes start 23:00 to 03:20 local, and the models unload by 04:05, to keep memory free for Havne's jobs.
 
 Prediction (2026-12-06; corpus v2's first stage found 32% valid and recall 0.16, the bridge fixture 94%): posted reads eligible for a
 copy 40 to 65%; stored tribunal blockers per answered head 0.3 to 1.0; precision 35 to 65%; recall against the pool's valid blockers
@@ -280,7 +280,7 @@ guard): a later step cuts or rewrites those two; the backoff and length lines ca
 Status: Recorded; the prediction missed, the recommendation stays at 1 slot.
 Registered: e81622918fa732e277c3983f6f136e5b92512fe5
 
-Question: [ADR-0017](review-pipeline-calls.md#adr-0017-concurrent-agent-calls) lets a round send the reviewer's and the engineer's calls at once
+Question: [ADR-0017](review-pipeline.md#adr-0017-concurrent-agent-calls) lets a round send the reviewer's and the engineer's calls at once
 (`LLMORCH_MAX_INFLIGHT_CALLS` above 1) and keeps the default at 1. Should the docs recommend 2 slots on a batching server?
 vLLM 0.35.0 in WSL on the RTX 3060 (12 GB), `Qwen/Qwen3-4B-AWQ` for both roles, the bridge fixture, full debates; A, 1 slot,
 and B, 2 slots, 6 debates each, run A, B, A, B and so on. Metric: round 1's `wall_s` where both agents were called and the

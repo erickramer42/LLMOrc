@@ -135,7 +135,9 @@ not a second service with its own queue, job store and audit log.
   - The dashboard's Costs page (`#costs`) has a project dropdown, a 7, 14 or 30
     day range, tiles (today's spend against the cap, the window's spend and
     dollars per read, median time to claim), spend per day as bars stacked by
-    side under the cap, session usage per day, and tables for every chart's
+    side under the cap (with any spend, a cap line over 4 times the tallest bar is left off
+    the scale and named in a note under the chart, so a small spend stays
+    readable), session usage per day, and tables for every chart's
     values, reads done per day stacked by worker family (the five most
     frequent, the rest as one), the estimated saving per day with its basis,
     the per-read dollars, reads by worker, time to claim and the measured

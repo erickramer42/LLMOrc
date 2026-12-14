@@ -1,0 +1,98 @@
+﻿2026-12-13T23:29:34.0384960Z Current runner version: '2.338.2'
+2026-12-13T23:29:34.0407387Z ##[group]Runner Image Provisioner
+2026-12-13T23:30:15.7353764Z ##[group]Run only=()
+2026-12-13T23:30:15.7354053Z [36;1monly=()[0m
+2026-12-13T23:30:15.7354294Z [36;1mif [ "$EVENT" = pull_request ]; then[0m
+2026-12-13T23:30:15.7354757Z [36;1m  only=(-R '^(PythonTest|SchemaFixturesTest|SchemaKeysTest|WheelTest|ProbeNotesTest)\.')[0m
+2026-12-13T23:30:15.7355135Z [36;1mfi[0m
+2026-12-13T23:30:15.7355537Z [36;1mscripts/ctest_retry.sh --test-dir build -C Release --output-on-failure --no-tests=error "${only[@]}"[0m
+2026-12-13T23:30:15.7373207Z shell: /usr/bin/bash -e {0}
+2026-12-13T23:30:15.7373467Z env:
+2026-12-13T23:30:15.7373688Z   CMAKE_BUILD_PARALLEL_LEVEL: 4
+2026-12-13T23:30:15.7373966Z   CTEST_PARALLEL_LEVEL: 4
+2026-12-13T23:30:15.7374212Z   HAVNE_WARNINGS_AS_ERRORS: ON
+2026-12-13T23:30:15.7374480Z   ECUIO_SEAMS_REQUIRED: 1
+2026-12-13T23:30:15.7374789Z   SCCACHE_DIR: /home/runner/work/_temp/sccache-cache
+2026-12-13T23:30:15.7375063Z   SCCACHE_CACHE_SIZE: 500M
+2026-12-13T23:30:15.7375318Z   SCCACHE_WEEK: 2026-W50
+2026-12-13T23:30:15.7375639Z   SCCACHE_REF: main
+2026-12-13T23:30:15.7375914Z   SCCACHE_TIER: seed of run 49174297486 (6231 files)
+2026-12-13T23:30:15.7376190Z   ECUIO_SCHEMA_REQUIRED: 1
+2026-12-13T23:30:15.7376428Z   ECUIO_PYTEST_REQUIRED: 1
+2026-12-13T23:30:15.7376665Z   EVENT: push
+2026-12-13T23:30:15.7376899Z ##[endgroup]
+2026-12-13T23:31:26.1089459Z  962/1516 Test  #961: SocketCanTest.AFrameReadOutOfOrderTakesTheNewestTime .............................................   Passed    0.00 sec
+2026-12-13T23:31:26.1090490Z           Start  962: SocketCanTest.TheUriIsCheckedBeforeAnyInterface
+2026-12-13T23:31:26.1110465Z  963/1516 Test  #962: SocketCanTest.TheUriIsCheckedBeforeAnyInterface ..................................................***Failed    0.00 sec
+2026-12-13T23:31:26.1111511Z Running main() from /home/runner/work/havne/havne/build/_deps/googletest-src/googletest/src/gtest_main.cc
+2026-12-13T23:31:26.1112396Z Note: Google Test filter = SocketCanTest.TheUriIsCheckedBeforeAnyInterface
+2026-12-13T23:31:26.1112997Z [==========] Running 1 test from 1 test suite.
+2026-12-13T23:31:26.1113529Z [----------] Global test environment set-up.
+2026-12-13T23:31:26.1114059Z [----------] 1 test from SocketCanTest
+2026-12-13T23:31:26.1114565Z [ RUN      ] SocketCanTest.TheUriIsCheckedBeforeAnyInterface
+2026-12-13T23:31:26.1115250Z /home/runner/work/havne/havne/tests/test_socketcan_clock.cpp:158: Failure
+2026-12-13T23:31:26.1115811Z Expected equality of these values:
+2026-12-13T23:31:26.1116198Z   c.status
+2026-12-13T23:31:26.1116516Z     Which is: 7
+2026-12-13T23:31:26.1116854Z   ECUIO_ERR_BAD_URI
+2026-12-13T23:31:26.1117205Z     Which is: 12
+2026-12-13T23:31:26.1117471Z 
+2026-12-13T23:31:26.1117833Z /home/runner/work/havne/havne/tests/test_socketcan_clock.cpp:159: Failure
+2026-12-13T23:31:26.1126025Z Expected: (c.detail.find("a time in ms from 0 to 1000")) != (std::string::npos), actual: 18446744073709551615 vs 18446744073709551615
+2026-12-13T23:31:26.1126672Z no network interface is named vcan0
+2026-12-13T23:31:26.1126892Z 
+2026-12-13T23:31:26.1127122Z [  FAILED  ] SocketCanTest.TheUriIsCheckedBeforeAnyInterface (0 ms)
+2026-12-13T23:31:26.1127583Z [----------] 1 test from SocketCanTest (0 ms total)
+2026-12-13T23:31:26.1127814Z 
+2026-12-13T23:31:26.1127948Z [----------] Global test environment tear-down
+2026-12-13T23:31:26.1128511Z [==========] 1 test from 1 test suite ran. (0 ms total)
+2026-12-13T23:31:26.1128853Z [  PASSED  ] 0 tests.
+2026-12-13T23:31:26.1129269Z [  FAILED  ] 1 test, listed below:
+2026-12-13T23:31:26.1129649Z [  FAILED  ] SocketCanTest.TheUriIsCheckedBeforeAnyInterface
+2026-12-13T23:31:26.1129949Z 
+2026-12-13T23:31:26.1130036Z  1 FAILED TEST
+2026-12-13T23:32:54.5440426Z 99% tests passed, 1 tests failed out of 1516
+2026-12-13T23:32:54.5440689Z 
+2026-12-13T23:32:54.5545116Z The following tests FAILED:
+2026-12-13T23:32:54.5545469Z 	962 - SocketCanTest.TheUriIsCheckedBeforeAnyInterface (Failed)
+2026-12-13T23:32:54.5581360Z ##[warning]retrying once: SocketCanTest.TheUriIsCheckedBeforeAnyInterface 
+2026-12-13T23:32:54.5587048Z Test project /home/runner/work/havne/havne/build
+2026-12-13T23:32:54.5857651Z     Start 962: SocketCanTest.TheUriIsCheckedBeforeAnyInterface
+2026-12-13T23:32:54.5882558Z 1/1 Test #962: SocketCanTest.TheUriIsCheckedBeforeAnyInterface ...***Failed    0.00 sec
+2026-12-13T23:32:54.5883290Z Running main() from /home/runner/work/havne/havne/build/_deps/googletest-src/googletest/src/gtest_main.cc
+2026-12-13T23:32:54.5883905Z Note: Google Test filter = SocketCanTest.TheUriIsCheckedBeforeAnyInterface
+2026-12-13T23:32:54.5884206Z [==========] Running 1 test from 1 test suite.
+2026-12-13T23:32:54.5884671Z [----------] Global test environment set-up.
+2026-12-13T23:32:54.5884886Z [----------] 1 test from SocketCanTest
+2026-12-13T23:32:54.5885130Z [ RUN      ] SocketCanTest.TheUriIsCheckedBeforeAnyInterface
+2026-12-13T23:32:54.5885444Z /home/runner/work/havne/havne/tests/test_socketcan_clock.cpp:158: Failure
+2026-12-13T23:32:54.5885717Z Expected equality of these values:
+2026-12-13T23:32:54.5885900Z   c.status
+2026-12-13T23:32:54.5886053Z     Which is: 7
+2026-12-13T23:32:54.5886204Z   ECUIO_ERR_BAD_URI
+2026-12-13T23:32:54.5886356Z     Which is: 12
+2026-12-13T23:32:54.5886440Z 
+2026-12-13T23:32:54.5886582Z /home/runner/work/havne/havne/tests/test_socketcan_clock.cpp:159: Failure
+2026-12-13T23:32:54.5887060Z Expected: (c.detail.find("a time in ms from 0 to 1000")) != (std::string::npos), actual: 18446744073709551615 vs 18446744073709551615
+2026-12-13T23:32:54.5887418Z no network interface is named vcan0
+2026-12-13T23:32:54.5887546Z 
+2026-12-13T23:32:54.5887677Z [  FAILED  ] SocketCanTest.TheUriIsCheckedBeforeAnyInterface (0 ms)
+2026-12-13T23:32:54.5887964Z [----------] 1 test from SocketCanTest (0 ms total)
+2026-12-13T23:32:54.5888117Z 
+2026-12-13T23:32:54.5888207Z [----------] Global test environment tear-down
+2026-12-13T23:32:54.5888425Z [==========] 1 test from 1 test suite ran. (0 ms total)
+2026-12-13T23:32:54.5888632Z [  PASSED  ] 0 tests.
+2026-12-13T23:32:54.5888801Z [  FAILED  ] 1 test, listed below:
+2026-12-13T23:32:54.5889217Z [  FAILED  ] SocketCanTest.TheUriIsCheckedBeforeAnyInterface
+2026-12-13T23:32:54.5889437Z 
+2026-12-13T23:32:54.5889497Z  1 FAILED TEST
+2026-12-13T23:32:54.5889591Z 
+2026-12-13T23:32:54.5893272Z 
+2026-12-13T23:32:54.5893525Z 0% tests passed, 1 tests failed out of 1
+2026-12-13T23:32:54.5893704Z 
+2026-12-13T23:32:54.5894035Z Total Test time (real) =   0.03 sec
+2026-12-13T23:32:54.5894171Z 
+2026-12-13T23:32:54.5894296Z The following tests FAILED:
+2026-12-13T23:32:54.5894548Z 	962 - SocketCanTest.TheUriIsCheckedBeforeAnyInterface (Failed)
+2026-12-13T23:32:54.5928210Z Errors while running CTest
+2026-12-13T23:32:54.5946583Z ##[error]Process completed with exit code 1.

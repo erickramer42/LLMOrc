@@ -1,0 +1,17 @@
+{
+  "before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "created": false,
+  "deleted": true,
+  "forced": false,
+  "repository": {
+    "full_name": "erickramer42/havne",
+    "name": "havne",
+    "default_branch": "main"
+  },
+  "pusher": {
+    "name": "someone"
+  },
+  "ref": "refs/heads/feat/x",
+  "after": "0000000000000000000000000000000000000000",
+  "head_commit": null
+}

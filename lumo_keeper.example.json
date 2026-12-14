@@ -1,0 +1,43 @@
+{
+  "exe": "%LOCALAPPDATA%/Lumo/lumo-desktop.exe",
+  "log": "%LOCALAPPDATA%/me.proton.lumo-app/logs/Lumo.log",
+  "process_name": "lumo-desktop.exe",
+  "worker_pattern": "stdio*",
+  "attribution_seconds": 90,
+  "notify_module": "lumo_lib::notifications",
+  "log_timezone": "utc",
+  "poll_seconds": 30,
+  "kill_switch": "",
+  "page_url_part": "lumo.proton.me",
+  "input_selector": "textarea.composer",
+  "reply_selector": "[data-message-role='assistant']",
+  "generating_selector": "img[alt='Stop generating']",
+  "new_chat_selector": "button[aria-label='New chat']",
+  "new_chat_url": "",
+  "start_presses": 1,
+  "settle_seconds": 3,
+  "idle_minutes": 3,
+  "stall_minutes": 10,
+  "max_nudges": 3,
+  "min_gap_seconds": 90,
+  "max_per_hour": 12,
+  "start_line": "/task-board-worker",
+  "default_line": "Continue the task. Read what you need with your tools and answer it with submit_result.",
+  "classes": [
+    [
+      "ask",
+      "(?i)(shall i|should i|do you want|would you like|want me to|let me know)",
+      "Yes. Continue the task as written and submit_result when it is read."
+    ],
+    [
+      "blocked",
+      "(?i)(not approved|access denied|cannot|can't|unable to|failed)",
+      "Try the other tools you have, or submit_result with what you could read and say what you could not."
+    ],
+    [
+      "done",
+      "(?i)(submitted|submit_result|finished|complete)",
+      "Check the task with list_tasks. If it is still claimed by you, submit_result; else /task-board-worker."
+    ]
+  ]
+}

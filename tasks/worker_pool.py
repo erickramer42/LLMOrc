@@ -22,6 +22,9 @@ POOL_PROMPT_VERSION = "wp6"
 MAX_CONTEXT_NAMES = 40
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
+CHECK_TIMEOUT_S = 60
+CHECK_PROMPT = "ok"
+CHECK_TASK = "credit-check"
 FAILED_CALL_USD = 6.0
 FAILED_CALL_TOKENS = 1_600_000
 STALE_MINUTES = 60
@@ -90,14 +93,17 @@ def shadow_copied(board: Board, project: str, row: dict) -> bool:
     """Whether the read's pull request head has a tribunal shadow copy, as
     its pr-submit record names (ADR-0056)."""
     record = record_of(board, project, row)
-    return bool(record and (record.get("tribunal_shadow") or {}).get("task_id"))
+    return bool(record and ((record.get("tribunal_shadow") or {}).get("task_id")
+                            or any(c["task_id"] and c["pattern"].startswith("tribunal")
+                                   for c in record.get("shadow_copies") or [])))
 
 
 def sampled(board: Board, project: str, spec: pool_budget.PoolSpec, rows: List[dict],
-            ledger: List[dict]) -> Tuple[List[dict], List[str]]:
-    """In the shadow-only mode (ADR-0072), the rows at shadow-copied heads,
-    none once the sample's done reads reach its cap, and the lines for the
-    rest; with the mode off, every row."""
+            ledger: List[dict], waived: frozenset = frozenset()
+            ) -> Tuple[List[dict], List[str]]:
+    """In the shadow-only mode (ADR-0072), the rows at shadow-copied heads
+    and the waived ones (ADR-0077), none once the sample's done reads reach
+    its cap, and the lines for the rest; with the mode off, every row."""
     if spec.sample is None:
         return rows, []
     spent = pool_budget.sample_spent(ledger, spec.sample.since)
@@ -105,7 +111,7 @@ def sampled(board: Board, project: str, spec: pool_budget.PoolSpec, rows: List[d
         return [], [f"sample cap reached: ${spent:.2f} of ${spec.sample.usd:g} spent on done "
                     f"reads since {spec.sample.since.isoformat()}; no read claimed, "
                     f"{len(rows)} wait"] + returned(board, rows, "the pool's sample cap is reached")
-    kept = [r for r in rows if shadow_copied(board, project, r)]
+    kept = [r for r in rows if r["task_id"] in waived or shadow_copied(board, project, r)]
     return kept, returned(board, [r for r in rows if r not in kept],
                           "the pool reads only shadow-copied heads")
 
@@ -384,17 +390,20 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
              run: Callable = subprocess.run, timeout: float = CALL_TIMEOUT_S) -> dict:
     """Claims one read, answers it and sends the answer, the rejected items
     once more on a retry. On a failure nothing more is sent and the claim
-    lapses; the outcome says why."""
+    ends at once, the read open for the next pass (ADR-0077); the outcome says
+    why."""
     worker = worker_id(spec.prefix, row["task_id"])
     pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
     number = int(pr[1]) if pr else None
     out = {"task_id": row["task_id"], "pr": number, "poster": row["poster"], "worker": worker,
-           "side": row.get("side")}
+           "side": row.get("side"), "commit": row["commit"]}
     started = time.monotonic()
     try:
         bundle = board.claim(row["task_id"], worker)
     except TaskError as exc:
         return {**out, "outcome": "skipped", "why": str(exc)}
+    if bundle["task_id"] != row["task_id"]:
+        out["part"] = bundle["task_id"]
     try:
         diff = _read(bundle["diff"]["read_from"]) if bundle.get("diff") else None
         out["model"] = model
@@ -417,8 +426,13 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
         if getattr(exc, "usage", None):
             out["calls"] = out.get("calls", []) + [exc.usage]
         known = isinstance(exc, (PoolError, TaskError, OSError, KeyError))
-        return {**out, "outcome": "error", "why": str(exc) if known
-                else f"{type(exc).__name__}: {exc}",
+        why = str(exc) if known else f"{type(exc).__name__}: {exc}"
+        try:
+            board.release(out.get("part", row["task_id"]), f"the read failed: {why[:200]}")
+            out["reopened"] = True
+        except TaskError:
+            pass
+        return {**out, "outcome": "error", "why": why,
                 "secs": round(time.monotonic() - started, 1)}
     return {**out, "outcome": answer["state"], "secs": round(time.monotonic() - started, 1),
             **_counts(answer)}
@@ -439,7 +453,9 @@ def line(read: dict) -> str:
         return f"skipped: {head}: {read['why']}"
     who = f"as {read['worker']}" + (f" on {read['model']}" if "model" in read else "")
     if read["outcome"] == "error":
-        return f"{head} {who}: error: {read['why']}; the claim is left to lapse{_spend(read)}"
+        after = ("the read is reopened for the next pass" if read.get("reopened")
+                 else "the claim is left to lapse")
+        return f"{head} {who}: error: {read['why']}; {after}{_spend(read)}"
     counts = ", ".join(f"{read[k]} {k}" for k in ("blockers", "concerns", "supported", "refuted",
                                                  "unclear", "unverified") if k in read)
     return f"{head} {who}: {read['outcome']}, {counts}{_spend(read)}"
@@ -481,16 +497,16 @@ def estimate(board: Board, project: str, ledger: List[dict], row: dict, model: s
 
 
 def affordable(board: Board, project: str, spec: pool_budget.PoolSpec, spent: float,
-               max_reads: int, ledger: List[dict],
-               skip: frozenset = frozenset()) -> Tuple[List[Tuple[dict, str]], List[str]]:
+               max_reads: int, ledger: List[dict], skip: frozenset = frozenset(),
+               waive: frozenset = frozenset()) -> Tuple[List[Tuple[dict, str]], List[str]]:
     """Up to max_reads eligible reads with their models that the day's spend
     lets a pass claim, and a line for the reads it holds back: none once the
     budget is reached, and light-model reads only past the daily cap. Each
     read taken reserves its estimate, which counts as spent for the reads
     after it. The side route's reads (skip) are not the pool's; the shadow-only
-    mode then narrows the rest (sampled)."""
+    mode then narrows the rest (sampled), but for the reads it waives."""
     rows, lines = sampled(board, project, spec, [r for r in eligible(board, project, spec)
-                                                 if r["task_id"] not in skip], ledger)
+                                                 if r["task_id"] not in skip], ledger, waive)
     stage = pool_budget.stage(spent, spec.limits)
     if stage == pool_budget.REACHED:
         return [], lines + [f"budget reached: no read claimed, {len(rows)} wait"] + returned(
@@ -527,17 +543,122 @@ def route_spec(spec: pool_budget.PoolSpec) -> pool_budget.PoolSpec:
                          limits=pool_budget.Limits(side.daily_usd, 0.0), sample=None, route=None)
 
 
+def uncopied(board: Board, project: str, spec: pool_budget.PoolSpec) -> List[dict]:
+    """The eligible reads at heads with no tribunal shadow copy."""
+    return [r for r in eligible(board, project, spec) if not shadow_copied(board, project, r)]
+
+
+def failed_twice(ledger: List[dict], row: dict) -> bool:
+    """Whether the side route has failed twice on the read's head (ADR-0077)."""
+    pr = pr_service.POSTED_BY_PR.fullmatch(row["poster"])
+    return pool_budget.head_failures(ledger, int(pr[1]) if pr else None,
+                                     row["commit"]) >= pool_budget.ROUTE_FAILURES
+
+
+def waived(board: Board, project: str, spec: pool_budget.PoolSpec, ledger: List[dict],
+           when: datetime) -> frozenset:
+    """The ids of the uncopied reads the pool reads whatever the shadow-only
+    mode (ADR-0077): every one while the route is off for the day, else those
+    at a head where it failed twice. None without the route."""
+    if spec.route is None:
+        return frozenset()
+    off = pool_budget.route_off(ledger, when) is not None
+    return frozenset(r["task_id"] for r in uncopied(board, project, spec)
+                     if off or failed_twice(ledger, r))
+
+
+def fail_route(board: Board, project: str, reads: List[dict], when: datetime) -> List[str]:
+    """Settles the side route's failed reads (ADR-0077): each is marked with
+    its fault; and, when a read hit a credit or quota error, one inbox line
+    naming it, as the lines to log."""
+    failed = [r for r in reads if r.get("route") == pool_budget.ROUTE
+              and r["outcome"] == "error"]
+    for r in failed:
+        r["fault"] = pool_budget.fault_of(r["why"])
+    credit = [r for r in failed if r["fault"] == pool_budget.FAULT_CREDIT]
+    return _off_lines(board, project, credit[0]["why"], when) if credit else []
+
+
+def _off_lines(board: Board, project: str, reason: str, when: datetime) -> List[str]:
+    text = (f"uncopied route off for {pool_budget.day_of(when)}: "
+            f"{' '.join(reason.split())[:pool_budget.WHY_CHARS]}; its heads go to the pool")
+    why = send_inbox(board, project, [text])
+    return [text + (f" (not sent: {why})" if why else "")]
+
+
+def credit_check(board: Board, project: str, spec: pool_budget.PoolSpec, ledger: Path,
+                 when: datetime, run: Callable = subprocess.run) -> List[str]:
+    """A one-token call through the side route's command before it claims
+    (ADR-0077): on an HTTP 402 or 429 the route is off for the day as a
+    failed read's credit error turns it off, with the ledger row and the
+    inbox line; any other failure leaves the reads to find it."""
+    side = route_spec(spec)
+    probe = side._replace(command=pool_budget.with_max_tokens(side.command, 1),
+                          max_output_tokens=1)
+    try:
+        ask(probe, spec.route.model, CHECK_PROMPT, run, CHECK_TIMEOUT_S)
+    except PoolError as exc:
+        if pool_budget.fault_of(str(exc)) != pool_budget.FAULT_CREDIT:
+            return []
+        read = {"task_id": CHECK_TASK, "pr": None, "worker": CHECK_TASK, "outcome": "error",
+                "model": spec.route.model, "calls": [exc.usage] if exc.usage else [],
+                "route": pool_budget.ROUTE, "fault": pool_budget.FAULT_CREDIT, "why": str(exc)}
+        pool_budget.append(ledger, [pool_budget.entry(read, when)])
+        return _off_lines(board, project, str(exc), when)
+    return []
+
+
+def fell_back(board: Board, project: str, reads: List[dict], before: List[dict]) -> List[str]:
+    """One inbox line for each head the side route's failures in this pass
+    sent to the pool, its second failure (before: the ledger before the
+    pass), as the lines to log."""
+    count: Dict[Tuple[Optional[int], str], int] = {}
+    for r in reads:
+        if r.get("route") == pool_budget.ROUTE and r.get("fault") == pool_budget.FAULT_FAILURE:
+            key = (r["pr"], r["commit"])
+            count[key] = count.get(key, 0) + 1
+    texts = [f"{'#' + str(pr) if pr is not None else 'a head'} at {commit[:12]}: the uncopied "
+             "route failed twice; the pool reads it"
+             for (pr, commit), n in count.items()
+             if pool_budget.head_failures(before, pr, commit) < pool_budget.ROUTE_FAILURES
+             <= pool_budget.head_failures(before, pr, commit) + n]
+    if not texts:
+        return []
+    why = send_inbox(board, project, texts)
+    return [t + (f" (not sent: {why})" if why else "") for t in texts]
+
+
+def stale_taken(board: Board, project: str, reads: List[dict]) -> List[str]:
+    """One inbox line for each read this pass claimed after it sat unclaimed
+    past the project's stale minutes (ADR-0050), as the lines to log."""
+    texts = []
+    for r in reads:
+        try:
+            entry = board.stale_notice(r["task_id"])
+        except TaskError:
+            continue
+        if entry:
+            texts.append(f"{'#' + str(r['pr']) if r['pr'] is not None else r['task_id']} at "
+                         f"{r['commit']}: unclaimed {entry['stale_minutes']} minutes, so the "
+                         f"pool reads it ({r['task_id']})")
+    if not texts:
+        return []
+    why = send_inbox(board, project, texts)
+    return [t + (f" (not sent: {why})" if why else "") for t in texts]
+
+
 def route_plan(board: Board, project: str, spec: pool_budget.PoolSpec, ledger: List[dict],
                when: datetime, max_reads: int) -> Tuple[List[dict], frozenset, List[str]]:
     """The side route's reads for this pass (ADR-0077): up to max_reads
     eligible reads at heads with no tribunal shadow copy, none past its day
     cap, each taken reserving its estimate; every uncopied read, which the
     pool leaves alone while the cap holds; and a line when the cap is reached.
-    Without the route or the shadow-only mode, nothing."""
+    Nothing without the route or the shadow-only mode, once the route is off
+    for the day, and for a head where it failed twice, which the pool reads."""
     side = spec.route
-    if side is None:
+    if side is None or pool_budget.route_off(ledger, when) is not None:
         return [], frozenset(), []
-    rows = [r for r in eligible(board, project, spec) if not shadow_copied(board, project, r)]
+    rows = [r for r in uncopied(board, project, spec) if not failed_twice(ledger, r)]
     spent = pool_budget.route_spent(ledger, when)
     if spent >= side.daily_usd:
         return [], frozenset(), [f"uncopied route cap reached: ${spent:.2f} of "
@@ -623,8 +744,9 @@ def _route_view(spec: pool_budget.PoolSpec, ledger: List[dict], when: datetime) 
     """The side route's day, cap and spend so far, for the health file."""
     if spec.route is None:
         return None
+    off = pool_budget.route_off(ledger, when)
     return {"day": pool_budget.day_of(when), "daily_usd": spec.route.daily_usd,
-            "spent_usd": pool_budget.route_spent(ledger, when)}
+            "spent_usd": pool_budget.route_spent(ledger, when), **({"off": off} if off else {})}
 
 
 def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
@@ -647,8 +769,16 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
             rows_so_far = pool_budget.entries(ledger)
             side_rows, skip, side_lines = route_plan(board, project, spec, rows_so_far, now(),
                                                      max(1, max_reads))
+            if side_rows:
+                off = credit_check(board, project, spec, ledger, now(), run)
+                if off:
+                    rows_so_far = pool_budget.entries(ledger)
+                    side_rows, skip, side_lines = route_plan(board, project, spec, rows_so_far,
+                                                             now(), max(1, max_reads))
+                    side_lines = off + side_lines
             rows, lines = affordable(board, project, spec, spent, max(1, max_reads),
-                                     rows_so_far, skip)
+                                     rows_so_far, skip,
+                                     waived(board, project, spec, rows_so_far, now()))
             lines += side_lines
             jobs = ([(spec, r, m, "") for r, m in rows]
                     + [(route_spec(spec), r, spec.route.model, pool_budget.ROUTE)
@@ -657,10 +787,12 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                 reads = list(pool.map(
                     lambda j: {**read_one(board, project, j[0], j[1], j[2], run, timeout),
                                **({"route": j[3]} if j[3] else {})}, jobs))
-            lines = [line(r) for r in reads] + lines
             done_at = now()
-            pool_budget.append(ledger, [pool_budget.entry(r, done_at)
-                                        for r in reads if r.get("calls")])
+            notes = fail_route(board, project, reads, done_at) + fell_back(
+                board, project, reads, rows_so_far) + stale_taken(board, project, reads)
+            lines = [line(r) for r in reads] + lines + notes
+            pool_budget.append(ledger, [pool_budget.entry(r, done_at) for r in reads
+                                        if r.get("calls") or r.get("fault")])
             budget = pool_budget.today(ledger, done_at, spec.limits)
             warning, warned = _warning(budget, prior)
             flags, flagged = pr_flags(board, project, spec.limits.pr_daily_usd,

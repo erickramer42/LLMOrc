@@ -169,85 +169,87 @@ The board, its claims and the pool's prompt do not change.
 Status: Accepted
 Date: 2026-12-11
 
-A hosted API with no CLI, such as Lumo's (OpenAI-compatible, a credit a
-dollar), reports no cost, so the pool needs a command for it and a price table.
+A hosted API with no CLI, such as Lumo's (OpenAI-compatible, a credit a dollar),
+reports no cost, so the pool needs a command for it and a price table.
 
-**The network boundary.** `scripts/openai_chat_cli.py` touches the network
-through `requests` only, beside `eval_harness/raw_call.py`, `mcp_server/` and
+**The network boundary.** `scripts/openai_chat_cli.py` touches the network through
+`requests` only, beside `eval_harness/raw_call.py`, `mcp_server/` and
 `tasks/pr_github.py`; the pool only runs it. It posts stdin to
-`<base>/chat/completions` (`--base-url`, else `OPENAI_BASE_URL`) with the key
-from the variable `--key-env` names (never in an argument, a printed line or a
-record) and prints `result`, `is_error`, `modelUsage` (`inputTokens` without
-cached ones, `outputTokens`, `cacheReadInputTokens`).
+`<base>/chat/completions` (`--base-url`, else `OPENAI_BASE_URL`) with the key from
+the variable `--key-env` names (never in an argument, a printed line or a record)
+and prints `result`, `is_error`, `modelUsage` (`inputTokens` without cached ones,
+`outputTokens`, `cacheReadInputTokens`).
 
 **Fail closed.** A request error, a status other than 200, a body without token
 counts or reply text, a missing key and an empty prompt exit nonzero: a failed
 read. An empty reply with usage still prints it, so the call is priced.
 
 **Prices.** `"prices"` in the `pool` entry maps model id prefixes to `input`,
-`output` and optional `cache_read` (default: `input`) dollars per million
-tokens, and must cover `strong_model` and `light_model`. A call, failed or not,
-costs its token counts at the longest matching prefix, not what the command
-reports; one without counts costs `FAILED_CALL_TOKENS` (1.6M) at its input
-price, `estimated`, not the $6.00 (ADR-0032): a cheap model's failures stay
-cheap. 1.6M bounds the dearest ledger call as uncached input ($3.19 light at $2
-list price, $5.88 strong at $4); dear output can cost more. `daily_usd`,
-`pr_daily_usd` and the sample cap (ADR-0072) hold unchanged.
+`output` and optional `cache_read` (default: `input`) dollars per million tokens,
+and must cover `strong_model` and `light_model`. A call, failed or not, costs its
+token counts at the longest matching prefix, not what the command reports; one
+without counts costs `FAILED_CALL_TOKENS` (1.6M) at its input price, `estimated`,
+not the $6.00 (ADR-0032): a cheap model's failures stay cheap. 1.6M bounds the
+dearest ledger call as uncached input ($3.19 light at $2 list price, $5.88 strong
+at $4); dear output can cost more. `daily_usd`, `pr_daily_usd` and the sample cap
+(ADR-0072) hold unchanged.
 
-**A single-call command estimates from its prompt.** 1.6M comes from
-multi-turn reads; one request to a hosted endpoint costs far less (a Lumo read about
-$0.10 against $2.40 for 1.6M at $1.50). `"estimate_from_prompt": true` in the
-`pool` entry, for a command that makes one request, prices a failed call with
-no counts from the prompt `ask` sent: its UTF-8 bytes as input tokens (a token
-is at least a byte, so never an undercount) plus the command's `--max-tokens`
-(or `--max-tokens=N`) as output tokens, each at its price, `estimated`. With a
-price table the command must carry a positive `--max-tokens`, else the pool
-entry is an error naming the fix: an endpoint may emit more than any default,
-so a guessed cap could undercount. Tokens a failed call reported still
-price as above. Without the field the 1.6M rule stands; with no price table the
-field does nothing and $6.00 stands; a value that is not true or false is a pool
-entry error. The caps count the estimate as any ledger call.
+**A single-call command estimates from its prompt.** 1.6M comes from multi-turn
+reads; one request to a hosted endpoint costs far less (a Lumo read about $0.10
+against $2.40 for 1.6M at $1.50). `"estimate_from_prompt": true` in the `pool`
+entry, for a command that makes one request, prices a failed call with no counts
+from the prompt `ask` sent: its UTF-8 bytes as input tokens (a token is at least a
+byte, so never an undercount) plus the command's `--max-tokens` (or
+`--max-tokens=N`) as output tokens, each at its price, `estimated`. With a price
+table the command must carry a positive `--max-tokens`, else the pool entry is an
+error naming the fix, since a guessed cap could undercount. Tokens a failed call
+reported still price as above. Without the field the 1.6M rule stands; with no
+price table the field does nothing and $6.00 stands; a value that is not true or
+false is a pool entry error. The caps count the estimate as any ledger call.
 
 ## ADR-0077: The Pool Can Read Heads With No Shadow Copy Through a Side Route
 
 Status: Accepted
 Date: 2026-12-12
 
-In the shadow-only mode (ADR-0072) the pool never claims a read at a head with
-no tribunal shadow copy, so those reads wait. A second route claims only them,
-through a hosted endpoint (ADR-0074), under its own cap. The pool's own reads,
-its sample and its day budget do not change.
+In the shadow-only mode (ADR-0072) the pool never claims a read at a head with no
+tribunal shadow copy, so those reads wait. A second route claims only them, through
+a hosted endpoint (ADR-0074), under its own cap; the pool's own reads, sample and
+day budget do not change.
 
 **The entry.** `"uncopied_route"` in the `pool` entry, read only while
-`only_shadow_copied` is true (off, it is ignored and the pool claims as before):
-`command` (a list with `{model}` once, as `pool.command`, carrying a positive
-`--max-tokens N`), `model`, `prices` (a price for that model), `estimate_from_prompt`
-true and `daily_usd`, a positive number of dollars. A missing or malformed key
-is a pool entry error naming the fix, so the pool claims nothing. Left out, the
-pool claims as it does under ADR-0072.
+`only_shadow_copied` is true (off, it is ignored): `command` (a list with `{model}`
+once, as `pool.command`, carrying a positive `--max-tokens N`), `model`, `prices` (a
+price for that model), `estimate_from_prompt` true and `daily_usd`, a positive
+number of dollars. A missing or malformed key is a pool entry error naming the fix,
+so the pool claims nothing; left out, the pool claims as under ADR-0072.
 
-**Which reads.** A pass takes the eligible reads (ADR-0006) whose head has no
-shadow copy by the test ADR-0072 uses, up to the pass's read limit, and never
-one at a copied head: those stay with the pool's own command and model, so the
-Forty-Second Measurement's pool side is unchanged. Each read is one request
-at the route's model, side B of two first readers included, a check of a blocker
-too; the route has one model, so the pair does not differ by model.
-A read at an uncopied head that fell back to the pool stays open for the
-route while its cap holds, and returns to every worker (ADR-0072) once the cap
-is reached.
+**Which reads.** A pass takes up to its read limit of the eligible reads (ADR-0006)
+whose head has no shadow copy by the test ADR-0072 uses, never one at a copied head:
+those stay with the pool's own command and model, so the Forty-Second Measurement's
+pool side is unchanged. Each read is one request at the route's model, side B and a
+blocker check included. An uncopied read that fell back to the pool stays open for
+the route while its cap holds, and returns to every worker (ADR-0072) once it is
+reached.
 
 **The cap.** Each ledger row of a route read carries `route: "uncopied"`. The
-route's day is the sum of those rows' dollars on the local day, failed reads
-included; the pool's sample (ADR-0072), day budget and dashboard stage count
-the other rows only. A pass takes no read once the day reaches `daily_usd`, and
-each read taken reserves its estimate as in ADR-0023, so a pass can pass the
-cap by the reads in flight. Past the cap a pass logs `uncopied route cap reached:
-$<spent> of $<cap> spent today; no read claimed, <n> wait`. The per pull request
-flag line (ADR-0045) counts both routes. The health file's `uncopied_route`
-holds the day, the cap and the spend.
+route's day is those rows' dollars on the local day, failed reads included; the
+pool's sample (ADR-0072), day budget and dashboard stage count the other rows only.
+A pass takes no read once the day reaches `daily_usd`, each read taken reserving its
+estimate (ADR-0023), so a pass can pass the cap by the reads in flight. Past it a
+pass logs `uncopied route cap reached: $<spent> of $<cap> spent today; no read
+claimed, <n> wait`. The flag line (ADR-0045) counts both routes; `uncopied_route` in
+the health file holds the day, the cap and the spend.
 
-**Fail closed.** The route's call is read as ADR-0074 reads one: a failed call
-costs its tokens or its prompt-based estimate, and leaves its claim to lapse.
+**Fail closed.** A failed call costs its tokens or its prompt-based estimate (ADR-0074). A route read that errors (an HTTP
+5xx, a timeout, an empty reply, no items list) has its claim ended at once, so the read is open for the next pass; its ledger
+row carries `commit`, `fault` and `why`. A pool read that exits with no answer ends its claim the same way (one waiting on a
+retry finishes on that answer). Two `failure` rows at one head (pull request and commit), on any day, send it to the pool
+whatever the shadow-only mode, the day budget and sample cap holding. An error naming HTTP 402 or 429 is a `credit` fault, no
+failure of its head: the route is off for the local day, the pool reads every uncopied head, and the pass sends one inbox
+line naming it; `uncopied_route` holds `off`. Before claiming, a pass asks the route's command one token (`--max-tokens 1`,
+prompt `ok`): HTTP 402 or 429 turns the route off as above with no read claimed; any other failure is left to the reads. A
+head's second route failure sends one inbox line.
 
 ## ADR-0080: Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route
 

@@ -1,0 +1,260 @@
+"""GitHub webhook events that gh webhook forward delivers, verified, deduped and routed to the standalone hooks (ADR-0085); no model, GitHub only through pr_github's client."""
+
+import hmac
+import json
+import os
+import queue
+import threading
+from datetime import datetime
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable, List, Mapping, Optional, Tuple
+
+from tasks import main_ci, pr_ci, pr_notify, pr_review, pr_service, pr_watch
+from tasks.board import Board, TaskError
+from tasks.pr_github import GitHub
+from tasks.projects import ProjectError
+
+SECRET_VAR = "GH_WEBHOOK_SECRET"
+MAIN = "main"
+DELIVERIES_KEPT = 500
+MAX_BODY = 5 * 1024 * 1024
+HOST = "127.0.0.1"
+PORT = 8775
+Action = Tuple[str, Optional[object]]
+MAIN_CI, PR_CI, PRECHECK, WATCH, REGISTER = "main_ci", "pr_ci", "precheck", "watch", "register"
+BRANCH_REF = "refs/heads/"
+REVIEW_ACTIONS = {"submitted", "edited", "dismissed"}
+
+
+def state_path(board: Board, project: str) -> Path:
+    return pr_ci._file(board, project, "webhook.json")
+
+
+def signature(secret: str, body: bytes) -> str:
+    return "sha256=" + hmac.new(secret.encode("utf-8"), body, sha256).hexdigest()
+
+
+def verified(secret: str, header: str, body: bytes) -> bool:
+    """True when no secret is set, else when the header is the body's HMAC-SHA256."""
+    return not secret or hmac.compare_digest(signature(secret, body), header or "")
+
+
+def _on_main(run: dict) -> bool:
+    return run.get("head_branch") == MAIN and run.get("event", "push") == "push"
+
+
+def _run_actions(action: str, run: dict) -> List[Action]:
+    if _on_main(run):
+        return [(MAIN_CI, None)]
+    return [(PR_CI, None)] if action == "completed" else []
+
+
+def _pull_actions(action: str, payload: dict) -> List[Action]:
+    pull = payload.get("pull_request") or {}
+    number = pull.get("number")
+    if not isinstance(number, int):
+        return []
+    if action == "closed":
+        return [(WATCH, number)] + ([(MAIN_CI, None)] if pull.get("merged") else [])
+    base = pull.get("base") or {}
+    conflicting = pull.get("mergeable_state") == "dirty" or pull.get("mergeable") is False
+    if (action == "synchronize" or conflicting) and pull.get("state", "open") == "open" \
+            and base.get("ref") == MAIN and pr_ci.SHA.match(str(base.get("sha"))):
+        return [(PRECHECK, base["sha"])]
+    return []
+
+
+def _push_actions(payload: dict) -> List[Action]:
+    ref, sha = str(payload.get("ref") or ""), str(payload.get("after") or "")
+    branch = ref[len(BRANCH_REF):] if ref.startswith(BRANCH_REF) else ""
+    if not branch or branch == MAIN or payload.get("deleted") or not pr_ci.SHA.match(sha):
+        return []
+    return [(REGISTER, (branch, sha))]
+
+
+def route(event: str, payload: dict) -> List[Action]:
+    """The hooks an event asks for, as (name, argument): [] for an event no hook reads."""
+    action = str(payload.get("action") or "")
+    if event == "workflow_run":
+        return _run_actions(action, payload.get("workflow_run") or {})
+    if event == "check_suite":
+        return _run_actions(action, {"head_branch": (payload.get("check_suite") or {}).get("head_branch")})
+    if event == "pull_request_review" and action in REVIEW_ACTIONS:
+        number = (payload.get("pull_request") or {}).get("number")
+        return [(WATCH, number)] if isinstance(number, int) else []
+    if event == "pull_request":
+        return _pull_actions(action, payload)
+    if event == "push":
+        return _push_actions(payload)
+    return []
+
+
+def _watch(board: Board, project: str, number: int, github: Callable[[], GitHub]) -> List[str]:
+    with pr_service.lock(pr_service.paths(board, project).lock):
+        return pr_watch.watch_pull(board, project, number, github())
+
+
+def _register(board: Board, project: str, github: Callable[[], GitHub], branch: str, sha: str) -> List[str]:
+    """Registers the project's inbox as the waiter of a pushed commit when an open pull request has it
+    as its head; nothing when none does or a waiter for it is kept."""
+    inbox = pr_notify.inbox_file(board, project)
+    if inbox is None:
+        return [f"error: webhook register {branch}: project {project!r} has no notify.inbox_file"]
+    if not any(p["branch"] == branch and p["head"] == sha for p in github().pulls()):
+        return []
+    line = pr_ci.waiter(str(inbox), branch, sha, None, datetime.now())
+    if not pr_ci.register_once(board, project, line):
+        return []
+    return [f"registered: CI of {branch}@{sha[:12]}"]
+
+
+def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, arg) -> List[str]:
+    if name == MAIN_CI:
+        return main_ci.poll(board, project, github)
+    if name == PR_CI:
+        return pr_ci.poll(board, project, github)
+    if name == PRECHECK:
+        return main_ci.precheck(board, project, github, arg)
+    if name == REGISTER:
+        return _register(board, project, github, *arg)
+    return _watch(board, project, arg, github)
+
+
+def dispatch(board: Board, project: str, actions: List[Action], github: Callable[[], GitHub]) -> List[str]:
+    """Runs each hook in order; a hook another pass holds, or one that cannot
+    read GitHub or the clone, is one line and the rest still run."""
+    lines = []
+    for name, arg in actions:
+        label = name if arg is None else f"{name} {arg if not isinstance(arg, tuple) else arg[0]}"
+        try:
+            lines += _hook(board, project, github, name, arg)
+        except pr_service.Busy as exc:
+            lines.append(f"skipped: {label}, {exc}")
+        except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
+            lines.append(f"error: webhook {label}: {exc}")
+    return lines
+
+
+class Receiver:
+    """Accepts deliveries (accept) and works their hooks one at a time (work); a delivery
+    id seen before, in this run or the saved last DELIVERIES_KEPT, is answered and not run."""
+
+    def __init__(self, board: Board, project: str, github: Callable[[], GitHub], secret: str = "",
+                 redact: str = ""):
+        self.board, self.project, self.github = board, project, github
+        self.secret, self.redact = secret, redact
+        self.repo = pr_review.github_project(board, project).github.lower()
+        self.done: List[str] = [str(d) for d in pr_ci.read_json(state_path(board, project)).get("delivered") or []]
+        self.pending: dict = {}
+        self.lock = threading.Lock()
+        self.jobs: "queue.Queue[Tuple[str, str, List[Action]]]" = queue.Queue()
+
+    def accept(self, headers: Mapping[str, str], body: bytes) -> Tuple[int, str]:
+        """The HTTP status and reason for one delivery; queues the hooks it asks for."""
+        got = {k.lower(): v for k, v in headers.items()}
+        if not verified(self.secret, got.get("x-hub-signature-256", ""), body):
+            return 401, "bad signature"
+        event, delivery = got.get("x-github-event", ""), got.get("x-github-delivery", "")
+        if not event or not delivery:
+            return 400, "x-github-event and x-github-delivery are required"
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return 400, "body is not JSON"
+        if not isinstance(payload, dict):
+            return 400, "body is not a JSON object"
+        with self.lock:
+            if delivery in self.done or delivery in self.pending:
+                return 200, "duplicate"
+            repo = str((payload.get("repository") or {}).get("full_name") or "").lower()
+            actions = route(event, payload) if repo == self.repo else []
+            if not actions:
+                return 200, "ignored"
+            self.pending[delivery] = event
+        self.jobs.put((delivery, event, actions))
+        return 202, "queued"
+
+    def work(self, timeout: Optional[float] = None) -> Optional[List[str]]:
+        """Runs the next queued delivery's hooks, logs their lines and keeps its id; None when
+        none is queued within timeout."""
+        try:
+            delivery, event, actions = self.jobs.get(timeout=timeout) if timeout else self.jobs.get_nowait()
+        except queue.Empty:
+            return None
+        lines = dispatch(self.board, self.project, actions, self.github)
+        with self.lock:
+            self.pending.pop(delivery, None)
+            self.done = (self.done + [delivery])[-DELIVERIES_KEPT:]
+            where = state_path(self.board, self.project)
+            where.parent.mkdir(parents=True, exist_ok=True)
+            pr_ci.write_file(where, json.dumps({"delivered": self.done}, indent=2))
+        stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        out = [f"{stamp} webhook {event} {delivery[:8]}: {pr_service.redact(x, self.redact)}"
+               for x in lines or ["no lines"]]
+        pr_service.append_log(pr_ci.log_path(self.board, self.project), out)
+        return lines
+
+    def drain(self) -> List[str]:
+        """Works every queued delivery."""
+        lines = []
+        while (got := self.work()) is not None:
+            lines += got
+        return lines
+
+
+def _handler(receiver: Receiver) -> type:
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            try:
+                size = int(self.headers.get("Content-Length") or "")
+            except ValueError:
+                return self._say(411, "content-length is required")
+            if size > MAX_BODY:
+                return self._say(413, "body too large")
+            self._say(*receiver.accept(self.headers, self.rfile.read(size)))
+
+        def do_GET(self):
+            self._say(405, "POST only")
+
+        def _say(self, status: int, why: str) -> None:
+            data = why.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args) -> None:
+            return None
+
+    return Handler
+
+
+def server(receiver: Receiver, port: int) -> ThreadingHTTPServer:
+    """A server for the receiver on the loopback address; port 0 picks a free one; raises OSError naming --port when the port is taken."""
+    try:
+        http = ThreadingHTTPServer((HOST, port), _handler(receiver))
+    except OSError as exc:
+        raise OSError(f"cannot listen on {HOST}:{port} ({exc.strerror or exc}); pass a free --port") from None
+    http.daemon_threads = True
+    return http
+
+
+def serve(board: Board, project: str, port: int, secret_var: str = SECRET_VAR) -> int:
+    """Listens until interrupted: accepts in the server's threads, works deliveries in this one."""
+    secret = os.environ.get(secret_var, "").strip()
+    token = pr_service.token()
+    proj = pr_review.github_project(board, project)
+    receiver = Receiver(board, project, lambda: GitHub(proj.github, token), secret, token)
+    http = server(receiver, port)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    print(json.dumps({"listening": f"http://{HOST}:{http.server_address[1]}/", "repo": proj.github,
+                      "signed": bool(secret)}), flush=True)
+    try:
+        while True:
+            receiver.work(timeout=1.0)
+    except KeyboardInterrupt:
+        http.shutdown()
+    return 0

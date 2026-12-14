@@ -113,7 +113,7 @@ class PoolPriceTests(PullTestCase):
                          [(round(GUESS, 4), True)] * 2)
         worker_pool.run_pass(self.board, "demo", max_reads=2, run=FakeCli())
         left = [self.board.peek(t)["state"] for t in reads]
-        self.assertEqual(sorted(left), ["claimed", "claimed", "open"])
+        self.assertEqual(sorted(left), ["open", "open", "open"])
 
 
 class PromptEstimateTests(PullTestCase):
@@ -195,4 +195,4 @@ class PromptEstimateTests(PullTestCase):
                          (round(2 * one, 4), pool_budget.REACHED))
         worker_pool.run_pass(self.board, "demo", max_reads=2, run=FakeCli())
         left = [self.board.peek(t)["state"] for t in reads]
-        self.assertEqual(sorted(left), ["claimed", "claimed", "open"])
+        self.assertEqual(sorted(left), ["open", "open", "open"])

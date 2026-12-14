@@ -105,7 +105,8 @@ def read_merge(board: Board, proj: Project, spec: pool_budget.PoolSpec, merge: M
         task_id = board.submit(kinds.LARGE_DIFF_READ, proj.name, merge.sha, payload,
                                caller=CALLER, workers=[spec.prefix + "*"])["task_id"]
         got = worker_pool.read_one(board, proj.name, spec,
-                                   {"task_id": task_id, "poster": CALLER, "side": None},
+                                   {"task_id": task_id, "poster": CALLER, "side": None,
+                                    "commit": merge.sha},
                                    spec.strong, run, timeout)
         if got["outcome"] in ("error", "skipped"):
             with contextlib.suppress(TaskError):

@@ -151,7 +151,7 @@ def draft(repo: Path, name: str, paths: List[str]) -> Tuple[dict, Dict[str, str]
         "engineer.txt": ENGINEER_HEAD.format(domain=domain) + _tail("engineer"),
         "impl_scope.txt": profiles.read_text(TEMPLATE / "impl_scope.txt"),
         "header_scope.txt": HEADER_SCOPE,
-        "transcript_header.txt": f"{header}\n{'=' * len(header)}\n",
+        "transcript_header.txt": f"{header}\n{'=' * len(header)}",
         "layer_unknown.txt": profiles.read_text(TEMPLATE / "layer_unknown.txt"),
     }
     layers = []

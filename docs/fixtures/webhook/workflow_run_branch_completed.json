@@ -1,0 +1,21 @@
+{
+  "action": "completed",
+  "workflow_run": {
+    "id": 9001,
+    "name": "ci",
+    "head_branch": "feat/x",
+    "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "failure",
+    "workflow_id": 7
+  },
+  "repository": {
+    "full_name": "erickramer42/havne",
+    "name": "havne",
+    "default_branch": "main"
+  },
+  "sender": {
+    "login": "someone"
+  }
+}

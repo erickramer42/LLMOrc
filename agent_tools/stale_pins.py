@@ -1,0 +1,116 @@
+"""The literals a range removes (message text, numbers, constant names), grepped across every test file of the head tree."""
+
+import re
+from typing import Callable, Dict, List, NamedTuple, Tuple
+
+Git = Callable[[List[str]], Tuple[int, str]]
+
+TEST_PATHS = tuple(f":(glob){p}" for p in ("**/test/**", "**/tests/**", "**/tests_*/**", "**/test_*", "**/*_test.*",
+                                           "**/*_tests.*", "**/*Test.*", "**/*Tests.*"))
+SKIP_PATHS = ("docs/", "changelog.d/")
+SKIP_SUFFIXES = (".md", ".txt", ".rst")
+STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+SINGLE = re.compile(r"'((?:[^'\\\n]|\\.)*)'")
+NUMBER = re.compile(r"(?<![\w.])(0[xX][0-9A-Fa-f]{3,}|[0-9]{4,})(?!\w)")
+CODE_NAME = re.compile(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]{3,}\b")
+WORD = re.compile(r"\w+")
+NUMERIC = re.compile(r"\d+|0[xX]\w+")
+MIN_TEXT = 8
+MAX_LITERALS = 40
+MAX_HITS = 5
+LINE_CHARS = 120
+
+
+class Hit(NamedTuple):
+    literal: str
+    path: str
+    line: int
+    text: str
+
+
+class Stale(NamedTuple):
+    hits: List[Hit]
+    more: Dict[str, int]
+    common: Dict[str, int]
+
+
+NONE = Stale([], {}, {})
+
+
+def line_literals(line: str, path: str) -> List[str]:
+    """The strings, numbers of four digits or more and SCREAMING_CASE names on one changed line."""
+    texts = [m.group(1) for m in STRING.finditer(line)]
+    if path.endswith(".py"):
+        texts += [m.group(1) for m in SINGLE.finditer(STRING.sub('""', line))]
+    texts = [t for t in texts if len(t) >= MIN_TEXT and re.search("[A-Za-z]", t)]
+    return texts + NUMBER.findall(line) + CODE_NAME.findall(line)
+
+
+def _skipped(path: str) -> bool:
+    return path.startswith(SKIP_PATHS) or path.endswith(SKIP_SUFFIXES)
+
+
+def removed_literals(diff: str) -> List[str]:
+    """Literals on removed lines that no added line of the diff holds, in the order they were removed."""
+    removed: Dict[str, None] = {}
+    added: set = set()
+    path, header, old = "", False, ""
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            path, header, old = "", True, ""
+        elif header and line.startswith("--- "):
+            old = line[4:].removeprefix("a/")
+        elif header and line.startswith("+++ "):
+            path = old if line.endswith("/dev/null") else line[4:].removeprefix("b/")
+        elif line.startswith("@@"):
+            header = False
+        elif not header and path and not _skipped(path) and line[:1] in "+-":
+            for lit in line_literals(line[1:], path):
+                if line[0] == "-":
+                    removed.setdefault(lit)
+                else:
+                    added.add(lit)
+    return [lit for lit in removed if lit not in added]
+
+
+def _grep(git: Git, head: str, literal: str) -> List[Hit]:
+    word = ["-w"] if WORD.fullmatch(literal) else []
+    code, out = git(["grep", "-n", "-I", "-F", "--no-color", *word, "-e", literal, head, "--", *TEST_PATHS])
+    if code != 0:
+        return []
+    hits = []
+    for row in out.splitlines():
+        parts = row.removeprefix(f"{head}:").split(":", 2)
+        if len(parts) == 3 and parts[1].isdigit():
+            hits.append(Hit(literal, parts[0], int(parts[1]), parts[2].strip()[:LINE_CHARS]))
+    return hits
+
+
+def find(git: Git, base: str, head: str) -> Stale:
+    """Each old literal of base..head found in a test file of head, at most MAX_HITS lines per literal; a number
+    more than MAX_HITS lines hold is too common to name a pin and is counted instead."""
+    code, diff = git(["diff", "-U0", "--no-renames", "--no-color", base, head])
+    if code != 0:
+        return NONE
+    hits: List[Hit] = []
+    more: Dict[str, int] = {}
+    common: Dict[str, int] = {}
+    seen: set = set()
+    for literal in removed_literals(diff)[:MAX_LITERALS]:
+        found = _grep(git, head, literal)
+        if NUMERIC.fullmatch(literal) and len(found) > MAX_HITS:
+            common[literal] = len(found)
+            continue
+        fresh = [h for h in found if (h.path, h.line) not in seen]
+        seen.update((h.path, h.line) for h in fresh)
+        hits += fresh[:MAX_HITS]
+        if len(fresh) > MAX_HITS:
+            more[literal] = len(fresh) - MAX_HITS
+    return Stale(hits, more, common)
+
+
+def describe(stale: Stale) -> List[str]:
+    lines = [f"{h.path}:{h.line}: old {h.literal!r} is still here: {h.text}" for h in stale.hits]
+    lines += [f"+{n} more test lines hold old {lit!r}" for lit, n in stale.more.items()]
+    lines += [f"{lit}: {n} test lines hold it, too common to list" for lit, n in stale.common.items()]
+    return lines

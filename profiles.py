@@ -38,6 +38,7 @@ class Profile:
     index: Optional[str]
     index_file: Optional[Path]
     folder: Path
+    repo: Optional[Path] = None
 
     def reviewer_prompt(self, header: bool) -> str:
         """The reviewer's standards and the scope clause for a header or an implementation."""

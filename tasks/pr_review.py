@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from tasks import kinds, pr_answers, pr_escalate, pr_pair, pr_rules, pr_verify
+from tasks import kinds, pr_answers, pr_escalate, pr_hand_check, pr_pair, pr_rules, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.projects import STDIO, Project, ProjectError, load_project, worker_matches
@@ -325,8 +325,9 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     keeps side A's copy as the record's task and side B's as pair_task: two
     first readers whose review takes both answers, or side B measured only
     under a rule without first_read. With fresh,
-    a read at the head that failed or was withdrawn before any review is
-    replaced, at most FRESH_READS times, and kept in earlier_reads."""
+    a read at the head that failed or was withdrawn before any review, or is
+    done but unanswered, is replaced, at most FRESH_READS times, and kept in
+    earlier_reads."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -336,7 +337,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         if not fresh:
             raise TaskError(f"#{number} at {pull['head'][:12]} already has a read: {path.name}")
         old = json.loads(path.read_text(encoding="utf-8"))
-        earlier = _earlier_reads(board, old)
+        earlier = _earlier_reads(board, proj, old)
     try:
         head = proj.resolve(pull["head"])
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
@@ -381,6 +382,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         if made:
             record["worktree"] = str(made)
         record.update(_tribunal_shadow(board, proj, number, record, old))
+        record.update(_shadow_copies(board, proj, number, record, old))
     if old is not None:
         _replaced(board, old, record, earlier)
     _save(path, record)
@@ -405,6 +407,32 @@ def _tribunal_shadow(board: Board, proj: Project, number: int, record: dict,
         entry = {"task_id": None, "error": f"{type(exc).__name__}: {exc}"}
         log.warning("#%s: no tribunal shadow copy: %s", number, entry["error"])
     return {"tribunal_shadow": {**entry, "checked_utc": _now()}}
+
+
+def _shadow_copies(board: Board, proj: Project, number: int, record: dict,
+                   old: Optional[dict]) -> dict:
+    """The record's shadow_copies (ADR-0056), one entry per worker pattern in
+    the project's shadow_readers: the replaced read's entry when it posted a
+    copy at this head, else tribunal_worker.copy's, with its post time. A
+    failure is logged as the entry's error and never stops the read."""
+    if not proj.shadow_readers:
+        return {}
+    kept = {e["pattern"]: e for e in (old or {}).get("shadow_copies") or [] if e.get("task_id")}
+    out = []
+    for pattern in proj.shadow_readers:
+        if pattern in kept:
+            out.append(kept[pattern])
+            continue
+        try:
+            from tasks import tribunal_worker
+            entry = tribunal_worker.copy(board, proj.name, number, record["task_id"], pattern)
+        except Exception as exc:  # noqa: BLE001
+            entry = {"task_id": None, "error": f"{type(exc).__name__}: {exc}"}
+            log.warning("#%s: no shadow copy for %s: %s", number, pattern, entry["error"])
+        now = _now()
+        out.append({"pattern": pattern, **entry, "checked_utc": now,
+                    **({"posted_utc": now} if entry["task_id"] else {})})
+    return {"shadow_copies": out}
 
 
 def _author_replies(gh: GitHub, number: int, pull: dict, records: List[dict],
@@ -434,20 +462,36 @@ def _delta_replies(proj: Project, records: List[dict], record: dict,
     return {"replies": [{k: r[k] for k in ("author", "created_utc", "text")} for r in sent]}
 
 
-def _earlier_reads(board: Board, record: dict) -> List[dict]:
+def unanswered(board: Board, proj: Project, record: dict) -> Optional[str]:
+    """Why a done read with no review yet would post a COMMENT that is no
+    approval, because its answer cannot be trusted (a blocker's check gave no
+    verdict, a quote was not checked, a changed file was left unnamed, no sign
+    the diff was read), else None; a failed read is not this, and nothing is posted."""
+    raw = pr_pair.view(board, proj, record)
+    if raw["state"] != DONE or record.get("review"):
+        return None
+    labeled = bool(FULL_READ_LABELS.intersection(record.get("labels") or []))
+    view, _ = pr_verify.apply(board, proj, record, raw, labeled, set())
+    event, why = decide(view)
+    return why if event == COMMENT else None
+
+
+def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
     """The record's earlier reads with its own added, when its read failed or
-    was withdrawn before any review and the head has fresh reads left."""
+    was withdrawn before any review, or is done but unanswered, and the head
+    has fresh reads left."""
     at = f"#{record['pr']} at {record['head'][:12]}"
     if record.get("review") or not record.get("task_id"):
         raise TaskError(f"{at} already has a review")
     view = {**board.peek(record["task_id"]), "state": pr_pair.state(board, record)}
-    if view["state"] not in (FAILED, WITHDRAWN):
-        raise TaskError(f"{at}: read {record['task_id']} is {view['state']}; only a failed "
-                        "or withdrawn read is replaced")
+    cannot = unanswered(board, proj, record)
+    if view["state"] not in (FAILED, WITHDRAWN) and not cannot:
+        raise TaskError(f"{at}: read {record['task_id']} is {view['state']}; only a failed, "
+                        "withdrawn or unanswered read is replaced")
     earlier = list(record.get("earlier_reads") or [])
     if len(earlier) >= FRESH_READS:
         raise TaskError(f"{at} already had {FRESH_READS} fresh reads")
-    why = view.get("failure") or (view.get("withdrawn") or {}).get("reason") or ""
+    why = cannot or view.get("failure") or (view.get("withdrawn") or {}).get("reason") or ""
     entry = {"task_id": record["task_id"], "state": view["state"], "why": why,
              "created_utc": record["created_utc"], "replaced_utc": _now()}
     if record.get("pair_task"):
@@ -569,31 +613,30 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            comment: Optional[str] = None, require_checks: bool = False,
            refuted: Optional[Dict[int, str]] = None,
            reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
-           read_by_hand: Optional[Tuple[List[str], str]] = None, full_read: bool = False) -> dict:
+           read_by_hand: Optional[Tuple[List[str], str]] = None, full_read: bool = False,
+           hand_gate: bool = False) -> dict:
     """Posts the review of the pull request's head once its task is answered;
     before that, returns the task's state. Confirmed findings replace a
     COMMENT posted for them; refuted findings replace a COMMENT or a
     REQUEST_CHANGES, and those refuted earlier at the head stay refuted; a
-    REQUEST_CHANGES stays posted unless a blocker was refuted. A re-read, its
-    task and each (concern, refuting item), replaces either whatever the
-    outcome (pr_reread). A full read by hand, (files or ["all"], how), kept at
-    the head (pr_rules.hand_read), or with full_read the answer of the full
-    read (pr_full_read), replaces the COMMENT of a safety or abi read in part;
-    one by hand also lifts that of files the note left unnamed (ADR-0054). A
-    comment reason turns an APPROVE into a COMMENT that states it, and never
-    raises an event. With require_checks, an APPROVE waits within `wait` for
-    every check to pass, raising NotGreen instead when one fails, is pending or none ran."""
+    REQUEST_CHANGES stays posted unless a blocker was refuted. A blocker a
+    hand check at the head refuted (pr_hand_check) is a concern; with
+    hand_gate, a blocker with no hand check there posts nothing and the
+    record comes back with it in hand_waiting. A re-read, its task and each
+    (concern, refuting item), replaces either whatever the outcome (pr_reread).
+    A full read by hand, (files or ["all"], how), kept at the head (pr_rules.hand_read), or
+    with full_read the answer of the full read (pr_full_read), replaces the COMMENT of a
+    safety or abi read in part; one by hand also lifts that of files the note left unnamed
+    (ADR-0054). A comment reason turns an APPROVE into a COMMENT that states it, and never
+    raises an event. With require_checks, an APPROVE waits within `wait` for every check to
+    pass, raising NotGreen instead when one fails, is pending or none ran."""
     if comment is not None and not comment.strip():
         raise TaskError("--comment needs the reason this is not an approval")
     until = time.monotonic() + wait
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
-    pull = _open_pull(gh, number)
+    pull, path, record = _at_head(board, proj, gh, number)
     head = pull["head"]
-    path = record_path(board, proj.github, number, head)
-    if not path.is_file():
-        raise TaskError(f"no read of #{number} at its head {head[:12]}: run pr-submit")
-    record = json.loads(path.read_text(encoding="utf-8"))
     confirmed, refuted = confirmed or {}, refuted or {}
     if record["review"] and not (confirmed or refuted or reread or read_by_hand or full_read):
         return record
@@ -606,13 +649,14 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     view, rows = pr_verify.apply(board, proj, record, raw, bool(labels), set(confirmed))
     view, gone, kept = pr_rules.refutations(board, view, record, refuted, confirmed)
+    view, rows, waits = pr_hand_check.gate(board, proj.github, record, view, rows, hand_gate)
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
     view, unnamed = pr_rules.lift_unnamed(view, hand)
     dropped = pr_rules.dropped(kept, reread)
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
-    if event is None:
-        return {**record, "state": view["state"]}
+    if event is None or waits:
+        return {**record, "state": view["state"], **({"hand_waiting": waits} if waits else {})}
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
     event, why, in_part, owner = _label_holds(view, labels, event, why,
@@ -643,6 +687,15 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     _note(record, note, escalated, owner)
     _save(path, record)
     return record
+
+
+def _at_head(board: Board, proj: Project, gh: GitHub, number: int) -> Tuple[dict, Path, dict]:
+    """The open pull request, and the path and record of the read at its head."""
+    pull = _open_pull(gh, number)
+    path = record_path(board, proj.github, number, pull["head"])
+    if not path.is_file():
+        raise TaskError(f"no read of #{number} at its head {pull['head'][:12]}: run pr-submit")
+    return pull, path, json.loads(path.read_text(encoding="utf-8"))
 
 
 def _lowered(event: str, why: str, comment: Optional[str]) -> Tuple[str, str]:

@@ -42,6 +42,38 @@ class LargeDiffTestCase(BoardTestCase):
         return task_id, self.board.claim(task_id, "lumo")
 
 
+class NoCommentsTests(LargeDiffTestCase):
+
+    def forbid(self, setting):
+        folder = self.tmp / "profile"
+        folder.mkdir(exist_ok=True)
+        (folder / "profile.json").write_text(json.dumps({"comments": setting}), encoding="utf-8")
+        data = json.loads(self.projects.read_text(encoding="utf-8"))
+        data["projects"]["demo"]["profile"] = "profile"
+        self.projects.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_a_project_that_forbids_comments_gives_every_claim_the_line_and_one_that_allows_them_does_not(self):
+        for setting, line in ((None, ""), ("allowed", ""), ("forbidden", kinds.NO_COMMENTS)):
+            with self.subTest(setting=setting):
+                if setting:
+                    self.forbid(setting)
+                for kind, payload, base in ((LD, {"base": self.base}, kinds.LARGE_DIFF_READ_INSTRUCTIONS),
+                                            ("second_read", {"findings": [{"claim": "c", "file": "core/a.cpp"}]},
+                                             kinds.SECOND_READ_INSTRUCTIONS)):
+                    task_id = self.board.submit(kind, "demo", self.head, payload)["task_id"]
+                    bundle = self.board.claim(task_id, f"w-{kind}-{setting}")
+                    self.assertEqual(bundle["instructions"], base + line)
+                    self.assertEqual(bundle["kind_version"], kinds.KINDS[kind]["version"])
+        self.assertEqual((kinds.SECOND_READ_VERSION, kinds.LARGE_DIFF_READ_VERSION), ("sr4", "ld10"))
+
+    def test_a_task_posted_under_the_earlier_versions_reads_them_without_the_line(self):
+        self.forbid("forbidden")
+        for kind, version, base in (("second_read", "sr3", kinds.SECOND_READ_INSTRUCTIONS),
+                                    (LD, "ld9", kinds.LARGE_DIFF_READ_INSTRUCTIONS)):
+            self.assertEqual(kinds.spec(kind, version)["instructions"], base)
+            self.assertEqual(kinds.spec(kind, version)["version"], version)
+
+
 class SubmitTests(LargeDiffTestCase):
 
     def test_submit_writes_the_diff_and_lists_the_changed_files_and_their_rules(self):

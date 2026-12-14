@@ -196,9 +196,20 @@ class ApproveAtGreenTests(PullTestCase):
             return lambda: pr_hand_check.record(self.board, "owner/demo", 5, self.head, body,
                                                 list(blockers))
 
+        def held(*rows):
+            def prepare():
+                path = pr_hand_check.path(self.board, "owner/demo", 5, self.head)
+                check = json.loads(path.read_text(encoding="utf-8"))
+                check["held"] = [{"finding": 0, "file": "core/a.cpp", "quote": "q", "claim": "c"}]
+                check["findings"] = [{"finding": 0, "verdict": v} for v in rows]
+                path.write_text(json.dumps(check), encoding="utf-8")
+            return prepare
+
         cases = {
             "no record": (lambda: pr_hand_check.path(self.board, "owner/demo", 5,
                                                      self.head).unlink(), "no hand check"),
+            "a held blocker unchecked": (held(), "not refuted by hand: findings 0"),
+            "a held blocker confirmed": (held(pr_hand_check.CONFIRMED), "findings 0"),
             "an open blocker": (record(blockers=["core/a.cpp:2 never resets"]),
                                 "core/a.cpp:2 never resets"),
             "another body": (record(body="Hand-checked: something else."), "not the body"),

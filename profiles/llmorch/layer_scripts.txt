@@ -1,0 +1,3 @@
+FILE LAYER: scripts (standalone scripts)
+- A command-line script reports to stderr and exits nonzero on failure
+- subprocess takes an argument list, text files name encoding utf-8

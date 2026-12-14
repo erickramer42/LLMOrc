@@ -45,6 +45,7 @@ attempts and retries apart, and checks the registered exits.
 """
 
 import argparse
+import contextlib
 import json
 import math
 import sys
@@ -63,6 +64,7 @@ from config import CHARS_PER_TOKEN_FLOOR, MODELS, NUM_CTX, NUM_PREDICT, TEMPERAT
 from diff_reader import IDENT
 from eval_harness import replay
 from eval_harness.common import load_records, read_input, reviewer_status
+from gpu_run import live_run
 
 # The repair call
 # Model-facing text of the repair versions, which no debate sends;
@@ -822,8 +824,9 @@ def main(argv: Optional[List[str]] = None) -> None:
         parser.error("ceiling calls no model and takes no --variant")
     sys.stdout.reconfigure(encoding="utf-8")
     if args.command == "run":
-        for set_name in (("corpus", "bridge") if args.pilot else (args.set,)):
-            run(set_name, args.dry, args.variant or "v12", PILOT if args.pilot else None)
+        with contextlib.nullcontext() if args.dry else live_run():
+            for set_name in (("corpus", "bridge") if args.pilot else (args.set,)):
+                run(set_name, args.dry, args.variant or "v12", PILOT if args.pilot else None)
     elif args.command == "pilot":
         print_pilot(pilot(args.variant or "v13"))
     elif args.command == "ceiling":

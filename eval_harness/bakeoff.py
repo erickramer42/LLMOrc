@@ -5,6 +5,7 @@ import argparse
 import time
 
 from eval_harness.raw_call import review
+from gpu_run import live_run
 from review_fixtures import ABI_TYPE_LEAK, CANFD_BUFFER_OVERFLOW, CLEAN_ABI_HEADER
 from reviewer_prompt import (REVIEWER_SYSTEM, HEADER_SCOPE_CLAUSE,
                              IMPL_SCOPE_CLAUSE, PROMPT_VERSION)
@@ -103,5 +104,6 @@ if __name__ == "__main__":
                         help="Models to compare (e.g. laguna-xs-2.1 gemma4:12b)")
     args = parser.parse_args()
 
-    for m in args.models:
-        run(m)
+    with live_run():
+        for m in args.models:
+            run(m)

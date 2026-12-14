@@ -1,4 +1,4 @@
-"""A pull request's failing CI jobs, read through gh with GET only (ADR-0027); the rest is pure."""
+"""A pull request's, workflow run's or commit's failing CI jobs, read through gh with GET only (ADR-0027); the rest is pure."""
 
 import json
 import os
@@ -7,7 +7,7 @@ import subprocess
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
-from agent_tools import build_log, ctest_log, pytest_log, unittest_log
+from agent_tools import build_log, ci_found, ctest_log, pytest_log, unittest_log
 from agent_tools.logtext import clean_lines, shorten
 from agent_tools.unittest_log import _RUNNER_ROOT
 from tasks.pr_github import PASSED_CHECKS, newest_workflow_runs
@@ -18,11 +18,13 @@ ERRORS_BYTES = 1024
 INFRA, REFUSAL, REAL, ROLLUP, OTHER = "infra", "refusal", "real", "rollup", "other"
 NO_LOGS = "no logs"
 NO_RUNS = 3
-FORMS = "a pull request as N, #N or its URL, or a workflow run as its id or URL"
+FORMS = ("a pull request as N, #N or its URL, a workflow run as its id or URL, or a commit as a sha "
+         "(7 to 40 hex digits) or its URL")
 
 _NUMBER = re.compile(r"#?(\d+)")
-_URL = re.compile(r"https?://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/(?P<kind>pull|actions/runs)/"
-                  r"(?P<n>\d+)(?:[/?#].*)?")
+_URL = re.compile(r"https?://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/(?P<kind>pull|actions/runs|commit)/"
+                  r"(?P<n>[0-9a-fA-F]+)(?:[/?#].*)?")
+_SHA = re.compile(r"(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}")
 
 _EXIT = re.compile(r"^Process completed with exit code \d+\.?\s*$")
 _ERROR = re.compile(r"^##\[error\](?P<msg>.*)$")
@@ -53,15 +55,21 @@ class Target:
     number: int
     repo: str | None = None
     run: bool = False
+    sha: str = ""
 
 
 def target(text: str) -> Target:
-    """The pull request or workflow run a ci argument names."""
-    plain = _NUMBER.fullmatch(text.strip())
+    """The pull request, workflow run or commit a ci argument names."""
+    text = text.strip()
+    plain = _NUMBER.fullmatch(text)
     if plain:
         return Target(int(plain.group(1)))
-    url = _URL.fullmatch(text.strip())
-    if url:
+    if _SHA.fullmatch(text.lower()):
+        return Target(0, sha=text.lower())
+    url = _URL.fullmatch(text)
+    if url and url["kind"] == "commit" and _SHA.fullmatch(url["n"].lower()):
+        return Target(0, url["repo"], sha=url["n"].lower())
+    if url and url["kind"] != "commit" and url["n"].isdigit():
         return Target(int(url["n"]), url["repo"], url["kind"] != "pull")
     raise CiError(f"{text!r} is not {FORMS}; for a branch, `gh pr list --head <branch>` "
                   "gives its pull request's number")
@@ -77,6 +85,7 @@ class Job:
     line: str
     context: list[str] = field(default_factory=list)
     tests: list[str] = field(default_factory=list)
+    found: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -103,6 +112,7 @@ class Report:
     context_cut: int = 0
     repo: str = ""
     notes: list[str] = field(default_factory=list)
+    label: str = ""
 
 
 class Gh:
@@ -133,7 +143,7 @@ class Gh:
             out = self._call(args)
         stderr = (out.stderr or b"").decode("utf-8", "replace").strip()
         if out.returncode != 0:
-            if (log or missing) and "HTTP 404" in stderr:
+            if (log or missing) and ("HTTP 404" in stderr or "No commit found" in stderr):
                 return None
             raise CiError(f"gh api GET {path} failed: {stderr[:300] or out.returncode}")
         self.read_bytes += len(out.stdout or b"")
@@ -143,7 +153,17 @@ class Gh:
         return json.loads((self.get(path, missing=missing) or b"null").decode("utf-8"))
 
 
-def _run_pull(gh: Gh, run: dict) -> int:
+class NoPull(CiError):
+    """A workflow run no pull request owns (a push to main, a dispatch)."""
+
+    def __init__(self, gh: "Gh", run: dict, notes: list[str]):
+        branch = run.get("head_branch") or "?"
+        super().__init__(f"workflow run {run.get('id')} on {branch} belongs to no pull request; "
+                         f"`gh run view {run.get('id')} --log-failed` reads it")
+        self.gh, self.run, self.notes = gh, run, notes
+
+
+def _run_pull(gh: Gh, run: dict, notes: list[str]) -> int:
     """The pull request a workflow run belongs to: the one GitHub lists on
     the run, else the newest one whose head is the run's branch."""
     listed = run.get("pull_requests") or []
@@ -156,8 +176,7 @@ def _run_pull(gh: Gh, run: dict) -> int:
                         "&state=all&per_page=1") or []
         if found:
             return int(found[0]["number"])
-    raise CiError(f"workflow run {run.get('id')} on {branch or '?'} belongs to no pull request; "
-                  f"`gh run view {run.get('id')} --log-failed` reads it")
+    raise NoPull(gh, run, notes)
 
 
 def locate(ghs: list[Gh], tgt: Target) -> tuple[Gh, dict, list[str], bool]:
@@ -171,11 +190,22 @@ def locate(ghs: list[Gh], tgt: Target) -> tuple[Gh, dict, list[str], bool]:
             return gh, pull, notes, False
         run = gh.json(f"actions/runs/{tgt.number}", missing=True)
         if run is not None:
-            number = _run_pull(gh, run)
+            number = _run_pull(gh, run, notes)
             notes.append(f"run {tgt.number} is pull request {number}'s")
             return gh, gh.json(f"pulls/{number}"), notes, True
     what = "workflow run" if tgt.run else "pull request or workflow run"
     raise CiError(f"no {what} {tgt.number} in {' or '.join(g.name for g in ghs)}; pass --repo "
+                  "OWNER/NAME or --project NAME, or run from the project's checkout")
+
+
+def locate_commit(ghs: list[Gh], tgt: Target) -> tuple[Gh, str, list[str]]:
+    """The first repository holding the commit, with its full sha and how it was found."""
+    for i, gh in enumerate(ghs):
+        commit = gh.json(f"commits/{tgt.sha}", missing=True)
+        if commit and commit.get("sha"):
+            notes = [f"not in {ghs[0].name}; read from {gh.name}, the default project"] if i else []
+            return gh, commit["sha"], notes
+    raise CiError(f"no commit {tgt.sha} in {' or '.join(g.name for g in ghs)}; pass --repo "
                   "OWNER/NAME or --project NAME, or run from the project's checkout")
 
 
@@ -302,10 +332,12 @@ def digest_job(job: dict, text: str | None, other_failing: list[str]) -> Job:
     kind = classify(job, step, lines, line, source, other_failing)
     if not line:
         line = f"job {job.get('conclusion')}" + (f" at step {step}" if step else "")
-    tests = [r.name for r in ctest_log.parse([_MARKER.sub("", x) for x in lines]).failures()]
+    plain = [_MARKER.sub("", x) for x in lines]
+    tests = [r.name for r in ctest_log.parse(plain).failures()]
     return Job(job.get("name") or "?", job.get("id") or 0, job.get("conclusion") or "?",
                step, kind, shorten(line, 220),
-               [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in context], tests)
+               [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in context], tests,
+               [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in ci_found.failing_lines(plain)])
 
 
 def _failing(job: dict) -> bool:
@@ -348,7 +380,7 @@ def fit_context(rep: Report, budget: int) -> None:
     """Keep the jobs' context lines, in order, while the job lines and the
     context together stay within the budget; count the jobs that lost any."""
     jobs = [j for f in rep.flows for j in f.jobs]
-    left = budget - sum(len(_headline(j, True)) + 1 for j in jobs)
+    left = budget - sum(len(_headline(j, True)) + 1 + sum(len(x) + 7 for x in j.found) for j in jobs)
     for job in jobs:
         kept = []
         for line in job.context:
@@ -368,13 +400,46 @@ def report(gh: Gh, number: int, superseded: bool = False, pull: dict | None = No
         raise CiError(f"pull request {number} has no head branch")
     runs = (gh.json(f"actions/runs?branch={quote(head['ref'], safe='')}&per_page=100")
             or {}).get("workflow_runs") or []
+    return Report(int(number), pull.get("state") or "?", head["ref"], head.get("sha") or "",
+                  read_flows(gh, runs, superseded), repo=gh.name, notes=list(notes or []))
+
+
+def read_flows(gh: Gh, runs: list[dict], superseded: bool) -> list[Flow]:
     found = flows(runs)
     for flow in found:
         settled = flow.newest.get("status") == "completed"
         if flow.red is not None and (flow.red_now or superseded or not settled):
             flow.jobs, flow.more_jobs = run_jobs(gh, flow.red)
-    return Report(int(number), pull.get("state") or "?", head["ref"], head.get("sha") or "", found,
-                  repo=gh.name, notes=list(notes or []))
+    return found
+
+
+def report_run(gh: Gh, run: dict, notes: list[str]) -> Report:
+    """A workflow run no pull request owns, read alone."""
+    notes = notes + [f"run {run.get('id')} belongs to no pull request"]
+    return Report(0, "", run.get("head_branch") or "?", run.get("head_sha") or "",
+                  read_flows(gh, [run], False), repo=gh.name, notes=notes,
+                  label=f"run {run.get('id')}")
+
+
+def report_commit(gh: Gh, sha: str, notes: list[str]) -> Report:
+    """Every workflow run at one commit (a push to main, for one)."""
+    runs = (gh.json(f"actions/runs?head_sha={sha}&per_page=100") or {}).get("workflow_runs") or []
+    branch = next((r.get("head_branch") for r in runs if r.get("head_branch")), None)
+    return Report(0, "", branch or "?", sha, read_flows(gh, runs, False), repo=gh.name,
+                  notes=notes, label=f"commit {sha[:8]}")
+
+
+def read(ghs: list[Gh], tgt: Target, superseded: bool = False) -> Report:
+    """The CI of whatever the target names: a commit's runs, a pull request's, or
+    a run's, through its pull request when it has one."""
+    if tgt.sha:
+        gh, sha, notes = locate_commit(ghs, tgt)
+        return report_commit(gh, sha, notes)
+    try:
+        gh, pull, notes, by_run = locate(ghs, tgt)
+    except NoPull as exc:
+        return report_run(exc.gh, exc.run, exc.notes)
+    return report(gh, pull.get("number") or tgt.number, superseded or by_run, pull, notes)
 
 
 def status(rep: Report) -> int:
@@ -396,13 +461,16 @@ def _at(run: dict, head: str) -> str:
 def describe(rep: Report, errors: bool = False) -> list[str]:
     red = sum(f.red_now for f in rep.flows)
     running = sum(f.newest.get("status") != "completed" for f in rep.flows)
-    closed = "" if rep.state == "open" else f" ({rep.state})"
-    out = [f"ci #{rep.number}{closed} {rep.branch} at {rep.head[:12]}: {len(rep.flows)} workflows, "
-           f"{red} red now, {running} running"]
+    closed = "" if rep.state in ("open", "") else f" ({rep.state})"
+    out = [f"ci {rep.label or f'#{rep.number}'}{closed} {rep.branch} at {rep.head[:12]}: "
+           f"{len(rep.flows)} workflows, {red} red now, {running} running"]
     out.extend(f"({note})" for note in rep.notes)
     if not rep.flows:
-        out.append(f"no workflow runs yet on {rep.branch}: CI has not started; ask again once "
-                   f"`gh run list --branch {rep.branch}` lists a run")
+        commit = rep.label.startswith("commit")
+        where = f"commit {rep.head[:12]}" if commit else rep.branch
+        listing = f"--commit {rep.head}" if commit else f"--branch {rep.branch}"
+        out.append(f"no workflow runs yet on {where}: CI has not started; ask again once "
+                   f"`gh run list {listing}` lists a run")
     for flow in rep.flows:
         new = flow.newest
         line = f"{flow.name}: {_state(new)}, run {new.get('id')} at {_at(new, rep.head)}"
@@ -411,8 +479,10 @@ def describe(rep: Report, errors: bool = False) -> list[str]:
                      f"{_at(flow.red, rep.head)}) is superseded by it")
         out.append(line)
         for job in flow.jobs:
-            out.append(_headline(job, errors))
-            out.extend(f"    | {x}" for x in job.context if errors)
+            headline = _headline(job, errors)
+            out.append(headline)
+            out.extend(f"    > {x}" for x in job.found if x not in headline)
+            out.extend(f"    | {x}" for x in job.context if errors and x not in job.found)
         if flow.more_jobs:
             out.append(f"  ... {flow.more_jobs} more failed jobs not read")
         if flow.superseded and not flow.jobs:
@@ -423,13 +493,14 @@ def describe(rep: Report, errors: bool = False) -> list[str]:
 
 
 def as_json(rep: Report, errors: bool = False) -> dict:
-    out = {"pull": rep.number, "repo": rep.repo, "notes": rep.notes, "state": rep.state,
+    out = {"pull": rep.number or None, "repo": rep.repo, "notes": rep.notes, "state": rep.state,
            "branch": rep.branch, "head": rep.head,
            "workflows": [{"name": f.name, "newest": _brief(f.newest), "red": _brief(f.red),
                           "superseded": f.superseded, "red_now": f.red_now,
                           "jobs": [_job_json(j, errors) for j in f.jobs],
                           "more_jobs": f.more_jobs}
                          for f in rep.flows]}
+    out |= {"target": rep.label} if rep.label else {}
     return out | {"context_cut": rep.context_cut} if errors else out
 
 

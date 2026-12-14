@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -14,7 +15,9 @@ for p in (TESTS.parent, TESTS):
 
 import requests  # noqa: E402
 
+import agent_client  # noqa: E402
 import debate  # noqa: E402
+import gpu_guard  # noqa: E402
 import indexer  # noqa: E402
 from support import ENGINEER_CLEAN, REVIEWER_CLEAN, NoSleep, fake_ollama  # noqa: E402
 from tasks import __main__ as cli, kinds, tribunal_worker  # noqa: E402
@@ -139,9 +142,59 @@ class TribunalWorkerTests(BoardTestCase, NoSleep):
     def test_the_command_exits_1_when_the_claim_was_released(self):
         self.post()
         with fake_ollama(*[requests.exceptions.Timeout("read timed out")] * 3), \
+                mock.patch.object(agent_client, "unload_models"), \
                 mock.patch.object(cli, "Board", return_value=self.board), \
-\
                 redirect_stdout(io.StringIO()) as printed:
             status = cli.main(["tribunal-worker", "--project", "demo"])
         self.assertEqual(status, 1)
         self.assertEqual(json.loads(printed.getvalue())["read"]["outcome"], "released")
+
+    def command(self):
+        with mock.patch.object(cli, "Board", return_value=self.board), \
+                redirect_stdout(io.StringIO()) as printed:
+            status = cli.main(["tribunal-worker", "--project", "demo"])
+        return status, json.loads(printed.getvalue())
+
+    def test_the_command_unloads_its_models_when_the_pass_ends_whatever_the_outcome(self):
+        timeout = requests.exceptions.Timeout("read timed out")
+        for why, replies in [("done", [REVIEWER_CLEAN, ENGINEER_CLEAN]),
+                             ("released", [timeout] * 3)]:
+            with self.subTest(why=why):
+                task_id = self.post()
+                with fake_ollama(*replies), \
+                        mock.patch.object(agent_client, "unload_models") as unload:
+                    status, out = self.command()
+                self.assertEqual(out["read"]["outcome"], why)
+                unload.assert_called_once_with()
+                if why == "done":
+                    continue
+                self.board.withdraw(task_id, "next case")
+        with mock.patch.object(tribunal_worker, "run_once", side_effect=OSError("disk full")), \
+                mock.patch.object(agent_client, "unload_models") as unload, \
+                self.assertRaises(OSError):
+            self.command()
+        unload.assert_called_once_with()
+
+    def test_a_pass_by_day_with_the_gpu_busy_exits_without_claiming(self):
+        task_id = self.post()
+        lock = self.tmp / "verify.lock"
+        lock.write_text("1", encoding="utf-8")
+        guard = gpu_guard.parse({"lock": str(lock), "quiet_seconds": 0})
+        with fake_ollama() as post, mock.patch.dict(os.environ, {gpu_guard.ENV_OFF: ""}), \
+                mock.patch.object(gpu_guard, "load", return_value=guard), \
+                mock.patch.object(agent_client, "unload_models") as unload:
+            status, out = self.command()
+        self.assertEqual((status, out["quiet"], out["read"]), (0, False, None))
+        self.assertIn("verify.lock", out["why"])
+        self.assertEqual(post.call_count, 0)
+        unload.assert_not_called()
+        self.assertEqual(self.record(task_id)["state"], "open")
+        self.assertEqual(self.record(task_id)["attempts"], [])
+        lock.unlink()
+        with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN), \
+                mock.patch.dict(os.environ, {gpu_guard.ENV_OFF: ""}), \
+                mock.patch.object(gpu_guard, "load", return_value=guard), \
+                mock.patch.object(agent_client, "unload_models") as unload:
+            status, out = self.command()
+        self.assertEqual(out["read"]["outcome"], "done")
+        unload.assert_called_once_with()

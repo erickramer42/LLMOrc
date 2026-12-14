@@ -1,0 +1,8 @@
+﻿2026-12-13T21:02:34.9273893Z Current runner version: '2.338.2'
+2026-12-13T21:02:34.9294957Z ##[group]Runner Image Provisioner
+2026-12-13T21:03:06.6437220Z ##[group]Run $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+2026-12-13T21:03:06.6437633Z [36;1m$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `[0m
+2026-12-13T21:14:50.2631075Z tidy        FAIL  1 listed function(s) of scripts/tidy-size-baseline.txt grew (lines/complexity, "-" within the threshold):
+2026-12-13T21:14:50.2857439Z   cli/usage.cpp  usage  273/- -> 282/-
+2026-12-13T21:14:50.2940284Z   a listed function only shrinks: cut it back, or split it (a commit of moves)
+2026-12-13T21:14:50.3695817Z ##[error]Process completed with exit code 1.

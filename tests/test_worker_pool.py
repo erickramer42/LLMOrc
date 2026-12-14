@@ -33,13 +33,21 @@ class FakeCli:
     each answer an {items, note} dict, a raw reply string, a result dict or an
     exception. With hold, each call waits up to 5 s for a second one."""
 
-    def __init__(self, *answers, hold=False):
+    def __init__(self, *answers, hold=False, credit=None):
         self.answers, self.calls, self.hold = list(answers), [], hold
+        self.checks, self.credit = [], credit
         self.lock, self.in_flight, self.peak = threading.Lock(), 0, 0
         self.pair = threading.Event()
 
     def __call__(self, args, input=None, capture_output=True, cwd=None, env=None,
                  timeout=None, check=False):
+        if input == b"ok":
+            self.checks.append(list(args))
+            if isinstance(self.credit, Exception):
+                raise self.credit
+            return self.credit or SimpleNamespace(returncode=0, stdout=json.dumps({
+                "is_error": False, "result": "ok", "num_turns": 1, "total_cost_usd": 0.0,
+                "modelUsage": {args[-1]: {}}}).encode(), stderr=b"")
         with self.lock:
             self.calls.append({"args": args, "input": input.decode("utf-8"), "cwd": cwd,
                                "env": env, "empty": not any(Path(cwd).iterdir())})
@@ -252,7 +260,7 @@ class PoolTests(PullTestCase):
         with self.assertRaises(kinds.PayloadError):
             kinds.note(long)
 
-    def test_a_failed_worker_sends_nothing_leaves_the_claim_and_its_spend_is_counted(self):
+    def test_a_failed_worker_sends_nothing_reopens_the_read_and_its_spend_is_counted(self):
         wrong = {"is_error": False, "result": "{}", "modelUsage": {LIGHT: {}}}
         fixed = (worker_pool.FAILED_CALL_USD, True)
         ledger = pool_budget.ledger_path(self.board, "demo")
@@ -276,9 +284,9 @@ class PoolTests(PullTestCase):
                 health = self.run_pool(FakeCli(answer))
                 self.assertEqual(health["last_pass"]["result"], pr_service.ERROR)
                 self.assertIn(why, health["last_pass"]["errors"][0])
-                self.assertIn("the claim is left to lapse", health["last_pass"]["errors"][0])
+                self.assertIn("the read is reopened for the next pass", health["last_pass"]["errors"][0])
                 task = self.record(task_id)
-                self.assertEqual((task["state"], task["attempts"]), ("claimed", []))
+                self.assertEqual((task["state"], task["attempts"]), ("open", []))
                 rows = pool_budget.entries(ledger)[len(before):]
                 self.assertEqual([(e["task_id"], e["cost_usd"], e["estimated"]) for e in rows],
                                  [(task_id, *spend)] if spend else [])
@@ -287,7 +295,7 @@ class PoolTests(PullTestCase):
                 self.board.withdraw(task_id, "next case")
         self.assertEqual(health["errors_in_a_row"], 10)
         log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
-        self.assertIn("timed out after 1800s; the claim is left to lapse; 0 turns, $6.00 estimated",
+        self.assertIn("timed out after 1800s; the read is reopened for the next pass; 0 turns, $6.00 estimated",
                       log)
 
     def test_the_day_budget_warns_once_then_holds_strong_reads_then_claims_nothing(self):
@@ -421,6 +429,28 @@ class PoolTests(PullTestCase):
                 self.assertIn(f"returned to every worker ({why}): {read}", log)
                 self.board.claim(read, "stdio")
                 self.board.submit_result(read, "stdio", [], NOTE)
+
+    def test_a_reserved_read_unclaimed_past_the_stale_minutes_is_read_and_told_once(self):
+        inbox = self.tmp / "home" / "inbox.json"
+        inbox.parent.mkdir(parents=True, exist_ok=True)
+        inbox.write_text(json.dumps({"socket": "pipe-1", "token": "t"}), encoding="utf-8")
+        self.configure(pool=POOL, notify={"inbox_file": str(inbox)})
+        sent = []
+        send = lambda address, data: sent.append([json.loads(x)["message"]["content"]
+                                                  for x in data.splitlines()[1:]])
+        answer = {"items": [], "note": NOTE}
+        with mock.patch.object(pr_notify, "send", side_effect=send):
+            with at(0):
+                read = self.post(21)
+                self.board.reserve(read, ["stdio*"])
+            for minutes, state in ((14, "open"), (15, "done")):
+                with at(minutes):
+                    self.run_pool(FakeCli(answer))
+                    self.assertEqual(self.board.peek(read)["state"], state)
+        self.assertEqual(sent, [[f"#21 at {self.head[:12]}: unclaimed 15 minutes, so the pool "
+                                 f"reads it ({read})"]])
+        log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
+        self.assertIn(f"unclaimed 15 minutes, so the pool reads it ({read})", log)
 
     def test_at_most_max_reads_run_at_once(self):
         tasks = [self.post(n) for n in (6, 7, 8)]

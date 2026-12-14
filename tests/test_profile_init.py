@@ -62,6 +62,8 @@ class ProfileInitTests(unittest.TestCase):
         taxonomy = (TOY_PROFILE / "reviewer.txt").read_text(encoding="utf-8")
         self.assertTrue((folder / "reviewer.txt").read_text(encoding="utf-8").endswith(
             taxonomy[taxonomy.index("OUTPUT TAXONOMY"):]))
+        header = (folder / "transcript_header.txt").read_bytes()
+        self.assertTrue(header.endswith(b"=\n") and not header.endswith(b"\n\n"))
 
     def test_a_draft_line_refuses_to_load_until_edited(self):
         self.assertEqual(self.cli(str(TOY), "--name", "probe"), 0)

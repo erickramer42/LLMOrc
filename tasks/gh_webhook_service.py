@@ -1,0 +1,316 @@
+"""One supervisor that keeps the gh-webhook listener and gh webhook forward running with a saved secret, and the scheduled tasks that start it (ADR-0085); no model."""
+
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+from tasks import gh_webhook, pr_ci, pr_review, pr_service
+from tasks.board import Board, TaskError
+
+EVENTS = "workflow_run,check_suite,pull_request,pull_request_review,push"
+BACKOFF_FIRST = 5
+BACKOFF_MAX = 300
+STEADY = 120
+BEAT = 30
+TAIL = 300
+DOWN_MINUTES = 15
+REPEAT_MINUTES = 10
+FALLBACK_MINUTES = 15
+FRESH_MINUTES = 2
+TR_MAX = 261
+RUN_TASKS = Path(__file__).resolve().parent.parent / "scripts" / "run_tasks.py"
+LISTENER, FORWARDER = "listener", "forwarder"
+WINDOWS = os.name == "nt"
+
+
+def _file(board: Board, project: str, suffix: str) -> Path:
+    return pr_ci._file(board, project, suffix)
+
+
+def secret_path(board: Board, project: str) -> Path:
+    return _file(board, project, "webhook.secret")
+
+
+def state_path(board: Board, project: str) -> Path:
+    return _file(board, project, "webhook_service.json")
+
+
+def log_path(board: Board, project: str) -> Path:
+    return _file(board, project, "webhook_service.log")
+
+
+def _stamp(now: datetime) -> str:
+    return now.astimezone().isoformat(timespec="seconds")
+
+
+def secret(path: Path) -> str:
+    """The signing secret kept in the file, written once from the system's random source."""
+    try:
+        got = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        got = ""
+    if got:
+        return got
+    got = secrets.token_hex(32)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        f.write(got + "\n")
+    return got
+
+
+@dataclass
+class Child:
+    name: str
+    argv: List[str]
+    env: Dict[str, str]
+    out: Path
+    proc: Optional[object] = None
+    started: Optional[datetime] = None
+    due: Optional[datetime] = None
+    failures: int = 0
+    restarts: int = 0
+    last_exit: Optional[int] = None
+    since: Optional[datetime] = None
+
+
+class Supervisor:
+    """Starts each child, restarts one that exits after a delay that doubles while it keeps
+    exiting soon, logs every start and exit, and keeps a state file the health check reads."""
+
+    def __init__(self, children: List[Child], state: Path, log: Path, redact: List[str],
+                 popen: Callable = subprocess.Popen,
+                 now: Callable[[], datetime] = lambda: datetime.now().astimezone()):
+        self.children, self.state, self.log, self.redact = children, state, log, redact
+        self.popen, self.now = popen, now
+        self.beat: Optional[datetime] = None
+
+    def _say(self, now: datetime, line: str) -> None:
+        for text in self.redact:
+            line = line.replace(text, "[secret]")
+        pr_service.append_log(self.log, [f"{_stamp(now)} {pr_service.redact(line, '')}"])
+
+    def _tail(self, child: Child) -> str:
+        try:
+            lines = child.out.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+        except OSError:
+            return ""
+        return lines[-1][-TAIL:] if lines else ""
+
+    def _start(self, child: Child, now: datetime) -> None:
+        try:
+            child.out.parent.mkdir(parents=True, exist_ok=True)
+            with open(child.out, "wb") as out:
+                child.proc = self.popen(
+                    child.argv, env=child.env, stdin=subprocess.DEVNULL, stdout=out,
+                    stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError as exc:
+            child.proc = None
+            self._down(child, now, None, f"start {child.name} failed: {exc}")
+            return
+        child.started, child.since = now, now
+        self._say(now, f"start {child.name} pid {getattr(child.proc, 'pid', 0)}")
+        self._write(now)
+
+    def _down(self, child: Child, now: datetime, code: Optional[int], line: str) -> None:
+        ran = (now - child.started).total_seconds() if child.started else 0
+        child.failures = 0 if ran >= STEADY else child.failures
+        delay = min(BACKOFF_FIRST * 2 ** child.failures, BACKOFF_MAX)
+        child.failures += 1
+        child.restarts += 1
+        child.last_exit, child.proc, child.started = code, None, None
+        child.due, child.since = now + timedelta(seconds=delay), now
+        tail = self._tail(child)
+        self._say(now, f"{line}; restart in {delay}s" + (f": {tail}" if tail else ""))
+        self._write(now)
+
+    def step(self) -> None:
+        """Notices each exit and starts each child that is due; writes the state every BEAT seconds."""
+        now = self.now()
+        for child in self.children:
+            if child.proc is not None:
+                code = child.proc.poll()
+                if code is None:
+                    continue
+                ran = int((now - child.started).total_seconds()) if child.started else 0
+                self._down(child, now, code, f"exit {child.name} code {code} after {ran}s")
+            if child.proc is None and (child.due is None or now >= child.due):
+                self._start(child, now)
+        if self.beat is None or (now - self.beat).total_seconds() >= BEAT:
+            self._write(now)
+
+    def _write(self, now: datetime) -> None:
+        self.beat = now
+        kids = {c.name: {"state": "up" if c.proc is not None else "down", "since": _stamp(c.since or now),
+                         "restarts": c.restarts, "last_exit": c.last_exit} for c in self.children}
+        self.state.parent.mkdir(parents=True, exist_ok=True)
+        pr_ci.write_file(self.state, json.dumps({"supervisor": _stamp(now), "pid": os.getpid(),
+                                                 "children": kids}, indent=2))
+
+    def stop(self) -> None:
+        """Ends each running child, kills one that ignores it, and removes the state file: a clean stop is a deliberate one."""
+        now = self.now()
+        for child in self.children:
+            if child.proc is None:
+                continue
+            child.proc.terminate()
+            try:
+                child.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.proc.kill()
+            self._say(now, f"stop {child.name}")
+            child.proc = None
+        self.state.unlink(missing_ok=True)
+
+    def run(self, sleep: Callable[[float], None] = time.sleep) -> None:
+        try:
+            while True:
+                self.step()
+                sleep(1.0)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self.stop()
+
+
+def children(board: Board, project: str, github: str, port: int, key: str, gh: str) -> List[Child]:
+    base = dict(os.environ, NO_COLOR="1")
+    listener = [sys.executable, str(RUN_TASKS), "gh-webhook", "--project", project, "--port", str(port)]
+    forward = [gh, "webhook", "forward", f"--events={EVENTS}", f"--repo={github}",
+               f"--url=http://{gh_webhook.HOST}:{port}/", f"--secret={key}"]
+    return [Child(LISTENER, listener, dict(base, **{gh_webhook.SECRET_VAR: key}),
+                  _file(board, project, "webhook_listener.out")),
+            Child(FORWARDER, forward, base, _file(board, project, "webhook_forwarder.out"))]
+
+
+def serve(board: Board, project: str, port: int) -> int:
+    """Supervises until interrupted; a second copy finds the lock held and exits at once."""
+    try:
+        with pr_service.lock(_file(board, project, "webhook_service.lock")):
+            proj = pr_review.github_project(board, project)
+            gh = shutil.which("gh")
+            if not gh:
+                raise TaskError("gh is not on PATH; install it and its webhook extension "
+                                "(gh extension install cli/gh-webhook)")
+            key = secret(secret_path(board, project))
+            token = pr_service.token()
+            print(json.dumps({"supervising": proj.github, "port": port, "log": str(log_path(board, project))}),
+                  flush=True)
+            Supervisor(children(board, project, proj.github, port, key, gh), state_path(board, project),
+                       log_path(board, project), [key, token] if token else [key]).run()
+    except pr_service.Busy as exc:
+        print(json.dumps({"skipped": str(exc)}))
+    return 0
+
+
+def forwarder_problem(board: Board, project: str, now: datetime, minutes: float = DOWN_MINUTES) -> Optional[str]:
+    """Why the forwarder has been down more than the minutes, with the fix, else None; None when no supervisor ever ran."""
+    state = pr_ci.read_json(state_path(board, project))
+    if not state:
+        return None
+    where = log_path(board, project).name
+    try:
+        beat = datetime.fromisoformat(str(state.get("supervisor")))
+        fwd = (state.get("children") or {}).get(FORWARDER) or {}
+        went = datetime.fromisoformat(str(fwd.get("since")))
+    except ValueError:
+        return f"{state_path(board, project).name} is unreadable: delete it and run python -m tasks gh-webhook-service --project {project}"
+    if now - beat > timedelta(minutes=minutes):
+        return (f"the webhook supervisor wrote nothing for {int((now - beat).total_seconds() // 60)} minutes "
+                f"(last at {_stamp(beat)}), so the gh webhook forwarder is down: start it with "
+                f"python -m tasks gh-webhook-service --project {project}")
+    if fwd.get("state") == "down" and now - went > timedelta(minutes=minutes):
+        return (f"the gh webhook forwarder has been down {int((now - went).total_seconds() // 60)} minutes "
+                f"(since {_stamp(went)}, last exit {fwd.get('last_exit')}); {where} says why")
+    return None
+
+
+def pass_path(board: Board, project: str) -> Path:
+    return _file(board, project, "ci_watch.json")
+
+
+def last_pass(board: Board, project: str) -> Optional[datetime]:
+    """When the last complete ci-watch pass began, else None."""
+    try:
+        return datetime.fromisoformat(str(pr_ci.read_json(pass_path(board, project)).get("last")))
+    except ValueError:
+        return None
+
+
+def covered(board: Board, project: str, now: datetime, last: Optional[datetime]) -> Optional[str]:
+    """Why a ci-watch pass can wait for the webhook events (ADR-0085), else None when it must run: a
+    complete pass within FALLBACK_MINUTES, the supervisor's beat within FRESH_MINUTES, the listener
+    and the forwarder both up since before that pass, and no waiter registered after it."""
+    if last is None or now - last >= timedelta(minutes=FALLBACK_MINUTES):
+        return None
+    state = pr_ci.read_json(state_path(board, project))
+    try:
+        if now - datetime.fromisoformat(str(state.get("supervisor"))) > timedelta(minutes=FRESH_MINUTES):
+            return None
+        kids = state.get("children") or {}
+        for name in (LISTENER, FORWARDER):
+            kid = kids.get(name) or {}
+            if kid.get("state") != "up" or datetime.fromisoformat(str(kid.get("since"))) > last:
+                return None
+        if pr_ci.waiters_path(board, project).stat().st_mtime > last.timestamp():
+            return None
+    except FileNotFoundError:
+        pass
+    except (ValueError, OSError):
+        return None
+    return f"webhook events cover this pass; the fallback pass is due by {_stamp(last + timedelta(minutes=FALLBACK_MINUTES))}"
+
+
+def install_commands(project: str, port: int = gh_webhook.PORT, python: str = sys.executable) -> List[List[str]]:
+    """The schtasks commands: a task at logon, one repeating every REPEAT_MINUTES (a no-op while the lock is held), and a first run."""
+    run = [python, str(RUN_TASKS), "gh-webhook-service", "--project", project]
+    run += ["--port", str(port)] if port != gh_webhook.PORT else []
+    run_line = subprocess.list2cmdline(["conhost.exe", "--headless"] + run)
+    if len(run_line) > TR_MAX:
+        raise TaskError(f"the task command is {len(run_line)} characters; schtasks takes {TR_MAX}: move the repository to a shorter path")
+    logon, repeat = f"llmorch gh-webhook {project}", f"llmorch gh-webhook-repeat {project}"
+    make = ["schtasks", "/Create", "/F", "/TR", run_line, "/TN"]
+    return [make + [logon, "/SC", "ONLOGON"], make + [repeat, "/SC", "MINUTE", "/MO", str(REPEAT_MINUTES)],
+            ["schtasks", "/Run", "/TN", repeat]]
+
+
+def install(project: str, port: int, apply: bool, run: Callable = subprocess.run) -> List[str]:
+    """The commands as lines; with apply, each is run and its output follows it, and a failure is raised after the rest ran."""
+    lines, failed = [], []
+    for argv in install_commands(project, port):
+        lines.append(subprocess.list2cmdline(argv))
+        if not apply:
+            continue
+        if not WINDOWS:
+            raise TaskError("--apply runs schtasks, which is Windows only")
+        got = run(argv, capture_output=True, text=True)
+        lines += (got.stdout or "").strip().splitlines()
+        if got.returncode:
+            failed.append(f"{argv[argv.index('/TN') + 1]}: {(got.stderr or got.stdout).strip()}")
+    if failed:
+        raise TaskError("schtasks failed for " + "; ".join(failed) +
+                        " (the logon task needs an elevated prompt on some systems; the repeating one alone starts it within "
+                        f"{REPEAT_MINUTES} minutes of logon)")
+    return lines
+
+
+def command(board: Board, project: str, port: int, do_install: bool, apply: bool) -> int:
+    try:
+        if apply and not do_install:
+            raise TaskError("--apply goes with --install")
+        if do_install:
+            pr_review.github_project(board, project)
+            print("\n".join(install(project, port, apply)))
+            return 0
+        return serve(board, project, port)
+    except (TaskError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1

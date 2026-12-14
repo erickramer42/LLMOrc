@@ -1,13 +1,17 @@
-"""A hand check's record at a pull request head, its review body and open blockers: pr-hand-check writes it, approve_at_green reads it (ADR-0063)."""
+"""A hand check's record at a pull request head: the review body and open blockers pr-hand-check writes for approve_at_green (ADR-0063), the blockers pr-watch holds there for a hand check and each one's confirm or refute (ADR-0013)."""
 
 import json
 import re
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
-from tasks.board import Board, TaskError, _now
+from tasks.board import DONE, Board, TaskError, _now
+from tasks.projects import Project, ProjectError
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
+CONFIRMED, REFUTED = "confirmed", "refuted"
+WAITING = "waiting: hand check of "
+HELD_KEYS = ("finding", "file", "quote", "claim")
 
 
 def path(board: Board, repo: str, number: int, head: str) -> Path:
@@ -15,21 +19,31 @@ def path(board: Board, repo: str, number: int, head: str) -> Path:
     return board.dir.parent / "pr_reviews" / name
 
 
-def record(board: Board, repo: str, number: int, head: str, body: str,
-           blockers: List[str]) -> dict:
-    """Writes the hand check of the full commit id head, replacing one there."""
+def _write(board: Board, out: dict) -> dict:
+    where = path(board, out["repo"], out["pr"], out["head"])
+    where.parent.mkdir(parents=True, exist_ok=True)
+    where.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
+def _full(head: str) -> None:
     if not FULL_SHA.fullmatch(head):
         raise TaskError("--head takes a full 40-character commit id")
+
+
+def record(board: Board, repo: str, number: int, head: str, body: str,
+           blockers: List[str]) -> dict:
+    """Writes the hand check of the full commit id head, replacing one there
+    and keeping the blockers pr-watch holds there with their rows."""
+    _full(head)
     if not body.strip():
         raise TaskError("the hand check's body is empty")
     if not all(b.strip() for b in blockers):
         raise TaskError("--blocker takes the blocker's text")
-    out = {"repo": repo, "pr": number, "head": head, "body": body.strip(),
-           "blockers": [b.strip() for b in blockers], "recorded_utc": _now()}
-    where = path(board, repo, number, head)
-    where.parent.mkdir(parents=True, exist_ok=True)
-    where.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
-    return out
+    out = {**(read(board, repo, number, head) or {"repo": repo, "pr": number, "head": head}),
+           "body": body.strip(), "blockers": [b.strip() for b in blockers],
+           "recorded_utc": _now()}
+    return _write(board, out)
 
 
 def read(board: Board, repo: str, number: int, head: str) -> Optional[dict]:
@@ -39,3 +53,127 @@ def read(board: Board, repo: str, number: int, head: str) -> Optional[dict]:
         return None
     out = json.loads(where.read_text(encoding="utf-8"))
     return out if isinstance(out, dict) and out.get("head") == head else None
+
+
+def rows(check: Optional[dict]) -> Dict[int, dict]:
+    """Each held blocker's confirm or refute, by finding."""
+    return {r["finding"]: r for r in (check or {}).get("findings") or []}
+
+
+def unsettled(check: Optional[dict]) -> List[int]:
+    """The held blockers a hand check confirmed or has not checked yet."""
+    done = rows(check)
+    return sorted(b["finding"] for b in (check or {}).get("held") or []
+                  if done.get(b["finding"], {}).get("verdict") != REFUTED)
+
+
+def _matched(check: Optional[dict], blockers: List[dict]) -> Dict[int, dict]:
+    """The checks of the blockers held with the same file and quote."""
+    held = {b["finding"]: (b["file"], b["quote"]) for b in (check or {}).get("held") or []}
+    done = rows(check)
+    return {b["finding"]: done[b["finding"]] for b in blockers if b["finding"] in done
+            and held.get(b["finding"]) == (b["file"], b["quote"])}
+
+
+def _hold(board: Board, repo: str, record: dict, check: Optional[dict],
+          waiting: List[dict]) -> None:
+    """Keeps each waiting blocker held at the record's head; one held under
+    its number with another file or quote is replaced, and its check dropped."""
+    out = check or {"repo": repo, "pr": record["pr"], "head": record["head"]}
+    held = {b["finding"]: b for b in out.get("held") or []}
+    new = {b["finding"]: {k: b[k] for k in HELD_KEYS} for b in waiting
+           if held.get(b["finding"]) != {k: b[k] for k in HELD_KEYS}}
+    if new:
+        out["held"] = sorted({**held, **new}.values(), key=lambda b: b["finding"])
+        out["findings"] = [r for r in out.get("findings") or [] if r["finding"] not in new]
+        out.setdefault("held_utc", _now())
+        _write(board, out)
+
+
+def gate(board: Board, repo: str, record: dict, view: dict, checks: dict,
+         on: bool) -> Tuple[dict, dict, List[dict]]:
+    """The view with each blocker a hand check at the record's head refuted
+    kept as a concern, checks with the head's hand checks as hand, and, when on,
+    the blockers with no check, kept held at the head. A blocker with no
+    check stays a blocker."""
+    if view["state"] != DONE:
+        return view, checks, []
+    check = read(board, repo, record["pr"], record["head"])
+    result = view["result"]
+    done = _matched(check, result["blockers"])
+    blockers = [b for b in result["blockers"] if done.get(b["finding"], {}).get("verdict")
+                != REFUTED]
+    waiting = [b for b in blockers if b["finding"] not in done] if on else []
+    if waiting:
+        _hold(board, repo, record, check, waiting)
+    hand = [{"finding": b["finding"], "file": b["file"], "quote": b["quote"],
+             **{k: done[b["finding"]][k] for k in ("verdict", "reason")},
+             "by_file": done[b["finding"]]["file"], "by_quote": done[b["finding"]]["quote"]}
+            for b in result["blockers"] if b["finding"] in done]
+    if not hand:
+        return view, checks, waiting
+    demoted = [{**b, "severity": "concern"} for b in result["blockers"] if b not in blockers]
+    concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
+    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns}},
+            {**checks, "hand": hand}, waiting)
+
+
+def waiting_line(waiting: List[dict], head: str) -> str:
+    return (f"{WAITING}{len(waiting)} blockers at {head[:12]} "
+            f"(findings {', '.join(str(b['finding']) for b in waiting)})")
+
+
+def check_blocker(board: Board, proj: Project, number: int, head: str, finding: int,
+                  verdict: str, reason: str, quote: str, file: Optional[str] = None) -> dict:
+    """Records a blocker pr-watch holds at the full commit id head as
+    confirmed or refuted by hand, with a one-line reason and a quote found
+    verbatim in the file at head, the blocker's own file by default; a row
+    for the finding there is replaced."""
+    _full(head)
+    if verdict not in (CONFIRMED, REFUTED):
+        raise TaskError(f"the verdict is {CONFIRMED} or {REFUTED}")
+    reason = reason.strip()
+    if not reason or "\n" in reason:
+        raise TaskError("--reason takes one line")
+    check = read(board, proj.github, number, head)
+    held = {b["finding"]: b for b in (check or {}).get("held") or []}
+    if finding not in held:
+        raise TaskError(f"finding {finding} is not a blocker pr-watch holds for a hand check of "
+                        f"#{number} at {head[:12]}: pr-hand-check-waiting lists them")
+    file = file or held[finding]["file"]
+    try:
+        text = proj.show(head, file)
+    except ProjectError as exc:
+        raise TaskError(f"{file} at {head[:12]} could not be read: {exc}") from None
+    if not quote.strip() or quote not in text:
+        raise TaskError(f"the quote is not verbatim in {file} at {head[:12]}")
+    row = {"finding": finding, "verdict": verdict, "reason": reason, "file": file,
+           "quote": quote, "recorded_utc": _now()}
+    check["findings"] = [r for r in check.get("findings") or [] if r["finding"] != finding]
+    check["findings"].append(row)
+    return _write(board, check)
+
+
+def waiting(board: Board, repo: str, actions: Optional[dict]) -> List[dict]:
+    """Each blocker pr-watch holds for a hand check at the head of an open
+    pull request in the action list, with no check yet."""
+    out = []
+    for item in (actions or {}).get("items", []):
+        if item["what"] != "pull" or not item["state"].startswith(WAITING):
+            continue
+        check = read(board, repo, item["pr"], item["head"])
+        done = rows(check)
+        out += [{"pr": item["pr"], "head": item["head"], **b}
+                for b in (check or {}).get("held") or [] if b["finding"] not in done]
+    return out
+
+
+def _fenced(text: str) -> str:
+    fence = "`" * max(3, max((len(r) for r in re.findall(r"`+", text)), default=0) + 1)
+    return "\n".join("  " + line for line in [fence, *text.splitlines(), fence])
+
+
+def line(check: dict) -> str:
+    said = ("holds: confirmed by hand" if check["verdict"] == CONFIRMED
+            else "kept as a concern: refuted by hand")
+    return f"{said} from `{check['by_file']}`: {check['reason']}\n\n{_fenced(check['by_quote'])}"

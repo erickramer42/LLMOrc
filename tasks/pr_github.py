@@ -56,7 +56,8 @@ class NotGreen(TaskError):
 def _pull(data: dict) -> dict:
     return {"number": data.get("number"), "state": data["state"], "draft": bool(data.get("draft")),
             "merged": bool(data.get("merged_at")), "merge_sha": data.get("merge_commit_sha"),
-            "head": data["head"]["sha"], "base": data["base"]["sha"],
+            "head": data["head"]["sha"], "branch": data["head"].get("ref"),
+            "head_repo": ((data["head"].get("repo") or {}).get("full_name") or ""), "base": data["base"]["sha"],
             "labels": [label["name"] for label in data.get("labels") or []],
             "author": (data.get("user") or {}).get("login")}
 
@@ -186,7 +187,10 @@ class GitHub:
     def job_log(self, job_id: int) -> Optional[str]:
         """The job's log, or None when GitHub no longer has it."""
         path = f"actions/jobs/{int(job_id)}/logs"
-        out = self._call(["-X", "GET", f"repos/{self.repo}/{path}"])
+        args = ["-X", "GET", f"repos/{self.repo}/{path}"]
+        out = self._call(["--allow-escape-sequences", *args])
+        if out.returncode != 0 and b"unknown flag" in (out.stderr or b""):
+            out = self._call(args)
         if out.returncode != 0:
             detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
             if "HTTP 404" in detail or "HTTP 410" in detail:

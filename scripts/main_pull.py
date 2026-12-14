@@ -23,8 +23,8 @@ BOARD_CODE = ("tasks/board.py", "tasks/board_split.py", "tasks/board_records.py"
               "tasks/board_files.py", "tasks/board_context.py", "tasks/kinds.py",
               "tasks/projects.py", "tasks/quotes.py", "adjudication.py", "diff_reader.py")
 RESTART_FILES = ("adjudication.py", "agent_client.py", "agent_tools/__init__.py",
-                 "agent_tools/where.py", "config.py", "debate.py", "diff_reader.py",
-                 "index_symbols.py",
+                 "agent_tools/where.py", "blocker_gates.py", "config.py", "debate.py", "diff_reader.py",
+                 "gpu_guard.py", "hosted_check.py", "index_symbols.py",
                  "mcp_server/__init__.py", "mcp_server/__main__.py", "mcp_server/board_code.py",
                  "mcp_server/guard.py", "mcp_server/health.py", "mcp_server/http_server.py",
                  "mcp_server/job_store.py", "mcp_server/jobs.py", "mcp_server/metrics.py",
@@ -32,7 +32,7 @@ RESTART_FILES = ("adjudication.py", "agent_client.py", "agent_tools/__init__.py"
                  "mcp_server/tracing.py", "mcp_server/web.py", "pack_arith.py", "pack_facts.py",
                  "pack_guards.py", "profiles.py", "retrieval.py", "reviewer_prompt.py",
                  "scripts/token_burn.py", "tasks/__init__.py", "tasks/board_worktrees.py",
-                 "tasks/cost_view.py", "tasks/pool_budget.py")
+                 "tasks/cost_view.py", "tasks/pool_budget.py", "thread_roles.py")
 Run = Callable[[List[str], Optional[dict]], subprocess.CompletedProcess]
 Hold = Callable[[], ContextManager[None]]
 

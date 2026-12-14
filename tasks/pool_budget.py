@@ -1,6 +1,7 @@
 """The worker pool's entry in projects.json, its cost ledger and the stage of a local day's spend (ADR-0006); files only, no network."""
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
@@ -16,6 +17,10 @@ MAX_TOKENS_FLAG = "--max-tokens"
 ROUTE = "uncopied"
 ROUTE_KEY = "uncopied_route"
 MERGE_ROUTE = MERGE_KEY = "merge_review"
+FAULT_CREDIT, FAULT_FAILURE = "credit", "failure"
+ROUTE_FAILURES = 2
+CREDIT_ERROR = re.compile(r"\bHTTP (?:402|429)\b")
+WHY_CHARS = 200
 
 
 class Limits(NamedTuple):
@@ -279,6 +284,17 @@ def max_output_tokens(command: List[str]) -> int:
     return 0
 
 
+def with_max_tokens(command: List[str], n: int) -> List[str]:
+    """The command with the number after --max-tokens (or --max-tokens=N) set to n."""
+    out = list(command)
+    for i, arg in enumerate(out):
+        if arg.startswith(MAX_TOKENS_FLAG + "="):
+            out[i] = f"{MAX_TOKENS_FLAG}={n}"
+        elif arg == MAX_TOKENS_FLAG and i + 1 < len(out):
+            out[i + 1] = str(n)
+    return out
+
+
 def prompt_bound(text: str, max_output: int) -> dict:
     """Token counts no read of this prompt can exceed: its UTF-8 bytes as
     the input (a token is at least a byte), max_output as the output."""
@@ -323,7 +339,10 @@ def entry(read: dict, when: datetime) -> dict:
             "cost_usd": round(sum(c["total_cost_usd"] for c in calls), 4),
             "estimated": any(c.get("estimated") for c in calls),
             "duration_ms": sum(c.get("duration_ms") or 0 for c in calls),
-            "secs": read.get("secs"), **({"route": read["route"]} if read.get("route") else {})}
+            "secs": read.get("secs"), "commit": read.get("commit"),
+            **({"route": read["route"]} if read.get("route") else {}),
+            **({"fault": read["fault"], "why": " ".join(read["why"].split())[:WHY_CHARS]}
+               if read.get("fault") else {})}
 
 
 def append(path: Path, entries: List[dict]) -> None:
@@ -423,3 +442,26 @@ def current(board: Board, project: str, when: datetime) -> Optional[dict]:
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return budget if late else None
+
+
+def fault_of(why: str) -> str:
+    """The credit fault for an HTTP 402 or 429 reply (no credit or quota, as
+    ADR-0077 reads them), else a failure."""
+    return FAULT_CREDIT if CREDIT_ERROR.search(why) else FAULT_FAILURE
+
+
+def route_off(rows: List[dict], when: datetime) -> Optional[str]:
+    """The error that turned the side route off for the local day of when: the
+    first credit fault of its rows that day, else None."""
+    day = day_of(when)
+    for e in rows:
+        if e.get("route") == ROUTE and e.get("fault") == FAULT_CREDIT and e["day"] == day:
+            return e.get("why") or "a credit error"
+    return None
+
+
+def head_failures(rows: List[dict], pr: Optional[int], commit: str) -> int:
+    """The side route's failed reads, credit faults aside, at the head of a
+    pull request (pr) at the commit, on any day."""
+    return sum(1 for e in rows if e.get("route") == ROUTE and e.get("fault") == FAULT_FAILURE
+               and e.get("pr") == pr and e.get("commit") == commit)

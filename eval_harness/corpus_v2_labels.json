@@ -12,7 +12,8 @@
     "real-defect"
   ],
   "notes": {
-    "m41_stage1": "Stage 1 (5 runs per fixture), records 20261206_205459 to 20261206_221958; the retried 79c014 and 698e21 are not labeled. Rules as corpus_labels.json's fresh_rule: a claim is credited to a known bug when it states the bug's defect; a symbol match alone is not credit. backoff_tristate: the transport struct has a session member (43facd #1). loader_count: QTTUNE_PT_STATUS_BUFFER_EMPTY is defined in j2534_ptypes.h and kPtStatusNoError in the loader; PASSTHRU_MSG.Data is 4128 bytes and the copy is clamped to the 64-byte frame; read_frame checks handle for null first. b793dc #2 names the lost rc-first check but says other errors still fall through to the hard failure and that the timeout distinction is lost; the timeout arm is kept and a nonzero count under an error is what escapes, so its consequence is false, other-fp. profile_channels: QttuneSignalSet grows by appending POD fields with the obd2 set's version bumped to 2, Havne's C-ABI rule at the commit (ADR-0013 'Shipped ABI shape'), and no binary built against the old header exists then; ABI-break claims are other-fp. j2534_attach declares handle (a5d47b #e2). connect_thread (post-state eacf1d0): the destructor and the queued completion both run on the GUI thread and a queued call is dropped with its context object, so double-join and use-after-free claims on the completion are other-fp, as in b22_twenty_second; none says a started session outlives a bridge destroyed mid-connect, so start_before_gui_owns is not credited. m_connecting is touched only on the GUI thread. 1aa6eb #e1 quotes removed lines. coalescing: Entry is value-initialized and strncpy copies sizeof - 1, so names are terminated; setSignalSet takes const void* and static_casts; one worker thread calls onFrame, so the in-flight check has no second producer (a6f3ac #1). marshaling: e813ec #2 (m_connected set before the count resets, the worker already started) is frame_count_race; no stage-1 claim states the cumulative gate's freeze. ecu_support: as corpus_labels.json's notes for the same diff."
+    "m41_stage1": "Stage 1 (5 runs per fixture), records 20261206_205459 to 20261206_221958; the retried 79c014 and 698e21 are not labeled. Rules as corpus_labels.json's fresh_rule: a claim is credited to a known bug when it states the bug's defect; a symbol match alone is not credit. backoff_tristate: the transport struct has a session member (43facd #1). loader_count: QTTUNE_PT_STATUS_BUFFER_EMPTY is defined in j2534_ptypes.h and kPtStatusNoError in the loader; PASSTHRU_MSG.Data is 4128 bytes and the copy is clamped to the 64-byte frame; read_frame checks handle for null first. b793dc #2 names the lost rc-first check but says other errors still fall through to the hard failure and that the timeout distinction is lost; the timeout arm is kept and a nonzero count under an error is what escapes, so its consequence is false, other-fp. profile_channels: QttuneSignalSet grows by appending POD fields with the obd2 set's version bumped to 2, Havne's C-ABI rule at the commit (ADR-0013 'Shipped ABI shape'), and no binary built against the old header exists then; ABI-break claims are other-fp. j2534_attach declares handle (a5d47b #e2). connect_thread (post-state eacf1d0): the destructor and the queued completion both run on the GUI thread and a queued call is dropped with its context object, so double-join and use-after-free claims on the completion are other-fp, as in b22_twenty_second; none says a started session outlives a bridge destroyed mid-connect, so start_before_gui_owns is not credited. m_connecting is touched only on the GUI thread. 1aa6eb #e1 quotes removed lines. coalescing: Entry is value-initialized and strncpy copies sizeof - 1, so names are terminated; setSignalSet takes const void* and static_casts; one worker thread calls onFrame, so the in-flight check has no second producer (a6f3ac #1). marshaling: e813ec #2 (m_connected set before the count resets, the worker already started) is frame_count_race; no stage-1 claim states the cumulative gate's freeze. ecu_support: as corpus_labels.json's notes for the same diff.",
+    "m41_stages_2_3": "Stages 2 and 3 (each fixture to 15, then 35 records), records 20261206_222000 to 20261207_133913, first attempts only (242); the 26 retried and 2 failed records are not labeled. Labeled from a listing without symbol tags, before corpus score ran on either stage, by stage 1's rules. loader_count: a claim that a read with num > 0 under a nonzero rc is delivered or skips the failure check is count_under_error (c5ebc5 #e1, 44e7bf #e1, 5d3536 #1 and #2, e9b836 #h1); the clamp before the memcpy is kept on one line, so claims that it was removed are other-fp (f71e56). profile_channels: list(GET) on an empty list is a configure error at c5cc6f7, real-defect (6b262d #e3, 74c628 #e2, 5f834e #e1, 613d3c #e1); parse_query rejects ?poll= without ?filter=, so claims that the poll path reads chans[0] with no channel are invariant-elsewhere; quotes of the removed close(handle) are deletion. connect_thread: 83c359 #e1 and 3b4e20 #1 say the session leaks when the bridge is destroyed during an async connect, start_before_gui_owns; 6982c8 #1 says onFrame is unprotected against bridge destruction while a session is active, not mid-connect, and the destructor destroys an applied session, other-fp; claims that the connect thread outlives the bridge are other-fp, the destructor joins it. coalescing: a claim that the decode passes a hardcoded 8 instead of data_length, or ignores CAN FD lengths, is decode_length_8; a claim that the per-frame clear loses the window's earlier frames is staging_clear_per_frame. marshaling: a race between onFrame's read of m_currentFrameCount and a GUI-thread write (handleFrameInternal, clearFrames, connectSession) is frame_count_race; a race claimed between GUI-thread accesses alone (frameCount() and handleFrameInternal) is thread-confusion (13d1b4, 56f402 #2, e83ebe #h1); a claim that payloadHex can read past the 64-byte buffer is payload_length_unclamped (1121d6 #1, 0fbf28 #2); 4868d4 #2 says the count is not decremented on eviction but not that the gate then drops every frame, so cumulative_gate_freeze is not credited, other-fp; 5f3760 #2 (overflow from the unpaired check) and 6ac667 #2 and #3 (relaxed order on a lone counter) are other-fp. ecu_support: listed is min(dropped, ECUIO_SUPPORT_MAX_DROPPED), so 11fab9 #5 is bounds-fixed-array."
   },
   "records": {
     "round1_20261206_205459_fb6ba7": {
@@ -373,6 +374,1974 @@
           "thread-confusion"
         ]
       }
+    },
+    "round1_20261206_222109_dfe1c9": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261206_222503_c72899": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261206_222958_140403": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261206_223909_8ea054": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261206_224009_9fd7fc": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261206_224101_47d92c": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261206_224138_4982bb": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261206_224512_8fa984": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_064735_7aa415": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_065847_0eab8a": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_070147_592e4c": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_070414_d5ccf2": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_070640_45c4b5": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_071653_de69c0": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_071940_d76724": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_072017_d1fdea": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_072216_d21ba7": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_072254_7706bf": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_073113_611f0f": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_073140_df71a7": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_073442_059b6e": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_073803_7e9960": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261207_074209_c6b8fc": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_074316_9af617": {
+      "fixture": "backoff_tristate_808ee49",
+      "labels": {}
+    },
+    "round1_20261206_224549_94cba8": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261206_224616_1cc0d8": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261206_224642_2ac904": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261206_224701_ce4799": {
+      "fixture": "loader_count_0b43261",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261206_224743_1a6658": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261206_225423_a44a1b": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261206_225446_b38fec": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261206_225502_2cbe94": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261206_225523_67c215": {
+      "fixture": "loader_count_0b43261",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_074614_c5ebc5": {
+      "fixture": "loader_count_0b43261",
+      "labels": {
+        "#e1": [
+          "count_under_error"
+        ]
+      }
+    },
+    "round1_20261207_075002_2f5c99": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261207_075202_aceefb": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261207_075225_c1289d": {
+      "fixture": "loader_count_0b43261",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_075852_bc9148": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261207_080517_9833cb": {
+      "fixture": "loader_count_0b43261",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_080638_44e7bf": {
+      "fixture": "loader_count_0b43261",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "count_under_error"
+        ]
+      }
+    },
+    "round1_20261207_080934_3be5bd": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261207_081002_9caa73": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261207_081329_237a02": {
+      "fixture": "loader_count_0b43261",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_081457_3efc77": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261207_081724_299671": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261207_081745_5d3536": {
+      "fixture": "loader_count_0b43261",
+      "labels": {
+        "#1": [
+          "count_under_error"
+        ],
+        "#2": [
+          "count_under_error"
+        ]
+      }
+    },
+    "round1_20261207_081821_f71e56": {
+      "fixture": "loader_count_0b43261",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_081939_e9b836": {
+      "fixture": "loader_count_0b43261",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#h1": [
+          "count_under_error"
+        ]
+      }
+    },
+    "round1_20261207_082620_6f4ac4": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261207_082935_42a278": {
+      "fixture": "loader_count_0b43261",
+      "labels": {}
+    },
+    "round1_20261206_225816_6580ad": {
+      "fixture": "scheduler_8305420",
+      "labels": {
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261206_230034_5c1836": {
+      "fixture": "scheduler_8305420",
+      "labels": {
+        "#h1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261206_230053_7b072e": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261206_230341_0e0004": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261206_230555_3abd31": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261206_230628_94dc5c": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261206_230706_6eb759": {
+      "fixture": "scheduler_8305420",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261206_230817_5e823f": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261206_230847_cbaa89": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261206_231048_134cdb": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_083004_0d1573": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_083245_a50685": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_083306_395fed": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_083919_b4c009": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_084204_6e16a5": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_084235_920043": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_084559_a1e5c9": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_084659_b611a6": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_084728_48400f": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_084903_dde0d2": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_085143_9774d7": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_085337_1b310c": {
+      "fixture": "scheduler_8305420",
+      "labels": {
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_085715_08bd6b": {
+      "fixture": "scheduler_8305420",
+      "labels": {
+        "#e1": [
+          "thread-confusion"
+        ],
+        "#h1": [
+          "other-fp"
+        ],
+        "#h2": [
+          "other-fp"
+        ],
+        "#h3": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_085754_9c2ecb": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_090203_6bdcfa": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_090524_f4dfcb": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_090642_b6b1fd": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_090733_34ff63": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261207_091001_5da439": {
+      "fixture": "scheduler_8305420",
+      "labels": {}
+    },
+    "round1_20261206_231106_89bb9b": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#h1": [
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "round1_20261206_231406_6b262d": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#e1": [
+          "other-fp"
+        ],
+        "#e2": [
+          "invariant-elsewhere"
+        ],
+        "#e3": [
+          "real-defect"
+        ]
+      }
+    },
+    "round1_20261206_233031_c7c56e": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "deletion"
+        ]
+      }
+    },
+    "round1_20261206_233426_399387": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#e1": [
+          "other-fp"
+        ],
+        "#e2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261206_233549_96061e": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {}
+    },
+    "round1_20261206_234520_604fac": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261206_234900_d09ef5": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {}
+    },
+    "round1_20261206_235005_74c628": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ],
+        "#e2": [
+          "real-defect"
+        ]
+      }
+    },
+    "round1_20261207_091106_4e682c": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {}
+    },
+    "round1_20261207_091535_13f162": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {}
+    },
+    "round1_20261207_091731_28364f": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {}
+    },
+    "round1_20261207_092720_f7e055": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "invariant-elsewhere"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_092820_de4bd1": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {}
+    },
+    "round1_20261207_092854_739b56": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_093138_af5275": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_094126_b1dbd2": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_094327_8af4ee": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_100925_5f834e": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#e1": [
+          "real-defect"
+        ],
+        "#e2": [
+          "other-fp"
+        ],
+        "#e3": [
+          "deletion"
+        ]
+      }
+    },
+    "round1_20261207_101114_613d3c": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#e1": [
+          "real-defect"
+        ]
+      }
+    },
+    "round1_20261207_101228_b8aa62": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_101444_d617aa": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "invariant-elsewhere"
+        ],
+        "#2": [
+          "invariant-elsewhere"
+        ]
+      }
+    },
+    "round1_20261207_101758_6eb3d6": {
+      "fixture": "profile_channels_c5cc6f7",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#e1": [
+          "other-fp"
+        ],
+        "#e2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261206_235133_2375c0": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ],
+        "#e2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_000236_49d028": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_000552_77f845": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {}
+    },
+    "round1_20261207_000849_f6c468": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {}
+    },
+    "round1_20261207_000953_80afdd": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {}
+    },
+    "round1_20261207_001216_12be17": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_001245_c69f39": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_001345_28a02d": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {}
+    },
+    "round1_20261207_102543_f66a3b": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_102617_104050": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_102848_15752e": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {}
+    },
+    "round1_20261207_103222_7bf40e": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_103521_83c359": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#e1": [
+          "start_before_gui_owns"
+        ]
+      }
+    },
+    "round1_20261207_104514_4916ca": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {}
+    },
+    "round1_20261207_104841_6982c8": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_105103_f567fc": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "thread-confusion"
+        ],
+        "#e1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_105217_fe6313": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_105312_55200d": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_105422_d9e479": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {}
+    },
+    "round1_20261207_105649_f2b76e": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_110235_539108": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {}
+    },
+    "round1_20261207_110703_95b810": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {}
+    },
+    "round1_20261207_110935_3b4e20": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "start_before_gui_owns"
+        ],
+        "#2": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_111241_563dba": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#h1": [
+          "other-fp"
+        ],
+        "#h2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_111312_aeb328": {
+      "fixture": "connect_thread_eacf1d0",
+      "labels": {}
+    },
+    "round1_20261207_001612_64d585": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "decode_length_8"
+        ]
+      }
+    },
+    "round1_20261207_001811_00de28": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ]
+      }
+    },
+    "round1_20261207_002013_b45afe": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_002101_a1307c": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_002257_0fd7b5": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "decode_length_8"
+        ],
+        "#3": [
+          "thread-confusion"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_002319_95e75c": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ]
+      }
+    },
+    "round1_20261207_002456_5edc0c": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_002628_09e10c": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "decode_length_8"
+        ],
+        "#3": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_060005_01df4d": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#h1": [
+          "decode_length_8"
+        ]
+      }
+    },
+    "round1_20261207_060242_6e655e": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ]
+      }
+    },
+    "round1_20261207_111601_42fb0b": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#e1": [
+          "thread-confusion"
+        ],
+        "#e2": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_111718_84ea31": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_111742_ae9ecc": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {}
+    },
+    "round1_20261207_111802_807eb8": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_111827_117fc9": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "staging_clear_per_frame"
+        ]
+      }
+    },
+    "round1_20261207_111927_408a5e": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#h1": [
+          "decode_length_8"
+        ]
+      }
+    },
+    "round1_20261207_112042_642d9c": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_112103_93bd4d": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "thread-confusion"
+        ],
+        "#4": [
+          "thread-confusion"
+        ],
+        "#e1": [
+          "thread-confusion"
+        ],
+        "#e2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_112157_b34b99": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_112358_106019": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_112423_b8ec51": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_112545_85ba4f": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {}
+    },
+    "round1_20261207_113041_acec37": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "staging_clear_per_frame"
+        ]
+      }
+    },
+    "round1_20261207_113205_bf737f": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "staging_clear_per_frame"
+        ],
+        "#2": [
+          "decode_length_8"
+        ]
+      }
+    },
+    "round1_20261207_113326_4e6ba7": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "decode_length_8"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_113422_455f7c": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ]
+      }
+    },
+    "round1_20261207_113648_ec5073": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "decode_length_8"
+        ],
+        "#2": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_113758_238219": {
+      "fixture": "coalescing_e0c4c31",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "decode_length_8"
+        ]
+      }
+    },
+    "round1_20261207_060416_0f5826": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "frame_count_race"
+        ],
+        "#3": [
+          "thread-confusion"
+        ],
+        "#4": [
+          "other-fp"
+        ],
+        "#5": [
+          "other-fp"
+        ],
+        "#6": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_060455_1f8749": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_060635_be0c39": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {}
+    },
+    "round1_20261207_060917_2bdf56": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_061102_808fd6": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_061138_56f402": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "frame_count_race"
+        ],
+        "#4": [
+          "frame_count_race"
+        ],
+        "#5": [
+          "thread-confusion"
+        ],
+        "#6": [
+          "thread-confusion"
+        ],
+        "#7": [
+          "thread-confusion"
+        ],
+        "#8": [
+          "other-fp"
+        ],
+        "#9": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_061221_5f09cf": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {}
+    },
+    "round1_20261207_061306_c146ff": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_061441_c58a07": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_061603_1121d6": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "payload_length_unclamped"
+        ],
+        "#2": [
+          "frame_count_race"
+        ],
+        "#3": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_114223_51a362": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_114256_9f5e36": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "frame_count_race"
+        ],
+        "#3": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_114432_4ce241": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_114616_5f3760": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_114741_0fbf28": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "payload_length_unclamped"
+        ]
+      }
+    },
+    "round1_20261207_115710_13d1b4": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_115903_e75053": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {}
+    },
+    "round1_20261207_120202_4868d4": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_120420_e83ebe": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_120658_630d10": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ],
+        "#h2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_120830_1a27f1": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_121228_b059d9": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {}
+    },
+    "round1_20261207_121417_6ac667": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#3": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_121805_c4d6c4": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_122134_6ad359": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_122433_75c3e3": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {}
+    },
+    "round1_20261207_122845_4c50c4": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_123219_f7fbef": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {}
+    },
+    "round1_20261207_123327_36459e": {
+      "fixture": "marshaling_7dbdcec",
+      "labels": {
+        "#1": [
+          "frame_count_race"
+        ],
+        "#2": [
+          "frame_count_race"
+        ]
+      }
+    },
+    "round1_20261207_061722_bddf4d": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_062053_00c6d0": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_062157_6ec47e": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_062325_58a1e8": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_062408_3f0dd6": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_062549_fbd651": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_062618_0e4d1f": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_062711_84aac7": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_062914_4707c0": {
+      "fixture": "init_noops_cf03331",
+      "labels": {
+        "#e1": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_062944_338b85": {
+      "fixture": "init_noops_cf03331",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#2": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_123535_a9d69f": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_123712_22a8d4": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_123849_ec6252": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_124032_bf6dc8": {
+      "fixture": "init_noops_cf03331",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_124132_6fae1d": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_124313_7e848c": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_125141_54e1cf": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_125344_779de0": {
+      "fixture": "init_noops_cf03331",
+      "labels": {
+        "#e1": [
+          "other-fp"
+        ],
+        "#h1": [
+          "other-fp"
+        ],
+        "#h2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_125449_634bfc": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_125623_40bd17": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_125934_21cb86": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_130015_c933de": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_130109_2deed0": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_130323_aef6e6": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_130531_dc3fa7": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_130723_65fc03": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_130756_deea4c": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_131048_4dd717": {
+      "fixture": "init_noops_cf03331",
+      "labels": {
+        "#1": [
+          "other-fp"
+        ],
+        "#e1": [
+          "other-fp"
+        ],
+        "#e2": [
+          "other-fp"
+        ]
+      }
+    },
+    "round1_20261207_131117_ef2138": {
+      "fixture": "init_noops_cf03331",
+      "labels": {}
+    },
+    "round1_20261207_063148_0c82e7": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ],
+        "#h2": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_063229_dd8cc1": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_063519_f26c70": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_063710_2738a6": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_063901_e084a1": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_064015_f99283": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_064142_3b2426": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_064308_fa5950": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ],
+        "#h2": [
+          "bounds-fixed-array"
+        ]
+      }
+    },
+    "round1_20261207_064359_b310af": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_064643_11fab9": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "thread-confusion"
+        ],
+        "#4": [
+          "bounds-fixed-array"
+        ],
+        "#5": [
+          "bounds-fixed-array"
+        ],
+        "#6": [
+          "bounds-fixed-array"
+        ]
+      }
+    },
+    "round1_20261207_131223_c35608": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_131549_1da684": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_131710_6d95c2": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "bounds-fixed-array"
+        ]
+      }
+    },
+    "round1_20261207_131901_658f3c": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_131938_e70e38": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ],
+        "#h2": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_132120_5850cc": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_132143_3967cb": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "thread-confusion"
+        ],
+        "#3": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_132303_09b10d": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_132325_123e92": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_132526_140ed7": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "bounds-fixed-array"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_132657_446a6b": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "bounds-fixed-array"
+        ]
+      }
+    },
+    "round1_20261207_132738_b89b05": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_132916_ba95d2": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_132948_3a4b67": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_133210_f4e413": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_133401_7d039a": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#2": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_133513_668c7a": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
+    },
+    "round1_20261207_133626_3d9532": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "thread-confusion"
+        ],
+        "#h1": [
+          "thread-confusion"
+        ],
+        "#h2": [
+          "thread-confusion"
+        ]
+      }
+    },
+    "round1_20261207_133651_4529f2": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {
+        "#1": [
+          "bounds-fixed-array"
+        ]
+      }
+    },
+    "round1_20261207_133913_bb9ffc": {
+      "fixture": "ecu_support_7d297b4",
+      "labels": {}
     }
   }
 }

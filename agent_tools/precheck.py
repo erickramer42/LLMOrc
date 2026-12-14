@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+from agent_tools import stale_pins
+
 WORKFLOW = ".github/workflows/ci.yml"
 TIDY_SCRIPT = "scripts/tidy.sh"
 TIDY_PIN = ".github/clang-tidy-requirements.txt"
@@ -26,6 +28,7 @@ FIRST_LINES = 6
 LINE_CHARS = 160
 SIZE_CHECK = re.compile(r"\[readability-function-(size|cognitive-complexity)\]$")
 DIAGNOSTIC = re.compile(r"(warning|error): ")
+DIAGNOSTIC_AT = re.compile(r"^(.+?):\d+:\d+: (warning|error): ")
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 INCLUDE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
 CI_LINE = re.compile(r"python3 (-[PI]) (scripts/\w+\.py)([^|)&;\n]*)")
@@ -67,6 +70,29 @@ def _try(run: Runner, repo: str, args: List[str]) -> Optional[str]:
     return out.strip() if code == 0 else None
 
 
+def _origin(run: Runner, repo: str) -> str:
+    url = (_try(run, repo, ["config", "--get", "remote.origin.url"]) or "").rstrip("/")
+    tail = re.sub(r"\.git$", "", url).replace(":", "/").split("/")[-2:]
+    return "/".join(tail).lower() if len(tail) == 2 and all(tail) else ""
+
+
+def _common_dir(run: Runner, repo: str) -> str:
+    found = _try(run, repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    return os.path.normcase(str(Path(found).resolve())) if found else ""
+
+
+def checkout_here(root, github: str = "", here: str = ".", run: Runner = run_process) -> str:
+    """The checkout holding `here` when it is the project's (a worktree of its root, or a clone of its origin), else the root."""
+    top = _try(run, here, ["rev-parse", "--show-toplevel"])
+    if not top:
+        return str(root)
+    common = _common_dir(run, top)
+    if common and common == _common_dir(run, str(root)):
+        return str(Path(top))
+    origin = _origin(run, top)
+    return str(Path(top)) if origin and origin in {github.lower(), _origin(run, str(root))} else str(root)
+
+
 def _fresher(run: Runner, repo: str, ref: str) -> Optional[Tuple[str, int]]:
     """(origin/ref, commits it is ahead) when the local branch ref is strictly behind it; no fetch."""
     remote = f"origin/{ref}"
@@ -81,7 +107,8 @@ def _fresher(run: Runner, repo: str, ref: str) -> Optional[Tuple[str, int]]:
 
 
 def resolve_range(run: Runner, repo: str, spec: str) -> Tuple[str, str, List[str]]:
-    """(base, head, notes): the commit ids of A..B, A read from origin/A when the local branch A is behind it.
+    """(base, head, notes): the commit ids of A..B, A read from origin/A when the local branch A is behind it,
+    then from the merge-base of A and B, so files a merge brought in from A are not the change's.
 
     The head must be the checkout's HEAD, since the scripts read the tree.
     """
@@ -99,6 +126,11 @@ def resolve_range(run: Runner, repo: str, spec: str) -> Tuple[str, str, List[str
     if head != here:
         raise PrecheckError(f"{parts[1]} is not the checkout's HEAD in {repo}: check it out, or pass the "
                             "worktree that has it with --repo")
+    fork = _try(run, repo, ["merge-base", base, head])
+    if fork and fork != base:
+        notes.append(f"{parts[0]} is not an ancestor of {parts[1]}: read their merge-base {fork[:12]} as the base, "
+                     "as CI does")
+        base = fork
     return base, head, notes
 
 
@@ -178,6 +210,26 @@ def _trees(repo: str) -> List[str]:
     return sorted(found, key=lambda t: (t not in TREES, TREES.index(t) if t in TREES else 0, t))
 
 
+def _external_database(repo: str, db_path: str) -> Dict[str, str]:
+    """Each source in a compile database kept outside the checkout (a WSL build), by its repo-relative path, with its folder."""
+    path = Path(db_path).expanduser()
+    path = path if path.is_absolute() else Path(repo) / path
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    files: Dict[str, str] = {}
+    for entry in entries:
+        name = str(entry.get("file", "")).replace("\\", "/")
+        parts = name.split("/")
+        for i in range(len(parts)):
+            rel = "/".join(parts[i:])
+            if i and (Path(repo) / rel).is_file():
+                files[rel] = str(path.parent)
+                break
+    return files
+
+
 def _database(repo: str) -> Dict[str, str]:
     """Each source file's repo-relative path in the first compile database under the repo that lists it, with its tree."""
     root = Path(repo).resolve().as_posix().lower().rstrip("/") + "/"
@@ -252,8 +304,10 @@ def tidy_targets(repo: str, files: List[str], dirs: Tuple[str, ...], database: D
     return list(dict.fromkeys(run)), missing, notes
 
 
-def tidy_check(repo: str, files: List[str], run: Runner, env: dict) -> Result:
+def tidy_check(repo: str, files: List[str], run: Runner, env: dict, compile_db: str = "", soft: bool = False
+               ) -> Result:
     name = "clang-tidy"
+    cannot = "skipped" if soft else "fail"
     try:
         dirs = tidy_dirs(_read(repo, TIDY_SCRIPT))
     except PrecheckError as exc:
@@ -264,7 +318,7 @@ def tidy_check(repo: str, files: List[str], run: Runner, env: dict) -> Result:
     binary = _tidy_binary(repo, env)
     pin = tidy_pin(_read(repo, TIDY_PIN))
     if not binary:
-        return Result(name, "fail", [_install_hint("clang-tidy is not installed")])
+        return Result(name, cannot, [_install_hint("clang-tidy is not installed")])
     code, out = run([binary, "--version"], repo, None)
     version = re.search(r"version ([0-9.]+)", out)
     if code != 0 or not version:
@@ -272,17 +326,23 @@ def tidy_check(repo: str, files: List[str], run: Runner, env: dict) -> Result:
     warning = []
     if version.group(1) != pin and env.get("CLANG_TIDY_ANY") != "1":
         if _major(version.group(1)) <= _major(pin):
-            return Result(name, "fail", [_install_hint(f"clang-tidy at {binary} is {version.group(1)}; CI pins {pin}")])
+            return Result(name, cannot, [_install_hint(f"clang-tidy at {binary} is {version.group(1)}; CI pins {pin}")])
         warning = [f"warning: clang-tidy {version.group(1)} is newer than CI's {pin}: a pass here is not "
                    "proof CI passes"]
-    database = _database(repo)
+    database = _external_database(repo, compile_db) if compile_db else _database(repo)
     if not database:
-        return Result(name, "fail", [f"no {DATABASE} under {Path(repo).resolve().as_posix()}/build*/ with this "
-                                     "checkout's paths: configure one with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "
-                                     "(Havne's CMakeLists and presets don't set it), or run scripts/tidy.sh "
-                                     "--qt <Qt kit> build-tidy-qt here once"])
+        return Result(name, cannot, [_no_database(repo, compile_db)])
     targets, missing, notes = tidy_targets(repo, files, dirs, database)
-    return _run_tidy(repo, binary, database, targets, missing, warning + notes, run)
+    return _run_tidy(repo, binary, database, targets, missing, warning + notes, run, files if warning else None)
+
+
+def _no_database(repo: str, compile_db: str) -> str:
+    if compile_db:
+        return (f"no usable {DATABASE} at {compile_db} (the project's compile_db): configure the WSL build with "
+                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON and point compile_db at its folder's file")
+    return (f"no {DATABASE} under {Path(repo).resolve().as_posix()}/build*/ with this checkout's paths: configure "
+            "one with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON (Havne's CMakeLists and presets don't set it), or run "
+            "scripts/tidy.sh --qt <Qt kit> build-tidy-qt here once")
 
 
 def _major(version: str) -> int:
@@ -294,27 +354,48 @@ def _install_hint(why: str) -> str:
             f"--require-hashes -r {TIDY_PIN} (bin/pip off Windows), or set CLANG_TIDY")
 
 
+def _elsewhere(line: str, changed: Optional[List[str]]) -> bool:
+    """True when a newer clang-tidy than CI's flags a file the range does not change: CI's version is the judge."""
+    where = DIAGNOSTIC_AT.match(line)
+    if changed is None or not where:
+        return False
+    path = where.group(1)
+    return not any(path == f or path.endswith("/" + f) for f in changed)
+
+
 def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[str], missing: List[str],
-              notes: List[str], run: Runner) -> Result:
+              notes: List[str], run: Runner, changed: Optional[List[str]] = None) -> Result:
     found: List[str] = []
-    sized = 0
+    sized = elsewhere = 0
     for path in targets:
         code, out = run([binary, "-p", database[path], "--quiet", path], repo, None)
         lines = sorted({ln.replace("\\", "/") for ln in out.splitlines() if DIAGNOSTIC.search(ln)})
         sized += sum(1 for ln in lines if SIZE_CHECK.search(ln))
-        found += [f"{ln[:LINE_CHARS]}" for ln in lines if not SIZE_CHECK.search(ln)]
+        judged = [ln for ln in lines if not SIZE_CHECK.search(ln)]
+        elsewhere += sum(1 for ln in judged if _elsewhere(ln, changed))
+        found += [f"{ln[:LINE_CHARS]}" for ln in judged if not _elsewhere(ln, changed)]
         if code != 0 and not lines:
             found.append(f"{path}: clang-tidy exited {code}: {out.strip()[:120]}")
-    problems = [f"{m} is not in a compile database under this checkout: configure a tree with it "
-                "(scripts/tidy.sh --qt <Qt kit> build-tidy-qt)" for m in missing]
-    detail = problems + list(dict.fromkeys(found))
+    notes = notes + [f"{m}: not in the compile database, skipped (a platform CI's tidy does not compile)"
+                     for m in missing]
+    detail = list(dict.fromkeys(found))
     tail = [f"{len(targets)} files; size checks not judged here ({sized} lines): CI's baseline ratchet does that"]
+    if elsewhere:
+        tail.append(f"{elsewhere} lines in files the range does not change not judged: this clang-tidy is newer "
+                    "than CI's, so run CI's pinned version to see them")
     if detail:
         return Result("clang-tidy", "fail", detail[:FIRST_LINES] + notes + tail)
     return Result("clang-tidy", "pass", notes + tail)
 
 
-def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None) -> List[Result]:
+def stale_check(repo: str, base: str, head: str, run: Runner) -> Optional[Result]:
+    """A warning naming each test line that still holds a literal the range removed; None when none does."""
+    stale = stale_pins.find(lambda args: run(["git", "--no-optional-locks", "-C", repo, *args], repo, None), base, head)
+    return Result("stale-pins", "warn", stale_pins.describe(stale)) if stale.hits else None
+
+
+def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
+          compile_db: str = "", soft: bool = False) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -325,7 +406,11 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     for name, argv in commands:
         code, out = run(argv, repo, None)
         results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
-    results.append(tidy_check(repo, changed_files(run, repo, base, head), run, env))
+    pins = stale_check(repo, base, head, run)
+    if pins:
+        results.append(pins)
+    if tidy:
+        results.append(tidy_check(repo, changed_files(run, repo, base, head), run, env, compile_db, soft))
     return results
 
 

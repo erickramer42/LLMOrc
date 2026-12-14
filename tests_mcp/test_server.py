@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from unittest import mock
 
 import anyio
 import requests
+from mcp_types import CreateMessageResult, Implementation, TextContent
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -164,6 +166,32 @@ class ToolTests(ServerTestCase):
         self.assertIn("get_decision(record_id, wait_seconds=55)", tools["review_diff"].description)
         self.assertIn("MANUAL_REVIEW_REQUIRED needs a", tools["get_decision"].description)
 
+    def test_a_clients_identity_and_sampling_are_audited_once_per_handshake_or_envelope(self):
+        async def sample(context, params):
+            return CreateMessageResult(role="assistant", model="m",
+                                       content=TextContent(type="text", text="x"))
+
+        async def go(mode, **kw):
+            async with Client(self.server(), mode=mode,
+                              client_info=Implementation(name="lumo", version="9.1"), **kw) as c:
+                await c.list_tools()
+                await c.list_tools()
+        run(go, "legacy")
+        run(lambda: go("legacy", sampling_callback=sample))
+        run(go, "auto")
+        run(lambda: go("auto", sampling_callback=sample))
+        lines = [json.loads(l) for l in
+                 (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
+        got = [(e["event"], e["client_name"], e["client_version"], e["sampling"],
+                "sampling" in e["capabilities"], e["transport"], e["caller"])
+               for e in lines if e.get("event") in ("initialize", "client_envelope")]
+        self.assertEqual(got, [("initialize", "lumo", "9.1", False, False, "stdio", "stdio"),
+                               ("initialize", "lumo", "9.1", True, True, "stdio", "stdio"),
+                               ("client_envelope", "lumo", "9.1", False, False, "stdio", "stdio"),
+                               ("client_envelope", "lumo", "9.1", True, True, "stdio", "stdio")])
+        self.assertTrue(all(re.fullmatch(r"\d{4}-\d\d-\d\d", e["protocol_version"])
+                            for e in lines if e.get("event")))
+
     def test_a_clean_review_is_queued_then_approved_with_its_record_and_audit(self):
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
             submitted, final = self.review(self.server(), {"proposal": "p", "diff": DIFF})
@@ -183,7 +211,7 @@ class ToolTests(ServerTestCase):
         lines = [json.loads(l) for l in
                  (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual({(e["transport"], e["caller"]) for e in lines}, {("stdio", "stdio")})
-        submit = next(e for e in lines if e["tool"] == "review_diff")
+        submit = next(e for e in lines if e.get("tool") == "review_diff")
         self.assertEqual((submit["outcome"], submit["record_id"]), ("ok", final["record_id"]))
         self.assertEqual(final["model_tokens"]["attempts"], 2)
 
@@ -314,8 +342,8 @@ class VerifyTests(ServerTestCase):
 
     def test_findings_are_hashed_in_the_audit_log(self):
         self.verify({"diff": DIFF, "findings": self.FINDINGS})
-        [line] = [json.loads(l) for l in
-                  (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
+        [line] = [e for e in map(json.loads, (self.records / "audit.jsonl")
+                                 .read_text(encoding="utf-8").splitlines()) if "event" not in e]
         self.assertEqual((line["tool"], line["outcome"], line["counts"]["kept"]),
                          ("verify_findings", "ok", 1))
         self.assertEqual(line["arguments"]["findings"]["items"], 4)

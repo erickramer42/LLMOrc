@@ -165,41 +165,41 @@ successor on a bug the reviewer catches unprompted, registered before any sample
 
 ## M-30: Are the Board's Passed Findings Right?
 
-Status: Registered, not run.
+Status: Run; labeled blind and scored 2026-12-13.
 Registered: 103f81aef2f969e126511b8b9557c2981473ae2e
 
-Question: A passed blocker posts REQUEST_CHANGES unattended ([ADR-0013](pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)); the board does not
-check a claim is true. Sample: the next 40 `large_diff_read` tasks that `pr-submit` or `pr-watch` post after the
-registration commit and that finish `done` (M-31's pairs excluded). Passed items are labeled blind `right`,
-`true-minor`, `wrong` or `unsure`; hand review of every `wrong`, `unsure` and a random fifth (seed 30). Precision
-is right / (right + true-minor + wrong) with its Wilson 95% interval.
+Question: A passed blocker posts REQUEST_CHANGES unattended ([ADR-0013](pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)); the
+board does not check a claim is true. Sample: the next 40 `large_diff_read` tasks that `pr-submit` or `pr-watch` post after the registration commit
+and that finish `done` (M-31's pairs excluded). Passed items are labeled blind `right`, `true-minor`, `wrong` or `unsure`; hand review of every
+`wrong`, `unsure` and a random fifth (seed 30). Precision is right / (right + true-minor + wrong) with its Wilson 95% interval.
 
-Prediction: Blocker precision 70% to 85%; concern precision 50% to 70%. Ship rule: (1) if the Wilson 95% lower
-bound of blocker precision is at least 60%, `pr-watch` keeps posting REQUEST_CHANGES without a hand check, else it
-needs one before posting. (2) If 2 or more concerns are labeled blocker-class on pull requests without a `safety`
-or `abi` label, the rule that a concern holds a safety or abi approval widens to all pull requests.
+Prediction: Blocker precision 70% to 85%; concern precision 50% to 70%. Ship rule: (1) if the Wilson 95% lower bound of blocker precision is at least
+60%, `pr-watch` keeps posting REQUEST_CHANGES without a hand check, else it needs one before posting. (2) If 2 or more concerns are labeled
+blocker-class on pull requests without a `safety` or `abi` label, the rule that a concern holds a safety or abi approval widens to all pull requests.
 
-Result: Not run.
-Decision: None yet.
+Result (labels bbeaff3, `eval_harness/pr_read_labels.json`): 40 reads (38 by Havne's sessions, 2 by Lumo), 81 units. Blockers 8 of 9 right, 88.9%
+[56.5%, 98.0%], 2 of them blocker-class; concerns 28 right, 33 true-minor, 10 wrong, 1 unsure, 39.4% [28.9%, 51.1%], none blocker-class; Lumo (1
+concern, wrong) has no row. Both miss the prediction: blockers above it, concerns under it. The owner delegated the hand review to an Opus session on
+2026-12-13: 24 of 26 units agree, 2 move to true-minor. Labeler and reviewer are both Opus, so an error they share passes both.
+Decision: Rule 1 fails: `pr-watch` needs a hand check before it posts REQUEST_CHANGES. Rule 2 does not fire.
 
 ## M-31: Havne's Sessions and Lumo on the Same Reads
 
-Status: Ended early at 10 pairs; labels pending. Lumo cannot take core or safety reads by the registered rule.
+Status: Ended early at 10 pairs; labeled blind and scored 2026-12-13.
 Registered: fd74d7f4780a257f75ad4edf40dd69e291714898
 
-Question: Which reads can Lumo (worker `stdio`) take without losing defects Havne's sessions (`havne-sub-*`) find?
-Each read touching `core/` or labeled `safety` is posted as a pair: side A decides the review, side B (Lumo) is
-measured only, until 30 passed Lumo blockers or 80 pairs; units are labeled blind as in M-30.
+Question: Which reads can Lumo (worker `stdio`) take without losing defects Havne's sessions (`havne-sub-*`) find? Each read touching `core/` or labeled
+`safety` is posted as a pair: side A decides the review, side B (Lumo) is measured only, until 30 passed Lumo blockers or 80 pairs; units labeled as in M-30.
 
-Prediction: The sessions' blocker precision 70% to 85%; Lumo's 55% to 80%. Lumo returns about half as many units,
-misses a `right` blocker-class unit in core, and is rejected first try more often. Ship rule R1: Lumo takes a
-category (core, safety) only if it missed no `right` blocker-class unit the sessions' copy found and the Wilson
-95% lower bound of its blocker precision there is at least 60%; else it stays a second reader.
+Prediction: The sessions' blocker precision 70% to 85%; Lumo's 55% to 80%. Lumo returns about half as many units, misses a `right` blocker-class unit
+in core, and is rejected first try more often. Ship rule R1: Lumo takes a category (core, safety) only if it missed no `right` blocker-class unit the
+sessions' copy found and the Wilson 95% lower bound of its blocker precision there is at least 60%; else it stays a second reader.
 
-Result (amendment 2026-12-03): ended at 10 pairs: Lumo's copies pass 3 blockers and took a median of about 7
-minutes to the sessions' 2, so the lower bound is at most 43.9% and R1 cannot hand Lumo either category.
-
-Decision: Core and safety reads stay with Havne's sessions; Lumo stays a second reader there.
+Result (labels bbeaff3): 10 pairs, all core, 9 safety; 29 units. The sessions: blockers 1 of 1 right, concerns 13 of 14. Lumo: blockers 0 of 3, 0%
+[0%, 56.2%], under the prediction; concerns 0 of 11; 14 units to the sessions' 15, not half. No unit matches across the sides and none is right and
+blocker-class, so neither side missed one. Lumo is rejected first try on 8 of 10 copies (the sessions 2) and waits a median 64 minutes for a claim
+(the sessions 10). Hand review as in M-30 (delegated; both Opus): 15 of 15 agree.
+Decision: R1 fails in core and safety: those reads stay with Havne's sessions; Lumo stays a second reader there.
 
 ## M-32: Havne's Context per Call After Two Levers
 

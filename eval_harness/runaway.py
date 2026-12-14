@@ -30,6 +30,7 @@ import debate
 from agent_client import JSON_CORRECTION, SCHEMA_PREFIX, schema_correction, send_once
 from config import MODELS
 from eval_harness.common import load_records, read_input
+from gpu_run import live_run
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BRIDGE_DIFF = REPO_ROOT / "docs/fixtures/qttune_bridge_refactor.diff"
@@ -216,7 +217,8 @@ def main(argv=None) -> None:
                   f"{sum(len(m['content']) for m in messages)} chars, "
                   f"temperature {temperature}, fingerprint {fingerprint}")
         else:
-            repro(args.record, args.attempt, args.runs)
+            with live_run():
+                repro(args.record, args.attempt, args.runs)
         return
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("records", nargs="+", help="record files or globs")

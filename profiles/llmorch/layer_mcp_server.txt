@@ -1,0 +1,4 @@
+FILE LAYER: mcp_server (the server)
+- Shared state sits behind a lock
+- Limits, scopes and audit records fail closed
+- Tool docstrings are read by clients; do not flag their wording

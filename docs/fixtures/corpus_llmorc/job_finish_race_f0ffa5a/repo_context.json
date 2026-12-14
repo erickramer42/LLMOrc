@@ -1,0 +1,2323 @@
+{
+  "index_version": "idx_20261214_034159",
+  "language": "python",
+  "source_commit": "584b651b02b9eb3d73583a4b539f5ccb1f0b7a7c",
+  "source_dirty": false,
+  "llm_summaries": false,
+  "summary_model": null,
+  "summary_prompt_version": null,
+  "files": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "purpose": "CI workflow",
+      "layer": "meta",
+      "blob": "4fb17b6a6ffa5c4eff7b22513b2ca9fabf7adf21"
+    },
+    {
+      "path": "adjudication.py",
+      "purpose": "Deterministic adjudication: schema validation, verdict derivation and hedge demotion. Pure functions: no I/O, no LLM calls. Fully unit-testable in CI.",
+      "layer": "core",
+      "blob": "4f74870f287e3159d442cab0dfd7d2d268776962"
+    },
+    {
+      "path": "agent_client.py",
+      "purpose": "Model client: a single agent turn with JSON-mode enforcement and retries. The only module that talks to the network. Two backends, Ollama's /api/chat and the OpenAI chat completions API, behind one\u2026",
+      "layer": "core",
+      "blob": "de6e4a71b6acc803aade7b4b3e04ca741a6dd560"
+    },
+    {
+      "path": "agent_tools/__init__.py",
+      "purpose": "Deterministic tools that do the checkable part of an agent's work so a hosted agent reads a short answer instead: log digests, a stale-binary check, a pre-check of reviewer findings, and a mutant\u2026",
+      "layer": "agent_tools",
+      "blob": "20cb13ae31e3ee4ffbc6dca139eedf6ee16fa217"
+    },
+    {
+      "path": "agent_tools/__main__.py",
+      "purpose": "Short answers for agents about builds, tests and findings. Text on stdout (JSON with --json). Exit status: 0 nothing failed (or nothing stale, no mutant survived), 1 failures, stale binaries or\u2026",
+      "layer": "agent_tools",
+      "blob": "f9f0445e2f04da4ca8786a79ff3bee85ed694aa2"
+    },
+    {
+      "path": "agent_tools/build_log.py",
+      "purpose": "A build log reduced to what broke: each failed Ninja step with its first error and how many more it printed, errors repeated across steps (one header breaking many objects) collapsed into one line\u2026",
+      "layer": "agent_tools",
+      "blob": "6a3c42909c55352a7b05287f47382fb8ce9a8edf"
+    },
+    {
+      "path": "agent_tools/ctest_log.py",
+      "purpose": "A ctest log reduced to what failed and where: each test that did not pass, its status and time, and the first error its output shows (a gtest assertion, a QtTest FAIL! with its Loc, a Python\u2026",
+      "layer": "agent_tools",
+      "blob": "18b498e532190eaa04c573a4031c8db63f343e87"
+    },
+    {
+      "path": "agent_tools/findings.py",
+      "purpose": "Reviewer findings checked against the code at a commit before anyone acts on them: does each cited quote exist in the cited file, at or near the cited line, and does each identifier the finding names",
+      "layer": "agent_tools",
+      "blob": "1974cbf2b9245cbabac99172680730224f927586"
+    },
+    {
+      "path": "agent_tools/logtext.py",
+      "purpose": "Reading a log as clean lines: UTF-8 with replacement, no carriage returns, no ANSI color codes, and without the prefixes GitHub Actions adds (`gh run view --log` puts the job, the step and a\u2026",
+      "layer": "agent_tools",
+      "blob": "805f1a72072b5f66112e82715fab3fa250218ec6"
+    },
+    {
+      "path": "agent_tools/mutants.py",
+      "purpose": "A mutant loop run as one command: for each mutant (a file, its line, the exact old text, the new text and the test meant to kill it), apply it, build, run the test, restore the file, touch it\u2026",
+      "layer": "agent_tools",
+      "blob": "e686f1575cc76efd1c311229e53280987b6420e7"
+    },
+    {
+      "path": "agent_tools/ninja_state.py",
+      "purpose": "Whether a test binary is older than the code it was built from, read from a Ninja build tree without running Ninja: the build files give each link's objects and libraries, `.ninja_deps` gives the\u2026",
+      "layer": "agent_tools",
+      "blob": "bac3bb3af0489b5e0a50a48f41afb7291fc1ab1a"
+    },
+    {
+      "path": "agent_tools/unittest_log.py",
+      "purpose": "Python unittest output reduced to what failed: each FAIL or ERROR block's test, the traceback's last frame and its exception line, plus each run's totals (`Ran N tests in S`, then `OK` or `FAILED (...",
+      "layer": "agent_tools",
+      "blob": "015b9a37c036c40595fdb41f1ab3577b0736bde5"
+    },
+    {
+      "path": "config.py",
+      "purpose": "Central configuration: models, runtime parameters, prompt composition. Single place to swap models or tune knobs for debates, the measurements, the golden suite and the indexer. The probe and the\u2026",
+      "layer": "core",
+      "blob": "51376744fa4b0da487b83f979938ac60a252f506"
+    },
+    {
+      "path": "debate.py",
+      "purpose": "Debate orchestration: the loop, guardrail application, judging, and decision-record persistence. Also the measurement modes: round 1's reviewer alone, which sends the same first transcript as a\u2026",
+      "layer": "core",
+      "blob": "6d080287ee2fd58a408f7b8dc68df42bce02e08e"
+    },
+    {
+      "path": "diff_reader.py",
+      "purpose": "Unified-diff reading, shared by layer identification (debate.py), retrieval and its index-base check (retrieval.py) and the evidence check (adjudication.py). Pure: no I/O.",
+      "layer": "core",
+      "blob": "b4a7c8d2958887980e927bc44b43d44bee934196"
+    },
+    {
+      "path": "docs/decisions/0001-model-selection.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "ec800688f10f01809fb01cea69abe7c88aabf028"
+    },
+    {
+      "path": "docs/decisions/0002-adjudication-and-fp-remediation.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "c8c341e90f84f11cb5b900951775d8cb05b398d3"
+    },
+    {
+      "path": "docs/decisions/0003-mcp-server.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "6d0350b28f42f927b4c2b98004eb6cb3dd4d07cb"
+    },
+    {
+      "path": "docs/decisions/0004-mcp-http-auth-audit.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "d3088b7143f8606cd4203d2c0e22add4a0dd8d1d"
+    },
+    {
+      "path": "docs/decisions/0005-verify-findings.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "7fd1bf54b9b2ac9a6310176c67414e77a1d316e0"
+    },
+    {
+      "path": "docs/decisions/0006-task-board.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "750d2a0d52b4b891e6ccaec283777c7ad424bf7c"
+    },
+    {
+      "path": "docs/decisions/0007-agent-tools.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "090b7a5acbd426ad2a2d79a353c35da40c8e5c1e"
+    },
+    {
+      "path": "docs/decisions/0008-provider-adapter.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "12d4d2aa9d9cd4571754de4c41343ab05ba50a3d"
+    },
+    {
+      "path": "docs/design.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "d0808d342ef9326d269ba1236b4e939d2cd0b40e"
+    },
+    {
+      "path": "docs/file-map.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "7e98f8332d56ab1157a0b893fa38703634cac765"
+    },
+    {
+      "path": "docs/history.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "8c4bad2f655d70713f52d50a59f488bae4ec0898"
+    },
+    {
+      "path": "docs/layers.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "f9ccc63d5a2d1dcf3a52041ffa29bcfa1240050b"
+    },
+    {
+      "path": "docs/mcp-clients.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "41d23f3a2283a1a2bdd8b7c5276edde402c29215"
+    },
+    {
+      "path": "docs/portability_guide.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "4430752e6a8cb0cc8b88b835077358405b71c514"
+    },
+    {
+      "path": "docs/results.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "2c5979949fee073e64fadaaa280b0bb51d386b11"
+    },
+    {
+      "path": "docs/usage.md",
+      "purpose": "Documentation",
+      "layer": "meta",
+      "blob": "8140524e8ba6b6b22bc5d82c811174c82989fa92"
+    },
+    {
+      "path": "eval_harness/__init__.py",
+      "purpose": "Evaluation harness for multi-agent review tribunal.",
+      "layer": "eval_harness",
+      "blob": "97bd409a1a44f0281f17aca91ba0bc84a441afbf"
+    },
+    {
+      "path": "eval_harness/bakeoff.py",
+      "purpose": "Reviewer slot bake-off. One model at a time, isolated calls.",
+      "layer": "eval_harness",
+      "blob": "34315713f707596f83b9daa9c8dc1ac57782a726"
+    },
+    {
+      "path": "eval_harness/common.py",
+      "purpose": "What the measurement scripts share: the round-1 and round-2 command line, collecting samples, reading inputs and records, per-role model selection, and the scoring helpers (attempt status, call\u2026",
+      "layer": "eval_harness",
+      "blob": "273615247bb9b7bacc351576bdc5e3c1ce0a7391"
+    },
+    {
+      "path": "eval_harness/corpus.py",
+      "purpose": "The stable real-diff corpus (backlog #7): list its fixtures, collect round-1 reviewer samples on one or all of them, each with the repo context index of its own base, and score the records against\u2026",
+      "layer": "eval_harness",
+      "blob": "bb5bc9f4009f29912ac8a152b3482fdbb8108f68"
+    },
+    {
+      "path": "eval_harness/outside.py",
+      "purpose": "The twenty-sixth measurement (ADR-0002): other reviewers' findings under verify_findings, on corpus v2.",
+      "layer": "eval_harness",
+      "blob": "a67da9ff08c13de626b5f8bffdf09d2d711b1d73"
+    },
+    {
+      "path": "eval_harness/probe.py",
+      "purpose": "False-positive probe with scoped prompts and verdict-aware metrics. Outputs a timestamped JSON record with PROMPT_VERSION. example usage: python -m eval_harness.probe --model laguna-xs-2.1 --fixture .",
+      "layer": "eval_harness",
+      "blob": "911da73d9ace6ebf773db8ffbad6eb2c0fbb7953"
+    },
+    {
+      "path": "eval_harness/raw_call.py",
+      "purpose": "The probe's and the bake-off's model call.",
+      "layer": "eval_harness",
+      "blob": "9748c9a76aad751c90edbe8c0b8f1a08eba92f46"
+    },
+    {
+      "path": "eval_harness/repair.py",
+      "purpose": "The repair pass measured paired on archived round-1 replies (ADR-0002, seventeenth measurement).",
+      "layer": "eval_harness",
+      "blob": "695a5cb817a8b13598c81578565924faa5bac715"
+    },
+    {
+      "path": "eval_harness/replay.py",
+      "purpose": "Archived round-1 reviewer replies, re-judged offline under deterministic judge variants (ADR-0002, thirteenth measurement). No model.",
+      "layer": "eval_harness",
+      "blob": "950af4f3c959d1c88e06bd4d31f0c5264151f805"
+    },
+    {
+      "path": "eval_harness/round1.py",
+      "purpose": "Round-1 reviewer measurements: collect samples, score them.",
+      "layer": "eval_harness",
+      "blob": "f7c4c0a1026b35eddf05134ea74cd8d9147256a0"
+    },
+    {
+      "path": "eval_harness/round2.py",
+      "purpose": "The round-2 pair measurement (ADR-0002, eleventh measurement): collect samples, list them for scoring.",
+      "layer": "eval_harness",
+      "blob": "6fcbb1b5211b321e26de51e39a34be1bb030c3e9"
+    },
+    {
+      "path": "eval_harness/runaway.py",
+      "purpose": "Does a long reply repeat itself? (backlog #19)",
+      "layer": "eval_harness",
+      "blob": "66542507a9e407ef2dd5baf11587d7968ec19e9b"
+    },
+    {
+      "path": "file_metadata.py",
+      "purpose": "File-to-layer mapping for context-aware review. Injects layer metadata into review transcripts so the reviewer knows which rules apply to which file paths. Layer rules match Havne's actual repo\u2026",
+      "layer": "core",
+      "blob": "31f9636bafa7ef56c897e5f82a076e076f4c3134"
+    },
+    {
+      "path": "golden_tests.py",
+      "purpose": "Golden test suite: reviewer unit tests via live model, plus deterministic guardrail regression tests (no LLM): the hedge units and the judge cases.",
+      "layer": "core",
+      "blob": "8f921425dbcc7c7dc07ad5018dd84e1742e32cf5"
+    },
+    {
+      "path": "indexer.py",
+      "purpose": "Offline repo indexer: builds repo_context.json for a target codebase.",
+      "layer": "core",
+      "blob": "bb8de49a0a70e10beea2114907b74cdc6453b5ab"
+    },
+    {
+      "path": "mcp_server/__init__.py",
+      "purpose": "MCP server for the tribunal (ADR-0003): reviews submitted as jobs, the decision records and the repo index, over the official MCP Python SDK.",
+      "layer": "mcp_server",
+      "blob": "a82174aaff5ec5427b05b7fb8e485ae7e6c9eae2"
+    },
+    {
+      "path": "mcp_server/__main__.py",
+      "purpose": "Run the MCP server, or manage its HTTP tokens.",
+      "layer": "mcp_server",
+      "blob": "a4e3fbeb00ca9d6493340b6f82a5da79ee9c84dc"
+    },
+    {
+      "path": "mcp_server/guard.py",
+      "purpose": "Scopes, limits and the audit log around every tool call and resource read, on both transports (ADR-0004).",
+      "layer": "mcp_server",
+      "blob": "94854ff52e0ef4d22e1171e0ea3562174a9bf2fc"
+    },
+    {
+      "path": "mcp_server/http_server.py",
+      "purpose": "The server over Streamable HTTP (ADR-0004): bearer tokens on every request, DNS rebinding protection always on, refused requests audited.",
+      "layer": "mcp_server",
+      "blob": "4c4c3d2f807d8d7ae6e024a8a48861a71c408fd2"
+    },
+    {
+      "path": "mcp_server/jobs.py",
+      "purpose": "The review queue: one worker thread runs debates one at a time, since they share one GPU, and a bounded queue holds the rest (ADR-0003).",
+      "layer": "mcp_server",
+      "blob": "c868fcf10c9bb980e82be6702c66e77928be64a1"
+    },
+    {
+      "path": "mcp_server/server.py",
+      "purpose": "The MCP server: tools to submit a review, read decision records and check another reviewer's findings, and read-only resources for the records and the repo index (ADR-0003, ADR-0005).",
+      "layer": "mcp_server",
+      "blob": "63d75f3e8586e4db8cf61161d74ac916d64e3cf1"
+    },
+    {
+      "path": "mcp_server/task_tools.py",
+      "purpose": "The task board's worker tools (ADR-0006): list open tasks, claim one, and send its answer. Submitters use the CLI (python -m tasks); the board and its checks are the core's tasks package, which never",
+      "layer": "mcp_server",
+      "blob": "26376d018c11a76bf385a74cad2470143b70c530"
+    },
+    {
+      "path": "mcp_server/tokens.py",
+      "purpose": "Pre-shared bearer tokens for the HTTP transport (ADR-0004).",
+      "layer": "mcp_server",
+      "blob": "7164a53b6e48047108d7176abe2f04fd901cd68e"
+    },
+    {
+      "path": "orchestrator.py",
+      "purpose": "The review tribunal's command line.",
+      "layer": "core",
+      "blob": "ed85b8a6325d325c34d7521c18777f13d0141a8a"
+    },
+    {
+      "path": "README.md",
+      "purpose": "Project documentation",
+      "layer": "meta",
+      "blob": "fe899d87b5de41b1091ebc384394504537f3b4ff"
+    },
+    {
+      "path": "retrieval.py",
+      "purpose": "Debate-time retrieval from the repo context index: the context pack (build_context_pack) that debate.py injects into the transcript, and the check that the index describes the diff's base.",
+      "layer": "core",
+      "blob": "505de67f94e23ea0d50f423365d59053f52d7e63"
+    },
+    {
+      "path": "review_fixtures.py",
+      "purpose": "Code snippets with a known answer, shared by the golden suite (golden_tests.py) and the bake-off (eval_harness/bakeoff.py). Both send them to a model as written, so an edit changes what those runs\u2026",
+      "layer": "core",
+      "blob": "35bc82e39d2b9800fbc58ac9f3e8a2818cecd374"
+    },
+    {
+      "path": "reviewer_prompt.py",
+      "purpose": "Canonical agent system prompts: the single source of truth. Imported by config.py (prompt composition), debate.py, golden_tests.py and eval_harness/probe.py and bakeoff.py. Any edit to a prompt here\u2026",
+      "layer": "core",
+      "blob": "ed573869e75e8084ee4b6e9a6b47cc7b579e4b9b"
+    },
+    {
+      "path": "STATUS.md",
+      "purpose": "Configuration or docs",
+      "layer": "meta",
+      "blob": "b421142dc393d7f948f04a2448274a4c5a588a52"
+    },
+    {
+      "path": "tasks/__init__.py",
+      "purpose": "The task board: work a session posts for another agent (Lumo through the MCP server, or anything with a shell through the CLI), with every answer's quotes checked against the project's code before\u2026",
+      "layer": "tasks",
+      "blob": "66e1cbc1ccfcd23b6cd160a702048cfa7df67ad5"
+    },
+    {
+      "path": "tasks/__main__.py",
+      "purpose": "The task board's command line. Output is JSON on stdout. Exit status: 0 done, 1 refused or failed, 2 usage error.",
+      "layer": "tasks",
+      "blob": "c4a5b0ca9c2b6f1062f64e089362e52cb58bf27c"
+    },
+    {
+      "path": "tasks/board.py",
+      "purpose": "The task board: one JSON record per task under <records>/tasks/, shared by every process that names the same directory (the CLI, the MCP server).",
+      "layer": "tasks",
+      "blob": "e646e3e94ed1e1ad93a812da2902019b6a89ae44"
+    },
+    {
+      "path": "tasks/kinds.py",
+      "purpose": "The task kinds: what a submitter sends, what a worker is told (the instructions are model-facing: any edit bumps the kind's version), and the shape a worker's answer must have. Pure: no I/O.",
+      "layer": "tasks",
+      "blob": "86bc7a0cf53ba0651ebb421338bcd8eaa3fcd19e"
+    },
+    {
+      "path": "tasks/projects.py",
+      "purpose": "The projects a task can name, from a local projects.json (git-ignored; projects.example.json shows the shape), and what a task reads from them: the checkout at a commit, the rule files whose paths\u2026",
+      "layer": "tasks",
+      "blob": "f86a37ad40dc68fa52cae7c9ef62a60191f43636"
+    },
+    {
+      "path": "tests/support.py",
+      "purpose": "Shared helpers for the deterministic tests: the fake Ollama HTTP layer and common replies.",
+      "layer": "tests",
+      "blob": "2a685d07f4c356f59f6b23e690a6babd0b1a00c3"
+    },
+    {
+      "path": "tests/test_agent_client.py",
+      "purpose": "Tests of agent_client and eval_harness.raw_call against the fake HTTP layer.",
+      "layer": "tests",
+      "blob": "5250b4f5c32dd5848fe6067b9d70df13accd12b1"
+    },
+    {
+      "path": "tests/test_agent_mutants.py",
+      "purpose": "The mutant runner on a temporary git worktree whose \"build\" and \"test\" are small Python commands: outcomes, refusals, the restore and its checksum, recovery after a dead run, and the lock path. No\u2026",
+      "layer": "tests",
+      "blob": "5c8788a0703e3d372082fb549471d5fcb224a4bc"
+    },
+    {
+      "path": "tests/test_agent_tools.py",
+      "purpose": "The agent tools' log digests and the Ninja stale check, on synthetic logs and a synthetic build tree. No model, no network, no Ninja.",
+      "layer": "tests",
+      "blob": "4847b67dd2cc3697ccf8887f4eeaeb0fb600c85f"
+    },
+    {
+      "path": "tests/test_agent_unittest_log.py",
+      "purpose": "The agent tools' Python unittest digest, and the GitHub Actions log prefixes it reads through: on a synthetic log shaped like `gh run view --log-failed` output of this repo's CI. No model, no network.",
+      "layer": "tests",
+      "blob": "edc328764ddb4e48e7e02df6a3e1381ad6015604"
+    },
+    {
+      "path": "tests/test_corpus.py",
+      "purpose": "Tests of the repo context pack's indexing, the corpus runner and scorer, and the CLI.",
+      "layer": "tests",
+      "blob": "7f54ee9b2c95e58e7be1923566b2e6a54774bf16"
+    },
+    {
+      "path": "tests/test_debate.py",
+      "purpose": "Tests of the debate protocol, end to end against the fake HTTP layer.",
+      "layer": "tests",
+      "blob": "3f36ec09a36a136cab0a0b524424cc34bd8a2868"
+    },
+    {
+      "path": "tests/test_judge.py",
+      "purpose": "Tests of the judge: schema validation, derived verdicts, convergence, the diff reader, the evidence and linkage checks, layer notes, the judge cases and verify_findings.",
+      "layer": "tests",
+      "blob": "506a9366fc68769eb5dc766bf2d8944ad3b7f546"
+    },
+    {
+      "path": "tests/test_providers.py",
+      "purpose": "The provider contract (ADR-0008): every backend gives the same results, the same failure reasons and the same telemetry shape for the same replies, and Ollama's request stays byte for byte what the\u2026",
+      "layer": "tests",
+      "blob": "8ea6d2871e761a8cbdc49db2f4e6c9ccecc621ac"
+    },
+    {
+      "path": "tests/test_repair.py",
+      "purpose": "Tests of the repair runners and the shipped prompt they must leave alone.",
+      "layer": "tests",
+      "blob": "19518a1791c8a0c3cb7310041d41ef396b210952"
+    },
+    {
+      "path": "tests/test_retrieval.py",
+      "purpose": "Deterministic tests for retrieval (build_context_pack) and the indexer's queued-connection call-site harvester. No network, no Ollama.",
+      "layer": "tests",
+      "blob": "d0ee262d863a5b54ef1bdbd74df727ca07dabd20"
+    },
+    {
+      "path": "tests/test_scoring.py",
+      "purpose": "Tests of the measurement scorers: the probe and bake-off tallies, round 1 and round 2, replay, the outside reviewers' findings and the runaway diagnostic.",
+      "layer": "tests",
+      "blob": "b947295edea2b59c5a90e4187dfa10a1addc73f1"
+    },
+    {
+      "path": "tests/test_tasks.py",
+      "purpose": "The task board (ADR-0006): projects, claims, the quote check on a worker's answer, the retry, the denylist and the CLI, on a temporary git repository with a worktree. No model, no network.",
+      "layer": "tests",
+      "blob": "61760d16518023557bc1b79a650f242bb743d91e"
+    },
+    {
+      "path": "tests/test_tasks_large_diff.py",
+      "purpose": "The large_diff_read kind (ADR-0006, amendment of 2026-12-01): the diff written at submit, its cap, the changed files listed, the checks on a worker's findings and the answer with nothing found. Same\u2026",
+      "layer": "tests",
+      "blob": "8a4275eddd8058a46d85b8e3cc307fc767feb536"
+    },
+    {
+      "path": "tests_mcp/test_http.py",
+      "purpose": "The server over Streamable HTTP (ADR-0004): tokens and scopes, the audit log, the limits, Host and Origin checks, and the startup refusals. A real uvicorn server on a free loopback port, with the\u2026",
+      "layer": "tests_mcp",
+      "blob": "50d4417403838462e23521cf36d51f27593c006a"
+    },
+    {
+      "path": "tests_mcp/test_server.py",
+      "purpose": "MCP server tests (ADR-0003): an in-process MCP client calls every tool and resource against the fake model server; one test launches the server over stdio from another directory. No Ollama, no\u2026",
+      "layer": "tests_mcp",
+      "blob": "d3f5f8e4bcce7b41cda0dd0590f2e892e9eba472"
+    }
+  ],
+  "types": [
+    {
+      "name": "BuildError",
+      "kind": "class",
+      "members": [
+        "kind",
+        "where",
+        "message"
+      ],
+      "decl": "class BuildError: kind: str; where: str; message: str; def text(self) -> str",
+      "doc": null,
+      "def_file": "agent_tools/build_log.py"
+    },
+    {
+      "name": "Step",
+      "kind": "class",
+      "members": [
+        "target",
+        "errors"
+      ],
+      "decl": "class Step: target: str; errors: list[BuildError]",
+      "doc": null,
+      "def_file": "agent_tools/build_log.py"
+    },
+    {
+      "name": "BuildRun",
+      "kind": "class",
+      "members": [
+        "steps",
+        "loose",
+        "warnings",
+        "stopped"
+      ],
+      "decl": "class BuildRun: steps: list[Step]; loose: list[BuildError]; warnings: int; stopped: str | None",
+      "doc": null,
+      "def_file": "agent_tools/build_log.py"
+    },
+    {
+      "name": "TestResult",
+      "kind": "class",
+      "members": [
+        "num",
+        "name",
+        "status",
+        "secs",
+        "output"
+      ],
+      "decl": "class TestResult: num: int; name: str; status: str; secs: float | None; output: list[str]",
+      "doc": null,
+      "def_file": "agent_tools/ctest_log.py"
+    },
+    {
+      "name": "CtestRun",
+      "kind": "class",
+      "members": [
+        "project",
+        "total",
+        "failed_count",
+        "real_secs",
+        "results",
+        "listed_failed",
+        "not_run"
+      ],
+      "decl": "class CtestRun: project: str | None; total: int | None; failed_count: int | None; real_secs: float | None; results: list[TestResult]; listed_failed: list[tuple[int, str, str]]; not_run: list[tuple[int, str, str]]; def failures(self) -> list[TestResult]",
+      "doc": null,
+      "def_file": "agent_tools/ctest_log.py"
+    },
+    {
+      "name": "Finding",
+      "kind": "class",
+      "members": [
+        "number",
+        "claim",
+        "file",
+        "line",
+        "quote",
+        "names"
+      ],
+      "decl": "class Finding: number: int; claim: str; file: str | None; line: int | None; quote: str | None; names: list[str]",
+      "doc": null,
+      "def_file": "agent_tools/findings.py"
+    },
+    {
+      "name": "Repo",
+      "kind": "class",
+      "members": [],
+      "decl": "class Repo: def __init__(self, path: str, commit: str); def lines(self, path: str) -> list[str] | None; def grep(self, name: str) -> str | None",
+      "doc": null,
+      "def_file": "agent_tools/findings.py"
+    },
+    {
+      "name": "PlanError",
+      "kind": "class",
+      "members": [],
+      "decl": "class PlanError(ValueError)",
+      "doc": null,
+      "def_file": "agent_tools/mutants.py"
+    },
+    {
+      "name": "RestoreError",
+      "kind": "class",
+      "members": [],
+      "decl": "class RestoreError(RuntimeError)",
+      "doc": "The file could not be put back exactly: the worktree needs a person.",
+      "def_file": "agent_tools/mutants.py"
+    },
+    {
+      "name": "Mutant",
+      "kind": "class",
+      "members": [
+        "index",
+        "file",
+        "line",
+        "old",
+        "new",
+        "kill",
+        "target"
+      ],
+      "decl": "class Mutant: index: int; file: str; line: int; old: str; new: str; kill: str; target: str; def label(self) -> str",
+      "doc": null,
+      "def_file": "agent_tools/mutants.py"
+    },
+    {
+      "name": "Plan",
+      "kind": "class",
+      "members": [
+        "worktree",
+        "build",
+        "test",
+        "mutants",
+        "lock",
+        "shell",
+        "state"
+      ],
+      "decl": "class Plan: worktree: Path; build: object; test: object; mutants: list; lock: list | None; shell: list | None; state: Path | None",
+      "doc": null,
+      "def_file": "agent_tools/mutants.py"
+    },
+    {
+      "name": "Edge",
+      "kind": "class",
+      "members": [
+        "rule",
+        "inputs"
+      ],
+      "decl": "class Edge: rule: str; inputs: list[str]",
+      "doc": null,
+      "def_file": "agent_tools/ninja_state.py"
+    },
+    {
+      "name": "BuildTree",
+      "kind": "class",
+      "members": [
+        "root",
+        "edges",
+        "deps",
+        "tests",
+        "shown"
+      ],
+      "decl": "class BuildTree: root: Path; edges: dict[str, Edge]; deps: dict[str, list[str]]; tests: dict[str, list[str]]; shown: dict[str, str]; def path(self, p: str) -> str",
+      "doc": null,
+      "def_file": "agent_tools/ninja_state.py"
+    },
+    {
+      "name": "Staleness",
+      "kind": "class",
+      "members": [
+        "target",
+        "objects",
+        "links",
+        "stale",
+        "missing",
+        "not_built_here"
+      ],
+      "decl": "class Staleness: target: str; objects: int; links: int; stale: list[tuple[str, str, float]]; missing: list[str]; not_built_here: bool",
+      "doc": null,
+      "def_file": "agent_tools/ninja_state.py"
+    },
+    {
+      "name": "Failure",
+      "kind": "class",
+      "members": [
+        "kind",
+        "test",
+        "body"
+      ],
+      "decl": "class Failure: kind: str; test: str; body: list[str]",
+      "doc": null,
+      "def_file": "agent_tools/unittest_log.py"
+    },
+    {
+      "name": "Run",
+      "kind": "class",
+      "members": [
+        "ran",
+        "secs",
+        "verdict",
+        "failures"
+      ],
+      "decl": "class Run: ran: int | None; secs: float | None; verdict: str; failures: list[Failure]",
+      "doc": null,
+      "def_file": "agent_tools/unittest_log.py"
+    },
+    {
+      "name": "_Setup",
+      "kind": "class",
+      "members": [
+        "reviewer_prompt",
+        "static_section",
+        "pack_text",
+        "pack_report",
+        "file_path",
+        "layer",
+        "layer_note",
+        "evidence",
+        "hunks",
+        "symbols"
+      ],
+      "decl": "class _Setup(NamedTuple): reviewer_prompt: str; static_section: str; pack_text: str; pack_report: dict; file_path: str; layer: str; layer_note: str; evidence: Dict[str, List[str]]; hunks: Dict[str, List[set]]; symbols: frozenset",
+      "doc": "What every transcript of one review is built from. Shared by run_debate and run_round1_review, so a measurement sends the reviewer exactly the prompt a debate's first call does.",
+      "def_file": "debate.py"
+    },
+    {
+      "name": "_Run",
+      "kind": "class",
+      "members": [
+        "setup",
+        "check",
+        "rounds",
+        "arms",
+        "agent_failures",
+        "verdict",
+        "record"
+      ],
+      "decl": "class _Run(NamedTuple): setup: _Setup; check: dict; rounds: List[dict]; arms: dict; agent_failures: List[str]; verdict: str; record: Path",
+      "doc": null,
+      "def_file": "debate.py"
+    },
+    {
+      "name": "RepairVariant",
+      "kind": "class",
+      "members": [
+        "system",
+        "code_template",
+        "layer_note"
+      ],
+      "decl": "class RepairVariant(NamedTuple): system: Optional[str]; code_template: Optional[str]; layer_note: bool",
+      "doc": "What one repair version sends. v12 has no code_template: it sends the round's transcript under the reviewer's own system prompt.",
+      "def_file": "eval_harness/repair.py"
+    },
+    {
+      "name": "Item",
+      "kind": "class",
+      "members": [
+        "sample",
+        "key",
+        "text",
+        "blocker",
+        "label"
+      ],
+      "decl": "class Item(NamedTuple): sample: str; key: str; text: str; blocker: dict; label: Optional[str]",
+      "doc": null,
+      "def_file": "eval_harness/replay.py"
+    },
+    {
+      "name": "Diff",
+      "kind": "class",
+      "members": [
+        "sources",
+        "hunk_ids",
+        "before",
+        "symbols"
+      ],
+      "decl": "class Diff(NamedTuple): sources: Dict[str, List[str]]; hunk_ids: Dict[str, List[Set[str]]]; before: Dict[str, List[str]]; symbols: frozenset",
+      "doc": null,
+      "def_file": "eval_harness/replay.py"
+    },
+    {
+      "name": "AuditLog",
+      "kind": "class",
+      "members": [],
+      "decl": "class AuditLog: def __init__(self, path: Path); def write(self, entry: dict) -> None",
+      "doc": "Append-only JSON lines; one write per line under a lock.",
+      "def_file": "mcp_server/guard.py"
+    },
+    {
+      "name": "RateLimiter",
+      "kind": "class",
+      "members": [],
+      "decl": "class RateLimiter: def __init__(self, calls_per_min: int, reviews_per_hour: int, clock: Callable[[], float]=time.monotonic); def take_call(self, caller: str) -> Optional[float]; def take_review(self, caller: str) -> Optional[float]",
+      "doc": "Sliding windows per caller: calls a minute and review submissions an hour. In memory: a restart resets them.",
+      "def_file": "mcp_server/guard.py"
+    },
+    {
+      "name": "Guard",
+      "kind": "class",
+      "members": [],
+      "decl": "class Guard: def __init__(self, transport: str, audit: AuditLog, limiter: RateLimiter, active_reviews: Callable[[str], int], max_reviews_per_caller: int)",
+      "doc": "The server middleware. transport is \"stdio\" or \"http\"; over HTTP a request without an accepted token never reaches here (the SDK's bearer middleware answers 401), and one that does anyway is refused.",
+      "def_file": "mcp_server/guard.py"
+    },
+    {
+      "name": "HttpRefusals",
+      "kind": "class",
+      "members": [],
+      "decl": "class HttpRefusals: def __init__(self, app, audit: AuditLog)",
+      "doc": "ASGI wrapper that writes an audit line for each HTTP request refused before MCP: 401 (no accepted token), 403 (an Origin not allowed), 421 (a Host not allowed). Lifespan and other scopes pass through.",
+      "def_file": "mcp_server/guard.py"
+    },
+    {
+      "name": "HttpOptions",
+      "kind": "class",
+      "members": [
+        "host",
+        "port",
+        "certfile",
+        "keyfile",
+        "insecure_http"
+      ],
+      "decl": "class HttpOptions: host: str; port: int; certfile: Optional[str]; keyfile: Optional[str]; insecure_http: bool",
+      "doc": null,
+      "def_file": "mcp_server/http_server.py"
+    },
+    {
+      "name": "QueueFull",
+      "kind": "class",
+      "members": [],
+      "decl": "class QueueFull(Exception)",
+      "doc": "The queue holds max_pending reviews already.",
+      "def_file": "mcp_server/jobs.py"
+    },
+    {
+      "name": "ReviewQueue",
+      "kind": "class",
+      "members": [],
+      "decl": "class ReviewQueue: def __init__(self, records_dir: Path, interface: dict, max_pending: int=4, run: Callable[..., dict]=debate.run_debate); def start(self) -> None; def submit(self, proposal: str, code_diff: str, code_context: str='', header_artifact: bool=False, index_path: Optional[str]=None, caller: str='stdio') -> str; def status(self, record_id: str) -> Optional[dict]; def active_count(self, caller: str) -> int; def live(self) -> list; def wait_for_change(self, record_id: str, seen: tuple, timeout: float) -> None; def join(self, timeout: float=30.0) -> None",
+      "doc": "Runs submitted debates in order on one worker thread.",
+      "def_file": "mcp_server/jobs.py"
+    },
+    {
+      "name": "Settings",
+      "kind": "class",
+      "members": [
+        "records_dir",
+        "index_dir",
+        "max_pending",
+        "audit_log",
+        "tokens_file",
+        "projects_file",
+        "calls_per_min",
+        "reviews_per_hour",
+        "max_reviews_per_caller"
+      ],
+      "decl": "class Settings: records_dir: Path; index_dir: Path; max_pending: int; audit_log: Optional[Path]; tokens_file: Optional[Path]; projects_file: Optional[Path]; calls_per_min: int; reviews_per_hour: int; max_reviews_per_caller: int; def audit_path(self) -> Path; def tokens_path(self) -> Path; def from_env(cls) -> 'Settings'",
+      "doc": null,
+      "def_file": "mcp_server/server.py"
+    },
+    {
+      "name": "Tribunal",
+      "kind": "class",
+      "members": [],
+      "decl": "class Tribunal: def __init__(self, settings: Settings, queue: Optional[ReviewQueue]=None, transport: str='stdio'); def index_path(self, index_name: Optional[str]) -> Optional[str]; def verify(self, findings: list, diff: str, context: str, index_name: Optional[str]) -> dict; def describe(self, record_id: str, include_record: bool=False) -> dict; def list_reviews(self, limit: int, since: Optional[datetime]) -> list",
+      "doc": "The server's state: settings and the review queue.",
+      "def_file": "mcp_server/server.py"
+    },
+    {
+      "name": "AnswerItem",
+      "kind": "class",
+      "members": [
+        "finding",
+        "verdict",
+        "severity",
+        "file",
+        "quote",
+        "reason",
+        "claim"
+      ],
+      "decl": "class AnswerItem(BaseModel): finding: int; verdict: Literal[VERDICTS + ('',)]; severity: Literal[SEVERITIES + ('',)]; file: str; quote: str; reason: str; claim: str",
+      "doc": "One item of an answer: a second_read item gives a verdict and a reason, a large_diff_read item a severity and a claim.",
+      "def_file": "mcp_server/task_tools.py"
+    },
+    {
+      "name": "TokenStore",
+      "kind": "class",
+      "members": [],
+      "decl": "class TokenStore: def __init__(self, path: Path); def entries(self) -> list; def verify(self, token: str) -> Optional[dict]; def add(self, token_id: str, scopes: List[str]) -> str; def revoke(self, token_id: str) -> bool",
+      "doc": "The token file: {\"tokens\": [{\"id\", \"sha256\", \"scopes\", \"created_utc\"}]}.",
+      "def_file": "mcp_server/tokens.py"
+    },
+    {
+      "name": "StaticTokenVerifier",
+      "kind": "class",
+      "members": [],
+      "decl": "class StaticTokenVerifier: def __init__(self, store: TokenStore); def verify_token(self, token: str) -> Optional[AccessToken]",
+      "doc": "The SDK's TokenVerifier over a TokenStore. The access token carries the hash, not the token, so the token itself stays out of server state.",
+      "def_file": "mcp_server/tokens.py"
+    },
+    {
+      "name": "TaskError",
+      "kind": "class",
+      "members": [],
+      "decl": "class TaskError(ValueError)",
+      "doc": "A request the board refuses; the message says why.",
+      "def_file": "tasks/board.py"
+    },
+    {
+      "name": "Board",
+      "kind": "class",
+      "members": [],
+      "decl": "class Board: def __init__(self, directory: Optional[Path]=None, projects_file: Optional[Path]=None); def submit(self, kind: str, project: str, commit: str, payload, caller: str='cli') -> dict; def get(self, task_id: str, caller_tokens: Optional[int]=None) -> dict; def wait(self, task_id: str, seconds: float) -> None; def list(self, state: Optional[str]=None, limit: int=20) -> List[dict]; def claim(self, task_id: str, worker: str) -> dict; def submit_result(self, task_id: str, worker: str, items, note: str='') -> dict",
+      "doc": null,
+      "def_file": "tasks/board.py"
+    },
+    {
+      "name": "_Sources",
+      "kind": "class",
+      "members": [],
+      "decl": "class _Sources: def __init__(self, board: Board, task: dict); def check(self, target: Optional[dict]) -> Optional[str]",
+      "doc": "The task's files as quote sources, read once per check.",
+      "def_file": "tasks/board.py"
+    },
+    {
+      "name": "PayloadError",
+      "kind": "class",
+      "members": [],
+      "decl": "class PayloadError(ValueError)",
+      "doc": "A submission or an answer this kind cannot take; the message says why.",
+      "def_file": "tasks/kinds.py"
+    },
+    {
+      "name": "ProjectError",
+      "kind": "class",
+      "members": [],
+      "decl": "class ProjectError(ValueError)",
+      "doc": "A project, commit or path a task cannot use; the message says why.",
+      "def_file": "tasks/projects.py"
+    },
+    {
+      "name": "Project",
+      "kind": "class",
+      "members": [
+        "name",
+        "root",
+        "rules",
+        "always",
+        "denylist",
+        "never",
+        "_rule_globs"
+      ],
+      "decl": "class Project: name: str; root: Path; rules: Optional[Path]; always: Tuple[str, ...]; denylist: Optional[Path]; never: Tuple[str, ...]; _rule_globs: Dict[str, List[str]]; def git(self, *args: str, cwd: Optional[Path]=None) -> str; def resolve(self, commit: str) -> str; def checkout(self, commit: str) -> Path; def tracked(self, commit: str, path: str) -> bool; def show(self, commit: str, path: str) -> str; def diff(self, base: str, head: str) -> Tuple[str, List[str], int, int]; def dirty(self, checkout: Path, paths: List[str]) -> List[str]; def check_path(self, path: str) -> str; def rule_globs(self) -> Dict[str, List[str]]; def matching_rules(self, paths: List[str]) -> List[str]; def read_working(self, path: str) -> Tuple[str, str]; def deny_patterns(self) -> List[re.Pattern]",
+      "doc": null,
+      "def_file": "tasks/projects.py"
+    },
+    {
+      "name": "FakeResp",
+      "kind": "class",
+      "members": [],
+      "decl": "class FakeResp: def __init__(self, content, done_reason='stop', thinking=None, **stats); def raise_for_status(self); def json(self)",
+      "doc": "Minimal stand-in for an Ollama /api/chat response.",
+      "def_file": "tests/support.py"
+    },
+    {
+      "name": "NoSleep",
+      "kind": "class",
+      "members": [],
+      "decl": "class NoSleep(unittest.TestCase): def setUp(self)",
+      "doc": null,
+      "def_file": "tests/support.py"
+    },
+    {
+      "name": "HttpErrorResp",
+      "kind": "class",
+      "members": [],
+      "decl": "class HttpErrorResp(FakeResp): def __init__(self, error); def raise_for_status(self)",
+      "doc": "An Ollama error reply, e.g. for a model that is not pulled.",
+      "def_file": "tests/support.py"
+    },
+    {
+      "name": "AgentClientTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class AgentClientTests(NoSleep): def test_schema_violation_is_retried_with_correction(self); def test_persistent_schema_violation_fails_closed_with_reason(self); def test_timeout_reason_and_no_sleep_after_last_attempt(self); def test_truncated_output_points_at_num_ctx(self); def test_non_string_content_fails_closed(self); def test_every_attempt_is_recorded_successful_or_not(self); def test_runaway_keeps_the_tail_of_its_thinking(self); def test_a_long_accepted_reply_keeps_its_thinking(self); def test_every_request_caps_output(self); def test_telemetry_is_optional(self); def test_failure_results_do_not_share_lists(self)",
+      "doc": null,
+      "def_file": "tests/test_agent_client.py"
+    },
+    {
+      "name": "RawCallTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class RawCallTests(unittest.TestCase): def post(self, *replies); def test_settings_stay_as_measured(self); def test_http_error_keeps_ollamas_message(self); def test_timeout_is_not_retried(self)",
+      "doc": "The probe's and the bake-off's shared call.",
+      "def_file": "tests/test_agent_client.py"
+    },
+    {
+      "name": "MutantsTest",
+      "kind": "class",
+      "members": [],
+      "decl": "class MutantsTest(unittest.TestCase): def setUp(self); def tearDown(self); def write_plan(self, items, test=TEST, lock=None); def run_plan(self, items, **kw); def assert_restored(self); def test_killed_survived_and_stillborn(self); def test_all_killed_exits_zero_through_the_lock(self); def test_an_ambiguous_or_misplaced_mutant_refuses_the_plan(self); def test_a_test_command_that_ran_no_test_is_an_error(self); def test_a_failing_baseline_stops_before_any_mutant(self); def test_a_dead_runs_backup_blocks_runs_until_recovered(self); def test_a_multi_line_mutant_applies_to_a_crlf_file(self); def test_templates_fill_only_their_placeholders(self)",
+      "doc": null,
+      "def_file": "tests/test_agent_mutants.py"
+    },
+    {
+      "name": "BuildTreeCase",
+      "kind": "class",
+      "members": [],
+      "decl": "class BuildTreeCase(unittest.TestCase): def setUp(self); def tearDown(self); def tree(self); def exe(self, tree)",
+      "doc": "A Ninja tree: two objects in a static library, a test binary linking it.",
+      "def_file": "tests/test_agent_tools.py"
+    },
+    {
+      "name": "NinjaStateTest",
+      "kind": "class",
+      "members": [],
+      "decl": "class NinjaStateTest(BuildTreeCase): def test_graph_deps_and_tests_are_read(self); def test_an_up_to_date_tree_is_reported_so(self); def test_a_header_newer_than_its_objects_makes_them_stale(self); def test_a_deleted_object_is_not_built(self); def test_a_renamed_test_falls_back_to_its_suite(self); def test_a_script_test_is_not_a_build_output(self)",
+      "doc": null,
+      "def_file": "tests/test_agent_tools.py"
+    },
+    {
+      "name": "CtestLogTest",
+      "kind": "class",
+      "members": [],
+      "decl": "class CtestLogTest(unittest.TestCase): def setUp(self); def test_totals_and_lists(self); def test_gtest_failure_gives_its_location_and_detail(self); def test_a_timeout_names_the_last_case_started(self); def test_a_crash_keeps_its_exit_code_and_time_on_the_next_line(self); def test_qttest_failure_gives_its_loc(self); def test_python_traceback_gives_its_last_frame(self); def test_github_prefixes_are_stripped(self); def test_tabs_in_a_plain_log_are_kept(self)",
+      "doc": null,
+      "def_file": "tests/test_agent_tools.py"
+    },
+    {
+      "name": "BuildLogTest",
+      "kind": "class",
+      "members": [],
+      "decl": "class BuildLogTest(unittest.TestCase): def setUp(self); def test_steps_errors_and_warnings_are_counted(self); def test_a_shared_first_error_is_shown_once_with_a_count(self); def test_link_errors_name_the_object_and_a_locked_binary(self); def test_gnu_errors_without_ninja_steps_fall_back_to_error_lines(self)",
+      "doc": null,
+      "def_file": "tests/test_agent_tools.py"
+    },
+    {
+      "name": "FindingsTest",
+      "kind": "class",
+      "members": [],
+      "decl": "class FindingsTest(unittest.TestCase): def setUp(self); def tearDown(self); def facts(self); def test_text_findings_are_split_and_cited(self); def test_a_block_written_on_one_line_matches_ignoring_braces(self); def test_an_invented_quote_name_and_hedge_are_reported(self); def test_a_missing_file_and_a_missing_cite_fail(self); def test_an_exact_quote_far_from_its_line_fails(self); def test_json_findings_and_the_cli(self)",
+      "doc": "The pre-check of a reviewer's findings against a commit.",
+      "def_file": "tests/test_agent_tools.py"
+    },
+    {
+      "name": "CliTest",
+      "kind": "class",
+      "members": [],
+      "decl": "class CliTest(BuildTreeCase): def run_cli(self, *argv); def test_ctest_reads_the_build_dir_from_the_log_and_flags_a_stale_binary(self); def test_a_clean_log_exits_zero(self); def test_stale_lists_only_stale_binaries(self); def test_build_digest_exit_status(self); def test_a_missing_log_is_a_usage_error(self); def test_runs_as_a_folder_from_another_directory(self)",
+      "doc": null,
+      "def_file": "tests/test_agent_tools.py"
+    },
+    {
+      "name": "UnittestLogTest",
+      "kind": "class",
+      "members": [],
+      "decl": "class UnittestLogTest(unittest.TestCase): def test_a_gh_log_with_a_byte_order_mark_and_caret_escapes_is_cleaned(self); def test_failures_give_the_last_frame_and_the_exception(self); def test_runs_are_kept_apart_and_a_clean_run_is_not_a_failure(self); def test_a_subtest_keeps_its_parameters_and_a_cut_log_its_failures(self)",
+      "doc": null,
+      "def_file": "tests/test_agent_unittest_log.py"
+    },
+    {
+      "name": "UnittestCliTest",
+      "kind": "class",
+      "members": [],
+      "decl": "class UnittestCliTest(unittest.TestCase): def digest(self, command, text); def test_ctest_and_build_read_a_unittest_log(self); def test_a_python_test_under_ctest_is_digested_once(self); def test_a_passing_unittest_log_exits_zero(self)",
+      "doc": null,
+      "def_file": "tests/test_agent_unittest_log.py"
+    },
+    {
+      "name": "RepoContextTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class RepoContextTests(unittest.TestCase): def types(self, text); def test_typedef_kinds_members_and_docs(self); def test_consecutive_members_are_all_found(self); def test_nested_aggregate_keeps_outer_name(self); def test_constants_defines_hex_and_no_locals(self); def test_corrupt_summary_cache_warns_and_starts_empty(self); def test_a_missing_target_raises_and_only_the_cli_exits(self); def test_llm_failure_yields_no_purpose(self); def test_purpose_validator_reads_the_purpose_key(self); def test_checkout_under_a_build_directory_still_indexes(self); def test_index_records_the_commit_it_describes(self)",
+      "doc": null,
+      "def_file": "tests/test_corpus.py"
+    },
+    {
+      "name": "CorpusTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class CorpusTests(NoSleep): def setUp(self); def tearDown(self); def test_manifest_names_existing_fixtures_with_unique_ids(self); def test_every_fixture_is_reviewable_from_its_own_index(self); def test_known_bug_symbols_are_in_the_post_change_lines(self); def test_select_names_fixtures_or_all(self); def test_scorer_credits_known_bugs_by_claim_and_lists_the_rest(self); def test_labeled_summary_counts_valid_fps_recall_and_unlabeled(self); def test_an_unlabeled_record_is_not_a_run(self); def test_records_of_either_corpus_resolve_to_their_fixture(self); def test_the_engineer_scorer_reads_the_engineer_entry_and_its_own_labels(self); def test_committed_labels_cover_the_committed_baseline_records(self); def test_committed_labels_cover_the_bake_off_records(self); def test_fingerprint_warning_is_per_fixture(self); def test_run_passes_each_fixture_to_the_measurement_with_its_index(self)",
+      "doc": "The real-diff corpus (backlog #7): its manifest, its fixtures and the scorer that reads records against the known bugs.",
+      "def_file": "tests/test_corpus.py"
+    },
+    {
+      "name": "SaveIndexTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class SaveIndexTests(unittest.TestCase): def test_save_index_writes_the_given_path_and_leaves_the_default_alone(self)",
+      "doc": null,
+      "def_file": "tests/test_corpus.py"
+    },
+    {
+      "name": "CliTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class CliTests(unittest.TestCase): def run_cli(self, *args); def test_modes_are_mutually_exclusive(self); def test_diff_requires_proposal(self); def test_proposal_requires_code(self); def test_index_options_need_their_mode(self); def test_index_out_writes_there_not_to_the_default(self); def test_exit_status_follows_the_verdict(self); def test_golden_exits_1_when_a_test_fails(self); def test_refused_input_exits_3_from_the_command_line(self); def test_a_missing_input_file_is_a_usage_error(self); def test_score_needs_repo_and_rev_together(self); def test_a_debate_does_not_load_the_indexer(self); def test_the_core_never_loads_the_mcp_server_or_its_sdk(self); def test_no_core_module_imports_the_mcp_server_or_its_sdk(self)",
+      "doc": null,
+      "def_file": "tests/test_corpus.py"
+    },
+    {
+      "name": "DebateTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class DebateTests(NoSleep): def setUp(self); def tearDown(self); def record(self, result); def test_input_without_a_path_gets_the_unknown_layer_note(self); def test_object_blockers_and_null_concerns_do_not_crash(self); def test_schema_invalid_agents_never_approve(self); def test_server_down_is_reported_as_agent_failure(self); def test_clean_round_approves_and_record_has_provenance(self); def test_a_cli_debate_writes_to_coach_artifacts_stamped_cli(self); def test_records_dir_debate_id_and_interface_are_honored(self); def test_a_malformed_debate_id_is_refused_before_any_call(self); def test_progress_reports_each_agent_call_and_sends_the_same_requests(self); def test_a_failing_progress_callback_does_not_stop_the_debate(self); def test_library_warnings_go_through_the_module_logger(self); def test_check_input_refuses_as_a_debate_would_without_a_model_call(self); def test_open_items_without_blockers_converge_in_round_one(self); def test_engineer_blocker_alone_keeps_the_debate_going(self); def test_record_counts_hedge_demotions_per_round(self); def test_hedge_check_reads_the_claim_not_the_quoted_code(self); def test_unquoted_blockers_are_demoted_before_hedged_ones(self); def test_empty_input_is_refused_without_a_model_call(self); def test_a_diff_without_file_headers_can_be_blocked(self); def test_oversized_input_is_refused_and_the_bridge_fixture_is_not(self); def test_a_measurement_can_review_with_another_model(self); def test_the_engineer_measurement_sends_a_debates_round_1_engineer_call(self); def test_the_corpus_runner_samples_the_engineer_on_request(self); def test_a_measurement_batch_stops_on_refused_input(self); def test_golden_fixtures_are_reviewed_as_a_debate_reviews_them(self); def write_index(self, files); def test_committed_index_loads_from_any_working_directory(self); def test_index_path_selects_the_index_and_is_recorded(self); def test_default_index_is_the_checked_in_one_and_is_recorded(self); def test_an_index_inside_the_repo_is_recorded_repo_relative(self); ",
+      "doc": null,
+      "def_file": "tests/test_debate.py"
+    },
+    {
+      "name": "SchemaValidationTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class SchemaValidationTests(unittest.TestCase): def test_wrong_keys_are_a_failure_not_an_empty_review(self); def test_nested_reply_is_a_failure(self); def test_non_object_reply_is_a_failure(self); def test_object_items_keep_their_line_citation(self); def test_null_and_bare_string_arrays_are_coerced(self); def test_placeholder_items_are_dropped(self); def test_a_reply_cannot_supply_blocker_evidence(self); def test_non_list_array_is_a_failure(self)",
+      "doc": null,
+      "def_file": "tests/test_judge.py"
+    },
+    {
+      "name": "VerdictTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class VerdictTests(unittest.TestCase): def test_schema_invalid_output_fails_closed(self); def test_well_formed_outputs_unchanged(self); def test_hedge_units_still_pass(self); def test_phrases_dropped_from_the_pattern_still_demote(self); def test_plain_string_blockers_are_read_whole(self); def test_demotion_passes_non_dicts_through(self); def test_demotion_reports_how_many_it_moved(self)",
+      "doc": null,
+      "def_file": "tests/test_judge.py"
+    },
+    {
+      "name": "ConvergenceTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class ConvergenceTests(unittest.TestCase): def test_any_blocker_continues_the_debate(self); def test_open_items_on_either_side_converge_with_questions(self); def test_only_two_clean_replies_approve_for_merge(self); def test_a_blocked_round_ends_the_debate_only_at_the_round_limit(self)",
+      "doc": "Backlog #2, minimal rule: a round converges once neither agent holds a blocker. Open questions and concerns no longer force another round.",
+      "def_file": "tests/test_judge.py"
+    },
+    {
+      "name": "DiffReaderTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class DiffReaderTests(unittest.TestCase): def test_hunk_lines_are_counted_not_taken_for_headers(self); def test_lines_outside_hunks_are_read_by_first_character(self); def test_header_paths(self); def test_base_blobs(self)",
+      "doc": null,
+      "def_file": "tests/test_judge.py"
+    },
+    {
+      "name": "EvidenceTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class EvidenceTests(unittest.TestCase): def setUp(self); def demote(self, *blockers, sources=None); def test_sources_hold_post_change_lines_only(self); def test_removed_lines_are_not_evidence(self); def test_quote_must_be_in_the_file_it_names(self); def test_removed_lines_between_quoted_lines_do_not_break_the_quote(self); def test_a_quote_cannot_join_two_hunks(self); def test_unquoted_short_and_unknown_file_blockers_are_demoted(self); def test_quote_formats_the_model_actually_writes(self); def test_a_diff_without_hunk_headers_is_evidence(self); def test_lines_outside_any_file_are_evidence_for_any_file(self); def test_a_plus_header_without_a_minus_header_starts_a_new_file(self); def test_ellipsis_fragments_must_all_be_found(self); def test_a_supplied_context_accepts_its_own_quotes(self); def test_evidence_stays_aligned_when_placeholders_are_dropped(self); def test_failures_pass_through(self)",
+      "doc": "Judge j4 (ADR-0002 arm G3): reviewer blockers must quote the code as it reads after the change.",
+      "def_file": "tests/test_judge.py"
+    },
+    {
+      "name": "LayerTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class LayerTests(unittest.TestCase): def test_identify_layer(self); def test_extract_file_path(self)",
+      "doc": null,
+      "def_file": "tests/test_judge.py"
+    },
+    {
+      "name": "LinkageTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class LinkageTests(unittest.TestCase): def judged(self, claim, quote=GATE_LINE, symbols=frozenset(), diff=REPLAY_DIFF); def test_a_claim_naming_only_identifiers_outside_its_hunk_is_demoted(self); def test_a_claim_naming_an_identifier_of_its_hunk_stays(self); def test_acronyms_count_only_when_the_index_defines_them(self); def test_without_hunks_the_j7_check_is_unchanged(self); def test_a_context_quote_has_no_hunk_and_passes(self); def test_quote_location_agrees_with_the_evidence_check(self); def test_debates_stamp_j8_and_demote_unlinked_blockers(self); def test_j8_on_archived_corpus_replies_equals_the_replayed_flinked(self)",
+      "doc": "Judge j8: claim-quote linkage (ADR-0002, sixteenth measurement).",
+      "def_file": "tests/test_judge.py"
+    },
+    {
+      "name": "JudgeCaseTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class JudgeCaseTests(unittest.TestCase): def setUp(self); def test_judge_cases_still_pass(self); def test_judge_cases_are_verbatim_and_labeled(self)",
+      "doc": "The golden suite's judge cases (docs/fixtures/judge_cases.json).",
+      "def_file": "tests/test_judge.py"
+    },
+    {
+      "name": "VerifyFindingsTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class VerifyFindingsTests(unittest.TestCase): def test_each_judge_case_gets_its_expected_outcome(self); def test_one_by_one_reproduces_every_j8_record(self); def test_only_the_blocker_fields_are_read(self); def test_found_in_names_the_source_of_the_quote(self); def test_no_findings_is_no_outcome_and_never_a_verdict(self); def test_the_debate_reads_index_symbols_from_the_judge(self)",
+      "doc": "Findings from any reviewer judged by the debate's guardrails (ADR-0005).",
+      "def_file": "tests/test_judge.py"
+    },
+    {
+      "name": "FakeOpenAIResp",
+      "kind": "class",
+      "members": [],
+      "decl": "class FakeOpenAIResp: def __init__(self, content, finish_reason='stop', reasoning=None, prompt_tokens=None, completion_tokens=None); def raise_for_status(self); def json(self)",
+      "doc": "A stand-in for an OpenAI chat completions response.",
+      "def_file": "tests/test_providers.py"
+    },
+    {
+      "name": "OpenAIErrorResp",
+      "kind": "class",
+      "members": [],
+      "decl": "class OpenAIErrorResp(FakeOpenAIResp): def __init__(self, status); def raise_for_status(self)",
+      "doc": null,
+      "def_file": "tests/test_providers.py"
+    },
+    {
+      "name": "ProviderContract",
+      "kind": "class",
+      "members": [],
+      "decl": "class ProviderContract(NoSleep): def call(self, provider, *replies, **kw); def test_valid_reply_and_normalized_telemetry(self); def test_invalid_json_is_corrected_then_accepted(self); def test_output_cap_names_the_limits(self); def test_schema_violation_fails_closed(self); def test_timeout_and_http_errors_share_one_vocabulary(self); def test_a_body_without_a_reply_fails_closed(self)",
+      "doc": "Each case runs once per backend and must give the same outcome.",
+      "def_file": "tests/test_providers.py"
+    },
+    {
+      "name": "OllamaRequestPinned",
+      "kind": "class",
+      "members": [],
+      "decl": "class OllamaRequestPinned(NoSleep): def test_payload_is_unchanged(self)",
+      "doc": null,
+      "def_file": "tests/test_providers.py"
+    },
+    {
+      "name": "OpenAIRequest",
+      "kind": "class",
+      "members": [],
+      "decl": "class OpenAIRequest(NoSleep): def post_once(self, reply, env=None); def test_payload_caps_output_and_asks_for_json(self); def test_api_key_comes_from_the_environment(self); def test_null_content_at_the_cap_is_a_truncated_reply(self)",
+      "doc": null,
+      "def_file": "tests/test_providers.py"
+    },
+    {
+      "name": "ProviderSelection",
+      "kind": "class",
+      "members": [],
+      "decl": "class ProviderSelection(NoSleep): def setUp(self); def test_a_role_model_takes_its_role_provider(self); def test_the_record_names_each_role_provider(self)",
+      "doc": null,
+      "def_file": "tests/test_providers.py"
+    },
+    {
+      "name": "ShippedPromptTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class ShippedPromptTests(unittest.TestCase): def test_debates_send_the_v11_1_prompt(self); def test_debates_keep_the_v11_1_fingerprint(self)",
+      "doc": null,
+      "def_file": "tests/test_repair.py"
+    },
+    {
+      "name": "RepairV13Tests",
+      "kind": "class",
+      "members": [],
+      "decl": "class RepairV13Tests(NoSleep): def offer(self); def test_the_ceiling_check_on_the_archived_offers(self); def test_the_v13_request_has_its_own_prompt_and_only_the_diff(self); def test_the_v13_1_request_drops_the_review_context(self); def test_the_v12_request_is_unchanged_without_a_diff(self); def exit_of(self, firsts, restored_valid=0, corpus_fp=0, bridge_fp=0, declined=0); def test_the_pilot_exits_in_their_registered_order(self); def test_an_unknown_repair_version_raises_before_any_call(self); def test_a_version_gets_the_input_it_needs_or_raises(self); def test_the_runner_reads_the_variant_it_is_given(self)",
+      "doc": "v13, the repair successor (ADR-0002, eighteenth measurement): its own system prompt and the diff alone; the ceiling check; and the pilot's exits.",
+      "def_file": "tests/test_repair.py"
+    },
+    {
+      "name": "RepairCallTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class RepairCallTests(NoSleep): def setUp(self); def tearDown(self); def block(self, claim, quote, file='app/x.cpp'); def offered(self, blockers); def call(self, offered, *replies); def test_a_removed_line_quote_is_offered_and_restored_with_its_claim(self); def test_the_repaired_quote_reenters_every_check(self); def test_hedged_and_unlinked_blockers_are_never_offered(self); def test_a_failed_repair_call_restores_nothing(self); def test_an_oversized_repair_request_is_skipped(self); def test_debates_make_no_repair_call(self); def test_the_repair_fingerprints_match_the_records(self)",
+      "doc": "v12, the repair pass (ADR-0002, seventeenth measurement), measured and not shipped: the runner's offer, call and re-judging. Debates hold no repair code.",
+      "def_file": "tests/test_repair.py"
+    },
+    {
+      "name": "HarvestCallsites",
+      "kind": "class",
+      "members": [],
+      "decl": "class HarvestCallsites(unittest.TestCase): def test_detects_queued_connect(self); def test_blocking_variant_detected(self); def test_direct_connection_ignored(self); def test_commented_out_call_ignored(self); def test_long_multiline_lambda_connect(self)",
+      "doc": null,
+      "def_file": "tests/test_retrieval.py"
+    },
+    {
+      "name": "BuildContextPack",
+      "kind": "class",
+      "members": [],
+      "decl": "class BuildContextPack(unittest.TestCase): def test_retrieves_modified_file_and_callsite(self); def test_referenced_type_pulled_in(self); def test_budget_enforced(self); def test_report_counts_what_the_model_sees(self); def test_missing_index_fails_visible_not_fatal(self); def test_empty_diff_gives_empty_sections(self); def test_no_matches_gives_no_pack(self)",
+      "doc": null,
+      "def_file": "tests/test_retrieval.py"
+    },
+    {
+      "name": "IdentifierMatching",
+      "kind": "class",
+      "members": [],
+      "decl": "class IdentifierMatching(unittest.TestCase): def test_all_identifier_styles_are_collected(self); def test_all_caps_constant_is_retrieved(self); def test_english_words_match_nothing(self)",
+      "doc": null,
+      "def_file": "tests/test_retrieval.py"
+    },
+    {
+      "name": "CallsiteRendering",
+      "kind": "class",
+      "members": [],
+      "decl": "class CallsiteRendering(unittest.TestCase): def test_lambda_is_summarized_from_comment_free_text(self); def test_long_call_keeps_connection_within_limit(self); def test_old_index_snippet_is_clipped_without_losing_connection(self)",
+      "doc": null,
+      "def_file": "tests/test_retrieval.py"
+    },
+    {
+      "name": "TypeAndPurposeRendering",
+      "kind": "class",
+      "members": [],
+      "decl": "class TypeAndPurposeRendering(unittest.TestCase): def test_type_shows_declaration_and_doc_without_comments(self); def test_long_enum_is_cut_at_a_member_boundary(self); def test_type_without_decl_falls_back_to_all_members(self); def test_purpose_cut_mid_word_is_clipped_at_a_word_boundary(self); def test_complete_sentence_is_left_alone(self); def test_meta_files_collapse_into_one_line(self)",
+      "doc": null,
+      "def_file": "tests/test_retrieval.py"
+    },
+    {
+      "name": "PackAccountingAndSections",
+      "kind": "class",
+      "members": [],
+      "decl": "class PackAccountingAndSections(unittest.TestCase): def test_used_is_the_length_the_model_sees(self); def test_truncation_is_decided_on_the_real_length(self); def test_types_without_constants_have_no_empty_constants_header(self); def test_constants_without_types_have_no_empty_types_header(self); def test_related_call_sites_do_not_need_a_direct_call_site(self); def test_report_names_index_and_format_versions(self); def test_index_without_types_or_constants_still_retrieves(self)",
+      "doc": null,
+      "def_file": "tests/test_retrieval.py"
+    },
+    {
+      "name": "DiffAuthoritativePack",
+      "kind": "class",
+      "members": [],
+      "decl": "class DiffAuthoritativePack(unittest.TestCase): def pack(self); def test_removed_identifiers_ignore_context_and_hunk_headers(self); def test_constant_the_diff_removes_is_omitted_and_named(self); def test_constant_outside_the_modified_files_is_kept(self); def test_call_site_using_a_removed_member_is_omitted(self); def test_purpose_naming_a_removed_class_says_so(self); def test_nothing_claims_ground_truth_and_the_diff_wins(self)",
+      "doc": null,
+      "def_file": "tests/test_retrieval.py"
+    },
+    {
+      "name": "PackMatchesCommittedRecord",
+      "kind": "class",
+      "members": [],
+      "decl": "class PackMatchesCommittedRecord(unittest.TestCase): def test_the_bridge_pack_and_its_report_match_the_record(self)",
+      "doc": "The pack is model-facing: the bridge fixture with the committed index must give, byte for byte, the pack a committed record sent, so a split of build_context_pack is seen to leave its output unchanged.",
+      "def_file": "tests/test_retrieval.py"
+    },
+    {
+      "name": "EvalScoringTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class EvalScoringTests(unittest.TestCase): def test_golden_parse_failure_never_passes(self); def run_(verdict, blockers=()); def test_probe_all_failures_is_not_clean(self); def test_bakeoff_failed_bug_case_is_a_miss(self)",
+      "doc": null,
+      "def_file": "tests/test_scoring.py"
+    },
+    {
+      "name": "Round1ScoringTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class Round1ScoringTests(unittest.TestCase): def test_reviewer_status(self); def test_m1_is_whole_word_and_case_sensitive(self); def test_m2_candidates_are_removed_code_names_the_post_state_lacks(self); def test_only_first_attempts_on_this_diff_are_scored(self); def test_hedge_demoted_blockers_come_from_the_tail_of_questions(self); def test_evidence_demoted_blockers_precede_the_hedged_ones(self); def test_refused_input_is_excluded(self); def test_post_state_check_greps_the_given_commit(self)",
+      "doc": null,
+      "def_file": "tests/test_scoring.py"
+    },
+    {
+      "name": "Round2ScoringTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class Round2ScoringTests(unittest.TestCase): def test_claim_text_drops_the_file_and_quote(self); def test_origin_reads_the_claim_never_the_quote(self); def test_only_complete_first_attempt_pairs_on_this_diff_are_compared(self); def test_runaways_count_over_every_sample_reaching_round_two(self); def test_refused_input_is_excluded_not_converged(self); def test_demoted_round2_blockers_are_listed_apart(self)",
+      "doc": null,
+      "def_file": "tests/test_scoring.py"
+    },
+    {
+      "name": "ReplayTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class ReplayTests(unittest.TestCase): def setUp(self); def blocker(self, claim, quote); def test_parse_blocker_splits_the_fields_and_drops_the_quote_for_hedging(self); def test_gapped_quotes_skip_lines_within_one_hunk_only(self); def test_linkage_reads_the_whole_hunk_of_the_quote(self); def test_replay_reproduces_the_stored_split_and_scores_variants(self); def test_removed_variants_accept_pre_change_quotes_as_registered(self); def test_flinked_drops_acronyms_unless_the_index_defines_them(self); def test_corpus_replay_scores_per_fixture_with_list_labels(self); def test_vote_keeps_groups_that_recur_across_samples(self)",
+      "doc": null,
+      "def_file": "tests/test_scoring.py"
+    },
+    {
+      "name": "OutsideTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class OutsideTests(unittest.TestCase): def test_the_prompts_are_the_registered_ones(self); def test_native_findings_split_quote_file_and_line(self); def test_quoted_replies_parse_or_are_unusable(self); def test_post_lines_number_the_post_change_side(self); def records(self, *specs); def test_a_record_holds_findings_and_no_outcome(self); def test_score_refuses_unlabeled_findings(self); def test_score_computes_the_registered_measures(self); def test_the_line_trigger_counts_line_only_valid_quote_demotions(self); def test_the_control_drops_its_bug_field_before_judging(self); def test_the_chat_call_sends_the_registered_settings_once(self)",
+      "doc": "The twenty-sixth measurement's runner (ADR-0002): its prompts, arm N's conversion rule n1, arm Q's parse, the records and the scorer.",
+      "def_file": "tests/test_scoring.py"
+    },
+    {
+      "name": "RunawayTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class RunawayTests(unittest.TestCase): def test_a_loop_repeats_and_a_search_does_not(self); def test_quoted_code_is_counted_apart_from_prose(self); def test_attempts_reads_whole_thinking_and_counts_tails(self); def test_corrections_follow_the_recorded_outcomes(self); def test_repro_resends_a_recorded_attempt_byte_for_byte(self)",
+      "doc": null,
+      "def_file": "tests/test_scoring.py"
+    },
+    {
+      "name": "BoardTestCase",
+      "kind": "class",
+      "members": [],
+      "decl": "class BoardTestCase(unittest.TestCase): def setUp(self); def post(self, findings=None, commit=None); def record(self, task_id)",
+      "doc": null,
+      "def_file": "tests/test_tasks.py"
+    },
+    {
+      "name": "ProjectTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class ProjectTests(BoardTestCase): def test_globs_follow_the_rules_paths_syntax(self); def test_a_task_lists_the_cited_files_the_always_files_and_the_matching_rules(self); def test_a_submitter_lists_more_files_under_the_same_checks(self); def test_submissions_a_task_cannot_take_are_refused(self); def test_a_missing_denylist_refuses_every_task(self); def test_load_project_names_what_is_missing(self)",
+      "doc": null,
+      "def_file": "tests/test_tasks.py"
+    },
+    {
+      "name": "ClaimTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class ClaimTests(BoardTestCase): def test_a_claim_names_the_worktree_at_the_commit_and_hashes_ignored_files(self); def test_no_checkout_at_the_commit_refuses_the_claim_and_leaves_the_task_open(self); def test_no_checkout_at_the_commit_refuses_the_submission(self); def test_uncommitted_changes_to_a_listed_file_refuse_the_claim(self); def test_only_one_worker_holds_a_claim(self); def test_concurrent_claims_give_the_task_to_one_worker(self)",
+      "doc": null,
+      "def_file": "tests/test_tasks.py"
+    },
+    {
+      "name": "AnswerTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class AnswerTests(BoardTestCase): def claimed(self, findings=None); def test_a_quoted_answer_is_done_and_only_checked_items_come_back(self); def test_an_unclear_item_without_a_reason_comes_back(self); def test_a_quote_of_the_old_code_comes_back_once_then_is_unverified(self); def test_a_retry_fixes_the_rejected_item_and_keeps_the_passed_ones(self); def test_quotes_must_come_from_a_listed_file(self); def test_a_quote_from_an_ignored_rule_passes_until_the_rule_changes(self); def test_an_answer_with_no_usable_item_twice_fails_the_task(self); def test_a_result_matching_the_denylist_fails_without_a_result(self); def test_only_the_claiming_worker_answers(self); def test_the_record_counts_what_the_submitter_spent(self)",
+      "doc": null,
+      "def_file": "tests/test_tasks.py"
+    },
+    {
+      "name": "BoundaryTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class BoundaryTests(unittest.TestCase): def test_the_board_never_imports_mcp(self); def test_file_sources_keep_lines_without_hunk_breaks(self)",
+      "doc": null,
+      "def_file": "tests/test_tasks.py"
+    },
+    {
+      "name": "LargeDiffTestCase",
+      "kind": "class",
+      "members": [],
+      "decl": "class LargeDiffTestCase(BoardTestCase): def post_diff(self, **payload); def claimed(self)",
+      "doc": null,
+      "def_file": "tests/test_tasks_large_diff.py"
+    },
+    {
+      "name": "SubmitTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class SubmitTests(LargeDiffTestCase): def test_submit_writes_the_diff_and_lists_the_changed_files_and_their_rules(self); def test_deleted_files_are_not_listed_and_never_listed_paths_stay_out_of_the_diff(self); def test_a_diff_over_the_cap_or_empty_is_refused(self); def test_the_claim_gives_the_diff_path_and_no_findings(self)",
+      "doc": null,
+      "def_file": "tests/test_tasks_large_diff.py"
+    },
+    {
+      "name": "LargeDiffCliTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class LargeDiffCliTests(LargeDiffTestCase): def run_cli(self, *argv); def test_a_large_diff_read_runs_end_to_end_through_the_cli(self); def test_a_second_read_without_findings_is_refused(self)",
+      "doc": null,
+      "def_file": "tests/test_tasks_large_diff.py"
+    },
+    {
+      "name": "HttpTestCase",
+      "kind": "class",
+      "members": [],
+      "decl": "class HttpTestCase(unittest.TestCase): def setUp(self); def start(self, queue=None, limiter=None, **settings); def calls(self, token, *calls); def review(self, token, args); def raw_post(self, headers); def audit(self)",
+      "doc": "A server per test on temporary directories, with a review token and a read token.",
+      "def_file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "RefusalOrderTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class RefusalOrderTests(unittest.TestCase): def test_a_refusal_is_audited_before_its_response_starts(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "AuthTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class AuthTests(HttpTestCase): def test_no_token_a_wrong_token_and_a_revoked_token_get_401_and_audit_lines(self); def test_revoking_a_token_takes_effect_without_a_restart(self); def test_a_read_token_reads_but_cannot_review(self); def test_a_review_token_runs_a_review_and_every_step_is_audited(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "VerifyScopeTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class VerifyScopeTests(HttpTestCase): def test_verify_findings_needs_the_review_scope_and_no_review_slot(self); def test_the_task_worker_tools_need_the_review_scope_and_items_are_hashed(self); def test_redact_hashes_a_findings_list(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "AuditContentTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class AuditContentTests(HttpTestCase): def test_no_token_or_reviewed_text_reaches_the_audit_log(self); def test_redact_keeps_other_arguments(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "LimitTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class LimitTests(HttpTestCase): def test_calls_over_the_minute_limit_are_refused_per_caller(self); def test_reviews_over_the_hourly_limit_are_refused(self); def test_a_caller_cannot_hold_more_than_its_share_of_the_queue(self); def test_the_limiter_window_slides(self); def test_a_limit_of_zero_refuses_instead_of_failing(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "HostAndOriginTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class HostAndOriginTests(HttpTestCase): def test_a_foreign_origin_gets_403_and_a_foreign_host_421(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "StartupTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class StartupTests(HttpTestCase): def settings(self, tokens=True); def test_a_non_loopback_host_needs_tls_or_an_explicit_opt_out(self); def test_the_http_server_refuses_to_start_without_tokens(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "TokenStoreTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class TokenStoreTests(HttpTestCase): def test_the_file_holds_hashes_never_tokens(self); def test_ids_and_scopes_are_checked(self); def test_the_token_command_adds_lists_and_revokes(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "ServerTestCase",
+      "kind": "class",
+      "members": [],
+      "decl": "class ServerTestCase(unittest.TestCase): def setUp(self); def server(self, queue=None, **settings); def call(self, server, tool, args, **kw); def review(self, server, args, wait=30); def tearDown(self)",
+      "doc": "A server on temporary directories, the working directory elsewhere, and stdout captured: over stdio, stdout is the protocol.",
+      "def_file": "tests_mcp/test_server.py"
+    },
+    {
+      "name": "ToolTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class ToolTests(ServerTestCase): def test_tools_and_resources_are_listed(self); def test_tools_carry_annotations_and_the_polling_rule(self); def test_a_clean_review_is_queued_then_approved_with_its_record(self); def test_stdio_calls_are_audited_with_the_stdio_caller(self); def test_findings_are_the_final_round_after_the_guardrails(self); def test_schema_invalid_replies_never_approve(self); def test_an_unreachable_model_never_approves(self); def test_refused_input_is_recorded_at_once_without_a_model_call(self); def test_a_field_over_the_cap_is_a_tool_error(self); def test_index_name_cannot_leave_the_index_directory(self); def test_a_named_index_is_used(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_server.py"
+    },
+    {
+      "name": "VerifyTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class VerifyTests(ServerTestCase): def verify(self, args, server=None); def test_each_finding_gets_its_outcome_and_no_verdict(self); def test_a_quote_from_the_context_is_found_there(self); def test_no_findings_counts_nothing_and_approves_nothing(self); def test_no_code_too_many_findings_and_an_empty_claim_are_refused(self); def test_findings_are_hashed_in_the_audit_log(self); def test_a_named_index_supplies_the_capitals_only_names(self)",
+      "doc": "verify_findings: other reviewers' findings under the guardrails (ADR-0005).",
+      "def_file": "tests_mcp/test_server.py"
+    },
+    {
+      "name": "StatusTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class StatusTests(ServerTestCase): def test_unknown_and_malformed_ids_are_tool_errors(self); def test_a_review_lost_in_a_restart_is_reported_as_lost(self); def test_a_server_fault_is_failed_with_no_verdict(self); def test_the_marker_is_written_before_the_worker_can_take_the_job(self); def test_a_review_finished_before_submit_returns_keeps_its_notes(self); def test_a_full_queue_answers_busy(self); def test_waiting_sends_progress(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_server.py"
+    },
+    {
+      "name": "ListAndResourceTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class ListAndResourceTests(ServerTestCase): def test_list_decisions_reports_verdicts_and_hashes_newest_first(self); def test_records_and_index_are_readable_resources(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_server.py"
+    },
+    {
+      "name": "TaskToolTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class TaskToolTests(ServerTestCase): def setUp(self); def calls(self, *calls); def test_a_worker_lists_claims_and_answers_and_the_submitter_reads_it(self); def test_a_refusal_and_a_malformed_item_are_tool_errors(self); def test_a_large_diff_read_takes_findings_or_a_note_and_the_note_is_hashed(self)",
+      "doc": "The board's worker side over MCP (ADR-0006), on a temporary git repository with a worktree; the submitter posts through the board.",
+      "def_file": "tests_mcp/test_server.py"
+    },
+    {
+      "name": "StdioLaunchTests",
+      "kind": "class",
+      "members": [],
+      "decl": "class StdioLaunchTests(unittest.TestCase): def test_the_server_starts_over_stdio_from_another_directory(self)",
+      "doc": null,
+      "def_file": "tests_mcp/test_server.py"
+    }
+  ],
+  "constants": [
+    {
+      "name": "JUDGE_VERSION",
+      "value": "\"j8-claim-quote-linkage\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "APPROVED_FOR_MERGE",
+      "value": "\"APPROVED_FOR_MERGE\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "APPROVED_WITH_OPEN_QUESTIONS",
+      "value": "\"APPROVED_WITH_OPEN_QUESTIONS\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "MAX_ROUNDS_VERDICT",
+      "value": "\"MAX_ROUNDS_EXCEEDED - MANUAL_REVIEW_REQUIRED\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "AGENT_FAILURE_VERDICT",
+      "value": "\"AGENT_FAILURE - MANUAL_REVIEW_REQUIRED\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "NO_INPUT_VERDICT",
+      "value": "\"NO_INPUT - MANUAL_REVIEW_REQUIRED\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "INPUT_TOO_LARGE_VERDICT",
+      "value": "\"INPUT_TOO_LARGE - MANUAL_REVIEW_REQUIRED\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "MEASUREMENT_VERDICT",
+      "value": "\"NOT_ADJUDICATED - ROUND1_MEASUREMENT\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "PAIR_VERDICT",
+      "value": "\"NOT_ADJUDICATED - ROUND2_PAIR_MEASUREMENT\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "CONTEXT_SOURCE",
+      "value": "\"<code context>\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "UNFILED_SOURCE",
+      "value": "\"<diff lines outside any file>\"",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "MIN_QUOTE_CHARS",
+      "value": "8",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "FINDING_FIELDS",
+      "value": "(\"claim\", \"file\", \"quote\")",
+      "kind": "const",
+      "file": "adjudication.py"
+    },
+    {
+      "name": "MAX_ATTEMPTS",
+      "value": "3",
+      "kind": "const",
+      "file": "agent_client.py"
+    },
+    {
+      "name": "RETRY_BACKOFF_S",
+      "value": "5",
+      "kind": "const",
+      "file": "agent_client.py"
+    },
+    {
+      "name": "FAILURE_TAIL_CHARS",
+      "value": "400",
+      "kind": "const",
+      "file": "agent_client.py"
+    },
+    {
+      "name": "LONG_THINKING_TOKENS",
+      "value": "8192",
+      "kind": "const",
+      "file": "agent_client.py"
+    },
+    {
+      "name": "JSON_CORRECTION",
+      "value": "\"Invalid JSON. Reply with valid JSON only.\"",
+      "kind": "const",
+      "file": "agent_client.py"
+    },
+    {
+      "name": "SCHEMA_PREFIX",
+      "value": "\"schema violation: \"",
+      "kind": "const",
+      "file": "agent_client.py"
+    },
+    {
+      "name": "VERSION",
+      "value": "\"0.2.0\"",
+      "kind": "const",
+      "file": "agent_tools/__init__.py"
+    },
+    {
+      "name": "PASSED",
+      "value": "\"Passed\"",
+      "kind": "const",
+      "file": "agent_tools/ctest_log.py"
+    },
+    {
+      "name": "DEFAULT_SHELL",
+      "value": "[\"bash\", \"-c\"]",
+      "kind": "const",
+      "file": "agent_tools/mutants.py"
+    },
+    {
+      "name": "BUILD_TIMEOUT",
+      "value": "3600",
+      "kind": "const",
+      "file": "agent_tools/mutants.py"
+    },
+    {
+      "name": "TEST_TIMEOUT",
+      "value": "900",
+      "kind": "const",
+      "file": "agent_tools/mutants.py"
+    },
+    {
+      "name": "OLLAMA_BASE_URL",
+      "value": "\"http://localhost:11434/api/chat\"",
+      "kind": "const",
+      "file": "config.py"
+    },
+    {
+      "name": "MAX_DEBATE_ROUNDS",
+      "value": "3",
+      "kind": "const",
+      "file": "config.py"
+    },
+    {
+      "name": "NUM_CTX",
+      "value": "24576",
+      "kind": "const",
+      "file": "config.py"
+    },
+    {
+      "name": "NUM_PREDICT",
+      "value": "12288",
+      "kind": "const",
+      "file": "config.py"
+    },
+    {
+      "name": "CHARS_PER_TOKEN_FLOOR",
+      "value": "3.0",
+      "kind": "const",
+      "file": "config.py"
+    },
+    {
+      "name": "REQUEST_TIMEOUT_S",
+      "value": "600",
+      "kind": "const",
+      "file": "config.py"
+    },
+    {
+      "name": "TEMPERATURE_EXPLORATION",
+      "value": "0.7",
+      "kind": "const",
+      "file": "config.py"
+    },
+    {
+      "name": "TEMPERATURE_RETRY",
+      "value": "0.05",
+      "kind": "const",
+      "file": "config.py"
+    },
+    {
+      "name": "CONTEXT_CHAR_LIMIT",
+      "value": "8000",
+      "kind": "const",
+      "file": "debate.py"
+    },
+    {
+      "name": "DEBATE_MODE",
+      "value": "\"debate\"",
+      "kind": "const",
+      "file": "debate.py"
+    },
+    {
+      "name": "MEASUREMENT_MODE",
+      "value": "\"round1_reviewer\"",
+      "kind": "const",
+      "file": "debate.py"
+    },
+    {
+      "name": "ENGINEER_MODE",
+      "value": "\"round1_engineer\"",
+      "kind": "const",
+      "file": "debate.py"
+    },
+    {
+      "name": "PAIR_MODE",
+      "value": "\"round2_pair\"",
+      "kind": "const",
+      "file": "debate.py"
+    },
+    {
+      "name": "CRITIQUES_ARM",
+      "value": "\"critiques_section\"",
+      "kind": "const",
+      "file": "debate.py"
+    },
+    {
+      "name": "V9_ARM",
+      "value": "\"v9_proposal_feedback\"",
+      "kind": "const",
+      "file": "debate.py"
+    },
+    {
+      "name": "DEV_NULL",
+      "value": "\"/dev/null\"",
+      "kind": "const",
+      "file": "diff_reader.py"
+    },
+    {
+      "name": "MODEL_KEYS",
+      "value": "{\"reviewer\": \"code_reviewer\", \"auto_engineer\": \"auto_engineer\"}",
+      "kind": "const",
+      "file": "eval_harness/corpus.py"
+    },
+    {
+      "name": "OPTIONAL_KINDS",
+      "value": "(\"concern\", \"question\")",
+      "kind": "const",
+      "file": "eval_harness/corpus.py"
+    },
+    {
+      "name": "MODE",
+      "value": "\"outside_findings\"",
+      "kind": "const",
+      "file": "eval_harness/outside.py"
+    },
+    {
+      "name": "REVIEWERS",
+      "value": "(\"C\", \"S\", \"L\")",
+      "kind": "const",
+      "file": "eval_harness/outside.py"
+    },
+    {
+      "name": "ARMS",
+      "value": "(\"N\", \"Q\")",
+      "kind": "const",
+      "file": "eval_harness/outside.py"
+    },
+    {
+      "name": "CONVERSION",
+      "value": "\"n1\"",
+      "kind": "const",
+      "file": "eval_harness/outside.py"
+    },
+    {
+      "name": "NO_TOOLS",
+      "value": "\"Answer from the text below alone: use no tools and read no files.\"",
+      "kind": "const",
+      "file": "eval_harness/outside.py"
+    },
+    {
+      "name": "MODEL_DEFAULT",
+      "value": "\"laguna-xs-2.1\"",
+      "kind": "const",
+      "file": "eval_harness/probe.py"
+    },
+    {
+      "name": "RUNS_DEFAULT",
+      "value": "5",
+      "kind": "const",
+      "file": "eval_harness/probe.py"
+    },
+    {
+      "name": "OLLAMA",
+      "value": "\"http://localhost:11434/api/chat\"",
+      "kind": "const",
+      "file": "eval_harness/raw_call.py"
+    },
+    {
+      "name": "ATTEMPTS",
+      "value": "3",
+      "kind": "const",
+      "file": "eval_harness/raw_call.py"
+    },
+    {
+      "name": "NUM_CTX",
+      "value": "16384",
+      "kind": "const",
+      "file": "eval_harness/raw_call.py"
+    },
+    {
+      "name": "TIMEOUT_S",
+      "value": "600",
+      "kind": "const",
+      "file": "eval_harness/raw_call.py"
+    },
+    {
+      "name": "CHAT_OPTIONS",
+      "value": "{\"num_ctx\": 24576, \"num_predict\": 12288, \"temperature\": 0.7}",
+      "kind": "const",
+      "file": "eval_harness/raw_call.py"
+    },
+    {
+      "name": "CHAT_TIMEOUT_S",
+      "value": "1800",
+      "kind": "const",
+      "file": "eval_harness/raw_call.py"
+    },
+    {
+      "name": "REPAIR_VERSION",
+      "value": "\"v12-repair-pass\"",
+      "kind": "const",
+      "file": "eval_harness/repair.py"
+    },
+    {
+      "name": "REPAIR_V13_VERSION",
+      "value": "\"v13-repair-own-prompt\"",
+      "kind": "const",
+      "file": "eval_harness/repair.py"
+    },
+    {
+      "name": "REPAIR_V13_1_VERSION",
+      "value": "\"v13.1-repair-no-review-context\"",
+      "kind": "const",
+      "file": "eval_harness/repair.py"
+    },
+    {
+      "name": "BRIDGE_DIFF",
+      "value": "\"docs/fixtures/qttune_bridge_refactor.diff\"",
+      "kind": "const",
+      "file": "eval_harness/repair.py"
+    },
+    {
+      "name": "VARIANTS",
+      "value": "(\"v12\", \"v13\", \"v13.1\")",
+      "kind": "const",
+      "file": "eval_harness/repair.py"
+    },
+    {
+      "name": "ARITHMETIC_RATE",
+      "value": "0.59",
+      "kind": "const",
+      "file": "eval_harness/repair.py"
+    },
+    {
+      "name": "FP_CLASSES",
+      "value": "(\"deletion\", \"removal-objection\", \"other-fp\")",
+      "kind": "const",
+      "file": "eval_harness/replay.py"
+    },
+    {
+      "name": "BEFORE",
+      "value": "\"before:\"",
+      "kind": "const",
+      "file": "eval_harness/replay.py"
+    },
+    {
+      "name": "ORIGINS",
+      "value": "(\"carried\", \"from-question\", \"echo?\", \"new\")",
+      "kind": "const",
+      "file": "eval_harness/round2.py"
+    },
+    {
+      "name": "REPRO_MODE",
+      "value": "\"runaway_repro\"",
+      "kind": "const",
+      "file": "eval_harness/runaway.py"
+    },
+    {
+      "name": "SHINGLE_WORDS",
+      "value": "12",
+      "kind": "const",
+      "file": "eval_harness/runaway.py"
+    },
+    {
+      "name": "GOLDEN_PROPOSAL",
+      "value": "\"Review the code in the CODE CONTEXT.\"",
+      "kind": "const",
+      "file": "golden_tests.py"
+    },
+    {
+      "name": "SUMMARY_PROMPT_VERSION",
+      "value": "\"s2-json-purpose\"",
+      "kind": "const",
+      "file": "indexer.py"
+    },
+    {
+      "name": "REDACTED_ARGS",
+      "value": "(\"proposal\", \"diff\", \"context\", \"findings\", \"items\", \"note\")",
+      "kind": "const",
+      "file": "mcp_server/guard.py"
+    },
+    {
+      "name": "REVIEW_TOOLS",
+      "value": "(\"review_diff\", \"verify_findings\", \"claim_task\", \"submit_result\")",
+      "kind": "const",
+      "file": "mcp_server/guard.py"
+    },
+    {
+      "name": "GPU_TOOLS",
+      "value": "(\"review_diff\",)",
+      "kind": "const",
+      "file": "mcp_server/guard.py"
+    },
+    {
+      "name": "AUDITED",
+      "value": "(\"tools/call\", \"resources/read\")",
+      "kind": "const",
+      "file": "mcp_server/guard.py"
+    },
+    {
+      "name": "STDIO_CALLER",
+      "value": "\"stdio\"",
+      "kind": "const",
+      "file": "mcp_server/guard.py"
+    },
+    {
+      "name": "LOOPBACK_NAMES",
+      "value": "(\"localhost\",)",
+      "kind": "const",
+      "file": "mcp_server/http_server.py"
+    },
+    {
+      "name": "MAX_FIELD_CHARS",
+      "value": "200_000",
+      "kind": "const",
+      "file": "mcp_server/server.py"
+    },
+    {
+      "name": "MAX_WAIT_S",
+      "value": "55",
+      "kind": "const",
+      "file": "mcp_server/server.py"
+    },
+    {
+      "name": "MAX_LIST",
+      "value": "200",
+      "kind": "const",
+      "file": "mcp_server/server.py"
+    },
+    {
+      "name": "MAX_FINDINGS",
+      "value": "100",
+      "kind": "const",
+      "file": "mcp_server/server.py"
+    },
+    {
+      "name": "MAX_FINDING_CHARS",
+      "value": "20_000",
+      "kind": "const",
+      "file": "mcp_server/server.py"
+    },
+    {
+      "name": "INDEX_SECTIONS",
+      "value": "(\"files\", \"types\", \"constants\", \"callsites\")",
+      "kind": "const",
+      "file": "mcp_server/server.py"
+    },
+    {
+      "name": "EXIT_APPROVED",
+      "value": "0",
+      "kind": "const",
+      "file": "orchestrator.py"
+    },
+    {
+      "name": "EXIT_BLOCKED",
+      "value": "1",
+      "kind": "const",
+      "file": "orchestrator.py"
+    },
+    {
+      "name": "EXIT_NO_DECISION",
+      "value": "3",
+      "kind": "const",
+      "file": "orchestrator.py"
+    },
+    {
+      "name": "CONTEXT_FILE",
+      "value": "\"repo_context.json\"",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "PACK_BUDGET",
+      "value": "6000",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "PACK_FORMAT_VERSION",
+      "value": "\"f3-diff-authoritative\"",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "SNIPPET_LIMIT",
+      "value": "300",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "TYPE_DECL_LIMIT",
+      "value": "400",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "PURPOSE_LIMIT",
+      "value": "200",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "DOC_LIMIT",
+      "value": "160",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "MAX_FILES",
+      "value": "20",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "MAX_TYPES",
+      "value": "10",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "MAX_CONSTANTS",
+      "value": "10",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "MAX_CALL_SITES",
+      "value": "15",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "MAX_RELATED_CALL_SITES",
+      "value": "10",
+      "kind": "const",
+      "file": "retrieval.py"
+    },
+    {
+      "name": "PROMPT_VERSION",
+      "value": "\"v11.1-critiques-feedback\"",
+      "kind": "const",
+      "file": "reviewer_prompt.py"
+    },
+    {
+      "name": "BOARD_VERSION",
+      "value": "\"b3\"",
+      "kind": "const",
+      "file": "tasks/board.py"
+    },
+    {
+      "name": "MAX_ATTEMPTS",
+      "value": "2",
+      "kind": "const",
+      "file": "tasks/board.py"
+    },
+    {
+      "name": "LOCK_WAIT_S",
+      "value": "5.0",
+      "kind": "const",
+      "file": "tasks/board.py"
+    },
+    {
+      "name": "LOCK_STALE_S",
+      "value": "30.0",
+      "kind": "const",
+      "file": "tasks/board.py"
+    },
+    {
+      "name": "MAX_FINDINGS",
+      "value": "100",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "MAX_FILES",
+      "value": "50",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "MAX_TEXT",
+      "value": "20_000",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "MAX_NOTE",
+      "value": "2_000",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "VERDICTS",
+      "value": "(\"supported\", \"refuted\", \"unclear\")",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "CHECKED",
+      "value": "(\"supported\", \"refuted\")",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "SEVERITIES",
+      "value": "(\"blocker\", \"concern\")",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "MAX_DIFF_LINES",
+      "value": "6_000",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "MAX_DIFF_FILES",
+      "value": "80",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "SECOND_READ",
+      "value": "\"second_read\"",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "SECOND_READ_VERSION",
+      "value": "\"sr2\"",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "LARGE_DIFF_READ",
+      "value": "\"large_diff_read\"",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "LARGE_DIFF_READ_VERSION",
+      "value": "\"ld1\"",
+      "kind": "const",
+      "file": "tasks/kinds.py"
+    },
+    {
+      "name": "REVIEWER_CLEAN",
+      "value": "{\"verdict\": \"approve\", \"blockers\": [], \"questions\": [], \"nits\": []}",
+      "kind": "const",
+      "file": "tests/support.py"
+    },
+    {
+      "name": "ENGINEER_CLEAN",
+      "value": "{\"verdict\": \"approve\", \"blockers\": [], \"concerns\": [], \"questions\": []}",
+      "kind": "const",
+      "file": "tests/support.py"
+    },
+    {
+      "name": "REPAIR_NONE",
+      "value": "{\"repairs\": []}",
+      "kind": "const",
+      "file": "tests/support.py"
+    },
+    {
+      "name": "QUOTE",
+      "value": "\"memcpy(buf, msg->data, msg->len);\"",
+      "kind": "const",
+      "file": "tests/support.py"
+    },
+    {
+      "name": "GATE_LINE",
+      "value": "\"if (self->m_count >= MaxFrames) {\"",
+      "kind": "const",
+      "file": "tests/support.py"
+    },
+    {
+      "name": "SOURCE",
+      "value": "\"def limit(x):\\n    return x < 10\\n\"",
+      "kind": "const",
+      "file": "tests/test_agent_mutants.py"
+    },
+    {
+      "name": "BASE",
+      "value": "\"int count = 0;\\nvoid tick() { count++; }\\n\"",
+      "kind": "const",
+      "file": "tests/test_tasks.py"
+    },
+    {
+      "name": "CHANGED",
+      "value": "\"int count = 0;\\nvoid tick() { if (count < 10) count++; }\\n\"",
+      "kind": "const",
+      "file": "tests/test_tasks.py"
+    },
+    {
+      "name": "FINDING",
+      "value": "{\"claim\": \"tick() increments count with no bound\", \"file\": \"core/a.cpp\"}",
+      "kind": "const",
+      "file": "tests/test_tasks.py"
+    },
+    {
+      "name": "NEW_LINE",
+      "value": "\"void tick() { if (count < 10) count++; }\"",
+      "kind": "const",
+      "file": "tests/test_tasks_large_diff.py"
+    },
+    {
+      "name": "DIFF_MARK",
+      "value": "\"SECRET_DIFF_MARKER_7f3a\"",
+      "kind": "const",
+      "file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "PROPOSAL_MARK",
+      "value": "\"SECRET_PROPOSAL_MARKER_91c2\"",
+      "kind": "const",
+      "file": "tests_mcp/test_http.py"
+    },
+    {
+      "name": "REVIEWER_CLEAN",
+      "value": "{\"verdict\": \"approve\", \"blockers\": [], \"questions\": [], \"nits\": []}",
+      "kind": "const",
+      "file": "tests_mcp/test_server.py"
+    },
+    {
+      "name": "ENGINEER_CLEAN",
+      "value": "{\"verdict\": \"approve\", \"blockers\": [], \"concerns\": [], \"questions\": []}",
+      "kind": "const",
+      "file": "tests_mcp/test_server.py"
+    },
+    {
+      "name": "QUOTE",
+      "value": "\"memcpy(buf, msg->data, msg->len);\"",
+      "kind": "const",
+      "file": "tests_mcp/test_server.py"
+    }
+  ],
+  "callsites": [],
+  "parse_errors": []
+}

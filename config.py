@@ -4,6 +4,7 @@ the golden suite and the indexer. The probe and the bake-off keep the
 settings they were measured with, in eval_harness/raw_call.py, so their
 numbers stay comparable with ADR-0001's."""
 
+import json
 import os
 
 from reviewer_prompt import (REVIEWER_SYSTEM, IMPL_SCOPE_CLAUSE,
@@ -67,8 +68,29 @@ def _env_number(name: str, cast, default, minimum):
     return value
 
 
+def _env_command(name: str) -> list:
+    raw = os.environ.get(name, "")
+    if not raw:
+        return []
+    try:
+        command = json.loads(raw)
+    except ValueError:
+        command = None
+    if not (isinstance(command, list) and all(isinstance(a, str) for a in command)
+            and any("{system_file}" in a for a in command)):
+        raise ValueError(f"{name}: takes a JSON list of strings, one holding {{system_file}}")
+    return command
+
+
 MAX_INFLIGHT_CALLS = _env_number("LLMORCH_MAX_INFLIGHT_CALLS", int, 1, 1)
 CALL_TIMEOUT_S = _env_number("LLMORCH_CALL_TIMEOUT_S", float, None, 1)
+
+HOSTED_CHECK_COMMAND = _env_command("LLMORCH_HOSTED_CHECK_COMMAND")
+HOSTED_CHECK = bool(HOSTED_CHECK_COMMAND)
+HOSTED_CHECK_CAP_USD = _env_number("LLMORCH_HOSTED_CHECK_CAP_USD", float, 2.0, 0.0)
+HOSTED_CHECK_TIMEOUT_S = _env_number("LLMORCH_HOSTED_CHECK_TIMEOUT_S", float, 300.0, 1)
+HOSTED_CHECK_RETRIES = _env_number("LLMORCH_HOSTED_CHECK_RETRIES", int, 2, 0)
+HOSTED_CHECK_STEP_BUDGET_S = _env_number("LLMORCH_HOSTED_CHECK_STEP_BUDGET_S", float, 600.0, 1)
 
 # Prompt composition
 REVIEWER_IMPL_PROMPT = REVIEWER_SYSTEM + IMPL_SCOPE_CLAUSE

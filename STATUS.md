@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-11.
+Last updated: 2026-12-13.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -12,40 +12,59 @@ file in [file-map.md](docs/file-map.md).
 | | |
 |---|---|
 | Shipped prompt | `v11.1-critiques-feedback` (debate fingerprint `8e76794ac4946aab`) |
-| Judge | `j11-addressed-text` |
+| Judge | `j14-gates-on`: the thread and claim gates on stored blockers are on by default and the vote is off ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) is off by default |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 802 regression tests and 92 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 1257 regression tests and 102 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
-| Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `3362c07` on 2026-12-11: 161 pull requests read, 357 posted reviews (185 approve, 98 request changes, 74 comment), 64 blockers stored (10 refuted by hand, 43 dropped at a later head, 11 open at the last review), pool cost $412.56 over 133 reads ($3.10 each), median 23 minutes from first sight of a head to its first posted review (p90 166); escaped bugs not derivable ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
+| Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `dbf587d` on 2026-12-13: 200 pull requests read, 419 posted reviews (222 approve, 108 request changes, 89 comment), 75 blockers stored (10 refuted by hand, 53 dropped at a later head, 12 open at the last review), pool cost $534.24 over 201 reads ($2.66 each), median 20 minutes from first sight of a head to its first posted review (p90 149); escape candidates only: 17 later fix commits blame to 20 of the 61 merged pull requests the pool approved, unlabeled ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
-**Headline numbers (judge j8, round-1 samples, hand-labeled):** on the
-bridge fixture (19 runs), 30 of 32 stored blockers valid (94%), 0.11
-false positives per review; on the corpus of seven real diffs (66
-runs), 64% valid and mean recall 0.41 per known bug.
+**Headline numbers (round-1 samples, hand-labeled):** on the bridge
+fixture (judge j8, 19 runs), 30 of 32 stored blockers valid (94%), 0.11
+false positives per review; on corpus v2's nine forward diffs (judge
+j11, 285 runs), 76 of 247 valid (31%) and mean recall 0.16 per known
+bug. Corpus v1's 64% and 0.41 (66 runs) are leaked: its reversed fixes
+carry comments that name the bug.
 
 ## In progress
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **55th:** a Python reviewer profile on this repository's own bugs,
+  pilot: 5 fixtures holding 6 clear bugs, 5 runs each, reviewer only,
+  gates off; registered, not run
+  ([M-55](docs/decisions/measurements-55-66.md#m-55-a-python-reviewer-profile-on-this-repositorys-own-bugs-pilot)).
+- **54th:** the hosted blocker check on pull request reads, live: 80
+  blockers, 14 days or $10 from the day the command is set; labels
+  pending.
 - **35th:** two first readers and frozen code against review churn
   (live from 2026-12-11).
 - **36th:** two quotes per blocker and a second model's check against
   Lumo's false blockers; 18 baseline blockers labeled (12 false). The
   mode A/B is undecided and neither mode ships: thinking stored no
   blocker (recall 0 of 5), fast stored 7 (2 valid).
-- **31st:** ended early at 10 pairs (3 Lumo blockers); labels pending.
-- **30th, 32nd, 33rd, 34th:** pull request read precision, Havne's
-  context per call, delta re-reads, re-read refutations; samples
-  accruing.
+- **30th:** recorded 2026-12-13, 40 pull request reads: 8 of 9 passed
+  blockers right (lower bound 56.5%, under the bar of 60%), concerns
+  39%; pr-watch holds a read's REQUEST_CHANGES until each blocker is
+  checked by hand
+  ([M-30](docs/decisions/measurements-25-36.md#m-30-are-the-boards-passed-findings-right)).
+- **31st:** recorded 2026-12-13, 10 pairs: Lumo's blockers 0 of 3 and
+  concerns 0 of 11 right; core and safety reads stay with Havne's
+  sessions
+  ([M-31](docs/decisions/measurements-25-36.md#m-31-havnes-sessions-and-lumo-on-the-same-reads)).
+- **32nd, 33rd, 34th:** Havne's context per call, delta re-reads,
+  re-read refutations; samples accruing.
 - **25th:** confirmation sample recorded 2026-12-11, 34 triples:
   `gpt-oss:20b` as engineer misses 7 against 8 and recall +0.086, but
   adds a wrong reject on a clean fixture (3 against 2); not shipped,
   gemma stays
   ([M-25](docs/decisions/measurements-25-36.md#m-25-the-engineer-at-verdict-level-offline)).
 - **41st:** the corpus v2 baseline, 315 round-1 runs in three stages
-  on forward diffs of the commits that brought each bug in; registered,
-  sampling from 2026-12-06.
+  on forward diffs of the commits that brought each bug in; recorded
+  2026-12-13: 31% of stored blockers valid, mean recall 0.158, six
+  predictions held and five missed; 5 runs per fixture match 35, so
+  later corpus measurements sample 5
+  ([M-41](docs/decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
 - **42nd:** the local tribunal's shadow reads of 30 Havne pull request
   heads, scored against the pool's reads of the same heads; registered,
   sampling needs the worker pool on.
@@ -72,11 +91,35 @@ Each is registered in ADR-0002 with its prediction before any sample.
   recall 0.60, all-bug recall 0.236 (needs 0.25), 41% valid, 0.444
   false blockers per run; not shipped. The cap and length facts find
   their bugs; the rewritten profile fact still finds nothing.
+- **49th:** reading a later head at push and holding only the
+  approval for green, replayed offline over the Havne records from
+  2026-12-05 to 2026-12-12; recorded 2026-12-13: 127 minutes saved
+  per counted day, but 11.7% added pool spend (rule: under 10%); not
+  shipped, settling stays
+  ([M-49](docs/decisions/measurements-48-59.md#m-49-reading-a-later-head-at-push-replayed)).
+- **51st:** Opus checking each of the corpus v2 baseline's 247 stored
+  blockers alone; recorded 2026-12-13: 69 of 74 supported blockers
+  valid (93%), 7 of 76 valid dropped, mean recall 0.158 to 0.142, $7.63.
+  The rule is met: a hosted check of local readers' blockers goes on
+  the roadmap
+  ([M-51](docs/decisions/measurements-48-59.md#m-51-opus-checks-each-stored-blocker-of-the-local-reader)).
+- **52nd:** a blind relabel of 40 of the 51st's blockers (20 supported,
+  20 not) from their text and diff alone; recorded 2026-12-13: 39 of 40
+  agree with the current labels on valid or not, 18 of 20 supported
+  labeled valid; both predictions held, the 93% stands
+  ([M-52](docs/decisions/measurements-48-59.md#m-52-a-blind-relabel-of-m-51s-sample-checking-the-shared-bias)).
+- **53rd:** ADR-0090's model-free gates on stored blockers, tuned on
+  the 41st and replayed once on the 46th's and 48th's records; recorded
+  2026-12-13: thread roles plus claim types 30 of 55 valid (55%, from
+  43%) with none lost, the 2-of-5 vote 83% but 6 valid lost; every
+  prediction held. Thread and claim gates are on by default (judge
+  j14); the vote stays off
+  ([M-53](docs/decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out)).
 
 ## Known limitations
 
 - Review precision drops off the tuned fixture: 94% valid on the bridge,
-  64% on the corpus.
+  31% on corpus v2.
 - The quote rule costs recall on removal-caused bugs, and one
   false-positive class (an invariant enforced elsewhere) has resisted
   every lever tried.

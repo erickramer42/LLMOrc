@@ -76,7 +76,8 @@ callbacks, and approves only under that rule; a clean merge of main into the che
   TEXT]` records the hand check of a full commit id under the records' `pr_reviews/` as
   `<repo>_pr<n>_<head12>.hand_check.json`: the body and each blocker left open. pr-review's record is a model read's
   review, so it is not used. Before any watch the script calls back when there is no record at the checked head, the
-  record leaves a blocker open, or the body file is not its body. The approval's body is the recorded body with no line
+  record leaves a blocker open, a blocker `pr-watch` holds there is not refuted by hand (ADR-0013), or the body file is
+  not its body. The approval's body is the recorded body with no line
   added; the approval's record keeps the passed checks and the rule's commit under `approved_at_green`.
 - **The checked head only.** A head that moved, a clean merge of main included, calls back with the delta to check by
   hand from the checked head to the new one, to record with `pr-hand-check` before a new launch.
@@ -97,7 +98,8 @@ Status: Accepted
 Date: 2026-12-12
 
 A merge that breaks a job on main turns every later pull request's same job red, and each author's checks line reads as
-their own failure. Main's red is found once, when it starts, and named on the pull requests it reaches.
+their own failure. Main's red is found once, when it starts, and named on the pull requests it reaches. Every push to
+main is also told to the project's session, so a green or red there never waits on a question.
 
 - **The main pass** (`tasks/main_ci.py`) runs in every `ci-watch` pass beside the CI waiters (ADR-0013), under its own
   `<name>.main_ci.lock`. It asks for `actions/runs?branch=main&event=push&per_page=100` with the last ETag, kept with
@@ -110,13 +112,122 @@ their own failure. Main's red is found once, when it starts, and named on the pu
   request whose merge commit it is (else a merged one GitHub associates with it, else `a push with no pull request`),
   then each failed job of its first three with the first telling line agent_tools `ci` finds in its log (ADR-0038,
   ADR-0071), and the count of the rest. When the streak ends, one `main green again at <sha12> (red from <sha12>)`.
-  A closed pipe keeps the line for the next pass and logs one `main: unsent, <why>` per change of reason; a `gh`
-  failure logs `error: main: ` and exits 1. Lines go to `<name>.ci.log`. Nothing is written to GitHub.
+  A run queued or in progress at the streak's first red commit, as a rerun of its failed jobs leaves it, holds the red
+  state: green ends the streak only from a completed run at that commit or a newer one, never from an older commit's
+  last completed run. The pass keeps the verdict it last told (`told`), so a rerun that turns the told commit green says
+  `main green again at <sha12> (red from <sha12>)` once, and one that fails again says nothing more.
+- **One line for each decided push.** Beyond those two, each commit decided since the last one told gets a line, oldest
+  first, at most five a pass (the latest alone when none was told): `main green at
+  <sha12>`; inside a red streak `main still red at <sha12>, same failures` when the failed job names and each job's
+  first telling line equal the previous told push's, else `main red changed at <sha12>: <job>: <first line>; ...`
+  (a job added or gone, or a first line that moved). The pass keeps the last told commit as `reported` and the
+  streak's signature in `<name>.main_ci.json`, and stops at the first line unsent, so a closed pipe delays the rest and
+  loses none. A log read that fails is read again on the next two passes, as for the streak's first line.
+- **Delivery.** A closed pipe keeps the line for the next pass and logs one `main: unsent, <why>` per change of reason; a
+  `gh` failure logs `error: main: ` and exits 1. Lines go to `<name>.ci.log`. Nothing is written to GitHub.
+  A log gh cannot read yet (a 404, or an error) is read again on the next two passes before the line goes with
+  `no logs`; gh 2.103 refuses a log with escape sequences without `--allow-escape-sequences`, so the read passes it, as
+  `ci` does, and asks again without it for an older gh. `pr-watch-health` exits 1 while a main line is unsent, naming
+  `python -m tasks pr-notify-inbox --project <name>` as the fix.
+- **Lane results are copied.** Each waiter's `CI <run ids> <branch>@<sha12>: ...` result (ADR-0013) that its own session
+  took is also sent to the project's inbox as `for <inbox file name>: <result>`, unless that session is the project's
+  inbox. A copy no pipe takes stays in `<name>.ci_runs.json` (the newest 50) and is retried on every pass, with or
+  without a waiter, logging one `ci: N copies unsent, <why>` per change of reason.
+- **Callable on its own.** `main_ci.poll` and `pr_ci.poll` each take the board, project and a GitHub factory and hold
+  their own locks, so a push webhook can call either without `ci-watch`; both are deterministic, with no model call and
+  no poller of their own.
 - **`pr-actions` labels** a pull request whose `checks failed` line names a job that failed on main's latest decided
   commit: `; main's red, not the author's: <jobs> also red on main at <sha12>`. The item keeps its move, need and red
   state; the label only names what main shares.
 
 A red main reaches the project's session within a minute of its run finishing, with the merge that caused it, instead
-of through a later pull request's red and the flake history. The tests drive the pass with a fake `gh`, and each of
-the once-per-streak rule, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and the
-`ci-watch` wiring is seen to fail with its code removed.
+of through a later pull request's red and the flake history, and a second failure stacked on a red main is told when
+it lands. The tests drive the pass with a fake `gh`, and each of the streak's two named lines, the per-push line, the
+changed-or-same signature, the catch-up order, the retry of an unsent push line, the lane copy and its retry, the log
+read and its retry, the unsent problem, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and
+the `ci-watch` wiring is seen to fail with its code removed.
+
+## ADR-0085: GitHub Webhook Events Run the Standalone Hooks, the Poll Is the Fallback
+
+Status: Accepted
+Date: 2026-12-12
+
+`ci-watch` and `pr-watch` find a result by asking GitHub on a timer, so a finished run, a review or a new main waits for the
+next tick. `tasks/gh_webhook.py` receives the events `gh webhook forward` delivers to a local port and calls the standalone
+hooks at once, with no model and no change to what each hook decides. The `ci-watch` poll runs only as a fallback (slice 2): the
+log of the first day of events (12-13 01:00 to 13:54 local, 403 deliveries) shows each kind arriving and its hook running,
+`workflow_run` and `check_suite` (main red and green lines, waiters' CI results), `pull_request_review` (reviewed and
+settling lines), `pull_request` closed with the merge (each merge of the day, within a minute of its `mergedAt`) and
+`pull_request` dirty (`conflicts #270`, the inbox message).
+
+- **The listener** is `python -m tasks gh-webhook --project <name> [--port 8775] [--secret-env GH_WEBHOOK_SECRET]`, an HTTP
+  server on 127.0.0.1 only, port 8775 by default (the MCP server takes 8765); a port in use stops it with a message naming `--port`. It answers at once and works the hooks in one thread, one delivery at a time, so a slow hook
+  never times a delivery out. It writes nothing to GitHub; the hooks read it through pr_github's client.
+- **The signature** (`X-Hub-Signature-256`, HMAC-SHA256 of the raw body) is checked with a constant-time compare when the
+  secret variable is set, and a missing or wrong one is a 401; with no secret the listener takes unsigned bodies and says
+  so (`signed: false`) when it starts. A body over 5 MiB is a 413, one with no JSON object or no `X-GitHub-Event` or
+  `X-GitHub-Delivery` header a 400, a repository other than the project's `github` is ignored.
+- **Dedupe** is by `X-GitHub-Delivery`: a delivery id queued, worked or among the last 500 kept in
+  `<name>.webhook.json` is answered 200 and not run, so a redelivery or a restart repeats nothing. The id is kept after its
+  hooks ran, and a hook that failed is logged, not retried; the poll covers it.
+- **Routing** (`route`) turns an event into hooks: `workflow_run` or `check_suite` on `main` (a push run) into
+  `main_ci.poll`, on another branch and `completed` into `pr_ci.poll`; `pull_request_review` submitted, edited or
+  dismissed into `pr_watch.watch_pull` (that pull request's step, then the withdrawals for ended ones, under the pr-watch
+  lock); `pull_request` closed into `watch_pull` and, when merged, `main_ci.poll`; `pull_request` synchronize, or a payload
+  whose `mergeable_state` is `dirty`, on an open pull request based on main into `main_ci.precheck` with the payload's base
+  commit. `main_ci.precheck` runs `main_precheck.run` under the main lock with `main_conflicts.handle` as its conflict
+  hook (ADR-0078, ADR-0084), so one merge decides whether a pull request conflicts, and the Markdown-only merge and the
+  message to the inbox are the ones the poll's pass makes. A `push` to a branch other than `main` (not a delete or a tag)
+  asks for a CI registration: the hook lists the open pull requests and, when one has that branch at the pushed commit,
+  adds the project's `notify.inbox_file` as the `ci_waiters` line for the branch and commit, so a lane gets its CI result
+  with no `pr-ci` call. It adds nothing when a line for that branch and commit is kept, and the poll drops the inbox's
+  line beside a session's line for the same pair (the session's result is copied to the inbox), so each head has one
+  registration whichever comes first. A push with no open pull request at that commit, to `main`, of a tag or a delete is
+  ignored; a project with no inbox is one error line. Any other event is ignored.
+- **Idempotent with the poll.** Every hook holds the lock of the poll that shares its state (`main_ci.lock`, `ci.lock`, the
+  pr-watch lock) and decides from that state, so an event then a `ci-watch` pass, or the reverse, tells the inbox one line;
+  a hook another pass holds is logged `skipped: <hook>, another pass holds <file>` and the other pass does its work.
+- **The fallback** is `ci-watch` itself, still scheduled every minute. A pass that finds the events cover it prints
+  `skipped` and asks GitHub nothing: a complete pass began under 15 minutes ago, the supervisor wrote its state within 2
+  minutes, the listener and the forwarder are both up and started before that pass, and no waiter registered after it
+  (`<name>.ci_watch.json` keeps the last complete pass; one that errored or was skipped for a lock is not recorded). Any
+  other pass runs in full, so the poll comes back at once when the service is down, stale or restarted and a full pass
+  at least every 15 minutes covers what an event can lose: a delivery GitHub or the forwarder dropped, a hook another pass
+  held (`skipped:` lines), a hook that failed (not retried), a result sent to a closed pipe and retried, a log not yet
+  readable and read again on the next passes, a waiter's 12-hour expiry. `pr-watch`'s five-minute pass is unchanged.
+- **Logging.** Each delivery's hook lines go to `<name>.ci.log` as `webhook <event> <delivery id 8>: <line>`, the token
+  redacted as in `ci-watch`.
+- **The service** is `python -m tasks gh-webhook-service --project <name> [--port 8775]`, one supervisor kept to a single
+  instance by an operating-system lock on `<name>.webhook_service.lock`: a second copy prints `skipped` and exits 0 at once.
+  It runs the listener and `gh webhook forward --events=workflow_run,check_suite,pull_request,pull_request_review,push
+  --repo=<github> --url=http://127.0.0.1:<port>/ --secret=<secret>` as child processes and restarts either when it exits,
+  after 5 seconds, doubling to 300 while the child keeps exiting within 2 minutes of its start and back to 5 after a longer
+  run. `<name>.webhook_service.log` takes a line for each start (pid) and each exit (code, run time, delay, the child's last
+  output line), the secret and token redacted; each child's output goes to `<name>.webhook_<child>.out`, rewritten at each
+  start. Killing the supervisor hard leaves its children running, so the next listener exits with the port message until the
+  old one is ended.
+- **The secret** is 32 random bytes in hex, written once to `<name>.webhook.secret` beside the other `pr_watch` files in the
+  records directory (git-ignored with it) and reused at every restart. The listener gets it as `GH_WEBHOOK_SECRET` in its own
+  environment and the forwarder as `--secret`, so nothing is set up by hand; the forwarder's command line shows it to this
+  user's other processes.
+- **Install.** `--install` prints, and with `--apply` runs, three `schtasks` commands: `llmorch gh-webhook <name>` at logon,
+  `llmorch gh-webhook-repeat <name>` every 10 minutes (a no-op while the lock is held, so it also revives a dead supervisor),
+  and one run of the repeating task. Each runs `conhost.exe --headless` on the project's command as the logged-on user, whose
+  `gh` login the forwarder uses. The logon trigger needs an elevated prompt on some systems; the command that fails is named
+  after the others ran, and the repeating task alone starts the service within 10 minutes of logon. A command over
+  schtasks' 261 characters is refused.
+- **Health.** The supervisor writes `<name>.webhook_service.json` (its heartbeat every 30 seconds, each child's state, since,
+  restarts and last exit); a clean stop removes it. `pr-watch-health` reports a forwarder down more than 15 minutes, or a
+  supervisor that wrote nothing for 15 minutes, naming the log; with no file it says nothing.
+- **Not done by the code.** Installing `gh webhook` (`gh extension install cli/gh-webhook`) and the admin rights on the
+  repository that creating the forward needs are the owner's.
+
+The tests replay the payload fixtures in `docs/fixtures/webhook/`, written to the documented shape of each event and not yet
+recorded from GitHub; the first day's log is the check that real deliveries route as these do. Each of the signature
+rules, the dedupe (queued, worked, restarted, trimmed), the routing of every event and its exclusions, the other-repository
+rule, the skipped and error lines, the lock and conflict hook of `precheck`, the single-pull-request step, the size cap, the port
+in use, the one inbox line beside the poll in either order, the push registration (an open pull request at the commit; none, another branch, another head, main, a delete, a tag and a project with no inbox register nothing; one line per head beside a lane's) and the command's wiring is seen to fail with its code removed.
+The service's tests run fake processes and a fake clock: the single instance, the stored secret across restarts, each
+start and exit line, the doubling and cap of the delay and its reset, the child that cannot start, the secret kept out of
+the log, the clean stop, the three install commands and their failure and refusal cases, and the health problem for a
+forwarder down 16 minutes and not 14 are each seen to fail with their code removed.

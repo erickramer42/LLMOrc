@@ -1,0 +1,48 @@
+﻿2026-12-13T08:46:23.8517488Z Current runner version: '2.338.2'
+2026-12-13T08:46:23.8535587Z ##[group]Runner Image Provisioner
+2026-12-13T08:50:51.4875877Z ##[group]Run py=$(command -v python3 || command -v python)
+2026-12-13T08:50:51.4876213Z [36;1mpy=$(command -v python3 || command -v python)[0m
+2026-12-13T08:50:51.4876865Z [36;1m"$py" -I scripts/flake_gate.py check HEAD^1 HEAD build Release || { echo "::error::a case this pull request adds or changes fails under --gtest_repeat --gtest_shuffle (scripts/flake_gate.py): the log names it"; exit 1; }[0m
+2026-12-13T08:50:51.4895924Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-13T08:50:51.4896181Z env:
+2026-12-13T08:50:51.4896340Z   CMAKE_BUILD_PARALLEL_LEVEL: 4
+2026-12-13T08:50:51.4896527Z   CTEST_PARALLEL_LEVEL: 4
+2026-12-13T08:50:51.4896701Z   HAVNE_WARNINGS_AS_ERRORS: ON
+2026-12-13T08:50:51.4896880Z   ECUIO_SEAMS_REQUIRED: 1
+2026-12-13T08:50:51.4897082Z   SCCACHE_DIR: /home/runner/work/_temp/sccache-cache
+2026-12-13T08:50:51.4897306Z   SCCACHE_CACHE_SIZE: 500M
+2026-12-13T08:50:51.4897480Z   SCCACHE_WEEK: 2026-W50
+2026-12-13T08:50:51.4897701Z   SCCACHE_REF: 265_merge
+2026-12-13T08:50:51.4898036Z   SCCACHE_TIER: seed of run 49086412888 (6056 files)
+2026-12-13T08:50:51.4898246Z ##[endgroup]
+2026-12-13T08:50:51.6146123Z flake gate: test_j2534_stream x20: J2534QueryParamTest.MalformedQueriesRejectedAtSessionCreate
+2026-12-13T08:50:51.7550225Z FAKE_J2534_DLL_PATH is not set: run this test through ctest
+2026-12-13T08:50:51.7550672Z 
+2026-12-13T08:50:51.7552730Z Running main() from /home/runner/work/havne/havne/build/_deps/googletest-src/googletest/src/gtest_main.cc
+2026-12-13T08:50:51.7553229Z 
+2026-12-13T08:50:51.7553430Z Repeating all tests (iteration 1) . . .
+2026-12-13T08:50:51.7553688Z 
+2026-12-13T08:50:51.7554109Z Note: Google Test filter = J2534QueryParamTest.MalformedQueriesRejectedAtSessionCreate
+2026-12-13T08:50:51.7554690Z Note: Randomizing tests' orders with a seed of 40443 .
+2026-12-13T08:50:51.7555112Z [==========] Running 1 test from 1 test suite.
+2026-12-13T08:50:51.7555546Z [----------] Global test environment set-up.
+2026-12-13T08:50:51.7556306Z [----------] 1 test from J2534QueryParamTest
+2026-12-13T08:50:51.7556796Z [ RUN      ] J2534QueryParamTest.MalformedQueriesRejectedAtSessionCreate
+2026-12-13T08:50:51.7557146Z 
+2026-12-13T08:50:51.7558632Z flake gate: test_j2534_surrogate x20: J2534SurrogateTest.BlockedVendorOpenFailsAtHandshakeTimeout J2534SurrogateTest.ACloseNamesHowTheChildEnded J2534SurrogateTest.AFailedRequestWriteEndsTheHandle J2534SurrogateTest.ASplitRequestIsAssembledNotTakenForAClosedPipe J2534SurrogateTest.AHostIgnoringSigchldClosesItsChildCleanly J2534SurrogateTest.SpecTimeoutReadDeliversPartialBatch
+2026-12-13T08:50:51.7981492Z FAKE_J2534_DLL_PATH is not set: run this test through ctest
+2026-12-13T08:50:51.7987911Z 
+2026-12-13T08:50:51.7988993Z flake gate: failed under --gtest_repeat=20 --gtest_shuffle: test_j2534_stream (exit -6) test_j2534_surrogate (exit -6)
+2026-12-13T08:50:51.8008025Z Running main() from /home/runner/work/havne/havne/build/_deps/googletest-src/googletest/src/gtest_main.cc
+2026-12-13T08:50:51.8026540Z 
+2026-12-13T08:50:51.8048970Z Repeating all tests (iteration 1) . . .
+2026-12-13T08:50:51.8049231Z 
+2026-12-13T08:50:51.8050671Z Note: Google Test filter = J2534SurrogateTest.BlockedVendorOpenFailsAtHandshakeTimeout:J2534SurrogateTest.ACloseNamesHowTheChildEnded:J2534SurrogateTest.AFailedRequestWriteEndsTheHandle:J2534SurrogateTest.ASplitRequestIsAssembledNotTakenForAClosedPipe:J2534SurrogateTest.AHostIgnoringSigchldClosesItsChildCleanly:J2534SurrogateTest.SpecTimeoutReadDeliversPartialBatch
+2026-12-13T08:50:51.8052341Z Note: Randomizing tests' orders with a seed of 40583 .
+2026-12-13T08:50:51.8052712Z [==========] Running 6 tests from 1 test suite.
+2026-12-13T08:50:51.8053042Z [----------] Global test environment set-up.
+2026-12-13T08:50:51.8053363Z [----------] 6 tests from J2534SurrogateTest
+2026-12-13T08:50:51.8053741Z [ RUN      ] J2534SurrogateTest.ACloseNamesHowTheChildEnded
+2026-12-13T08:50:51.8054009Z 
+2026-12-13T08:50:51.8072063Z ##[error]a case this pull request adds or changes fails under --gtest_repeat --gtest_shuffle (scripts/flake_gate.py): the log names it
+2026-12-13T08:50:51.8078893Z ##[error]Process completed with exit code 1.

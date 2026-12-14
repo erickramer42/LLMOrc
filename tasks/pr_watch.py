@@ -1,17 +1,20 @@
 """The next safe step for each open pull request (ADR-0013); GitHub only through pr_github's client."""
 
 import json
+import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_pair, pr_reapprove, pr_reread,
-                   pr_review, pr_settle, pr_verify)
+from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_hand_check, pr_notify, pr_pair,
+                   pr_reapprove, pr_reread, pr_review, pr_settle, pr_verify)
 from tasks.board import (CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError,
                          _now)
 from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_reapprove import NotEligible
 from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
+
+SHADOW_BY_PR = re.compile(r"shadow-pr-(\d+)")
 
 
 def holds_path(board: Board) -> Path:
@@ -66,6 +69,26 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
 
 
+def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
+               drafts: bool = False) -> List[str]:
+    """What an event on one pull request asks of watch_once (ADR-0085): that
+    pull request's step when it is open, then the withdrawals for the ended
+    ones, with its head and base fetched first."""
+    proj = pr_review.github_project(board, project)
+    gh = gh or GitHub(proj.github)
+    held = holds(board, project)
+    pulls = gh.pulls()
+    mine = [pull for pull in pulls if pull["number"] == number]
+    lines = pr_review.fetch(proj, mine) if mine else []
+    for pull in mine:
+        try:
+            step = _step(board, proj, gh, pull, held, drafts)
+        except (TaskError, ProjectError) as exc:
+            step = f"error: {exc}"
+        lines.append(f"#{number} {step}")
+    return lines + _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
+
+
 def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
           drafts: bool) -> str:
     number, head = pull["number"], pull["head"]
@@ -108,7 +131,8 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
     record = json.loads(path.read_text(encoding="utf-8"))
     if record["review"]:
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
-        return _reviewed(board, proj, gh, number, head, path, record) + dismissed
+        return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
+                + _blocked(board, proj, number, head, record))
     view = pr_pair.view(board, proj, record)
     if view["state"] in (OPEN, CLAIMED) and "sides" in view:
         return "waiting: " + pr_pair.waiting(view)
@@ -125,10 +149,17 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                               lambda: pr_review._save(path, record))
     if checking:
         return checking
+    if (len(record.get("earlier_reads") or []) < pr_review.FRESH_READS
+            and pr_review.unanswered(board, proj, record)):
+        out = pr_review.submit(board, proj.name, number, gh, fresh=True)
+        return _submitted(out, head) + f", replacing {record['task_id']} (done, not approvable)"
     try:
-        out = pr_review.review(board, proj.name, number, gh, require_checks=True)
+        out = pr_review.review(board, proj.name, number, gh, require_checks=True,
+                               hand_gate=proj.hand_check_blockers)
     except NotGreen as exc:
         return _not_green("the approval", exc)
+    if out.get("hand_waiting"):
+        return pr_hand_check.waiting_line(out["hand_waiting"], head)
     return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
 
 
@@ -152,6 +183,23 @@ def _reviewed(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
         if acted:
             return acted
     return f"reviewed: {record['review']['event']} at {head[:12]}"
+
+
+def _blocked(board: Board, proj: Project, number: int, head: str, record: dict) -> str:
+    """The pass's suffix naming the one inbox line sent when a COMMENT stands at
+    the head while an earlier REQUEST_CHANGES of this account still blocks
+    the merge; an escalated COMMENT is the owner's hold already."""
+    review = record["review"]
+    if review["event"] != pr_review.COMMENT or review.get("escalated"):
+        return ""
+    heads = sorted({h[:8] for h in pr_dismiss.blocking(board, proj.github, number,
+                                                         record).values()})
+    if not heads:
+        return ""
+    line = pr_notify.note(board, proj.name, f"#{number} {head} comment-over-block",
+                          f"#{number} {head[:8]} | a COMMENT stands at this head and the "
+                          f"REQUEST_CHANGES at {', '.join(heads)} still blocks the merge")
+    return f"; {line}" if line else ""
 
 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
@@ -200,6 +248,12 @@ def _submitted(out: dict, head: str) -> str:
 
 def _shadowed(record: dict) -> str:
     """Names the read's tribunal shadow copy, or why none was posted (ADR-0056)."""
+    copies = record.get("shadow_copies")
+    if copies:
+        return "; " + "; ".join(
+            f"shadow copy for {c['pattern']} {c['task_id']}" if c["task_id"] else
+            f"no shadow copy for {c['pattern']}: {c.get('error') or c.get('why')}"
+            for c in copies)
     entry = record.get("tribunal_shadow")
     if not entry:
         return ""
@@ -228,14 +282,15 @@ def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) ->
     """Withdraws this pull request's open reads at older heads: side B of a
     measured pair only with side A, either of two first readers alone, a
     full read of the files a reviewed read had in part, and the checks of
-    its blockers; a read still open or claimed after its review was posted
-    (a hand review) goes too."""
+    its blockers, and its shadow copies (ADR-0056); a read still open or claimed
+    after its review was posted (a hand review) goes too."""
     out = []
     for _, record in pr_review.pr_records(board, proj.github, number):
         if record["head"] == head or not record.get("task_id"):
             continue
         ids = [(record.get("full_read") or {}).get("task_id")]
         ids += [c["task_id"] for c in (record.get("checks") or {}).get("items", [])]
+        ids += [c["task_id"] for c in record.get("shadow_copies") or []]
         if pr_pair.is_union(record) or board.peek(record["task_id"])["state"] in (OPEN, CLAIMED):
             ids += [record["task_id"], record.get("pair_task")]
         for task_id in filter(None, ids):
@@ -245,13 +300,28 @@ def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) ->
     return out
 
 
+def _copy_ids(board: Board, proj: Project, number: int) -> set:
+    """The task ids of the shadow copies the pull request's records list."""
+    return {c["task_id"] for _, record in pr_review.pr_records(board, proj.github, number)
+            for c in record.get("shadow_copies") or [] if c.get("task_id")}
+
+
 def _withdraw_ended(board: Board, proj: Project, gh: GitHub, live: set) -> List[str]:
     """Withdraws the open and claimed board work posted for a pull request that
-    is no longer open (ADR-0013); a pull request gh cannot answer for keeps its
-    work and gets an error line."""
+    is no longer open (ADR-0013), its shadow copies among it (ADR-0056); a pull
+    request gh cannot answer for keeps its work and gets an error line."""
     mine: Dict[int, List[str]] = {}
     try:
-        rows = board.list(limit=1_000_000, poster="pr-*")
+        rows = board.list(limit=1_000_000, poster="*pr-*")
+        copies: Dict[int, set] = {}
+        for row in rows:
+            shadow = SHADOW_BY_PR.fullmatch(row["poster"])
+            if shadow and row["project"] == proj.name and row["state"] in (OPEN, CLAIMED):
+                number = int(shadow[1])
+                if number not in copies:
+                    copies[number] = _copy_ids(board, proj, number)
+                if row["task_id"] in copies[number]:
+                    mine.setdefault(number, []).append(row["task_id"])
     except (TaskError, OSError, json.JSONDecodeError) as exc:
         return [f"error: ended pull requests' board work: {exc}"]
     for row in rows:

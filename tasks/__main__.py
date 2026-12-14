@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (board_handoff, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
+from tasks import (board_handoff, gh_webhook, gh_webhook_service, keeper, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
                    pr_notify, pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
@@ -124,12 +124,27 @@ def _pr_parsers(sub) -> None:
                          "(ADR-0013, ADR-0054)")
     pv.add_argument("--how", metavar="TEXT", help="how --read-in-full read them")
     hc = sub.add_parser("pr-hand-check", help="Record a hand check at a head for approve_at_green")
-    hc.add_argument("--project", required=True)
-    hc.add_argument("--pr", type=int, required=True)
-    hc.add_argument("--head", required=True, help="the full commit id the hand check read")
+    hb = sub.add_parser("pr-hand-check-blocker",
+                        help="Record a blocker pr-watch holds as confirmed or refuted by hand")
+    hw = sub.add_parser("pr-hand-check-waiting",
+                        help="List the blockers pr-watch holds for a hand check")
+    for p in (hc, hb, hw):
+        p.add_argument("--project", required=True)
+    for p in (hc, hb):
+        p.add_argument("--pr", type=int, required=True)
+        p.add_argument("--head", required=True, help="the full commit id the hand check read")
     hc.add_argument("--body-file", type=Path, required=True, help="the approval's body")
     hc.add_argument("--blocker", action="append", default=[], metavar="TEXT",
                     help="a blocker the hand check leaves open (ADR-0063)")
+    hb.add_argument("--finding", type=int, required=True, help="the blocker's number")
+    verdict = hb.add_mutually_exclusive_group(required=True)
+    verdict.add_argument("--confirm", dest="verdict", action="store_const",
+                         const=pr_hand_check.CONFIRMED)
+    verdict.add_argument("--refute", dest="verdict", action="store_const",
+                         const=pr_hand_check.REFUTED)
+    hb.add_argument("--reason", required=True, help="why, in one line (ADR-0013)")
+    hb.add_argument("--quote", required=True, help="code found verbatim in --file at the head")
+    hb.add_argument("--file", help="the quote's file (default: the blocker's)")
 
 
 def _watch_parsers(sub) -> None:
@@ -249,6 +264,21 @@ def _session_parsers(sub) -> None:
     cw.add_argument("--run-id", type=int, help="wait on this workflow run alone")
     cv = sub.add_parser("ci-watch", help="One pass sending finished CI to its waiters")
     cv.add_argument("--project", required=True)
+    gw = sub.add_parser("gh-webhook", help="Listen for the events gh webhook forward delivers (ADR-0085)")
+    gw.add_argument("--project", required=True)
+    gw.add_argument("--port", type=int, default=gh_webhook.PORT, help="the loopback port to listen on (8765 is the MCP server's)")
+    gw.add_argument("--secret-env", default=gh_webhook.SECRET_VAR, metavar="NAME",
+                    help="the environment variable holding the signing secret; unset means unsigned")
+    gs = sub.add_parser("gh-webhook-service", help="Keep the listener and gh webhook forward running (ADR-0085)")
+    gs.add_argument("--project", required=True)
+    gs.add_argument("--port", type=int, default=gh_webhook.PORT, help="the loopback port the listener takes")
+    gs.add_argument("--install", action="store_true", help="print the schtasks commands that start it at logon and every 10 minutes")
+    gs.add_argument("--apply", action="store_true", help="with --install, run them")
+    lk = sub.add_parser("lumo-keeper", help="Keep the Lumo desktop app working the board: launch it with a loopback debug port, watch, nudge (ADR-0089)")
+    lk.add_argument("mode", choices=("launch", "status", "once", "watch"))
+    lk.add_argument("--config", help="the keeper's JSON config (default lumo_keeper.json beside the repo)")
+    lk.add_argument("--dry-run", action="store_true", help="decide and log, never act")
+    lk.add_argument("--passes", type=int, help="with watch, stop after this many passes")
     vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")
     vf.add_argument("--project", required=True)
     vf.add_argument("task_ids", nargs="+", help="done large diff reads")
@@ -320,6 +350,11 @@ def _health(board: Board, args) -> int:
     found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
                                 args.errors, getattr(args, "expiry_days", pr_service.EXPIRY_DAYS),
                                 actions)
+    stuck = None if pool else main_ci.unsent_problem(board, args.project)
+    found += [stuck] if stuck else []
+    forwarder = None if pool else gh_webhook_service.forwarder_problem(
+        board, args.project, datetime.now().astimezone())
+    found += [forwarder] if forwarder else []
     out = {"healthy": not found, "problems": found, "health": health}
     if pool and (health or {}).get("budget"):
         out["budget_line"] = pool_budget.describe(health["budget"])
@@ -359,6 +394,11 @@ def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
 
 
 def _ci_watch(board: Board, project: str) -> int:
+    began = datetime.now().astimezone()
+    why = gh_webhook_service.covered(board, project, began, gh_webhook_service.last_pass(board, project))
+    if why:
+        print(json.dumps({"lines": [], "skipped": [why]}, indent=2))
+        return 0
     secret = pr_service.token()
 
     def github() -> GitHub:
@@ -377,7 +417,11 @@ def _ci_watch(board: Board, project: str) -> int:
         pr_service.append_log(pr_ci.log_path(board, project), [f"{stamp} {x}" for x in lines])
     print(json.dumps({"lines": lines, **({"skipped": skipped} if skipped else {})}, indent=2,
                      ensure_ascii=False))
-    return 1 if any(x.startswith("error: ") for x in lines) else 0
+    failed = any(x.startswith("error: ") for x in lines)
+    if not failed and not skipped:
+        pr_ci.write_file(gh_webhook_service.pass_path(board, project),
+                         json.dumps({"last": began.isoformat(timespec="seconds")}))
+    return 1 if failed else 0
 
 
 def _ci(board: Board, args) -> int:
@@ -412,11 +456,38 @@ def _inbox(board: Board, project: str, to=None) -> int:
 
 
 def _tribunal(board: Board, project: str) -> int:
+    import gpu_guard
+    import gpu_run
     from tasks import tribunal_worker
-    out = tribunal_worker.run_once(board, project)
+    try:
+        folder = tribunal_worker.profile_of(board, project).folder
+    except ValueError:
+        folder = None
+    try:
+        with gpu_run.live_run(folder, patient=False, quiet_exit=False):
+            out = tribunal_worker.run_once(board, project)
+    except gpu_guard.NotQuiet as exc:
+        print(json.dumps({"project": project, "left": [], "read": None,
+                          "quiet": False, "why": f"the GPU is not quiet: {exc}"}))
+        return 0
     print(json.dumps(out, indent=2, ensure_ascii=False))
     read = out["read"] or {}
     return 1 if out.get("error") or read.get("outcome") in ("released", "skipped") else 0
+
+
+def _hand_check(board: Board, args) -> dict:
+    proj = pr_review.github_project(board, args.project)
+    if args.command == "pr-hand-check-waiting":
+        actions = pr_actions.read(pr_actions.path(board, args.project))
+        if actions is None:
+            raise TaskError("no action list yet: no pr-watch-service pass has written one")
+        return {"as_of_utc": actions["written_utc"],
+                "waiting": pr_hand_check.waiting(board, proj.github, actions)}
+    if args.command == "pr-hand-check-blocker":
+        return pr_hand_check.check_blocker(board, proj, args.pr, args.head, args.finding,
+                                           args.verdict, args.reason, args.quote, args.file)
+    return pr_hand_check.record(board, proj.github, args.pr, args.head,
+                                args.body_file.read_text(encoding="utf-8"), args.blocker)
 
 
 def main(argv=None) -> int:
@@ -439,6 +510,20 @@ def main(argv=None) -> int:
         return _merge_review(board, args)
     if args.command == "pr-notify-inbox":
         return _inbox(board, args.project, args.to)
+    if args.command == "gh-webhook":
+        try:
+            return gh_webhook.serve(board, args.project, args.port, args.secret_env)
+        except (TaskError, ProjectError, OSError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
+    if args.command == "lumo-keeper":
+        try:
+            return keeper.command(board, args.mode, args.config, args.dry_run, args.passes)
+        except (ValueError, OSError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
+    if args.command == "gh-webhook-service":
+        return gh_webhook_service.command(board, args.project, args.port, args.install, args.apply)
     if args.command in ("ci-wait", "ci-watch"):
         return _ci(board, args)
     if args.command in ("stranded", "hand-off"):
@@ -491,10 +576,8 @@ def main(argv=None) -> int:
         elif args.command == "pr-submit":
             out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None,
                                    fresh=args.fresh)
-        elif args.command == "pr-hand-check":
-            out = pr_hand_check.record(board, pr_review.github_project(board, args.project).github,
-                                       args.pr, args.head,
-                                       args.body_file.read_text(encoding="utf-8"), args.blocker)
+        elif args.command.startswith("pr-hand-check"):
+            out = _hand_check(board, args)
         elif args.command == "pr-reapprove":
             out = pr_reapprove.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":

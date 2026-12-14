@@ -17,6 +17,7 @@ SHA = re.compile(r"^[0-9a-f]{40}$")
 WAIT_HOURS = 12
 REGISTER_WAIT_S = 30.0
 WAITING, SUPERSEDED, GREEN, RED, STALE = "waiting", "superseded", "green", "red", "stale"
+COPIES_KEPT = 50
 KEPT = ("id", "workflow_id", "name", "head_sha", "status", "conclusion", "created_at",
         "run_attempt")
 
@@ -53,14 +54,16 @@ def waiter(session: str, branch: str, sha: str, run_id: Optional[int], now: date
             "registered_utc": _stamp(now)}
 
 
-def register(board: Board, project: str, line: dict, wait_s: float = REGISTER_WAIT_S) -> Path:
-    """Appends the waiter under the pass's lock, waiting up to wait_s for a
-    running pass; raises pr_service.Busy past that."""
+def _append(board: Board, project: str, line: dict, wait_s: float, once: bool) -> Optional[Path]:
     where = waiters_path(board, project)
     deadline = time.monotonic() + wait_s
     while True:
         try:
             with pr_service.lock(_file(board, project, "ci.lock")):
+                if once and where.is_file() and any(
+                        (w["branch"], w["sha"]) == (line["branch"], line["sha"])
+                        for w in _parse(where.read_text(encoding="utf-8"))[0]):
+                    return None
                 with open(where, "a", encoding="utf-8", newline="\n") as out:
                     out.write(json.dumps(line, separators=(",", ":")) + "\n")
                 return where
@@ -68,6 +71,18 @@ def register(board: Board, project: str, line: dict, wait_s: float = REGISTER_WA
             if time.monotonic() >= deadline:
                 raise
             time.sleep(0.5)
+
+
+def register(board: Board, project: str, line: dict, wait_s: float = REGISTER_WAIT_S) -> Path:
+    """Appends the waiter under the pass's lock, waiting up to wait_s for a
+    running pass; raises pr_service.Busy past that."""
+    return _append(board, project, line, wait_s, False)
+
+
+def register_once(board: Board, project: str, line: dict, wait_s: float = REGISTER_WAIT_S) -> bool:
+    """register unless a waiter for the line's branch at its commit is already
+    kept, whoever it is for; False then."""
+    return _append(board, project, line, wait_s, True) is not None
 
 
 def _parse(raw: str) -> Tuple[List[dict], List[str]]:
@@ -87,16 +102,20 @@ def _parse(raw: str) -> Tuple[List[dict], List[str]]:
     return waiters, errors
 
 
-def latest(waiters: List[dict]) -> Tuple[List[dict], List[str]]:
+def latest(waiters: List[dict], fallback: Optional[Path] = None) -> Tuple[List[dict], List[str]]:
     """The waiters left once a later line for the same branch at another commit
-    drops the earlier ones, and repeats of a line drop."""
+    drops the earlier ones, repeats of a line drop, and a line for the project's
+    own inbox drops beside a session's line for the same branch and commit
+    (that session's result is copied to the inbox)."""
     newest = {w["branch"]: w["sha"] for w in waiters}
+    owned = {(w["branch"], w["sha"]) for w in waiters if fallback is None or Path(w["session"]) != fallback}
     out, seen, lines = [], set(), []
     for w in waiters:
         same = (w["session"], w["branch"], w["sha"], w.get("run_id"))
         if w["sha"] != newest[w["branch"]]:
             lines.append(f"dropped: {_name(w)}, superseded by {newest[w['branch']][:12]}")
-        elif same not in seen:
+        elif same not in seen and not (fallback is not None and Path(w["session"]) == fallback
+                                       and (w["branch"], w["sha"]) in owned):
             seen.add(same)
             out.append(w)
     return out, lines
@@ -185,10 +204,12 @@ def _gone(w: dict) -> Optional[str]:
     return "cleared" if str(inbox.get("written_utc") or "") > w["registered_utc"] else None
 
 
-def deliver(outbox: List[Tuple[dict, str]],
-            fallback: Optional[Path]) -> Tuple[List[str], List[dict], str]:
+def deliver(outbox: List[Tuple[dict, str]], fallback: Optional[Path],
+            copies: Optional[List[str]] = None) -> Tuple[List[str], List[dict], str]:
     """Sends each text to its waiter's session, else to fallback with the
-    session named. Returns the lines to log, the waiters left unsent and why."""
+    session named. Returns the lines to log, the waiters left unsent and why.
+    Each text a waiter's own session took is added to copies, named for that
+    session, unless the session is the fallback itself."""
     lines, spill = [], []
     own: Dict[str, List[Tuple[dict, str]]] = {}
     for w, said in outbox:
@@ -202,12 +223,25 @@ def deliver(outbox: List[Tuple[dict, str]],
             spill += [(w, f"for {Path(session).name} (gone): {t}") for w, t in group]
         else:
             lines += [f"sent: {t}" for _, t in group]
+            if copies is not None and Path(session) != fallback:
+                copies += [f"for {Path(session).name}: {t}" for _, t in group]
     if not spill:
         return lines, [], ""
     why = send_texts(fallback, [t for _, t in spill]) if fallback else "no notify.inbox_file"
     if why:
         return lines, [w for w, _ in spill], f"ci: {len(spill)} unsent, {why}"
     return lines + [f"sent: {t}" for _, t in spill], [], ""
+
+
+def send_copies(fallback: Optional[Path], copies: List[str]) -> Tuple[List[str], str]:
+    """Sends the copies of results to the project's inbox; returns those still
+    unsent (the newest COPIES_KEPT) and why. A project with no inbox keeps none."""
+    if not copies or fallback is None:
+        return [], ""
+    why = send_texts(fallback, copies)
+    if not why:
+        return [], ""
+    return copies[-COPIES_KEPT:], f"ci: {len(copies)} copies unsent, {why}"
 
 
 def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]],
@@ -243,18 +277,24 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
     with pr_service.lock(_file(board, project, "ci.lock")):
         raw = where.read_text(encoding="utf-8") if where.is_file() else ""
         waiters, lines = _parse(raw)
-        waiters, dropped = latest(waiters)
+        try:
+            inbox = pr_notify.inbox_file(board, project)
+        except ProjectError:
+            inbox = None
+        waiters, dropped = latest(waiters, inbox)
         lines += dropped
+        state_file = _file(board, project, "ci_runs.json")
+        state = read_json(state_file)
+        pending = [str(t) for t in state.get("copies") or []]
         if not waiters:
             if raw:
                 write_file(where, "")
-            return lines
-        state_file = _file(board, project, "ci_runs.json")
-        state = read_json(state_file)
+            if not pending:
+                return lines
         waited = sorted({w["branch"] for w in waiters})
         cache = {b: v for b, v in (state.get("branches") or {}).items() if b in waited}
         try:
-            gh, fallback = github(), pr_notify.inbox_file(board, project)
+            gh, fallback = (github() if waiters else None), pr_notify.inbox_file(board, project)
         except (TaskError, ProjectError) as exc:
             return lines + [f"error: ci: {exc}"]
         branches = {}
@@ -264,11 +304,16 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
             except TaskError as exc:
                 lines.append(f"error: ci: runs of {branch}: {exc}")
         keep, outbox, settled = _settle(gh, waiters, branches, now())
-        sent, unsent, why = deliver(outbox, fallback)
+        made: List[str] = []
+        sent, unsent, why = deliver(outbox, fallback, made)
+        copies, copy_why = send_copies(fallback, pending + made)
+        why = why or copy_why
         lines += settled + sent + ([why] if why and why != state.get("unsent") else [])
         left = {id(w) for w in keep + unsent}
         kept = [w for w in waiters if id(w) in left]
-        tail = where.read_text(encoding="utf-8")[len(raw):]
-        write_file(where, "".join(json.dumps(w, separators=(",", ":")) + "\n" for w in kept) + tail)
-        write_file(state_file, json.dumps({"branches": cache, "unsent": why or None}, indent=2))
+        tail = where.read_text(encoding="utf-8")[len(raw):] if where.is_file() else ""
+        write_file(where, "".join(json.dumps(w, separators=(",", ":")) + "\n"
+                              for w in kept) + tail)
+        write_file(state_file, json.dumps({"branches": cache, "unsent": why or None,
+                                           "copies": copies}, indent=2))
     return lines

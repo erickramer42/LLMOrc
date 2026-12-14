@@ -1,0 +1,26 @@
+[
+ {
+  "additions": 70,
+  "deletions": 70,
+  "filename": "docs/surrogate.md",
+  "status": "modified"
+ },
+ {
+  "additions": 1,
+  "deletions": 1,
+  "filename": "docs/testing.md",
+  "status": "modified"
+ },
+ {
+  "additions": 89,
+  "deletions": 3,
+  "filename": "scripts/closing_capture.py",
+  "status": "modified"
+ },
+ {
+  "additions": 1,
+  "deletions": 1,
+  "filename": "tests/CMakeLists.txt",
+  "status": "modified"
+ }
+]

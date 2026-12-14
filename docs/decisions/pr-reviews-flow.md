@@ -67,6 +67,15 @@ person has decided.
   unnamed-files note only when it names every file that hold covers (ADR-0054); other holds come first. It posts only
   when it makes the review an APPROVE, names the files and `HOW`, and is kept as `review.read_by_hand` through later
   reviews at the head. It freezes nothing.
+- *A read's blocker waits for a hand check* (the 30th measurement put passed blockers under its 60% bar). With
+  `hand_check_blockers` (true unless `projects.json` sets it false), `pr-watch` posts no review while a blocker that holds
+  after the checks below has no hand check at the head: the head's `<repo>_pr<n>_<head12>.hand_check.json` (ADR-0063's
+  record) keeps it held, and the line is `waiting: hand check of N blockers at <head12> (findings ...)`, the reviewer's
+  move. `pr-hand-check-blocker` records one: a held finding, `--confirm` or `--refute`, a one-line reason and a quote
+  found verbatim in the file at the head (the blocker's by default). A confirmed blocker holds; a refuted one posts as a
+  concern; the review lists both under "Blockers checked by hand" and keeps `review.hand_checks`. A check counts only at
+  its head and for the same file and quote, so a push voids it. A waiting review never becomes an approval, and a review
+  with no blocker posts as before. `pr-hand-check-waiting` lists each held blocker with no check, from the action list.
 
 **Re-approval without a read.** `pr-reapprove` approves a new head when an APPROVE is recorded at the nearest earlier
 head the new head descends from (counted in commits, since posting times tie) and refuses unless that review is an
@@ -116,7 +125,7 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
   record keeps the first approval as `review`, later ones in `attribution_reviews`, and the open match as
   `attribution_hold`.
 
-**Classifying a read's findings** (`pr_rules`, `review_rules` `r11`). The verdict still comes from checked items and these rules.
+**Classifying a read's findings** (`pr_rules`, `review_rules` `r12`). The verdict still comes from checked items and these rules.
 
 - *Full and delta reads.* A first read is full; a later one is full or delta by ADR-0024. A delta read is the diff from
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
@@ -167,7 +176,7 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
 - *A re-read on the author's reply.* When the review at the head is a COMMENT or REQUEST_CHANGES from a done read with
   no standing blocker and at least one holding concern, and the author account has posted a reply (pull request comment,
   review comment or review body) after the head's first review that no earlier re-read took, `pr-watch` posts a
-  `second_read` (`sr3`) of those concerns with every new reply, fenced as data behind a mark hashed from its text; a
+  `second_read` (`sr4`) of those concerns with every new reply, fenced as data behind a mark hashed from its text; a
   reply set over 20 replies or 20,000 characters gets none. At most two re-reads run per head; after that the action
   list gives the reply to the reviewer. A read in part of a `safety` or `abi` pull request gets none. A concern drops
   only when the re-read's item for it passed the board's checks with verdict `refuted`; `supported`, `unclear` or
@@ -186,9 +195,16 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
   goes to the reviewer for `--read-in-full`. A push withdraws an open full read, and so does a review that no longer
   holds for files in part. It freezes nothing.
 - *Fresh reads.* `pr-submit --fresh` replaces a read at the head that failed or was withdrawn before any review was
-  posted; the record keeps each replaced read in `earlier_reads`. A head takes two at most; `pr-watch` submits them
-  (`submitted: read <task>, replacing <task> (failed)`). After two, a failed read posts its COMMENT and a withdrawn one
-  stays stopped. A claim that expires with no answer reopens (ADR-0022) rather than failing.
+  posted, or that is done but cannot approve for a reason the read's answer decides (a blocker's check gave no
+  verdict, a quote not checked, a changed file left unnamed, no sign the diff was read: `pr_review.unanswered`; a
+  label hold is not one). The record keeps each replaced read in `earlier_reads` with the reason. A head takes two at
+  most; `pr-watch` submits them (`submitted: read <task>, replacing <task> (failed)`, or `(done, not approvable)`).
+  Only after two does a failed or unanswered read post its COMMENT, and a withdrawn one stays stopped. A claim that
+  expires with no answer reopens (ADR-0022) rather than failing.
+- *A COMMENT over a standing block.* When the head's review is a COMMENT (not an escalated one, ADR-0034) and an
+  earlier REQUEST_CHANGES of the account that no record shows dismissed still blocks the merge, the pass sends the
+  project's notify inbox one line, once per head (`<records>/pr_watch/<project>.noted.json`): `#N <head8> | a COMMENT
+  stands at this head and the REQUEST_CHANGES at <head8> still blocks the merge`. A failed send is tried again next pass.
 
 **Dismissing a stale block** (`tasks/pr_dismiss.py`, ADR-0034 limits which reviews). On each pass over a reviewed head
 whose review is not a REQUEST_CHANGES and rests on a done read at that head naming every changed file as read, the pass
@@ -204,11 +220,12 @@ pass after the post, before the full-read step; GitHub may refuse a dismissal on
 each; without `--once` it repeats every `--every` seconds. It skips drafts unless `--drafts`, and the pull requests held
 in `<records>/pr_holds.json` (git-ignored, each with a reason, kept by `pr-hold`). Steps: a head with no record gets its
 open reads at older heads withdrawn (held or draft included, ADR-0062), then `pr-reapprove` when it qualifies and every
-check passed, else `pr-submit` (once settled, ADR-0024); a finished read gets `pr-review --require-checks`; an open
-read, pending checks, an unfetched head or an already-reviewed head gets a line and nothing else. It never posts an
-APPROVE on a failed, pending or missing check, a failed or unanswered read, and never fetches. Each pass then lists the
-project's open tasks oldest first as `waiting:` lines and `last_pass.waiting_reads` in the health file (task, pull
-request from a `pr-<n>` poster, poster, head, pair side, held-for patterns); a failed listing is a pass error.
+check passed, else `pr-submit` (once settled, ADR-0024); a finished read gets `pr-review --require-checks` once each
+blocker has its hand check; an open read, pending checks, an unfetched head or an already-reviewed head gets a line and
+nothing else. It never posts an APPROVE on a failed, pending or missing check, a failed or unanswered read, and never
+fetches. Each pass then lists the project's open tasks oldest first as `waiting:` lines and `last_pass.waiting_reads`
+in the health file (task, pull request from a `pr-<n>` poster, poster, head, pair side, held-for patterns); a failed
+listing is a pass error.
 
 **The service.** `pr-watch-service --project <name>` runs one pass and exits, for the operating system's scheduler every
 five minutes. A pass fetches the open pull requests' heads and bases the clone lacks by commit id over https with no
@@ -258,7 +275,7 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
 - `<name>.ci_waiters.jsonl` holds `{"session": <inbox file path>, "branch", "sha" (full lowercase), "run_id"?,
   "registered_utc"}`; `python -m tasks ci-wait` checks the fields, stamps the time and appends under the CI lock
   (waiting up to 30 seconds for a running pass), right after the push.
-- `python -m tasks ci-watch --project <name>`, run every minute by a scheduled task, is one pass under `<name>.ci.lock`,
+- `python -m tasks ci-watch --project <name>`, run every minute by a scheduled task and skipped while webhook events cover it (ADR-0085), is one pass under `<name>.ci.lock`,
   then main's pass (ADR-0082). With no waiter the first asks GitHub nothing; else per waited branch it requests `actions/runs?branch=<branch>&per_page=100`
   with `If-None-Match` set to the last ETag, kept with its runs in `<name>.ci_runs.json` (a 304 reuses them). A waiter's
   runs are the newest of each workflow at its commit, or its `run_id` alone. Once each has completed it sends `CI <run
@@ -272,10 +289,11 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
   registered (`cleared`, as a session start or `/clear` does) or its pipe is closed (`gone`); then to the project's
   `notify.inbox_file` as `for <inbox file name> (<why>): <result>`. If that pipe is closed too, the waiter stays and one
   `ci: N unsent, <why>` line is logged per change of reason. `<name>.ci.log` takes `sent: `, `dropped: ` and `error: ci:
-  ` (a `gh` failure keeps the waiter and exits 1).
+  ` (a `gh` failure keeps the waiter and exits 1). Each result its own session took is also copied to the project's
+  inbox, and a copy no pipe takes is retried (ADR-0082).
 - The poller is its own command: the service pass runs every five minutes and asks about every open pull request, so a
   one-minute cadence there would multiply calls and hold its lock longer.
 
-**Versions.** `review_rules` `r11`; blocker checks `bc1`; `second_read` `sr3`; `large_diff_read` `ld9` (the board keeps
+**Versions.** `review_rules` `r12`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld10` (the board keeps
 earlier instructions for reads in flight); the pool's prompt `wp6`. No rule here changes the board's checks or
 `JUDGE_VERSION`.

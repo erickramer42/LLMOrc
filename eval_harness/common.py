@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
 from diff_reader import IDENT, code_like
+from gpu_run import live_run
 
 
 # Inputs and records
@@ -119,14 +120,15 @@ def call_costs(records: List[tuple], role: str) -> dict:
 def demoted_tail(entry: dict) -> Tuple[List[str], List[str]]:
     """(evidence-demoted, hedge-demoted) reviewer blockers of one round
     entry. Demoted blockers end the reviewer's questions: evidence
-    demotions (judge j3 on), then hedge demotions, each as many as
-    recorded."""
+    demotions (judge j3 on), then gate demotions (ADR-0090, left out
+    here), then hedge demotions, each as many as recorded."""
     n_hedged = (entry.get("hedge_demotions") or {}).get("reviewer_demoted", 0)
     n_unquoted = (entry.get("evidence_demotions") or {}).get("reviewer_demoted", 0)
+    n_gated = (entry.get("gate_demotions") or {}).get("reviewer_demoted", 0)
     questions = [str(q) for q in entry["reviewer"].get("questions", []) or []]
-    tail = (questions[len(questions) - n_unquoted - n_hedged:]
-            if n_unquoted + n_hedged else [])
-    return tail[:n_unquoted], tail[n_unquoted:]
+    n = n_unquoted + n_gated + n_hedged
+    tail = questions[len(questions) - n:] if n else []
+    return tail[:n_unquoted], tail[n_unquoted + n_gated:]
 
 
 def m1_hits(blocker: str, symbols: List[str]) -> List[str]:
@@ -165,7 +167,8 @@ def post_state_lacks(repo: str, rev: str) -> Callable[[str], bool]:
 def collect(measure: Callable[..., dict], summary: Callable[[dict], str],
             models: str, proposal: str, code_diff: str, code_context: str,
             header: bool, runs: int, index_path: Optional[str] = None,
-            corpus_manifest: Optional[str] = None) -> None:
+            corpus_manifest: Optional[str] = None,
+            profile: Optional[object] = None) -> None:
     """Take runs samples with measure (debate.run_round1_review or
     run_round2_pair), printing each record's path, summary(result) and
     any agent failures; corpus_manifest goes to measure only when given. Stops when the input is refused, since every run
@@ -177,6 +180,8 @@ def collect(measure: Callable[..., dict], summary: Callable[[dict], str],
     kwargs = {"index_path": index_path} if index_path else {}
     if corpus_manifest is not None:
         kwargs["corpus_manifest"] = corpus_manifest
+    if profile is not None:
+        kwargs["profile"] = profile
     for i in range(1, runs + 1):
         started = time.monotonic()
         res = measure(proposal, code_diff, code_context, header_artifact=header,
@@ -248,7 +253,7 @@ def main(name: str, measure: Callable[..., dict], summary: Callable[[dict], str]
     if args.command == "run":
         if args.runs < 1:
             parser.error("--runs must be at least 1")
-        with agent_model("code_reviewer", args.reviewer_model) as model:
+        with live_run(), agent_model("code_reviewer", args.reviewer_model) as model:
             collect(measure, summary, model if args.reviewer_model else models,
                     args.proposal, read_input(args.diff) if args.diff else "",
                     read_input(args.context) if args.context else "",

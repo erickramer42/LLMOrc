@@ -44,6 +44,60 @@ class FollowUpTests(unittest.TestCase):
                 self.assertTrue(got is None if why is None else why in (got or ""), got)
 
 
+class NoCommentTests(unittest.TestCase):
+
+    CLAIMS = [
+        ("the new row carries no comment naming the feature, its release and its evidence", True),
+        ("The added entry has no explanatory comment for the new flag.", True),
+        ("Add a comment explaining why the limit is 16.", True),
+        ("The function should have a docstring describing its units.", True),
+        ("This branch needs a comment on why it skips the check.", True),
+        ("The constant is undocumented and its source is unclear.", True),
+        ("The new rule should be documented in a comment above the row.", True),
+        ("The comment above says the limit is 8 but the code uses 16.", False),
+        ("The existing comment no longer matches the new row.", False),
+        ("comment_check refuses the new line because it is not a directive.", False),
+        ("tick() drops the stale comment_check marker and the hook then fails.", False),
+        ("The added comment names a release the code does not ship.", False),
+        ("count wraps at the limit and nothing reports the dropped ticks.", False),
+        ("The loop requires the existing comment block to stay in sync.", False)]
+
+    def test_a_claim_that_asks_for_a_comment_is_told_from_one_about_a_comment_that_is_wrong(self):
+        for claim, asks in self.CLAIMS:
+            with self.subTest(claim[:40]):
+                self.assertEqual(pr_rules.asks_for_comment(claim), asks)
+
+    def test_a_follow_up_drops_a_comment_ask_of_either_severity_only_where_comments_are_forbidden(self):
+        proj = Project(name="demo", root=Path("."))
+        ask, wrong = self.CLAIMS[0][0], self.CLAIMS[7][0]
+        for severity in ("blocker", "concern"):
+            for claim, forbidden, why in ((ask, True, "forbids"), (ask, False, None),
+                                          (wrong, True, None)):
+                with self.subTest(f"{severity} {claim[:20]} forbidden={forbidden}"):
+                    item = {"severity": severity, "file": "core/a.cpp", "quote": "if (n < 4) n++;",
+                            "claim": claim}
+                    got = pr_rules._follow_up(item, proj, False, None, "head", no_comments=forbidden)
+                    self.assertTrue(got is None if why is None else why in (got or ""), got)
+
+
+class NoCommentReviewTests(PullTestCase):
+
+    def test_a_review_keeps_a_comment_ask_as_a_follow_up_row_only_when_the_profile_forbids_comments(self):
+        folder = self.tmp / "profile"
+        folder.mkdir()
+        (folder / "profile.json").write_text('{"comments": "forbidden"}', encoding="utf-8")
+        for number, (profile, held) in enumerate(((None, True), ("profile", False)), start=5):
+            with self.subTest(profile=profile):
+                self.configure(**({"profile": profile} if profile else {}))
+                self.fake.pull["head"]["sha"] = self.head
+                rec = pr_review.submit(self.board, "demo", number, self.gh)
+                self.answer(rec["task_id"], [blocker(claim="the new row carries no comment naming the feature.")])
+                out = pr_review.review(self.board, "demo", number, self.gh)
+                self.assertEqual(len(out["standing"]), 1 if held else 0)
+                self.assertEqual([f["why"] for f in out["review"]["followups"]],
+                                 [] if held else ["it asks for a comment the project forbids"])
+
+
 class DeltaTests(PullTestCase):
 
     def push(self, line: str) -> str:

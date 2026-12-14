@@ -3,10 +3,15 @@
 import contextlib
 import io
 import json
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -18,6 +23,7 @@ from agent_tools import precheck  # noqa: E402
 FIXTURES = REPO_ROOT / "docs" / "fixtures" / "agent_precheck"
 HAVNE_CI = REPO_ROOT.parent / "qttune" / ".github" / "workflows" / "ci.yml"
 BASE, HEAD, FRESH = "b" * 40, "a" * 40, "d" * 40
+SURROGATE = "docs/surrogate.md"
 PIN = "clang-tidy==22.1.8 \\\n    --hash=sha256:00\n"
 
 
@@ -25,11 +31,17 @@ def fixture(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
+def git(root, *args):
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                   capture_output=True, check=True)
+
+
 class FakeRun:
     """A runner: git answers the range and the changed files, scripts and clang-tidy answer from a table."""
 
-    def __init__(self, changed=(), head=HEAD, scripts=None, tidy_version="22.1.8", tidy_out=None, behind=None):
-        self.behind = behind
+    def __init__(self, changed=(), head=HEAD, scripts=None, tidy_version="22.1.8", tidy_out=None, behind=None, patch="",
+                 grep=""):
+        self.behind, self.patch, self.grep = behind, patch, grep
         self.changed, self.head, self.scripts = list(changed), head, scripts or {}
         self.tidy_version, self.tidy_out, self.calls = tidy_version, tidy_out or {}, []
 
@@ -48,8 +60,12 @@ class FakeRun:
                 return 0, f"{self.behind}\n"
             if args[0] == "rev-parse":
                 ref = args[2].split("^")[0]
-                known = {"base": BASE, "head": HEAD, "origin/base": FRESH}
+                known = {"base": BASE, "head": HEAD, "origin/base": FRESH, BASE: BASE, HEAD: HEAD}
                 return 0, (self.head if ref == "HEAD" else known.get(ref, "?")) + "\n"
+            if args[0] == "diff" and "-U0" in args:
+                return 0, self.patch
+            if args[0] == "grep":
+                return (0, self.grep) if self.grep else (1, "")
             if args[0] == "diff":
                 return 0, "".join(f"{p}\0" for p in self.changed)
         if argv[0].endswith("clang-tidy"):
@@ -147,6 +163,22 @@ class Scripts(unittest.TestCase):
         self.assertIn("  ... 3 more lines", text)
         self.assertNotIn("  line 8", text)
 
+    def test_a_test_line_holding_a_removed_literal_warns_and_does_not_fail(self):
+        patch = "\n".join(["diff --git a/core/p.h b/core/p.h", "--- a/core/p.h", "+++ b/core/p.h", "@@ -1 +1 @@",
+                           '-w = "a time in ms from 0 to 1000";', '+w = "a time in ms from 0 to 60000";', ""])
+        row = f'{HEAD}:tests/test_socketcan_clock.cpp:159:    EXPECT_NE(c.detail.find("a time in ms from 0 to 1000"), 1)\n'
+        for name, fake, warned in (("a pin left", FakeRun(patch=patch, grep=row), True),
+                                   ("no test holds it", FakeRun(patch=patch), False),
+                                   ("nothing removed", FakeRun(grep=row), False)):
+            with self.subTest(name):
+                results = self.repo.check(fake)
+                self.assertFalse(precheck.failed(results))
+                self.assertEqual(any(r.status == "warn" for r in results), warned)
+        text = precheck.describe(self.repo.check(FakeRun(patch=patch, grep=row)))
+        self.assertIn("stale-pins: warn", text)
+        self.assertTrue(any(line.startswith("  tests/test_socketcan_clock.cpp:159: old 'a time in ms from 0 to 1000'")
+                            for line in text))
+
     def test_the_scripts_run_from_the_checkout_and_the_range_reaches_comment_check(self):
         fake = FakeRun()
         self.repo.check(fake)
@@ -202,18 +234,43 @@ class Tidy(unittest.TestCase):
         self.assertEqual([d for d in result.detail if "warning" in d], [warn.strip()])
         self.assertIn("size checks not judged here (1 lines)", result.detail[-1])
 
+    def test_a_newer_clang_tidy_judges_only_the_files_the_range_changes(self):
+        own = "E:/x/core/src/a.cpp:3:1: warning: bad [bugprone-x]"
+        other = "E:/x/core/src/h.h:173:1: warning: newer rule [portability-y]"
+        cases = [("CI's version judges every file", "22.1.8", [own, other], False),
+                 ("a newer one only the changed files", "23.1.4", [own], True)]
+        for name, version, failing, noted in cases:
+            with self.subTest(name):
+                fake = FakeRun(changed=["core/src/a.cpp"], tidy_version=version,
+                               tidy_out={"core/src/a.cpp": (1, f"{own}\n{other}\n")})
+                result = self.tidy(self.repo(), fake)
+                self.assertEqual(result.status, "fail")
+                self.assertEqual(sorted(d for d in result.detail if ": warning: " in d), sorted(failing))
+                self.assertEqual(any("1 lines in files the range does not change" in d for d in result.detail),
+                                 noted)
+
     def test_a_crash_without_a_diagnostic_fails(self):
         fake = FakeRun(changed=["core/src/a.cpp"], tidy_out={"core/src/a.cpp": (3, "boom")})
         result = self.tidy(self.repo(), fake)
         self.assertEqual(result.status, "fail")
         self.assertIn("clang-tidy exited 3", result.detail[0])
 
-    def test_a_source_missing_from_the_database_fails_with_the_fix(self):
-        fake = FakeRun(changed=["cli/new.cpp"])
-        result = self.tidy(self.repo(), fake)
-        self.assertEqual(result.status, "fail")
-        self.assertIn("cli/new.cpp is not in a compile database", result.detail[0])
-        self.assertIn("scripts/tidy.sh --qt", result.detail[0])
+    def test_a_source_missing_from_the_database_is_skipped_with_a_note_and_never_fails(self):
+        warn = "core/src/a.cpp:3:1: warning: bad [bugprone-x]\n"
+        cases = [
+            ("only the missing file", ["cli/new.cpp"], {}, "pass"),
+            ("missing beside a clean one", ["cli/new.cpp", "core/src/a.cpp"], {}, "pass"),
+            ("missing beside a finding", ["cli/new.cpp", "core/src/a.cpp"], {"core/src/a.cpp": (1, warn)}, "fail"),
+        ]
+        for name, changed, out, status in cases:
+            with self.subTest(name):
+                fake = FakeRun(changed=changed, tidy_out=out)
+                result = self.tidy(self.repo(), fake)
+                self.assertEqual(result.status, status)
+                self.assertIn("cli/new.cpp: not in the compile database, skipped "
+                              "(a platform CI's tidy does not compile)", result.detail)
+                ran = [a[-1] for a in fake.calls if a[0].endswith("clang-tidy") and a[1] == "-p"]
+                self.assertNotIn("cli/new.cpp", ran)
 
     def test_no_clang_tidy_fails_and_says_how_to_get_it(self):
         result = self.tidy(self.repo(tidy=False), FakeRun(changed=["core/src/a.cpp"]), {"PATH": ""})
@@ -317,6 +374,52 @@ class CommandLine(unittest.TestCase):
 
     def test_the_range_defaults_to_origin_main_to_head(self):
         self.assertEqual(cli.parse(["precheck"]).range, "origin/main..HEAD")
+
+    def test_with_no_repo_the_checkout_here_is_read_when_it_is_the_projects(self):
+        tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        main, outside = tmp / "main", tmp / "outside"
+        for path in (main, outside):
+            path.mkdir()
+        git(main, "init", "-q", "-b", "main")
+        git(main, "commit", "-q", "--allow-empty", "-m", "base")
+        git(main, "worktree", "add", "-q", "-b", "lane", str(tmp / "lane"))
+        (tmp / "lane" / "docs").mkdir()
+        (tmp / "lane" / SURROGATE).write_text("x\n" * 304, encoding="utf-8")
+        git(tmp / "lane", "add", "-A")
+        git(tmp / "lane", "commit", "-q", "-m", "doc")
+        for name, origin in (("clone", "git@github.com:O/R.git"), ("other", "https://github.com/o/other")):
+            (tmp / name / "docs").mkdir(parents=True)
+            git(tmp / name, "init", "-q", "-b", "main")
+            git(tmp / name, "remote", "add", "origin", origin)
+            (tmp / name / SURROGATE).write_text("x\n", encoding="utf-8")
+        cases = (("lane", tmp / "lane", tmp / "lane", 1), ("lane/docs", tmp / "lane" / "docs", tmp / "lane", 1),
+                 ("a clone of the origin", tmp / "clone", tmp / "clone", 1),
+                 ("another repository", tmp / "other", main, 0), ("no checkout", outside, main, 0))
+        for label, here, read, status in cases:
+            with self.subTest(label), self.chdir(here):
+                got, out, err = self.run_default(main)
+                self.assertEqual((got, out.splitlines()[0]), (status, f"repo: {read.as_posix()}"), err)
+
+    @contextlib.contextmanager
+    def chdir(self, path):
+        old = os.getcwd()
+        os.chdir(path)
+        try:
+            with mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(path.parent.parent)}):
+                yield
+        finally:
+            os.chdir(old)
+
+    def run_default(self, root):
+        def check(repo, spec, compile_db=""):
+            over = (Path(repo) / SURROGATE).is_file()
+            return [precheck.Result("docs-size", "fail" if over else "pass", [SURROGATE] if over else [])]
+        proj = SimpleNamespace(root=root, github="o/r", name="havne")
+        with mock.patch.object(cli.review, "project", return_value=proj), \
+                mock.patch.object(cli.precheck, "check", side_effect=check), \
+                mock.patch.object(cli.open_claims, "precheck_results", return_value=[]):
+            return self.run_cli("precheck", "--project", "havne", "--compile-db", "x")
 
     def test_json_and_the_exit_status_follow_the_results(self):
         results = [precheck.Result("x", "pass", []), precheck.Result("clang-tidy", "skipped", ["no C++"])]

@@ -104,14 +104,19 @@ def standing_rule(proj: Project) -> str:
 
 def hand_checked(board: Board, proj: Project, number: int, checked: str, body: str) -> str:
     """The body the hand check of the checked head recorded, when it left no
-    blocker open and the body file holds it; CallBack otherwise."""
+    blocker open, every blocker pr-watch holds there was refuted by hand,
+    and the body file holds it; CallBack otherwise."""
     record = pr_hand_check.read(board, proj.github, number, checked)
-    if record is None:
+    if record is None or "body" not in record:
         raise CallBack(f"no hand check of {checked[:12]} is recorded: record it with "
                        "pr-hand-check before launching")
     if record.get("blockers"):
         raise CallBack(f"the hand check of {checked[:12]} leaves blockers open: "
                        + "; ".join(record["blockers"]))
+    held = pr_hand_check.unsettled(record)
+    if held:
+        raise CallBack(f"pr-watch holds blockers at {checked[:12]} not refuted by hand: findings "
+                       + ", ".join(map(str, held)))
     if record.get("body") != body.strip():
         raise CallBack(f"the body file is not the body the hand check of {checked[:12]} recorded")
     return record["body"]

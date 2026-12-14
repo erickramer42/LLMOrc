@@ -12,12 +12,13 @@ A decision is an entry in an area file under this folder. A new ADR is an entry 
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown, pulls main when green, and describes another codebase as a profile.
+How this repository records decisions, checks its comments and Markdown, pulls main when green, guards the main checkout's refs, and describes another codebase as a profile.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
 - Committed Markdown Has a File Cap and a Line Cap (0066)
 - The Comment Check Covers TypeScript, PowerShell and YAML, ASCII Comments and Module Docstrings (0065)
+- A Committed Guard for the Main Checkout's Refs (0086)
 - Main Pull When Green (0043)
 - Project Profiles (0016)
 - A Drafted Profile in One Command (0051)
@@ -51,6 +52,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - Only a Blocker Requests Changes on a Safety or ABI Pull Request; Its Concerns Go to the Owner (0035)
 - A Review Lists Only What Is New (0036)
 - A Full Read by Hand Lifts the COMMENT on Files a Note Left Unnamed (0054)
+- A Project That Forbids Comments Never Gets a Read That Asks for One (0087)
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
@@ -60,6 +62,7 @@ How `scripts/approve_at_green.py` approves a hand-checked head once its checks f
 - Approve at Green Watches Until the Checks Settle (0048)
 - Approve at Green Only Under a Signed Standing Rule (0063)
 - A Red Main Is Announced Once and Told Apart From the Author's Red (0082)
+- GitHub Webhook Events Run the Standalone Hooks, the Poll Is the Fallback (0085)
 
 ## [MCP Server](mcp-server.md)
 
@@ -98,6 +101,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - Stranded Tasks and Hand-Off to Named Workers (0042)
 - Claim Classes, with Aging as the Starvation Bound (0050)
 - A Claim Makes the Worktree a Moved Checkout Left Behind (0075)
+- A Deterministic Keeper Keeps the Lumo Desktop App Working the Board (0089)
 
 ## [Task Board Split Reads](task-board-splits.md)
 
@@ -134,6 +138,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - Which Lane and Worktree Hold a Pull Request's Branch (0079)
 - One Digest of a Coordinator Round (0081)
 - A Fuzz Crash From CI's Artifact in About One Kilobyte (0083)
+- A Pull Request That Starts Conflicting With Main Gets Its Markdown Merged (0084)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
@@ -158,25 +163,23 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 
 ## [Review Pipeline](review-pipeline.md)
 
-The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing and the runaway diagnostic.
+The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic and how model calls reach a server and overlap.
 
 - Agent Tribunal Model Selection (0001)
 - Rule-Based Adjudication and False-Positive Remediation (0002)
-
-## [Review Pipeline Model Calls](review-pipeline-calls.md)
-
-How a model call reaches a server and how calls overlap: the provider adapter, retries and backoff, call slots and the per-call timeout.
-
 - Provider Adapter: Ollama and the OpenAI Chat Completions API (0008)
 - Concurrent Agent Calls (0017)
+- A Live-Model Run Waits for a Quiet GPU by Day and Unloads Its Models When It Ends (0088)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
-The guardrails applied to findings that did not come from a debate: other reviewers' findings, injected text in the reviewed code, and a task-board blocker's cause.
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker.
 
 - Checking Other Reviewers' Findings (0005)
 - Prompt-Injection Cases Against the Deterministic Layer (0011)
 - A Blocker Quotes Its Cause (0019)
+- Deterministic Gates on Stored Blockers (0090)
+- A Hosted Check of Each Stored Blocker, Off by Default (0091)
 
 ## [Measurements 1 to 12](measurements-01-12.md)
 
@@ -244,8 +247,20 @@ The review pipeline's measurements M-37 to M-47: each prediction as registered, 
 - Computed Facts in the Pack on Corpus v2 (M-46)
 - Concurrent Agent Calls on vLLM (M-47)
 
-## [Measurements 48 and after](measurements-48-59.md)
+## [Measurements 48 to 54](measurements-48-59.md)
 
-The review pipeline's measurements from M-48: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-48 to M-54: each prediction as registered, the result and the decision.
 
 - Fewer Computed Facts in the Pack on Corpus v2 (M-48)
+- Reading a Later Head at Push, Replayed (M-49)
+- Lumo's Pull Request Reads Against the Hosted Pool's, Paired (M-50)
+- Opus Checks Each Stored Blocker of the Local Reader (M-51)
+- A Blind Relabel of M-51's Sample, Checking the Shared Bias (M-52)
+- Deterministic Gates on Stored Blockers, Held Out (M-53)
+- The Hosted Blocker Check on Pull Request Reads, Live (M-54)
+
+## [Measurements 55 and after](measurements-55-66.md)
+
+The review pipeline's measurements from M-55: each prediction as registered, the result and the decision.
+
+- A Python Reviewer Profile on This Repository's Own Bugs, Pilot (M-55)

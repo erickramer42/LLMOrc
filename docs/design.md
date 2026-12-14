@@ -17,7 +17,9 @@ TRANSCRIPT (proposal + fenced diff/context + layer note + retrieved repo facts
     -> AGENTS CRITIQUE (same transcript; neither sees the other's reply)
     -> SCHEMA VALIDATION (retry with a correction, then fail closed)
     -> EVIDENCE CHECK (blockers that don't quote post-change code -> questions)
+    -> BLOCKER GATES (claims the code and index contradict -> questions)
     -> HEDGE DEMOTION (speculative blockers -> questions)
+    -> HOSTED CHECK (if set: reviewer blockers not supported -> questions)
     -> RULE-BASED JUDGE (verdicts derived from content, fail closed)
     -> CONVERGED, or the critiques are fed back for another round
 ```
@@ -29,6 +31,23 @@ questions, or manual review: blockers survived three rounds, an agent
 failed, the input was empty or too large, or it carried text addressed
 to the reviewer. Nothing unreadable reads as an approval.
 
+Two steps narrow the reviewer's stored blockers before the judge. The
+blocker gates (`blocker_gates.py`) need no model: a race claim on state
+only the GUI thread uses, a claim that a name the index or a changed
+file defines is undefined, an overrun claim quoting a line that clamps,
+and a removal claim quoting no removed line become questions. The
+thread and claim gates are on by default (judge `j14-gates-on`, shipped
+by [M-53](decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out));
+a recurrence vote over more reviewer samples is off
+([ADR-0090](decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)).
+With a hosted command set, the hosted check (`hosted_check.py`) sends
+each remaining blocker alone, with the diff and the pack, to a hosted
+model with tools off; a refuted or unclear answer makes it a question,
+and a failed call or the spend cap keeps it a blocker
+([ADR-0091](decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)).
+Each step records its demotions in the round entry, and neither
+approves: the verdict is derived from what remains.
+
 ## Around the tribunal
 
 - **The task board** hands a read to another model (Lumo, or the
@@ -39,7 +58,9 @@ to the reviewer. Nothing unreadable reads as an approval.
   fixed rules: approval only after green CI, a safety approval only from
   every file read in full, delta re-reads, frozen code, two first
   readers, refutations by hand, and stale REQUEST_CHANGES dismissed
-  ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
+  ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board));
+  with the hosted check set, a review waits until each blocker has its
+  check, and a refuted or unclear one posts as a concern (ADR-0091).
 - **The MCP server** serves reviews as queued, resumable jobs with
   scoped tokens, tenants, an audit log and metrics, and checks another
   reviewer's findings without a model
@@ -57,9 +78,9 @@ to the reviewer. Nothing unreadable reads as an approval.
 |---|---|---|
 | Prompts | Versioned prompts, templates and per-kind task instructions, folded into a fingerprint on every record | Every prompt measurement |
 | Grounding | The repo context pack for debates; rule files matched by path for board tasks | More context raised false positives twice (20th, 21st) |
-| Guardrails | Fence, schema check, evidence, linkage and hedge checks, derived verdicts; on the board, quote checks and a denylist | The judge's measurements (10th to 16th) |
+| Guardrails | Fence, schema check, evidence, linkage and hedge checks, blocker gates, derived verdicts; on the board, quote checks and a denylist | The judge's measurements (10th to 16th); the gates, M-53 |
 | Access | Hashed tokens in scopes, tenants, per-caller limits, an audit line per call | Not a measured layer |
-| Routing | Local (Ollama), Lumo (flat cost, ~271K window), paid hosted (headless, tools off, budget cap), chosen by rule | The 27th (board saving), the 36th (Lumo's blockers) |
+| Routing | Local (Ollama), Lumo (flat cost, ~271K window), paid hosted (headless, tools off, budget cap) for board reads and the hosted check, chosen by rule | The 27th (board saving), the 36th (Lumo's blockers), M-51 (the hosted check's sample) |
 | Observability | Decision and task records with versions and costs, the audit log, `/metrics`, traces, the cost view | It is how the rest is measured |
 
 No model picks a route, and no route falls back to another on its own.

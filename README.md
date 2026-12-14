@@ -11,8 +11,8 @@ OBD-II scan tool, on one 12 GB GPU.
 
 ## Highlights
 
-- It is Havne's required reviewer: 161 pull requests and 357 posted
-  reviews by 2026-12-11, approving only by fixed rules after green CI
+- It is Havne's required reviewer: 200 pull requests and 419 posted
+  reviews by 2026-12-13, approving only by fixed rules after green CI
   ([ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board),
   `pr-scorecard`).
 - Readers are treated as faulty parts: the board checks every quote, a
@@ -28,7 +28,7 @@ OBD-II scan tool, on one 12 GB GPU.
   live runs of planted instructions, and a judge rule that demotes
   blockers quoting text aimed at the reviewer
   ([ADR-0011](docs/decisions/review-pipeline-checks.md#adr-0011-prompt-injection-cases-against-the-deterministic-layer)).
-- 47 measurements registered so far, each with its prediction and ship
+- 55 measurements registered so far, each with its prediction and ship
   rule written before the first sample, misses published with wins
   ([measurements](docs/decisions/README.md)).
 
@@ -71,11 +71,14 @@ revisions use its earlier name, `QtTune`):
 | Blockers must quote post-change code (10 samples) | 17 of 18 (94%) |
 | Shipped: code fenced as data, claim-quote linkage (19 samples) | 30 of 32 (94%), 0.11 false positives per review |
 
-On a corpus of seven other real Havne diffs (66 samples), 64% of stored
-blockers are valid, with a mean recall of 0.41 per known bug. On nine
-harder diffs (corpus v2, 43 runs), the local reviewer's blockers are 32%
-valid with recall 0.16, against Opus's 86% and 0.58 on the same requests
-([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)). The quote
+Corpus v2 is nine other real Havne diffs, the commits that brought
+each bug in. There (285 runs), 31% of the local reviewer's stored
+blockers are valid, with a mean recall of 0.16 per known bug
+([M-41](docs/decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
+Opus scores 86% and 0.58 on the same requests
+([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
+Corpus v1's 64% and 0.41 are leaked: its reversed fixes carry comments
+that name the bug. The quote
 rule costs recall where a bug is a deleted safety check, and one
 false-positive class has resisted every lever tried. Details:
 [results](docs/results.md) and the
@@ -110,7 +113,7 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
 ## Limitations
 
 - Review precision drops off the first fixture: 94% of stored blockers
-  are valid there, 64% on the corpus.
+  are valid there, 31% on corpus v2.
 - An accepted reviewer reply takes a median of 83 s on a 12 GB GPU, and
   diffs above about 30K characters are refused.
 - A quote proves that code exists, not that it supports the claim, and a

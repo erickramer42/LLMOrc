@@ -1,0 +1,14 @@
+[
+ {
+  "additions": 1,
+  "deletions": 1,
+  "filename": "tests/CMakeLists.txt",
+  "status": "modified"
+ },
+ {
+  "additions": 474,
+  "deletions": 0,
+  "filename": "tests/bridge_property_support.h",
+  "status": "added"
+ }
+]

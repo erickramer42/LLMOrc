@@ -256,6 +256,24 @@ is never posted to GitHub; it never sets a hold; the action list leaves it out
 claim on it never falls back to the pool, as only `pr-<n>` reads do; and its
 spend counts toward no per pull request flag.
 
+**Shadow readers.** A project's `shadow_readers` in projects.json lists worker
+patterns, such as `["tribunal*", "stdio*"]`, and replaces `tribunal_shadow`; naming
+both is a config error. Each head the pool reads gets one copy per pattern, with
+the read's commit and payload, held for that pattern and posted as `shadow-pr-<n>`.
+A tribunal pattern keeps the eligibility check above; any other pattern's copy is
+posted as the read is. A copy posted for this list is withdrawn when its pull request
+moves on to another head, and, while open or claimed, when pr-watch sees the pull
+request merged or closed (the reason names that, as for the read's own board work,
+ADR-0013), unlike the legacy switch's. The record's `shadow_copies`
+holds one entry per pattern: the pattern, the copy's task id or none, why, the
+check time, and, for a posted copy, `posted_utc`, so a measurement can hold a
+copy's answer to a window from its post (the Fiftieth Measurement's 24 hours).
+A fresh read at the same head keeps each copy already posted and retries a
+pattern with none. Everything under "Never part of the review" holds for each
+copy, and the pool's shadow-only mode counts a head as copied by a tribunal
+pattern's copy only. With `tribunal_shadow` true, behavior is as above, byte for
+byte, and the `tribunal_shadow` entry is the record's.
+
 **Failures.** Any error while checking or posting the copy is logged, kept as
 the entry's `error`, named on pr-watch's line, and never stops the real read.
 The copies' answers stay unscored until a measurement is registered.

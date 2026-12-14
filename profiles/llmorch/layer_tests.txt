@@ -1,0 +1,3 @@
+FILE LAYER: tests (unittest suites)
+- unittest only, no network, a fake stands in for the model, a test that writes records runs in a temp directory
+- A test must fail when the behavior it pins is reverted

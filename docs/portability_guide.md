@@ -53,7 +53,7 @@ and is the template.
    `"profile": "profiles/<name>"` (relative to `projects.json`; the shape
    is in `projects.example.json`), and review with `--project <name>`
    ([usage.md](usage.md)). The task board and the agent tools need no
-   further change.
+   further change; the settings below are optional.
 
 Each text file ends with one newline, which the loader strips; it
 refuses a file without one. `.gitattributes` keeps `profiles/` at LF.
@@ -61,16 +61,29 @@ The texts are model-facing: every change to one bumps the profile's
 `prompt_version`, and each record carries its profile, version and
 fingerprint.
 
+## Optional settings
+
+| Setting | Where | What it does |
+|---|---|---|
+| `"comments": "forbidden"` | `profile.json` | The codebase takes no code comments: each board task for the project tells its reader never to ask for one, and a pull request finding that asks for one is dropped as a follow-up. Absent, comments are allowed. |
+| `"hand_check_blockers"` | `projects.json` | True unless set false: pr-watch posts no review while a read's blocker has no hand check at the head ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)). |
+| `"shadow_readers"` | `projects.json` | A list of worker patterns, `[]` by default: pr-watch posts a copy of each pull request read for each pattern, outside the review, and withdraws it when the pull request moves on ([ADR-0056](decisions/pr-reviews.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)). It replaces `tribunal_shadow`; a project sets one or the other. |
+
 ## What stays Havne's
 
 The models in `config.py` are shared by every profile. The fixtures and
 the golden suite (`review_fixtures.py`, `CASES` in
 `eval_harness/bakeoff.py`) are Havne's measurement set, and `--golden`
 takes no `--project`. The corpus tools (`docs/fixtures/corpus.json`,
-`eval_harness/corpus.py`) run Havne's profile; for your own, reverse a
-few bug-fix commits, since each reverse diff reintroduces a known bug
-and gives recall, and add one or two clean forward diffs for a
-false-positive rate.
+`eval_harness/corpus.py`) run Havne's profile unless `--profile
+profiles/<name>` names another for `list` and `run`, with your manifest
+under `--manifest`. For your own corpus, take the forward diffs of the
+commits that brought in known bugs, which give recall, and one or two
+clean diffs for a false-positive rate. A reversed bug fix is no
+substitute: its comments name the bug. Havne's first corpus reversed
+fixes, and its 64% valid share of stored blockers stands as leaked
+beside the forward corpus's 31%
+([M-41](decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
 
 ## Validating a new setup
 

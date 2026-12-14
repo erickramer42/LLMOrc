@@ -13,10 +13,26 @@ from typing import Optional, Tuple
 
 import requests
 
+import gpu_guard
+
 OLLAMA = "http://localhost:11434/api/chat"
 ATTEMPTS = 3
 NUM_CTX = 16384
 TIMEOUT_S = 600
+UNLOAD_TIMEOUT_S = 15
+USED = set()
+
+
+def unload() -> None:
+    """Unloads each model these calls used, one keep_alive 0 request per
+    model; a failure is ignored."""
+    for model in sorted(USED):
+        try:
+            requests.post(OLLAMA, json={"model": model, "messages": [], "keep_alive": 0},
+                          timeout=UNLOAD_TIMEOUT_S)
+        except Exception:  # noqa: BLE001
+            continue
+    USED.clear()
 
 
 def review(model: str, system: str, code: str) -> Tuple[dict, Optional[str], str]:
@@ -27,6 +43,9 @@ def review(model: str, system: str, code: str) -> Tuple[dict, Optional[str], str
     attempt failed, with Ollama's own message for an HTTP error."""
     r = None
     reason = "no attempts made"
+    if gpu_guard.closed():
+        return {}, "parse", f"GPU window closed: {gpu_guard.closed()}"
+    USED.add(model)
     for attempt in range(ATTEMPTS):
         payload = {"model": model, "stream": False, "format": "json",
                    "messages": [{"role": "system", "content": system},
@@ -75,6 +94,9 @@ def chat(model: str, system: str, user: str, json_mode: bool) -> Tuple[str, dict
         payload["format"] = "json"
     info = {"error": None, "done_reason": None, "prompt_eval_count": None,
             "eval_count": None, "thinking_chars": 0, "wall_s": None}
+    if gpu_guard.closed():
+        return "", {**info, "error": f"GPU window closed: {gpu_guard.closed()}"}
+    USED.add(model)
     started = time.monotonic()
     try:
         resp = requests.post(OLLAMA, json=payload, timeout=CHAT_TIMEOUT_S)

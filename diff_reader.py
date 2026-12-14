@@ -3,7 +3,7 @@ retrieval and its index-base check (retrieval.py) and the evidence
 check (adjudication.py). Pure: no I/O."""
 
 import re
-from typing import Dict, Iterator, List, NamedTuple, Tuple
+from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 DEV_NULL = "/dev/null"
 
@@ -78,6 +78,26 @@ class Hunk(NamedTuple):
     path: str
     old_path: str
     lines: List[Tuple[str, str]]
+
+
+def post_image(base: str, file_hunks: List[Hunk]) -> Optional[str]:
+    """The file's text after the change: each hunk's before-side lines
+    found in order in base and replaced by its after-side lines; None when
+    a hunk's lines are not there. An empty base is an added file."""
+    lines = base.split("\n") if base else []
+    out: List[str] = []
+    pos = 0
+    for hunk in file_hunks:
+        old = [t.rstrip("\r") for tag, t in hunk.lines if tag != "+"]
+        new = [t for tag, t in hunk.lines if tag != "-"]
+        bare = [x.rstrip("\r") for x in lines]
+        at = next((j for j in range(pos, len(lines) - len(old) + 1)
+                   if bare[j:j + len(old)] == old), None)
+        if at is None:
+            return None
+        out += lines[pos:at] + new
+        pos = at + len(old)
+    return "\n".join(out + lines[pos:])
 
 
 def hunks(code_diff: str) -> List[Hunk]:

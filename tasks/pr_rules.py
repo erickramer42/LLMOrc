@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r11 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r12 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0087): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -11,7 +11,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r11"
+REVIEW_RULES = "r12"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
@@ -26,6 +26,15 @@ MARKS = ((C_LIKE, ("//", "/*", "*")), (HASHED, ("#", '"""', "'''")),
 CODE_PUNCTUATION = re.compile(r"[;{}()=\[\]<>:&|!]")
 HUNK_NEW = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 STANDING_KEYS = ("severity", "file", "quote", "claim")
+_WHAT = (r"(?:(?!(?:existing|stale|old|outdated|wrong|current|longer|above|this|that|the|a)\b)\w+\s+){0,2}"
+         r"(?:comments?|docstrings?)\b")
+COMMENT_ASKS = tuple(re.compile(p, re.IGNORECASE) for p in (
+    r"\b(?:no|without|lacks?|lacking|missing|omits?|omitted|absent)\s+(?:an?\s+|any\s+|the\s+)?" + _WHAT,
+    r"\b(?:add|adds|adding|write|writes|writing|include|includes|including|needs?|needed|requires?|required"
+    r"|should\s+(?:have|carry|include|add|get|gain)|must\s+(?:have|carry|include|add|get))"
+    r"\s+(?:an?\s+|the\s+|some\s+)?" + _WHAT,
+    r"\b(?:undocumented|uncommented)\b",
+    r"\bshould\s+(?:be\s+)?(?:documented|explained|annotated)\s+(?:in|with|by)\s+(?:an?\s+)?" + _WHAT))
 
 
 def comment_marks(path: str) -> Tuple[str, ...]:
@@ -44,6 +53,11 @@ def is_prose(quote: str, path: str) -> bool:
     return bool(lines) and all(
         line.startswith(marks) or (not any(code_like(n) for n in IDENT.findall(line))
                                    and not CODE_PUNCTUATION.search(line)) for line in lines)
+
+
+def asks_for_comment(claim: str) -> bool:
+    """Whether a claim asks for a comment to be added or says one is missing."""
+    return any(p.search(claim) for p in COMMENT_ASKS)
 
 
 def matches(path: str, globs) -> bool:
@@ -228,11 +242,14 @@ def _spans(proj: Project, head: str, item: dict) -> Set[int]:
 
 def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[str, Set[int]]],
                head: str, frozen: Optional[Tuple[str, Dict[str, Set[int]], Set[str]]] = None,
-               refuted: Sequence[Tuple[dict, Set[int]]] = ()) -> Optional[str]:
+               refuted: Sequence[Tuple[dict, Set[int]]] = (), no_comments: bool = False) -> Optional[str]:
     """Why a passed new finding is a follow-up row, or None when it holds.
     lines: what a delta read under r2 changed; frozen: the first full read's
     head, what changed since it and the files it read in full; refuted:
-    refutations at earlier heads with their unchanged lines (r6)."""
+    refutations at earlier heads with their unchanged lines (r6); no_comments:
+    the project forbids comments, so a claim that asks for one is dropped (r12)."""
+    if no_comments and asks_for_comment(item.get("claim", "")):
+        return "it asks for a comment the project forbids"
     if lines is not None and not _spans(proj, head, item) & lines.get(item["file"], set()):
         return "outside the change since the last read"
     if item["severity"] != "concern":
@@ -301,6 +318,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     result = view["result"]
     lines, frozen = _changed(proj, record)
     refuted = _unchanged(proj, record)
+    no_comments = proj.comments_forbidden()
     gate = gate_blockers(board, view, labeled)
     held: Dict[str, List[dict]] = {"blockers": [], "concerns": []}
     followups = []
@@ -308,7 +326,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
         for item in result.get(key) or []:
             whole = key == "blockers" and bool(gate & {item["finding"], item.get("also")})
             why = _follow_up(item, proj, labeled, None if whole else lines, record["head"],
-                             frozen, refuted)
+                             frozen, refuted, no_comments)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     for u in result.get("unverified") or []:
         item = sent(board, view, u)
@@ -505,6 +523,8 @@ def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[di
     record["review"]["review_rules"] = REVIEW_RULES
     if rows.get("checks"):
         record["review"]["checks"] = rows["checks"]
+    if rows.get("hand"):
+        record["review"]["hand_checks"] = rows["hand"]
     record["review"]["followups"] = [{k: f.get(k) for k in ("finding", "severity", "file",
                                                             "quote", "claim", "why")}
                                      for f in rows["followups"]]

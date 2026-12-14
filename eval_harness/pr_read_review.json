@@ -1,0 +1,374 @@
+{
+ "about": "Hand review of the thirtieth and thirty-first measurements' queued units (every wrong and unsure label in eval_harness/pr_read_labels.json and a seeded fifth of the rest, seeds 30 and 31), delegated by the owner to an Opus session on 2026-12-13 and read at each unit's head. verdict: the claim is valid, false or unsure; label and blocker_class: the settled label; vs_blind: agree or overturn against the blind label; lines: the code that decides it, verbatim with file and line.",
+ "verdicts": [
+  {
+   "unit": "u30-36",
+   "verdict": "valid",
+   "label": "true-minor",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: the allocation check now runs inside AnIntervalLineGivesItsSignalsFigures and TheWorkersCallsAllocateNothing is removed; the check still runs, so a misnamed failure is no defect.",
+   "lines": "tests/test_cli_summary.cpp:198: /* The worker's calls allocate nothing: the table and tallies are made | patch: -TEST(CliSummaryTest, TheWorkersCallsAllocateNothing)"
+  },
+  {
+   "unit": "u31-02",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: a caused clear never offered (reach::unsent) or a module never opened is fed to codes_told as unsent/unanswered, both maybe rows, so a changed read gives unknown instead of left; conservative misreport, not merge-blocking.",
+   "lines": "core/src/request_operation_codes.h:649-650: r.end = got == reach::unopened ? ecuio_talk_end::unanswered / : ecuio_talk_end::unsent; | core/src/request_operation_closing_modules.h:289-291: if (offer_talk_to(o, e, m, t, now_us) != ecuio_talk_offer::taken) { ... return reach::unsent;"
+  },
+  {
+   "unit": "u30-11",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: ios-build and macos-app lose the pull_request label clause, but the deep input still says a labeled pull request runs macOS and iOS; stale user-facing text the diff brings in.",
+   "lines": ".github/workflows/ci.yml:86-87: Also run macOS, iOS, Android, the Linux packages, the sanitizers / and fuzz on a lane branch (main always does; a pull request only with the safety or abi label) | ci.yml:2360: if: ${{ ... (github.event_name == 'push' || inputs.deep) }}"
+  },
+  {
+   "unit": "u30-01",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "yes",
+   "vs_blind": "agree",
+   "reason": "True: after a third unanswered clear d.maybe is set and d.whole false; an answered changed read-back marks the caused code CLEARED and never calls codes_unknown, against the ADR note that such codes stay as they were with CLEAR_UNKNOWN.",
+   "lines": "core/src/request_operation_codes.h:321: if (!read && (d.whole || d.maybe)) { | :312-313: c.outcome = / back ? ECUIO_OPERATION_CODE_LEFT : ECUIO_OPERATION_CODE_CLEARED; | docs/adr/0066-conversation-tier-and-write-gates.md:2960-2962: When a clear went unanswered, unsent or busy and the read / after it changed or never came, the module's codes stay as they were / and carry `ECUIO_OPERATION_CODE_CLEAR_UNKNOWN`"
+  },
+  {
+   "unit": "u30-40",
+   "verdict": "valid",
+   "label": "true-minor",
+   "blocker_class": "no",
+   "vs_blind": "overturn",
+   "reason": "The claim is true (the boundary test now covers read and look), but the diff's own ADR text states the rule for every 59 02 reply with its reason, and a cut reply reads as not read back, the conservative side: intended behavior, not a defect. Disagree with right.",
+   "lines": "core/src/request_operation_closing_modules.h:187: if (!reads || len < 3 || (len - 3) % 4 != 0 || b[0] != 0x59 || | docs/adr/0066-conversation-tier-and-write-gates.md:2962-2964: A `59 02` reply whose records don't / end on a 4-byte boundary is no read; ISO-TP gives the whole length, so / one cut at a boundary can't be told from a shorter reply."
+  },
+  {
+   "unit": "u31-15",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: the constant is reachable through the header's includes, so the unit compiles; the claim names no defect, only asks to check.",
+   "lines": "core/src/request_operation_steps.h:10: #include \"request_engine.h\" | core/src/request_engine.h:16: #include \"request_engine_state.h\" | core/src/request_engine_state.h:19: #include \"request_talk.h\" | core/src/request_talk.h:62: constexpr int64_t ECUIO_KEY_WINDOW_MAX_US = 4000000;"
+  },
+  {
+   "unit": "u31-24",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: only ecuio_recovery_open sets journal_held bits; operation start and ecuio_recovery_identified only clear them with fetch_and, and identified checks the old value, so no new bit can be lost.",
+   "lines": "core/src/core_recovery.cpp:102: s->journal_held.fetch_or(1u << c); | core/src/core_recovery.cpp:113: if ((held & bit) == 0 || (s->journal_held.fetch_and(~bit) & bit) == 0) { | core/src/core_operation.cpp:748: s->journal_held.fetch_and(~(1u << channel));"
+  },
+  {
+   "unit": "u30-29",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: summary_agrees, summary and the CliLogRunTest.TheSummaryAgreesWithTheRecording registration go, and no other test compares the log's interval and summary lines with the recording; a real coverage loss, not merge-blocking.",
+   "lines": "tests/cli_log.py:113-116: def without_summary(rows): ... return [r for r in rows if r.get(\"type\") not in (\"interval\", \"summary\")] | patch: -        add_test(NAME CliLogRunTest.TheSummaryAgreesWithTheRecording | patch: -def summary_agrees(summary, intervals, folder):"
+  },
+  {
+   "unit": "u31-18",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: the two keys the diff adds to scrub's list, scan and gap, are in all three transport key lists; the claim names no missing key.",
+   "lines": "core/src/scrub.cpp:573-574: \"session\", \"keepalive_ms\", \"packframes\", \"scan\", / \"gap\",     \"hold\"}; | core/src/elm327_transport.cpp:42 and core/src/j2534_transport.cpp:50: \"identify\", \"diagnose\", \"pack\",         \"scan\",       \"gap\",  \"profile\", | core/src/socketcan_transport.cpp:33: \"probe\",   \"identify\",     \"diagnose\",   \"pack\",   \"scan\", \"gap\","
+  },
+  {
+   "unit": "u30-47",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False as stated: the flag is set when this session opens the flash, after the source was opened and hashed (or the journal retargeted to the checked images), so it is not set without a check; the connect-time check covers a later session.",
+   "lines": "core/src/core_operation_flash.cpp:312: o.recovery_flags = journal_flags(j.head) | ECUIO_RECOVERY_FILE_AT_HAND; | :563: o.recovery_flags = journal_flags(h) | ECUIO_RECOVERY_FILE_AT_HAND; | core/src/core_recovery.cpp:49: return ecuio_operation::flash_file_at_hand(s, s->journal_folder, h)"
+  },
+  {
+   "unit": "u31-09",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: rules_check.py has no check_workflow, ci flag, needs field or job timeout; the selftest's cases are need() truth checks and the one length check wants 3 empty scan sets.",
+   "lines": "scripts/rules_check.py:309: bad += need(\"kit prefix\", scan_kits(files, dict(roots, **{\"tst_theme.qml\": \"SettingsKit\"}))) | :321: if len(got) != 3:"
+  },
+  {
+   "unit": "u30-73",
+   "verdict": "valid",
+   "label": "true-minor",
+   "blocker_class": "no",
+   "vs_blind": "overturn",
+   "reason": "Half true: signals.csv keys and frames.csv rows stay checked elsewhere, but no remaining test checks the bridge-written caller Havne line or the Connected and Disconnected notes (other hits are hand-written fixtures); a small coverage loss in a test cut, so true-minor rather than wrong.",
+   "lines": "patch (deleted test): \"\\ncaller  Havne \", \"\\ncaller  surrogate frame logging  \", / \"  note  Connected: mock://rec\\n\", | tests/test_export_support.h:513: \"caller  Havne 0.5.1\\n\" (a fixture input) | tests/test_bridge_recorder_armed.cpp:198: if (cols.size() == 4 && cols[1] == \"7E8:410C:2.0:16\")"
+  },
+  {
+   "unit": "u30-57",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: the loader parses the same bytes with the same parser and default limits, changing only max_bytes, and the harness sets max_bytes to the manifest's own size, so a manifest the loader accepts also parses here.",
+   "lines": "core/src/plugin_manifest.cpp:136-141: ecuio_json::Limits limits; / limits.max_bytes = / packed() ? ECUIO_PLUGIN_PACKAGE_MAX : ECUIO_PLUGIN_MANIFEST_MAX; ... if (!ecuio_json::parse(bytes_ != nullptr ? bytes_ : \"\", length_, &manifest_, / &error, limits)) { | fuzz/fuzz_plugin_manifest.cpp:807-808: limits.max_bytes = manifest.size(); / check(ecuio_json::parse(manifest.data(), manifest.size(), &root, &error,"
+  },
+  {
+   "unit": "u30-58",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: add_test inside a foreach already exists for CliClearRunTest, and test_size.py already multiplies add_test counts by the foreach's items.",
+   "lines": "tests/CMakeLists.txt:725-728: foreach(_case EngineRunningIsNotCleared ... add_test(NAME CliClearRunTest.${_case} | scripts/test_size.py:134-139: elif name == \"foreach\": / mult.append(mult[-1] * foreach_items(full, files)) ... elif name == \"add_test\": / count += mult[-1]"
+  },
+  {
+   "unit": "u30-77",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: before the diff fuzz ran on a pull request only with the safety or abi label, so an unlabeled parser change never ran it; the diff only adds own_fuzz as one more trigger, so nothing no longer runs.",
+   "lines": "patch (old fuzz if): (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'safety') || contains(github.event.pull_request.labels.*.name, 'abi')))) }} | patch (new): ... || needs.scope.outputs.own_fuzz == 'yes'))) }}"
+  },
+  {
+   "unit": "u30-32",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: the Record sessions folder test, its failed-write test and RecordingHoldsEveryValueCoreDecodes are deleted, and only the log's failed-write test remains; a real coverage loss, not merge-blocking.",
+   "lines": "patch: -TEST(BridgeTest, RecordingWritesFramesValuesAndEvents) | -TEST(BridgeTest, AFailedWriteStopsTheRecordingAndTheSessionRuns) | -TEST(BridgeTest, RecordingHoldsEveryValueCoreDecodes) | tests/test_bridge_recorder.cpp:493: TEST(BridgeTest, AFailedWriteEndsALogNotAsTheUsers)"
+  },
+  {
+   "unit": "u30-62",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: no QML page or QML test reads a plan's clears key, so removing it from readPlans breaks nothing; the claim is an unchecked request to check.",
+   "lines": "app/operationflow.cpp:278-279: confirmOf(m_plugin, static_cast<uint32_t>(index)) | / ECUIO_CONFIRM_CLEAR_CAUSED)) { | patch: -                {QStringLiteral(\"clears\"), | no match for .clears in app/ or tests/qml/"
+  },
+  {
+   "unit": "u31-01",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: with four arguments the expression is 0 or check(folder, path), and 0 is falsy, so check runs and hashes the folder.",
+   "lines": "scripts/vendored_check.py:166: return (selftest() if len(argv) == 2 else 0) or check(folder, path)"
+  },
+  {
+   "unit": "u31-06",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: check with no further arguments now runs the in-process selftest before check, and the selftest has no subprocess path, so VendoredTest.WamrIsItsListedBytes still runs all of it.",
+   "lines": "scripts/vendored_check.py:166: return (selftest() if len(argv) == 2 else 0) or check(folder, path) | tests/CMakeLists.txt:401: add_test(NAME VendoredTest.WamrIsItsListedBytes COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/vendored_check.py check)"
+  },
+  {
+   "unit": "u31-03",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: the new test runs git ls-files with no skip path, so a tree without git or outside a checkout fails it, while FileLengthTest returns 77 for that case and is registered with SKIP_RETURN_CODE 77; a robustness gap, not merge-blocking.",
+   "lines": "scripts/rules_check.py:219: run = subprocess.run([\"git\", \"-C\", str(ROOT), \"ls-files\", \"-z\"], capture_output=True) | :231: return [\"git ls-files failed or listed nothing: the tool-name scan could not run\"] | tests/CMakeLists.txt:403: set_tests_properties(RulesCheckTest.TreeObeysTheRules PROPERTIES TIMEOUT 300) | :396: set_tests_properties(FileLengthTest.SelfTest PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)"
+  },
+  {
+   "unit": "u30-72",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: python/tests/test_recording_aids.py still compares a pull ending at the lift with one ending at top speed, through the API and through havne-cli view --pull-end.",
+   "lines": "python/tests/test_recording_aids.py:176-177: assert (lift.from_us, lift.to_us, lift.start, lift.end) == (5_000_000, 11_900_000, 40.0, 110.0) / assert (top.from_us, top.to_us, top.start, top.end) == (5_000_000, 10_000_000, 40.0, 110.0)"
+  },
+  {
+   "unit": "u30-27",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: the Linux registration against the simulated ECU and cli_refused.py's sim mode are deleted, so the refusal line through the SocketCAN path has no run test left; only the Windows fake-DLL runs remain. A coverage loss, not merge-blocking.",
+   "lines": "patch: -        elseif(CMAKE_SYSTEM_NAME STREQUAL \"Linux\") / -            add_test(NAME CliRefusedRunTest.ADidTheSimulatedEcuRefusesIsNamed | tests/CMakeLists.txt:665: add_test(NAME CliRefusedRunTest.ADidTheFakeEcuRefusesIsNamed (Windows branch)"
+  },
+  {
+   "unit": "u31-12",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False as far as the code shows: in a recovery begin writes the found journal's own mark, an unfinished writing one, and refuses a ready mark over an unfinished journal, so a failed open still leaves the unfinished journal that justifies putting the hold back.",
+   "lines": "core/src/core_operation.cpp:741-746: const uint32_t judged = / recover ? s->journal_held.fetch_and(~bit) & bit : 0u; ... s->journal_held.fetch_or(judged); | core/src/operation_journal.cpp:714-717: if (unfinished_ && first.state == journal_state::ready) { / release(); / *why = \"the module's journal isn't one a new flash writes over\";"
+  },
+  {
+   "unit": "u30-09",
+   "verdict": "valid",
+   "label": "true-minor",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True that CONTRIBUTING.md is not updated, but its words (the maintainer reviews every pull request, forks get a human review) can still hold beside a code-owner approval, and the approval gate is the change's intent: soft drift, no defect.",
+   "lines": "CONTRIBUTING.md:101-102: convention outlined in this document; all pull requests are reviewed by the / maintainer before merging. | CONTRIBUTING.md:327: PRs from forks get a human review; there is one maintainer, so allow time."
+  },
+  {
+   "unit": "u30-35",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: 13 app_cli_usage cases go, among them the unknown command, and no other test checks those refusals' exit 2; a coverage loss, not merge-blocking.",
+   "lines": "patch: 13 removed app_cli_usage( lines (AnUnknownCommandIsUsage among them) | tests/CMakeLists.txt: 70 app_cli_usage( calls remain; no test under tests/ names an unknown command"
+  },
+  {
+   "unit": "u31-07",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: the word goes out through the conversation's unlock, whose seed and key requests carry no pending_us, so the engine waits the fixed ECUIO_ENGINE_PENDING_WAIT_US per reply and the bound matches; the run's capped pending_us applies only to talks the run builds itself.",
+   "lines": "core/src/request_engine_reply.h:29-32: return out == ECUIO_ENGINE_ONCE && ch.talk.out && / ch.talk.pending_us > ECUIO_ENGINE_PENDING_WAIT_US / ? ch.talk.pending_us / : ECUIO_ENGINE_PENDING_WAIT_US; | core/src/request_operation_steps.h:554: if (ecuio_conversation_unlock(&v, o.p->level)) { | core/src/conversation.cpp: no pending_us"
+  },
+  {
+   "unit": "u30-68",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: a plain recover of a restore journal fails recovery_choice's same test (o.restore false against a named restore), goes through recovery_retarget, and journal_names_source clears the restore name, so the journal never keeps naming the unchecked copy.",
+   "lines": "core/src/core_operation_flash.cpp:173-176: if (!h.restore.empty() || !o.restore) { / return o.restore == !h.restore.empty() && h.images == images / ? recovery_by::same / : recovery_by::other; | :226: h.restore = o.restore ? o.src.name : std::string();"
+  },
+  {
+   "unit": "u30-75",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: the app still records with a plugin's signal file and reads back the recording's signals.json, and CLI tests (cli_keys.py, cli_replay_signals.py and others) still check signals.json in recordings.",
+   "lines": "tests/test_bridge_replay_carryover.cpp:206-209: const QString folder = recordWithSignalFile(bridge, root.path(), v1); ... readFile(folder + QStringLiteral(\"/signals.json\")); | grep signals.json: tests/cli_keys.py, tests/cli_replay_signals.py, tests/cli_paths.py, tests/cli_together.py"
+  },
+  {
+   "unit": "u31-25",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: journal_writer::release calls the file lock's release, not itself, and the lock's release checks its handle, so a second call does nothing; nothing frees claim_.",
+   "lines": "core/src/operation_journal.cpp:667-668: if (claim_ != nullptr) { / claim_->release(); | core/src/folder_files.h:503-506: void release() / { / #ifdef _WIN32 / if (handle != INVALID_HANDLE_VALUE) {"
+  },
+  {
+   "unit": "u31-14",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: the failed give ends the run through not_entered, and arm() clears word_again for every new run, so a leftover word_again can never count a second word.",
+   "lines": "core/src/request_operation_steps.h:562-565: } else { / o.word_given = false; / drop_word(b, o); / not_entered(o.r, run_end::unlock_refused); | core/src/core_operation.cpp:400: o.word_again = o.word_late = false;"
+  },
+  {
+   "unit": "u30-08",
+   "verdict": "unsure",
+   "label": "unsure",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "Unsure: whether the main ruleset enforces code-owner review is live GitHub state outside the repository; the tree holds only the new CODEOWNERS line and the docs text.",
+   "lines": "docs/ci.md (added): The `main` ruleset takes a squash merge only, with a green `ci-result` and / one approval from the code owner (`.github/CODEOWNERS`, the LLMOrc | .github/CODEOWNERS (added): * @LLMOrc"
+  },
+  {
+   "unit": "u31-13",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: the buffer holds kListed keys at their longest with separators and the loop stops at kListed, so no key is dropped from a list that has room, and named > listed still prints the and-more count.",
+   "lines": "core/src/signal_keys.h:88: char list[kListed * (ECUIO_SIGNAL_KEY_MAX + 2) + 1] = \"\"; | :91: for (uint32_t i = 0; i < count && listed < kListed; ++i) { | :100: if (named > listed) {"
+  },
+  {
+   "unit": "u30-59",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: core's exit stage tests only d[0] != 0x77 with no length check, the same as the model, while both require two bytes for the block reply.",
+   "lines": "core/src/operation_flash.h:333-335: case flash_stage::exit: / if (d[0] != 0x77) { / flash_stop(r, flash_end::bad_reply); | fuzz/fuzz_operation_flash.cpp:332-334: case flash_stage::exit: / if (d[0] != 0x77) { / stop(flash_end::bad_reply);"
+  },
+  {
+   "unit": "u30-04",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: the new train passes deep and all flags for safety or abi labels only, never test_growth, and a dispatched run's test-size step takes ALLOW from inputs.test_growth alone, so a test-growth pull request fails the train's run; fails closed, not merge-blocking.",
+   "lines": "scripts/train.sh:97-98: if grep -qxE 'safety|abi' <<<\"$labels\"; then / echo \"-f all=true -f deep=true\" | .github/workflows/ci.yml:215: ALLOW: ${{ inputs.test_growth || contains(github.event.pull_request.labels.*.name, 'test-growth') }}"
+  },
+  {
+   "unit": "u30-44",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: exportDialog never sets currentFolder, which defaults to an empty url, so the offered file is /<name>.havnedump at the filesystem root, and the raw name is joined unencoded before DocumentSaveDialog decodes it; a real but minor defect.",
+   "lines": "app/qml/SettingsBackups.qml:114-115: exportDialog.selectedFile = exportDialog.currentFolder.toString().replace(/\\/$/, \"\") / + \"/\" + copyRow.modelData.name + \".havnedump\" | app/qml/DocumentSaveDialog.qml:28: property url currentFolder | :87: const text = decodeURIComponent(url.toString())"
+  },
+  {
+   "unit": "u30-18",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: edited starts the whole workflow, and the concurrency group (event and PR number, cancel-in-progress on pull_request) lets a title or body edit cancel a push's running build, while docs/ci.md says an edit re-runs the scope check; costly and misdocumented, not merge-blocking.",
+   "lines": ".github/workflows/ci.yml:16: types: [opened, synchronize, reopened, ready_for_review, labeled, edited] | :105-106: group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }} / cancel-in-progress: ${{ github.event_name == 'pull_request' || ... }} | docs/ci.md:166: an edited title or body re-runs it."
+  },
+  {
+   "unit": "u30-07",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False and self-contradicting: case 6 gives exactly two findings with ci=True (other does not need scope, no ci-result job) against want 2, case 4 gives its one timeout finding, so the loop reaches assert doc.",
+   "lines": "scripts/workflow_check.py:134: (good + \"  other:\\n    timeout-minutes: 5\\n    steps: []\\n\", {\"ci\": True}, 2), | :72: out.append(f\"{path}: job {name} does not need scope\") | :75: out.append(f\"{path}: no ci-result job\")"
+  },
+  {
+   "unit": "u30-06",
+   "verdict": "valid",
+   "label": "true-minor",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True that after a refused or withdrawn clear a caused code missing from the read-back is reported CLEARED, but without MODULE_CLEARED, which separates a code that went away (a lost-communication code healing, say) from one Havne cleared; a present code stays LEFT as the ADR and the refused rows expect. Reads as intended.",
+   "lines": "core/src/request_operation_codes.h:295-296: const bool unsure = / read && !d.whole && d.maybe && | :313: c.flags |= d.whole && !back ? ECUIO_OPERATION_CODE_MODULE_CLEARED : 0u; | docs/adr/0066-conversation-tier-and-write-gates.md:2956: or never goes out keeps its code, reported as left."
+  },
+  {
+   "unit": "u30-54",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: each report is matched to its channel by rx_id alone, and two channels can share a reply id, so swapped reports pass instead of raising ValueError; the generation check narrows the harm, so not merge-blocking.",
+   "lines": "python/havne/session.py:882-885: for c, r in zip(channels, saved): / if r.rx_id != current(c).rx_id: / raise ValueError(\"%s(): the report given for channel %d is another module's\""
+  },
+  {
+   "unit": "u31-04",
+   "verdict": "false",
+   "label": "wrong",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "False: close_as joins, sets head_ from the record it is given and writes that record's mark; it rereads no journal and adopts no other flashed, and its one caller passes o.recover_before.",
+   "lines": "core/src/operation_journal.cpp:811-817: void journal_writer::close_as(const journal_record& r) / { / join(); / if (wrote_) { / std::string why; / head_ = r.head; / (void)write(r.mark, &why); | core/src/core_operation.cpp:622: o.journal.close_as(o.recover_before);"
+  },
+  {
+   "unit": "u31-28",
+   "verdict": "valid",
+   "label": "right",
+   "blocker_class": "no",
+   "vs_blind": "agree",
+   "reason": "True: open_files has no catch, so a bad_alloc in the recovery path unwinds from between the fetch_and and the fetch_or to start_from's catch, and the module's held bit is lost; out-of-memory only and it leaves the module held, so not merge-blocking.",
+   "lines": "core/src/core_operation.cpp:741-746: const uint32_t judged = / recover ? s->journal_held.fetch_and(~bit) & bit : 0u; / st = open_files(...); ... s->journal_held.fetch_or(judged); | :862-865: try { / return start(session, *request, folder_utf8, copy_utf8); / } catch (const std::bad_alloc&) { / return ECUIO_ERR_OUT_OF_MEMORY;"
+  }
+ ]
+}

@@ -21,6 +21,8 @@ Exit status, so a CI job or a hook can gate on a review:
 """
 
 import argparse
+import contextlib
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -30,6 +32,7 @@ from adjudication import (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS,
                           MAX_ROUNDS_VERDICT)
 from debate import run_debate
 from golden_tests import print_summary, run_golden_tests
+from gpu_run import live_run
 import profiles
 from profiles import Profile, ProfileError
 from tasks.projects import ProjectError, load_project
@@ -70,9 +73,12 @@ def run_index(target: str, use_llm: bool, out_path: str = None,
 
 
 def project_profile(name: Optional[str]) -> Profile:
-    """The profile projects.json names for a project, or profiles/havne."""
-    folder = load_project(name).profile if name else None
-    return profiles.load(folder)
+    """The profile projects.json names for a project, with the project's
+    clone as the gates' repository, or profiles/havne."""
+    if not name:
+        return profiles.load(None)
+    found = load_project(name)
+    return dataclasses.replace(profiles.load(found.profile), repo=found.root)
 
 
 def read_input(path: str) -> str:
@@ -137,19 +143,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (ProjectError, ProfileError) as exc:
         parser.error(str(exc))
     if args.index:
-        run_index(args.index, use_llm=not args.no_llm, out_path=args.index_out,
-                  profile=profile)
+        with contextlib.nullcontext() if args.no_llm else live_run(profile.folder):
+            run_index(args.index, use_llm=not args.no_llm, out_path=args.index_out,
+                      profile=profile)
         return 0
     if args.golden:
-        summary = run_golden_tests()
+        with live_run(profile.folder):
+            summary = run_golden_tests()
         print_summary(summary)
         return 1 if summary["failed"] else 0
     if args.proposal:
         code_diff = read_input(args.diff) if args.diff else ""
         code_context = read_input(args.context) if args.context else ""
-        result = run_debate(args.proposal, code_diff, code_context,
-                            header_artifact=args.header,
-                            index_path=args.index_file, profile=profile)
+        with live_run(profile.folder):
+            result = run_debate(args.proposal, code_diff, code_context,
+                                header_artifact=args.header,
+                                index_path=args.index_file, profile=profile)
         print(json.dumps(result, indent=2))
         return exit_status(result["final_verdict"])
     print(__doc__)

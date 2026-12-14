@@ -1,0 +1,123 @@
+"""The hosted check of each blocker a pull request read holds (ADR-0091): run at pr-watch's step, a failed one retried on later steps, and kept in the head's record; apply reads the record and never calls a model."""
+
+import time
+from typing import Callable, List, Optional, Tuple
+
+import config
+import hosted_check
+from tasks.board import DONE, TaskError
+from tasks.projects import Project, ProjectError
+
+PACK_CHARS = 60000
+
+
+def text_of(blocker: dict) -> str:
+    return f"claim: {blocker['claim']}; file: {blocker['file']}; quote: {blocker['quote']}"
+
+
+def material(board, proj: Project, task: dict) -> Tuple[str, str]:
+    """The read's diff, and its files at its commit as the pack, to PACK_CHARS."""
+    diff = (board.dir / task["diff"]["path"]).read_text(encoding="utf-8")
+    parts, room = [], PACK_CHARS
+    for path in task.get("files") or []:
+        try:
+            chunk = f"=== {path} ===\n{proj.show(task['commit'], path)}\n"[:room]
+        except ProjectError:
+            continue
+        parts.append(chunk)
+        room -= len(chunk)
+        if room <= 0:
+            break
+    return diff, "".join(parts)
+
+
+def retryable(row: dict, entry: dict) -> bool:
+    """A failed or skipped row with tries left; a row the cap cut off waits
+    until the spend is under the cap."""
+    if row["verdict"] not in hosted_check.RETRYABLE:
+        return False
+    if row.get("error") == hosted_check.CAP_REACHED and entry["spent_usd"] >= entry["cap_usd"]:
+        return False
+    return row.get("attempts", 1) <= config.HOSTED_CHECK_RETRIES
+
+
+def waiting(entry: dict, blockers: List[dict]) -> List[dict]:
+    """The blockers with no row or a row to retry."""
+    rows = {i["finding"]: i for i in entry["items"]}
+    return [b for b in blockers if b["finding"] not in rows or retryable(rows[b["finding"]], entry)]
+
+
+def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str, str]],
+         save: Callable[[], None], runner: Optional[hosted_check.Runner] = None,
+         clock: Callable[[], float] = time.monotonic,
+         budget_s: Optional[float] = None) -> List[dict]:
+    """Check each blocker with no row, then retry each failed or skipped row
+    with tries left, one call each, saving the record after each; the caller
+    reads the setting. source gives a blocker's diff and pack. A blocker
+    whose material cannot be read, or whose check fails or is cut off by
+    the cap, gets a row that keeps it a blocker. No blocker starts once
+    budget_s (the setting by default) is spent since the step began, so a
+    step overruns by at most one blocker's calls. Returns the blockers still
+    waiting: no row, or a row to retry on a later step."""
+    entry = record.setdefault("hosted", {"version": hosted_check.HOSTED_CHECK_VERSION,
+                                         "items": [], "spent_usd": 0.0})
+    entry["cap_usd"] = config.HOSTED_CHECK_CAP_USD
+    budget = config.HOSTED_CHECK_STEP_BUDGET_S if budget_s is None else budget_s
+    started = clock()
+    checker = hosted_check.Checker(entry["cap_usd"], runner, entry["spent_usd"])
+    rows = {i["finding"]: i for i in entry["items"]}
+    for b in sorted(waiting(entry, blockers), key=lambda b: b["finding"] in rows):
+        if clock() - started >= budget:
+            break
+        prior = rows.get(b["finding"])
+        try:
+            diff, pack = source(b)
+            row = checker.check(text_of(b), diff, pack)
+        except (OSError, KeyError, ValueError, TaskError, ProjectError) as exc:
+            row = hosted_check.skipped(text_of(b), f"material: {exc}")
+        capped = row["verdict"] == hosted_check.SKIPPED and row.get("error") == hosted_check.CAP_REACHED
+        if prior is not None:
+            for k in ("calls", "cost_usd", "secs"):
+                row[k] = round(prior.get(k, 0) + row[k], 6)
+        item = {"finding": b["finding"], **row,
+                "attempts": (prior.get("attempts", 1) if prior else 0) + (not capped)}
+        if prior is None:
+            entry["items"].append(item)
+        else:
+            entry["items"][entry["items"].index(prior)] = item
+        rows[b["finding"]] = item
+        entry["spent_usd"] = round(checker.spent, 6)
+        entry["summary"] = hosted_check.summarize(entry["items"], checker.spent, checker.cap)
+        save()
+    return waiting(entry, blockers)
+
+
+def apply(record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
+    """The view with each blocker its check refuted or found unclear a
+    concern, and the checks in rows; a blocker with any other row stays."""
+    items = {i["finding"]: i for i in (record.get("hosted") or {}).get("items", [])}
+    if view["state"] != DONE or not items:
+        return view, rows
+    result = view["result"]
+    blockers, demoted, checks = [], [], []
+    for b in result["blockers"]:
+        got = items.get(b["finding"])
+        if got is not None and got["demoted"]:
+            demoted.append({**b, "severity": "concern"})
+        else:
+            blockers.append(b)
+        if got is not None:
+            checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"],
+                           **{k: got.get(k) for k in ("verdict", "reason", "error")}})
+    concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
+    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns}},
+            {**rows, "hosted": checks})
+
+
+def line(check: dict) -> str:
+    if check["verdict"] == hosted_check.SUPPORTED:
+        return f"holds: the hosted check supported it: {check['reason']}"
+    if check["verdict"] in hosted_check.DEMOTING:
+        return f"kept as a concern: the hosted check answered {check['verdict']}: {check['reason']}"
+    why = f": {check['error']}" if check.get("error") else ""
+    return f"holds: the hosted check gave no verdict ({check['verdict']}{why})"

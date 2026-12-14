@@ -1,0 +1,3 @@
+FILE LAYER: agent_tools (model-free command-line tools)
+- No model call; commands that touch GitHub only read, through gh, with an argument list
+- Anything installed into a checkout fails closed
