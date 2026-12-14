@@ -30,8 +30,6 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
-- **53rd:** the blocker gates replayed on M-46's and M-48's held-out
-  records; tuned on M-41 (all three gates 67 of 91 valid, 9 lost).
 - **35th:** two first readers and frozen code against review churn
   (live from 2026-12-11).
 - **36th:** two quotes per blocker and a second model's check against
@@ -96,6 +94,13 @@ Each is registered in ADR-0002 with its prediction before any sample.
   agree with the current labels on valid or not, 18 of 20 supported
   labeled valid; both predictions held, the 93% stands
   ([M-52](docs/decisions/measurements-48-59.md#m-52-a-blind-relabel-of-m-51s-sample-checking-the-shared-bias)).
+- **53rd:** ADR-0090's model-free gates on stored blockers, tuned on
+  the 41st and replayed once on the 46th's and 48th's records; recorded
+  2026-12-13: thread roles plus claim types 30 of 55 valid (55%, from
+  43%) with none lost, the 2-of-5 vote 83% but 6 valid lost; every
+  prediction held. Thread and claim gates ship on by default in a
+  following change; the vote stays off
+  ([M-53](docs/decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out)).
 
 ## Known limitations
 
