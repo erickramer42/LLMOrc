@@ -246,9 +246,9 @@ answered concerns and replaces neither: a model's label and an author's prose st
   `rule <path#anchor>` or `accepted`, with `file:line` inside the blocker's quoted lines at the head (for `fixed`, at the
   parent of the fix).
 - **What verifies each form.** `fixed`: the commit is one commit of the pull request and its quote is gone or changed
-  there. `test`: the file and a non-blank line exist at the head. `rule`: the file exists in the project (tracked at the
-  head, else in the working tree), the anchor is one of its headings, and the file names the blocker's file or a directory
-  holding it, or its `paths:` globs match it. `accepted`: the comment's author is the configured owner login; with none
+  there. `test`: the file is under the project's `test_paths` and the line is one the pull request adds or changes between its base and the head. `rule`: the file exists in the project (tracked at the
+  head, else in the working tree), the anchor is one of its headings, and the file names the blocker's file or its own directory
+  (not one above it), or its `paths:` globs match it. `accepted`: the comment's author is the configured owner login; with none
   configured, nothing is accepted. A line that fails is kept as unverified with why and settles nothing.
 - **Where.** `tasks/pr_settled.py` runs in `pr_review.review` on a done read that holds a blocker, before the hand check
   gate. It keeps `<repo>_pr<n>_<head12>.settled.json` and writes the settled blocker's row into the head's hand check

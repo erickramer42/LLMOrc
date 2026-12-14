@@ -62,9 +62,13 @@ class VerifyTests(SettledCase):
     def test_each_form_settles_only_when_code_verifies_it(self):
         (self.tmp / "proj" / "rules" / "other.md").write_text(
             '---\npaths:\n  - "docs/**"\n---\n# Other\nDocs only.\n', encoding="utf-8")
+        (self.tmp / "proj" / "rules" / "area.md").write_text(
+            '---\npaths:\n  - "docs/**"\n---\n# Area\nCovers core/ code.\n', encoding="utf-8")
+        self.configure(test_paths=["tests/**", "core/**"])
+        self.proj = load_project("demo", self.projects)
         self.read_at(self.head, [blocker()])
         cases = [
-            (1, "settled core/a.cpp:2: test core/a.cpp:1", "dev-a", "settled", "test at"),
+            (1, "settled core/a.cpp:2: test core/a.cpp:2", "dev-a", "settled", "test at"),
             (2, "settled core/a.cpp:2: test core/a.cpp:99", "dev-a", "unverified", "no code at line"),
             (3, "settled core/a.cpp:2: test core/gone.cpp:1", "dev-a", "unverified", "test takes"),
             (4, "settled core/a.cpp:2: rule rules/core.md#core", "dev-a", "settled", "names core/a.cpp"),
@@ -77,6 +81,12 @@ class VerifyTests(SettledCase):
             (11, "settled core/a.cpp:1: accepted", OWNER, "unverified", "no blocker held"),
             (12, "settled core/b.cpp:2: accepted", OWNER, "unverified", "no blocker held"),
             (13, "settled core/a.cpp:2: fine, I disagree", "dev-a", None, None),
+            (14, "settled core/a.cpp:2: test core/a.cpp:1", "dev-a", "unverified",
+             "not a line the pull request adds or changes"),
+            (15, "settled core/a.cpp:2: test README.md:1", "dev-a", "unverified",
+             "not under the project's test paths"),
+            (16, "settled core/a.cpp:2: rule rules/area.md#area", "dev-a", "settled",
+             "names core/a.cpp"),
         ]
         self.say(*[comment(n, body, who) for n, body, who, *_ in cases])
         pr_hand_check.record(self.board, "owner/demo", 5, self.head, "held", [])
@@ -116,6 +126,23 @@ class VerifyTests(SettledCase):
                 self.assertEqual(hit, named)
                 self.assertEqual(bool(evidence), why == "fixed at")
                 self.assertIn(why, evidence.get("reason") or reason)
+
+
+class RuleAreaTests(SettledCase):
+
+    def test_a_rule_names_the_blockers_file_or_its_own_directory_not_a_directory_above_it(self):
+        (self.tmp / "proj" / "rules" / "area.md").write_text(
+            '---\npaths:\n  - "docs/**"\n---\n# Area\nCovers core/ and core/b.cpp.\n',
+            encoding="utf-8")
+        row = {"comment": "c1", "author": "dev-a", "file": "core/sub/x.cpp", "line": 1,
+               "form": "rule", "arg": "rules/area.md#area"}
+        cases = [("a file above the rule's directory", "core/sub/x.cpp", False),
+                 ("the file named", "core/b.cpp", True),
+                 ("the blocker's own directory", "core/a.cpp", True)]
+        for name, file, settles in cases:
+            with self.subTest(name):
+                evidence, why = pr_settled._rule(self.proj, self.head, row, blocker(file=file))
+                self.assertEqual(bool(evidence), settles, why)
 
 
 class SettleFlowTests(SettledCase):

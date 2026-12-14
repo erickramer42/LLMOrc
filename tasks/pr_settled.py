@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from tasks import pr_hand_check
+from tasks import pr_hand_check, pr_rules
 from tasks.board import DONE, Board, _now
 from tasks.pr_answers import resolve_path, tree_paths
 from tasks.pr_github import GitHub
@@ -79,7 +79,8 @@ def _fixed(proj: Project, record: dict, row: dict, blocker: dict) -> Tuple[bool,
                   "reason": f"fixed at {sha[0][:12]}: the quoted lines are gone or changed"}, ""
 
 
-def _test(proj: Project, head: str, row: dict) -> Tuple[dict, str]:
+def _test(proj: Project, record: dict, row: dict) -> Tuple[dict, str]:
+    head = record["head"]
     m = TEST.fullmatch(row["arg"])
     name = resolve_path(m["file"], tree_paths(proj, head, {})) if m else None
     if not name:
@@ -89,8 +90,16 @@ def _test(proj: Project, head: str, row: dict) -> Tuple[dict, str]:
     except ProjectError:
         return {}, f"{name} cannot be read at the head"
     n = int(m["line"])
+    if not pr_rules.matches(name, proj.test_paths):
+        return {}, f"{name} is not under the project's test paths"
     if not 1 <= n <= len(lines) or not lines[n - 1].strip():
         return {}, f"{name} has no code at line {n}"
+    try:
+        added = pr_rules.touched(proj, record["base"], head).get(name, set())
+    except ProjectError:
+        return {}, "git cannot diff the pull request"
+    if n not in added:
+        return {}, f"{name}:{n} is not a line the pull request adds or changes"
     return {"file": name, "quote": lines[n - 1], "reason": f"test at {name}:{n} exists"}, ""
 
 
@@ -103,10 +112,9 @@ def _rule_text(proj: Project, head: str, name: str) -> Optional[str]:
 
 
 def _names(proj: Project, rule: str, text: str, blocker: dict) -> bool:
-    parts = blocker["file"].split("/")
-    areas = ["/".join(parts[:i]) + "/" for i in range(1, len(parts))]
+    folder = blocker["file"].rpartition("/")[0]
     return (rule in proj.matching_rules([blocker["file"]]) or blocker["file"] in text
-            or any(a in text for a in areas))
+            or bool(folder) and folder + "/" in text)
 
 
 def _rule(proj: Project, head: str, row: dict, blocker: dict) -> Tuple[dict, str]:
@@ -135,7 +143,7 @@ def verify(proj: Project, record: dict, row: dict, blocker: dict) -> Tuple[bool,
     if row["line"] not in _spans(proj, record["head"], blocker):
         return False, {}, ""
     if row["form"] == "test":
-        return (True, *_test(proj, record["head"], row))
+        return (True, *_test(proj, record, row))
     if row["form"] == "rule":
         return (True, *_rule(proj, record["head"], row, blocker))
     if row["arg"] or not proj.owner or row["author"].lower() != proj.owner.lower():
