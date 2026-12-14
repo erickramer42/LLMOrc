@@ -12,10 +12,10 @@ file in [file-map.md](docs/file-map.md).
 | | |
 |---|---|
 | Shipped prompt | `v11.1-critiques-feedback` (debate fingerprint `8e76794ac4946aab`) |
-| Judge | `j13-hosted-check`; the gates on stored blockers ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers-off-by-default)) and the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) are off by default |
+| Judge | `j14-gates-on`: the thread and claim gates on stored blockers are on by default and the vote is off ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) is off by default |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 802 regression tests and 92 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 1183 regression tests and 94 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `dbf587d` on 2026-12-13: 200 pull requests read, 419 posted reviews (222 approve, 108 request changes, 89 comment), 75 blockers stored (10 refuted by hand, 53 dropped at a later head, 12 open at the last review), pool cost $534.24 over 201 reads ($2.66 each), median 20 minutes from first sight of a head to its first posted review (p90 149); escape candidates only: 17 later fix commits blame to 20 of the 61 merged pull requests the pool approved, unlabeled ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
@@ -98,8 +98,8 @@ Each is registered in ADR-0002 with its prediction before any sample.
   the 41st and replayed once on the 46th's and 48th's records; recorded
   2026-12-13: thread roles plus claim types 30 of 55 valid (55%, from
   43%) with none lost, the 2-of-5 vote 83% but 6 valid lost; every
-  prediction held. Thread and claim gates ship on by default in a
-  following change; the vote stays off
+  prediction held. Thread and claim gates are on by default (judge
+  j14); the vote stays off
   ([M-53](docs/decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out)).
 
 ## Known limitations

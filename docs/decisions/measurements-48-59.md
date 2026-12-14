@@ -148,7 +148,7 @@ and 1 to 0 on M-48, `staging_clear_per_frame` 1 to 0 on M-46. Every prediction h
 and G2 and 0.037 and 0.018 lower under the vote. The held-out packs carried computed facts and M-41's did not; the labeler is an
 Opus-family model.
 
-Decision: G1+G2 is 11 points over the baseline with none lost, so G1 and G2 go on by default in a change that cites this entry.
+Decision: G1+G2 is 12 points over the baseline with none lost, so G1 and G2 are on by default (judge `j14-gates-on`).
 All three reach 83% but lose 6 valid blockers, over the 3 the rule allows, so the vote stays off and gets no live measurement.
 
 ## M-51: Opus Checks Each Stored Blocker of the Local Reader
@@ -262,7 +262,7 @@ names the unsynchronized read of the count in `onFrame`, the worker-thread side 
 Status: Recorded; G1+G2 meets its rule (55% against 43%, none lost), the vote loses 6 valid, so only G1 and G2 ship.
 Registered: e33a77154cc6fbe07ddf93aae82c10bd90b7e565
 
-Question: do [ADR-0090](review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers-off-by-default)'s gates raise
+Question: do [ADR-0090](review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)'s gates raise
 the valid share of stored blockers on records they were not tuned on? G1 (thread roles), G2 (claim types), G3 (vote, 2 of 5), G1+G2
 and all three, replayed by `eval_harness.gates_replay` with the Havne clone as `--repo`; no model. Measures, per set and pooled:
 (1) valid share of the blockers that stand; (2) valid blockers lost, by bug; (3) recall per known bug and its mean over eleven.
@@ -296,5 +296,5 @@ Result: replayed once 2026-12-13 at the registration commit, 85 runs. Valid shar
 G1 cut 10 thread-confusion blockers, G2 4 others. The vote lost `frame_count_race` (`9d9c90#3`, `93e8ee#2`, `1ba015#2`; runs 3 to 2
 on M-46, 1 to 0 on M-48), `staging_clear_per_frame` (`bb50a4#2`, 1 to 0) and two real defects (`e4c54f#2`, `a28073#1`). All held.
 
-Decision: G1+G2 is 11 points over the baseline with none lost, so G1 and G2 go on by default in a change that cites this entry.
+Decision: G1+G2 is 12 points over the baseline with none lost, so G1 and G2 are on by default (judge `j14-gates-on`).
 All three reach 83% but lose 6 valid blockers, over the 3 the rule allows, so the vote stays off and gets no live measurement.

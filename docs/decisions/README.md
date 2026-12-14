@@ -183,7 +183,7 @@ The guardrails applied to findings that did not come from a debate (other review
 - Checking Other Reviewers' Findings (0005)
 - Prompt-Injection Cases Against the Deterministic Layer (0011)
 - A Blocker Quotes Its Cause (0019)
-- Deterministic Gates on Stored Blockers, Off by Default (0090)
+- Deterministic Gates on Stored Blockers (0090)
 - A Hosted Check of Each Stored Blocker, Off by Default (0091)
 
 ## [Measurements 1 to 12](measurements-01-12.md)

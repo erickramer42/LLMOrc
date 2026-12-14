@@ -167,7 +167,8 @@ class VoteTests(unittest.TestCase):
 
 class SettingTests(unittest.TestCase):
     def test_the_settings_parse(self):
-        self.assertEqual(bg.enabled_gates(""), ())
+        self.assertEqual(bg.enabled_gates(""), ("thread", "claim"))
+        self.assertEqual(bg.enabled_gates("none"), ())
         self.assertEqual(bg.enabled_gates("vote, thread"), ("thread", "vote"))
         self.assertEqual(bg.enabled_gates("all"), bg.ALL_GATES)
         self.assertEqual(bg.vote_rule("3/7"), (3, 7))
@@ -204,12 +205,12 @@ class DebateGateTests(NoSleep):
         rec = json.loads(Path(result["record_path"]).read_text(encoding="utf-8"))
         return rec["outputs"]["round_history"][0], post.call_count
 
-    def test_gates_are_off_by_default_and_a_round_records_what_they_demote(self):
+    def test_thread_and_claim_are_on_by_default_and_a_round_records_what_they_demote(self):
         race = {**REVIEWER_CLEAN, "blockers": [quoted("Data race on m_shown", "m_shown = 0;", PATH)]}
-        off, _ = self.first_round({bg.GATES_ENV: ""}, race)
+        off, _ = self.first_round({bg.GATES_ENV: "none"}, race)
         self.assertNotIn("gate_demotions", off)
         self.assertEqual(len(off["reviewer"]["blockers"]), 1)
-        on, calls = self.first_round({bg.GATES_ENV: "thread,claim"}, race)
+        on, calls = self.first_round({bg.GATES_ENV: ""}, race)
         self.assertEqual(calls, 1)
         self.assertEqual(on["reviewer"]["blockers"], [])
         self.assertEqual(on["gate_demotions"], {"reviewer_demoted": 1, "gates": ["thread", "claim"],

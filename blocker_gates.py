@@ -15,6 +15,7 @@ GATES_ENV = "LLMORCH_BLOCKER_GATES"
 REPO_ENV = "LLMORCH_GATES_REPO"
 VOTE_ENV = "LLMORCH_GATE_VOTE"
 ALL_GATES = ("thread", "claim", "vote")
+DEFAULT_GATES = ("thread", "claim")
 THREAD, DEFINED, CLAMPED, NOT_REMOVED, VOTE = "thread", "defined", "clamped", "not-removed", "vote"
 BlobReader = Callable[[str, str], Optional[str]]
 
@@ -44,9 +45,12 @@ class GateContext(NamedTuple):
 
 
 def enabled_gates(value: Optional[str] = None) -> Tuple[str, ...]:
-    """The gates the setting turns on, in ALL_GATES order; none by default."""
+    """The gates the setting turns on, in ALL_GATES order: DEFAULT_GATES
+    when it is unset or blank (M-53), none for 'none'."""
     raw = os.environ.get(GATES_ENV, "") if value is None else value
     named = {g.strip() for g in raw.split(",") if g.strip()}
+    if not named:
+        return DEFAULT_GATES
     return tuple(g for g in ALL_GATES if g in named or "all" in named)
 
 

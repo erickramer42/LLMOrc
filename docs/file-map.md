@@ -10,7 +10,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `agent_client.py` | The model client (Ollama and OpenAI-compatible) and the only core module that touches the network; fails closed |
 | `adjudication.py` | The pure judge: schema, evidence, linkage and hedge checks, derived verdicts, `JUDGE_VERSION` |
 | `debate.py` | The debate loop and the decision record |
-| `blocker_gates.py`, `thread_roles.py` | The gates on stored blockers and the thread-role map they read, off by default ([ADR-0090](decisions/review-pipeline-checks.md)) |
+| `blocker_gates.py`, `thread_roles.py` | The gates on stored blockers and the thread-role map they read; thread and claim on by default ([ADR-0090](decisions/review-pipeline-checks.md)) |
 | `hosted_check.py` | The hosted check of each stored blocker, off by default; the one module that starts a hosted model ([ADR-0091](decisions/review-pipeline-checks.md)) |
 | `diff_reader.py` | The one unified-diff reader |
 | `pack_facts.py`, `pack_arith.py`, `pack_guards.py` | The pack's computed DIFF FACTS section, off by default ([ADR-0069](decisions/pr-reviews.md)) |
