@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import (pr_actions, pr_dismiss, pr_full_read, pr_hand_check, pr_notify, pr_pair,
+from tasks import (pr_actions, pr_dismiss, pr_full_read, pr_hand_check, pr_lane, pr_notify, pr_pair,
                    pr_reapprove, pr_reread, pr_review, pr_settle, pr_verify)
 from tasks.board import CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError
 from tasks.pr_github import GitHub, NotGreen
@@ -103,7 +103,7 @@ def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, s
         line = _next(board, proj, gh, number, head)
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
-    return line + _ready(board, proj, gh, pull) + after
+    return line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
 
 
 def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:

@@ -112,6 +112,18 @@ def note(board: Board, project: str, key_text: str, text: str) -> str:
     return f"noted: {text}"
 
 
+def told(board: Board, project: str, key_text: str) -> bool:
+    """Whether the line for key_text was sent to the project's session before."""
+    return key_text in _sent(noted_path(board, project))
+
+
+def tell(board: Board, project: str, key_text: str) -> None:
+    """Keeps key_text as sent, so told answers true."""
+    store = noted_path(board, project)
+    store.parent.mkdir(parents=True, exist_ok=True)
+    _keep(store, _sent(store) + [key_text])
+
+
 def key(item: dict) -> str:
     return f"#{item['pr']} {item['head']} {item['need']}"
 

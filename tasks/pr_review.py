@@ -379,7 +379,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
                 out, record["pair_task"] = out["tasks"][0], out["tasks"][1]["task_id"]
             else:
                 out = board.submit(kinds.LARGE_DIFF_READ, project, head, payload,
-                                   caller=f"pr-{number}")
+                                   caller=f"pr-{number}", ahead=record["read"] == "delta")
         except TaskError:
             if made:
                 proj.remove_worktree(made, head)

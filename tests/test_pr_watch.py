@@ -298,7 +298,8 @@ class DismissTests(PullTestCase):
     def requested_then_pushed(self):
         """Review 7, a REQUEST_CHANGES at the first head, then a push."""
         self.read([blocker()])
-        self.assertEqual(self.watch(), [f"#5 posted: REQUEST_CHANGES at {self.head[:12]}"])
+        line, = self.watch()
+        self.assertRegex(line, rf"^#5 posted: REQUEST_CHANGES at {self.head[:12]}(; lane: .*)?$")
         fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
         self.fake.pull["head"]["sha"] = fix
         return fix
@@ -320,6 +321,12 @@ class DismissTests(PullTestCase):
     def answer_unnamed(self, task_id):
         self.answer(task_id, [self.FIXED], "Read the change.")
         self.board.submit_result(task_id, "lumo", [self.FIXED], "Read the change.")
+
+    def told(self, sent):
+        """The texts sent, but for the lane's blocker lines (ADR-0096)."""
+        texts = [json.loads(x)["message"]["content"] for d in sent
+                 for x in d.decode("utf-8").splitlines()[1:]]
+        return [t for t in texts if "| blockers: " not in t]
 
     def sent_lines(self):
         inbox = self.tmp / "havne.inbox.json"
@@ -356,9 +363,9 @@ class DismissTests(PullTestCase):
         wanted = (f"#5 {fix[:8]} | a COMMENT stands at this head and the REQUEST_CHANGES at "
                   f"{self.head[:8]} still blocks the merge")
         self.assertEqual(line, f"#5 reviewed: COMMENT at {fix[:12]}; noted: {wanted}")
-        self.assertIn(wanted, sent[0].decode("utf-8"))
+        self.assertEqual(self.told(sent), [wanted])
         self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {fix[:12]}"])
-        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(self.told(sent)), 1)
 
     def test_an_unsent_inbox_line_is_tried_again_next_pass(self):
         inbox = self.tmp / "havne.inbox.json"
@@ -373,7 +380,7 @@ class DismissTests(PullTestCase):
         sent = self.sent_lines()
         line, = self.watch()
         self.assertIn("; noted: #5 ", line)
-        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(self.told(sent)), 1)
 
     def test_a_dismissed_request_changes_no_longer_blocks_so_no_line_is_sent(self):
         sent = self.sent_lines()
@@ -386,7 +393,7 @@ class DismissTests(PullTestCase):
         record["review"]["dismissed"] = [{"id": 7, "head": self.head}]
         pr_review._save(path, record)
         self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {fix[:12]}"])
-        self.assertEqual(sent, [])
+        self.assertEqual(self.told(sent), [])
 
     def test_no_inbox_line_without_a_standing_request_changes_or_for_an_approval(self):
         sent = self.sent_lines()

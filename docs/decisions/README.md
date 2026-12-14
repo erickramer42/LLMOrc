@@ -106,6 +106,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - Claim Classes, with Aging as the Starvation Bound (0050)
 - A Claim Makes the Worktree a Moved Checkout Left Behind (0075)
 - A Deterministic Keeper Keeps the Lumo Desktop App Working the Board (0089)
+- The Reader Queue Moves With No Session Online (0096)
 
 ## [Task Board Split Reads](task-board-splits.md)
 

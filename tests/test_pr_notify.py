@@ -150,15 +150,15 @@ class NotifyTests(PullTestCase):
                                                   "(FileNotFoundError)")
         self.assertEqual(health["last_pass"]["errors"], [])
         health = self.pass_at(4)
-        self.assertEqual(len(self.sent), 1)
-        address, data = self.sent[0]
+        self.assertEqual(len(self.sent), 2)
+        address, data = self.sent[1]
         content = json.loads(data.decode("utf-8").splitlines()[1])["message"]["content"]
         self.assertTrue(content.startswith(f"#5 {self.head[:8]} | answer the REQUEST_CHANGES"),
                         content)
         self.assertEqual(health["last_pass"]["notified"], [f"notified: {content}"])
         self.assertIsNone(health["notify_unsent"])
         self.pass_at(5)
-        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(len(self.sent), 2)
 
     def test_a_pull_request_ready_to_merge_goes_once_as_merge_ready(self):
         self.inbox.parent.mkdir(parents=True)

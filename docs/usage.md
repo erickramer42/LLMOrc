@@ -68,7 +68,7 @@ Limits, scopes, tenants and the audit log are in
 
 Copy `projects.example.json` to `projects.json` (git-ignored); it names
 each project's root, rules, `github`, `worktrees`, `pool`, `pair`,
-`notify`, the claim leases, `split` and the review lists
+`notify`, the claim leases, `pool.stale_minutes` ([ADR-0096](decisions/task-board-claims.md#adr-0096-the-reader-queue-moves-with-no-session-online)), `split` and the review lists
 ([ADR-0006](decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents),
 [ADR-0022](decisions/task-board-claims.md#adr-0022-claim-lease-one-claim-per-worker-the-pool-as-fallback)). A
 local MCP client works as `stdio-<id>`, or as `stdio-<worker>` when the

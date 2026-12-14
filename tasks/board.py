@@ -140,7 +140,10 @@ class Board:
         claim = task["claim"]
         last = task["attempts"][-1]["submitted_utc"] if task["attempts"] else claim["claimed_utc"]
         try:
-            lease = self._project(task["project"]).lease(claim["worker"])
+            proj = self._project(task["project"])
+            read = POSTED_BY_PR.fullmatch(task["caller"]) and not task.get("pair")
+            lease = (proj.read_lease(claim["worker"]) if read and not task["attempts"]
+                     else proj.lease(claim["worker"]))
         except ProjectError:
             lease = CLAIM_MINUTES
         return datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc) + timedelta(

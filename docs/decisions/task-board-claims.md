@@ -192,7 +192,7 @@ pull request reads keep arriving.
   claim.
 - **No preemption.** A worker holds one claim for its lease.
 - **A stale read goes to the pool.** An open pull request read (not a split
-  part, not a pair's side) posted `pool.stale_minutes` (15) or more before the
+  part, not a pair's side) posted `pool.stale_minutes` (30) or more before the
   list, with no claim holding it, is listed to and claimable by the pool's
   workers whatever its `workers` list or reservation says. The pool's claim
   holds it for the pool as a fallback (ADR-0042) whose entry carries
@@ -267,3 +267,34 @@ Lumo desktop, a Tauri app on WebView2, takes a board claim and then stalls: the 
 - **Unverified until a live session.** The page selectors default to guesses. `lumo-keeper status` prints how many nodes each selector matches on the live page, and the first live use runs `watch --dry-run` before any action is allowed.
 
 Tests run on a recorded log excerpt, the websocket frames and handshake over a socket pair, and a pass with a fake page, app and board.
+
+## ADR-0096: The Reader Queue Moves With No Session Online
+
+Status: Accepted
+Date: 2026-12-14
+
+A pull request read must not wait on a session that is not running. This adds
+no state or reader; it extends the claim order (ADR-0050) and the pool fallback
+(ADR-0022, ADR-0023).
+
+- **Delta reads go first.** `pr_review.submit` posts every delta read `ahead`,
+  as the resolution read of a carried approval (ADR-0095) is. `_claim_order`
+  puts it before the other first-class reads in every worker's list.
+- **One setting, `pool.stale_minutes` (default 30).** An open pull request read
+  unclaimed that long goes to the pool (ADR-0050). A claim by a worker outside
+  the pool with no answer sent ends after that long, or its lease when shorter
+  (`Project.read_lease`), and the read falls back as at any lease end. A worker
+  a `worker_claim_minutes` pattern names, and a pool worker, keep their leases.
+- **Parts fall back per part.** An open part held for the splitting worker goes
+  to the pool once no part of its read was claimed or answered within that time
+  (`board_split.idle`); a part claimed and lapsed falls back on its own.
+- **Fail closed.** A fallback holds the read for the pool, or returns it to
+  every worker when the pool is out of budget (ADR-0023); it never withdraws a
+  read, and a read with no answer posts no review.
+- **The lane hears the blockers.** `pr_lane.step` sends one line per posted
+  review and per set of held blockers: `#<n> <head8> | <event or held for a hand
+  check> | blockers: <file:line> <claim> (posted|held); ...`. The blockers are
+  those the posted review carries (`standing`), else those held and not refuted.
+  It goes to the first session `pr-ci` registered on the pull request's branch,
+  else the project's `notify.inbox_file`; an unsent line is tried next pass. The
+  verdict line of `pr_notify` stays.

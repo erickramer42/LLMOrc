@@ -169,6 +169,14 @@ def _runs(gh: GitHub, branch: str, cache: dict) -> List[dict]:
     return cache[branch]["runs"]
 
 
+def lane_waiters(board: Board, project: str, branch: str) -> List[dict]:
+    """The waiters registered on the branch: the sessions of its pull request's lane."""
+    where = waiters_path(board, project)
+    raw = where.read_text(encoding="utf-8") if where.is_file() else ""
+    waiters, _ = _parse(raw)
+    return [w for w in waiters if w.get("branch") == branch]
+
+
 def read_json(where: Path) -> dict:
     try:
         got = json.loads(where.read_text(encoding="utf-8"))

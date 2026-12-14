@@ -20,7 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
 CLAIM_MINUTES = 60
 PAIR_WAIT_MINUTES = 60
-STALE_READ_MINUTES = 15
+STALE_READ_MINUTES = 30
 PART_FILES = 4
 PART_LINES = 600
 FOLLOW_UP_PATHS = ("docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**")
@@ -114,6 +114,16 @@ class Project:
         worker_claim_minutes pattern it matches, else claim_minutes."""
         return next((m for p, m in self.worker_claim_minutes if worker_matches(worker, p)),
                     self.claim_minutes)
+
+    def read_lease(self, worker: str) -> int:
+        """The minutes a claim by the worker on a pull request read lasts with
+        no answer (ADR-0096): lease, but for a worker outside the pool that no
+        worker_claim_minutes pattern names, at most pool.stale_minutes, so the
+        pool takes the read next."""
+        named = any(worker_matches(worker, p) for p, _ in self.worker_claim_minutes)
+        if named or not self.pool_workers or fnmatch.fnmatchcase(worker, self.pool_workers + "*"):
+            return self.lease(worker)
+        return min(self.claim_minutes, self.pool_stale_minutes)
 
     def comments_forbidden(self) -> bool:
         """Whether the profile's profile.json sets comments to forbidden; false when it is unreadable."""

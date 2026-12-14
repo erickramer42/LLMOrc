@@ -179,9 +179,9 @@ class ClaimLeaseTests(BoardTestCase):
 
     def test_an_unclaimed_pull_request_read_goes_to_the_pool_past_its_stale_minutes(self):
         self.configure(pool={"workers": POOL})
-        cases = {"fresh": ("pr-1", ["stdio*"], 14, False),
-                 "stale, reserved": ("pr-2", ["stdio*"], 15, True),
-                 "stale, unheld": ("pr-3", None, 15, True),
+        cases = {"fresh": ("pr-1", ["stdio*"], 29, False),
+                 "stale, reserved": ("pr-2", ["stdio*"], 30, True),
+                 "stale, unheld": ("pr-3", None, 30, True),
                  "experiment read": ("m36-fast", ["stdio*"], 600, False)}
         ids = {name: self.post_held(poster, workers)
                for name, (poster, workers, _, _) in cases.items()}
@@ -194,7 +194,7 @@ class ClaimLeaseTests(BoardTestCase):
                                      ids[name])
                     view = self.board.peek(ids[name])
                     self.assertEqual([(f["stale_minutes"], f["pool"]) for f in view.get("fallbacks", [])],
-                                     [(15, POOL + "*")] if workers else [])
+                                     [(30, POOL + "*")] if workers else [])
                 else:
                     with self.assertRaisesRegex(TaskError, "held for workers"):
                         self.board.claim(ids[name], POOL + "9")
@@ -204,7 +204,7 @@ class ClaimLeaseTests(BoardTestCase):
         held, claimed = self.post_held("pr-4", ["stdio*"]), self.post_held("pr-5", None)
         with at(1):
             self.board.claim(claimed, "stdio")
-        with at(20):
+        with at(30):
             self.assertEqual([r["task_id"] for r in self.board.list("open", worker=POOL + "1")],
                              [held])
             with self.assertRaisesRegex(TaskError, "held for workers"):
@@ -213,21 +213,53 @@ class ClaimLeaseTests(BoardTestCase):
                 self.board.claim(claimed, POOL + "1")
 
     def test_the_threshold_is_the_projects_and_a_read_is_taken_once(self):
-        self.configure(pool={"workers": POOL, "stale_minutes": 30})
+        self.configure(pool={"workers": POOL, "stale_minutes": 45})
         read = self.post_held("pr-6", ["stdio*"])
-        with at(29):
+        with at(44):
             self.assertEqual(self.board.list("open", worker=POOL + "1"), [])
-        with at(30):
+        with at(45):
             self.board.claim(read, POOL + "1")
-        with at(31):
-            self.assertEqual(self.board.stale_notice(read)["stale_minutes"], 30)
+        with at(46):
+            self.assertEqual(self.board.stale_notice(read)["stale_minutes"], 45)
             self.assertIsNone(self.board.stale_notice(read))
-        with at(95):
+        with at(110):
             self.assertIsNone(self.board.peek(read).get("workers"))
             self.assertEqual(self.board.list("open", worker=POOL + "1")[0]["task_id"], read)
         self.board.reserve(read, ["stdio*"])
-        with at(96):
+        with at(111):
             self.assertEqual(self.board.list("open", worker=POOL + "1"), [])
+
+    def test_a_claim_with_no_answer_ends_at_the_stale_minutes_for_a_worker_outside_the_pool(self):
+        cases = {"session": ("pr-1", "stdio", {}, 30, True),
+                 "session, shorter project lease": ("pr-2", "stdio", {"claim_minutes": 20}, 20, True),
+                 "session named by a lease pattern": ("pr-3", "stdio", {
+                     "worker_claim_minutes": {"stdio": 50}}, 50, True),
+                 "pool worker": ("pr-4", POOL + "1", {}, 60, False),
+                 "experiment read": ("m36-fast", "stdio", {}, 60, False)}
+        for name, (poster, worker, extra, minutes, falls) in cases.items():
+            with self.subTest(name):
+                self.configure(**{"pool": {"workers": POOL}, "claim_minutes": 60,
+                                  "worker_claim_minutes": {}, **extra})
+                with at(0):
+                    read = self.post_as(poster)
+                    self.board.claim(read, worker)
+                with at(minutes - 1):
+                    self.assertEqual(self.board.peek(read)["state"], "claimed")
+                with at(minutes):
+                    view = self.board.peek(read)
+                self.assertEqual(view["state"], "open")
+                self.assertEqual(view.get("workers"), [POOL + "*"] if falls else None)
+                self.board.withdraw(read, "next case")
+
+    def test_a_session_with_no_pool_keeps_the_projects_lease(self):
+        self.configure(claim_minutes=60)
+        read = self.post_as("pr-7")
+        with at(0):
+            self.board.claim(read, "stdio")
+        with at(59):
+            self.assertEqual(self.board.peek(read)["state"], "claimed")
+        with at(60):
+            self.assertEqual(self.board.peek(read)["state"], "open")
 
     def test_a_bad_threshold_is_refused(self):
         for value in (0, "15", True):

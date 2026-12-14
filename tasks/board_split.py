@@ -244,7 +244,7 @@ def idle(board, task: dict, now: datetime) -> bool:
         return False
     worker = task["part"]["worker"]
     try:
-        lease = board._project(task["project"]).lease(worker)
+        lease = board._project(task["project"]).read_lease(worker)
     except ProjectError:
         lease = CLAIM_MINUTES
     split_of = board._read(task["part"]["read"]).get("split")
