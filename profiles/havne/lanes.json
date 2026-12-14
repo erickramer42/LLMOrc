@@ -9,5 +9,8 @@
     "section": "## Sessions",
     "max_lines": 40,
     "max_line_chars": 400
+  },
+  "status": {
+    "verify_dir": "{tmp}/verify-turn"
   }
 }

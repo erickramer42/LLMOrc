@@ -225,7 +225,7 @@ Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-determ
 [ADR-0061](decisions/agent-tools-fixes.md#adr-0061-restacking-a-branch-after-its-parent-squash-merged) for `restack`,
 [ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`,
 [ADR-0078](decisions/agent-tools.md#adr-0078-a-projects-cheap-ci-checks-run-locally-before-a-push) for `precheck` and `adr-next`,
-[ADR-0079](decisions/agent-tools.md#adr-0079-which-lane-and-worktree-hold-a-pull-requests-branch) for `owner`,
+[ADR-0079](decisions/agent-tools.md#adr-0079-which-lane-and-worktree-hold-a-pull-requests-branch) for `owner` and `lane-status`,
 [ADR-0081](decisions/agent-tools.md#adr-0081-one-digest-of-a-coordinator-round) for `round`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
@@ -259,6 +259,7 @@ python -m agent_tools brief --lane <name> --pr <number> [--project <name>]   # t
 python -m agent_tools fuzz <N|#N|url|run id> [--project <name>] [--harness H] [--out DIR] [--json]   # a red fuzz job's crash from CI's artifact, read only through gh: harness, unit size and hex head, the verdict, the harness's own stack frames and the command that reruns the saved unit; at most 1,300 bytes; reads the project's fuzz.json
 python -m agent_tools fuzz <pr> --rerun [--checkout <dir>] [--timeout S]   # builds the harness in a checkout at the run's commit on WSL or Linux and runs the unit; names what is missing instead of building a toolchain
 python -m agent_tools owner <pr> [--project <name>]   # five lines: the pull request's branch and head, the worktrees holding the branch or detached at the head (locked, dirty), the lanes naming it in the coordination file, the fix when a worktree blocks a checkout; read only
+python -m agent_tools lane-status <lane> [--project <name>]   # one line: the worktree the lane's Sessions row names (branch, folder, @sha, else a pull request's branch through gh), its last commit's age, ahead or behind its upstream, the verify-turn slot it holds (lanes.json status.verify_dir) and a precheck or pre-push hook running in it; read only
 python -m agent_tools round [--project <name>]   # one digest under 1.5 KB for a coordinator round: the coordination file's Now and Sessions, the action queue, each open pull request's head, review, holding items and first CI error, main's push CI, and the file's drift from GitHub, with an idle lane suggested for each pull request no lane holds that waits on its author; a failed part says so; read only
 python -m agent_tools board set-row <key> <text> [--project <name>] [--apply] [--dry-run]   # one row of the coordination table, found by its first cell, replaced in place; refuses an unknown key or a file past its line limit; a tracked file is a dry run until --apply
 python -m agent_tools precheck --install-hook [--project <name>] [--repo <checkout>] [--apply]   # prints the pre-push hook; --apply writes it, a hook this tool did not write is moved to pre-push.local and run first; LLMORC_DIR overrides the installing checkout's root; lanes.json precheck.compile_db (or --compile-db) points clang-tidy at a WSL build's compile_commands.json, a pre-push run skips clang-tidy that cannot run and fails when the checkout has no precheck
@@ -269,19 +270,18 @@ python -m agent_tools adr-next [--project <name>] [--repo <clone>] [--dir docs/a
 Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2 for each):
 
 - `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`: 1 when a test failed, a binary is stale, a finding fails a check or a mutant survived; `tests` also exits 2 when the log holds no run; `mutants` exits 3 when a mutated file could not be restored.
-- `where`: 1 when nothing at the commit defines the symbol; `affected`: 1 when a changed file names no test.
-- `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
+- `where`: 1 when nothing at the commit defines the symbol; `affected`: 1 when a changed file names no test; `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
 - `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start.
 - `review`: 1 when an open item holds at the head; 2 when no review is posted.
 - `precheck`: 1 when a check fails or cannot run (clang-tidy or its compile database missing included), 2 when the repository or range cannot be read; the docs-cap warning never fails it. `adr-next`: 1 on a collision or an ADR diff GitHub sent no patch for, 2 when the clone lacks GitHub's main.
 - `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows; `conflicts`: 1 when the merge conflicts.
-- `prs`: 0, or 2 when `gh`, the records or the project cannot answer.
+- `prs`: 0, or 2 when `gh`, the records or the project cannot answer; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.
 - `release`, `fix-pr`, `flake-history`, `restack`: ADR-0057, 0058, 0059, 0060 and 0061 give each one's.
 - Every call but `usage` appends one line to the local usage log, naming its caller.
 
 Output is short text on stdout, about 2,000 tokens at most, and says what it left out; `--json` gives JSON.
 
-No tool calls a model but `fix-pr --apply`. `ci`, `review`, `prs`, `release`, `fix-pr`, `flake-history`, `adr-next` and precheck's docs-cap warning read GitHub through `gh`, read-only; `restack --apply` also pushes a fresh branch and opens a pull request; `conflicts` fetches a pull request's commits and writes no ref. Only `mutants` writes in the project (the mutated file, always restored). `run` writes its log, `conflicts` a CHANGELOG union under `logs/`, `release` its state file and `fix-pr` a log line under the records; the rest only read.
+No tool calls a model but `fix-pr --apply`. `ci`, `review`, `prs`, `release`, `fix-pr`, `flake-history`, `adr-next` and precheck's docs-cap warning read GitHub through `gh`, read-only; `restack --apply` also pushes a fresh branch and opens a pull request; `conflicts` fetches a pull request's commits and writes no ref. Only `mutants` writes in the project (the mutated file, always restored), and `precheck` keeps a marker in the checkout's git directory while it runs. `run` writes its log, `conflicts` a CHANGELOG union under `logs/`, `release` its state file and `fix-pr` a log line under the records; the rest only read.
 
 ## Measurements
 

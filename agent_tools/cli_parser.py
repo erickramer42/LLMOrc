@@ -147,6 +147,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     ow = sub.add_parser("owner", help="The lane and worktree holding a pull request's branch, read-only")
     ow.add_argument("pr", type=int)
     ow.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ls = sub.add_parser("lane-status", help="One line on a lane: its worktree's branch, last commit age, push "
+                                            "state, verify slot and running precheck, read only")
+    ls.add_argument("lane", help="the lane's row in the coordination table")
+    ls.add_argument("--project", help="the projects.json project (default: the one with github)")
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")

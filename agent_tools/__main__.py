@@ -14,7 +14,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, board_rows, brief, build_log, ci, conflicts,  # noqa: E402
-                         lane_config, ctest_log, owner, round_digest,
+                         lane_config, lane_status, ctest_log, owner, round_digest,
                          findings, fix_pr, flake_history, fix_pr_plan, fuzz, fuzz_rerun, moves, mutants, ninja_state,
                          open_claims,
                          precheck, precheck_hook, prs, pytest_log, release, release_plan, restack, review, runlog, unittest_log,
@@ -672,11 +672,13 @@ def precheck_command(args) -> int:
             return _install_hook(args, repo, proj.name)
         compile_db = args.compile_db or (lane_config.precheck(proj).get("compile_db", "") if proj else "")
         if args.pre_push:
-            status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db)
+            with lane_status.marked(repo, "push", ""):
+                status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db)
             print("\n".join(lines))
             return status
-        results = precheck.check(repo, args.range, compile_db=compile_db)
-        results += open_claims.precheck_results(repo, args.range, proj.github if proj else repo)
+        with lane_status.marked(repo, "range", args.range):
+            results = precheck.check(repo, args.range, compile_db=compile_db)
+            results += open_claims.precheck_results(repo, args.range, proj.github if proj else repo)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)
         return 2
@@ -736,6 +738,21 @@ def owner_command(args) -> int:
     return 0
 
 
+def lane_status_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        status = lane_status.find(proj, args.lane, branch_of=lane_status.gh_branch(proj.github))
+    except (lane_status.LaneStatusError, lane_config.LaneConfigError, owner.OwnerError, review.ReviewError,
+            OSError, UnicodeDecodeError) as exc:
+        print(f"cannot read the lane: {exc}", file=sys.stderr)
+        return 2
+    code = 0 if status.tree else 1
+    if args.json:
+        return _json(lane_status.as_json(status), code)
+    print(lane_status.describe(status))
+    return code
+
+
 def round_command(args) -> int:
     try:
         proj = review.project(args.project)
@@ -778,7 +795,7 @@ def dispatch(args) -> int:
             "flake-history": flake_history_command, "restack": restack_command,
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "owner": owner_command, "adr-next": adr_next_command,
-            "round": round_command}[args.command](args)
+            "lane-status": lane_status_command, "round": round_command}[args.command](args)
 
 
 def main(argv=None) -> int:

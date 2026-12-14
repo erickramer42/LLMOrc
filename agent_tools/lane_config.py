@@ -65,16 +65,25 @@ def board(config: dict, name: str = "lanes.json") -> dict:
 
 def precheck(proj) -> dict:
     """The project's optional precheck section: compile_db, a path to the WSL build's compile_commands.json."""
+    return _paths(proj, "precheck", "compile_db")
+
+
+def status(proj) -> dict:
+    """The project's optional status section: verify_dir, the verify queue's state folder ({tmp} for the temp folder)."""
+    return _paths(proj, "status", "verify_dir")
+
+
+def _paths(proj, name: str, key: str) -> dict:
     path = None if proj.profile is None else proj.profile / "lanes.json"
     if path is None or not path.is_file():
         return {}
     try:
-        section = json.loads(path.read_text(encoding="utf-8")).get("precheck", {})
+        section = json.loads(path.read_text(encoding="utf-8")).get(name, {})
     except (OSError, ValueError, AttributeError):
         return {}
     if not isinstance(section, dict) or not all(isinstance(v, str) and v.strip() for v in section.values()):
-        raise LaneConfigError(f"{path.name}: precheck is an object of non-empty strings (compile_db)")
-    unknown = sorted(set(section) - {"compile_db"})
+        raise LaneConfigError(f"{path.name}: {name} is an object of non-empty strings ({key})")
+    unknown = sorted(set(section) - {key})
     if unknown:
-        raise LaneConfigError(f"{path.name}: precheck has {unknown[0]}; its key is compile_db")
+        raise LaneConfigError(f"{path.name}: {name} has {unknown[0]}; its key is {key}")
     return section
