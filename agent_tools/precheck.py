@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from agent_tools import stale_pins
 
@@ -28,7 +28,8 @@ FIRST_LINES = 6
 LINE_CHARS = 160
 SIZE_CHECK = re.compile(r"\[readability-function-(size|cognitive-complexity)\]$")
 DIAGNOSTIC = re.compile(r"(warning|error): ")
-DIAGNOSTIC_AT = re.compile(r"^(.+?):\d+:\d+: (warning|error): ")
+DIAGNOSTIC_AT = re.compile(r"^(.+?):(\d+):\d+: (warning|error): ")
+HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 INCLUDE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
 CI_LINE = re.compile(r"python3 (-[PI]) (scripts/\w+\.py)([^|)&;\n]*)")
@@ -195,13 +196,33 @@ def tidy_pin(text: str) -> str:
     return match.group(1) if match else ""
 
 
-def _tidy_binary(repo: str, env: dict) -> Optional[str]:
+def _tidy_binary(repo: str, env: dict, run: Runner) -> Optional[str]:
+    """$CLANG_TIDY, the checkout's venv, the main worktree's venv (a lane's linked worktree has none), else PATH's."""
     if env.get("CLANG_TIDY"):
         return env["CLANG_TIDY"]
-    for rel in VENV_TIDY:
-        if (Path(repo) / rel).is_file():
-            return str(Path(repo) / rel)
+    common = _try(run, repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    roots = [Path(repo)] + ([Path(common).parent] if common and Path(common).is_absolute() else [])
+    for root in roots:
+        for rel in VENV_TIDY:
+            if (root / rel).is_file():
+                return str(root / rel)
     return shutil.which("clang-tidy", path=env.get("PATH"))
+
+
+def changed_lines(run: Runner, repo: str, base: str, head: str) -> Dict[str, Set[int]]:
+    """Each changed file's head line numbers that base..head adds or rewrites, read from its -U0 hunks."""
+    out = _git(run, repo, ["diff", "-U0", "--no-renames", "--diff-filter=ACMR", "--no-color", base, head])
+    lines: Dict[str, Set[int]] = {}
+    path = ""
+    for line in out.splitlines():
+        if line.startswith("+++ "):
+            path = "" if line.endswith("/dev/null") else line[4:].removeprefix("b/")
+            continue
+        hunk = HUNK.match(line)
+        if hunk and path:
+            start, count = int(hunk.group(1)), int(hunk.group(2) or "1")
+            lines.setdefault(path, set()).update(range(start, start + count))
+    return lines
 
 
 def _trees(repo: str) -> List[str]:
@@ -304,9 +325,10 @@ def tidy_targets(repo: str, files: List[str], dirs: Tuple[str, ...], database: D
     return list(dict.fromkeys(run)), missing, notes
 
 
-def tidy_check(repo: str, files: List[str], run: Runner, env: dict, compile_db: str = "", soft: bool = False
+def tidy_check(repo: str, base: str, head: str, run: Runner, env: dict, compile_db: str = "", soft: bool = False
                ) -> Result:
     name = "clang-tidy"
+    files = changed_files(run, repo, base, head)
     cannot = "skipped" if soft else "fail"
     try:
         dirs = tidy_dirs(_read(repo, TIDY_SCRIPT))
@@ -315,7 +337,7 @@ def tidy_check(repo: str, files: List[str], run: Runner, env: dict, compile_db: 
     covered = [f for f in files if f.split("/", 1)[0] in dirs and f.endswith(SOURCE_EXT + HEADER_EXT)]
     if not covered:
         return Result(name, "skipped", [f"no changed C or C++ under {', '.join(d + '/' for d in dirs)}"])
-    binary = _tidy_binary(repo, env)
+    binary = _tidy_binary(repo, env, run)
     pin = tidy_pin(_read(repo, TIDY_PIN))
     if not binary:
         return Result(name, cannot, [_install_hint("clang-tidy is not installed")])
@@ -333,7 +355,8 @@ def tidy_check(repo: str, files: List[str], run: Runner, env: dict, compile_db: 
     if not database:
         return Result(name, cannot, [_no_database(repo, compile_db)])
     targets, missing, notes = tidy_targets(repo, files, dirs, database)
-    return _run_tidy(repo, binary, database, targets, missing, warning + notes, run, files if warning else None)
+    changed = changed_lines(run, repo, base, head) if warning else None
+    return _run_tidy(repo, binary, database, targets, missing, warning + notes, run, changed)
 
 
 def _no_database(repo: str, compile_db: str) -> str:
@@ -354,34 +377,34 @@ def _install_hint(why: str) -> str:
             f"--require-hashes -r {TIDY_PIN} (bin/pip off Windows), or set CLANG_TIDY")
 
 
-def _elsewhere(line: str, changed: Optional[List[str]]) -> bool:
-    """True when a newer clang-tidy than CI's flags a file the range does not change: CI's version is the judge."""
+def _unchanged(line: str, changed: Optional[Dict[str, Set[int]]]) -> bool:
+    """True when a newer clang-tidy than CI's flags a line the range does not change: CI's version is the judge."""
     where = DIAGNOSTIC_AT.match(line)
     if changed is None or not where:
         return False
-    path = where.group(1)
-    return not any(path == f or path.endswith("/" + f) for f in changed)
+    path, number = where.group(1), int(where.group(2))
+    return not any(number in rows and (path == f or path.endswith("/" + f)) for f, rows in changed.items())
 
 
 def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[str], missing: List[str],
-              notes: List[str], run: Runner, changed: Optional[List[str]] = None) -> Result:
+              notes: List[str], run: Runner, changed: Optional[Dict[str, Set[int]]] = None) -> Result:
     found: List[str] = []
-    sized = elsewhere = 0
+    sized = unchanged = 0
     for path in targets:
         code, out = run([binary, "-p", database[path], "--quiet", path], repo, None)
         lines = sorted({ln.replace("\\", "/") for ln in out.splitlines() if DIAGNOSTIC.search(ln)})
         sized += sum(1 for ln in lines if SIZE_CHECK.search(ln))
         judged = [ln for ln in lines if not SIZE_CHECK.search(ln)]
-        elsewhere += sum(1 for ln in judged if _elsewhere(ln, changed))
-        found += [f"{ln[:LINE_CHARS]}" for ln in judged if not _elsewhere(ln, changed)]
+        unchanged += sum(1 for ln in judged if _unchanged(ln, changed))
+        found += [f"{ln[:LINE_CHARS]}" for ln in judged if not _unchanged(ln, changed)]
         if code != 0 and not lines:
             found.append(f"{path}: clang-tidy exited {code}: {out.strip()[:120]}")
     notes = notes + [f"{m}: not in the compile database, skipped (a platform CI's tidy does not compile)"
                      for m in missing]
     detail = list(dict.fromkeys(found))
     tail = [f"{len(targets)} files; size checks not judged here ({sized} lines): CI's baseline ratchet does that"]
-    if elsewhere:
-        tail.append(f"{elsewhere} lines in files the range does not change not judged: this clang-tidy is newer "
+    if unchanged:
+        tail.append(f"{unchanged} diagnostics on lines the range does not change not judged: this clang-tidy is newer "
                     "than CI's, so run CI's pinned version to see them")
     if detail:
         return Result("clang-tidy", "fail", detail[:FIRST_LINES] + notes + tail)
@@ -410,7 +433,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     if pins:
         results.append(pins)
     if tidy:
-        results.append(tidy_check(repo, changed_files(run, repo, base, head), run, env, compile_db, soft))
+        results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
     return results
 
 

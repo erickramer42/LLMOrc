@@ -234,20 +234,39 @@ class Tidy(unittest.TestCase):
         self.assertEqual([d for d in result.detail if "warning" in d], [warn.strip()])
         self.assertIn("size checks not judged here (1 lines)", result.detail[-1])
 
-    def test_a_newer_clang_tidy_judges_only_the_files_the_range_changes(self):
+    def test_a_newer_clang_tidy_judges_only_the_lines_the_range_changes(self):
         own = "E:/x/core/src/a.cpp:3:1: warning: bad [bugprone-x]"
+        kept = "E:/x/core/src/a.cpp:40:1: warning: newer rule [portability-y]"
         other = "E:/x/core/src/h.h:173:1: warning: newer rule [portability-y]"
-        cases = [("CI's version judges every file", "22.1.8", [own, other], False),
-                 ("a newer one only the changed files", "23.1.4", [own], True)]
+        patch = "\n".join(["diff --git a/core/src/a.cpp b/core/src/a.cpp", "--- a/core/src/a.cpp",
+                           "+++ b/core/src/a.cpp", "@@ -2,0 +3,2 @@", "+int x;", "+int y;", ""])
+        cases = [("CI's version judges every line", "22.1.8", [own, kept, other], False),
+                 ("a newer one only the changed lines", "23.1.4", [own], True)]
         for name, version, failing, noted in cases:
             with self.subTest(name):
-                fake = FakeRun(changed=["core/src/a.cpp"], tidy_version=version,
-                               tidy_out={"core/src/a.cpp": (1, f"{own}\n{other}\n")})
+                fake = FakeRun(changed=["core/src/a.cpp"], tidy_version=version, patch=patch,
+                               tidy_out={"core/src/a.cpp": (1, f"{own}\n{kept}\n{other}\n")})
                 result = self.tidy(self.repo(), fake)
                 self.assertEqual(result.status, "fail")
                 self.assertEqual(sorted(d for d in result.detail if ": warning: " in d), sorted(failing))
-                self.assertEqual(any("1 lines in files the range does not change" in d for d in result.detail),
+                self.assertEqual(any("2 diagnostics on lines the range does not change" in d for d in result.detail),
                                  noted)
+
+    def test_a_linked_worktree_without_the_venv_uses_the_main_worktrees(self):
+        tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        main, lane = tmp / "main", tmp / "lane"
+        main.mkdir()
+        git(main, "init", "-q", "-b", "main")
+        git(main, "commit", "-q", "--allow-empty", "-m", "base")
+        git(main, "worktree", "add", "-q", "-b", "lane", str(lane))
+        venv = main / precheck.VENV_TIDY[1]
+        venv.parent.mkdir(parents=True)
+        venv.write_text("", encoding="utf-8")
+        found = precheck._tidy_binary(str(lane), {"PATH": ""}, precheck.run_process)
+        self.assertEqual(Path(found or "").resolve(), venv.resolve())
+        pinned = {"PATH": "", "CLANG_TIDY": "pinned"}
+        self.assertEqual(precheck._tidy_binary(str(lane), pinned, precheck.run_process), "pinned")
 
     def test_a_crash_without_a_diagnostic_fails(self):
         fake = FakeRun(changed=["core/src/a.cpp"], tidy_out={"core/src/a.cpp": (3, "boom")})
