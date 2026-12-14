@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+from agent_tools import stale_pins
+
 WORKFLOW = ".github/workflows/ci.yml"
 TIDY_SCRIPT = "scripts/tidy.sh"
 TIDY_PIN = ".github/clang-tidy-requirements.txt"
@@ -363,6 +365,12 @@ def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[st
     return Result("clang-tidy", "pass", notes + tail)
 
 
+def stale_check(repo: str, base: str, head: str, run: Runner) -> Optional[Result]:
+    """A warning naming each test line that still holds a literal the range removed; None when none does."""
+    stale = stale_pins.find(lambda args: run(["git", "--no-optional-locks", "-C", repo, *args], repo, None), base, head)
+    return Result("stale-pins", "warn", stale_pins.describe(stale)) if stale.hits else None
+
+
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
           compile_db: str = "", soft: bool = False) -> List[Result]:
     env = dict(os.environ) if env is None else env
@@ -375,6 +383,9 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     for name, argv in commands:
         code, out = run(argv, repo, None)
         results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
+    pins = stale_check(repo, base, head, run)
+    if pins:
+        results.append(pins)
     if tidy:
         results.append(tidy_check(repo, changed_files(run, repo, base, head), run, env, compile_db, soft))
     return results

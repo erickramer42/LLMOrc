@@ -5,7 +5,7 @@ import re
 from pathlib import PurePosixPath
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from agent_tools import where
+from agent_tools import stale_pins, where
 from agent_tools.logtext import shorten
 
 HEADER_LINES = 40
@@ -48,6 +48,7 @@ class Answer(NamedTuple):
     ctest: List[str]
     pytest: List[str]
     unregistered: Dict[str, List[str]]
+    stale: stale_pins.Stale = stale_pins.NONE
 
 
 def _run(repo: str, args: List[str]) -> str:
@@ -254,7 +255,17 @@ def find(repo: str, spec: str) -> Answer:
             if not c.pytest and suite not in reg.suites:
                 unregistered.setdefault(suite, []).append(f.path)
     return Answer(base, head, files, ctest, pytest,
-                  {k: list(dict.fromkeys(v)) for k, v in unregistered.items()})
+                  {k: list(dict.fromkeys(v)) for k, v in unregistered.items()}, _stale(repo, base, head))
+
+
+def _stale(repo: str, base: str, head: str) -> stale_pins.Stale:
+    def git(args: List[str]) -> Tuple[int, str]:
+        try:
+            out = where._git(repo, args)
+        except where.WhereError:
+            return 1, ""
+        return out.returncode, out.stdout.decode("utf-8", "replace")
+    return stale_pins.find(git, base, head)
 
 
 def _pattern(name: str) -> Tuple[str, bool]:
@@ -312,6 +323,9 @@ def describe(answer: Answer) -> Tuple[List[str], List[str]]:
     if answer.unregistered:
         head.append(_list_line("named, but no TEST macro or add_test registers the suite: ", [
             f"{suite} ({', '.join(paths[:2])})" for suite, paths in answer.unregistered.items()]))
+    if answer.stale.hits:
+        head.append(_list_line("old literal still in a test: ", [
+            f"{h.path}:{h.line} {h.literal!r}" for h in answer.stale.hits]))
     if none:
         head.append(_list_line("no test named for: ", [f.path for f in none]))
     body = [f"  {f.path}: Testing: {shorten(f.header, HEADER_CHARS)}" for f in none if f.header]
@@ -323,6 +337,7 @@ def as_json(answer: Answer) -> dict:
     return {"base": answer.base, "head": answer.head,
             "ctest_regex": ctest_regex(answer.ctest), "ctest": answer.ctest,
             "pytest": answer.pytest, "unregistered": answer.unregistered,
+            "stale_pins": [h._asdict() for h in answer.stale.hits],
             "files": [{"path": f.path, "status": f.status,
                        "ctest": [c.name for c in f.cites if not c.pytest],
                        "pytest": [c.name for c in f.cites if c.pytest],

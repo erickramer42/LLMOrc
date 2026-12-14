@@ -28,8 +28,9 @@ def fixture(name: str) -> str:
 class FakeRun:
     """A runner: git answers the range and the changed files, scripts and clang-tidy answer from a table."""
 
-    def __init__(self, changed=(), head=HEAD, scripts=None, tidy_version="22.1.8", tidy_out=None, behind=None):
-        self.behind = behind
+    def __init__(self, changed=(), head=HEAD, scripts=None, tidy_version="22.1.8", tidy_out=None, behind=None, patch="",
+                 grep=""):
+        self.behind, self.patch, self.grep = behind, patch, grep
         self.changed, self.head, self.scripts = list(changed), head, scripts or {}
         self.tidy_version, self.tidy_out, self.calls = tidy_version, tidy_out or {}, []
 
@@ -50,6 +51,10 @@ class FakeRun:
                 ref = args[2].split("^")[0]
                 known = {"base": BASE, "head": HEAD, "origin/base": FRESH, BASE: BASE, HEAD: HEAD}
                 return 0, (self.head if ref == "HEAD" else known.get(ref, "?")) + "\n"
+            if args[0] == "diff" and "-U0" in args:
+                return 0, self.patch
+            if args[0] == "grep":
+                return (0, self.grep) if self.grep else (1, "")
             if args[0] == "diff":
                 return 0, "".join(f"{p}\0" for p in self.changed)
         if argv[0].endswith("clang-tidy"):
@@ -146,6 +151,22 @@ class Scripts(unittest.TestCase):
         self.assertIn("  line 0", text)
         self.assertIn("  ... 3 more lines", text)
         self.assertNotIn("  line 8", text)
+
+    def test_a_test_line_holding_a_removed_literal_warns_and_does_not_fail(self):
+        patch = "\n".join(["diff --git a/core/p.h b/core/p.h", "--- a/core/p.h", "+++ b/core/p.h", "@@ -1 +1 @@",
+                           '-w = "a time in ms from 0 to 1000";', '+w = "a time in ms from 0 to 60000";', ""])
+        row = f'{HEAD}:tests/test_socketcan_clock.cpp:159:    EXPECT_NE(c.detail.find("a time in ms from 0 to 1000"), 1)\n'
+        for name, fake, warned in (("a pin left", FakeRun(patch=patch, grep=row), True),
+                                   ("no test holds it", FakeRun(patch=patch), False),
+                                   ("nothing removed", FakeRun(grep=row), False)):
+            with self.subTest(name):
+                results = self.repo.check(fake)
+                self.assertFalse(precheck.failed(results))
+                self.assertEqual(any(r.status == "warn" for r in results), warned)
+        text = precheck.describe(self.repo.check(FakeRun(patch=patch, grep=row)))
+        self.assertIn("stale-pins: warn", text)
+        self.assertTrue(any(line.startswith("  tests/test_socketcan_clock.cpp:159: old 'a time in ms from 0 to 1000'")
+                            for line in text))
 
     def test_the_scripts_run_from_the_checkout_and_the_range_reaches_comment_check(self):
         fake = FakeRun()

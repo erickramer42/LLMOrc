@@ -194,6 +194,22 @@ class AffectedTest(RepoCase):
                           "python/tests/test_session.py": ("D", [], [])})
         self.assertEqual(answer["version"], cli.VERSION)
 
+    def test_an_old_literal_a_test_still_holds_is_listed_and_a_new_one_is_not(self):
+        old, new = 'needs a count from 1 to 15', 'needs a count from 1 to 99'
+        base = commit(self.root, {"src/msg.cpp": f'const char* m = "{old}";\n',
+                                  "tests/test_msg.cpp": f'find("{old}");\n',
+                                  "tests/linux/test_vcan.cpp": f'find("{old}");\n'})
+        head = commit(self.root, {"src/msg.cpp": f'const char* m = "{new}";\n',
+                                  "tests/test_msg.cpp": f'find("{new}");\n'})
+        answer = self.affected(f"{base}..{head}")
+        self.assertEqual([(h.path, h.line) for h in answer.stale.hits], [("tests/linux/test_vcan.cpp", 1)])
+        lines, _ = affected.describe(answer)
+        self.assertIn(f"old literal still in a test: tests/linux/test_vcan.cpp:1 '{old}'", lines)
+        _, out, _ = call("affected", f"{base}..{head}", "--repo", str(self.root), "--json")
+        self.assertEqual(json.loads(out)["stale_pins"][0]["path"], "tests/linux/test_vcan.cpp")
+        quiet = commit(self.root, {"README.md": "# x\n"})
+        self.assertEqual(self.affected(f"{head}..{quiet}").stale.hits, [])
+
     def test_exit_0_when_every_file_names_a_test(self):
         head = commit(self.root, touched({"app/relay.cpp": BASE["app/relay.cpp"]}))
         status, out, _ = call("affected", f"{self.base}..{head}", "--repo", str(self.root))

@@ -2,3 +2,5 @@ profiles/** text eol=lf
 examples/** text eol=lf
 docs/fixtures/toy/** text eol=lf
 docs/fixtures/agent_run_remote/** binary
+docs/fixtures/agent_stale_pins/** text eol=lf
+docs/fixtures/agent_stale_pins/*.diff -whitespace

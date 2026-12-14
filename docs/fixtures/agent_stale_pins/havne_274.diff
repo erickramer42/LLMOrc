@@ -1,0 +1,140 @@
+diff --git a/changelog.d/feat-gap-long-period.txt b/changelog.d/feat-gap-long-period.txt
+new file mode 100644
+index 00000000..cd287784
+--- /dev/null
++++ b/changelog.d/feat-gap-long-period.txt
+@@ -0,0 +1,2 @@
++### Added
++- `?gap=` takes up to 60000 ms (it stopped at 1000), so one read loop can run a slow period, such as one request every few seconds.
+diff --git a/core/src/request_params.h b/core/src/request_params.h
+index 7f7c61fd..e02bb64a 100644
+--- a/core/src/request_params.h
++++ b/core/src/request_params.h
+@@ -43,7 +43,7 @@ struct request_params {
+ };
+ 
+ /* The most ?gap= takes, in ms */
+-constexpr unsigned long ECUIO_REQUEST_GAP_MAX_MS = 1000;
++constexpr unsigned long ECUIO_REQUEST_GAP_MAX_MS = 60000;
+ 
+ /* The most ?packframes= takes: ELM327's count digit stops at 15 */
+ constexpr unsigned long ECUIO_REQUEST_PACK_FRAMES_MAX = 15;
+@@ -117,8 +117,6 @@ inline bool ecuio_parse_number(const char* s, size_t len,
+  *   scan     turns or first: uds-generic's DID scan taking turns with
+  *            the rotation (the default), or asked back to back with the
+  *            rotation waiting until it ends (ADR-0020)
+- *   gap      0..1000, decimal ms: the least time between the starts of
+- *            two requests on a channel (the engine's floor)
+  *   session  01 or 03: uds-generic reads in the default session (01, the
+  *            default: no session request at all) or enters the extended
+  *            one first (ADR-0060); never 02
+@@ -183,7 +181,7 @@ inline bool ecuio_request_param(const ecuio_uri::param& q, request_params* p,
+                          (q.val[1] == 'x' || q.val[1] == 'X');
+         if (hex || !ecuio_parse_number(q.val, q.val_len, &v) ||
+             v > ECUIO_REQUEST_GAP_MAX_MS) {
+-            *wanted = "a time in ms from 0 to 1000";
++            *wanted = "a time in ms from 0 to 60000";
+         } else {
+             p->gap_us = static_cast<int64_t>(v) * 1000;
+         }
+diff --git a/docs/addresses.md b/docs/addresses.md
+index faae279e..7465b563 100644
+--- a/docs/addresses.md
++++ b/docs/addresses.md
+@@ -236,7 +236,7 @@ These apply to `elm327://`, `j2534://` and a requesting `socketcan://`.
+ | `pack` | `0` or `1` | 1 | Ask several Service 01 PIDs in one request. Only with the probe on; `0` asks one per request. |
+ | `packframes` | 1 to 15 | no limit | The most CAN frames a packed reply may take (`1` packs only what fits one frame). Refused with `pack=0`, `probe=0` or `poll=`. |
+ | `scan` | `turns` or `first` | `turns` | With `uds-generic` ranges: `turns` alternates the scan with the polled DIDs, `first` scans fully before polling. `first` is refused with any other profile. |
+-| `gap` | `0` to `1000`, decimal ms | the transport's floor (5 ms on `j2534://`, 20 ms on `elm327://` and `socketcan://`) | The least time between the starts of two requests on a channel. |
++| `gap` | `0` to `60000`, decimal ms | the transport's floor (5 ms on `j2534://`, 20 ms on `elm327://` and `socketcan://`) | The least time between the starts of two requests on a channel. |
+ | `hold` | `0` or `1` | 1 | `j2534://` only, two or more modules: no other module is asked while one's reply comes in segments. A reading a module has never answered stops holding the others after two unanswered waits, but for every eighth ask. `0` turns it off. |
+ | `session` | `01` or `03` | `01` | With `uds-generic`: `03` enters the extended session before the reads, keeps it alive and returns to the default at the end; a module that refuses it is read in the default session, the refusal named. `01` sends no session request. `03` is refused with any other profile. `3` and `0x03` are `03`. |
+ | `keepalive_ms` | 500 to 4500 | 2000 | Time with nothing sent before a tester-present goes out; a module with readings due sends none. Needs `session=03`. |
+diff --git a/docs/elm327.md b/docs/elm327.md
+index d79315a6..3169d2cb 100644
+--- a/docs/elm327.md
++++ b/docs/elm327.md
+@@ -45,7 +45,7 @@ kind they run on. Tests replace the opener with
+ ```
+ elm327://<port>[?profile=…][&did=…][&baud=500000|250000][&serial=300..4000000]
+                [&filter=…][&txid=…][&poll=…][&probe=0|1][&identify=0|1]
+-               [&diagnose=0|1][&pack=0|1][&packframes=1..15][&scan=turns|first][&gap=0..1000]
++               [&diagnose=0|1][&pack=0|1][&packframes=1..15][&scan=turns|first][&gap=0..60000]
+                [&session=01|03][&keepalive_ms=500..4500]
+                [&protocol=can|auto|j1850pwm|j1850vpw|iso9141|kwp5baud|kwpfast]
+ ```
+diff --git a/docs/j2534.md b/docs/j2534.md
+index debf6e69..2441a6d2 100644
+--- a/docs/j2534.md
++++ b/docs/j2534.md
+@@ -53,7 +53,7 @@ j2534://[<selector>][?<param>=<value>[&<param>=<value>...]]
+ | `packframes` | `1` to `15` | The most CAN frames a pack's reply may take; absent, no limit. Refused with `pack=0`, `probe=0` or `poll=`. |
+ | `hold` | `0` or `1` | With two or more modules, on by default: no other module is asked while one's reply comes in segments, since the VX loses replies then ([Known Issue #42](../README.md), [ADR-0065](adr/app.md)). `0` for an adapter that doesn't. |
+ | `scan` | `turns` or `first` | `uds-generic`'s DID scan: `turns` (default) alternates with the rotation, `first` runs it back to back ([ADR-0020](adr/requests.md)). Other profiles refuse `first`. |
+-| `gap` | `0`-`1000`, ms | The floor between the starts of two requests on a channel, 5 ms without it. |
++| `gap` | `0`-`60000`, ms | The floor between the starts of two requests on a channel, 5 ms without it. |
+ | `session` | `01` or `03` | `uds-generic` reads in the default session (`01`) or enters the extended one first ([ADR-0060](adr/requests.md)). Other profiles refuse `03`. |
+ | `keepalive_ms` | `500` to `4500` | Tester present after this long without a request; default 2000. Needs `session=03`. |
+ | `profile` | Name, 1-63 chars | Profile override ([ADR-0013](adr/signals.md)), validated in `ecuio_session_create` before the transport attaches. |
+diff --git a/tests/test_elm327_session_uri.cpp b/tests/test_elm327_session_uri.cpp
+index 1fb91030..5b33507d 100644
+--- a/tests/test_elm327_session_uri.cpp
++++ b/tests/test_elm327_session_uri.cpp
+@@ -26,8 +26,8 @@ TEST_F(Elm327SessionTest, RefusalsNameTheirCause)
+          "elm327:// takes no query key 'flags', only baud, serial, filter, "
+          "txid, poll, probe, identify, diagnose, pack, scan, gap, profile, "
+          "did, session, keepalive_ms, packframes and protocol"},
+-        {uri("?gap=1001"), ECUIO_ERR_BAD_URI,
+-         "?gap= needs a time in ms from 0 to 1000, not '1001'"},
++        {uri("?gap=60001"), ECUIO_ERR_BAD_URI,
++         "?gap= needs a time in ms from 0 to 60000, not '60001'"},
+         {uri("?packframes=0"), ECUIO_ERR_BAD_URI,
+          "?packframes= needs a frame count from 1 to 15, not '0'"},
+         {uri("?pack=0&packframes=1"), ECUIO_ERR_BAD_URI,
+diff --git a/tests/test_j2534_stream.cpp b/tests/test_j2534_stream.cpp
+index d5280480..cc89050c 100644
+--- a/tests/test_j2534_stream.cpp
++++ b/tests/test_j2534_stream.cpp
+@@ -112,7 +112,7 @@ TEST_F(J2534QueryParamTest, MalformedQueriesRejectedAtSessionCreate)
+             "?pack=on",
+             "?gap=",
+             "?gap=-1",
+-            "?gap=1001",
++            "?gap=60001",
+             "?gap=0x5",
+             "?gap=1.5",
+             "?gap=5ms",
+diff --git a/tests/test_request_table.cpp b/tests/test_request_table.cpp
+index 912549ba..940446b6 100644
+--- a/tests/test_request_table.cpp
++++ b/tests/test_request_table.cpp
+@@ -2,6 +2,7 @@
+ #include <gtest/gtest.h>
+ 
+ #include "../core/src/request_engine.h"
++#include "../core/src/request_params.h"
+ 
+ #include <ecuio/signal_sets.h>
+ 
+@@ -417,3 +418,21 @@ TEST(RequestTableTest, ATableAskedWholeGivesEachRequestItsRowAsItJoins)
+         }
+     }
+ }
++
++TEST(RequestGapTest, TheLongestPeriodIsTakenAndOneMoreIsRefused)
++{
++    struct Case {
++        const char* val;
++        bool taken;
++        int64_t gap_us;
++    };
++    for (const Case& c : {Case{"60000", true, 60000 * kMs},
++                          Case{"60001", false, -1}}) {
++        ecuio_uri::param q = {"gap", 3, c.val, strlen(c.val)};
++        request_params p;
++        const char* wanted = nullptr;
++        EXPECT_TRUE(ecuio_request_param(q, &p, &wanted)) << c.val;
++        EXPECT_EQ(wanted == nullptr, c.taken) << c.val;
++        EXPECT_EQ(p.gap_us, c.gap_us) << c.val;
++    }
++}
