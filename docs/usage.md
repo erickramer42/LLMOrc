@@ -112,7 +112,7 @@ Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 
 ```sh
 python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews
 python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post a read of a pull request
-python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files
+python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files, or a head the approval carries to across a merge of main (ADR-0095)
 python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on; an approved head with no auto-merge set is the owner's (ADR-0034); a failed check also red on main is labeled main's (ADR-0082)
 python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json] [--main-ref REF] [--escape-labels FILE]   # posted reviews, blockers and how they ended, cost, waits, lapsed reads, and later fix commits that touch an approved pull request's lines (fetches origin/<branch> first; candidates; escapes only from the labels file, labeled per pull request and fix)
 python -m tasks pr-watch-health --project <name>             # exit 1 with the problems

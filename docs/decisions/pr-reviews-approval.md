@@ -1,6 +1,6 @@
 # Pull Request Approval at Green
 
-How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, how a red main is told apart from the author's red, and how a settled comment settles a held blocker.
+How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, how a red main is told apart from the author's red, how a settled comment settles a held blocker, and when an approval carries across a merge of main.
 
 ## ADR-0044: Approve at Green After a Hand Check
 
@@ -265,3 +265,36 @@ answered concerns and replaces neither: a model's label and an author's prose st
 Each form's pass and fail, the owner and author check, the comment settled once, the carry and its end when the lines
 change, the rule file in the next read's files and the not-done read are seen to fail with their code removed. The
 reader's prompt is unchanged; `review_rules` `r15`.
+
+## ADR-0095: An Approval Carries Across a Merge of Main
+
+Status: Accepted
+Date: 2026-12-14
+Supersedes: ADR-0013
+
+Main's ruleset dismisses an approval at every push, so a merge of main cost #292 13 hours. At a new head, `pr-reapprove`
+(and `pr-watch` before it posts a read) carries the APPROVE at the nearest earlier head the new head descends from
+(ADR-0013), on a `safety` or `abi` pull request too, when the commits since only bring the base branch in.
+`tasks/pr_carry.py` decides, through the project's clone and pr_github's client.
+
+- **At once.** Every commit since the approved head that the base branch lacks is a merge whose `git show
+  --remerge-diff` is empty or names only `carry_paths` files (`projects.json`, by default `docs/**` and `changelog.d/**`),
+  or a commit changing only such files. The review names the approved head, the merges and files, and the checks.
+- **After a read of the resolution.** When one merge's remerge-diff names other files and that merge is the head,
+  `pr-watch` posts a delta `large_diff_read` from a commit of git's own merge of its parents (`git merge-tree
+  --write-tree`, conflict markers and all) to the head, with the findings that stood at the approval, posted `ahead` so
+  a worker claims it before the other pull request reads. A review of it that decides APPROVE posts as the carried
+  approval, naming the approved head and the files resolved, without the label holds of ADR-0024 and ADR-0035; a
+  blocker, or a failed, empty or unnamed-files read, takes the normal path.
+- **Anything else takes the normal read:** a commit changing another file, a resolution before the head, a merge of
+  more than two parents, no commit the base branch lacks. ADR-0013's fix commit route needs commits with no merge, so a
+  conflicted merge of concern files alone gets its resolution read.
+
+**Fail closed.** No carry, and the normal read, when git fails or a commit does not resolve, or when a review GitHub
+lists at the approved head requests changes or was dismissed, except an approval a push made stale (its
+`review_dismissed` event names the push as `dismissal_commit_id`; a dismissal by hand has none) and a REQUEST_CHANGES
+this account dismissed (`pr_dismiss`). The reviews are read again before a resolution read's carried approval posts; a
+refusal then replaces the read with a fresh full one. A red or pending check holds every re-approval.
+
+Tests on a scratch clone and a fake gh cover each route, refusal and check above, and the `pr-watch` lines; each is seen
+to fail with its code removed.

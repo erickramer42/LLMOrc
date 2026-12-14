@@ -102,7 +102,8 @@ def _board_parsers(sub) -> None:
 def _pr_parsers(sub) -> None:
     ps = sub.add_parser("pr-submit", help="Post a read of a pull request's change")
     pv = sub.add_parser("pr-review", help="Post a pull request's checked read as a review")
-    pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files")
+    pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files, "
+                        "or a head the approval carries to across a merge of main")
     for p in (ps, pv, pa):
         p.add_argument("--project", required=True)
         p.add_argument("--pr", type=int, required=True)

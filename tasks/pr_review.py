@@ -8,8 +8,8 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from tasks import (kinds, pr_answers, pr_escalate, pr_hand_check, pr_pair, pr_rules, pr_settled,
-                   pr_verify)
+from tasks import (kinds, pr_answers, pr_carry, pr_escalate, pr_hand_check, pr_pair, pr_rules,
+                   pr_settled, pr_verify)
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.pr_rules import pr_records
@@ -496,13 +496,13 @@ def unanswered(board: Board, proj: Project, record: dict) -> Optional[str]:
 
 def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
     """The record's earlier reads with its own added, when its read failed or
-    was withdrawn before any review, or is done but unanswered, and the head
-    has fresh reads left."""
+    was withdrawn before any review, or is done but unanswered or its carry
+    refused (ADR-0095), and the head has fresh reads left."""
     at = f"#{record['pr']} at {record['head'][:12]}"
     if record.get("review") or not record.get("task_id"):
         raise TaskError(f"{at} already has a review")
     view = {**board.peek(record["task_id"]), "state": pr_pair.state(board, record)}
-    cannot = unanswered(board, proj, record)
+    cannot = unanswered(board, proj, record) or (record.get("carry") or {}).get("refused")
     if view["state"] not in (FAILED, WITHDRAWN) and not cannot:
         raise TaskError(f"{at}: read {record['task_id']} is {view['state']}; only a failed, "
                         "withdrawn or unanswered read is replaced")
@@ -647,7 +647,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     safety or abi read in part; one by hand also lifts that of files the note left unnamed
     (ADR-0054). A comment reason turns an APPROVE into a COMMENT that states it, and never
     raises an event. With require_checks, an APPROVE waits within `wait` for every check to
-    pass, raising NotGreen instead when one fails, is pending or none ran."""
+    pass, raising NotGreen instead when one fails, is pending or none ran. An approval a
+    resolution read carries (pr_carry.approval) skips the label holds."""
     if comment is not None and not comment.strip():
         raise TaskError("--comment needs the reason this is not an approval")
     until = time.monotonic() + wait
@@ -679,7 +680,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         return {**record, "state": view["state"], **({"hand_waiting": waits} if waits else {})}
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
-    event, why, in_part, owner = _label_holds(view, labels, event, why,
+    carried = pr_carry.approval(board, gh, number, record) if event == APPROVE else []
+    event, why, in_part, owner = _label_holds(view, [] if carried else labels, event, why,
                                               [i["finding"] for i, _ in checked],
                                               gone + dropped, bool(hand) and not missing,
                                               record.get("read") == "delta")
@@ -699,7 +701,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     rows["seen"] = pr_rules.last_followups(proj.github,
                                            [r for _, r in pr_records(board, proj.github, number)])
     extra = (pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
-             + pr_rules.unread_lines(view, why))
+             + pr_rules.unread_lines(view, why) + carried)
     record["review"] = _post(gh, proj, number, head, event,
                              render(view, event, why, show, checked, gone, extra, reread, kept))
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)

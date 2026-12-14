@@ -226,11 +226,13 @@ class Board:
     # Submitters
 
     def submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli",
-               workers: Optional[List[str]] = None) -> dict:
-        return self._submit(kind, project, commit, payload, caller, workers)
+               workers: Optional[List[str]] = None, ahead: bool = False) -> dict:
+        """Posts a task; one posted ahead is claimed before the reads beside it (_claim_order)."""
+        return self._submit(kind, project, commit, payload, caller, workers, ahead=ahead)
 
     def _submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli",
-                workers: Optional[List[str]] = None, part: Optional[dict] = None) -> dict:
+                workers: Optional[List[str]] = None, part: Optional[dict] = None,
+                ahead: bool = False) -> dict:
         workers = _patterns(workers)
         if kind not in kinds.KINDS:
             raise TaskError(f"no task kind {kind!r}; kinds: {', '.join(kinds.KINDS)}")
@@ -265,6 +267,8 @@ class Board:
                          "caller_tokens": None, "claim_chars": 0, "worker_chars": 0}}
         if context:
             task["context"] = context
+        if ahead:
+            task["ahead"] = True
         if proj.comments_forbidden():
             task["comments"] = "forbidden"
         if part:

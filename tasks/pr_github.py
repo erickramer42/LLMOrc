@@ -347,6 +347,19 @@ class GitHub:
                 return out
             page += 1
 
+    def dismissals(self, number: int) -> Dict[int, dict]:
+        """Each review dismissal on the pull request's timeline, by review id:
+        the review's state, the message and dismissal_commit_id, the push
+        that made it stale (None when a person dismissed it)."""
+        out, page = {}, 1
+        while True:
+            got = self._api(f"issues/{number}/timeline?per_page=100&page={page}") or []
+            out.update({int(e["dismissed_review"]["review_id"]): e["dismissed_review"]
+                        for e in got if e.get("event") == "review_dismissed"})
+            if len(got) < 100:
+                return out
+            page += 1
+
     def dismiss_review(self, number: int, review_id: int, message: str) -> None:
         self._api(f"pulls/{number}/reviews/{int(review_id)}/dismissals", "PUT",
                   {"message": message, "event": "DISMISS"})

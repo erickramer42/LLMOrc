@@ -9,7 +9,8 @@ from tasks import (pr_actions, pr_dismiss, pr_full_read, pr_hand_check, pr_notif
                    pr_reapprove, pr_reread, pr_review, pr_settle, pr_verify)
 from tasks.board import CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError
 from tasks.pr_github import GitHub, NotGreen
-from tasks.pr_reapprove import NotEligible
+from tasks.pr_carry import NoCarry
+from tasks.pr_reapprove import NotEligible, Resolution
 from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
 
@@ -163,6 +164,11 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                                hand_gate=proj.hand_check_blockers)
     except NotGreen as exc:
         return _not_green("the approval", exc)
+    except NoCarry as exc:
+        record["carry"]["refused"] = str(exc)
+        pr_review._save(path, record)
+        out = pr_review.submit(board, proj.name, number, gh, fresh=True)
+        return _submitted(out, head) + f", replacing {record['task_id']} ({exc})"
     if out.get("hand_waiting"):
         return pr_hand_check.waiting_line(out["hand_waiting"], head)
     return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
@@ -231,6 +237,13 @@ def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -
                 + _noted(out) + note)
     except NotGreen as exc:
         return _not_green("a re-approval", exc) + note
+    except Resolution as found:
+        try:
+            out = pr_reapprove.submit_resolution(board, proj.name, number, gh, found)
+            return (f"submitted: resolution read {out['task_id']} at {head[:12]}, carrying the "
+                    f"approval at {found.prior['head'][:12]}" + note)
+        except (TaskError, ProjectError) as exc:
+            note += f" (no resolution read: {exc})"
     except NotEligible:
         pass
     settling = pr_settle.wait(board, proj, gh, number, head, first_seen)

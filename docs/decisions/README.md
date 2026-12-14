@@ -58,7 +58,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
-How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, how a red main is told apart from the author's red, and how a settled comment settles a held blocker.
+How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, how a red main is told apart from the author's red, how a settled comment settles a held blocker, and when an approval carries across a merge of main.
 
 - Approve at Green After a Hand Check (0044)
 - Approve at Green Watches Until the Checks Settle (0048)
@@ -66,6 +66,7 @@ How `scripts/approve_at_green.py` approves a hand-checked head once its checks f
 - A Red Main Is Announced Once and Told Apart From the Author's Red (0082)
 - GitHub Webhook Events Run the Standalone Hooks, the Poll Is the Fallback (0085)
 - A Settled Comment Settles a Blocker With No Session Online, Only When Code Verifies It (0094)
+- An Approval Carries Across a Merge of Main (0095)
 
 ## [MCP Server](mcp-server.md)
 

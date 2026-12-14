@@ -25,6 +25,7 @@ PART_FILES = 4
 PART_LINES = 600
 FOLLOW_UP_PATHS = ("docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**")
 TEST_PATHS = ("tests/**", "test/**")
+CARRY_PATHS = ("docs/**", "changelog.d/**")
 
 
 class ProjectError(ValueError):
@@ -99,6 +100,7 @@ class Project:
     refuse_pr_headings: Tuple[str, ...] = ()
     follow_up_paths: Tuple[str, ...] = FOLLOW_UP_PATHS
     test_paths: Tuple[str, ...] = TEST_PATHS
+    carry_paths: Tuple[str, ...] = CARRY_PATHS
     index_reads: bool = False
     tribunal_shadow: bool = False
     shadow_readers: Tuple[str, ...] = ()
@@ -123,15 +125,20 @@ class Project:
             return False
         return isinstance(spec, dict) and spec.get("comments") == "forbidden"
 
-    def git(self, *args: str, cwd: Optional[Path] = None) -> str:
+    def git(self, *args: str, cwd: Optional[Path] = None, ok: Tuple[int, ...] = (0,)) -> str:
+        """git's output; an exit status other than 0 and ok's is a ProjectError."""
         try:
             # --no-optional-locks: status never rewrites the index of a tree others build in
             out = subprocess.run(["git", "--no-optional-locks", "-C", str(cwd or self.root), *args],
                                  capture_output=True, check=True)
-        except (OSError, subprocess.CalledProcessError) as exc:
-            detail = getattr(exc, "stderr", b"") or b""
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode in ok:
+                return exc.stdout.decode("utf-8", "replace")
+            detail = exc.stderr or b""
             raise ProjectError(f"git {' '.join(args[:2])} failed: "
                                f"{detail.decode('utf-8', 'replace').strip() or exc}") from None
+        except OSError as exc:
+            raise ProjectError(f"git {' '.join(args[:2])} failed: {exc}") from None
         return out.stdout.decode("utf-8", "replace")
 
     def resolve(self, commit: str) -> str:
@@ -343,6 +350,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                                           "follow_up_paths", name),
                    test_paths=_texts(entry.get("test_paths", list(TEST_PATHS)), "test_paths",
                                      name),
+                   carry_paths=_texts(entry.get("carry_paths", list(CARRY_PATHS)), "carry_paths",
+                                      name),
                    index_reads=_flag(entry.get("index_reads", False), "index_reads", name),
                    tribunal_shadow=_flag(entry.get("tribunal_shadow", False), "tribunal_shadow",
                                          name),
