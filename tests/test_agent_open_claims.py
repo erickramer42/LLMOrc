@@ -220,7 +220,8 @@ class CliTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as out:
             status = cli.main(["precheck", "a..b", "--repo", "checkout"])
         self.assertEqual((status, out.getvalue()),
-                         (0, "docs_size: pass\ndocs-cap: warn\n  docs/surrogate.md: 300 lines here\n"))
+                         (0, f"repo: {Path('checkout').resolve().as_posix()}\n"
+                             "docs_size: pass\ndocs-cap: warn\n  docs/surrogate.md: 300 lines here\n"))
         self.assertEqual(called.call_args.args, ("checkout", "a..b", "checkout"))
 
 
