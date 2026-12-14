@@ -3,10 +3,15 @@
 import contextlib
 import io
 import json
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -18,11 +23,17 @@ from agent_tools import precheck  # noqa: E402
 FIXTURES = REPO_ROOT / "docs" / "fixtures" / "agent_precheck"
 HAVNE_CI = REPO_ROOT.parent / "qttune" / ".github" / "workflows" / "ci.yml"
 BASE, HEAD, FRESH = "b" * 40, "a" * 40, "d" * 40
+SURROGATE = "docs/surrogate.md"
 PIN = "clang-tidy==22.1.8 \\\n    --hash=sha256:00\n"
 
 
 def fixture(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+def git(root, *args):
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                   capture_output=True, check=True)
 
 
 class FakeRun:
@@ -363,6 +374,52 @@ class CommandLine(unittest.TestCase):
 
     def test_the_range_defaults_to_origin_main_to_head(self):
         self.assertEqual(cli.parse(["precheck"]).range, "origin/main..HEAD")
+
+    def test_with_no_repo_the_checkout_here_is_read_when_it_is_the_projects(self):
+        tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        main, outside = tmp / "main", tmp / "outside"
+        for path in (main, outside):
+            path.mkdir()
+        git(main, "init", "-q", "-b", "main")
+        git(main, "commit", "-q", "--allow-empty", "-m", "base")
+        git(main, "worktree", "add", "-q", "-b", "lane", str(tmp / "lane"))
+        (tmp / "lane" / "docs").mkdir()
+        (tmp / "lane" / SURROGATE).write_text("x\n" * 304, encoding="utf-8")
+        git(tmp / "lane", "add", "-A")
+        git(tmp / "lane", "commit", "-q", "-m", "doc")
+        for name, origin in (("clone", "git@github.com:O/R.git"), ("other", "https://github.com/o/other")):
+            (tmp / name / "docs").mkdir(parents=True)
+            git(tmp / name, "init", "-q", "-b", "main")
+            git(tmp / name, "remote", "add", "origin", origin)
+            (tmp / name / SURROGATE).write_text("x\n", encoding="utf-8")
+        cases = (("lane", tmp / "lane", tmp / "lane", 1), ("lane/docs", tmp / "lane" / "docs", tmp / "lane", 1),
+                 ("a clone of the origin", tmp / "clone", tmp / "clone", 1),
+                 ("another repository", tmp / "other", main, 0), ("no checkout", outside, main, 0))
+        for label, here, read, status in cases:
+            with self.subTest(label), self.chdir(here):
+                got, out, err = self.run_default(main)
+                self.assertEqual((got, out.splitlines()[0]), (status, f"repo: {read.as_posix()}"), err)
+
+    @contextlib.contextmanager
+    def chdir(self, path):
+        old = os.getcwd()
+        os.chdir(path)
+        try:
+            with mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(path.parent.parent)}):
+                yield
+        finally:
+            os.chdir(old)
+
+    def run_default(self, root):
+        def check(repo, spec, compile_db=""):
+            over = (Path(repo) / SURROGATE).is_file()
+            return [precheck.Result("docs-size", "fail" if over else "pass", [SURROGATE] if over else [])]
+        proj = SimpleNamespace(root=root, github="o/r", name="havne")
+        with mock.patch.object(cli.review, "project", return_value=proj), \
+                mock.patch.object(cli.precheck, "check", side_effect=check), \
+                mock.patch.object(cli.open_claims, "precheck_results", return_value=[]):
+            return self.run_cli("precheck", "--project", "havne", "--compile-db", "x")
 
     def test_json_and_the_exit_status_follow_the_results(self):
         results = [precheck.Result("x", "pass", []), precheck.Result("clang-tidy", "skipped", ["no C++"])]

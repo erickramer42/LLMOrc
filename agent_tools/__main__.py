@@ -667,14 +667,15 @@ def board_command(args) -> int:
 def precheck_command(args) -> int:
     try:
         proj = _precheck_project(args)
-        repo = args.repo or str(proj.root)
+        repo = args.repo or precheck.checkout_here(proj.root, proj.github or "")
         if args.install_hook:
             return _install_hook(args, repo, proj.name)
         compile_db = args.compile_db or (lane_config.precheck(proj).get("compile_db", "") if proj else "")
+        shown = Path(repo).resolve().as_posix()
         if args.pre_push:
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db)
-            print("\n".join(lines))
+            print("\n".join([f"repo: {shown}"] + lines))
             return status
         with lane_status.marked(repo, "range", args.range):
             results = precheck.check(repo, args.range, compile_db=compile_db)
@@ -684,8 +685,8 @@ def precheck_command(args) -> int:
         return 2
     status = 1 if precheck.failed(results) else 0
     if args.json:
-        return _json(precheck.as_json(results), status)
-    print("\n".join(precheck.describe(results)))
+        return _json({"repo": shown} | precheck.as_json(results), status)
+    print("\n".join([f"repo: {shown}"] + precheck.describe(results)))
     return status
 
 

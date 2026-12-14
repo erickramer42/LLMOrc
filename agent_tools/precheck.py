@@ -70,6 +70,29 @@ def _try(run: Runner, repo: str, args: List[str]) -> Optional[str]:
     return out.strip() if code == 0 else None
 
 
+def _origin(run: Runner, repo: str) -> str:
+    url = (_try(run, repo, ["config", "--get", "remote.origin.url"]) or "").rstrip("/")
+    tail = re.sub(r"\.git$", "", url).replace(":", "/").split("/")[-2:]
+    return "/".join(tail).lower() if len(tail) == 2 and all(tail) else ""
+
+
+def _common_dir(run: Runner, repo: str) -> str:
+    found = _try(run, repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    return os.path.normcase(str(Path(found).resolve())) if found else ""
+
+
+def checkout_here(root, github: str = "", here: str = ".", run: Runner = run_process) -> str:
+    """The checkout holding `here` when it is the project's (a worktree of its root, or a clone of its origin), else the root."""
+    top = _try(run, here, ["rev-parse", "--show-toplevel"])
+    if not top:
+        return str(root)
+    common = _common_dir(run, top)
+    if common and common == _common_dir(run, str(root)):
+        return str(Path(top))
+    origin = _origin(run, top)
+    return str(Path(top)) if origin and origin in {github.lower(), _origin(run, str(root))} else str(root)
+
+
 def _fresher(run: Runner, repo: str, ref: str) -> Optional[Tuple[str, int]]:
     """(origin/ref, commits it is ahead) when the local branch ref is strictly behind it; no fetch."""
     remote = f"origin/{ref}"

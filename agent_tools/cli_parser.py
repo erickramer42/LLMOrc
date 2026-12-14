@@ -168,7 +168,8 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     pc.add_argument("range", nargs="?", default="origin/main..HEAD",
                     help="base..head; head is the checkout's HEAD (default origin/main..HEAD)")
     pc.add_argument("--project", help="the projects.json project (default: the one with github)")
-    pc.add_argument("--repo", help="a clone or worktree of the project (default: the project's root)")
+    pc.add_argument("--repo", help="a clone or worktree of the project (default: the one here, else the "
+                                     "project's root)")
     pc.add_argument("--compile-db", help="a compile_commands.json outside the checkout, such as a WSL build's "
                                          "(default: the project's lanes.json precheck.compile_db)")
     pc.add_argument("--install-hook", action="store_true",
