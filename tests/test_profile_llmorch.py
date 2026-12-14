@@ -1,9 +1,12 @@
 """Tests of the llmorch profile: its layers, its drafts and the X13 pilot fixtures' round-1 requests."""
 
+import contextlib
+import io
 import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 for p in (REPO_ROOT, REPO_ROOT / "tests"):
@@ -83,6 +86,38 @@ class PilotRequestTests(unittest.TestCase):
             self.assertNotEqual(setup.layer, "unknown", fixture_id)
             self.assertIn(setup.layer_note, setup.static_section, fixture_id)
             self.assertTrue(setup.reviewer_prompt.startswith(self.profile.reviewer), fixture_id)
+
+
+class CorpusProfileOptionTests(unittest.TestCase):
+    def corpus_main(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            corpus.main(["--manifest", str(MANIFEST), "--profile", str(FOLDER), *argv])
+        return out.getvalue()
+
+    def test_list_names_each_fixture_layer_from_the_profile(self):
+        text = self.corpus_main("list")
+        self.assertNotIn("unknown", text)
+        for layer in ("tasks", "mcp_server", "scripts", "agent_tools"):
+            self.assertIn(layer, text)
+
+    def test_run_hands_the_profile_and_the_fixture_index_to_each_sample(self):
+        calls = []
+
+        def measure(proposal, code_diff, code_context, header_artifact, **kw):
+            calls.append(kw)
+            return {"record_path": "r.json", "blockers": 0, "attempts": 1}
+
+        with mock.patch.object(corpus, "run_round1_review", measure),                 mock.patch.object(corpus, "live_run", contextlib.nullcontext):
+            self.corpus_main("run", "--fixture", PILOT[0], "--runs", "2")
+        self.assertEqual([c["profile"].name for c in calls], ["llmorch", "llmorch"])
+        self.assertEqual({c["corpus_manifest"] for c in calls},
+                         {"docs/fixtures/corpus_llmorc.json"})
+
+    def test_a_folder_that_is_no_profile_is_a_usage_error(self):
+        with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
+            corpus.main(["--manifest", str(MANIFEST), "--profile", str(REPO_ROOT / "docs"), "list"])
+        self.assertEqual(raised.exception.code, 2)
 
 
 if __name__ == "__main__":
