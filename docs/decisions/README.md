@@ -252,9 +252,9 @@ The review pipeline's measurements M-37 to M-47: each prediction as registered, 
 - Computed Facts in the Pack on Corpus v2 (M-46)
 - Concurrent Agent Calls on vLLM (M-47)
 
-## [Measurements 48 and after](measurements-48-59.md)
+## [Measurements 48 to 54](measurements-48-59.md)
 
-The review pipeline's measurements from M-48: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-48 to M-54: each prediction as registered, the result and the decision.
 
 - Fewer Computed Facts in the Pack on Corpus v2 (M-48)
 - Reading a Later Head at Push, Replayed (M-49)
@@ -263,3 +263,9 @@ The review pipeline's measurements from M-48: each prediction as registered, the
 - A Blind Relabel of M-51's Sample, Checking the Shared Bias (M-52)
 - Deterministic Gates on Stored Blockers, Held Out (M-53)
 - The Hosted Blocker Check on Pull Request Reads, Live (M-54)
+
+## [Measurements 55 and after](measurements-55-66.md)
+
+The review pipeline's measurements from M-55: each prediction as registered, the result and the decision.
+
+- A Python Reviewer Profile on This Repository's Own Bugs, Pilot (M-55)

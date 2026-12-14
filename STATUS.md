@@ -30,6 +30,10 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **55th:** a Python reviewer profile on this repository's own bugs,
+  pilot: 5 fixtures holding 6 clear bugs, 5 runs each, reviewer only,
+  gates off; registered, not run
+  ([M-55](docs/decisions/measurements-55-66.md#m-55-a-python-reviewer-profile-on-this-repositorys-own-bugs-pilot)).
 - **54th:** the hosted blocker check on pull request reads, live: 80
   blockers, 14 days or $10 from the day the command is set; labels
   pending.
