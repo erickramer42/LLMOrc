@@ -523,6 +523,8 @@ def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[di
     record["review"]["review_rules"] = REVIEW_RULES
     if rows.get("checks"):
         record["review"]["checks"] = rows["checks"]
+    if rows.get("hand"):
+        record["review"]["hand_checks"] = rows["hand"]
     record["review"]["followups"] = [{k: f.get(k) for k in ("finding", "severity", "file",
                                                             "quote", "claim", "why")}
                                      for f in rows["followups"]]

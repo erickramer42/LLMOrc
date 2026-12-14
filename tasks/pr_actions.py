@@ -37,6 +37,8 @@ STEPS = (
     ("waiting: full read", WORKER, "claim and answer the full read of the files read in part"),
     ("replied:", REVIEWER, "check the author's reply by hand (pr-review --refuted)"),
     ("stopped:", REVIEWER, "decide what follows the withdrawn read"),
+    ("waiting: hand check", REVIEWER,
+     "confirm or refute each blocker by hand (pr-hand-check-waiting, pr-hand-check-blocker)"),
 )
 
 

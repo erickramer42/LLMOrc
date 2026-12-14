@@ -5,8 +5,8 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_notify, pr_pair, pr_reapprove,
-                   pr_reread, pr_review, pr_settle, pr_verify)
+from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_hand_check, pr_notify, pr_pair,
+                   pr_reapprove, pr_reread, pr_review, pr_settle, pr_verify)
 from tasks.board import (CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError,
                          _now)
 from tasks.pr_github import GitHub, NotGreen
@@ -154,9 +154,12 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         out = pr_review.submit(board, proj.name, number, gh, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} (done, not approvable)"
     try:
-        out = pr_review.review(board, proj.name, number, gh, require_checks=True)
+        out = pr_review.review(board, proj.name, number, gh, require_checks=True,
+                               hand_gate=proj.hand_check_blockers)
     except NotGreen as exc:
         return _not_green("the approval", exc)
+    if out.get("hand_waiting"):
+        return pr_hand_check.waiting_line(out["hand_waiting"], head)
     return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
 
 

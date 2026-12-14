@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import List, Optional
 
-from tasks import kinds, pr_github, pr_pair, pr_review, pr_verify
+from tasks import kinds, pr_github, pr_hand_check, pr_pair, pr_review, pr_verify
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.projects import Project
 
@@ -86,7 +86,9 @@ def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: P
         if checking:
             return checking
         out = pr_review.review(board, proj.name, number, gh, require_checks=True,
-                               full_read=True)
+                               full_read=True, hand_gate=proj.hand_check_blockers)
+        if out.get("hand_waiting"):
+            return pr_hand_check.waiting_line(out["hand_waiting"], record["head"])
         out["full_read"]["settled"] = "posted"
         pr_review._save(path, out)
         return (f"posted: {out['review']['event']} at {record['head'][:12]} after full read "

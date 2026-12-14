@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from tasks import kinds, pr_answers, pr_escalate, pr_pair, pr_rules, pr_verify
+from tasks import kinds, pr_answers, pr_escalate, pr_hand_check, pr_pair, pr_rules, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.projects import STDIO, Project, ProjectError, load_project, worker_matches
@@ -613,31 +613,30 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            comment: Optional[str] = None, require_checks: bool = False,
            refuted: Optional[Dict[int, str]] = None,
            reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
-           read_by_hand: Optional[Tuple[List[str], str]] = None, full_read: bool = False) -> dict:
+           read_by_hand: Optional[Tuple[List[str], str]] = None, full_read: bool = False,
+           hand_gate: bool = False) -> dict:
     """Posts the review of the pull request's head once its task is answered;
     before that, returns the task's state. Confirmed findings replace a
     COMMENT posted for them; refuted findings replace a COMMENT or a
     REQUEST_CHANGES, and those refuted earlier at the head stay refuted; a
-    REQUEST_CHANGES stays posted unless a blocker was refuted. A re-read, its
-    task and each (concern, refuting item), replaces either whatever the
-    outcome (pr_reread). A full read by hand, (files or ["all"], how), kept at
-    the head (pr_rules.hand_read), or with full_read the answer of the full
-    read (pr_full_read), replaces the COMMENT of a safety or abi read in part;
-    one by hand also lifts that of files the note left unnamed (ADR-0054). A
-    comment reason turns an APPROVE into a COMMENT that states it, and never
-    raises an event. With require_checks, an APPROVE waits within `wait` for
-    every check to pass, raising NotGreen instead when one fails, is pending or none ran."""
+    REQUEST_CHANGES stays posted unless a blocker was refuted. A blocker a
+    hand check at the head refuted (pr_hand_check) is a concern; with
+    hand_gate, a blocker with no hand check there posts nothing and the
+    record comes back with it in hand_waiting. A re-read, its task and each
+    (concern, refuting item), replaces either whatever the outcome (pr_reread).
+    A full read by hand, (files or ["all"], how), kept at the head (pr_rules.hand_read), or
+    with full_read the answer of the full read (pr_full_read), replaces the COMMENT of a
+    safety or abi read in part; one by hand also lifts that of files the note left unnamed
+    (ADR-0054). A comment reason turns an APPROVE into a COMMENT that states it, and never
+    raises an event. With require_checks, an APPROVE waits within `wait` for every check to
+    pass, raising NotGreen instead when one fails, is pending or none ran."""
     if comment is not None and not comment.strip():
         raise TaskError("--comment needs the reason this is not an approval")
     until = time.monotonic() + wait
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
-    pull = _open_pull(gh, number)
+    pull, path, record = _at_head(board, proj, gh, number)
     head = pull["head"]
-    path = record_path(board, proj.github, number, head)
-    if not path.is_file():
-        raise TaskError(f"no read of #{number} at its head {head[:12]}: run pr-submit")
-    record = json.loads(path.read_text(encoding="utf-8"))
     confirmed, refuted = confirmed or {}, refuted or {}
     if record["review"] and not (confirmed or refuted or reread or read_by_hand or full_read):
         return record
@@ -650,13 +649,14 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     view, rows = pr_verify.apply(board, proj, record, raw, bool(labels), set(confirmed))
     view, gone, kept = pr_rules.refutations(board, view, record, refuted, confirmed)
+    view, rows, waits = pr_hand_check.gate(board, proj.github, record, view, rows, hand_gate)
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
     view, unnamed = pr_rules.lift_unnamed(view, hand)
     dropped = pr_rules.dropped(kept, reread)
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
-    if event is None:
-        return {**record, "state": view["state"]}
+    if event is None or waits:
+        return {**record, "state": view["state"], **({"hand_waiting": waits} if waits else {})}
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
     event, why, in_part, owner = _label_holds(view, labels, event, why,
@@ -687,6 +687,15 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     _note(record, note, escalated, owner)
     _save(path, record)
     return record
+
+
+def _at_head(board: Board, proj: Project, gh: GitHub, number: int) -> Tuple[dict, Path, dict]:
+    """The open pull request, and the path and record of the read at its head."""
+    pull = _open_pull(gh, number)
+    path = record_path(board, proj.github, number, pull["head"])
+    if not path.is_file():
+        raise TaskError(f"no read of #{number} at its head {pull['head'][:12]}: run pr-submit")
+    return pull, path, json.loads(path.read_text(encoding="utf-8"))
 
 
 def _lowered(event: str, why: str, comment: Optional[str]) -> Tuple[str, str]:

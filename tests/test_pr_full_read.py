@@ -13,9 +13,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pr_actions, pr_pair, pr_review, pr_rules, pr_watch  # noqa: E402
+from tasks import kinds, pr_actions, pr_hand_check, pr_pair, pr_review, pr_rules, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_rules import SCOPED  # noqa: E402
+from tasks.projects import load_project  # noqa: E402
 from test_pr_pair import ALPHA, TEXT, item  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_pr_watch import TASK  # noqa: E402
@@ -152,9 +153,15 @@ class FullReadTests(PullTestCase):
         record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
                             .read_text(encoding="utf-8"))
         self.assertEqual((record["read"], record.get("frozen_from")), ("delta", None))
+        self.configure(hand_check_blockers=True)
         self.answer(full, [blocker(), blocker(finding=1, severity="concern",
                                               claim="tick() drops a tick at 10.")],
                     "Read core/a.cpp (full), README.md (full).")
+        self.assertEqual(self.watch(), f"#5 waiting: hand check of 1 blockers at "
+                                       f"{self.head[:12]} (findings {SCOPED})")
+        pr_hand_check.check_blocker(self.board, load_project("demo", self.projects), 5,
+                                    self.head, SCOPED, pr_hand_check.CONFIRMED,
+                                    "count stops at ten", NEW_LINE)
         self.assertEqual(self.watch(), f"#5 posted: REQUEST_CHANGES at {self.head[:12]} after "
                                        f"full read {full}")
         review = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)

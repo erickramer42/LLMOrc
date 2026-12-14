@@ -116,9 +116,8 @@ python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits t
 python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on; a failed check also red on main is labeled main's (ADR-0082)
 python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json] [--main-ref REF] [--escape-labels FILE]   # posted reviews, blockers and how they ended, cost, waits, lapsed reads, and later fix commits that touch an approved pull request's lines (fetches origin/<branch> first; candidates; escapes only from the labels file, labeled per pull request and fix)
 python -m tasks pr-watch-health --project <name>             # exit 1 with the problems
-python -m tasks pr-review --project <name> --pr <n> --refuted "N=how"        # a finding shown wrong by hand
-python -m tasks pr-review --project <name> --pr <n> --read-in-full all --how "..."
-python -m tasks pr-review --project <name> --pr <n> --confirmed "N=how" | --comment "reason"
+python -m tasks pr-review --project <name> --pr <n> --refuted "N=how" | --confirmed "N=how" | --comment "reason" | --read-in-full all --how "..."
+python -m tasks pr-hand-check-blocker --project <name> --pr <n> --head <sha> --finding N --confirm|--refute --reason "..." --quote "<code>" [--file F]   # a blocker pr-watch holds, checked by hand; pr-hand-check-waiting --project <name> lists them
 python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap; worker-pool-health: exit 1 with the problems, the budget line
 python -m tasks lumo-keeper launch|status|once|watch [--config F] [--dry-run]   # keep the Lumo desktop app working the board: launch with a loopback debug port, nudge a stalled chat by rule, kill switch keeper/STOP (ADR-0089)

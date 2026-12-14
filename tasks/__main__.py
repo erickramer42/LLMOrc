@@ -124,12 +124,27 @@ def _pr_parsers(sub) -> None:
                          "(ADR-0013, ADR-0054)")
     pv.add_argument("--how", metavar="TEXT", help="how --read-in-full read them")
     hc = sub.add_parser("pr-hand-check", help="Record a hand check at a head for approve_at_green")
-    hc.add_argument("--project", required=True)
-    hc.add_argument("--pr", type=int, required=True)
-    hc.add_argument("--head", required=True, help="the full commit id the hand check read")
+    hb = sub.add_parser("pr-hand-check-blocker",
+                        help="Record a blocker pr-watch holds as confirmed or refuted by hand")
+    hw = sub.add_parser("pr-hand-check-waiting",
+                        help="List the blockers pr-watch holds for a hand check")
+    for p in (hc, hb, hw):
+        p.add_argument("--project", required=True)
+    for p in (hc, hb):
+        p.add_argument("--pr", type=int, required=True)
+        p.add_argument("--head", required=True, help="the full commit id the hand check read")
     hc.add_argument("--body-file", type=Path, required=True, help="the approval's body")
     hc.add_argument("--blocker", action="append", default=[], metavar="TEXT",
                     help="a blocker the hand check leaves open (ADR-0063)")
+    hb.add_argument("--finding", type=int, required=True, help="the blocker's number")
+    verdict = hb.add_mutually_exclusive_group(required=True)
+    verdict.add_argument("--confirm", dest="verdict", action="store_const",
+                         const=pr_hand_check.CONFIRMED)
+    verdict.add_argument("--refute", dest="verdict", action="store_const",
+                         const=pr_hand_check.REFUTED)
+    hb.add_argument("--reason", required=True, help="why, in one line (ADR-0013)")
+    hb.add_argument("--quote", required=True, help="code found verbatim in --file at the head")
+    hb.add_argument("--file", help="the quote's file (default: the blocker's)")
 
 
 def _watch_parsers(sub) -> None:
@@ -460,6 +475,21 @@ def _tribunal(board: Board, project: str) -> int:
     return 1 if out.get("error") or read.get("outcome") in ("released", "skipped") else 0
 
 
+def _hand_check(board: Board, args) -> dict:
+    proj = pr_review.github_project(board, args.project)
+    if args.command == "pr-hand-check-waiting":
+        actions = pr_actions.read(pr_actions.path(board, args.project))
+        if actions is None:
+            raise TaskError("no action list yet: no pr-watch-service pass has written one")
+        return {"as_of_utc": actions["written_utc"],
+                "waiting": pr_hand_check.waiting(board, proj.github, actions)}
+    if args.command == "pr-hand-check-blocker":
+        return pr_hand_check.check_blocker(board, proj, args.pr, args.head, args.finding,
+                                           args.verdict, args.reason, args.quote, args.file)
+    return pr_hand_check.record(board, proj.github, args.pr, args.head,
+                                args.body_file.read_text(encoding="utf-8"), args.blocker)
+
+
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "profile-init":
@@ -546,10 +576,8 @@ def main(argv=None) -> int:
         elif args.command == "pr-submit":
             out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None,
                                    fresh=args.fresh)
-        elif args.command == "pr-hand-check":
-            out = pr_hand_check.record(board, pr_review.github_project(board, args.project).github,
-                                       args.pr, args.head,
-                                       args.body_file.read_text(encoding="utf-8"), args.blocker)
+        elif args.command.startswith("pr-hand-check"):
+            out = _hand_check(board, args)
         elif args.command == "pr-reapprove":
             out = pr_reapprove.reapprove(board, args.project, args.pr)
         elif args.command == "pr-review":

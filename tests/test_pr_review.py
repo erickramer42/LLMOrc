@@ -154,6 +154,7 @@ class PullTestCase(BoardTestCase):
         super().setUp()
         data = json.loads(self.projects.read_text(encoding="utf-8"))
         data["projects"]["demo"]["github"] = "owner/demo"
+        data["projects"]["demo"]["hand_check_blockers"] = False
         self.projects.write_text(json.dumps(data), encoding="utf-8")
         root = self.tmp / "proj"
         (root / "NOTES.md").write_text("main moved on\n", encoding="utf-8")

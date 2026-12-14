@@ -45,7 +45,8 @@ Each is registered in ADR-0002 with its prediction before any sample.
   blocker (recall 0 of 5), fast stored 7 (2 valid).
 - **30th:** recorded 2026-12-13, 40 pull request reads: 8 of 9 passed
   blockers right (lower bound 56.5%, under the bar of 60%), concerns
-  39%; a REQUEST_CHANGES from a read needs a hand check (#35)
+  39%; pr-watch holds a read's REQUEST_CHANGES until each blocker is
+  checked by hand
   ([M-30](docs/decisions/measurements-25-36.md#m-30-are-the-boards-passed-findings-right)).
 - **31st:** recorded 2026-12-13, 10 pairs: Lumo's blockers 0 of 3 and
   concerns 0 of 11 right; core and safety reads stay with Havne's
@@ -166,5 +167,3 @@ holds their history).
 - **#33** pr-watch withdraws a pull request's reads only when a later
   head supersedes them, and lists only open pull requests, so a closed
   pull request's open reads stay on the board until withdrawn by hand.
-- **#35** `pr-watch` posts a read's REQUEST_CHANGES without a hand
-  check; the 30th's rule 1 asks for one before it posts.

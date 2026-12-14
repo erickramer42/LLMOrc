@@ -76,7 +76,8 @@ callbacks, and approves only under that rule; a clean merge of main into the che
   TEXT]` records the hand check of a full commit id under the records' `pr_reviews/` as
   `<repo>_pr<n>_<head12>.hand_check.json`: the body and each blocker left open. pr-review's record is a model read's
   review, so it is not used. Before any watch the script calls back when there is no record at the checked head, the
-  record leaves a blocker open, or the body file is not its body. The approval's body is the recorded body with no line
+  record leaves a blocker open, a blocker `pr-watch` holds there is not refuted by hand (ADR-0013), or the body file is
+  not its body. The approval's body is the recorded body with no line
   added; the approval's record keeps the passed checks and the rule's commit under `approved_at_green`.
 - **The checked head only.** A head that moved, a clean merge of main included, calls back with the delta to check by
   hand from the checked head to the new one, to record with `pr-hand-check` before a new launch.

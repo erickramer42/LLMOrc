@@ -103,6 +103,7 @@ class Project:
     tribunal_shadow: bool = False
     shadow_readers: Tuple[str, ...] = ()
     approval_rule: Optional[str] = None
+    hand_check_blockers: bool = True
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -345,7 +346,9 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    tribunal_shadow=_flag(entry.get("tribunal_shadow", False), "tribunal_shadow",
                                          name),
                    shadow_readers=_shadow_readers(entry, name),
-                   approval_rule=_approval_rule(entry.get("approval_rule"), name))
+                   approval_rule=_approval_rule(entry.get("approval_rule"), name),
+                   hand_check_blockers=_flag(entry.get("hand_check_blockers", True),
+                                             "hand_check_blockers", name))
 
 
 def _approval_rule(value, name: str) -> Optional[str]:

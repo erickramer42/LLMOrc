@@ -67,6 +67,15 @@ person has decided.
   unnamed-files note only when it names every file that hold covers (ADR-0054); other holds come first. It posts only
   when it makes the review an APPROVE, names the files and `HOW`, and is kept as `review.read_by_hand` through later
   reviews at the head. It freezes nothing.
+- *A read's blocker waits for a hand check* (the 30th measurement put passed blockers under its 60% bar). With
+  `hand_check_blockers` (true unless `projects.json` sets it false), `pr-watch` posts no review while a blocker that holds
+  after the checks below has no hand check at the head: the head's `<repo>_pr<n>_<head12>.hand_check.json` (ADR-0063's
+  record) keeps it held, and the line is `waiting: hand check of N blockers at <head12> (findings ...)`, the reviewer's
+  move. `pr-hand-check-blocker` records one: a held finding, `--confirm` or `--refute`, a one-line reason and a quote
+  found verbatim in the file at the head (the blocker's by default). A confirmed blocker holds; a refuted one posts as a
+  concern; the review lists both under "Blockers checked by hand" and keeps `review.hand_checks`. A check counts only at
+  its head and for the same file and quote, so a push voids it. A waiting review never becomes an approval, and a review
+  with no blocker posts as before. `pr-hand-check-waiting` lists each held blocker with no check, from the action list.
 
 **Re-approval without a read.** `pr-reapprove` approves a new head when an APPROVE is recorded at the nearest earlier
 head the new head descends from (counted in commits, since posting times tie) and refuses unless that review is an
@@ -211,11 +220,12 @@ pass after the post, before the full-read step; GitHub may refuse a dismissal on
 each; without `--once` it repeats every `--every` seconds. It skips drafts unless `--drafts`, and the pull requests held
 in `<records>/pr_holds.json` (git-ignored, each with a reason, kept by `pr-hold`). Steps: a head with no record gets its
 open reads at older heads withdrawn (held or draft included, ADR-0062), then `pr-reapprove` when it qualifies and every
-check passed, else `pr-submit` (once settled, ADR-0024); a finished read gets `pr-review --require-checks`; an open
-read, pending checks, an unfetched head or an already-reviewed head gets a line and nothing else. It never posts an
-APPROVE on a failed, pending or missing check, a failed or unanswered read, and never fetches. Each pass then lists the
-project's open tasks oldest first as `waiting:` lines and `last_pass.waiting_reads` in the health file (task, pull
-request from a `pr-<n>` poster, poster, head, pair side, held-for patterns); a failed listing is a pass error.
+check passed, else `pr-submit` (once settled, ADR-0024); a finished read gets `pr-review --require-checks` once each
+blocker has its hand check; an open read, pending checks, an unfetched head or an already-reviewed head gets a line and
+nothing else. It never posts an APPROVE on a failed, pending or missing check, a failed or unanswered read, and never
+fetches. Each pass then lists the project's open tasks oldest first as `waiting:` lines and `last_pass.waiting_reads`
+in the health file (task, pull request from a `pr-<n>` poster, poster, head, pair side, held-for patterns); a failed
+listing is a pass error.
 
 **The service.** `pr-watch-service --project <name>` runs one pass and exits, for the operating system's scheduler every
 five minutes. A pass fetches the open pull requests' heads and bases the clone lacks by commit id over https with no

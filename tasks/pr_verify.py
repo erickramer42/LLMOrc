@@ -8,7 +8,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import config
 from diff_reader import diff_paths
 from tasks import board as boards
-from tasks import kinds, pool_budget, pr_hosted, pr_rules
+from tasks import kinds, pool_budget, pr_hand_check, pr_hosted, pr_rules
 from tasks.board import CLAIMED, DONE, OPEN, STAMP, Board, TaskError, _now
 from tasks.projects import PAIR_WAIT_MINUTES, Project, ProjectError, load_project
 
@@ -261,7 +261,8 @@ def _check_line(check: dict) -> str:
 
 
 def body_lines(rows: dict, line_of) -> List[str]:
-    """pr_rules.body_lines, then each blocker's check."""
+    """pr_rules.body_lines, then each blocker's checks: by a second model, a
+    hosted model and by hand."""
     out = pr_rules.body_lines(rows, line_of)
     if rows.get("checks"):
         out += ["", "Blockers checked by a second model (a blocker holds only when the check "
@@ -271,6 +272,11 @@ def body_lines(rows: dict, line_of) -> List[str]:
         out += ["", "Blockers checked by a hosted model (a blocker holds unless its check "
                     "refutes it or finds it unclear):", ""]
         out += [f"- `{pr_rules._where(c, line_of)}`: {pr_hosted.line(c)}" for c in rows["hosted"]]
+    if rows.get("hand"):
+        out += ["", "Blockers checked by hand at this head (a refuted one is kept as a "
+                    "concern):", ""]
+        out += [f"- `{pr_rules._where(c, line_of)}`: {pr_hand_check.line(c)}"
+                for c in rows["hand"]]
     return out
 
 
