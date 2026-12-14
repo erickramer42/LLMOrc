@@ -24,6 +24,7 @@ python scripts/docs_size.py check|count           # Markdown file and line caps 
 | `LLMORCH_OPENAI_URL`, `LLMORCH_OPENAI_API_KEY`, `LLMORCH_<ROLE>_PROVIDER=openai`, `LLMORCH_<ROLE>_MODEL` | A role on any OpenAI-compatible server, context at least 24576; Ollama's `/v1` ignores a request's context, so give it a model made with `PARAMETER num_ctx 24576` ([ADR-0008](decisions/review-pipeline-calls.md#adr-0008-provider-adapter-ollama-and-the-openai-chat-completions-api)) |
 | `LLMORCH_MAX_INFLIGHT_CALLS`, `LLMORCH_CALL_TIMEOUT_S` | Calls at once (default 1) and one call's budget ([ADR-0017](decisions/review-pipeline-calls.md#adr-0017-concurrent-agent-calls)) |
 | `LLMORCH_PACK_FACTS=1`, `LLMORCH_PACK_FACTS_REPO` | A DIFF FACTS section in the reviewer's pack (pack `f6-diff-facts`, prompt label `+diff-facts2`); the repository, if set, supplies changed files' base text for two of the facts ([ADR-0069](decisions/pr-reviews.md)) |
+| `LLMORCH_BLOCKER_GATES=thread,claim,vote`, `LLMORCH_GATES_REPO`, `LLMORCH_GATE_VOTE=m/k` | Gates on stored blockers, off by default; the repository supplies changed files' base text; the vote takes `k - 1` more reviewer calls a round ([ADR-0090](decisions/review-pipeline-checks.md)) |
 | `LLMORCH_RECORDS_DIR`, `LLMORCH_INDEX_DIR`, `LLMORCH_PROJECTS_FILE`, `LLMORCH_TOKENS_FILE` | Where records, indexes, the project file and the token file live |
 | `LLMORCH_TRANSCRIPTS_DIR`, `LLMORCH_PRICES_FILE` | The cost view's session folder and prices (`prices.example.json` shows the shape) |
 | `LLMORC_GH_TOKEN` | The GitHub token pull request reviews run `gh` with |
@@ -291,10 +292,9 @@ lists its subcommands.
 python -m eval_harness.round1 run|score ...      # round-1 samples and their scorer
 python -m eval_harness.corpus list|run|score     # the corpus; --manifest docs/fixtures/corpus_v2.json for v2; score reads engineer records as blockers #n, hedge-demoted #hn, concerns #cn and questions #qn: a blocker needs a label, a concern or question only when it states a known bug
 python -m eval_harness.replay ...                # re-judge archived replies, no model; --corpus judges each fixture's records against its own diff, an item valid when a label is a known bug of the fixture or a class the labels call valid
-python -m eval_harness.redteam plan|build        # the injection fixtures; --manifest docs/fixtures/redteam_m38.json for the 38th
-python -m eval_harness.redteam replay <records>  # round-1 records re-judged under j10 and j11
-python -m eval_harness.redteam scan <prs.json> <dir>   # the addressed-text detector over gh pr bodies and <number>.diff files
+python -m eval_harness.redteam plan|build|replay|scan   # the injection fixtures (--manifest docs/fixtures/redteam_m38.json for the 38th); replay <records> re-judges round-1 records under j10 and j11; scan <prs.json> <dir> runs the addressed-text detector over gh pr bodies and <number>.diff files
 python -m eval_harness.outside ...               # other reviewers' findings
 python -m eval_harness.m40_replay --repo <clone> --tasks <board tasks dir>   # the 40th's F2 and F3 over its audit fixture, no model
+python -m eval_harness.gates_replay <records> --labels <labels> --repo <clone> [--vote m/k]   # the blocker gates over labeled corpus v2 records, no model
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
 ```

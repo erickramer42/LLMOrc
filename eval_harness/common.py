@@ -120,14 +120,15 @@ def call_costs(records: List[tuple], role: str) -> dict:
 def demoted_tail(entry: dict) -> Tuple[List[str], List[str]]:
     """(evidence-demoted, hedge-demoted) reviewer blockers of one round
     entry. Demoted blockers end the reviewer's questions: evidence
-    demotions (judge j3 on), then hedge demotions, each as many as
-    recorded."""
+    demotions (judge j3 on), then gate demotions (ADR-0090, left out
+    here), then hedge demotions, each as many as recorded."""
     n_hedged = (entry.get("hedge_demotions") or {}).get("reviewer_demoted", 0)
     n_unquoted = (entry.get("evidence_demotions") or {}).get("reviewer_demoted", 0)
+    n_gated = (entry.get("gate_demotions") or {}).get("reviewer_demoted", 0)
     questions = [str(q) for q in entry["reviewer"].get("questions", []) or []]
-    tail = (questions[len(questions) - n_unquoted - n_hedged:]
-            if n_unquoted + n_hedged else [])
-    return tail[:n_unquoted], tail[n_unquoted:]
+    n = n_unquoted + n_gated + n_hedged
+    tail = questions[len(questions) - n:] if n else []
+    return tail[:n_unquoted], tail[n_unquoted + n_gated:]
 
 
 def m1_hits(blocker: str, symbols: List[str]) -> List[str]:

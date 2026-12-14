@@ -10,6 +10,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `agent_client.py` | The model client (Ollama and OpenAI-compatible) and the only core module that touches the network; fails closed |
 | `adjudication.py` | The pure judge: schema, evidence, linkage and hedge checks, derived verdicts, `JUDGE_VERSION` |
 | `debate.py` | The debate loop and the decision record |
+| `blocker_gates.py`, `thread_roles.py` | The gates on stored blockers and the thread-role map they read, off by default ([ADR-0090](decisions/review-pipeline-checks.md)) |
 | `diff_reader.py` | The one unified-diff reader |
 | `pack_facts.py`, `pack_arith.py`, `pack_guards.py` | The pack's computed DIFF FACTS section, off by default ([ADR-0069](decisions/pr-reviews.md)) |
 | `reviewer_prompt.py`, `profiles.py`, `file_metadata.py` | Prompts and `PROMPT_VERSION`, project profiles, a path's layer |
@@ -39,7 +40,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 `review_fixtures` are leaves, then `pack_arith`, `pack_guards` and
 `pack_facts`, then `reviewer_prompt` and
 `file_metadata`, then `config`, then `agent_client` and `adjudication`,
-then `retrieval`, then `debate`, then `golden_tests`, then
+then `retrieval`, then `thread_roles` (on `index_symbols`) and `blocker_gates`, then `debate`, then `golden_tests`, then
 `orchestrator`. `indexer` sits on `index_python`, `index_symbols`,
 `profiles`, `retrieval` and `agent_client`, and only `orchestrator
 --index` and `tasks profile-init` import it. `eval_harness`, `tasks` and `agent_tools` sit on

@@ -104,6 +104,13 @@ def function_spans(text: str, path: str) -> List[Tuple[str, int, int]]:
     return sorted(out, key=lambda s: s[1])
 
 
+def function_bodies(text: str) -> List[Tuple[str, int, int]]:
+    """(name, opening brace, closing brace) offsets of each C or C++
+    function body, the name with its class; comments and literals blanked."""
+    return [(name, start, end) for start, end, name, kind in _CSites(text, False).scopes
+            if kind == "function" and " " not in name]
+
+
 def _python_sites(text: str, name: str) -> Optional[List[Site]]:
     try:
         tree = ast.parse(text)

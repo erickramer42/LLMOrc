@@ -12,7 +12,7 @@ file in [file-map.md](docs/file-map.md).
 | | |
 |---|---|
 | Shipped prompt | `v11.1-critiques-feedback` (debate fingerprint `8e76794ac4946aab`) |
-| Judge | `j11-addressed-text` |
+| Judge | `j12-blocker-gates`; the gates on stored blockers are off by default ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers-off-by-default)) |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
 | Tests | 802 regression tests and 92 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
@@ -30,6 +30,8 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **53rd:** the blocker gates replayed on M-46's and M-48's held-out
+  records; tuned on M-41 (all three gates 67 of 91 valid, 9 lost).
 - **35th:** two first readers and frozen code against review churn
   (live from 2026-12-11).
 - **36th:** two quotes per blocker and a second model's check against

@@ -235,3 +235,43 @@ about that class, the one that decides whether a supported verdict on an unknown
 
 Decision: met. M-51's labels stand and its 93% is cited as measured. #34 is settled by hand as valid, `frame_count_race`: the claim
 names the unsynchronized read of the count in `onFrame`, the worker-thread side of the bug, so the current label stands.
+
+## M-53: Deterministic Gates on Stored Blockers, Held Out
+
+Status: Registered, not scored.
+Registered: (this commit)
+
+Question: do [ADR-0090](review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers-off-by-default)'s gates raise
+the valid share of stored blockers on records they were not tuned on, without a model? G1 (thread roles), G2 (claim types) and G3
+(recurrence vote, 2 of 5), each alone, G1+G2 and all three, replayed by `eval_harness.gates_replay` with the Havne clone as `--repo`.
+No GPU and no model call.
+
+Tuning (exploratory, M-41's 285 labeled first attempts, labels `corpus_v2_labels.json`): every rule and word list was fitted
+there, and the vote grouped each fixture's runs in record order into fives. No gates: 76 of 247 valid (31%), mean recall 0.158. G1:
+76 of 197 (39%), 0 valid lost, 48 thread-confusion and 2 other-fp cut. G2: 76 of 231 (33%), 0 lost, 16 other-fp cut. G3: 67 of 112
+(60%), 9 lost (`frame_count_race` 5, `payload_length_unclamped` 2, `start_before_gui_owns` 1, `staging_clear_per_frame` 1), mean
+recall 0.147. G1+G2: 76 of 181 (42%), 0 lost. All three: 67 of 91 (74%), 9 lost, mean recall 0.147. A scratch vote over all 35 runs
+of a fixture (96% valid at 8 or more of 35) was also fitted to M-41 and is no evidence.
+
+Sample (held out): the first-attempt records of [M-46](measurements-37-47.md#m-46-computed-facts-in-the-pack-on-corpus-v2) (40 runs,
+labels `corpus_v2_m46_labels.json`) and [M-48](#m-48-fewer-computed-facts-in-the-pack-on-corpus-v2) (45 runs,
+`corpus_v2_m48_labels.json`), from the archived worktree records; the vote groups each fixture's runs, at most 5 (2 of 5; a fixture
+with 4 first attempts votes 2 of 4). Their reviewers' packs carried computed facts (M-46's five kinds, M-48's three) and M-41's did
+not. Baselines as recorded: M-46 16 of 35 valid (46%), mean recall 0.255; M-48 14 of 34 (41%), 0.236; pooled 30 of 69 (43%). Every
+parameter is frozen at this entry's commit; the replay runs once.
+
+Measures, per set and pooled: (1) valid share of the blockers that stand; (2) valid blockers lost, by bug; (3) recall per known bug,
+runs with a standing blocker that finds it, and the mean over the eleven bugs.
+
+Prediction (2026-12-13, before the held-out replay), pooled: G1 50 to 62% with 0 or 1 valid lost; G2 43 to 50%, 0 or 1 lost; G3 60 to
+85%, 3 to 9 lost; G1+G2 50 to 65%, 0 to 2 lost; all three 65 to 90%, 3 to 10 lost. Mean recall over the eleven bugs: G1 and G2
+within 0.01 of each set's baseline; G3 and all three 0.01 to 0.08 under it, the losses on bugs found in one run of five. The
+labeler is an Opus-family model.
+
+Ship rule: G1+G2 on the pooled held-out set at least 8 points over the baseline's valid share, at most 1 valid blocker lost and no
+known bug losing a run: G1 and G2 go on by default in a change that cites this entry. All three at least 75% with at most 3 valid
+lost (10% of 30): a live measurement of the vote, which costs `k` reviewer calls a round, goes on the roadmap. Otherwise the gate
+stays off, and the result lists the valid blockers each gate lost.
+
+Result: Not run.
+Decision: None yet.

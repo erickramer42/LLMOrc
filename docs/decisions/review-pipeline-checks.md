@@ -1,6 +1,6 @@
 # Review Pipeline Checks
 
-The guardrails applied to findings that did not come from a debate: other reviewers' findings, injected text in the reviewed code, and a task-board blocker's cause. The models and the adjudication rules are in [review-pipeline.md](review-pipeline.md).
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), and the gates on a debate's stored blockers. The models and the adjudication rules are in [review-pipeline.md](review-pipeline.md).
 
 ## ADR-0005: Checking Other Reviewers' Findings
 
@@ -82,3 +82,23 @@ A `large_diff_read` blocker (ADR-0006, `ld5`) carried one quote: the line it say
 - **Versions.** `kind_version` `ld6`, `BOARD_VERSION` `b18`, `JUDGE_VERSION` `j10-board-blocker-cause`. The MCP answer item gains `cause_file` and `cause`, so a pull restarts the server. A result's blockers carry both fields.
 
 **Costs.** A blocker costs the worker a second exact quote, and a finding whose cause it did not read is a concern. The pool's quote check before sending covers `quote` only, so a cause it cannot find costs a board retry. A review body shows a blocker's quote, not its cause. M-36's A/B reads, posted under `ld5`, finish as `ld5`; its live sample counts reads posted under `ld6`.
+
+## ADR-0090: Deterministic Gates on Stored Blockers, Off by Default
+
+Status: Accepted
+Date: 2026-12-13
+
+[M-41](measurements-37-47.md#m-41-the-corpus-v2-baseline) stored 247 blockers and 76 were valid; 62 of the 171 false ones claim a race between accesses that all run on the GUI thread. [M-51](measurements-48-59.md#m-51-opus-checks-each-stored-blocker-of-the-local-reader) lifts the valid share with a hosted call per blocker. Three gates need no model: they read the claim, the quote, the diff, the index and the changed files after the change.
+
+**Decision.**
+
+- **Setting.** `LLMORCH_BLOCKER_GATES` lists the gates on (`thread`, `claim`, `vote`, or `all`); none by default. `LLMORCH_GATES_REPO` names the reviewed repository: each changed file's base blob (the diff's `index` line) with the diff applied is the file after the change. Without it, a file the diff adds is the only one read. `LLMORCH_GATE_VOTE` is the vote's `m/k`, 2/5 by default.
+- **Place.** After the evidence check (with linkage and the addressed-text check), before the hedge check. A gated blocker moves to the end of the questions, as the other demotions do, and the round entry records `gate_demotions`: the count, the gates on, each demotion's reason, and the vote's `m/k` and why it was skipped, if it was. A round with no gate on has no such key.
+- **G1, thread roles** (`thread_roles.py`). In a Qt file (one naming `Q_OBJECT`, `QObject` or `QMetaObject`, or including a `<Q` header) every function runs on the GUI thread. A function passed by name to a callback registration (a call whose name holds `register`, `callback`, `set_..._handler` or `subscribe`) or as a `std::thread` entry runs on a worker, and so does every function a worker body calls outside a lambda posted back. A lambda passed to `invokeMethod`, `singleShot`, `connect` or `postEvent` runs on the GUI thread; one that starts a thread (`std::thread`, `std::async`, `QtConcurrent::run`) on a worker. A race or concurrent-access claim is gated when its named state, the identifiers of its claim and quote that a changed file declares as a variable or member (not `const`, `constexpr` or atomic, and not an index type, member or constant), is non-empty and used only on the GUI thread.
+- **G2, claim types.** A claim that a name is undefined, undeclared or not a member (not "undefined behavior") is gated when every name it gives, its code-like identifiers and each member after `->` or `.`, is defined in the index (a type, member or constant) or in a changed file. An overrun claim (overflow, out of bounds, overrun, over-read, past the end) that is not a race claim is gated when a quoted line clamps (`sizeof`, `min(`, `qMin`, `qBound`, `clamp`). A claim that something was removed (removed, removal, deleted, no longer) is gated when no quoted line is a removed line of its file.
+- **G3, recurrence vote.** The reviewer is called `k - 1` more times on the same transcript (telemetry `reviewer_vote`). A sample's blockers that pass the evidence, linkage, addressed-text and hedge checks are its votes. A stored blocker stands when its quote shares a line of its file with a vote in at least `m - 1` samples. A failed sample skips the vote and every blocker stands. A round with no stored blocker after G1 and G2 takes no samples.
+- **Versions.** `JUDGE_VERSION` `j12-blocker-gates`; with no gate on, a round judges as under j11. `verify_findings` and the board's checks run no gate.
+
+**Fails toward the blocker.** Every unknown keeps a blocker: no named state, a file not read, a function of a file without Qt (no GUI role), a name the index and the changed files do not define. A gate never approves on its own; it moves a blocker to the questions, so a round whose blockers are all gated can converge with open questions. That is why the gates are off until a measurement ships them.
+
+**Limits.** The map covers the changed files only, so a callback registered in another file is not seen. A race claimed between two GUI accesses of state a worker also uses stands. The vote multiplies the reviewer's calls per round by `k`. [M-53](measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out) measures the gates on held-out records.

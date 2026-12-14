@@ -1,0 +1,281 @@
+"""Deterministic gates on stored reviewer blockers (ADR-0090): the thread-role, claim-type and recurrence checks, their setting and the post-change files they read; pure but for the injected reader."""
+
+import os
+import re
+from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Set, Tuple
+
+import index_symbols
+import thread_roles
+from adjudication import (HEDGE_PATTERNS, claim_identifiers, demote_unverified_blockers,
+                          evidence_sources, quote_location)
+from diff_reader import DEV_NULL, IDENT, base_blobs, hunks, post_image, read_diff
+from pack_facts import git_reader
+
+GATES_ENV = "LLMORCH_BLOCKER_GATES"
+REPO_ENV = "LLMORCH_GATES_REPO"
+VOTE_ENV = "LLMORCH_GATE_VOTE"
+ALL_GATES = ("thread", "claim", "vote")
+THREAD, DEFINED, CLAMPED, NOT_REMOVED, VOTE = "thread", "defined", "clamped", "not-removed", "vote"
+BlobReader = Callable[[str, str], Optional[str]]
+
+RACE = re.compile(r"\b(?:races?|racy|data[- ]race|thread[- ]?(?:safe|safety|unsafe)\w*|"
+                  r"concurren\w+|unsynchroni[sz]\w*|synchroni[sz]\w*|multiple threads|"
+                  r"across threads|(?:another|other|both|two|different) threads?|toctou|"
+                  r"non-?atomic\w*)\b", re.I)
+UNDEFINED = re.compile(r"\b(?:undefined(?!\s+behaviou?r)|undeclared|not (?:declared|defined)|"
+                       r"never (?:declared|defined)|does(?:n't| not) exist|no (?:such )?member|"
+                       r"not a member|missing (?:definition|declaration))\b", re.I)
+OVERRUN = re.compile(r"\b(?:overflows?|out[- ]of[- ]bounds|overruns?|over-?reads?|"
+                     r"past the end|beyond the (?:end|bounds))\b", re.I)
+CLAMP = re.compile(r"\bsizeof\b|\b(?:std::)?min\s*\(|\bqMin\b|\bqBound\b|\bclamp\b")
+REMOVAL = re.compile(r"\b(?:removed|removes|removal|deleted|deletes|no longer)\b", re.I)
+MEMBER = re.compile(r"(?<=\w)(?:->|\.)([A-Za-z_]\w*)")
+NOT_RACY = re.compile(r"\b(?:const|constexpr|atomic\w*|QAtomic\w+)\b")
+
+
+class GateContext(NamedTuple):
+    files: Dict[str, str]
+    roles: Dict[str, Set[str]]
+    sources: Dict[str, List[str]]
+    removed: Dict[str, List[str]]
+    symbols: FrozenSet[str]
+    gates: Tuple[str, ...]
+    vote: Tuple[int, int] = (2, 5)
+
+
+def enabled_gates(value: Optional[str] = None) -> Tuple[str, ...]:
+    """The gates the setting turns on, in ALL_GATES order; none by default."""
+    raw = os.environ.get(GATES_ENV, "") if value is None else value
+    named = {g.strip() for g in raw.split(",") if g.strip()}
+    return tuple(g for g in ALL_GATES if g in named or "all" in named)
+
+
+def vote_rule(value: Optional[str] = None) -> Tuple[int, int]:
+    """(m, k) from the vote setting, 'm/k'; (2, 5) by default."""
+    raw = os.environ.get(VOTE_ENV, "") if value is None else value
+    m = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", raw or "")
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        return 2, 5
+    return int(m.group(1)), int(m.group(2))
+
+
+def post_files(code_diff: str, read_blob: Optional[BlobReader]) -> Dict[str, str]:
+    """Each changed file's text after the change: its base blob read by
+    read_blob and the diff applied; an added file is its added lines. A
+    file whose base cannot be read or whose hunks do not apply is left out."""
+    blobs = base_blobs(code_diff)
+    by_path: Dict[str, list] = {}
+    for hunk in hunks(code_diff):
+        by_path.setdefault(hunk.path, []).append(hunk)
+    out = {}
+    for path, file_hunks in by_path.items():
+        old = file_hunks[0].old_path
+        base = "" if old == DEV_NULL else (
+            read_blob(old, blobs[old]) if read_blob and old in blobs else None)
+        text = post_image(base, file_hunks) if base is not None else None
+        if text is not None:
+            out[path] = text
+    return out
+
+
+def removed_lines(code_diff: str) -> Dict[str, List[str]]:
+    """Each file's removed lines, whitespace collapsed, keyed by the path
+    before the change."""
+    out: Dict[str, List[str]] = {}
+    path = ""
+    for tag, text in read_diff(code_diff):
+        if tag == "---":
+            path = text
+        elif tag == "-" and text.strip():
+            out.setdefault(path, []).append(" ".join(text.split()))
+    return out
+
+
+def gate_context(code_diff: str, index: dict, read_blob: Optional[BlobReader],
+                 gates: Tuple[str, ...], vote: Tuple[int, int] = (2, 5)) -> GateContext:
+    """What the gates read: the changed files after the change, the names
+    their code uses with the threads using them, the diff's evidence
+    sources and removed lines, and the index's type, member and constant
+    names."""
+    files = post_files(code_diff, read_blob)
+    symbols = set()
+    for t in index.get("types", []) or []:
+        symbols.add(str(t.get("name", "")))
+        symbols |= {str(m) for m in t.get("members", []) or []}
+    symbols |= {str(c.get("name", "")) for c in index.get("constants", []) or []}
+    return GateContext(files, thread_roles.access_roles(files), evidence_sources(code_diff),
+                       removed_lines(code_diff), frozenset(symbols - {""}), gates, vote)
+
+
+def from_settings(code_diff: str, index: dict) -> Optional[GateContext]:
+    """The gate context the settings ask for, or None when no gate is on.
+    Base files come from the repository LLMORCH_GATES_REPO names; without
+    it the thread gate and the definition check see no changed file."""
+    gates = enabled_gates()
+    if not gates:
+        return None
+    repo = os.environ.get(REPO_ENV, "")
+    return gate_context(code_diff, index if isinstance(index, dict) else {},
+                        git_reader(repo) if repo else None, gates, vote_rule())
+
+
+def _quoted_lines(evidence: dict, ctx: GateContext) -> List[str]:
+    where = quote_location(evidence, ctx.sources)
+    if where is None:
+        return []
+    return [ctx.sources[where[0]][i] for i in where[1]]
+
+
+def _state(names: Set[str], ctx: GateContext) -> Set[str]:
+    found = set()
+    for name in names - ctx.symbols:
+        if name not in ctx.roles:
+            continue
+        for path, text in ctx.files.items():
+            if index_symbols.language_of(path) != "c":
+                continue
+            sites = index_symbols.sites(text, path, name) or []
+            lines = text.split("\n")
+            if any(s.kind == "variable" and not NOT_RACY.search(lines[s.line - 1])
+                   for s in sites):
+                found.add(name)
+                break
+    return found
+
+
+def thread_gate(evidence: dict, ctx: GateContext) -> bool:
+    """G1: a race or concurrent-access claim whose named state (the
+    members and variables of the changed files the claim or quote names,
+    but constants and atomics) is used only on the GUI thread."""
+    if not RACE.search(evidence.get("assertion", "")):
+        return False
+    names = set(IDENT.findall(evidence.get("assertion", "") + "\n" + evidence.get("quote", "")))
+    state = _state(names, ctx)
+    return bool(state) and all(ctx.roles[n] == {thread_roles.GUI} for n in state)
+
+
+def _defined(name: str, ctx: GateContext) -> bool:
+    if name in ctx.symbols:
+        return True
+    return any(index_symbols.language_of(p) == "c"
+               and any(s.kind != "use" for s in index_symbols.sites(t, p, name) or [])
+               for p, t in ctx.files.items())
+
+
+def claim_gate(evidence: dict, ctx: GateContext) -> Optional[str]:
+    """G2: DEFINED when a claim that a name is undefined or not a member
+    names only names the index or a changed file defines; CLAMPED when an
+    overrun claim (not a race claim) quotes a line that clamps; NOT_REMOVED
+    when a removal claim's quote is no removed line of its file."""
+    claim = evidence.get("assertion", "")
+    if UNDEFINED.search(claim):
+        names = claim_identifiers(claim) | set(MEMBER.findall(claim))
+        if names and all(_defined(n, ctx) for n in names):
+            return DEFINED
+    if OVERRUN.search(claim) and not RACE.search(claim):
+        if any(CLAMP.search(line) for line in _quoted_lines(evidence, ctx)):
+            return CLAMPED
+    if REMOVAL.search(claim):
+        where = quote_location(evidence, ctx.sources)
+        gone = ctx.removed.get(where[0], []) if where else []
+        if where and not any(line in gone for line in _quoted_lines(evidence, ctx)):
+            return NOT_REMOVED
+    return None
+
+
+def gate_reason(evidence: Optional[dict], ctx: GateContext) -> Optional[str]:
+    """Why a stored blocker becomes a question under the enabled gates
+    but the vote, or None when it stands. A blocker without evidence stands."""
+    if not evidence:
+        return None
+    if "thread" in ctx.gates and thread_gate(evidence, ctx):
+        return THREAD
+    return claim_gate(evidence, ctx) if "claim" in ctx.gates else None
+
+
+def location(evidence: Optional[dict], sources: Dict[str, List[str]]) -> Optional[Tuple[str, Set[int]]]:
+    where = quote_location(evidence, sources) if evidence else None
+    return (where[0], set(where[1])) if where else None
+
+
+def recurs(spot: Optional[Tuple[str, Set[int]]], others: List[List[Tuple[str, Set[int]]]]) -> int:
+    """G3: how many runs (spot's own among others) store a blocker whose
+    quote lies on a line of spot's file that spot's quote lies on."""
+    if spot is None:
+        return 0
+    return sum(1 for run in others if any(p == spot[0] and lines & spot[1] for p, lines in run))
+
+
+def apply_gates(agent_out: dict, ctx: GateContext, concern_key: str = "questions",
+                details: Optional[List[dict]] = None) -> Tuple[dict, int]:
+    """The thread and claim gates on a reply's stored blockers, as
+    demote_unverified_blockers demotes: a gated blocker moves to the end of
+    concern_key, blocker_evidence stays aligned, details gets its reason."""
+    if (not isinstance(agent_out, dict) or not agent_out or not ctx.gates
+            or agent_out.get("verdict") == "PARSE_FAILURE"):
+        return agent_out, 0
+    out = dict(agent_out)
+    evidence = out.get("blocker_evidence") or []
+    kept, kept_evidence, demoted = [], [], []
+    for i, b in enumerate(out.get("blockers", []) or []):
+        ev = evidence[i] if i < len(evidence) else None
+        reason = gate_reason(ev, ctx)
+        if reason is None:
+            kept.append(b)
+            kept_evidence.append(ev)
+            continue
+        demoted.append(b)
+        if details is not None:
+            details.append({"blocker": b, "reason": reason})
+    if demoted:
+        out["blockers"], out["blocker_evidence"] = kept, kept_evidence
+        out[concern_key] = (out.get(concern_key, []) or []) + demoted
+    return out, len(demoted)
+
+
+def stored_spots(reply: dict, sources: Dict[str, List[str]], hunks_by_file: Dict[str, List[set]],
+                 symbols: FrozenSet[str]) -> List[Tuple[str, Set[int]]]:
+    """Where the quotes of a reply's blockers lie that the evidence,
+    linkage, addressed-text and hedge checks would store."""
+    out, _ = demote_unverified_blockers(reply, sources, "questions", hunks_by_file, symbols,
+                                        addressed=True)
+    if not isinstance(out, dict):
+        return []
+    spots = [location(ev, sources) for ev in out.get("blocker_evidence") or []
+             if ev and not HEDGE_PATTERNS.search(ev["claim"])]
+    return [s for s in spots if s]
+
+
+def vote_gate(agent_out: dict, ctx: GateContext, others: List[dict],
+              sources: Dict[str, List[str]], hunks_by_file: Dict[str, List[set]],
+              symbols: FrozenSet[str], concern_key: str = "questions",
+              details: Optional[List[dict]] = None) -> Tuple[dict, int, Optional[str]]:
+    """G3: a stored blocker of agent_out stands when its quote recurs in at
+    least m of the k replies (agent_out and others, k - 1 more samples of
+    the same request). (output, demoted, why the vote was skipped): a
+    failed or missing sample skips it and every blocker stands."""
+    if (not isinstance(agent_out, dict) or not agent_out
+            or agent_out.get("verdict") == "PARSE_FAILURE"):
+        return agent_out, 0, None
+    m, k = ctx.vote
+    if len(others) != k - 1 or any(not isinstance(o, dict) or o.get("verdict") == "PARSE_FAILURE"
+                                   for o in others):
+        return agent_out, 0, "a vote sample failed or is missing"
+    runs = [stored_spots(o, sources, hunks_by_file, symbols) for o in others]
+    out = dict(agent_out)
+    evidence = out.get("blocker_evidence") or []
+    kept, kept_evidence, demoted = [], [], []
+    for i, b in enumerate(out.get("blockers", []) or []):
+        ev = evidence[i] if i < len(evidence) else None
+        spot = location(ev, sources)
+        if spot is None or 1 + recurs(spot, runs) >= m:
+            kept.append(b)
+            kept_evidence.append(ev)
+            continue
+        demoted.append(b)
+        if details is not None:
+            details.append({"blocker": b, "reason": VOTE})
+    if demoted:
+        out["blockers"], out["blocker_evidence"] = kept, kept_evidence
+        out[concern_key] = (out.get(concern_key, []) or []) + demoted
+    return out, len(demoted), None

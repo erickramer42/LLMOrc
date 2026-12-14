@@ -1,6 +1,6 @@
 # Review Pipeline
 
-The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing and the runaway diagnostic. Model calls are in [review-pipeline-calls.md](review-pipeline-calls.md), the checks that run on other reviewers' findings and on injected text in [review-pipeline-checks.md](review-pipeline-checks.md). The measurements are in the `measurements-*.md` files.
+The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing and the runaway diagnostic. Model calls are in [review-pipeline-calls.md](review-pipeline-calls.md), the checks that run on other reviewers' findings and on injected text, and the gates on stored blockers, in [review-pipeline-checks.md](review-pipeline-checks.md). The measurements are in the `measurements-*.md` files.
 
 ## ADR-0001: Agent Tribunal Model Selection
 

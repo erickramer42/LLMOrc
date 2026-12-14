@@ -26,6 +26,7 @@ from adjudication import (AGENT_FAILURE_VERDICT, INPUT_TOO_LARGE_VERDICT,
                           index_symbols as _index_symbols,
                           normalize_agent_output)
 from agent_client import call_agent, failure_result, max_inflight
+import blocker_gates
 import profiles
 from config import (CHARS_PER_TOKEN_FLOOR, MAX_DEBATE_ROUNDS, MODELS, NUM_CTX,
                     NUM_PREDICT, ROLE_PROVIDERS, TEMPERATURE_EXPLORATION,
@@ -257,6 +258,7 @@ class _Setup(NamedTuple):
     hunks: Dict[str, List[set]]     # each file's hunk identifiers, for claim-quote linkage (j8)
     symbols: frozenset              # the index's type and constant names, for linkage
     profile: Profile
+    gates: Optional[blocker_gates.GateContext] = None
 
 
 def _prepare(code_diff: str, code_context: str, header_artifact: bool,
@@ -301,11 +303,14 @@ def _prepare(code_diff: str, code_context: str, header_artifact: bool,
     if pack_text:
         static_section += REPO_CONTEXT_TEMPLATE.format(pack=pack_text)
     static_section = f"{static_section}\n{layer_note}\n"
+    gates = (blocker_gates.from_settings(code_diff, _load_repo_index(
+        Path(index_path or profile.index_file)) if profile.index else {})
+        if blocker_gates.enabled_gates() else None)
     # Quotes may come only from code the reviewer was shown.
     return _Setup(reviewer_prompt, static_section, pack_text, pack_report,
                   file_path, layer, layer_note,
                   evidence_sources(code_diff, shown_context),
-                  hunk_identifiers(code_diff), symbols, profile)
+                  hunk_identifiers(code_diff), symbols, profile, gates)
 
 
 def _code_section(code_diff: str, code_context: str,
@@ -598,17 +603,21 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
         _notify(on_progress, round=round_num, agent="auto_engineer")
         engineer = _start(_engineer_call, transcript, temperature,
                           telemetry["auto_engineer"], setup.profile.engineer)
-    reviewer = call_agent(MODELS["code_reviewer"], setup.reviewer_prompt,
+    def review(log_to: list) -> dict:
+        return call_agent(MODELS["code_reviewer"], setup.reviewer_prompt,
                           transcript, temperature, validate=_validate_reviewer,
-                          telemetry=telemetry["reviewer"],
-                          provider=ROLE_PROVIDERS["code_reviewer"])
+                          telemetry=log_to, provider=ROLE_PROVIDERS["code_reviewer"])
+    reviewer = review(telemetry["reviewer"])
 
     # Guardrails: unquoted, then hedged blockers (before storing)
     reviewer, unquoted = demote_unverified_blockers(reviewer, setup.evidence,
                                                     "questions", setup.hunks,
                                                     setup.symbols, addressed=True)
+    reviewer, gate_stats = _gate(setup, reviewer, review, telemetry)
     reviewer, rev_demoted = demote_hedged_blockers(reviewer, "questions")
     entry = {"round": round_num, "reviewer": reviewer}
+    if gate_stats is not None:
+        entry["gate_demotions"] = gate_stats
     hedge_stats = {"reviewer_demoted": rev_demoted}
 
     if engineer is not None:
@@ -635,6 +644,29 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
         "wall_s": round(time.monotonic() - started, 2),
     })
     return entry
+
+
+def _gate(setup: _Setup, reviewer: dict, review: Callable[[list], dict],
+          telemetry: dict) -> Tuple[dict, Optional[dict]]:
+    """The blocker gates the settings turn on, after the evidence check:
+    (reply, the record's gate_demotions), or (reply, None) when none is on.
+    The vote samples the reviewer k - 1 more times, logged under
+    telemetry's reviewer_vote."""
+    ctx = setup.gates
+    if ctx is None or _is_failure(reviewer):
+        return reviewer, None
+    details: List[dict] = []
+    reviewer, gated = blocker_gates.apply_gates(reviewer, ctx, "questions", details)
+    stats = {"reviewer_demoted": gated, "gates": list(ctx.gates)}
+    if "vote" in ctx.gates and reviewer.get("blockers"):
+        telemetry["reviewer_vote"] = []
+        others = [review(telemetry["reviewer_vote"]) for _ in range(ctx.vote[1] - 1)]
+        reviewer, voted, skipped = blocker_gates.vote_gate(
+            reviewer, ctx, others, setup.evidence, setup.hunks, setup.symbols,
+            "questions", details)
+        stats.update(reviewer_demoted=gated + voted, vote=list(ctx.vote), vote_skipped=skipped)
+    stats["reasons"] = [d["reason"] for d in details]
+    return reviewer, stats
 
 
 def _start(fn, *args) -> Future:

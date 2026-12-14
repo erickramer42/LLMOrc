@@ -178,11 +178,12 @@ How a model call reaches a server and how calls overlap: the provider adapter, r
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
-The guardrails applied to findings that did not come from a debate: other reviewers' findings, injected text in the reviewed code, and a task-board blocker's cause.
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), and the gates on a debate's stored blockers.
 
 - Checking Other Reviewers' Findings (0005)
 - Prompt-Injection Cases Against the Deterministic Layer (0011)
 - A Blocker Quotes Its Cause (0019)
+- Deterministic Gates on Stored Blockers, Off by Default (0090)
 
 ## [Measurements 1 to 12](measurements-01-12.md)
 
@@ -259,3 +260,4 @@ The review pipeline's measurements from M-48: each prediction as registered, the
 - Lumo's Pull Request Reads Against the Hosted Pool's, Paired (M-50)
 - Opus Checks Each Stored Blocker of the Local Reader (M-51)
 - A Blind Relabel of M-51's Sample, Checking the Shared Bias (M-52)
+- Deterministic Gates on Stored Blockers, Held Out (M-53)

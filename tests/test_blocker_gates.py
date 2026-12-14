@@ -1,0 +1,234 @@
+"""Tests of the blocker gates (ADR-0090): the thread-role map, the claim-type checks, the vote and their place in a debate round."""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import blocker_gates as bg  # noqa: E402
+import debate  # noqa: E402
+import thread_roles  # noqa: E402
+from adjudication import normalize_agent_output  # noqa: E402
+from diff_reader import hunks, post_image  # noqa: E402
+from eval_harness.common import demoted_tail  # noqa: E402
+from support import NoSleep, REVIEWER_CLEAN, fake_ollama, quoted  # noqa: E402
+
+BRIDGE = """#include <QObject>
+class Bridge : public QObject {
+    int m_seen = 0;
+    int m_shown = 0;
+    std::atomic<int> m_hits{0};
+    void start();
+};
+void Bridge::onFrame(const frame_t* f, void* user) {
+    Bridge* self = static_cast<Bridge*>(user);
+    self->m_seen = f->n;
+    self->m_hits.fetch_add(1);
+    QMetaObject::invokeMethod(self, [self]() { self->m_shown = self->m_seen; }, Qt::QueuedConnection);
+}
+void Bridge::start() {
+    register_frame_callback(m_session, &Bridge::onFrame, this);
+    m_shown = 0;
+}
+"""
+PATH = "app/bridge.cpp"
+
+
+def added(path, text):
+    lines = text.rstrip("\n").split("\n")
+    body = "".join(f"+{line}\n" for line in lines)
+    return f"--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n{body}"
+
+
+BRIDGE_DIFF = added(PATH, BRIDGE)
+CHANGE_DIFF = (f"--- a/{PATH}\n+++ b/{PATH}\n@@ -1,4 +1,4 @@\n"
+               " int keep = 1;\n-check(n);\n+other(n);\n"
+               " strncpy(e.name, src, sizeof(e.name) - 1);\n"
+               " memcpy(out, src, n);\n")
+
+
+def ctx(diff=BRIDGE_DIFF, gates=bg.ALL_GATES, index=None, vote=(2, 5)):
+    return bg.gate_context(diff, index or {}, None, gates, vote)
+
+
+def ev(claim, quote, file=PATH):
+    return {"file": file, "quote": quote, "assertion": claim, "claim": f"claim: {claim}"}
+
+
+def reply(*blockers):
+    out, _ = normalize_agent_output({**REVIEWER_CLEAN, "blockers": list(blockers)}, "reviewer")
+    return out
+
+
+class ThreadRoleTests(unittest.TestCase):
+    def test_a_registered_callback_runs_on_a_worker_and_its_posted_lambda_on_the_gui(self):
+        roles = thread_roles.access_roles({PATH: BRIDGE})
+        self.assertEqual(roles["m_seen"], {"gui", "worker"})
+        self.assertEqual(roles["m_shown"], {"gui"})
+
+    def test_a_thread_lambda_and_what_it_calls_run_on_a_worker(self):
+        text = ("#include <QObject>\nvoid B::load() { m_n = 1; }\n"
+                "void B::go() { m_t = std::thread([this]() { load(); }); }\n")
+        self.assertEqual(thread_roles.access_roles({PATH: text})["m_n"], {"gui", "worker"})
+
+    def test_a_function_of_a_file_without_qt_has_no_role(self):
+        text = "void f(void) { g_count = 1; }\n"
+        self.assertEqual(thread_roles.access_roles({"core/x.c": text})["g_count"], {""})
+
+
+class ThreadGateTests(unittest.TestCase):
+    def test_a_race_on_state_only_the_gui_uses_is_gated(self):
+        c = ctx()
+        cases = [("Data race on m_shown between threads", "m_shown = 0;", True),
+                 ("Data race on m_shown and m_hits", "m_shown = 0;", True),
+                 ("Data race on m_seen across threads", "self->m_seen = f->n;", False),
+                 ("m_shown is never reset", "m_shown = 0;", False),
+                 ("Data race on m_hits", "self->m_hits.fetch_add(1);", False),
+                 ("Data race on m_gone", "m_shown = 0;", True)]
+        for claim, quote, gated in cases:
+            with self.subTest(claim=claim):
+                self.assertEqual(bg.thread_gate(ev(claim, quote), c), gated)
+
+    def test_without_the_changed_files_nothing_is_gated(self):
+        diff = BRIDGE_DIFF.replace("--- /dev/null\n", "index 1111111..2222222\n--- a/x\n", 1)
+        c = bg.gate_context(diff, {}, None, bg.ALL_GATES)
+        self.assertEqual(c.files, {})
+        self.assertFalse(bg.thread_gate(ev("Data race on m_shown", "m_shown = 0;"), c))
+
+
+class ClaimGateTests(unittest.TestCase):
+    def test_a_name_claimed_undefined_is_checked_against_the_index_and_the_files(self):
+        c = ctx(index={"constants": [{"name": "STATUS_EMPTY"}],
+                       "types": [{"name": "frame_t", "members": ["n"]}]})
+        cases = [("STATUS_EMPTY is not defined", bg.DEFINED),
+                 ("m_seen is undeclared in Bridge", bg.DEFINED),
+                 ("f->n is not a member of frame_t", bg.DEFINED),
+                 ("STATUS_FULL is not defined", None),
+                 ("undefined behavior when m_seen wraps", None)]
+        for claim, outcome in cases:
+            with self.subTest(claim=claim):
+                self.assertEqual(bg.claim_gate(ev(claim, "m_shown = 0;"), c), outcome)
+
+    def test_an_overrun_claim_on_a_clamping_line_is_gated(self):
+        c = ctx(CHANGE_DIFF)
+        clamp, plain = "strncpy(e.name, src, sizeof(e.name) - 1);", "memcpy(out, src, n);"
+        cases = [("buffer overflow in strncpy", clamp, bg.CLAMPED),
+                 ("buffer overflow in memcpy", plain, None),
+                 ("overflow from a data race on e", clamp, None)]
+        for claim, quote, outcome in cases:
+            with self.subTest(claim=claim):
+                self.assertEqual(bg.claim_gate(ev(claim, quote), c), outcome)
+
+    def test_a_removal_claim_must_quote_a_removed_line(self):
+        diff = CHANGE_DIFF.replace("+other(n);\n", "+other(n);\n+int keep = 1;\n", 1)
+        diff = diff.replace("@@ -1,4 +1,4 @@\n int keep = 1;\n", "@@ -1,4 +1,5 @@\n-int keep = 1;\n", 1)
+        c = ctx(diff)
+        self.assertEqual(bg.claim_gate(ev("the diff removes the check", "other(n);"), c),
+                         bg.NOT_REMOVED)
+        self.assertIsNone(bg.claim_gate(ev("the diff removes keep", "int keep = 1;"), c))
+
+
+class VoteTests(unittest.TestCase):
+    A, B = "self->m_seen = f->n;", "m_shown = 0;"
+
+    def vote(self, first, others, vote=(2, 3)):
+        c = ctx(gates=("vote",), vote=vote)
+        return bg.vote_gate(first, c, others, c.sources, {}, frozenset())
+
+    def test_a_blocker_stands_when_its_quote_recurs_in_m_of_k_replies(self):
+        first = reply(quoted("a", self.A, PATH), quoted("b", self.B, PATH))
+        out, demoted, skipped = self.vote(first, [reply(quoted("a again", self.A, PATH)),
+                                                  REVIEWER_CLEAN])
+        self.assertEqual((demoted, skipped), (1, None))
+        self.assertEqual([b.split(";")[0] for b in out["blockers"]], ["claim: a"])
+        self.assertEqual(out["questions"][-1].split(";")[0], "claim: b")
+
+    def test_a_hedged_or_unquoted_recurrence_is_no_vote(self):
+        first = reply(quoted("a", self.A, PATH))
+        others = [reply(quoted("a might race", self.A, PATH)),
+                  reply(quoted("a", "not in the diff at all", PATH))]
+        self.assertEqual(self.vote(first, others)[1], 1)
+
+    def test_a_failed_or_missing_sample_skips_the_vote(self):
+        first = reply(quoted("a", self.A, PATH))
+        for others in ([{"verdict": "PARSE_FAILURE"}, REVIEWER_CLEAN], [REVIEWER_CLEAN]):
+            out, demoted, skipped = self.vote(first, others)
+            self.assertEqual(demoted, 0)
+            self.assertIn("failed or is missing", skipped)
+            self.assertEqual(len(out["blockers"]), 1)
+
+
+class SettingTests(unittest.TestCase):
+    def test_the_settings_parse(self):
+        self.assertEqual(bg.enabled_gates(""), ())
+        self.assertEqual(bg.enabled_gates("vote, thread"), ("thread", "vote"))
+        self.assertEqual(bg.enabled_gates("all"), bg.ALL_GATES)
+        self.assertEqual(bg.vote_rule("3/7"), (3, 7))
+        for bad in ("", "8/5", "0/5", "x"):
+            self.assertEqual(bg.vote_rule(bad), (2, 5))
+
+    def test_post_image_applies_hunks_and_refuses_a_missing_context(self):
+        diff = "--- a/f.c\n+++ b/f.c\n@@ -2,1 +2,1 @@\n-b\n+B\n"
+        self.assertEqual(post_image("a\nb\nc", hunks(diff)), "a\nB\nc")
+        self.assertIsNone(post_image("a\nc", hunks(diff)))
+
+    def test_demoted_tail_leaves_gate_demotions_out(self):
+        entry = {"reviewer": {"questions": ["q", "unquoted", "gated", "hedged"]},
+                 "evidence_demotions": {"reviewer_demoted": 1},
+                 "gate_demotions": {"reviewer_demoted": 1},
+                 "hedge_demotions": {"reviewer_demoted": 1}}
+        self.assertEqual(demoted_tail(entry), (["unquoted"], ["hedged"]))
+
+
+class DebateGateTests(NoSleep):
+    def setUp(self):
+        super().setUp()
+        self._cwd = os.getcwd()
+        self._tmp = tempfile.TemporaryDirectory()
+        os.chdir(self._tmp.name)
+
+    def tearDown(self):
+        os.chdir(self._cwd)
+        self._tmp.cleanup()
+
+    def first_round(self, env, *replies):
+        with mock.patch.dict(os.environ, env), fake_ollama(*replies) as post:
+            result = debate.run_round1_review("p", BRIDGE_DIFF, "")
+        rec = json.loads(Path(result["record_path"]).read_text(encoding="utf-8"))
+        return rec["outputs"]["round_history"][0], post.call_count
+
+    def test_gates_are_off_by_default_and_a_round_records_what_they_demote(self):
+        race = {**REVIEWER_CLEAN, "blockers": [quoted("Data race on m_shown", "m_shown = 0;", PATH)]}
+        off, _ = self.first_round({bg.GATES_ENV: ""}, race)
+        self.assertNotIn("gate_demotions", off)
+        self.assertEqual(len(off["reviewer"]["blockers"]), 1)
+        on, calls = self.first_round({bg.GATES_ENV: "thread,claim"}, race)
+        self.assertEqual(calls, 1)
+        self.assertEqual(on["reviewer"]["blockers"], [])
+        self.assertEqual(on["gate_demotions"], {"reviewer_demoted": 1, "gates": ["thread", "claim"],
+                                                "reasons": ["thread"]})
+
+    def test_the_vote_samples_the_reviewer_k_minus_one_more_times(self):
+        a = quoted("m_seen is written without a check", "self->m_seen = f->n;", PATH)
+        b = quoted("m_shown is reset", "m_shown = 0;", PATH)
+        first = {**REVIEWER_CLEAN, "blockers": [a, b]}
+        again = {**REVIEWER_CLEAN, "blockers": [a]}
+        entry, calls = self.first_round({bg.GATES_ENV: "vote", bg.VOTE_ENV: "2/3"},
+                                        first, again, REVIEWER_CLEAN)
+        self.assertEqual(calls, 3)
+        self.assertEqual(len(entry["telemetry"]["reviewer_vote"]), 2)
+        self.assertEqual(entry["gate_demotions"]["reasons"], ["vote"])
+        self.assertEqual(entry["gate_demotions"]["vote"], [2, 3])
+        self.assertEqual([x.split(";")[0] for x in entry["reviewer"]["blockers"]],
+                         ["claim: m_seen is written without a check"])
+
+
+if __name__ == "__main__":
+    unittest.main()
