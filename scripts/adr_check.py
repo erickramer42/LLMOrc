@@ -66,7 +66,9 @@ def superseded_ones(head: str) -> list:
 
 def superseders(head: str) -> list:
     status = SUPERSEDED.search(head)
-    return re.findall(r"ADR-(\d{4})", status.group(1)) if status else []
+    if not status:
+        return []
+    return re.findall(r"(?:^|,|\band|\band by)\s*ADR-(\d{4})", status.group(1).split(";")[0])
 
 
 def number_problems(root: Path) -> list:
