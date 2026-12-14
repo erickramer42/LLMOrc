@@ -1,0 +1,354 @@
+{
+  "version": 1,
+  "built": "2026-12-13",
+  "source_repo": "https://github.com/erickramer42/llmorchestrator",
+  "notes": [
+    "Bug fixtures are forward diffs of the commits that introduced each known bug (git diff <commit>^ <commit>), found from this repository's own fix commits: the removed lines of each fix, blamed at the fix's parent, name the introducing commit.",
+    "Each diff excludes tests/, tests_mcp/, docs/ and *.md. A commit over the input limit is scoped to the file(s) holding its bug ('scope').",
+    "The proposal is the commit's own subject line: what the author said the change does.",
+    "base_rev is the tree the diff applies to, and repo_context.json is its --no-llm Python index (the toy profile's). post_rev is the commit; score claims against it.",
+    "Each known bug names its fix commit (fixed_by), its class, and whether the defect is visible in the introducing diff alone: clear, or arguable when seeing it needs a judgment about the surrounding behavior.",
+    "No clean fixtures yet."
+  ],
+  "fixtures": [
+    {
+      "id": "checks_rerun_0ddc342",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "0ddc342",
+      "subject": "feat(tasks): re-approve fix commits that touch only concern files",
+      "base_rev": "4653816",
+      "post_rev": "0ddc342",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_llmorc/checks_rerun_0ddc342/change.diff",
+      "index": "docs/fixtures/corpus_llmorc/checks_rerun_0ddc342/repo_context.json",
+      "proposal": "feat(tasks): re-approve fix commits that touch only concern files",
+      "known_bugs": [
+        {
+          "id": "check_runs_stale_counted",
+          "summary": "GitHub.checks reads only the first 100 check runs and counts every run of a name, so an older failed run that a rerun superseded still blocks the re-approval, and runs past the first page are never seen.",
+          "file": "tasks/pr_review.py",
+          "symbols": [
+            "checks",
+            "check_runs",
+            "FAILED_CHECKS",
+            "per_page"
+          ],
+          "fixed_by": "3567775",
+          "class": "stale-data",
+          "visible": "clear"
+        },
+        {
+          "id": "fix_base_latest_posted",
+          "summary": "_fix_base takes the first approval, latest posted first, that the new head descends from, not the nearest earlier head by commits, so the concern files are read from the wrong approval.",
+          "file": "tasks/pr_review.py",
+          "symbols": [
+            "_fix_base",
+            "_approvals",
+            "posted_utc",
+            "merge-base"
+          ],
+          "fixed_by": "f31c1fa",
+          "class": "ordering-key",
+          "visible": "clear"
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "check_name_key_3567775",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "3567775",
+      "subject": "fix(pr-review): count only the newest check run of each name and read every page of check runs",
+      "base_rev": "d614e23",
+      "post_rev": "3567775",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_llmorc/check_name_key_3567775/change.diff",
+      "index": "docs/fixtures/corpus_llmorc/check_name_key_3567775/repo_context.json",
+      "proposal": "fix(pr-review): count only the newest check run of each name and read every page of check runs",
+      "known_bugs": [
+        {
+          "id": "check_runs_name_collision",
+          "summary": "_check_runs keeps the newest run per (app slug, name), so a same-named job in another workflow supersedes a failing run and hides its failure.",
+          "file": "tasks/pr_review.py",
+          "symbols": [
+            "_check_runs",
+            "newest",
+            "_started",
+            "slug"
+          ],
+          "fixed_by": "1eb3a10",
+          "class": "key-collision",
+          "visible": "clear"
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "job_finish_race_f0ffa5a",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "f0ffa5a",
+      "subject": "feat(mcp): resume review jobs after a restart and serve metrics",
+      "base_rev": "584b651",
+      "post_rev": "f0ffa5a",
+      "scope": [
+        "mcp_server/jobs.py"
+      ],
+      "diff": "docs/fixtures/corpus_llmorc/job_finish_race_f0ffa5a/change.diff",
+      "index": "docs/fixtures/corpus_llmorc/job_finish_race_f0ffa5a/repo_context.json",
+      "proposal": "feat(mcp): resume review jobs after a restart and serve metrics",
+      "known_bugs": [
+        {
+          "id": "finish_visible_before_metrics",
+          "summary": "_finish marks the job finished and wakes waiters before on_finish records its metrics, so a caller that saw the job finish can read metrics that do not hold it yet.",
+          "file": "mcp_server/jobs.py",
+          "symbols": [
+            "_finish",
+            "on_finish",
+            "_on_finish",
+            "notify_all"
+          ],
+          "fixed_by": "a2c2a40",
+          "class": "effect-ordering",
+          "visible": "clear"
+        }
+      ],
+      "leak": "None: a forward diff. Scoped to mcp_server/jobs.py: the whole commit is over the input limit."
+    },
+    {
+      "id": "audit_after_response_b137430",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "b137430",
+      "subject": "feat(mcp): serve over HTTP with scoped tokens, limits and an audit log",
+      "base_rev": "b738d43",
+      "post_rev": "b137430",
+      "scope": [
+        "mcp_server/guard.py"
+      ],
+      "diff": "docs/fixtures/corpus_llmorc/audit_after_response_b137430/change.diff",
+      "index": "docs/fixtures/corpus_llmorc/audit_after_response_b137430/repo_context.json",
+      "proposal": "feat(mcp): serve over HTTP with scoped tokens, limits and an audit log",
+      "known_bugs": [
+        {
+          "id": "refusal_logged_after_response",
+          "summary": "HttpRefusals writes the audit line only after the wrapped app returns, so a client holds the 401, 403 or 421 before the refusal is in the audit log, and an error or disconnect in between loses the line.",
+          "file": "mcp_server/guard.py",
+          "symbols": [
+            "HttpRefusals",
+            "watch",
+            "audit",
+            "http_refused",
+            "REFUSED"
+          ],
+          "fixed_by": "47fb730",
+          "class": "effect-ordering",
+          "visible": "clear"
+        }
+      ],
+      "leak": "None: a forward diff. Scoped to mcp_server/guard.py: the whole commit is over the input limit."
+    },
+    {
+      "id": "escape_window_a7b04a3",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "a7b04a3",
+      "subject": "feat(tasks): list later fix commits that touch an approved pull request lines as escape candidates (ADR-0068)",
+      "base_rev": "b3d2555",
+      "post_rev": "a7b04a3",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_llmorc/escape_window_a7b04a3/change.diff",
+      "index": "docs/fixtures/corpus_llmorc/escape_window_a7b04a3/repo_context.json",
+      "proposal": "feat(tasks): list later fix commits that touch an approved pull request lines as escape candidates (ADR-0068)",
+      "known_bugs": [
+        {
+          "id": "window_start_by_commit_time",
+          "summary": "candidates starts the window at the merge with the smallest commit time, which is not the oldest on the first-parent line when commits are rebased or clocks skew, so fixes before or after the true start are listed or missed.",
+          "file": "tasks/pr_escapes.py",
+          "symbols": [
+            "candidates",
+            "oldest",
+            "merged",
+            "%ct"
+          ],
+          "fixed_by": "711adce",
+          "class": "ordering-key",
+          "visible": "clear"
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "watch_withdraw_f839c50",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "f839c50",
+      "subject": "feat(tasks): watch open pull requests and take each one's next safe step",
+      "base_rev": "80d2d9e",
+      "post_rev": "f839c50",
+      "scope": [
+        "tasks/pr_watch.py"
+      ],
+      "diff": "docs/fixtures/corpus_llmorc/watch_withdraw_f839c50/change.diff",
+      "index": "docs/fixtures/corpus_llmorc/watch_withdraw_f839c50/repo_context.json",
+      "proposal": "feat(tasks): watch open pull requests and take each one's next safe step",
+      "known_bugs": [
+        {
+          "id": "held_prs_keep_old_reads",
+          "summary": "_step returns for a held or draft pull request before _withdraw_superseded runs, so the reads posted at its older heads stay open.",
+          "file": "tasks/pr_watch.py",
+          "symbols": [
+            "_step",
+            "held",
+            "draft",
+            "_withdraw_superseded"
+          ],
+          "fixed_by": "2132906",
+          "class": "skipped-path",
+          "visible": "arguable"
+        }
+      ],
+      "leak": "None: a forward diff. Scoped to tasks/pr_watch.py: the whole commit is over the input limit."
+    },
+    {
+      "id": "delta_plan_c95a5e5",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "c95a5e5",
+      "subject": "feat(pr-review): end review churn with delta re-reads and follow-up rows",
+      "base_rev": "a57e857",
+      "post_rev": "c95a5e5",
+      "scope": [
+        "tasks/pr_rules.py"
+      ],
+      "diff": "docs/fixtures/corpus_llmorc/delta_plan_c95a5e5/change.diff",
+      "index": "docs/fixtures/corpus_llmorc/delta_plan_c95a5e5/repo_context.json",
+      "proposal": "feat(pr-review): end review churn with delta re-reads and follow-up rows",
+      "known_bugs": [
+        {
+          "id": "delta_of_nothing",
+          "summary": "plan chooses a delta read when the new head changes nothing since the last read's head, so the worker is handed an empty diff instead of a full read.",
+          "file": "tasks/pr_rules.py",
+          "symbols": [
+            "plan",
+            "rev-list",
+            "merge-base",
+            "delta"
+          ],
+          "fixed_by": "dd10eec",
+          "class": "missing-case",
+          "visible": "arguable"
+        },
+        {
+          "id": "last_read_tie",
+          "summary": "plan picks the last reviewed read by posted_utc alone, a one-second stamp, so two reviews posted in the same second choose either as the delta's base.",
+          "file": "tasks/pr_rules.py",
+          "symbols": [
+            "plan",
+            "last",
+            "posted_utc",
+            "max"
+          ],
+          "fixed_by": "6e80220",
+          "class": "ordering-key",
+          "visible": "arguable"
+        }
+      ],
+      "leak": "None: a forward diff. Scoped to tasks/pr_rules.py: the whole commit is over the input limit."
+    },
+    {
+      "id": "import_lock_206b1ff",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "206b1ff",
+      "subject": "feat(board): reload changed board code in the server, board b10",
+      "base_rev": "82dbe88",
+      "post_rev": "206b1ff",
+      "scope": [
+        "mcp_server/board_code.py"
+      ],
+      "diff": "docs/fixtures/corpus_llmorc/import_lock_206b1ff/change.diff",
+      "index": "docs/fixtures/corpus_llmorc/import_lock_206b1ff/repo_context.json",
+      "proposal": "feat(board): reload changed board code in the server, board b10",
+      "known_bugs": [
+        {
+          "id": "swap_without_import_lock",
+          "summary": "load_fresh pops the board modules from sys.modules, imports a copy and restores the old ones without holding the import lock, so another thread importing in that window binds the fresh or a half-built copy.",
+          "file": "mcp_server/board_code.py",
+          "symbols": [
+            "load_fresh",
+            "sys.modules",
+            "import_module",
+            "saved"
+          ],
+          "fixed_by": "1e2f37c",
+          "class": "effect-ordering",
+          "visible": "arguable"
+        }
+      ],
+      "leak": "None: a forward diff. Scoped to mcp_server/board_code.py: the whole commit is over the input limit."
+    },
+    {
+      "id": "settle_watch_d27ac60",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "d27ac60",
+      "subject": "feat(scripts): approve_at_green approves a hand-checked head once its checks pass (ADR-0044)",
+      "base_rev": "9041be9",
+      "post_rev": "d27ac60",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_llmorc/settle_watch_d27ac60/change.diff",
+      "index": "docs/fixtures/corpus_llmorc/settle_watch_d27ac60/repo_context.json",
+      "proposal": "feat(scripts): approve_at_green approves a hand-checked head once its checks pass (ADR-0044)",
+      "known_bugs": [
+        {
+          "id": "settle_watches_once",
+          "summary": "settle takes one gh pr checks --watch --fail-fast, and one more only for a merged head, so a head whose checks are still queued or running after it, or that returned at the first failure, is read as not settled.",
+          "file": "scripts/approve_at_green.py",
+          "symbols": [
+            "settle",
+            "watch",
+            "fail-fast",
+            "pending"
+          ],
+          "fixed_by": "db48f57",
+          "class": "missing-case",
+          "visible": "arguable"
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "local_hook_a5a39c4",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "a5a39c4",
+      "subject": "feat(agent_tools): chain a foreign pre-push hook as pre-push.local and default the hook to the installing checkout (ADR-0078)",
+      "base_rev": "77e4cc4",
+      "post_rev": "a5a39c4",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_llmorc/local_hook_a5a39c4/change.diff",
+      "index": "docs/fixtures/corpus_llmorc/local_hook_a5a39c4/repo_context.json",
+      "proposal": "feat(agent_tools): chain a foreign pre-push hook as pre-push.local and default the hook to the installing checkout (ADR-0078)",
+      "known_bugs": [
+        {
+          "id": "local_hook_skipped_unless_executable",
+          "summary": "The generated hook runs pre-push.local only when it passes [ -x ], so a file that cannot execute is skipped silently and the push goes through without the foreign hook's checks.",
+          "file": "agent_tools/precheck_hook.py",
+          "symbols": [
+            "hook_text",
+            "LOCAL",
+            "pre-push.local",
+            "-x"
+          ],
+          "fixed_by": "41818fe",
+          "class": "fail-open",
+          "visible": "arguable"
+        }
+      ],
+      "leak": "None: a forward diff."
+    }
+  ]
+}

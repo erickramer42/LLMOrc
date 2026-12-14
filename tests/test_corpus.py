@@ -23,6 +23,7 @@ import indexer  # noqa: E402
 import orchestrator  # noqa: E402
 import retrieval  # noqa: E402
 from agent_client import failure_result  # noqa: E402
+from diff_reader import diff_paths  # noqa: E402
 from eval_harness import common, corpus, runaway  # noqa: E402
 from support import (ENGINEER_CLEAN, NoSleep, QUOTED_DIFF, REVIEWER_CLEAN, fake_ollama,  # noqa: E402
                      quoted)
@@ -542,6 +543,38 @@ class CorpusTests(NoSleep):
         self.assertEqual(calls, [
             (f["proposal"], len(f["diff_path"].read_text(encoding="utf-8")),
              {"index_path": str(f["index_path"])}) for f in fixtures])
+
+
+class LlmorcCorpusTests(unittest.TestCase):
+    """The second codebase's corpus: forward diffs of the commits that
+    introduced bugs this repository later fixed."""
+
+    MANIFEST = REPO_ROOT / "docs" / "fixtures" / "corpus_llmorc.json"
+
+    def setUp(self):
+        self.manifest = corpus.load_manifest(self.MANIFEST)
+
+    def test_manifest_loads_with_fixtures_each_naming_its_fix_and_its_file_in_the_diff(self):
+        fixtures = self.manifest["fixtures"]
+        self.assertEqual(self.manifest["name"], "docs/fixtures/corpus_llmorc.json")
+        self.assertEqual(len({f["id"] for f in fixtures}), len(fixtures))
+        for f in fixtures:
+            files = diff_paths(common.read_input(str(f["diff_path"])))
+            self.assertEqual(f["kind"], "bug")
+            self.assertTrue(f["post_rev"].startswith(f["commit"][:7]), f["id"])
+            self.assertTrue(f["known_bugs"], f["id"])
+            for bug in f["known_bugs"]:
+                self.assertIn(bug["file"], files, bug["id"])
+                self.assertRegex(bug["fixed_by"], "^[0-9a-f]{7,12}$")
+                self.assertIn(bug["visible"], ("clear", "arguable"), bug["id"])
+                self.assertTrue(bug["symbols"], bug["id"])
+
+    def test_every_fixture_is_reviewable_from_its_own_index(self):
+        for f in self.manifest["fixtures"]:
+            row = corpus.describe(f)
+            self.assertIsNone(row["refused"], f["id"])
+            self.assertIsNone(row["pack_error"], f["id"])
+            self.assertEqual(row["base_mismatched"], [], f["id"])
 
 
 class SaveIndexTests(unittest.TestCase):
