@@ -5,7 +5,7 @@ The review pipeline's measurements from M-55: each prediction as registered, the
 ## M-55: A Python Reviewer Profile on This Repository's Own Bugs, Pilot
 
 Status: Registered, not run.
-Registered: <sha>
+Registered: 4fa65e8f52cf70d852c4b626a12360731b1bc25f
 
 Question: does the local reviewer under `profiles/llmorch` find the bugs this repository's own history shows, enough to justify
 option B, the 10 bug fixtures of `docs/fixtures/corpus_llmorc.json` plus 4 clean ones, 3 runs each, reviewer only (42 samples)?
