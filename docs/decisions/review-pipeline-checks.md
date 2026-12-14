@@ -1,6 +1,6 @@
 # Review Pipeline Checks
 
-The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker. The models and the adjudication rules are in [review-pipeline.md](review-pipeline.md).
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker with its shadows on cheap routes. The models and the adjudication rules are in [review-pipeline.md](review-pipeline.md).
 
 ## ADR-0005: Checking Other Reviewers' Findings
 
@@ -121,3 +121,21 @@ A local reader's stored blockers are 31% valid ([M-41](measurements-37-47.md#m-4
 - **Versions.** `JUDGE_VERSION` `j13-hosted-check`; the retries and the step budget change when a row is made, not what a given answer yields, so it stays. Prompt, pack and board versions do not change: the local reader sees nothing new, and a task is read and checked as before.
 
 **Costs.** A debate waits for each call, about 30 seconds, one after another; a review's step waits up to the step budget plus one blocker's calls, and a failing CLI delays the post by up to the retries. M-51's $7.63 for 247 blockers is $0.03 each. The recall it costs falls on the rarely found bugs (`staging_clear_per_frame` 3 to 0 of 33 runs). A supported verdict has to mean the defect holds, not that the claim's facts are true. The shipped pipeline's precision and recall with the step on are not measured: that is a live measurement of its own, registered before it runs.
+
+## ADR-0096: Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default
+
+Status: Accepted
+Date: 2026-12-14
+
+The hosted check (ADR-0091) costs about $0.03 a blocker. Lumo costs nothing and the local model only GPU time, but neither has been measured as a checker. A cheap route replaces the hosted one only when its verdicts on the same blockers come close to the hosted ones, against blind labels.
+
+**Decision.**
+
+- **Shadows beside the hosted check, behind a setting.** `LLMORCH_SHADOW_CHECKERS` names the routes, `lumo`, `local` or both, comma-separated; empty by default, so no shadow runs, no task is posted and no record changes shape. An unknown name is refused at startup. At pr-watch's step, after the hosted step (`tasks/pr_verify.py`), each blocker with a hosted row is checked on each named route (`tasks/pr_shadow.py`). The rows go under the head record's `shadow` entry, one per blocker and route, beside `hosted`.
+- **Never a verdict, a hold or a post.** No shadow row is read by `apply`, the review rules or the body; the step's waiting line is the hosted step's alone. A shadow error is kept as the entry's `error` and the step goes on: a shadow can delay a review by its step's time, never change it.
+- **Lumo is a board read.** A `second_read` of the blocker (`claim`, `file`, `quote`, the files its claim names), as the pool's check posts it, held for `stdio*` workers, under the caller `pr-<n>-shadow`, which no pull request rule matches, and outside the pool's check ledger. The row keeps the task id as `pending`; a later step fills in the verdict, reason, quote, `secs` (claim to finish) and `wait_secs` (post to claim). After the review posts no step runs, so the scoring reads a pending row's answer from the board. Its prompt is the second read's (`sr4`), not the hosted one: the route and the prompt are measured together.
+- **Local runs the hosted check's own code.** `hosted_check.Checker` with the same instructions, parsing, quote and hedge checks, through `agent_client` on `LLMORCH_SHADOW_LOCAL_MODEL` (the reviewer's model by default), cost 0. The pack is cut so the request, a send-back included, stays within `NUM_CTX - NUM_PREDICT` tokens at 3 chars a token; a diff too large alone is `skipped`, and the row keeps `pack_chars`. The calls run inside the GPU guard (ADR-0088), never waiting: a GPU not quiet by day gives a `skipped` row that costs no try, retried at the next step. A failed or skipped row is retried as a hosted row is (`LLMORCH_HOSTED_CHECK_RETRIES`); no blocker starts once `LLMORCH_SHADOW_STEP_BUDGET_S` (300) has passed in the step.
+- **Scoring.** `python -m eval_harness.shadow_score --labels <file> [--records <dir>] [--board <dir>]` joins blind labels (`{"labels": {"pr<n>_<head12>#<finding>": "valid" or "false"}}`) to each route's rows. Per route: rows with a verdict; accuracy, with a blocker kept unless refuted or unclear, as the hosted step keeps it; accuracy over answered rows; false refutes (valid, refuted); valid demoted; false kept; unclear rate; rows with no verdict; cost and mean seconds. The same again over the blockers every route answered (paired).
+- **Versions.** Rows carry `sh1`. No prompt, template or judge changes: the hosted rows, the review and the local reader are as before, so `PROMPT_VERSION` and `JUDGE_VERSION` stay.
+
+**Costs.** A step with `local` on waits up to the shadow budget plus one blocker's calls before the review builds, and unloads the models it used when it ends. Lumo reads a check per blocker on top of its reads. Whether a cheap route ships is a registered measurement's call, its prediction committed before the setting is turned on.

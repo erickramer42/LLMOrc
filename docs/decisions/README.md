@@ -178,13 +178,14 @@ The two local agents, their models, and the deterministic adjudication over thei
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
-The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker.
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker with its shadows on cheap routes.
 
 - Checking Other Reviewers' Findings (0005)
 - Prompt-Injection Cases Against the Deterministic Layer (0011)
 - A Blocker Quotes Its Cause (0019)
 - Deterministic Gates on Stored Blockers (0090)
 - A Hosted Check of Each Stored Blocker, Off by Default (0091)
+- Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0096)
 
 ## [Measurements 1 to 12](measurements-01-12.md)
 

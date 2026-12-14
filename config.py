@@ -92,6 +92,20 @@ HOSTED_CHECK_TIMEOUT_S = _env_number("LLMORCH_HOSTED_CHECK_TIMEOUT_S", float, 30
 HOSTED_CHECK_RETRIES = _env_number("LLMORCH_HOSTED_CHECK_RETRIES", int, 2, 0)
 HOSTED_CHECK_STEP_BUDGET_S = _env_number("LLMORCH_HOSTED_CHECK_STEP_BUDGET_S", float, 600.0, 1)
 
+
+def _env_routes(name: str, known: tuple) -> tuple:
+    routes = tuple(r.strip() for r in os.environ.get(name, "").split(",") if r.strip())
+    unknown = [r for r in routes if r not in known]
+    if unknown:
+        raise ValueError(f"{name}: no route {', '.join(unknown)}; routes: {', '.join(known)}")
+    return tuple(dict.fromkeys(routes))
+
+
+SHADOW_ROUTES = ("lumo", "local")
+SHADOW_CHECKERS = _env_routes("LLMORCH_SHADOW_CHECKERS", SHADOW_ROUTES)
+SHADOW_LOCAL_MODEL = os.environ.get("LLMORCH_SHADOW_LOCAL_MODEL") or MODELS["code_reviewer"]
+SHADOW_STEP_BUDGET_S = _env_number("LLMORCH_SHADOW_STEP_BUDGET_S", float, 300.0, 1)
+
 # Prompt composition
 REVIEWER_IMPL_PROMPT = REVIEWER_SYSTEM + IMPL_SCOPE_CLAUSE
 REVIEWER_HEADER_PROMPT = REVIEWER_SYSTEM + HEADER_SCOPE_CLAUSE
