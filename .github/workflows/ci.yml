@@ -50,6 +50,10 @@ jobs:
         run: |
           python scripts/docs_size.py check || { echo "::error::split, trim or fold Markdown, each failure names the file (scripts/docs_size.py)"; exit 1; }
 
+      - name: ADR numbers, Status lines, supersede links, measurement shas and the index
+        run: |
+          python scripts/adr_check.py || { echo "::error::fix each line above in docs/decisions (a Status line, a supersede link, a registered sha or the README index row; scripts/adr_check.py)"; exit 1; }
+
   mcp-server:
     # requirements-mcp.txt: the core suite again, then the server's (ADR-0003)
     runs-on: ubuntu-latest
