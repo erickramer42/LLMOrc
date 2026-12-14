@@ -117,7 +117,9 @@ class DeltaTests(PullTestCase):
                 self.answer(first["task_id"], [blocker(severity=severity)])
                 pr_review.review(self.board, "demo", number, self.gh)
                 self.push("int alpha = 1;\n")
+                self.fake.pull["labels"] = []
                 rec = pr_review.submit(self.board, "demo", number, self.gh)
+                self.fake.pull["labels"] = [{"name": "safety"}]
                 self.assertEqual((rec["read"], rec["delta_from"], len(rec["earlier_findings"])),
                                  ("delta", self.head, 1))
                 answer = [{"earlier": 0, "verdict": verdict, "file": "core/a.cpp",
@@ -147,7 +149,7 @@ class DeltaTests(PullTestCase):
     def test_after_the_first_full_read_a_new_concern_in_a_file_it_read_in_full_is_a_follow_up(
             self):
         root = self.tmp / "proj"
-        cases = [("delta", "full"), ("full", "full"), ("full", "part")]
+        cases = [("full", "full"), ("full", "part")]
         for number, (later, mark) in enumerate(cases, start=5):
             with self.subTest(f"{later} after a first read in {mark}"):
                 self.fake.pull["head"]["sha"] = self.head
@@ -159,11 +161,8 @@ class DeltaTests(PullTestCase):
                 self.push(f"int alpha{number} = 1;\n")
                 self.answer(pr_review.submit(self.board, "demo", number, self.gh)["task_id"], [])
                 pr_review.review(self.board, "demo", number, self.gh)
-                if later == "delta":
-                    self.push(f"int beta{number} = 2;\n")
-                else:
-                    _git(root, "commit", "-q", "--allow-empty", "-m", "an empty push")
-                    self.fake.pull["head"]["sha"] = _git(root, "rev-parse", "HEAD")
+                _git(root, "commit", "-q", "--allow-empty", "-m", "an empty push")
+                self.fake.pull["head"]["sha"] = _git(root, "rev-parse", "HEAD")
                 rec = pr_review.submit(self.board, "demo", number, self.gh)
                 part = [] if mark == "full" else ["core/a.cpp"]
                 self.assertEqual((rec["round"], rec["read"], rec["frozen_from"],

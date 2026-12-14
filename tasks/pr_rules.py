@@ -82,18 +82,18 @@ def touched(proj: Project, base: str, head: str) -> Dict[str, Set[int]]:
 
 
 def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict], str],
-         pr_lines: int = 0) -> dict:
-    """A new head's read (ADR-0024): full for the pull request's first read,
-    else a delta from the last done and reviewed read's head (state_of gives
-    a record's read state) with the findings that stood after it; full when
-    that head is not an ancestor, the commits since it hold a merge or
-    change nothing, it kept no standing list, or the changed lines since
-    the last done and reviewed full read pass FULL_LINES or half of the
-    pull request's pr_lines."""
+         pr_lines: int = 0, labeled: bool = False) -> dict:
+    """A new head's read (ADR-0024): full for the pull request's first read and
+    for every read of a labeled (safety or abi) one, else a delta from the last
+    done and reviewed read's head (state_of gives a record's read state) with
+    the findings that stood after it; full when that head is not an ancestor,
+    the commits since it hold a merge or change nothing, it kept no standing
+    list, or the changed lines since the last done and reviewed full read pass
+    FULL_LINES or half of the pull request's pr_lines."""
     reads = [r for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
-    if number == 1:
+    if number == 1 or labeled:
         return full
     done = [r for r in reads if r.get("review") and _done(r, state_of)]
     kept = [r for r in done if "standing" in r]

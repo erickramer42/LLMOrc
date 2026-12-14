@@ -25,16 +25,18 @@ request must not approve it. The Thirty-Seventh Measurement (ADR-0002) registers
 - **Full reads.** A later read is full when no earlier reviewed read left a standing list; when the last reviewed head
   is not an ancestor of the new head, a merge follows it, or nothing changed since it; or when the changed lines from
   the last reviewed full read's head to the new head pass `FULL_LINES` (400) or half the pull request's changed lines.
-  With no reviewed full read, the read is full. There is no fixed cadence of full reads.
-- **The approval gate.** A delta read whose review would approve a `safety` or `abi` pull request posts a COMMENT
-  instead ("so a read of the change since the last review does not approve it; a full read of the change follows"),
-  unless a full read by hand covers the head. The gate's full read (`pr_full_read`) reads the whole change from its base
+  With no reviewed full read, the read is full. There is no fixed cadence of full reads. A pull request with the
+  `safety` or `abi` label gets a full read of every new head, never a delta read, so one push costs one read rather
+  than a delta read and a queued second one.
+- **The approval gate.** A delta read (one posted before the label was added) whose review would approve a `safety` or
+  `abi` pull request posts a COMMENT instead ("so a read of the change since the last review does not approve it; a
+  full read of the change follows"), unless a full read by hand covers the head. The gate's full read (`pr_full_read`) reads the whole change from its base
   with the first read's question and no earlier findings, and its answer merges into the review as a scoped full read's
   does (ADR-0013). A delta read held for files read in part takes the same full read of the whole change.
 
 No prompt, kind, board or judge version changes: the shadow read and the gate's full read use the first read's question.
-A labeled pull request approved through delta reads pays one full read before its approval, and a later read starts up
-to 15 minutes after its push or when the checks finish. The shadow rows carry the labels the Thirty-Seventh Measurement
+A labeled pull request pays one full read per head, and a later read starts up to 15 minutes after its push or when the
+checks finish. The shadow rows carry the labels the Thirty-Seventh Measurement
 needs.
 
 ## ADR-0026: A Refutation Carries to Later Heads

@@ -56,10 +56,15 @@ class FullReadTests(PullTestCase):
         line, = pr_watch.watch_once(self.board, "demo", self.gh)
         return line
 
-    def in_part(self, note, scope="1 files read in part"):
+    def in_part(self, note, scope="1 files read in part", unlabeled_read=False):
         """The pull request read with the note's marks, its COMMENT posted,
-        then its full read posted; the full read's task id."""
+        then its full read posted; the full read's task id. With
+        unlabeled_read the label is off while the read is posted and on again
+        for its review, so the read is a delta."""
+        if unlabeled_read:
+            self.fake.pull["labels"] = []
         task_id = self.watch().split()[3]
+        self.fake.pull["labels"] = [{"name": "safety"}]
         self.answer(task_id, [], note)
         self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]}")
         line = self.watch()
@@ -126,22 +131,26 @@ class FullReadTests(PullTestCase):
             self.assertEqual(self.watch(), f"#5 reviewed: COMMENT at {self.head[:12]}")
         self.assertEqual([p["event"] for p in self.fake.posted], ["COMMENT"])
 
-    def test_a_delta_read_does_not_approve_a_labeled_pull_request_until_a_full_read_does(self):
+    def test_a_labeled_pull_request_gets_a_full_read_per_push_and_an_unlabeled_one_a_delta(self):
         first = self.watch().split()[3]
         self.answer(first, [], "Read core/a.cpp (full), README.md (full).")
         self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
-        base = self.record(first)["payload"]["base"]
-        self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
-        full = self.in_part("Read README.md (full).", "2 files changed, after a delta read")
-        self.assertIn("so a read of the change since the last review does not approve it",
-                      self.fake.posted[-1]["body"])
-        task = self.record(full)
-        self.assertEqual((task["payload"]["base"], task["payload"]["question"],
-                          task["payload"].get("whole"), task["diff"]["changed_files"]),
-                         (base, pr_review.QUESTION.format(n=5), None, 2))
-        self.answer(full, [], "Read core/a.cpp (full), README.md (full).")
-        self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]} after full "
-                                       f"read {full}")
+        for labels, kind in (([{"name": "safety"}], "full"), ([], "delta")):
+            with self.subTest(kind):
+                self.fake.pull["labels"] = labels
+                self.fake.pull["head"]["sha"] = self.head = self.commit_on(
+                    "fix", "README.md", f"push {kind}\n")
+                read = self.watch().split()[3]
+                self.assertEqual(self.record(read)["payload"]["base"] == self.base_of(first),
+                                 kind == "full")
+                self.answer(read, [], "Read core/a.cpp (full), README.md (full).")
+                self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
+                record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                                    .read_text(encoding="utf-8"))
+                self.assertEqual((record["read"], "full_read" in record), (kind, False))
+
+    def base_of(self, task_id):
+        return self.record(task_id)["payload"]["base"]
 
     def test_the_full_read_s_blocker_holds_in_lines_the_delta_did_not_change(self):
         first = self.watch().split()[3]
@@ -149,7 +158,8 @@ class FullReadTests(PullTestCase):
         self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
         self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
         with mock.patch.object(pr_rules, "frozen", return_value={}):
-            full = self.in_part("Read README.md (full).", "2 files changed, after a delta read")
+            full = self.in_part("Read README.md (full).", "2 files changed, after a delta read",
+                                unlabeled_read=True)
         record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
                             .read_text(encoding="utf-8"))
         self.assertEqual((record["read"], record.get("frozen_from")), ("delta", None))
@@ -177,8 +187,7 @@ class FullReadTests(PullTestCase):
         self.assertEqual(self.watch(), f"#5 reviewed: APPROVE at {self.head[:12]}")
         self.assertEqual(self.board.peek(full)["state"], "withdrawn")
         self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
-        full = self.in_part("Read core/a.cpp (full), README.md (part).",
-                            "2 files changed, after a delta read")
+        full = self.in_part("Read core/a.cpp (full), README.md (part).")
         self.fake.pull["head"]["sha"] = self.commit_on("fix", "README.md", "a push\n")
         self.assertRegex(self.watch(), rf"\(withdrew {full}\)$")
         self.assertEqual(self.board.peek(full)["state"], "withdrawn")
