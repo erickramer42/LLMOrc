@@ -22,6 +22,7 @@ Exit status, so a CI job or a hook can gate on a review:
 
 import argparse
 import contextlib
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -72,9 +73,12 @@ def run_index(target: str, use_llm: bool, out_path: str = None,
 
 
 def project_profile(name: Optional[str]) -> Profile:
-    """The profile projects.json names for a project, or profiles/havne."""
-    folder = load_project(name).profile if name else None
-    return profiles.load(folder)
+    """The profile projects.json names for a project, with the project's
+    clone as the gates' repository, or profiles/havne."""
+    if not name:
+        return profiles.load(None)
+    found = load_project(name)
+    return dataclasses.replace(profiles.load(found.profile), repo=found.root)
 
 
 def read_input(path: str) -> str:

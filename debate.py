@@ -306,7 +306,7 @@ def _prepare(code_diff: str, code_context: str, header_artifact: bool,
         static_section += REPO_CONTEXT_TEMPLATE.format(pack=pack_text)
     static_section = f"{static_section}\n{layer_note}\n"
     gates = (blocker_gates.from_settings(code_diff, _load_repo_index(
-        Path(index_path or profile.index_file)) if profile.index else {})
+        Path(index_path or profile.index_file)) if profile.index else {}, profile.repo)
         if blocker_gates.enabled_gates() else None)
     # Quotes may come only from code the reviewer was shown.
     return _Setup(reviewer_prompt, static_section, pack_text, pack_report,
@@ -664,7 +664,7 @@ def _gate(setup: _Setup, reviewer: dict, review: Callable[[list], dict],
         return reviewer, None
     details: List[dict] = []
     reviewer, gated = blocker_gates.apply_gates(reviewer, ctx, "questions", details)
-    stats = {"reviewer_demoted": gated, "gates": list(ctx.gates)}
+    stats = {"reviewer_demoted": gated, "gates": list(ctx.gates), "files_read": len(ctx.files)}
     if "vote" in ctx.gates and reviewer.get("blockers"):
         telemetry["reviewer_vote"] = []
         others = [review(telemetry["reviewer_vote"]) for _ in range(ctx.vote[1] - 1)]

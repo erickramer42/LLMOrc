@@ -2,7 +2,9 @@
 
 import json
 import os
+import subprocess
 import sys
+import types
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,10 +16,12 @@ if str(REPO_ROOT) not in sys.path:
 
 import blocker_gates as bg  # noqa: E402
 import debate  # noqa: E402
+import orchestrator  # noqa: E402
 import thread_roles  # noqa: E402
 from adjudication import normalize_agent_output  # noqa: E402
 from diff_reader import hunks, post_image  # noqa: E402
 from eval_harness.common import demoted_tail  # noqa: E402
+from tasks.tribunal_worker import profile_of  # noqa: E402
 from support import NoSleep, REVIEWER_CLEAN, fake_ollama, quoted  # noqa: E402
 
 BRIDGE = """#include <QObject>
@@ -214,7 +218,7 @@ class DebateGateTests(NoSleep):
         self.assertEqual(calls, 1)
         self.assertEqual(on["reviewer"]["blockers"], [])
         self.assertEqual(on["gate_demotions"], {"reviewer_demoted": 1, "gates": ["thread", "claim"],
-                                                "reasons": ["thread"]})
+                                                "files_read": 1, "reasons": ["thread"]})
 
     def test_the_vote_samples_the_reviewer_k_minus_one_more_times(self):
         a = quoted("m_seen is written without a check", "self->m_seen = f->n;", PATH)
@@ -229,6 +233,38 @@ class DebateGateTests(NoSleep):
         self.assertEqual(entry["gate_demotions"]["vote"], [2, 3])
         self.assertEqual([x.split(";")[0] for x in entry["reviewer"]["blockers"]],
                          ["claim: m_seen is written without a check"])
+
+    def test_a_project_run_reads_base_blobs_from_the_project_clone(self):
+        root = Path(self._tmp.name) / "proj"
+        (root / "app").mkdir(parents=True)
+        (root / "app" / "bridge.cpp").write_text(BRIDGE, encoding="utf-8", newline="")
+        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t"]
+        for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "base"]):
+            subprocess.run(git + args, check=True, capture_output=True)
+        (root / "app" / "bridge.cpp").write_text(BRIDGE.replace("m_shown = 0;", "m_shown = 1;"),
+                                                 encoding="utf-8", newline="")
+        diff = subprocess.run(git + ["diff"], check=True, capture_output=True,
+                              encoding="utf-8").stdout
+        projects = Path(self._tmp.name) / "projects.json"
+        projects.write_text(json.dumps({"projects": {"demo": {"root": "proj"}}}), encoding="utf-8")
+        race = {**REVIEWER_CLEAN, "blockers": [quoted("Data race on m_shown", "m_shown = 1;", PATH)]}
+        env = {bg.GATES_ENV: "", "LLMORCH_PROJECTS_FILE": str(projects)}
+        with mock.patch.dict(os.environ, env):
+            os.environ.pop(bg.REPO_ENV, None)
+            profile = orchestrator.project_profile("demo")
+            self.assertEqual(profile_of(types.SimpleNamespace(projects_file=projects), "demo").repo,
+                             root.resolve())
+            runs = {}
+            for name, chosen in (("project", profile), ("none", None)):
+                with fake_ollama(race):
+                    result = debate.run_round1_review("p", diff, "", profile=chosen)
+                rec = json.loads(Path(result["record_path"]).read_text(encoding="utf-8"))
+                runs[name] = rec["outputs"]["round_history"][0]
+        self.assertEqual(profile.repo, root.resolve())
+        self.assertEqual(runs["project"]["gate_demotions"]["files_read"], 1)
+        self.assertEqual(runs["project"]["gate_demotions"]["reasons"], ["thread"])
+        self.assertEqual(runs["none"]["gate_demotions"]["files_read"], 0)
+        self.assertEqual(len(runs["none"]["reviewer"]["blockers"]), 1)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """The local tribunal as a board worker (ADR-0055): claims a large diff read held for a tribunal worker, runs the debate on its diff and sends the adjudicated answer; posts pr-watch's shadow copies for it (ADR-0056)."""
 
+import dataclasses
 import json
 import os
 import re
@@ -40,7 +41,9 @@ def held(board: Board, project: str) -> List[dict]:
 
 
 def profile_of(board: Board, project: str) -> profiles.Profile:
-    return profiles.load(load_project(project, board.projects_file).profile)
+    """The project's profile, with its clone as the gates' repository."""
+    found = load_project(project, board.projects_file)
+    return dataclasses.replace(profiles.load(found.profile), repo=found.root)
 
 
 def _task(board: Board, task_id: str) -> dict:
