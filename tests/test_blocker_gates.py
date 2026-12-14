@@ -184,12 +184,20 @@ class SettingTests(unittest.TestCase):
         self.assertEqual(post_image("a\nb\nc", hunks(diff)), "a\nB\nc")
         self.assertIsNone(post_image("a\nc", hunks(diff)))
 
-    def test_demoted_tail_leaves_gate_demotions_out(self):
-        entry = {"reviewer": {"questions": ["q", "unquoted", "gated", "hedged"]},
-                 "evidence_demotions": {"reviewer_demoted": 1},
-                 "gate_demotions": {"reviewer_demoted": 1},
-                 "hedge_demotions": {"reviewer_demoted": 1}}
-        self.assertEqual(demoted_tail(entry), (["unquoted"], ["hedged"]))
+    def test_demoted_tail_leaves_gate_and_hosted_demotions_out(self):
+        counts = {"evidence_demotions": {"reviewer_demoted": 1},
+                  "gate_demotions": {"reviewer_demoted": 1},
+                  "hedge_demotions": {"reviewer_demoted": 1}}
+        hosted = {"rows": [{"blocker": "kept", "demoted": False},
+                           {"blocker": "refuted", "demoted": True},
+                           {"blocker": "unclear", "demoted": True}]}
+        for name, tail, extra in (
+                ("gates only", [], {}),
+                ("a hosted-check tail", ["refuted", "unclear"], {"hosted_check": hosted})):
+            with self.subTest(name):
+                entry = {"reviewer": {"questions": ["q", "unquoted", "gated", "hedged"] + tail},
+                         **counts, **extra}
+                self.assertEqual(demoted_tail(entry), (["unquoted"], ["hedged"]))
 
 
 class DebateGateTests(NoSleep):
