@@ -122,7 +122,7 @@ A local reader's stored blockers are 31% valid ([M-41](measurements-37-47.md#m-4
 
 **Costs.** A debate waits for each call, about 30 seconds, one after another; a review's step waits up to the step budget plus one blocker's calls, and a failing CLI delays the post by up to the retries. M-51's $7.63 for 247 blockers is $0.03 each. The recall it costs falls on the rarely found bugs (`staging_clear_per_frame` 3 to 0 of 33 runs). A supported verdict has to mean the defect holds, not that the claim's facts are true. The shipped pipeline's precision and recall with the step on are not measured: that is a live measurement of its own, registered before it runs.
 
-## ADR-0096: Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default
+## ADR-0097: Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default
 
 Status: Accepted
 Date: 2026-12-14

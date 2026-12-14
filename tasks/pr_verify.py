@@ -1,4 +1,4 @@
-"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, and a blocker the check does not support kept as a concern, then the hosted check (ADR-0091) and its shadow checks (ADR-0096) beside it; the board and files only, no network but the hosted call in hosted_check and the shadows' local call in agent_client."""
+"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, and a blocker the check does not support kept as a concern, then the hosted check (ADR-0091) and its shadow checks (ADR-0097) beside it; the board and files only, no network but the hosted call in hosted_check and the shadows' local call in agent_client."""
 
 import functools
 import json
@@ -114,7 +114,7 @@ def _hosted_source(board: Board, proj: Project, record: dict, blocker: dict) -> 
 
 def shadow_post(board: Board, proj: Project, record: dict, blocker: dict) -> str:
     """Posts one blocker's check held for stdio workers, outside the pool's
-    ledger and under a caller no pull request rule matches (ADR-0096)."""
+    ledger and under a caller no pull request rule matches (ADR-0097)."""
     task = _task(board, _source(record, blocker["finding"])[0])
     return board.submit(kinds.SECOND_READ, proj.name, task["commit"],
                         _payload(board, task, blocker), caller=f"pr-{record['pr']}-shadow",

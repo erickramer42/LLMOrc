@@ -185,7 +185,7 @@ The guardrails applied to findings that did not come from a debate (other review
 - A Blocker Quotes Its Cause (0019)
 - Deterministic Gates on Stored Blockers (0090)
 - A Hosted Check of Each Stored Blocker, Off by Default (0091)
-- Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0096)
+- Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0097)
 
 ## [Measurements 1 to 12](measurements-01-12.md)
 

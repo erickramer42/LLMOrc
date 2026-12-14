@@ -1,4 +1,4 @@
-"""Shadow checks of each blocker the hosted check saw (ADR-0096): the same blocker on Lumo, as a board read held for stdio workers, and on the local model through the GPU guard, kept beside the hosted rows in the head's record; no shadow changes a verdict, a hold or a post."""
+"""Shadow checks of each blocker the hosted check saw (ADR-0097): the same blocker on Lumo, as a board read held for stdio workers, and on the local model through the GPU guard, kept beside the hosted rows in the head's record; no shadow changes a verdict, a hold or a post."""
 
 import json
 import time

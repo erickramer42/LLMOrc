@@ -1,4 +1,4 @@
-"""The hosted check and its shadow routes (ADR-0096) scored against blind labels: each labeled blocker joined to every route's row in the pull request records, a pending Lumo row answered from the board; no model."""
+"""The hosted check and its shadow routes (ADR-0097) scored against blind labels: each labeled blocker joined to every route's row in the pull request records, a pending Lumo row answered from the board; no model."""
 
 import argparse
 import json
