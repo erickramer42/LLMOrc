@@ -1,0 +1,1 @@
+[{"head":{"ref":"feat/protected-region","sha":"639a8cb9bdbe5605d8f276e164de732f47dfc84a"},"number":281,"title":"feat(core): hold every write to the module's memory map (ADR-0072)"},{"head":{"ref":"test/property-ui-checkers","sha":"1544af20ac0ab2388e4d75ab7ebeda3ca81fef2d"},"number":277,"title":"test(app): pin the property-based UI test's action alphabet and invariants"}]

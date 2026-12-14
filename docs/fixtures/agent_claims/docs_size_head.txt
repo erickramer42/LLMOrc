@@ -1,0 +1,21 @@
+# File/layer: scripts/docs_size.py | Python 3.8+, no packages
+# Testing: UNIT, its own self-test, run with the check by ci.yml's scope
+#          job on every event
+#
+# The cap on committed Markdown: at most FILES tracked .md files and LINES
+# lines in each, CHANGELOG.md included. third_party/ is exempt. A cap, not a
+# ratchet: a file past it is cut or merged, never listed.
+#
+#   python3 -P scripts/docs_size.py check
+#   python3 -P scripts/docs_size.py selftest
+
+import subprocess
+import sys
+
+FILES = 42
+LINES = 300
+EXEMPT = ("third_party/",)
+
+
+def counted(path):
+    return path.endswith(".md") and not path.startswith(EXEMPT)

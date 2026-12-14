@@ -16,6 +16,7 @@ sys.path.insert(0, str(_PACKAGE.parent))
 from agent_tools import (VERSION, affected, board_rows, brief, build_log, ci, conflicts,  # noqa: E402
                          lane_config, ctest_log, owner, round_digest,
                          findings, fix_pr, flake_history, fix_pr_plan, fuzz, fuzz_rerun, moves, mutants, ninja_state,
+                         open_claims,
                          precheck, precheck_hook, prs, pytest_log, release, release_plan, restack, review, runlog, unittest_log,
                          usage_log, where)
 from tasks.board import records_dir  # noqa: E402
@@ -675,6 +676,7 @@ def precheck_command(args) -> int:
             print("\n".join(lines))
             return status
         results = precheck.check(repo, args.range, compile_db=compile_db)
+        results += open_claims.precheck_results(repo, args.range, proj.github if proj else repo)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)
         return 2
@@ -701,6 +703,25 @@ def _install_hook(args, repo: str, project: str) -> int:
     print(done.text if not done.written else "", end="")
     print(done.note)
     return 0
+
+
+def adr_next_command(args) -> int:
+    gh = None
+    try:
+        proj = review.project(args.project)
+        gh = ci.Gh(proj.github)
+        answer = open_claims.adr_next(gh, args.repo or str(proj.root), args.branch, args.dir.rstrip("/") + "/")
+    except (open_claims.ClaimsError, ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError,
+            TypeError, ValueError) as exc:
+        print(f"cannot find the next ADR number: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = gh.read_bytes if gh else 0
+    out, status = open_claims.describe_adr(answer), open_claims.adr_status(answer)
+    if args.json:
+        return _json(open_claims.adr_json(answer) | {"digest": out}, status)
+    print("\n".join(out))
+    return status
 
 
 def owner_command(args) -> int:
@@ -756,7 +777,7 @@ def dispatch(args) -> int:
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command,
             "brief": brief_command, "board": board_command,
-            "precheck": precheck_command, "owner": owner_command,
+            "precheck": precheck_command, "owner": owner_command, "adr-next": adr_next_command,
             "round": round_command}[args.command](args)
 
 

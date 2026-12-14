@@ -1,0 +1,71 @@
+## ADR-0027: Vehicle profiles, a named vehicle remembers its connection, its plotted signals and its recordings' name
+## ADR-0056: The analysis log: picked signals logged at the bus's own pace between Start and Stop, one wide row per sweep
+## ADR-0057: Configurable dashboards: pages of gauges, each bound to a signal by a reference that outlives the profile
+## ADR-0058: Night mode as its own control, with an amber and a red style
+## ADR-0059: The drive view: the phone's Dash with every bar hidden, the screen kept awake, and one route for Back
+## ADR-0061: The viewer's chart in panes, two cursors and a span's statistics
+## ADR-0065: A car-sized profile: a set defines many signals, a session asks few, and a vehicle's plugins are read together
+## ADR-0031: The command-line client, `havne-cli` streams a session as JSON lines over the C ABI
+## ADR-0052: The plugin framework: one package, three tiers, data first
+## ADR-0053: Python bindings: ctypes over the C ABI, a wheel per platform
+## ADR-0063: Conditions: one model in core, stored as data and judged on the worker
+## ADR-0001: Qt-free core behind a stable C ABI
+## ADR-0002: Callback identity by `(callback, user_data)` pair, snapshot dispatch
+## ADR-0003: Backpressure bounds in-flight frames, not cumulative count
+## ADR-0005: Coalesce signal updates to 10 Hz; pull API for the strip chart
+## ADR-0006: Frame ABI v0.3 and the session close/destroy split
+## ADR-0024: Decoding on the worker, a values callback delivers each frame's decoded signals
+## ADR-0048: Semantic versioning from v0.4.0, with 1.0.0 the finished reader
+## ADR-0071: One multi-DID 0x22 read through the request engine, never a raw exchange
+## ADR-0021: Vehicle identification, the VIN and the ECU's identifiers, asked once at connect
+## ADR-0037: Reading trouble codes, readiness and the freeze frame, asked at connect
+## ADR-0038: Clearing trouble codes, each ECU by its own ID, behind a gate core checks
+## ADR-0043: VIN decode on the device
+## ADR-0044: Trouble-code titles on the device
+## ADR-0045: Inspection readiness
+## ADR-0026: ELM327 transport, `elm327://` drives an ELM327-compatible adapter over a serial port, with the request engine
+## ADR-0028: App-fed streams, the app opens the Bluetooth links core can't, and an `elm327` session runs over them
+## ADR-0047: The phone relays a paired Bluetooth adapter to a computer over USB, on its own loopback address, for havne-cli
+## ADR-0055: The ELM327 emulator: `havne-cli sim <uri> --elm327 tcp:<port>` serves the simulated car as an ELM327 adapter on every platform, through an unbound sim in core and the adapter's text in havne-cli
+## ADR-0054: Exports and imports: scrubbed by construction, PCAP out, candump and CSV in
+## ADR-0066, the flash part: the flash sequence, the journal and recovery
+## ADR-0068: A model-checked spec of the flash journal and its recovery
+## ADR-0008: Host 32-bit J2534 DLLs in an x86 surrogate process
+## ADR-0009: Route in-proc vs surrogate at the loader by PE machine type
+## ADR-0010: SAE J2534-1 v04.04 is the contract; one shared types header
+## ADR-0011: Vendor-call relay: flat wire forms, identical ioctl whitelist at both ends
+## ADR-0012: J2534 transport adoption: caller-chosen IDs, transport-driven request loop
+## ADR-0014: Single-threaded surrogate child; reads travel over the pipe
+## ADR-0025: One J2534 backend, every vendor DLL runs in a surrogate process
+## ADR-0070: J2534 on Linux loads a library named by path in a child process
+## ADR-0017: Session recording, one folder per connect, frames.csv as the replay format
+## ADR-0033: Session time counts sleep, one host clock for core and the app, and a sleep that says so
+## ADR-0049: Recordings in core: a shared writer and an indexed reader
+## ADR-0064: One store: every import becomes a plugin
+## ADR-0029: Android background sessions, the GUI thread keeps running, a foreground service keeps the process, one Bluetooth connect at a time
+## ADR-0030: Signed Android releases, one release key, offline and in a protected environment, its certificate pinned in the repository
+## ADR-0034: Debug symbols with each release, and USDT probes in core
+## ADR-0035: Linux downloads, an SBOM with each release, and reproducible Linux builds
+## ADR-0013: Protocol profiles, selection by URI, capability by probe
+## ADR-0015: Request engine, correlated, response-paced requests derived from signal definitions
+## ADR-0019: Sessions say what they run on, an info struct and the activity log's "Session:" line
+## ADR-0020: `uds-generic`, DIDs named in the URI, a set built per session, and a scan
+## ADR-0042: Reply timing per request: latency on the host's clock, the refresh interval on the frames' own
+## ADR-0060: Reads in the extended session, one built-in step
+## ADR-0067: A module's session declared by its signals
+## ADR-0004: Signal decoding: POD definitions, linear scaling, Intel byte order, message-ID gate
+## ADR-0016: Signal definition layout, value kind, byte order, layout version
+## ADR-0022: Display units, metric or imperial, converted in core at the edge of the UI
+## ADR-0039: Full Service 01 coverage in one set, paced by rate classes
+## ADR-0050: Finding a signal among many: a group per def, one filter
+## ADR-0051: Signal files: a user's own signals as data
+## ADR-0062: Computed signals in format 2: functions, conditionals and chains
+## ADR-0046: The simulated ECU as a product
+## ADR-0007: Transports selected by URI; failures surface at create
+## ADR-0018: Connect failures say why, status codes and a thread-local detail
+## ADR-0023: Replay transport
+## ADR-0032: SocketCAN, listening
+## ADR-0040: SocketCAN requests: ISO-TP in core, and a controller that sends only after its first request proves the rate
+## ADR-0041: Fault injection on a replay
+## ADR-0069: Legacy OBD-II through an ELM327: the adapter inits the bus, core asks functionally and joins the lines
+## ADR-0066: The conversation tier and the write gates

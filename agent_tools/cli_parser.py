@@ -172,5 +172,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     pc.add_argument("--apply", action="store_true", help="write the hook")
     pc.add_argument("--pre-push", action="store_true",
                     help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
+    an = sub.add_parser("adr-next", help="The next free ADR number: the highest on main or claimed by an open "
+                                         "pull request's diff, plus one, and who claims which")
+    an.add_argument("--project", help="the projects.json project (default: the one with github)")
+    an.add_argument("--repo", help="the project's clone, holding GitHub's main (default: the project's root)")
+    an.add_argument("--branch", default="main", help="the branch whose ADRs are taken (default main)")
+    an.add_argument("--dir", default="docs/adr", help="the folder of ADR files (default docs/adr)")
     _add_common(sub)
     return parser, tuple(sub.choices)
