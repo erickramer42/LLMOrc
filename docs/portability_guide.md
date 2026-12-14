@@ -77,9 +77,13 @@ the golden suite (`review_fixtures.py`, `CASES` in
 takes no `--project`. The corpus tools (`docs/fixtures/corpus.json`,
 `eval_harness/corpus.py`) run Havne's profile unless `--profile
 profiles/<name>` names another for `list` and `run`, with your manifest
-under `--manifest`. For your own corpus, reverse a few bug-fix commits,
-since each reverse diff reintroduces a known bug and gives recall, and
-add one or two clean forward diffs for a false-positive rate.
+under `--manifest`. For your own corpus, take the forward diffs of the
+commits that brought in known bugs, which give recall, and one or two
+clean diffs for a false-positive rate. A reversed bug fix is no
+substitute: its comments name the bug. Havne's first corpus reversed
+fixes, and its 64% valid share of stored blockers stands as leaked
+beside the forward corpus's 31%
+([M-41](decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
 
 ## Validating a new setup
 
