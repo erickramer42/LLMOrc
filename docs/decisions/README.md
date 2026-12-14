@@ -163,15 +163,10 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 
 ## [Review Pipeline](review-pipeline.md)
 
-The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing and the runaway diagnostic.
+The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic and how model calls reach a server and overlap.
 
 - Agent Tribunal Model Selection (0001)
 - Rule-Based Adjudication and False-Positive Remediation (0002)
-
-## [Review Pipeline Model Calls](review-pipeline-calls.md)
-
-How a model call reaches a server and how calls overlap: the provider adapter, retries and backoff, call slots, the per-call timeout and the GPU quiet window.
-
 - Provider Adapter: Ollama and the OpenAI Chat Completions API (0008)
 - Concurrent Agent Calls (0017)
 - A Live-Model Run Waits for a Quiet GPU by Day and Unloads Its Models When It Ends (0088)
