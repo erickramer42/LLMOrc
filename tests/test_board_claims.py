@@ -179,9 +179,9 @@ class ClaimLeaseTests(BoardTestCase):
 
     def test_an_unclaimed_pull_request_read_goes_to_the_pool_past_its_stale_minutes(self):
         self.configure(pool={"workers": POOL})
-        cases = {"fresh": ("pr-1", ["stdio*"], 29, False),
-                 "stale, reserved": ("pr-2", ["stdio*"], 30, True),
-                 "stale, unheld": ("pr-3", None, 30, True),
+        cases = {"fresh": ("pr-1", ["stdio*"], 14, False),
+                 "stale, reserved": ("pr-2", ["stdio*"], 15, True),
+                 "stale, unheld": ("pr-3", None, 15, True),
                  "experiment read": ("m36-fast", ["stdio*"], 600, False)}
         ids = {name: self.post_held(poster, workers)
                for name, (poster, workers, _, _) in cases.items()}
@@ -194,7 +194,7 @@ class ClaimLeaseTests(BoardTestCase):
                                      ids[name])
                     view = self.board.peek(ids[name])
                     self.assertEqual([(f["stale_minutes"], f["pool"]) for f in view.get("fallbacks", [])],
-                                     [(30, POOL + "*")] if workers else [])
+                                     [(15, POOL + "*")] if workers else [])
                 else:
                     with self.assertRaisesRegex(TaskError, "held for workers"):
                         self.board.claim(ids[name], POOL + "9")
@@ -204,7 +204,7 @@ class ClaimLeaseTests(BoardTestCase):
         held, claimed = self.post_held("pr-4", ["stdio*"]), self.post_held("pr-5", None)
         with at(1):
             self.board.claim(claimed, "stdio")
-        with at(30):
+        with at(15):
             self.assertEqual([r["task_id"] for r in self.board.list("open", worker=POOL + "1")],
                              [held])
             with self.assertRaisesRegex(TaskError, "held for workers"):
@@ -230,8 +230,8 @@ class ClaimLeaseTests(BoardTestCase):
             self.assertEqual(self.board.list("open", worker=POOL + "1"), [])
 
     def test_a_claim_with_no_answer_ends_at_the_stale_minutes_for_a_worker_outside_the_pool(self):
-        cases = {"session": ("pr-1", "stdio", {}, 30, True),
-                 "session, shorter project lease": ("pr-2", "stdio", {"claim_minutes": 20}, 20, True),
+        cases = {"session": ("pr-1", "stdio", {}, 15, True),
+                 "session, shorter project lease": ("pr-2", "stdio", {"claim_minutes": 10}, 10, True),
                  "session named by a lease pattern": ("pr-3", "stdio", {
                      "worker_claim_minutes": {"stdio": 50}}, 50, True),
                  "pool worker": ("pr-4", POOL + "1", {}, 60, False),

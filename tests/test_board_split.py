@@ -285,23 +285,23 @@ class SplitTests(SplitTestCase):
         self.configure(pool={"workers": "pool-"})
         with at(0):
             read, _, parts = self.split()
-        with at(29):
+        with at(14):
             self.assertEqual(self.board.peek(parts[1])["workers"], ["stdio"])
-        with at(30):
+        with at(15):
             views = [self.board.peek(p) for p in parts]
         self.assertEqual([(v["state"], v["workers"]) for v in views],
                          [("open", ["pool-*"]), ("open", ["pool-*"])])
         self.assertEqual(views[1]["fallbacks"],
-                         [{"worker": "stdio", "pool": "pool-*", "held_utc": stamp(30)}])
+                         [{"worker": "stdio", "pool": "pool-*", "held_utc": stamp(15)}])
         with at(0):
             read, _, parts = self.split()
-        with at(20):
+        with at(5):
             self.board.submit_result(parts[0], "stdio", [], "Read core/a.cpp (full), "
                                                             "core/b.cpp (full).")
-        with at(49):
+        with at(19):
             self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")],
                              [parts[1]])
-        with at(50):
+        with at(20):
             self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")],
                              [])
             self.assertEqual(self.board.claim(read, "pool-1")["task_id"], parts[1])

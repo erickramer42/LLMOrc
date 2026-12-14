@@ -53,9 +53,9 @@ class StalledReadTests(PullTestCase):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         with at(0):
             self.board.claim(rec["task_id"], "stdio")
-        with at(29):
+        with at(14):
             self.assertEqual(self.board.peek(rec["task_id"])["state"], "claimed")
-        with at(30):
+        with at(15):
             view = self.board.peek(rec["task_id"])
             listed = [r["task_id"] for r in self.board.list(state=OPEN, worker=POOL + "1")]
             out = pr_review.review(self.board, "demo", 5, self.gh)

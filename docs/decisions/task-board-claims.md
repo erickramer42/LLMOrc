@@ -192,7 +192,7 @@ pull request reads keep arriving.
   claim.
 - **No preemption.** A worker holds one claim for its lease.
 - **A stale read goes to the pool.** An open pull request read (not a split
-  part, not a pair's side) posted `pool.stale_minutes` (30) or more before the
+  part, not a pair's side) posted `pool.stale_minutes` (15) or more before the
   list, with no claim holding it, is listed to and claimable by the pool's
   workers whatever its `workers` list or reservation says. The pool's claim
   holds it for the pool as a fallback (ADR-0042) whose entry carries
@@ -280,7 +280,7 @@ no state or reader; it extends the claim order (ADR-0050) and the pool fallback
 - **Delta reads go first.** `pr_review.submit` posts every delta read `ahead`,
   as the resolution read of a carried approval (ADR-0095) is. `_claim_order`
   puts it before the other first-class reads in every worker's list.
-- **One setting, `pool.stale_minutes` (default 30).** An open pull request read
+- **One setting, `pool.stale_minutes` (default 15).** An open pull request read
   unclaimed that long goes to the pool (ADR-0050). A claim by a worker outside
   the pool with no answer sent ends after that long, or its lease when shorter
   (`Project.read_lease`), and the read falls back as at any lease end. A worker

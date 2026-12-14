@@ -443,14 +443,14 @@ class PoolTests(PullTestCase):
             with at(0):
                 read = self.post(21)
                 self.board.reserve(read, ["stdio*"])
-            for minutes, state in ((29, "open"), (30, "done")):
+            for minutes, state in ((14, "open"), (15, "done")):
                 with at(minutes):
                     self.run_pool(FakeCli(answer))
                     self.assertEqual(self.board.peek(read)["state"], state)
-        self.assertEqual(sent, [[f"#21 at {self.head[:12]}: unclaimed 30 minutes, so the pool "
+        self.assertEqual(sent, [[f"#21 at {self.head[:12]}: unclaimed 15 minutes, so the pool "
                                  f"reads it ({read})"]])
         log = worker_pool.paths(self.board, "demo").log.read_text(encoding="utf-8")
-        self.assertIn(f"unclaimed 30 minutes, so the pool reads it ({read})", log)
+        self.assertIn(f"unclaimed 15 minutes, so the pool reads it ({read})", log)
 
     def test_at_most_max_reads_run_at_once(self):
         tasks = [self.post(n) for n in (6, 7, 8)]
