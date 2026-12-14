@@ -127,30 +127,6 @@ review; the sample is the first 30 heads both sides answer, a Lumo copy counting
 its post. The predicted head count becomes 30; the other predictions and the ship rule stand. Undecided now extends
 the sample to 45 heads once, in place of opening the window back.
 
-Result: replayed once 2026-12-13 at the registration commit, 85 runs (M-46 40, M-48 45); every gate's outcome is reproducible with
-`eval_harness.gates_replay`. Valid share of the blockers that stand, valid lost, mean recall (M-46 / M-48):
-
-| Gates | M-46 | M-48 | Pooled | Valid lost | Mean recall |
-|---|---|---|---|---|---|
-| none | 16 of 35 (46%) | 14 of 34 (41%) | 30 of 69 (43%) | 0 | 0.255 / 0.236 |
-| G1 | 16 of 29 (55%) | 14 of 30 (47%) | 30 of 59 (51%) | 0 | 0.255 / 0.236 |
-| G2 | 16 of 33 (48%) | 14 of 32 (44%) | 30 of 65 (46%) | 0 | 0.255 / 0.236 |
-| G3 | 12 of 23 (52%) | 12 of 13 (92%) | 24 of 36 (67%) | 6 | 0.218 / 0.218 |
-| G1+G2 | 16 of 27 (59%) | 14 of 28 (50%) | 30 of 55 (55%) | 0 | 0.255 / 0.236 |
-| all three | 12 of 16 (75%) | 12 of 13 (92%) | 24 of 29 (83%) | 6 | 0.218 / 0.218 |
-
-G1 cut 10 thread-confusion blockers, G2 3 others (other-fp 3 across `clamped` and `not-removed`, one fact-restated); neither lost a
-valid blocker or a run of any bug. The vote lost `round1_20261211_202819_9d9c90#3`, `round1_20261211_203002_93e8ee#2` and
-`round1_20261212_001931_1ba015#2` (`frame_count_race`), `round1_20261211_202435_bb50a4#2` (`staging_clear_per_frame`),
-`round1_20261211_195525_e4c54f#2` and `round1_20261211_232619_a28073#1` (real-defect): `frame_count_race` 3 to 2 of 5 runs on M-46
-and 1 to 0 on M-48, `staging_clear_per_frame` 1 to 0 on M-46. Every prediction held: G1 51% (50 to 62), G2 46% (43 to 50), G3 67%
-(60 to 85) with 6 lost (3 to 9), G1+G2 55% (50 to 65), all three 83% (65 to 90) with 6 lost (3 to 10); recall unchanged under G1
-and G2 and 0.037 and 0.018 lower under the vote. The held-out packs carried computed facts and M-41's did not; the labeler is an
-Opus-family model.
-
-Decision: G1+G2 is 12 points over the baseline with none lost, so G1 and G2 are on by default (judge `j14-gates-on`).
-All three reach 83% but lose 6 valid blockers, over the 3 the rule allows, so the vote stays off and gets no live measurement.
-
 ## M-51: Opus Checks Each Stored Blocker of the Local Reader
 
 Status: Recorded; 93% of supported blockers valid and 7 valid dropped, so the rule is met.
@@ -298,3 +274,27 @@ on M-46, 1 to 0 on M-48), `staging_clear_per_frame` (`bb50a4#2`, 1 to 0) and two
 
 Decision: G1+G2 is 12 points over the baseline with none lost, so G1 and G2 are on by default (judge `j14-gates-on`).
 All three reach 83% but lose 6 valid blockers, over the 3 the rule allows, so the vote stays off and gets no live measurement.
+
+## M-54: The Hosted Blocker Check on Pull Request Reads, Live
+
+Status: Registered, not scored.
+Registered: <sha>
+
+Question: with `LLMORCH_HOSTED_CHECK_COMMAND` set ([ADR-0091](review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)),
+does the check keep valid blockers and demote false ones on Havne pull request reads as on M-51's fixtures (93% of supported valid, 7 of 76
+dropped)? Sample, prospective from the day the command is set after the code reaches main: arm A (shipped path), the first 80 blockers of
+gating review records with a final `hosted` row, from any reader; arm B (replay, never posted), the tribunal and Lumo shadow copies'
+blockers on the same heads through the same `Checker`. Stop at 80 blockers, 14 days or $10 spend (the command is unset; per-head cap
+$2). A finding counts once, at its first head; `failed` and `skipped` rows count in (5) only.
+
+Measures, per arm and reader: (1) valid share of the blockers that stand, beside the share before the check; (2) valid share of the
+demoted; (3) valid blockers lost, by defect; (4) cost per blocker and read; (5) failed, skipped and unverified rows and retries. Labels:
+valid or false, by an Opus headless lane that never saw rows or readers, committed before any comparison; each demoted-valid and
+supported-false blocker is settled by hand. Checker and labeler share a maker (M-52: 39 of 40 agreed).
+
+Prediction (2026-12-13, before the switch-on): (1) 85 to 95% on arm A (before: pool 70 to 90%, Lumo 25 to 45%); (2) 0 to 15%; (3) 0 to
+10% of the valid stored (M-51: 7 of 76); (4) $0.03 to $0.10 a blocker, $0.05 to $0.30 a read; (5) at most 5%, 0 unverified.
+
+Ship rule, with at least 20 valid in the sample (fewer: undecided): (1) at least 85%, (3) at most 10% and (5) at most 5%: the check
+stays on. (3) 10 to 20% or (4) over $0.30 a read: demote only `refuted`, measure again. (3) over 20% or (1) under 70%: off, the result
+lists each lost valid blocker by defect. Arm B shows the check's accuracy, not the step's wait.

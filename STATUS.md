@@ -30,6 +30,9 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **54th:** the hosted blocker check on pull request reads, live: 80
+  blockers, 14 days or $10 from the day the command is set; labels
+  pending.
 - **35th:** two first readers and frozen code against review churn
   (live from 2026-12-11).
 - **36th:** two quotes per blocker and a second model's check against

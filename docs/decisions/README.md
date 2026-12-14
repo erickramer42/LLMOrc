@@ -262,3 +262,4 @@ The review pipeline's measurements from M-48: each prediction as registered, the
 - Opus Checks Each Stored Blocker of the Local Reader (M-51)
 - A Blind Relabel of M-51's Sample, Checking the Shared Bias (M-52)
 - Deterministic Gates on Stored Blockers, Held Out (M-53)
+- The Hosted Blocker Check on Pull Request Reads, Live (M-54)
