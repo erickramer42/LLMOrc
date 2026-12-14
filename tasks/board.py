@@ -245,7 +245,7 @@ class Board:
             if spec["diff"]:
                 diff, text, changed = _read_diff(proj, payload["base"], full,
                                                  payload.get("whole"), payload.get("deleted"),
-                                                 payload.get("hunks"))
+                                                 payload.get("hunks"), payload.get("first"))
                 cited = list(dict.fromkeys(changed + cited))
             named = proj.matching_rules(cited)
             files = list(dict.fromkeys(cited + list(proj.always) + named))

@@ -368,7 +368,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
             payload = {"base": record.get("delta_from", base), "files": [],
                        "question": QUESTION.format(n=number),
                        "earlier": record.get("earlier_findings") or [],
-                       **_delta_replies(proj, records, record, replies)}
+                       **_delta_replies(proj, records, record, replies),
+                       **_unread_first(board, proj, records, record, changed)}
             if sides:
                 out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
                                         sides, caller=f"pr-{number}")
@@ -389,6 +390,18 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _unread_first(board: Board, proj: Project, records: List[dict], record: dict,
+                  changed: List[str]) -> dict:
+    """A full read's first files: those no earlier read of the pull request read
+    in full, so each push's read covers what the last ones left (ADR-0093)."""
+    if record["read"] != "full":
+        return {}
+    seen = pr_rules.covered(board, proj, records, record["head"],
+                            lambda r: pr_pair.view(board, proj, r))
+    first = [p for p in changed if p not in seen]
+    return {"first": first} if first and len(first) < len(changed) else {}
 
 
 def _tribunal_shadow(board: Board, proj: Project, number: int, record: dict,
@@ -681,7 +694,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     record["worker"] = view.get("worker")
     rows["seen"] = pr_rules.last_followups(proj.github,
                                            [r for _, r in pr_records(board, proj.github, number)])
-    extra = pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
+    extra = (pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
+             + pr_rules.unread_lines(view, why))
     record["review"] = _post(gh, proj, number, head, event,
                              render(view, event, why, show, checked, gone, extra, reread, kept))
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)

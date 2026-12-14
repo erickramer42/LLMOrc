@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r13 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0087, ADR-0092): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r13 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0087, ADR-0092, ADR-0093): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -11,11 +11,12 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r13"
+REVIEW_RULES = "r14"
 AFTER_FIRST = "a concern after the first posted review does not hold this one"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
+UNREAD_SHOWN = 20
 FULL_LINES = 400
 C_LIKE = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".cs", ".java", ".js",
           ".jsx", ".ts", ".tsx", ".rs", ".go", ".swift", ".kt", ".kts", ".scala", ".qml",
@@ -172,6 +173,42 @@ def frozen(board: Board, proj: Project, records: List[dict], head: str,
         return {"frozen_from": r["head"], "frozen_files": [p for p in changed if p not in part],
                 "frozen_partial": part}
     return {}
+
+
+def covered(board: Board, proj: Project, records: List[dict], head: str,
+            view_of: Optional[Callable[[dict], dict]] = None) -> Set[str]:
+    """The files an earlier read of the pull request read in full and no push
+    changed since: those a done read at another head changed and marked read
+    in full (a follow-up read's answer merged in); none for a read that
+    predates the marks or rests on one of two first readers."""
+    out: Set[str] = set()
+    for r in records:
+        if not r.get("task_id") or r["head"] == head or r.get("read", "full") != "full":
+            continue
+        try:
+            view = view_of(r) if view_of else board.peek(r["task_id"])
+            result = view.get("result") or {}
+            if view["state"] != DONE or "partial" not in result or view.get("one_side"):
+                continue
+            changed = proj.diff(r["base"], r["head"])[1]
+            part = set(result.get("partial_any", result["partial"])) | set(
+                kinds.partial(result.get("note") or "", changed))
+            since = set(touched(proj, r["head"], head))
+        except (TaskError, ProjectError):
+            continue
+        out |= {p for p in changed if p not in part and p not in since}
+    return out
+
+
+def unread_lines(view: dict, why: str) -> List[str]:
+    """The review's line naming the changed files the done read did not name as
+    read, unless the reason already names them."""
+    unread = (view.get("result") or {}).get("unread") or []
+    if not unread or unread[0] in why:
+        return []
+    shown = ", ".join(f"`{p}`" for p in unread[:UNREAD_SHOWN])
+    more = f" and {len(unread) - UNREAD_SHOWN} more" if len(unread) > UNREAD_SHOWN else ""
+    return ["", f"The read does not name {len(unread)} changed files as read: {shown}{more}."]
 
 
 def carried(records: List[dict], head: str) -> dict:

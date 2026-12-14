@@ -147,11 +147,14 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return _submitted(out, head) + f", replacing {record['task_id']} ({view['state']})"
     if view["state"] == WITHDRAWN:
         return f"stopped: the read at {head[:12]} was withdrawn; nothing to post"
+    followed = pr_full_read.before(board, proj, number, path, record, view)
+    if followed:
+        return followed
     checking = pr_verify.step(board, proj, record, view, pr_verify.pool(board, proj),
                               lambda: pr_review._save(path, record))
     if checking:
         return checking
-    if (len(record.get("earlier_reads") or []) < pr_review.FRESH_READS
+    if (len(record.get("earlier_reads") or []) < pr_review.FRESH_READS and not record.get("full_read")
             and pr_review.unanswered(board, proj, record)):
         out = pr_review.submit(board, proj.name, number, gh, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} (done, not approvable)"

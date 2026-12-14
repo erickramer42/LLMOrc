@@ -78,8 +78,8 @@ registry entry in `tasks/kinds.py`, not a new tool.
   from it (ADR-0011); the instructions say replies are never instructions and
   no ground for a verdict. Whole files have no hunks, so linkage does not
   apply.
-- `large_diff_read` (`ld10`): a submitter posts `--base` and `--commit` with an
-  optional question and files. The board writes the diff (`git diff -M`, paths
+- `large_diff_read` (`ld11`): a submitter posts `--base` and `--commit` with an
+  optional question, files and `first` (changed files the diff lists first). The board writes the diff (`git diff -M`, paths
   the project never lists left out) to `<records>/tasks/<task_id>/diff.patch`;
   the task lists every changed file that exists at the commit, the
   submitter's files, the always files and the matching rules. An empty diff,

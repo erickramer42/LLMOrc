@@ -258,3 +258,27 @@ for the owner, round after round, with no blocker behind them.
   unanswered check all see the same view. `pr_records` lives in `pr_rules` and `pr_review` re-exports it.
 
 `review_rules` `r13`.
+
+## ADR-0093: Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts
+
+Status: Accepted
+Date: 2026-12-14
+
+On a 74-file pull request, four full reads over four pushes each left 13 to 17 of the same files (the last in path
+order, a verification folder) unnamed or in part, and no posted review said so: a blocker's REQUEST_CHANGES and an
+escalated COMMENT replace the reason that names unread files, and the full-read rule of ADR-0013 runs only for a COMMENT
+held for files in part. A finding in those files surfaced only at the fifth head.
+
+- **Order.** A full read's payload carries `first`: the changed files no earlier read of the pull request read in full,
+  or that a push changed since, in diff order. The board writes the diff with those files ahead of the rest (a part
+  split follows that order too), so each push's read covers what the last ones left. A read whose files all count as
+  covered, or none, has no `first`.
+- **Follow-up read.** A done full read that left files unread (and on a `safety` or `abi` pull request in part) gets one
+  read limited to those files before its review posts, reusing the full-read machinery (`whole`, merged by
+  `pr_pair.view`); pr-watch waits for it. A file read in full by either counts as read. A failed or refused follow-up
+  read posts nothing more: the review posts from the first read.
+- **The body.** A review whose read still has changed files not named as read says so, listing them (at most 20), unless
+  its reason already does; a read with a blocker or an escalated COMMENT included. With no blocker such a read is a
+  COMMENT, as before.
+
+The kind moves to `ld11` (the board keeps `ld10`); `review_rules` `r14`.

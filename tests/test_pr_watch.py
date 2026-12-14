@@ -391,7 +391,9 @@ class DismissTests(PullTestCase):
     def test_no_inbox_line_without_a_standing_request_changes_or_for_an_approval(self):
         sent = self.sent_lines()
         self.read_unnamed()
-        self.reread_unanswered(2)
+        line, = self.watch()
+        self.assertRegex(line, rf"^#5 submitted: full read {TASK} at \w+ of \d+ files left unread or in part$")
+        self.answer_unnamed(line.split()[4])
         self.assertEqual(self.watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
         self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {self.head[:12]}"])
         self.assertEqual(sent, [])

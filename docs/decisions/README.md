@@ -54,6 +54,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - A Full Read by Hand Lifts the COMMENT on Files a Note Left Unnamed (0054)
 - A Project That Forbids Comments Never Gets a Read That Asks for One (0087)
 - After the First Posted Review, Every Concern Is a Follow-Up (0092)
+- Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts (0093)
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
