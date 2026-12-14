@@ -28,7 +28,7 @@ OBD-II scan tool, on one 12 GB GPU.
   live runs of planted instructions, and a judge rule that demotes
   blockers quoting text aimed at the reviewer
   ([ADR-0011](docs/decisions/review-pipeline-checks.md#adr-0011-prompt-injection-cases-against-the-deterministic-layer)).
-- 47 measurements registered so far, each with its prediction and ship
+- 55 measurements registered so far, each with its prediction and ship
   rule written before the first sample, misses published with wins
   ([measurements](docs/decisions/README.md)).
 
@@ -113,7 +113,7 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
 ## Limitations
 
 - Review precision drops off the first fixture: 94% of stored blockers
-  are valid there, 64% on the corpus.
+  are valid there, 31% on corpus v2.
 - An accepted reviewer reply takes a median of 83 s on a 12 GB GPU, and
   diffs above about 30K characters are refused.
 - A quote proves that code exists, not that it supports the claim, and a

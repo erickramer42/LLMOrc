@@ -119,7 +119,7 @@ Each is registered in ADR-0002 with its prediction before any sample.
 ## Known limitations
 
 - Review precision drops off the tuned fixture: 94% valid on the bridge,
-  64% on the corpus.
+  31% on corpus v2.
 - The quote rule costs recall on removal-caused bugs, and one
   false-positive class (an invariant enforced elsewhere) has resisted
   every lever tried.
