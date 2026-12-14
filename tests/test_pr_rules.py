@@ -10,7 +10,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_review, pr_rules  # noqa: E402
+from tasks import pr_hand_check, pr_review, pr_rules  # noqa: E402
 from tasks.board import DONE, FAILED  # noqa: E402
 from tasks.projects import Project, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
@@ -217,6 +217,27 @@ class DeltaTests(PullTestCase):
                 self.assertEqual((out["review"]["event"], [f["why"] for f in out["review"]["followups"]],
                                   len(out["standing"]), "for_owner" in out["review"]),
                                  (event, why, standing, False))
+
+    def test_a_later_head_s_demoted_blocker_is_a_follow_up_and_a_safety_pull_request_approves(self):
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        both = "Read core/a.cpp (full), README.md (full)."
+        first = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(first["task_id"], [], note=both)
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"], APPROVE)
+        self.fake.pull["head"]["sha"] = self.commit_on(self.head, "README.md", "push\n")
+        read = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(read["task_id"], [blocker()], note=both)
+        self.configure(hand_check_blockers=True)
+        waiting = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
+        self.assertEqual(len(waiting["hand_waiting"]), 1)
+        pr_hand_check.check_blocker(self.board, load_project("demo", self.projects), 5,
+                                    read["head"], 0, pr_hand_check.REFUTED, "count stops at ten",
+                                    NEW_LINE)
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
+                         [(NEW_LINE, pr_rules.AFTER_FIRST)])
+        self.assertNotIn("Concerns:", self.fake.posted[-1]["body"])
 
     def test_a_failed_first_read_freezes_nothing(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)

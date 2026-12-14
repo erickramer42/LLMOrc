@@ -365,6 +365,20 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             {"followups": followups, "dropped": dropped})
 
 
+def after_first(board: Board, record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
+    """After the pull request's first posted review, every concern the view
+    still holds (a blocker kept as a concern included) is a follow-up row, so
+    a later head's review holds only blockers."""
+    result = view.get("result") or {}
+    if view["state"] != DONE or not result.get("concerns") or not posted_before(board, record):
+        return view, rows
+    seen = {(r["file"], r["quote"]) for r in rows["followups"]}
+    moved = [{**c, "why": AFTER_FIRST} for c in result["concerns"]
+             if (c["file"], c["quote"]) not in seen]
+    return ({**view, "result": {**result, "concerns": []}},
+            {**rows, "followups": rows["followups"] + moved})
+
+
 def refutations(board: Board, view: dict, record: dict, refuted: Dict[int, str],
                 confirmed) -> Tuple[dict, List[Tuple[dict, str]], List[Tuple[dict, dict]]]:
     """The view less the blockers refuted by hand; each blocker or concern

@@ -655,6 +655,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
     view, unnamed = pr_rules.lift_unnamed(view, hand)
+    view, rows = pr_rules.after_first(board, record, view, rows)
     dropped = pr_rules.dropped(kept, reread)
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
     if event is None or waits:

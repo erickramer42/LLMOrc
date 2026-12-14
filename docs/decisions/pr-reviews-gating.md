@@ -248,7 +248,8 @@ for the owner, round after round, with no blocker behind them.
 - **The rule.** Once a pull request has a posted review at any head, every concern at a later head, new or repeated
   (a stood earlier finding included), is a follow-up row with the reason "a concern after the first posted review does
   not hold this one". It posts under "Follow-ups (these do not hold this review):" (ADR-0036), and a row the last review
-  already kept is counted, not listed again. A concern the other follow-up rules already name keeps its own reason.
+  already kept is counted, not listed again. A concern the other follow-up rules already name keeps its own reason. A blocker a check, a hosted check or a hand
+  check kept as a concern is one too, so a later head's review holds only blockers.
 - **What stays.** The first review keeps its concerns as before. A blocker holds as before, and so does an unverified
   finding. A read with no blocker then takes the no-concern path: it approves, and on a `safety` or `abi` pull request
   no concern is left to go to the owner (ADR-0035), so the read approves when every changed file was read in full. A
