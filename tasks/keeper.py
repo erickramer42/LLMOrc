@@ -313,10 +313,25 @@ class Keeper:
                 state.setdefault("abandoned", []).append(d.release)
                 state["abandoned"] = state["abandoned"][-KEEP_ACTIONS:]
 
+    def _pass_error(self, err: Exception) -> None:
+        """A pass that raised acted on nothing; the first error of a run is a hold row with its text."""
+        try:
+            state = self.store.load()
+            if state.get("last_reason") != "pass-error":
+                self.store.log({"utc": self.deps.now().strftime(STAMP), "action": "hold", "reason": "pass-error",
+                                "error": f"{type(err).__name__}: {err}"})
+                state["last_reason"] = "pass-error"
+                self.store.save(state)
+        except (OSError, ValueError):
+            pass
+
     def watch(self, passes: Optional[int] = None) -> None:
         n = 0
         while passes is None or n < passes:
-            self.run_once()
+            try:
+                self.run_once()
+            except Exception as err:
+                self._pass_error(err)
             n += 1
             if passes is None or n < passes:
                 self.deps.sleep(self.cfg.poll_seconds)

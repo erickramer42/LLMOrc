@@ -10,7 +10,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import (board_split, kinds, pr_review, pr_verify, pr_watch,  # noqa: E402
+from tasks import (board_handoff, board_split, kinds, pr_review, pr_verify, pr_watch,  # noqa: E402
                    worker_pool)
 from tasks.board import Board, TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
@@ -305,6 +305,17 @@ class SplitTests(SplitTestCase):
             self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")],
                              [])
             self.assertEqual(self.board.claim(read, "pool-1")["task_id"], parts[1])
+
+    def test_a_part_whose_read_is_not_yet_marked_split_is_not_idle_and_does_not_crash_a_reader(self):
+        with at(0):
+            read, _, parts = self.split()
+        task = self.record(read)
+        task.pop("split")
+        task["state"] = "open"
+        self.board._write(task)
+        with at(120):
+            self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")], [read, *parts])
+            self.assertEqual(board_handoff.stranded(self.board)["parts"][0]["held_utc"], stamp(0))
 
 
 class SplitReviewTests(PullTestCase):

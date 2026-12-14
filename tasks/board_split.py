@@ -247,8 +247,10 @@ def idle(board, task: dict, now: datetime) -> bool:
         lease = board._project(task["project"]).lease(worker)
     except ProjectError:
         lease = CLAIM_MINUTES
-    parts = [task if i == task["task_id"] else board._read(i)
-             for i in board._read(task["part"]["read"])["split"]["parts"]]
+    split_of = board._read(task["part"]["read"]).get("split")
+    if not split_of:
+        return False
+    parts = [task if i == task["task_id"] else board._read(i) for i in split_of["parts"]]
     if now < idle_due(parts, lease):
         return False
     board._fall_back(task, worker)

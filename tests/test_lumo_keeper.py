@@ -414,6 +414,20 @@ class KeeperPassTest(unittest.TestCase):
         self.assertTrue(self.actions(store2)[-1]["dry_run"])
         self.assertEqual(store2.load().get("actions", []), [])
 
+    def test_a_pass_that_raises_logs_one_hold_row_acts_on_nothing_and_the_watch_goes_on(self):
+        class Broken(FakeBoard):
+            def list(self, state=None, limit=20, worker=None):
+                raise KeyError("split")
+
+        k, store = self.make(Broken(self.folder), [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")])
+        k.watch(passes=3)
+        self.assertEqual(self.calls, [])
+        rows = self.actions(store)
+        self.assertEqual([(r["action"], r["reason"]) for r in rows], [("hold", "pass-error")])
+        self.assertIn("KeyError", rows[0]["error"])
+        k.board = FakeBoard(self.folder)
+        self.assertEqual(k.run_once().action, pol.START_WORKER)
+
     def test_a_page_error_is_logged_and_still_counts_toward_the_cap(self):
         k, store = self.make(FakeBoard(self.folder), [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")])
 
