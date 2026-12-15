@@ -20,6 +20,7 @@
       "approval_rule": "docs/approval-rules/example-project.md",
       "hand_check_blockers": true,
       "owner": "owner-login",
+      "pr_labels": {"reread": "llmorc:reread", "reread_full": "llmorc:reread-full", "hold": "llmorc:hold", "release": "llmorc:release"},
       "refuse_pr_text": ["Generated with", "Co-Authored-By", "claude.ai/code", "Claude-Session", "\ud83e\udd16"],
       "refuse_pr_headings": ["owner"],
       "follow_up_paths": ["docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**"],

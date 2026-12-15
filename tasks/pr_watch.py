@@ -12,6 +12,7 @@ from tasks import (
     pr_dismiss,
     pr_full_read,
     pr_hand_check,
+    pr_labels,
     pr_lane,
     pr_notify,
     pr_pair,
@@ -81,6 +82,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
     lines += _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
+    lines += _closed_labels(board, proj, gh)
     shadows(board, proj, pulls)
     return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
 
@@ -135,8 +137,21 @@ def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = N
     return lines + _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
 
 
+def _closed_labels(board: Board, proj: Project, gh: GitHub) -> List[str]:
+    try:
+        return pr_labels.closed(board, proj, gh)
+    except TaskError as exc:
+        return [f"error: labels on closed pull requests: {exc}"]
+
+
 def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
           drafts: bool) -> str:
+    asked = pr_labels.handle(board, proj, gh, pull, held, drafts, hold)
+    return _step_after(board, proj, gh, pull, held, drafts) + asked
+
+
+def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
+                drafts: bool) -> str:
     number, head = pull["number"], pull["head"]
     gone = _withdraw_superseded(board, proj, number, head)
     after = f" (withdrew {', '.join(gone)})" if gone else ""

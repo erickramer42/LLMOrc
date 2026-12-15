@@ -118,7 +118,7 @@ python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json] [--m
 python -m tasks pr-watch-health --project <name>             # exit 1 with the problems; ends and reruns a stalled `watch_task` once per stall (ADR-0013)
 python -m tasks pr-review --project <name> --pr <n> --refuted "N=how" | --confirmed "N=how" | --comment "reason" | --read-in-full all --how "..."
 python -m tasks pr-hand-check-blocker --project <name> --pr <n> --head <sha> --finding N --confirm|--refute --reason "..." --quote "<code>" [--file F]   # a blocker pr-watch holds, checked by hand; pr-hand-check-waiting --project <name> lists them
-python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release; a hand hold, which an escalation never places
+python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release; a hand hold, which an escalation never places. Per project, `pr_labels` in projects.json names labels pr-watch answers on its pass with one comment and takes off: reread (a read of the head now), reread_full, hold, release (ADR-0101)
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap; worker-pool-health: exit 1 with the problems, the budget line
 python -m tasks lumo-keeper launch|status|once|watch|shortcut [--config F] [--dry-run]   # keep the Lumo desktop app working the board: launch with a loopback debug port (`shortcut` writes a Start Menu entry that starts Lumo through `launch`), nudge a stalled chat by rule, kill switch keeper/STOP (ADR-0089)
 python -m tasks tribunal-worker --project <name>                             # a local debate answers one read held for tribunal*

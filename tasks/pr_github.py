@@ -215,6 +215,28 @@ class GitHub:
         return sorted((_pull(p) for p in self._api("pulls?state=open&per_page=100") or []),
                       key=lambda p: p["number"])
 
+    def closed_labeled(self, label: str) -> List[int]:
+        """The numbers of the closed pull requests that still carry the label."""
+        out, page = [], 1
+        while True:
+            got = self._api(f"issues?state=closed&labels={quote(label, safe='')}"
+                            f"&per_page=100&page={page}") or []
+            out += [i["number"] for i in got if i.get("pull_request")]
+            if len(got) < 100:
+                return sorted(out)
+            page += 1
+
+    def remove_label(self, number: int, label: str) -> None:
+        """Takes the label off the pull request; one already gone is no error."""
+        out = self._call(["-X", "DELETE",
+                          f"repos/{self.repo}/issues/{number}/labels/{quote(label, safe='')}"])
+        detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
+        if out.returncode != 0 and "404" not in detail:
+            raise TaskError(f"gh api DELETE label {label!r} failed: {detail}")
+
+    def comment(self, number: int, body: str) -> None:
+        self._api(f"issues/{number}/comments", "POST", {"body": body})
+
     def replies(self, number: int, author: str) -> List[dict]:
         """The author's comments, review comments and review bodies on the
         pull request, each {id, author, created_utc, text}, oldest first."""

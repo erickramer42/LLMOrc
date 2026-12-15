@@ -107,6 +107,7 @@ class Project:
     approval_rule: Optional[str] = None
     hand_check_blockers: bool = True
     owner: Optional[str] = None
+    pr_labels: Tuple[Tuple[str, str], ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -369,7 +370,27 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    approval_rule=_approval_rule(entry.get("approval_rule"), name),
                    hand_check_blockers=_flag(entry.get("hand_check_blockers", True),
                                              "hand_check_blockers", name),
-                   owner=_login(entry.get("owner"), name))
+                   owner=_login(entry.get("owner"), name),
+                   pr_labels=_pr_labels(entry.get("pr_labels"), name))
+
+
+PR_LABEL_ACTIONS = ("release", "hold", "reread", "reread_full")
+
+
+def _pr_labels(value, name: str) -> Tuple[Tuple[str, str], ...]:
+    """The pull request labels pr-watch acts on (ADR-0101): an action (release, hold,
+    reread, reread_full) to a label name, each name its own and none a full-read label."""
+    if value is None:
+        return ()
+    if not isinstance(value, dict) or set(value) - set(PR_LABEL_ACTIONS):
+        raise ProjectError(f"project {name!r}: pr_labels maps {', '.join(PR_LABEL_ACTIONS)} "
+                           "to label names")
+    names = list(value.values())
+    if (not all(isinstance(v, str) and v.strip() == v and v for v in names)
+            or len(set(names)) != len(names) or {"safety", "abi"} & set(names)):
+        raise ProjectError(f"project {name!r}: pr_labels names each action's label once, "
+                           "apart from safety and abi")
+    return tuple((a, value[a]) for a in PR_LABEL_ACTIONS if a in value)
 
 
 def _approval_rule(value, name: str) -> Optional[str]:

@@ -28,6 +28,10 @@ MERGE_FIELDS = ("allow_merge_commit", "allow_rebase_merge", "squash_merge_commit
 SQUASH_MESSAGES_WITHOUT_COMMITS = ("PR_BODY", "BLANK")
 
 
+class NotReplaced(TaskError):
+    """A read at the head that a fresh read may not replace."""
+
+
 class Attributed(TaskError):
     """An approval refused because the pull request's title, body or a commit
     message holds text the project refuses; matches are (where, line) pairs."""
@@ -320,7 +324,7 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
 
 
 def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
-           pair: Optional[bool] = None, fresh: bool = False) -> dict:
+           pair: Optional[bool] = None, fresh: bool = False, full: bool = False) -> dict:
     """Posts a large_diff_read of the pull request's change at its head, or a
     COMMENT when the change is over the kind's cap. A pair (pr_pair.sides)
     keeps side A's copy as the record's task and side B's as pair_task: two
@@ -328,7 +332,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     under a rule without first_read. With fresh,
     a read at the head that failed or was withdrawn before any review, or is
     done but unanswered, is replaced, at most FRESH_READS times, and kept in
-    earlier_reads."""
+    earlier_reads. With full, the read is a full one, whatever the plan."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -350,7 +354,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
               **pr_rules.plan(proj, records, head,
                               lambda r: pr_pair.state(board, r), lines,
-                              bool(FULL_READ_LABELS.intersection(pull["labels"])))}
+                              full or bool(FULL_READ_LABELS.intersection(pull["labels"])))}
     record.update(pr_rules.frozen(board, proj, records, head,
                                   lambda r: pr_pair.view(board, proj, r)))
     record.update(pr_rules.carried(records, head))
@@ -499,15 +503,15 @@ def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
     refused (ADR-0095), and the head has fresh reads left."""
     at = f"#{record['pr']} at {record['head'][:12]}"
     if record.get("review") or not record.get("task_id"):
-        raise TaskError(f"{at} already has a review")
+        raise NotReplaced(f"{at} already has a review")
     view = {**board.peek(record["task_id"]), "state": pr_pair.state(board, record)}
     cannot = unanswered(board, proj, record) or (record.get("carry") or {}).get("refused")
     if view["state"] not in (FAILED, WITHDRAWN) and not cannot:
-        raise TaskError(f"{at}: read {record['task_id']} is {view['state']}; only a failed, "
+        raise NotReplaced(f"{at}: read {record['task_id']} is {view['state']}; only a failed, "
                         "withdrawn or unanswered read is replaced")
     earlier = list(record.get("earlier_reads") or [])
     if len(earlier) >= FRESH_READS:
-        raise TaskError(f"{at} already had {FRESH_READS} fresh reads")
+        raise NotReplaced(f"{at} already had {FRESH_READS} fresh reads")
     why = cannot or view.get("failure") or (view.get("withdrawn") or {}).get("reason") or ""
     entry = {"task_id": record["task_id"], "state": view["state"], "why": why,
              "created_utc": record["created_utc"], "replaced_utc": _now()}
