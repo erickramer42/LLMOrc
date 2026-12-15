@@ -159,11 +159,16 @@ def _target_patch_ids(repo: str, base: str, onto_sha: str) -> dict:
 
 def find_squash(repo: str, base: str, onto_sha: str, commits: list) -> tuple:
     """(k, target commit): the longest prefix of the branch's commits whose cumulative change is
-    one commit on the target, by the same blobs for the same paths, else by patch-id."""
+    one commit on the target, by the same blobs for the same paths, else by patch-id. A prefix
+    counts only when each of its commits is an ancestor of its tip (a merged-in head can put
+    unrelated new work inside it)."""
     target = _target_commits(repo, base, onto_sha)
     ids = None
     for k in range(len(commits), 0, -1):
         tip = commits[k - 1].sha
+        held = set(_text(repo, ["rev-list", "--no-merges", f"{base}..{tip}"]).split())
+        if not all(c.sha in held for c in commits[:k]):
+            continue
         paths = frozenset(_text(repo, ["diff", "--name-only", base, tip]).splitlines())
         if not paths:
             continue

@@ -228,6 +228,30 @@ class RestackTest(unittest.TestCase):
                 self.assertIn(said, err)
                 self.assertIn(flag, err)
 
+    def test_new_work_beside_a_merged_squashed_head_is_kept(self):
+        for new_first in (True, False):
+            with self.subTest(new_first=new_first):
+                self.setUp()
+                git(self.work, "checkout", "-q", "-b", "feat/parent")
+                if new_first:
+                    git(self.work, "checkout", "-q", "-b", "feat/flash", "main")
+                    commit(self.work, {"f.txt": "flash\n"}, "feat: flash")
+                    git(self.work, "checkout", "-q", "feat/parent")
+                commit(self.work, {"a.txt": LINES.replace("line 1\n", "parent 1\n")}, "feat: p1")
+                commit(self.work, {"p.txt": "p\n"}, "feat: p2")
+                if not new_first:
+                    git(self.work, "checkout", "-q", "-b", "feat/flash", "main")
+                    commit(self.work, {"f.txt": "flash\n"}, "feat: flash")
+                git(self.work, "merge", "-q", "--no-ff", "-m", "merge parent", "feat/parent")
+                git(self.work, "checkout", "-q", "main")
+                self.squash()
+                git(self.work, "push", "-q", "origin", "main", "feat/parent", "feat/flash")
+                plan = self.plan(branch="feat/flash", name=f"flash-{new_first}")
+                states = {c.subject: c.state for c in plan.commits}
+                self.assertEqual(states["feat: flash"], "keep")
+                self.assertEqual(git(self.work, "show", f"{plan.tip}:f.txt"), "flash")
+                self.assertEqual(git(self.work, "log", "--format=%s", f"main..{plan.tip}"), "feat: flash")
+
     def test_json_lists_each_commit(self):
         self.stack()
         self.squash()
