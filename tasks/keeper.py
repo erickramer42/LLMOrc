@@ -12,7 +12,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import keeper_cdp, keeper_log, keeper_policy
+from tasks import keeper_cdp, keeper_log, keeper_policy, keeper_shortcut
 from tasks.board import STAMP, Board, TaskError
 from tasks.keeper_policy import Claim, Decision, Policy, Snapshot
 
@@ -30,6 +30,7 @@ class Config:
     attribution_seconds: float = 90
     notify_module: str = keeper_log.NOTIFY_MODULE
     log_timezone: str = "utc"
+    shortcut: str = "%APPDATA%/Microsoft/Windows/Start Menu/Programs/Lumo (keeper).lnk"
     poll_seconds: float = 30
     kill_switch: str = ""
     page_url_part: str = ""
@@ -374,8 +375,11 @@ class Keeper:
 
 
 def command(board: Board, mode: str, config: Optional[str], dry_run: bool, passes: Optional[int]) -> int:
-    keeper = Keeper(load_config(Path(config) if config else None), board, dry_run=dry_run)
-    if mode == "launch":
+    cfg = load_config(Path(config) if config else None)
+    keeper = Keeper(cfg, board, dry_run=dry_run)
+    if mode == "shortcut":
+        print(json.dumps(keeper_shortcut.create(cfg.shortcut, cfg.exe, config, dry_run)))
+    elif mode == "launch":
         print(json.dumps(keeper.start_app()))
     elif mode == "status":
         print(json.dumps(keeper.status(), indent=2, default=str))

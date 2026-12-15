@@ -26,6 +26,7 @@
       "test_paths": ["tests/**", "test/**"],
       "notify": {"inbox_file": "~/.llmorch/example-session.inbox.json"},
       "watch_task": "llmorch pr-watch example",
+      "tribunal_task": "llmorch tribunal-worker example",
       "pool": {"command": ["<model-cli>", "<no-tools and json-output flags>", "--model", "{model}"],
                "strong_model": "<strong model id>", "light_model": "<light model id>",
                "strong_paths": ["core/"], "workers": "strong-worker-pool-",

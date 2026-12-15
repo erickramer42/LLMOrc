@@ -103,7 +103,7 @@ python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfi
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
-Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/pr-reviews.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. By day a live-model command waits for a quiet GPU (the profile's `gpu_quiet` block; `tribunal-worker` exits 0 without claiming when it is busy; `LLMORCH_GPU_GUARD=off` skips the wait) and unloads its Ollama models when it ends ([ADR-0088](decisions/review-pipeline.md#adr-0088-a-live-model-run-waits-for-a-quiet-gpu-by-day-and-unloads-its-models-when-it-ends)). `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
+Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/pr-reviews.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. By day a live-model command waits for a quiet GPU (the profile's `gpu_quiet` block; `tribunal-worker` exits 0 without claiming when it is busy; `LLMORCH_GPU_GUARD=off` skips the wait) and unloads its Ollama models when it ends ([ADR-0088](decisions/review-pipeline.md#adr-0088-a-live-model-run-waits-for-a-quiet-gpu-by-day-and-unloads-its-models-when-it-ends)). With `LLMORCH_TAKE_GPU=<project>` set, a live-model run disables the project's `tribunal_task` (a scheduled task name in `projects.json`) first and, however it ends, enables and starts it again after the unload, logging one `gpu-hold:` line. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
 
 ## Pull request reviews
 
@@ -120,7 +120,7 @@ python -m tasks pr-review --project <name> --pr <n> --refuted "N=how" | --confir
 python -m tasks pr-hand-check-blocker --project <name> --pr <n> --head <sha> --finding N --confirm|--refute --reason "..." --quote "<code>" [--file F]   # a blocker pr-watch holds, checked by hand; pr-hand-check-waiting --project <name> lists them
 python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release; a hand hold, which an escalation never places
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap; worker-pool-health: exit 1 with the problems, the budget line
-python -m tasks lumo-keeper launch|status|once|watch [--config F] [--dry-run]   # keep the Lumo desktop app working the board: launch with a loopback debug port, nudge a stalled chat by rule, kill switch keeper/STOP (ADR-0089)
+python -m tasks lumo-keeper launch|status|once|watch|shortcut [--config F] [--dry-run]   # keep the Lumo desktop app working the board: launch with a loopback debug port (`shortcut` writes a Start Menu entry that starts Lumo through `launch`), nudge a stalled chat by rule, kill switch keeper/STOP (ADR-0089)
 python -m tasks tribunal-worker --project <name>                             # a local debate answers one read held for tribunal*
 python -m tasks merge-review --project <name> [--since ISO] [--ref origin/main] [--dry-run]   # one cold read of each commit merged in the last day
 python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a second model's check of stored blockers
@@ -203,7 +203,7 @@ schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
 
 `/RP *` lets the pr-watch task run while logged off; new tasks start only
 on AC power unless that condition is cleared. `gh-webhook-service --install --apply` creates the
-logon and repeating tasks for the webhook listener and forwarder.
+logon and repeating tasks for the webhook listener and forwarder. `python -m tasks services-install [--config F] [--apply]` prints, or with `--apply` registers, the `llmorch lumo-keeper` and `llmorch mcp-http` tasks (task XML: at logon, every 5 minutes, one instance, restarted on failure, `conhost --headless`, started in the repository folder); run it from an ordinary prompt, and set the MCP server's variables in the user environment.
 
 ## Agent tools
 
