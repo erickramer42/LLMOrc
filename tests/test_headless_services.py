@@ -65,9 +65,9 @@ class ServiceTasks(unittest.TestCase):
 
     def test_each_task_names_its_user_so_no_administrator_is_needed(self):
         for name in ("llmorch lumo-keeper", "llmorch mcp-http"):
-            root = self.parse(name, user="HOST\me")
-            self.assertEqual(root.find("t:Triggers/t:LogonTrigger/t:UserId", NS).text, "HOST\me")
-            self.assertEqual(root.find("t:Principals/t:Principal/t:UserId", NS).text, "HOST\me")
+            root = self.parse(name, user="HOST/me")
+            self.assertEqual(root.find("t:Triggers/t:LogonTrigger/t:UserId", NS).text, "HOST/me")
+            self.assertEqual(root.find("t:Principals/t:Principal/t:UserId", NS).text, "HOST/me")
 
     def test_the_commands_run_the_services_and_a_config_reaches_the_keeper(self):
         keeper_args = self.parse("llmorch lumo-keeper", config="C:\\a b\\k.json").find("t:Actions/t:Exec/t:Arguments", NS).text
