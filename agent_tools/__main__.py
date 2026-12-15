@@ -803,7 +803,7 @@ def lane_status_command(args) -> int:
 
 def lanes_command(args) -> int:
     try:
-        answer = lanes.read(review.project(args.project))
+        answer = lanes.read(review.project(args.project), show_all=args.all)
     except (lane_status.LaneStatusError, lane_config.LaneConfigError, owner.OwnerError, review.ReviewError,
             OSError, UnicodeDecodeError) as exc:
         print(f"cannot read the lanes: {exc}", file=sys.stderr)

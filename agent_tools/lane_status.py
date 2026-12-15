@@ -15,6 +15,8 @@ from pathlib import Path
 from agent_tools import board_rows, lane_config, owner
 
 MARKER = "agent_tools-precheck.json"
+LANE_FILE = "agent_tools-lane"
+BY_FILE = "lane file"
 SHA_REF = re.compile(r"@([0-9a-f]{7,40})(?![0-9a-zA-Z])")
 PR_REF = re.compile(r"(?<![\w#/.-])#(\d+)(?!\d)")
 MSYS = re.compile(r"^/([a-zA-Z])(?=/|$)")
@@ -235,7 +237,15 @@ def place(verify_dir: Path | None, tree_path: str) -> int | None:
     return line.index(mine) + 1 if mine in line else None
 
 
-def verify_line(verify_dir: Path | None, tree_path: str, now: float) -> str:
+def lock_line(verify_dir: Path | None, now: float) -> str:
+    """The test lock's holder once, for a view of every worktree."""
+    if verify_dir is None:
+        return "test lock not configured"
+    lock = _holder(verify_dir / "verify.lock" / "tree")
+    return f"test lock: {Path(lock[0]).name} {age(now - lock[1])}" if lock and lock[0] else "test lock free"
+
+
+def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: bool = True) -> str:
     """Which verify-turn slot the worktree holds or waits for, from the lock's, the build slots' and the queue's files."""
     if verify_dir is None:
         return "verify: not configured (lanes.json status.verify_dir)"
@@ -253,7 +263,7 @@ def verify_line(verify_dir: Path | None, tree_path: str, now: float) -> str:
         held.append(f"queued {queued} of {len(waiting(verify_dir))}")
     if held:
         return "verify: " + ", ".join(held)
-    if lock and lock[0]:
+    if lock and lock[0] and name_lock:
         return f"verify: none (test lock: {Path(lock[0]).name})"
     return "verify: none"
 
@@ -347,6 +357,15 @@ def trunk(root, run=None) -> str | None:
     return None
 
 
+def trunk_name(root, run=None) -> str:
+    """The trunk as an upstream reads, origin/HEAD resolved to the branch it points at."""
+    top = trunk(root, run)
+    if top is None:
+        return ""
+    code, out = _git(root, ["rev-parse", "--abbrev-ref", top], run)
+    return out if code == 0 else ""
+
+
 def stacked(root, base: owner.Tree, spare: list, run=None, top: str | None = None) -> list:
     """The spare worktrees on a branch stacked on the base's head or under it, none merged into the trunk."""
     top = top or trunk(root, run)
@@ -374,19 +393,63 @@ def verify_dir(proj) -> Path | None:
     return configured_dir(proj, "verify_dir")
 
 
+def lane_marks(trees: list) -> dict:
+    """Each worktree's lane, from the agent_tools-lane file a lane writes in the worktree's git directory."""
+    marks = {}
+    for tree in trees[1:]:
+        where = dot_git(tree.path)
+        try:
+            name = (where / LANE_FILE).read_text(encoding="utf-8").strip() if where else ""
+        except OSError:
+            continue
+        if name:
+            marks[tree.path] = name.splitlines()[0].strip()
+    return marks
+
+
+def names(key: str, lane: str) -> bool:
+    return lane in (key, key.split(" [")[0])
+
+
+def holdings(rows: list, trees: list, marks: dict, branch_of=None, only: str | None = None) -> dict:
+    """Each row's worktrees: those whose lane file names it, then its row's match among the worktrees no lane
+    file names; branch_of looks pull requests up for every row, or for the row `only` names."""
+    held = {}
+    for key, text in rows:
+        own = [t for t in trees[1:] if not t.prunable and names(key, marks.get(t.path, ""))]
+        free = trees[:1] + [t for t in trees[1:] if t.path not in marks]
+        lookup = branch_of if only in (None, key) else None
+        tree, how, more = choose(free, text, lookup)
+        held[key] = [(t, BY_FILE, 0) for t in own] + ([(tree, how, more)] if tree else [])
+    return held
+
+
+def holding(key: str, text: str, held: list) -> Status:
+    """The row's match as the lane's worktree, else its first lane file's; the others listed with it."""
+    status = Status(key, text)
+    if not held:
+        return status
+    first = next((h for h in held if h[1] != BY_FILE), held[0])
+    status.tree, status.how, status.more = first
+    status.stacked = [Status(key, text, tree=t, how=h, more=m) for t, h, m in held if t is not first[0]]
+    return status
+
+
 def find(proj, lane: str, run=None, branch_of=None, now: float | None = None, is_alive=alive) -> Status:
-    """The lane's worktree by its row, then the worktrees stacked on it that no other row names."""
+    """The lane's worktrees by lane file and by its row, then those stacked on its own that no lane holds."""
     key, text = lane_row(proj, lane)
     trees = owner.parse_trees(owner.git_read(proj.root, ("worktree", "list", "--porcelain"), run))
-    status = Status(key, text)
-    status.tree, status.how, status.more = choose(trees, text, branch_of)
+    marks = lane_marks(trees)
+    held = holdings(table(proj)[1], trees, marks, branch_of, only=key)
+    status = holding(key, text, held[key])
     if status.tree is None:
         return status
-    fill(proj, status, run, now, is_alive)
-    others = {t.path for k, other in table(proj)[1] if k != key for t in [choose(trees, other)[0]] if t}
-    spare = [t for t in trees[1:] if not t.prunable and t.path not in others]
-    status.stacked = [fill(proj, Status(key, text, tree=t, how=on(status.tree)), run, now, is_alive)
-                      for t in stacked(proj.root, status.tree, spare, run)]
+    taken = {t.path for got in held.values() for t, _, _ in got} | set(marks)
+    spare = [t for t in trees[1:] if not t.prunable and t.path not in taken]
+    status.stacked += [Status(key, text, tree=t, how=on(status.tree))
+                       for t in stacked(proj.root, status.tree, spare, run)]
+    for one in [status, *status.stacked]:
+        fill(proj, one, run, now, is_alive)
     return status
 
 
@@ -394,7 +457,8 @@ def on(base: owner.Tree) -> str:
     return f"stacked on {base.branch or base.head[:8]}"
 
 
-def fill(proj, status: Status, run=None, now: float | None = None, is_alive=alive, refs: Refs | None = None) -> Status:
+def fill(proj, status: Status, run=None, now: float | None = None, is_alive=alive, refs: Refs | None = None,
+         name_lock: bool = True) -> Status:
     """The worktree's last commit, push state, verify slot and precheck, read into the status."""
     now = time.time() if now is None else now
     tree = status.tree
@@ -406,7 +470,7 @@ def fill(proj, status: Status, run=None, now: float | None = None, is_alive=aliv
         code, out = _git(tree.path, ["log", "-1", "--format=%ct"], run)
         status.committed = int(out) if code == 0 and out.isdigit() else None
     _push_state(status, tree.path, run, refs)
-    status.verify = verify_line(verify_dir(proj), tree.path, now)
+    status.verify = verify_line(verify_dir(proj), tree.path, now, name_lock)
     status.precheck = precheck_line(dot_git(tree.path), now, is_alive)
     return status
 

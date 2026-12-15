@@ -69,11 +69,12 @@ def precheck(proj) -> dict:
 
 
 def status(proj) -> dict:
-    """The project's optional status section: verify_dir, the verify queue's state folder, and log_dir, a worktree's log folder."""
-    return _paths(proj, "status", "verify_dir", "log_dir")
+    """The project's optional status section: verify_dir, the verify queue's state folder, log_dir, a worktree's
+    log folder, and quiet_hours, how long a commit keeps a worktree in lanes' default view."""
+    return _paths(proj, "status", "verify_dir", "log_dir", numbers=("quiet_hours",))
 
 
-def _paths(proj, name: str, *keys: str) -> dict:
+def _paths(proj, name: str, *keys: str, numbers: tuple = ()) -> dict:
     path = None if proj.profile is None else proj.profile / "lanes.json"
     if path is None or not path.is_file():
         return {}
@@ -81,9 +82,15 @@ def _paths(proj, name: str, *keys: str) -> dict:
         section = json.loads(path.read_text(encoding="utf-8")).get(name, {})
     except (OSError, ValueError, AttributeError):
         return {}
-    if not isinstance(section, dict) or not all(isinstance(v, str) and v.strip() for v in section.values()):
-        raise LaneConfigError(f"{path.name}: {name} is an object of non-empty strings ({', '.join(keys)})")
-    unknown = sorted(set(section) - set(keys))
+    if not isinstance(section, dict) or not all(
+            _number(v) if k in numbers else isinstance(v, str) and v.strip() for k, v in section.items()):
+        raise LaneConfigError(f"{path.name}: {name} is an object of non-empty strings ({', '.join(keys)})"
+                              + "".join(f" and a number above 0 ({n})" for n in numbers))
+    unknown = sorted(set(section) - set(keys) - set(numbers))
     if unknown:
-        raise LaneConfigError(f"{path.name}: {name} has {unknown[0]}; it takes {', '.join(keys)}")
+        raise LaneConfigError(f"{path.name}: {name} has {unknown[0]}; it takes {', '.join(keys + numbers)}")
     return section
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0

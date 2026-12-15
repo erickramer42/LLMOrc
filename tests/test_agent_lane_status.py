@@ -137,8 +137,9 @@ class Case(unittest.TestCase):
     def clear_markers(self):
         for path in self.repo.trees.iterdir():
             where = lane_status.git_dir(path)
-            if where is not None and (where / lane_status.MARKER).exists():
-                (where / lane_status.MARKER).unlink()
+            for name in (lane_status.MARKER, lane_status.LANE_FILE):
+                if where is not None and (where / name).exists():
+                    (where / name).unlink()
 
     def project(self):
         return cli.review.project("havne")
@@ -159,6 +160,9 @@ class Case(unittest.TestCase):
                 contextlib.redirect_stderr(err):
             status = cli.main(["lane-status", *argv, "--project", "havne"])
         return status, out.getvalue(), err.getvalue()
+
+    def mark(self, folder: str, lane: str):
+        (lane_status.git_dir(self.repo.trees / folder) / lane_status.LANE_FILE).write_text(f"{lane}\n", encoding="utf-8")
 
     def marker(self, folder: str, pid: int, kind: str = "push", started: str = DATE, text: str | None = None):
         where = lane_status.git_dir(self.repo.trees / folder)
@@ -338,7 +342,7 @@ class LanesTest(Case):
                                ("havne7", "wt-origin-only"), ("havne8", "wt-behind"), ("havne9", "wt-stack"),
                                ("havne9", "wt-base"), ("laptop-claude [5f44d4]", None),
                                ("(no row)", "wt-no-upstream")])
-        self.assertTrue(lanes.header(answer).startswith("lanes of havne: 10 rows, 1 worktrees no row names, "))
+        self.assertTrue(lanes.header(answer).startswith("lanes of havne: 10 rows, 1 worktrees no lane holds, "))
         self.assertEqual(lanes.line(answer.rows[0], NOW), "havne1: no worktree | no pull request | task: Opus | "
                                                           "coordinator; restarted 12-13 18:20")
 
@@ -410,6 +414,88 @@ class LanesTest(Case):
                                  (alone.upstream, alone.ahead, alone.behind, alone.committed))
 
 
+class LaneFileTest(Case):
+    def test_a_lane_file_gives_the_lane_its_worktrees_before_any_row_match(self):
+        self.mark("wt-stack", "havne6")
+        self.mark("wt-pushed", "havne6")
+        status, text = self.find("havne6")
+        self.assertEqual([line.split(" in ")[0] for line in text.splitlines()],
+                         ["havne6: feat/stacked", "havne6: fix/pushed"])
+        self.assertIn("(by lane file) | last commit 31m ago", text)
+        self.assertIsNone(self.find("havne2")[0].tree)
+        self.assertEqual(self.find("havne9")[0].stacked, [])
+        self.assertEqual(self.find("havne3")[0].stacked, [])
+
+    def test_a_lane_file_names_the_lane_by_its_key_before_the_ref_in_lanes_too(self):
+        self.mark("wt-no-upstream", "laptop-claude")
+        answer = lanes.read(self.project(), pulls=lambda: [], now=NOW)
+        row = next(r for r in answer.rows if r.status.lane == "laptop-claude [5f44d4]")
+        self.assertEqual((Path(row.status.tree.path).name, row.status.how), ("wt-no-upstream", "lane file"))
+        self.assertIn("in " + row.status.shown_path + " (lane file) |", lanes.line(row, NOW))
+        self.assertEqual(answer.unnamed, 0)
+
+
+class QuietTest(Case):
+    def setUp(self):
+        super().setUp()
+        self.rows = [r for r in self.rows if not r.startswith(("| havne3 ", "| havne5 "))]
+        self.write_board()
+
+    def unnamed(self, show_all=False, now=STAMP + 5 * 3600):
+        answer = lanes.read(self.project(), pulls=lambda: [], now=now, show_all=show_all)
+        return [Path(r.status.tree.path).name for r in answer.rows if r.status.lane == lanes.NO_ROW], answer
+
+    def test_a_quiet_worktree_is_hidden_and_counted_unless_all(self):
+        shown, answer = self.unnamed()
+        self.assertEqual(shown, ["wt-ahead"])
+        self.assertEqual(lanes.describe(answer)[-1], "1 quiet worktrees hidden (--all)")
+        shown, answer = self.unnamed(show_all=True)
+        self.assertEqual(sorted(shown), ["wt-ahead", "wt-no-upstream"])
+        self.assertNotIn("hidden", lanes.describe(answer)[-1])
+        self.assertEqual(self.unnamed(now=NOW)[0], ["wt-ahead", "wt-no-upstream"])
+
+    def test_commits_ahead_of_the_trunk_alone_do_not_keep_it_shown(self):
+        git(self.repo.trees / "wt-no-upstream", "branch", "-q", "--set-upstream-to=origin/main")
+        self.addCleanup(git, self.repo.trees / "wt-no-upstream", "branch", "-q", "--unset-upstream")
+        shown, answer = self.unnamed(show_all=True)
+        self.assertIn("| ahead 1 of origin/main |", next(lanes.line(r) for r in answer.rows if r.status.tree
+                                                        and r.status.tree.path.endswith("wt-no-upstream")))
+        self.assertEqual(self.unnamed()[0], ["wt-ahead"])
+
+    def test_changes_a_fresh_log_or_a_longer_quiet_window_keep_it_shown(self):
+        added = self.repo.trees / "wt-no-upstream" / "new.txt"
+        added.write_text("x", encoding="utf-8")
+        self.assertIn("wt-no-upstream", self.unnamed()[0])
+        added.unlink()
+        folder = Path(next(r.log_dir for r in self.unnamed(show_all=True)[1].rows
+                           if r.status.tree and r.status.tree.path.endswith("wt-no-upstream")))
+        (folder / "verify").mkdir(parents=True)
+        (folder / "verify" / "build.log").write_text("x", encoding="utf-8")
+        os.utime(folder / "verify" / "build.log", (STAMP + 5 * 3600 - 60,) * 2)
+        self.assertIn("wt-no-upstream", self.unnamed()[0])
+        (folder / "verify" / "build.log").unlink()
+        self.lanes({"verify_dir": str(self.verify), "quiet_hours": 6})
+        self.assertIn("wt-no-upstream", self.unnamed()[0])
+        self.lanes({"verify_dir": str(self.verify), "quiet_hours": True})
+        with self.assertRaises(cli.lane_config.LaneConfigError):
+            self.unnamed()
+
+
+class LockOnceTest(Case):
+    def test_the_test_lock_holder_is_named_in_the_header_and_on_its_own_row_only(self):
+        (self.verify / "verify.lock").mkdir(parents=True)
+        held = self.verify / "verify.lock" / "tree"
+        held.write_text(f"{msys(self.repo.trees / 'wt-pushed')}\n", encoding="utf-8")
+        os.utime(held, (NOW - 60, NOW - 60))
+        lines = lanes.describe(lanes.read(self.project(), pulls=lambda: [], now=NOW), NOW)
+        self.assertIn("; test lock: wt-pushed 1m; ", lines[0])
+        self.assertEqual([line.split(":")[0] for line in lines[1:] if "test lock" in line], ["havne2"])
+        self.assertIn("| verify: test lock 1m |", next(line for line in lines if line.startswith("havne2:")))
+        self.assertIn("| verify: none |", next(line for line in lines if line.startswith("havne3:")))
+        held.unlink()
+        self.assertIn("; test lock free; ", lanes.describe(lanes.read(self.project(), pulls=lambda: [], now=NOW))[0])
+
+
 class CommandTest(Case):
     def test_one_line_exit_0_and_the_json_form(self):
         status, out, err = self.call("havne2")
@@ -436,6 +522,7 @@ class CommandTest(Case):
         listed.assert_called_once_with("o/p", None)
         self.assertEqual((status, err), (0, ""))
         self.assertIn("havne5: feat/no-upstream@", out)
+        self.assertEqual(self.lanes_call(listed, "--all")[0], 0)
         status, out, _ = self.lanes_call(listed, "--json")
         self.assertEqual([r["lane"] for r in json.loads(out)["lanes"]][:3], ["havne1", "havne2", "havne3"])
         failing = mock.Mock(side_effect=owner.OwnerError("gh pr list failed: HTTP 502"))

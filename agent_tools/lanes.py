@@ -8,13 +8,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import lane_status, owner
+from agent_tools import lane_config, lane_status, owner
 from agent_tools.logtext import shorten
 
 MAX_PULLS = 100
 WORKERS = 8
 TASK_CHARS = 70
 ACTIVE_SECS = 600
+QUIET_HOURS = 3
 LOGS_SHOWN = 3
 NO_ROW = "(no row)"
 KEY_CHARS = re.compile(r"[^A-Za-z0-9.-]")
@@ -30,6 +31,7 @@ class Row:
     log_dir: str = ""
     logs: list = field(default_factory=list)
     pr: dict | None = None
+    primary: bool = True
 
 
 @dataclass
@@ -38,6 +40,8 @@ class Lanes:
     rows: list[Row] = field(default_factory=list)
     table: int = 0
     unnamed: int = 0
+    hidden: int = 0
+    lock: str = ""
     waiting: list[str] = field(default_factory=list)
     pulls: int | None = None
     pulls_note: str = ""
@@ -96,11 +100,11 @@ def recent_logs(folder: Path | None, now: float) -> list[tuple[str, float]]:
     return recent or [(name, when) for when, name in found[:1]]
 
 
-def _pull_of(status: lane_status.Status, by_branch: dict, by_number: dict) -> dict | None:
+def _pull_of(status: lane_status.Status, by_branch: dict, by_number: dict, primary: bool = True) -> dict | None:
     """The open pull request on the worktree's branch, else, for the row's own match, the first one the row names."""
     if status.tree and status.tree.branch in by_branch:
         return by_branch[status.tree.branch]
-    if status.how.startswith("stacked"):
+    if not primary:
         return None
     for number in lane_status.PR_REF.findall(status.task):
         if int(number) in by_number:
@@ -111,7 +115,7 @@ def _pull_of(status: lane_status.Status, by_branch: dict, by_number: dict) -> di
 def _detail(proj, row: Row, run, now: float, is_alive, refs) -> Row:
     if row.status.tree is None:
         return row
-    lane_status.fill(proj, row.status, run, now, is_alive, refs)
+    lane_status.fill(proj, row.status, run, now, is_alive, refs, name_lock=False)
     path = row.status.tree.path
     row.changes = changes(path, run)
     row.queued = lane_status.place(lane_status.verify_dir(proj), path)
@@ -122,28 +126,42 @@ def _detail(proj, row: Row, run, now: float, is_alive, refs) -> Row:
 
 
 def _groups(proj, table, trees, branch_of, run) -> tuple[list[list[Row]], list[Row]]:
-    """Each Sessions row with the worktrees stacked on its own, then the worktrees no row names."""
+    """Each Sessions row with its worktrees (lane_status.holdings) and those stacked on its own, then the
+    worktrees no lane holds."""
+    marks = lane_status.lane_marks(trees)
+    held = lane_status.holdings(table, trees, marks, branch_of)
     groups = []
     for key, text in table:
-        status = lane_status.Status(key, text)
-        status.tree, status.how, status.more = lane_status.choose(trees, text, branch_of)
-        groups.append([Row(status)])
-    named = {g[0].status.tree.path for g in groups if g[0].status.tree}
-    spare = [t for t in trees[1:] if not t.prunable and t.path not in named]
+        status = lane_status.holding(key, text, held[key])
+        groups.append([Row(status)] + [Row(s, primary=False) for s in status.stacked])
+    taken = {t.path for got in held.values() for t, _, _ in got}
+    spare = [t for t in trees[1:] if not t.prunable and t.path not in taken]
     top = lane_status.trunk(proj.root, run)
     for group in groups:
         base = group[0].status
         if base.tree is None or top is None:
             continue
-        for tree in lane_status.stacked(proj.root, base.tree, spare, run, top):
-            group.append(Row(lane_status.Status(base.lane, base.task, tree=tree, how=lane_status.on(base.tree))))
+        for tree in lane_status.stacked(proj.root, base.tree, [t for t in spare if t.path not in marks], run, top):
+            group.append(Row(lane_status.Status(base.lane, base.task, tree=tree, how=lane_status.on(base.tree)),
+                             primary=False))
             spare.remove(tree)
     return groups, [Row(lane_status.Status(NO_ROW, "", tree=t, how="worktree list")) for t in spare]
 
 
-def read(proj, run=None, pulls=None, now: float | None = None, is_alive=lane_status.alive) -> Lanes:
-    """Each Sessions row and the worktrees stacked on its own (newest commit first), then each worktree no row
-    names (newest commit first), with the open pull requests."""
+def busy(row: Row, now: float, hours: float, trunk: str = "") -> bool:
+    """A job running (a verify slot or queue place, a precheck, a fresh log), uncommitted work, commits ahead of
+    an upstream other than the trunk, unread changes, or a commit in the last `hours`."""
+    status = row.status
+    return (status.verify not in ("verify: none", "") and not status.verify.startswith("verify: not configured")
+            or status.precheck.startswith("precheck: running") or row.changes != 0 or bool(status.ahead) and status.upstream != trunk
+            or any(now - when <= ACTIVE_SECS for _, when in row.logs)
+            or status.committed is None or now - status.committed <= hours * 3600)
+
+
+def read(proj, run=None, pulls=None, now: float | None = None, is_alive=lane_status.alive,
+         show_all: bool = False) -> Lanes:
+    """Each Sessions row and its worktrees (newest commit first), then each worktree no lane holds (newest commit
+    first; only the busy ones unless show_all), with the open pull requests."""
     started = time.monotonic()
     now = time.time() if now is None else now
     answer = Lanes(proj.name)
@@ -162,10 +180,16 @@ def read(proj, run=None, pulls=None, now: float | None = None, is_alive=lane_sta
     with ThreadPoolExecutor(WORKERS) as pool:
         list(pool.map(lambda r: _detail(proj, r, run, now, is_alive, refs), [r for g in groups for r in g] + spare))
     answer.unnamed = len(spare)
-    answer.rows = [r for g in groups for r in _newest(g)] + _newest(spare)
+    hours = float(lane_config.status(proj).get("quiet_hours", QUIET_HOURS))
+    top = lane_status.trunk_name(proj.root, run)
+    shown = spare if show_all else [r for r in spare if busy(r, now, hours, top)]
+    answer.hidden = len(spare) - len(shown)
+    answer.rows = [r for g in groups for r in _newest(g)] + _newest(shown)
     for row in answer.rows:
-        row.pr = _pull_of(row.status, by_branch, by_number)
-    answer.waiting = lane_status.waiting(lane_status.verify_dir(proj))
+        row.pr = _pull_of(row.status, by_branch, by_number, row.primary)
+    vdir = lane_status.verify_dir(proj)
+    answer.waiting = lane_status.waiting(vdir)
+    answer.lock = lane_status.lock_line(vdir, now)
     answer.seconds = time.monotonic() - started
     return answer
 
@@ -179,8 +203,8 @@ def header(answer: Lanes) -> str:
              else f"pull requests not read ({shorten(answer.pulls_note, 120)})")
     blank = sum(not t for t in answer.waiting)
     queue = f"verify queue {len(answer.waiting)}" + (f" ({blank} naming no tree)" if blank else "")
-    return (f"lanes of {answer.project}: {answer.table} rows, {answer.unnamed} worktrees no row names, "
-            f"newest commit first; ahead and behind as of the last fetch; {queue}; {pulls}; "
+    return (f"lanes of {answer.project}: {answer.table} rows, {answer.unnamed} worktrees no lane holds, "
+            f"newest commit first; ahead and behind as of the last fetch; {answer.lock}; {queue}; {pulls}; "
             f"read in {answer.seconds:.1f}s")
 
 
@@ -200,14 +224,15 @@ def line(row: Row, now: float | None = None) -> str:
     shown = [f"{name} {lane_status.age(now - when)} ago" for name, when in row.logs[:LOGS_SHOWN]]
     more = f" +{len(row.logs) - LOGS_SHOWN} more" if len(row.logs) > LOGS_SHOWN else ""
     log = f"logs in {row.log_dir}: {', '.join(shown)}{more}" if row.logs else "no log"
-    how = f" ({status.how})" if status.how.startswith("stacked") else ""
+    how = f" ({status.how})" if status.how.startswith("stacked") or status.how == lane_status.BY_FILE else ""
     return (f"{status.lane}: {tree.branch or 'detached'}@{tree.head[:8]} in {status.shown_path}{how} | {committed} | "
             f"{lane_status.pushed(status)} | {edits} | {status.verify} | {log} | {status.precheck} | "
             f"{_pr_text(row.pr)}")
 
 
 def describe(answer: Lanes, now: float | None = None) -> list[str]:
-    return [header(answer)] + [line(row, now) for row in answer.rows]
+    hidden = [f"{answer.hidden} quiet worktrees hidden (--all)"] if answer.hidden else []
+    return [header(answer)] + [line(row, now) for row in answer.rows] + hidden
 
 
 def as_json(answer: Lanes, now: float | None = None) -> dict:
@@ -219,5 +244,6 @@ def as_json(answer: Lanes, now: float | None = None) -> dict:
                               "logs": [{"name": n, "unix": w} for n, w in row.logs],
                               "pr": row.pr["number"] if row.pr else None, "ci": ci(row.pr) if row.pr else None})
     return {"project": answer.project, "as_of": "the last fetch", "unnamed": answer.unnamed,
+            "hidden": answer.hidden, "test_lock": answer.lock,
             "verify_queue": answer.waiting, "open_pulls": answer.pulls, "pulls_note": answer.pulls_note or None,
             "seconds": round(answer.seconds, 2), "lanes": lanes, "digest": describe(answer, now)}
