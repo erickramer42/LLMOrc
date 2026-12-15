@@ -298,17 +298,17 @@ The poll sees a label within a pass; the webhook does not route `labeled` events
 Status: Accepted
 Date: 2026-12-15
 
-The cap skipped a pull request of 9483 changed lines, 340 matched by no move (ADR-0046).
+The cap skipped a pull request of 9486 changed lines; the cut reads 2476 of them in 35 files.
 
 **The cut.** Over the cap, `tasks/pr_moves.py` runs `moves.find` on base to head and drops
-a hunk only when no line of it is unmatched and each is in a run of `min_block` (4) or more
-substantial lines (8 characters) equal, line for line, to a run removed elsewhere, each
-removed line used once. Other hunks stay, a build file whole, with `context` (10) unchanged
-lines around each landing site as context-only hunks (`tasks/board_moves.py`).
+a changed line only when it is in a run of `min_block` (4) or more substantial lines (8
+characters) equal, line for line, to a run removed elsewhere, each removed line used once.
+Other lines stay as sub-hunks with 3 lines of context, a build file whole, and `context`
+(10) lines around each landing site (`tasks/board_moves.py`), numbered on both sides.
 
 **The cap and failure.** The read happens when the unmatched lines and the cut diff are
 within the cap. `"moves": false`, an unreadable or ambiguous range, diff or path, no moved
-hunk, a cut over the cap or an error in the cut posts the cap comment, never an approval.
+line, a cut over the cap or an error in the cut posts the cap comment, never an approval.
 
 **The record.** Each moved block (`from`, `to`, `lines`) is in the task's `diff.moved`, the
 result's `moved`, the record's `moves` and the review's "Checked: moved unchanged" lines. A

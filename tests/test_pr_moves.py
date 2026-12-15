@@ -1,6 +1,5 @@
 """A read of a mostly-moved change over the size cap (ADR-0102): the plan, the cut diff, the board and the review."""
 
-import json
 import re
 import shutil
 import subprocess
@@ -17,7 +16,6 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import board_moves, kinds, pr_moves, pr_review  # noqa: E402
-from tasks.board import TaskError  # noqa: E402
 from tasks.projects import MovesRule, Project, ProjectError  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402
 
@@ -49,7 +47,7 @@ def base_files():
 
 def moved_files(extra_alpha=()):
     """Alpha moves to a new file, beta into the middle of host.cpp, one mid line changes."""
-    mid = [l.replace("mid10() { return 10", "mid10() { return 1010") for l in FILLER]
+    mid = [row.replace("mid10() { return 10", "mid10() { return 1010") for row in FILLER]
     return {"core/big.cpp": text(["#include <core>"] + mid + ["int tail() { return 1; }"]),
             "core/alpha.cpp": text(ALPHA[:15] + list(extra_alpha) + ALPHA[15:]),
             "core/host.cpp": text(HOST[:20] + BETA + HOST[20:]),
@@ -65,6 +63,34 @@ def write(root: Path, files: dict, gone=()) -> str:
     git(root, "add", "-A")
     git(root, "commit", "-qm", "c")
     return git(root, "rev-parse", "HEAD")
+
+
+def numbering_errors(proj, base, head, shown):
+    """Each line of the cut diff's hunks that is not at its stated place in the base or head file."""
+    bad = []
+    for part in re.split(r"(?m)^diff --git ", shown)[1:]:
+        names = re.match(r"a/(.*) b/(.*)", part.split("\n")[0])
+        old_p, new_p = names.groups()
+        base_lines = proj.show(base, old_p).split("\n") if "new file mode" not in part else []
+        head_lines = proj.show(head, new_p).split("\n")
+        body = part.split("\n")
+        for at, line in enumerate(body):
+            m = re.match(r"@@ -(\d+),(\d+) \+(\d+),(\d+) @@$", line)
+            if not m:
+                continue
+            o, oc, n, nc = (int(x) for x in m.groups())
+            o, n = o + (oc == 0), n + (nc == 0)
+            seen_o = seen_n = 0
+            for row in body[at + 1:]:
+                if seen_o >= oc and seen_n >= nc:
+                    break
+                if row[:1] in " -":
+                    bad += [row] * (base_lines[o - 1 + seen_o] != row[1:])
+                    seen_o += 1
+                if row[:1] in " +":
+                    bad += [row] * (head_lines[n - 1 + seen_n] != row[1:])
+                    seen_n += 1
+    return bad
 
 
 class PlanCase(unittest.TestCase):
@@ -93,28 +119,26 @@ class PlanCase(unittest.TestCase):
 
 class PlanTests(PlanCase):
 
-    def test_a_cut_keeps_the_unmatched_hunks_and_the_build_file_and_counts_them_alone(self):
+    def test_a_cut_drops_the_moved_lines_and_counts_the_rest_alone(self):
         head = self.head()
         raw = self.proj.diff(self.base, head)
         self.assertGreater(raw[2], kinds.MAX_DIFF_LINES)
         got = self.plan(head)
         files = got["payload"]["files"]
         self.assertEqual(got["payload"]["unmatched"], 4)
-        self.assertEqual(sorted(files), ["CMakeLists.txt", "core/alpha.cpp", "core/big.cpp",
-                                         "core/host.cpp"])
-        self.assertEqual(files["core/alpha.cpp"], {"keep": [], "landed": [[1, 30]], "header": False})
-        self.assertEqual((len(files["core/big.cpp"]["keep"]), files["core/big.cpp"]["landed"]),
-                         (1, []))
-        self.assertEqual((files["core/host.cpp"]["keep"], files["core/host.cpp"]["landed"]),
-                         ([], [[21, 50]]))
-        self.assertTrue(files["CMakeLists.txt"]["header"])
+        self.assertEqual(files, {
+            "CMakeLists.txt": {"old": [], "new": [], "header": True},
+            "core/alpha.cpp": {"old": [], "new": [[1, 30]], "header": False},
+            "core/big.cpp": {"old": [[2, 31], [72, 101]], "new": [], "header": False},
+            "core/host.cpp": {"old": [], "new": [[21, 50]], "header": False}})
+        self.assertEqual(got["record"]["read_lines"], 4)
         self.assertLessEqual(got["record"]["read_lines"], kinds.MAX_DIFF_LINES)
 
     def test_every_moved_block_is_recorded_with_where_it_came_from_and_went(self):
         got = self.plan(self.head())
-        self.assertEqual([(b["from"], b["to"], b["lines"]) for b in got["payload"]["blocks"]], [
-            ("core/big.cpp:2-31", "core/alpha.cpp:1-30", 30),
-            ("core/big.cpp:72-101", "core/host.cpp:21-50", 30)])
+        self.assertEqual(got["payload"]["blocks"], [
+            {"from": "core/big.cpp", "to": "core/alpha.cpp", "lines": 30, "blocks": 1},
+            {"from": "core/big.cpp", "to": "core/host.cpp", "lines": 30, "blocks": 1}])
         self.assertEqual(got["record"]["blocks"], got["payload"]["blocks"])
 
     def test_the_cut_diff_has_the_edit_the_build_file_and_context_around_where_code_landed(self):
@@ -128,12 +152,20 @@ class PlanTests(PlanCase):
         self.assertEqual(re.findall(r"^@@ .* @@$", host, re.M),
                          ["@@ -11,10 +11,10 @@", "@@ -21,10 +51,10 @@"])
         self.assertEqual(re.findall(r"^ (int host\d+)", host, re.M),
-                         [f"int host{i}" for i in list(range(10, 20)) + list(range(20, 30))])
-        for header in re.finditer(r"^@@ -(\d+),(\d+) \+(\d+),\d+ @@\n((?: .*\n)+)", host, re.M):
-            old, count, new = (int(header.group(i)) for i in (1, 2, 3))
-            context = [l[1:] for l in header.group(4).splitlines()]
-            self.assertEqual(text(context), text(HOST[old - 1:old - 1 + count]))
-            self.assertEqual(text(context), text((HOST[:20] + BETA + HOST[20:])[new - 1:new - 1 + count]))
+                         [f"int host{i}" for i in range(10, 30)])
+        self.assertEqual(numbering_errors(self.proj, self.base, head, shown), [])
+
+    def test_a_moved_block_with_an_edited_line_keeps_the_edit_and_drops_the_rest(self):
+        files = moved_files()
+        edited = ALPHA[:7] + ["int alpha7() { return 700; }"] + ALPHA[8:]
+        files["core/alpha.cpp"] = text(edited)
+        head = self.head(files)
+        got = self.plan(head)
+        shown = self.window_lines(head, got)
+        self.assertEqual(got["payload"]["files"]["core/alpha.cpp"]["new"], [[1, 7], [9, 30]])
+        self.assertIn("+int alpha7() { return 700; }", shown)
+        self.assertNotIn("alpha6", shown.replace("alpha7", "").replace("core/alpha.cpp", ""))
+        self.assertEqual(numbering_errors(self.proj, self.base, head, shown), [])
 
     def test_an_insertion_among_moved_lines_that_a_removed_line_elsewhere_matches_is_kept(self):
         trivial = "    return 0;"
@@ -143,11 +175,11 @@ class PlanTests(PlanCase):
         head = self.head(moved_files([trivial]))
         got = self.plan(head)
         self.assertEqual(got["payload"]["unmatched"], 4)
-        self.assertEqual(len(got["payload"]["files"]["core/alpha.cpp"]["keep"]), 1)
-        self.assertEqual(len(got["payload"]["files"]["core/big.cpp"]["keep"]), 2)
+        self.assertEqual(got["payload"]["files"]["core/alpha.cpp"]["new"], [[1, 15], [17, 31]])
         shown = self.window_lines(head, got)
         self.assertIn("+" + trivial, shown)
         self.assertIn("-" + trivial, shown)
+        self.assertEqual(numbering_errors(self.proj, self.base, head, shown), [])
 
 
 class FallbackTests(PlanCase):
@@ -206,15 +238,16 @@ class SubmitTests(BoardCase):
         shown = (self.board.dir / task["diff"]["path"]).read_text(encoding="utf-8")
         self.assertNotIn("beta", shown)
         self.assertIn("core/host.cpp", task["files"])
+        self.assertNotIn("core/alpha.cpp", task["files"])
 
     def test_the_posted_review_names_each_moved_block_as_checked_unchanged(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(rec["task_id"], [], "Read core/big.cpp (full), core/host.cpp (part), CMakeLists.txt (full).")
         out = pr_review.review(self.board, "demo", 5, self.gh)
         body = self.fake.posted[-1]["body"]
-        self.assertIn("Checked: moved unchanged, 2 blocks, 60 lines", body)
-        self.assertIn("- `core/big.cpp:2-31` to `core/alpha.cpp:1-30` (30 lines)", body)
-        self.assertIn("- `core/big.cpp:72-101` to `core/host.cpp:21-50` (30 lines)", body)
+        self.assertIn("Checked: moved unchanged, 60 lines in 2 file pairs", body)
+        self.assertIn("- `core/big.cpp` to `core/alpha.cpp` (30 lines)", body)
+        self.assertIn("- `core/big.cpp` to `core/host.cpp` (30 lines)", body)
         self.assertEqual(out["review"]["event"], "APPROVE")
         self.assertEqual(self.record(rec["task_id"])["result"]["moved"], rec["moves"]["blocks"])
 
@@ -246,11 +279,11 @@ class PayloadTests(unittest.TestCase):
 
     def test_a_malformed_plan_or_one_beside_whole_files_is_refused(self):
         good = {"context": 10, "unmatched": 1, "blocks": [], "files": {
-            "a.cpp": {"keep": ["-1,2 +1,3"], "landed": [[4, 9]], "header": False}}}
+            "a.cpp": {"old": [[1, 2]], "new": [[4, 9]], "header": False}}}
         self.assertEqual(kinds.large_diff_payload({"base": "abc", "moves": good})["moves"], good)
         bad = [dict(good, context=-1), dict(good, files={}), dict(good, blocks="x"),
-               dict(good, files={"a.cpp": {"keep": ["1-2"], "landed": [], "header": True}}),
-               dict(good, files={"a.cpp": {"keep": [], "landed": [[4]], "header": True}})]
+               dict(good, files={"a.cpp": {"old": [], "new": [[9, 4]], "header": True}}),
+               dict(good, files={"a.cpp": {"old": [], "new": [[4]], "header": True}})]
         for plan in bad:
             with self.subTest(plan), self.assertRaises(kinds.PayloadError):
                 kinds.large_diff_payload({"base": "abc", "moves": plan})

@@ -96,7 +96,7 @@ def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] =
     if moves:
         text = board_moves.reduce(text, moves, lambda p: proj.show(head, p))
         rows = board_split.file_lines(text)
-        changed = [p for p in changed if p in moves["files"]]
+        changed = [p for p in changed if p in {path for path, _, _ in rows}]
         lines, files = sum(n for _, n, _ in rows), len(rows)
     if hunks:
         text = board_context.keep_hunks(text, hunks)

@@ -453,23 +453,22 @@ def large_diff_payload(payload) -> dict:
 
 
 def _moves(value) -> dict:
-    """A moves plan (tasks.pr_moves): per file the hunks it keeps, the line ranges moved code
-    landed in and whether its header stays, the context lines around a range, the lines no move
+    """A moves plan (tasks.pr_moves): per file the line ranges dropped as moved on each side and
+    whether its header stays, the context lines around where moved code landed, the lines no move
     matched and the moved blocks."""
+    def spans(found) -> bool:
+        return isinstance(found, list) and all(
+            isinstance(r, list) and len(r) == 2 and r[0] <= r[1] and all(
+                isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in r)
+            for r in found)
     ok = (isinstance(value, dict) and isinstance(value.get("files"), dict) and value["files"]
           and isinstance(value.get("blocks"), list) and isinstance(value.get("context"), int)
           and not isinstance(value["context"], bool) and 0 <= value["context"] <= 100
           and isinstance(value.get("unmatched"), int) and value["unmatched"] >= 0)
     if ok:
-        for path, spec in value["files"].items():
-            ok = ok and isinstance(path, str) and isinstance(spec, dict) and (
-                isinstance(spec.get("header"), bool)
-                and isinstance(spec.get("keep"), list)
-                and all(isinstance(k, str) and HUNK_KEY.fullmatch(k) for k in spec["keep"])
-                and isinstance(spec.get("landed"), list)
-                and all(isinstance(r, list) and len(r) == 2 and all(
-                    isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in r)
-                    for r in spec["landed"]))
+        ok = all(isinstance(path, str) and isinstance(spec, dict)
+                 and isinstance(spec.get("header"), bool) and spans(spec.get("old"))
+                 and spans(spec.get("new")) for path, spec in value["files"].items())
         ok = ok and all(isinstance(b, dict) and all(isinstance(b.get(k), str)
                                                     for k in ("from", "to"))
                         and isinstance(b.get("lines"), int) for b in value["blocks"])

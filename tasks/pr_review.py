@@ -8,7 +8,18 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from tasks import kinds, pr_answers, pr_carry, pr_escalate, pr_hand_check, pr_moves, pr_pair, pr_rules, pr_settled, pr_verify
+from tasks import (
+    kinds,
+    pr_answers,
+    pr_carry,
+    pr_escalate,
+    pr_hand_check,
+    pr_moves,
+    pr_pair,
+    pr_rules,
+    pr_settled,
+    pr_verify,
+)
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.pr_rules import pr_records
