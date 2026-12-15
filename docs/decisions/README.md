@@ -150,6 +150,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - A Pull Request That Starts Conflicting With Main Gets Its Markdown Merged (0084)
 - Which Roadmap Follow-ups Probably Landed Already (0098)
 - Prune Removes Finished Worktrees and Branches by Their Pull Request (0104)
+- One Line's History: Its Commit, Pull Request, Review, Cited ADRs and Later Commits (0107)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 

@@ -53,6 +53,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     w.add_argument("symbol", help="a name, Class::name or Class.name")
     w.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
     w.add_argument("--commit", default="HEAD")
+    y = sub.add_parser("why", help="One line's history: its commit, pull request, recorded review and "
+                                   "blockers, cited ADRs and later commits")
+    y.add_argument("target", help="file:line, the file relative to the checkout")
+    y.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    y.add_argument("--at", default="HEAD", help="the revision the line is read at (default HEAD)")
     g = sub.add_parser("ci", help="A pull request's failing CI jobs, through gh, read-only")
     g.add_argument("pr", help=ci.FORMS)
     named = g.add_mutually_exclusive_group()
