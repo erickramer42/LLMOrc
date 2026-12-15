@@ -58,7 +58,7 @@ class StallTests(PullTestCase):
         patch = mock.patch.object(pr_notify, "send", lambda address, data: self.sent.append(data))
         patch.start()
         self.addCleanup(patch.stop)
-        windows = mock.patch.object(pr_stall.os, "name", "nt")
+        windows = mock.patch.object(pr_stall, "WINDOWS", True)
         windows.start()
         self.addCleanup(windows.stop)
         self.run_sched = Scheduler()
@@ -128,7 +128,7 @@ class StallTests(PullTestCase):
         self.configure(watch_task=None)
         self.assertIn("set watch_task", self.check(health(finished_ago=35))["problems"][0])
         self.configure(watch_task=TASK)
-        with mock.patch.object(pr_stall.os, "name", "posix"):
+        with mock.patch.object(pr_stall, "WINDOWS", False):
             self.assertIn("set watch_task", self.check(health(finished_ago=35))["problems"][0])
         self.configure(watch_task=" ")
         self.assertIn("watch_task takes", self.check(health(finished_ago=35))["problems"][0])

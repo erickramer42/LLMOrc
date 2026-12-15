@@ -15,6 +15,7 @@ OK, RUNNING, STALLED, UNKNOWN = "ok", "running", "stalled", "unknown"
 RUNNING_MINUTES = 90
 SCHEDULER_TIMEOUT_S = 60
 STILL_ACTIVE, ACCESS_DENIED, QUERY_LIMITED = 259, 5, 0x1000
+WINDOWS = os.name == "nt"
 
 
 def pid_alive(pid) -> bool:
@@ -146,12 +147,12 @@ def _stalled(board: Board, project: str, since: str, now: datetime, run) -> List
         name = task_name(board, project)
     except ProjectError as exc:
         return [f"{head}; {exc}"]
-    if name is None or os.name != "nt":
+    if name is None or not WINDOWS:
         return [f"{head}; set watch_task in the project config to a Windows scheduled task to "
                 "have it rerun"]
     if _recorded(board, project) == since:
         return [f"{head}; scheduled task {name!r} was rerun for it and no pass has finished"]
     lines = _recover(board, project, name, since, now, run)
     stamp = now.isoformat(timespec="seconds")
-    pr_service.append_log(pr_service.paths(board, project).log, [f"{stamp} {l}" for l in lines])
+    pr_service.append_log(pr_service.paths(board, project).log, [f"{stamp} {line}" for line in lines])
     return [lines[0][len("stall: "):]]

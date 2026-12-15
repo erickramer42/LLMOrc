@@ -63,6 +63,12 @@ class ServiceTasks(unittest.TestCase):
             self.assertTrue(root.find("t:Actions/t:Exec/t:Arguments", NS).text.startswith("--headless "))
             self.assertEqual(root.find("t:Actions/t:Exec/t:WorkingDirectory", NS).text, str(services_install.REPO))
 
+    def test_each_task_names_its_user_so_no_administrator_is_needed(self):
+        for name in ("llmorch lumo-keeper", "llmorch mcp-http"):
+            root = self.parse(name, user="HOST/me")
+            self.assertEqual(root.find("t:Triggers/t:LogonTrigger/t:UserId", NS).text, "HOST/me")
+            self.assertEqual(root.find("t:Principals/t:Principal/t:UserId", NS).text, "HOST/me")
+
     def test_the_commands_run_the_services_and_a_config_reaches_the_keeper(self):
         keeper_args = self.parse("llmorch lumo-keeper", config="C:\\a b\\k.json").find("t:Actions/t:Exec/t:Arguments", NS).text
         self.assertIn('run_tasks.py lumo-keeper watch --config "C:\\a b\\k.json"', keeper_args)
@@ -73,7 +79,7 @@ class ServiceTasks(unittest.TestCase):
         run = mock.Mock(return_value=done(0, "SUCCESS: created"))
         lines = services_install.install(False, PY, run=run)
         run.assert_not_called()
-        self.assertEqual(len([l for l in lines if l.startswith("schtasks /Create /F /TN")]), 2)
+        self.assertEqual(len([line for line in lines if line.startswith("schtasks /Create /F /TN")]), 2)
         written = {}
 
         def read_xml(argv, **kw):
@@ -133,7 +139,7 @@ class GpuHold(unittest.TestCase):
         for exc in (KeyError("run failed"), KeyboardInterrupt()):
             sched = Scheduler()
             with self.subTest(exc=type(exc).__name__), self.assertRaises(type(exc)):
-                self.hold(sched, body=lambda: (_ for _ in ()).throw(exc))
+                self.hold(sched, body=lambda e=exc: (_ for _ in ()).throw(e))
             self.assertEqual(sched.verbs()[-2:], ["/Change/ENABLE", "/Run"])
 
     def test_a_task_that_cannot_be_held_is_never_enabled_and_says_why(self):
@@ -207,7 +213,7 @@ class KeeperShortcut(unittest.TestCase):
             link = str(Path(tmp) / "menu" / "Lumo (keeper).lnk")
             got = keeper_shortcut.create(link, self.EXE, None, True, PY, run)
             self.assertEqual((got["created"], run.call_count), (False, 0))
-            with mock.patch.object(keeper_shortcut.os, "name", "nt"):
+            with mock.patch.object(keeper_shortcut, "WINDOWS", True):
                 got = keeper_shortcut.create(link, self.EXE, None, False, PY, run)
             self.assertTrue(got["created"])
             self.assertTrue(Path(link).parent.is_dir())
@@ -216,7 +222,7 @@ class KeeperShortcut(unittest.TestCase):
         self.assertEqual(argv[-1], got["script"])
 
     def test_a_failed_shell_is_returned_not_raised(self):
-        with mock.patch.object(keeper_shortcut.os, "name", "nt"), tempfile.TemporaryDirectory() as tmp:
+        with mock.patch.object(keeper_shortcut, "WINDOWS", True), tempfile.TemporaryDirectory() as tmp:
             got = keeper_shortcut.create(str(Path(tmp) / "a.lnk"), self.EXE, None, False, PY, mock.Mock(return_value=done(1, err="no COM")))
         self.assertEqual((got["created"], got["why"]), (False, "no COM"))
 
