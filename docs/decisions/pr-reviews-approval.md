@@ -202,8 +202,8 @@ settling lines), `pull_request` closed with the merge (each merge of the day, wi
   It runs the listener and `gh webhook forward --events=workflow_run,check_suite,pull_request,pull_request_review,push
   --repo=<github> --url=http://127.0.0.1:<port>/ --secret=<secret>` as child processes and restarts either when it exits,
   after 5 seconds, doubling to 300 while the child keeps exiting within 2 minutes of its start and back to 5 after a longer
-  run. `<name>.webhook_service.log` takes a line for each start (pid) and each exit (code, run time, delay, the child's last
-  output line), the secret and token redacted; each child's output goes to `<name>.webhook_<child>.out`, rewritten at each
+  run. `<name>.webhook_service.log` takes a line for each start (pid) and each exit (code, run time, delay, the child's
+  output before gh's usage text, joined, at most 1,200 characters, with the fix for a stale cli hook), the secret and token redacted; each child's output goes to `<name>.webhook_<child>.out`, rewritten at each
   start. Killing the supervisor hard leaves its children running, so the next listener exits with the port message until the
   old one is ended.
 - **The secret** is 32 random bytes in hex, written once to `<name>.webhook.secret` beside the other `pr_watch` files in the

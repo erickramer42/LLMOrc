@@ -155,6 +155,20 @@ class SuperviseTests(ServiceCase):
         self.assertEqual(len(self.fakes.procs[svc.FORWARDER]), 2)
         self.assertEqual(len(self.fakes.procs[svc.LISTENER]), 1)
 
+    def test_an_exit_logs_every_line_before_the_usage_text_and_names_the_fix_for_a_stale_hook(self):
+        self.fakes.said[svc.FORWARDER] = (
+            "Error: error creating webhook: HTTP 422: Validation Failed (https://api.github.com/repos/o/demo/hooks)\n"
+            "Hook already exists on this repository\nUsage:\n  forward --events=<types> [--url=<url>] [flags]\n\n"
+            "Flags:\n  -U, --url string           Address of the local server to receive events.\n\n")
+        self.tick()
+        self.fakes.last(svc.FORWARDER).code = 1
+        self.tick(1)
+        self.assertIn("restart in 5s: Error: error creating webhook: HTTP 422: Validation Failed "
+                      "(https://api.github.com/repos/o/demo/hooks) | Hook already exists on this repository (a stale cli hook",
+                      self.log()[-1])
+        self.assertIn("gh api -X DELETE repos/o/demo/hooks/<id>", self.log()[-1])
+        self.assertNotIn("--url string", self.log()[-1])
+
     def test_the_delay_doubles_to_a_cap_and_a_steady_run_resets_it(self):
         delays = []
         self.tick()

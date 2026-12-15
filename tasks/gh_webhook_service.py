@@ -20,7 +20,8 @@ BACKOFF_FIRST = 5
 BACKOFF_MAX = 300
 STEADY = 120
 BEAT = 30
-TAIL = 300
+TAIL = 1200
+STALE_HOOK = "Hook already exists on this repository"
 DOWN_MINUTES = 15
 REPEAT_MINUTES = 10
 FALLBACK_MINUTES = 15
@@ -99,11 +100,19 @@ class Supervisor:
         pr_service.append_log(self.log, [f"{_stamp(now)} {pr_service.redact(line, '')}"])
 
     def _tail(self, child: Child) -> str:
+        """The child's last output lines before any usage text, joined on one line, with the fix for a known error."""
         try:
-            lines = child.out.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+            lines = child.out.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             return ""
-        return lines[-1][-TAIL:] if lines else ""
+        if "Usage:" in lines:
+            lines = lines[:len(lines) - lines[::-1].index("Usage:") - 1]
+        tail = " | ".join(x.strip() for x in lines if x.strip())[-TAIL:]
+        repo = next((a.split("=", 1)[1] for a in child.argv if a.startswith("--repo=")), "")
+        if repo and STALE_HOOK in tail:
+            tail += (f" (a stale cli hook from an earlier forwarder holds {repo}: find its id with gh api repos/{repo}/hooks"
+                     f" and delete it with gh api -X DELETE repos/{repo}/hooks/<id>)")
+        return tail
 
     def _start(self, child: Child, now: datetime) -> None:
         try:
