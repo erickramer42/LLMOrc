@@ -69,11 +69,11 @@ def precheck(proj) -> dict:
 
 
 def status(proj) -> dict:
-    """The project's optional status section: verify_dir, the verify queue's state folder ({tmp} for the temp folder)."""
-    return _paths(proj, "status", "verify_dir")
+    """The project's optional status section: verify_dir, the verify queue's state folder, and log_dir, a worktree's log folder."""
+    return _paths(proj, "status", "verify_dir", "log_dir")
 
 
-def _paths(proj, name: str, key: str) -> dict:
+def _paths(proj, name: str, *keys: str) -> dict:
     path = None if proj.profile is None else proj.profile / "lanes.json"
     if path is None or not path.is_file():
         return {}
@@ -82,8 +82,8 @@ def _paths(proj, name: str, key: str) -> dict:
     except (OSError, ValueError, AttributeError):
         return {}
     if not isinstance(section, dict) or not all(isinstance(v, str) and v.strip() for v in section.values()):
-        raise LaneConfigError(f"{path.name}: {name} is an object of non-empty strings ({key})")
-    unknown = sorted(set(section) - {key})
+        raise LaneConfigError(f"{path.name}: {name} is an object of non-empty strings ({', '.join(keys)})")
+    unknown = sorted(set(section) - set(keys))
     if unknown:
-        raise LaneConfigError(f"{path.name}: {name} has {unknown[0]}; its key is {key}")
+        raise LaneConfigError(f"{path.name}: {name} has {unknown[0]}; it takes {', '.join(keys)}")
     return section

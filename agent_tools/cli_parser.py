@@ -156,6 +156,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                             "state, verify slot and running precheck, read only")
     ls.add_argument("lane", help="the lane's row in the coordination table")
     ls.add_argument("--project", help="the projects.json project (default: the one with github)")
+    la = sub.add_parser("lanes", help="One line per lane and per worktree no lane names: branch and push "
+                                      "state, uncommitted changes, verify slot or queue place, newest log, "
+                                      "precheck, pull request and CI, read only")
+    la.add_argument("--project", help="the projects.json project (default: the one with github)")
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")

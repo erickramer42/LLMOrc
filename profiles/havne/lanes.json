@@ -11,6 +11,7 @@
     "max_line_chars": 400
   },
   "status": {
-    "verify_dir": "{tmp}/verify-turn"
+    "verify_dir": "{tmp}/verify-turn",
+    "log_dir": "{tmp}/havne-logs/{tree}"
   }
 }

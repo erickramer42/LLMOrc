@@ -31,6 +31,7 @@ from agent_tools import (  # noqa: E402
     fuzz_rerun,
     lane_config,
     lane_status,
+    lanes,
     moves,
     mutants,
     ninja_state,
@@ -800,6 +801,19 @@ def lane_status_command(args) -> int:
     return code
 
 
+def lanes_command(args) -> int:
+    try:
+        answer = lanes.read(review.project(args.project))
+    except (lane_status.LaneStatusError, lane_config.LaneConfigError, owner.OwnerError, review.ReviewError,
+            OSError, UnicodeDecodeError) as exc:
+        print(f"cannot read the lanes: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(lanes.as_json(answer), 0)
+    print("\n".join(lanes.describe(answer)))
+    return 0
+
+
 def round_command(args) -> int:
     try:
         proj = review.project(args.project)
@@ -843,7 +857,8 @@ def dispatch(args) -> int:
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "owner": owner_command, "adr-next": adr_next_command,
-            "lane-status": lane_status_command, "round": round_command}[args.command](args)
+            "lane-status": lane_status_command, "lanes": lanes_command,
+            "round": round_command}[args.command](args)
 
 
 def main(argv=None) -> int:
