@@ -177,37 +177,55 @@ def _make(y: int, m: int, d: int) -> date | None:
         return None
 
 
+def _sentence(text: str, pos: int) -> tuple:
+    start = 0
+    for found in SENTENCE_END.finditer(text, 0, pos):
+        start = found.end()
+    after = SENTENCE_END.search(text, pos)
+    return start, after.start() if after else len(text)
+
+
 def _pr_roles(text: str) -> tuple:
-    """(claimed, cited, refs): a pull request is claimed when a landing word sits beside it, a
-    reference when the sentence waits on it (after #N) and cited otherwise."""
-    claimed, cited, refs = [], [], []
+    """(claimed, cited, refs, masked): a pull request is claimed when a landing word sits beside it,
+    a reference when the sentence waits on it (after #N) and cited otherwise; masked holds each
+    claim's sentence, whose other pull requests, files and names the line's author already knew
+    and so say nothing about the work left."""
+    roles = []
     for found in PR.finditer(text):
-        number = int(found.group(1))
         sentence = SENTENCE_END.split(text[:found.start()])[-1]
         before = CHAIN.sub("", text[:found.start()])
         if AFTER.search(sentence):
-            bucket = refs
+            role = "refs"
         elif CUE_BEFORE.search(before) or CUE_AFTER.match(text[found.end():found.end() + 16]):
-            bucket = claimed
+            role = "claimed"
         else:
-            bucket = cited
-        if number not in bucket:
-            bucket.append(number)
-    return claimed, cited, refs
+            role = "cited"
+        roles.append((int(found.group(1)), role, found.start()))
+    masked = [_sentence(text, pos) for _, role, pos in roles if role == "claimed"]
+    out = {"claimed": [], "cited": [], "refs": []}
+    for number, role, pos in roles:
+        inside = any(a <= pos < b for a, b in masked)
+        if (role == "claimed" or not inside) and number not in out[role]:
+            out[role].append(number)
+    return out["claimed"], out["cited"], out["refs"], masked
 
 
 def extract(text: str, today: date) -> Cites:
-    """The pull requests, files, symbols, short shas and the date a roadmap line names."""
+    """The pull requests, files, symbols, short shas and the date a roadmap line names, outside the
+    sentences that say a pull request landed."""
+    claimed, cited, refs, masked = _pr_roles(text)
+    kept = text
+    for start, end in masked:
+        kept = kept[:start] + " " * (end - start) + kept[end:]
     files = []
-    for found in FILE.finditer(text):
+    for found in FILE.finditer(kept):
         if found.group(1) not in files:
             files.append(found.group(1))
-    bare = FILE.sub(" ", text)
+    bare = FILE.sub(" ", kept)
     tests = TEST.findall(bare)
     names = [n for n in IDENT.findall(bare) if len(n) >= MIN_IDENT]
     symbols = list(dict.fromkeys(tests + names))
-    claimed, cited, refs = _pr_roles(text)
-    shas = list(dict.fromkeys(SHA.findall(text)))
+    shas = list(dict.fromkeys(SHA.findall(kept)))
     return Cites(claimed, cited, refs, files, symbols, shas, line_day(text, today))
 
 
@@ -328,14 +346,13 @@ def _merged(found: list) -> list:
 
 def judge(repo: str, text: str, cites: Cites, since: date, commits: list, tip: str, common: int,
           ignore: list) -> Row:
-    """The row for one line: likely-landed on a merged pull request it says landed or a commit after
-    its date that touches its file and names its rare symbol or test; maybe on anything weaker."""
+    """The row for one line: likely-landed on a commit after its date that touches a cited file and
+    names a cited rare symbol or test; maybe on a cited pull request merged since or anything
+    weaker. What the line says landed is not evidence."""
     window = [c for c in commits if c.day >= since]
-    claimed, both, cited, single = [], [], [], []
+    both, cited, single = [], [], []
     for c in window:
-        if c.pr is not None and c.pr in cites.claimed:
-            claimed.append(Evidence(c.sha, c.subject, f"merges #{c.pr}, which the line says landed", c.pr))
-        elif c.pr is not None and c.pr in cites.cited:
+        if c.pr is not None and c.pr in cites.cited:
             cited.append(Evidence(c.sha, c.subject, f"merges #{c.pr}, which the line cites", c.pr))
     for c, touched, named in _hits(cites, window, ignore, common):
         if touched and named:
@@ -348,9 +365,8 @@ def judge(repo: str, text: str, cites: Cites, since: date, commits: list, tip: s
         if same:
             single.append(Evidence(same.sha, same.subject,
                                    f"has the subject of {sha}, which trunk does not hold", same.pr))
-    strong = claimed + both
-    verdict = LANDED if strong else MAYBE if cited or single else OPEN
-    return Row(text, verdict, since, cites, _merged(strong + cited + single))
+    verdict = LANDED if both else MAYBE if cited or single else OPEN
+    return Row(text, verdict, since, cites, _merged(both + cited + single))
 
 
 def build(repo: str, text: str, cfg: dict, today: date, remote: str = "origin", fetch: bool = True) -> dict:
@@ -383,6 +399,8 @@ def describe(answer: dict) -> list:
         out += [_evidence_line(e) for e in row.evidence[:SHOWN]]
         if len(row.evidence) > SHOWN:
             out.append(f"    and {len(row.evidence) - SHOWN} more")
+        if row.cites.claimed:
+            out.append("    the line says " + ", ".join(f"#{n}" for n in row.cites.claimed) + " landed (not evidence)")
         if row.cites.refs:
             out.append("    waits on " + ", ".join(f"#{n}" for n in row.cites.refs) + " (not a landing)")
     return out
@@ -392,6 +410,6 @@ def as_json(answer: dict) -> dict:
     return {"trunk": answer["trunk"], "tip": answer["tip"], "how": answer["how"],
             "counts": counts(answer["rows"]),
             "rows": [{"verdict": r.verdict, "text": r.text, "since": r.since.isoformat(),
-                      "waits_on": r.cites.refs,
+                      "says_landed": r.cites.claimed, "waits_on": r.cites.refs,
                       "evidence": [{"sha": e.sha, "subject": e.subject, "pr": e.pr, "why": e.why}
                                    for e in r.evidence]} for r in answer["rows"]]}

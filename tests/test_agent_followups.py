@@ -101,10 +101,13 @@ class FollowupsTest(unittest.TestCase):
 
     def test_each_verdict_and_what_it_rests_on(self):
         table = [
-            ("a pull request the line says landed, merged after its date",
-             "- Car 12-13 (cap landed in #296): list F110.", followups.LANDED, "merges #296"),
-            ("a landed pull request merged before the line's date is context",
-             "- Car 12-14 (cap landed in #296): list F110.", followups.OPEN, None),
+            ("the line's own landing claim is no evidence: the open work is F110, not #296",
+             "- Car 12-13 (78-chain cap landed in #296): F110 on 77D goes on the list.", followups.OPEN, None),
+            ("a claim in one clause, a file and a symbol in another",
+             "- Sweep 12-13: tidy win_utf8.h and copy_text; D done (#296).", followups.LANDED,
+             "touches win_utf8.h and names copy_text"),
+            ("a file and a symbol inside the claim's own sentence",
+             "- Dedupe 12-13: win_utf8.h and copy_text done (#296).", followups.OPEN, None),
             ("a pull request merely cited, merged since",
              "- Flake 12-13 (#301 verify): rerun it.", followups.MAYBE, "which the line cites"),
             ("a pull request the line waits on is not a landing",
@@ -151,7 +154,9 @@ class FollowupsTest(unittest.TestCase):
         self.assertNotIn("old paragraph", " ".join(found))
         answer = self.build(SECTION)
         self.assertEqual([r.verdict for r in answer["rows"]],
-                         [followups.LANDED, followups.MAYBE, followups.LANDED, followups.LANDED, followups.OPEN])
+                         [followups.OPEN, followups.MAYBE, followups.LANDED, followups.OPEN, followups.OPEN])
+        self.assertEqual(answer["rows"][0].cites.claimed, [296])
+        self.assertIn("the line says #296 landed", "\n".join(followups.describe(answer)))
 
     def test_a_missing_section_names_the_regex(self):
         with self.assertRaisesRegex(followups.FollowupsError, "no section matching"):
@@ -175,10 +180,10 @@ class FollowupsTest(unittest.TestCase):
         run(self.work, "push", "-q", "origin", "main")
         clone = self.root / "clone"
         subprocess.run(["git", "clone", "-q", str(remote), str(clone)], check=True)
-        commit(self.work, {"late.h": "late\n"}, "fix: late (#320)", "2026-12-14")
+        commit(self.work, {"late.h": "void late_helper();\n"}, "fix: late (#320)", "2026-12-14")
         run(self.work, "push", "-q", "origin", "main")
         before = run(clone, "rev-parse", "refs/remotes/origin/main")
-        line = "## Follow-ups\n- Late 12-13 (fix landed in #320): done.\n"
+        line = "## Follow-ups\n- Late 12-13: tidy late.h and late_helper.\n"
         self.assertEqual(self.build(line, fetch=False, repo=clone)["rows"][0].verdict, followups.OPEN)
         answer = self.build(line, fetch=True, repo=clone)
         self.assertEqual(answer["rows"][0].verdict, followups.LANDED)
@@ -188,7 +193,7 @@ class FollowupsTest(unittest.TestCase):
 
     def test_a_remote_that_cannot_be_asked_falls_back_to_the_local_trunk_and_says_why(self):
         run(self.work, "remote", "add", "origin", str(self.root / "nowhere.git"))
-        answer = self.build("## Follow-ups\n- Car 12-13 (cap landed in #296): list.\n", fetch=True)
+        answer = self.build("## Follow-ups\n- Tidy 12-13: win_utf8.h and copy_text.\n", fetch=True)
         self.assertEqual(answer["rows"][0].verdict, followups.LANDED)
         self.assertIn("fetch failed", answer["how"])
 
@@ -229,6 +234,7 @@ class ExtractTest(unittest.TestCase):
             ("landed in #296", ["landed", [296], [], []]),
             ("done (#264, #265): the gate", ["done", [264, 265], [], []]),
             ("#296 merged; #301 verify", ["both", [296], [301], []]),
+            ("#296 landed, see #301 verify", ["one sentence", [296], [], []]),
             ("J2534 on Linux after #265: items", ["after", [], [], [265]]),
             ("after #265 and #270", ["after", [], [], [265, 270]]),
             ("Left: none. Skipped for open lanes: x.h vs y.h (#267)", ["skipped", [], [], [267]]),
@@ -246,10 +252,10 @@ class CommandTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         work = self.root / "work"
         subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
-        commit(work, {"cap.h": "cap\n"}, "fix(core): cap the chain (#296)", date.today().isoformat())
+        commit(work, {"cap.h": "void cap_helper();\n"}, "fix(core): cap the chain (#296)", date.today().isoformat())
         self.roadmap = self.root / "roadmap.md"
-        self.roadmap.write_text(f"## Follow-ups\n- Car {date.today():%m-%d} (cap landed in #296): list.\n- Open one.\n",
-                                encoding="utf-8")
+        self.roadmap.write_text(f"## Follow-ups\n- Cap {date.today():%m-%d}: tidy cap.h and cap_helper. "
+                                "The chain cap landed in #296.\n- Open one.\n", encoding="utf-8")
         self.config = self.root / "followups.json"
         self.config.write_text(json.dumps(CONFIG | {"roadmap": str(self.roadmap)}), encoding="utf-8")
         patcher = mock.patch.object(cli.review, "project",
