@@ -28,7 +28,7 @@ OBD-II scan tool, on one 12 GB GPU.
   live runs of planted instructions, and a judge rule that demotes
   blockers quoting text aimed at the reviewer
   ([ADR-0011](docs/decisions/review-pipeline-checks.md#adr-0011-prompt-injection-cases-against-the-deterministic-layer)).
-- 55 measurements registered so far, each with its prediction and ship
+- 56 measurements registered so far, each with its prediction and ship
   rule written before the first sample, misses published with wins
   ([measurements](docs/decisions/README.md)).
 
