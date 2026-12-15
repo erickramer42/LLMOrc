@@ -82,7 +82,6 @@ class Decision:
     release: str = ""
     reply_class: str = ""
     starts: int = 0
-    dismiss: bool = False
 
 
 def classify(text: str, policy: Policy) -> Tuple[str, str]:
@@ -162,11 +161,8 @@ def decide(s: Snapshot, p: Policy) -> Decision:
     backoff = limit_state(s, p)
     if backoff and s.now - backoff.at < _wait(p, backoff.level):
         return _hold("rate-limited")
-    dismiss = False
-    if backoff and s.notice is not None and fresh_notice(s, p):
-        if s.retry:
-            return Decision(RETRY, "rate-limit-over")
-        dismiss = True
+    if backoff and s.retry and s.notice is not None and fresh_notice(s, p):
+        return Decision(RETRY, "rate-limit-over")
     if s.generating is False and (s.quiet_since is None or s.now - s.quiet_since < timedelta(seconds=p.settle_seconds)):
         return _hold("not-settled")
     last_tool = keeper_log.latest(s.events, keeper_log.TOOL, keeper_log.TOOL_FAILED)
@@ -192,7 +188,6 @@ def decide(s: Snapshot, p: Policy) -> Decision:
     if not claim:
         if s.claimable is False:
             return _hold("board-empty")
-        return Decision(START_WORKER, "idle", key=key, line=p.start_line, count=count + 1, starts=fruitless + 1,
-                        dismiss=dismiss)
+        return Decision(START_WORKER, "idle", key=key, line=p.start_line, count=count + 1, starts=fruitless + 1)
     name, line = classify(s.reply_text, p)
-    return Decision(CONTINUE, "stalled", key=key, line=line, count=count + 1, reply_class=name, dismiss=dismiss)
+    return Decision(CONTINUE, "stalled", key=key, line=line, count=count + 1, reply_class=name)

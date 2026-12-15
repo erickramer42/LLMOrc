@@ -304,7 +304,7 @@ class Keeper:
                     raise keeper_cdp.CdpError(f"no retry control matches {self.cfg.retry_selector!r}")
             else:
                 driver = self.deps.driver(self.cfg, state["port"])
-                if d.dismiss:
+                if self.cfg.dismiss_selector:
                     driver.click(self.cfg.dismiss_selector)
                 presses = self.cfg.start_presses if d.action == keeper_policy.START_WORKER else 1
                 driver.type(d.line, presses)
@@ -329,7 +329,7 @@ class Keeper:
         error = self._act(d, state)
         self.store.log({"utc": now.strftime(STAMP), "action": d.action, "reason": d.reason, "key": d.key,
                         "line": d.line, "class": d.reply_class, "release": d.release,
-                        "dismiss": d.dismiss, "dry_run": self.dry_run, **({"error": error} if error else {})})
+                        "dry_run": self.dry_run, **({"error": error} if error else {})})
         if not self.dry_run:
             self._record(state, d, now)
         state["last_reason"] = d.reason

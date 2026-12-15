@@ -201,9 +201,7 @@ class PolicyTest(unittest.TestCase):
                 d = pol.decide(s, self.P)
                 self.assertEqual((d.action, d.reason), (action, reason))
         gone = snap(notice=NOTICE, retry=False, limit=B(1, ago(16)), **quiet)
-        d = pol.decide(gone, self.P)
-        self.assertEqual((d.action, d.dismiss), (pol.START_WORKER, True))
-        self.assertFalse(pol.decide(snap(notice="", limit=B(1, ago(16)), **quiet), self.P).dismiss)
+        self.assertEqual(pol.decide(gone, self.P).action, pol.START_WORKER)
         self.assertEqual(pol.limit_state(snap(page_text=LIMITED_PAGE, notice="", limit=retried, events=notified, **quiet),
                                          self.P), None)
         self.assertEqual(pol.limit_state(snap(notice=NOTICE, limit=retried, generating=False, quiet_since=ago(0)), self.P),
@@ -529,19 +527,20 @@ class KeeperPassTest(unittest.TestCase):
         self.assertEqual(k.run_once().reason, "rate-limited")
         self.assertEqual((store.load()["limit"]["level"], store.load()["limit"]["retried"]), (2, None))
 
-    def test_the_notice_without_a_retry_control_is_dismissed_before_the_line_and_dry_run_clicks_nothing(self):
+    def test_a_typed_line_dismisses_the_old_card_first_and_dry_run_clicks_nothing(self):
         rows = [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")]
-        gone = (False, "reply", "page", NOTICE, False)
         cfg = dict(notice_selector=".card", retry_selector=".retry", dismiss_selector=".x")
-        for dry in (False, True):
-            with self.subTest(dry_run=dry):
-                self.calls.clear()
-                k, store = self.make(FakeBoard(self.folder), rows, reading=gone, dry_run=dry, **cfg)
-                at = (self.now - timedelta(minutes=20)).isoformat()
-                store.save({"port": 4321, "limit": {"level": 1, "at": at, "retried": None},
-                            "quiet_since": (self.now - timedelta(seconds=30)).isoformat()})
-                self.assertEqual(k.run_once().action, pol.START_WORKER)
-                self.assertEqual(self.calls, [] if dry else [("click", ".x"), ("type", "/task-board-worker", 1)])
+        past = {"level": 1, "at": (self.now - timedelta(minutes=20)).isoformat(), "retried": None}
+        cases = [("stale card, no limit", (False, "reply", "page", "", False), {}),
+                 ("fresh card, no retry control", (False, "reply", "page", NOTICE, False), {"limit": past})]
+        for name, reading, extra in cases:
+            for dry in (False, True):
+                with self.subTest(name, dry_run=dry):
+                    self.calls.clear()
+                    k, store = self.make(FakeBoard(self.folder), rows, reading=reading, dry_run=dry, **cfg)
+                    store.save({"port": 4321, "quiet_since": (self.now - timedelta(seconds=30)).isoformat(), **extra})
+                    self.assertEqual(k.run_once().action, pol.START_WORKER)
+                    self.assertEqual(self.calls, [] if dry else [("click", ".x"), ("type", "/task-board-worker", 1)])
 
     def test_a_claim_is_matched_to_the_utc_log_line_whatever_the_machine_zone(self):
         board = FakeBoard(self.folder, datetime(2026, 12, 13, 21, 55, 5, tzinfo=timezone.utc))
