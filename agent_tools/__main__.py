@@ -661,7 +661,7 @@ def followups_command(args) -> int:
         proj = review.project(args.project)
         cfg = followups.load_config(proj.name, args.config)
         answer = followups.build(str(proj.root), followups.roadmap_text(cfg), cfg, date.today(),
-                                 fetch=not args.no_fetch)
+                                 fetch=not args.no_fetch, cache=followups.cache_path(proj.name))
     except (followups.FollowupsError, review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"cannot check the follow-ups: {exc}", file=sys.stderr)
         return 2
