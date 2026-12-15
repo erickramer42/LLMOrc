@@ -100,9 +100,8 @@ def last_active(parts: List[dict]) -> str:
     return max(stamps)
 
 
-def idle_due(parts: List[dict], lease: int) -> datetime:
-    last = datetime.strptime(last_active(parts), STAMP).replace(tzinfo=timezone.utc)
-    return last + timedelta(minutes=lease)
+def idle_due(last: str, lease: int) -> datetime:
+    return datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc) + timedelta(minutes=lease)
 
 
 def numbers(parts: List[dict]) -> Dict[Tuple[int, int], int]:
@@ -236,24 +235,34 @@ def split(board, task: dict, worker: str, posted_by_pr, now: str) -> Optional[st
     return ids[0]
 
 
+def activity(board, task: dict) -> Optional[Tuple[str, int]]:
+    """(when a part of the task's read was last posted, claimed or answered,
+    the lease of the worker the read was split for), or None for a task that
+    is not a part of a marked split read."""
+    part = task.get("part")
+    if not part:
+        return None
+    try:
+        lease = board._project(task["project"]).read_lease(part["worker"])
+    except ProjectError:
+        lease = CLAIM_MINUTES
+    split_of = board._read(part["read"]).get("split")
+    if not split_of:
+        return None
+    parts = [task if i == task["task_id"] else board._read(i) for i in split_of["parts"]]
+    return last_active(parts), lease
+
+
 def idle(board, task: dict, now: datetime) -> bool:
     """Holds an open part for the pool, as a read whose claim lapsed falls
     back, once no part of its read was claimed or answered within the lease
     of the worker it was split for. True when the task changed."""
     if not held_part(task):
         return False
-    worker = task["part"]["worker"]
-    try:
-        lease = board._project(task["project"]).read_lease(worker)
-    except ProjectError:
-        lease = CLAIM_MINUTES
-    split_of = board._read(task["part"]["read"]).get("split")
-    if not split_of:
+    got = activity(board, task)
+    if not got or now < idle_due(*got):
         return False
-    parts = [task if i == task["task_id"] else board._read(i) for i in split_of["parts"]]
-    if now < idle_due(parts, lease):
-        return False
-    board._fall_back(task, worker)
+    board._fall_back(task, task["part"]["worker"])
     return not held_part(task)
 
 

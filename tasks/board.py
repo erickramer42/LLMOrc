@@ -326,6 +326,12 @@ class Board:
         """The task's view, not counted as a fetch of its result."""
         return self._split_view(self._current(task_id))
 
+    def part_activity(self, task_id: str) -> Optional[Tuple[str, int]]:
+        """(when a part of the task's read was last posted, claimed or
+        answered, the lease it is idle for), or None when the task is no
+        part of a split read."""
+        return board_split.activity(self, self._current(task_id))
+
     def sent_item(self, task_id: str, finding: int) -> Optional[dict]:
         """The last item a worker sent for a finding, as sent, checked or not;
         a split read's from the part that raised it."""

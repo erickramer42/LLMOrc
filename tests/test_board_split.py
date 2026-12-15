@@ -2,6 +2,7 @@
 
 import json
 import sys
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -10,12 +11,12 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import (board_handoff, board_split, kinds, pr_review, pr_verify, pr_watch,  # noqa: E402
-                   worker_pool)
+from tasks import (board_handoff, board_split, kinds, pr_actions, pr_review, pr_verify,  # noqa: E402
+                   pr_watch, worker_pool)
 from tasks.board import Board, TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402
-from test_tasks import BoardTestCase, _git, at, stamp  # noqa: E402
+from test_tasks import T0, BoardTestCase, _git, at, stamp  # noqa: E402
 from test_tasks_large_diff import finding  # noqa: E402
 from test_worker_pool import POOL  # noqa: E402
 
@@ -305,6 +306,26 @@ class SplitTests(SplitTestCase):
             self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")],
                              [])
             self.assertEqual(self.board.claim(read, "pool-1")["task_id"], parts[1])
+
+    def test_a_part_turns_red_only_when_no_part_of_its_read_was_active_within_the_lease(self):
+        self.configure(pool={"workers": "pool-"})
+        cases = ((None, 14, False), (None, 15, True), (10, 20, False), (10, 24, False),
+                 (10, 25, True))
+        for k, (answered, minutes, red) in enumerate(cases):
+            with self.subTest(answered=answered, minutes=minutes):
+                worker = f"stdio-{k}"
+                with at(0):
+                    _, _, parts = self.split(worker)
+                if answered is not None:
+                    with at(answered):
+                        self.board.submit_result(parts[0], worker, [], "Read core/a.cpp (full), "
+                                                                       "core/b.cpp (full).")
+                row = {"task_id": parts[1], "pr": 5, "head": self.head, "poster": "pr-5",
+                       "side": None, "created_utc": self.record(parts[1])["created_utc"]}
+                now = T0 + timedelta(minutes=minutes)
+                with at(minutes):
+                    item = pr_actions.build(self.board, "demo", None, [row], None, now)["items"][0]
+                self.assertEqual(pr_actions.is_red(item, now), red)
 
     def test_a_part_whose_read_is_not_yet_marked_split_is_not_idle_and_does_not_crash_a_reader(self):
         with at(0):

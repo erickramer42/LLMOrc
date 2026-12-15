@@ -251,7 +251,8 @@ or REQUEST_CHANGES, fix failed checks, remove refused text, mark a draft ready),
 set, ADR-0034, or decide labeled concerns, ADR-0035), `checks` (also an approved head with auto-merge set). Since is when the head and move were first seen
 together or the answered review was posted; a pass that reaches no pull request, or errors for one, keeps the earlier
 item. An item turns red at an author's move 60 minutes old (a draft's included), a reviewer's move 60 minutes old while
-no read of that pull request is open (a hold older than an hour shows red), or a read unclaimed 10 minutes; the pass
+no read of that pull request is open (a hold older than an hour shows red), or a read unclaimed 10 minutes (a split part's red_after is
+the lease its read may idle before the pool takes it, ADR-0096: no part claimed or answered); the pass
 that sees it turn logs one `red: ` line (`last_pass.turned_red`), once per item and since. `python -m tasks pr-actions
 --project <name> [--move author ...] [--red]` prints the list with no network call and says when it is over 20 minutes
 old.

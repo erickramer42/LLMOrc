@@ -108,12 +108,18 @@ def _posted(record: Optional[dict], step: str) -> Optional[str]:
     return review.get("posted_utc") if event and review.get("event") == event[1] else None
 
 
-def _unclaimed_since(board: Board, row: dict) -> str:
+def _unclaimed(board: Board, row: dict) -> Tuple[str, Optional[int]]:
+    """(since when the read waits, the minutes it may wait before it is red
+    or None for the default); a split part waits from its read's last
+    activity for the lease that moves it to the pool (board_split.idle)."""
     try:
         lapsed = board.peek(row["task_id"]).get("expired_claims") or []
+        idle = board.part_activity(row["task_id"])
     except TaskError:
-        lapsed = []
-    return max([row["created_utc"]] + [c["expired_utc"] for c in lapsed])
+        lapsed, idle = [], None
+    since = max([row["created_utc"]] + [c["expired_utc"] for c in lapsed]
+                + ([idle[0]] if idle else []))
+    return since, idle[1] if idle else None
 
 
 def _pull_items(board: Board, repo: str, steps: Dict[int, dict], before: Dict[str, dict],
@@ -154,11 +160,14 @@ def build(board: Board, project: str, steps: Optional[Dict[int, dict]], reads: L
                             before, stamp)
     reads = [r for r in reads if r["pr"] is not None]
     pulls = [{**i, "open_read": any(r["pr"] == i["pr"] for r in reads)} for i in pulls]
-    reads_out = [{"key": r["task_id"], "what": "read", "pr": r["pr"], "head": r["head"],
-                  "move": WORKER, "need": "claim and answer the read",
-                  "state": f"open, posted by {r['poster']}"
-                  + (f", side {r['side']}" if r.get("side") else ""),
-                  "since": _unclaimed_since(board, r)} for r in reads]
+    reads_out = []
+    for r in reads:
+        since, red_after = _unclaimed(board, r)
+        reads_out.append({"key": r["task_id"], "what": "read", "pr": r["pr"], "head": r["head"],
+                          "move": WORKER, "need": "claim and answer the read",
+                          "state": f"open, posted by {r['poster']}"
+                          + (f", side {r['side']}" if r.get("side") else ""),
+                          "since": since, **({"red_after": red_after} if red_after else {})})
     return {"project": project, "written_utc": stamp, "items": pulls + reads_out}
 
 
@@ -167,9 +176,10 @@ def is_red(item: dict, now: datetime, author_minutes: float = AUTHOR_MINUTES,
            reviewer_minutes: float = REVIEWER_MINUTES) -> bool:
     """An author's move waiting author_minutes or more, a reviewer's move
     reviewer_minutes or more with no read of the pull request open, or a
-    read unclaimed unclaimed_minutes or more; now is timezone-aware."""
+    read unclaimed unclaimed_minutes or more (a split part's, its red_after
+    minutes with no activity on its read); now is timezone-aware."""
     if item["what"] == "read":
-        limit = unclaimed_minutes
+        limit = item.get("red_after", unclaimed_minutes)
     elif item["move"] == AUTHOR:
         limit = author_minutes
     elif item["move"] == REVIEWER and not item.get("open_read"):
