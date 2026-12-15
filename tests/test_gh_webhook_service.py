@@ -205,6 +205,29 @@ class SuperviseTests(ServiceCase):
         self.assertEqual([self.fakes.last(n).ended for n in (svc.LISTENER, svc.FORWARDER)], [["terminate"]] * 2)
         self.assertFalse(svc.state_path(self.board, "demo").exists())
 
+    def test_each_started_child_is_assigned_to_the_job_including_a_restart(self):
+        seen = []
+        self.sup.job = seen.append
+        self.tick()
+        self.fakes.last(svc.FORWARDER).code = 1
+        self.tick(1)
+        self.tick(5)
+        self.assertEqual(seen, [self.fakes.procs[svc.LISTENER][0], self.fakes.procs[svc.FORWARDER][0],
+                                self.fakes.procs[svc.FORWARDER][1]])
+
+    def test_a_failed_assign_is_logged_and_the_child_still_runs(self):
+        self.sup.job = mock.Mock(side_effect=OSError(5, "access denied"))
+        self.tick()
+        self.assertEqual({k: v["state"] for k, v in self.state()["children"].items()}, {"listener": "up", "forwarder": "up"})
+        self.assertIn("job assign listener failed, it outlives a killed service", "\n".join(self.log()))
+        self.assertIsNone(self.fakes.last(svc.LISTENER).poll())
+
+    def test_the_job_is_made_only_on_windows_and_a_failure_to_make_it_leaves_none(self):
+        with mock.patch.object(svc, "WINDOWS", False):
+            self.assertIsNone(svc._job())
+        with mock.patch.object(svc, "WINDOWS", True), mock.patch("tasks.job_object.KillOnClose", side_effect=OSError(5, "no")):
+            self.assertIsNone(svc._job())
+
 
 class HealthTests(ServiceCase):
 
