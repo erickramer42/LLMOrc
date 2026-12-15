@@ -20,7 +20,7 @@ import config  # noqa: E402
 import gpu_guard  # noqa: E402
 import hosted_check  # noqa: E402
 from eval_harness import shadow_score  # noqa: E402
-from tasks import kinds, pr_review, pr_shadow, pr_verify, pr_watch  # noqa: E402
+from tasks import kinds, pr_hosted, pr_review, pr_shadow, pr_verify, pr_watch  # noqa: E402
 from tasks.pr_review import REQUEST_CHANGES  # noqa: E402
 from test_hosted_check import TIMEOUT, Runner, cli  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
@@ -117,6 +117,41 @@ class WatchTests(PullTestCase):
         self.assertEqual((row["verdict"], row["quote"], row["secs"], row["wait_secs"]),
                          ("refuted", NEW_LINE, 90.0, 300.0))
 
+    def test_the_review_posts_before_the_local_check_is_asked(self):
+        seen = []
+
+        class Watching(Runner):
+            def __call__(inner, system, user):
+                seen.append(len(self.fake.posted))
+                return super().__call__(system, user)
+
+        self.blocked_read()
+        with mock.patch.object(config, "HOSTED_CHECK", True),                 mock.patch.object(config, "SHADOW_CHECKERS", ("local",)),                 mock.patch.object(hosted_check, "run_cli",
+                                  side_effect=Runner(cli("supported", quote=NEW_LINE))),                 mock.patch.object(pr_shadow, "local_runner",
+                                  return_value=Watching(cli("refuted", quote=NEW_LINE, cost=0.0))),                 mock.patch.object(pr_shadow, "_guarded", quiet):
+            line = pr_watch.watch_once(self.board, "demo", self.gh)[0]
+        self.assertEqual(line, f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
+        self.assertEqual(seen, [1])
+        self.assertEqual(self.record()["shadow"]["items"][0]["verdict"], "refuted")
+
+    def test_a_shadow_save_keeps_what_another_pass_wrote_meanwhile(self):
+        path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+
+        class Writer(Runner):
+            def __call__(inner, system, user):
+                fresh = json.loads(path.read_text(encoding="utf-8"))
+                pr_review._save(path, {**fresh, "reread": {"task_id": "written meanwhile"}})
+                return super().__call__(system, user)
+
+        self.blocked_read()
+        self.local_runner = Writer(cli("unclear", cost=0.0))
+        with mock.patch.object(config, "HOSTED_CHECK", True),                 mock.patch.object(config, "SHADOW_CHECKERS", ("local",)),                 mock.patch.object(hosted_check, "run_cli",
+                                  side_effect=Runner(cli("supported", quote=NEW_LINE))),                 mock.patch.object(pr_shadow, "local_runner", return_value=self.local_runner),                 mock.patch.object(pr_shadow, "_guarded", quiet):
+            pr_watch.watch_once(self.board, "demo", self.gh)
+        record = self.record()
+        self.assertEqual(record["reread"], {"task_id": "written meanwhile"})
+        self.assertEqual(record["shadow"]["items"][0]["verdict"], "unclear")
+
     def test_a_shadow_error_is_kept_in_the_record_and_the_review_still_posts(self):
         def broken():
             raise ValueError("cannot read profile.json")
@@ -132,9 +167,14 @@ def source(b):
     return "+" + NEW_LINE, b.get("pack", "")
 
 
+def hosted_item(**kw):
+    b = blocker(**kw)
+    return {**b, "blocker": pr_hosted.text_of(b)}
+
+
 def local(record, replies, guarded=quiet, budget=1000.0):
     runner = Runner(*replies)
-    pr_shadow.local_step(record.setdefault("shadow", {"items": []}), [blocker()], source,
+    pr_shadow.local_step(record.setdefault("shadow", {"items": []}), [hosted_item()], source,
                          lambda: None, runner, guarded, budget_s=budget)
     return runner, record["shadow"]["items"]
 
@@ -165,7 +205,7 @@ class LocalTests(unittest.TestCase):
                                  (want, attempts, config.SHADOW_LOCAL_MODEL))
 
     def test_the_pack_is_cut_to_the_input_limit_and_an_oversized_diff_is_skipped(self):
-        text = pr_shadow.text_of(blocker())
+        text = pr_hosted.text_of(blocker())
         fixed = len(hosted_check.system_prompt("+" + NEW_LINE, "")) + len(hosted_check.finding_msg(text))
         room = pr_shadow.INPUT_LIMIT_CHARS - pr_shadow.SEND_BACK_CHARS - fixed
         self.assertEqual(len(pr_shadow.fit("+" + NEW_LINE, "x" * (room + 500), text)), room)
@@ -180,13 +220,28 @@ class LocalTests(unittest.TestCase):
         runner, rows = local({}, [], budget=0.0)
         self.assertEqual((runner.calls, rows), ([], []))
 
-    def test_only_blockers_with_a_hosted_row_are_shadowed(self):
-        record = {"hosted": {"items": [{"finding": 1}]}}
-        runner = Runner(cli("unclear", cost=0.0))
-        pr_shadow.step(record, [blocker(finding=0), blocker(finding=1)], source, lambda: None,
-                       routes=("local",), runner=runner, guarded=quiet)
+    def test_the_local_check_waits_for_the_review_and_reads_each_hosted_row_s_blocker(self):
+        item = hosted_item(finding=1, claim="the claim the hosted check saw")
+        for review, calls in ((None, 0), ({"event": REQUEST_CHANGES}, 1)):
+            with self.subTest(review=review):
+                record = {"hosted": {"items": [item]}, "review": review}
+                runner = Runner(cli("unclear", cost=0.0))
+                pr_shadow.after_post(record, source, lambda: None, routes=("local",),
+                                     runner=runner, guarded=quiet)
+                self.assertEqual(len(runner.calls), calls)
+        self.assertIn(item["blocker"], runner.calls[0][1])
         self.assertEqual([i["finding"] for i in record["shadow"]["items"]], [1])
-        self.assertEqual(len(runner.calls), 1)
+
+    def test_before_the_post_only_lumo_is_posted_and_only_for_hosted_rows(self):
+        posted = []
+        lumo = pr_shadow.Lumo(post=lambda b: posted.append(b["finding"]) or "task_x",
+                              answer=lambda t: {"verdict": "pending"})
+        record = {"hosted": {"items": [hosted_item(finding=1)]}}
+        pr_shadow.step(record, [blocker(finding=0), blocker(finding=1)], lambda: None, lumo,
+                       routes=BOTH)
+        self.assertEqual(posted, [1])
+        self.assertEqual([(i["route"], i["verdict"]) for i in record["shadow"]["items"]],
+                         [("lumo", "pending")])
 
     def test_the_local_runner_gives_the_cli_shape_at_no_cost(self):
         for name, out, want in (

@@ -2,9 +2,11 @@
 
 import json
 import re
+import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
+import config
 from tasks import (pr_actions, pr_dismiss, pr_full_read, pr_hand_check, pr_lane, pr_notify, pr_pair,
                    pr_reapprove, pr_reread, pr_review, pr_settle, pr_verify)
 from tasks.board import CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError
@@ -67,7 +69,38 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
     lines += _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
+    shadows(board, proj, pulls)
     return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
+
+
+def _shadow_saver(path: Path, record: dict) -> Callable[[], None]:
+    """Writes the record's shadow entry into the record as it is on disk now,
+    so a shadow never undoes what another pass wrote meanwhile."""
+    def save() -> None:
+        fresh = json.loads(path.read_text(encoding="utf-8"))
+        pr_review._save(path, {**fresh, "shadow": record["shadow"]})
+    return save
+
+
+def shadows(board: Board, proj: Project, pulls: List[dict],
+            clock: Callable[[], float] = time.monotonic) -> None:
+    """After every pull request's step of a pass, the shadow checks of each
+    open head whose review has posted (ADR-0097), within one shadow budget
+    for the pass; off unless LLMORCH_SHADOW_CHECKERS names a route."""
+    if not config.SHADOW_CHECKERS:
+        return
+    started = clock()
+    for pull in pulls:
+        left = config.SHADOW_STEP_BUDGET_S - (clock() - started)
+        if left <= 0:
+            return
+        path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+        try:
+            record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError):
+            continue
+        if record.get("review") and (record.get("hosted") or {}).get("items"):
+            pr_verify.shadows_after(board, proj, record, _shadow_saver(path, record), left)
 
 
 def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = None,

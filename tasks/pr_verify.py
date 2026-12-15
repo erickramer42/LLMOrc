@@ -133,6 +133,13 @@ def lumo(board: Board, proj: Project, record: dict) -> pr_shadow.Lumo:
                           answer=lambda t: shadow_answer(board, t))
 
 
+def shadows_after(board: Board, proj: Project, record: dict, save: Callable[[], None],
+                  budget_s: float) -> None:
+    """A reviewed head's shadow work (pr_shadow.after_post), within budget_s."""
+    pr_shadow.after_post(record, functools.partial(_hosted_source, board, proj, record), save,
+                         lumo(board, proj, record), budget_s=budget_s)
+
+
 def _late(until_utc: str) -> bool:
     return boards._utc() >= datetime.strptime(until_utc, STAMP).replace(tzinfo=timezone.utc)
 
@@ -178,9 +185,9 @@ def step(board: Board, proj: Project, record: dict, view: dict,
     left = []
     if view["state"] == DONE and config.HOSTED_CHECK:
         blockers = due(board, proj, record, view)
-        source = functools.partial(_hosted_source, board, proj, record)
-        left = pr_hosted.step(record, blockers, source, save)
-        pr_shadow.step(record, blockers, source, save, lumo(board, proj, record))
+        left = pr_hosted.step(record, blockers,
+                              functools.partial(_hosted_source, board, proj, record), save)
+        pr_shadow.step(record, blockers, save, lumo(board, proj, record))
     return _checks_step(board, proj, record, view, spec, save) or (
         f"waiting: hosted check of {len(left)} blockers at {record['head'][:12]}" if left else None)
 

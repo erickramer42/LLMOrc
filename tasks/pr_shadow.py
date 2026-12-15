@@ -1,4 +1,4 @@
-"""Shadow checks of each blocker the hosted check saw (ADR-0097): the same blocker on Lumo, as a board read held for stdio workers, and on the local model through the GPU guard, kept beside the hosted rows in the head's record; no shadow changes a verdict, a hold or a post."""
+"""Shadow checks of each blocker the hosted check saw (ADR-0097): the same blocker on Lumo, as a board read held for stdio workers, and on the local model through the GPU guard after the review posts, kept beside the hosted rows in the head's record; no shadow changes or delays a verdict, a hold or a post."""
 
 import json
 import time
@@ -12,7 +12,6 @@ import gpu_guard
 import gpu_run
 import hosted_check
 from tasks.board import STAMP, TaskError
-from tasks.pr_hosted import text_of
 from tasks.projects import ProjectError
 
 SHADOW_VERSION = "sh1"
@@ -90,6 +89,13 @@ def _secs(start: Optional[str], end: Optional[str]) -> Optional[float]:
     return (_utc(end) - _utc(start)).total_seconds() if start and end else None
 
 
+def _fill(entry: dict, prior: dict, got: dict) -> None:
+    _put(entry, prior, {**prior, "verdict": got["verdict"], "reason": got.get("reason"),
+                        "quote": got.get("by_quote"), "file": got.get("by_file"),
+                        "secs": _secs(got.get("claimed_utc"), got.get("finished_utc")),
+                        "wait_secs": _secs(got.get("created_utc"), got.get("claimed_utc"))})
+
+
 def lumo_step(entry: dict, blockers: List[dict], lumo: Lumo, save: Callable[[], None]) -> None:
     """Posts the check of each blocker with no row or a row to retry, and
     fills in each pending row whose task has finished."""
@@ -104,21 +110,22 @@ def lumo_step(entry: dict, blockers: List[dict], lumo: Lumo, save: Callable[[], 
             _put(entry, prior, {"finding": b["finding"], "route": LUMO, **row, "cost_usd": 0.0,
                                 "attempts": attempts})
             save()
-        elif prior["verdict"] == PENDING:
-            got = lumo.answer(prior["task_id"])
-            if got["verdict"] == PENDING:
-                continue
-            _put(entry, prior, {**prior, "verdict": got["verdict"], "reason": got.get("reason"),
-                                "quote": got.get("by_quote"), "file": got.get("by_file"),
-                                "secs": _secs(got.get("claimed_utc"), got.get("finished_utc")),
-                                "wait_secs": _secs(got.get("created_utc"), got.get("claimed_utc"))})
+    lumo_fill(entry, lumo, save)
+
+
+def lumo_fill(entry: dict, lumo: Lumo, save: Callable[[], None]) -> None:
+    """Fills in each pending Lumo row whose task has finished."""
+    for prior in [i for i in entry["items"] if i["route"] == LUMO and i["verdict"] == PENDING]:
+        got = lumo.answer(prior["task_id"])
+        if got["verdict"] != PENDING:
+            _fill(entry, prior, got)
             save()
 
 
-def _local_row(checker: hosted_check.Checker, b: dict, source) -> dict:
-    text = text_of(b)
+def _local_row(checker: hosted_check.Checker, item: dict, source) -> dict:
+    text = item["blocker"]
     try:
-        diff, pack = source(b)
+        diff, pack = source(item)
     except MATERIAL as exc:
         return hosted_check.skipped(text, f"material: {exc}")
     cut = fit(diff, pack, text)
@@ -127,15 +134,15 @@ def _local_row(checker: hosted_check.Checker, b: dict, source) -> dict:
     return {**checker.check(text, diff, cut), "pack_chars": len(cut)}
 
 
-def local_step(entry: dict, blockers: List[dict], source, save: Callable[[], None],
+def local_step(entry: dict, items: List[dict], source, save: Callable[[], None],
                runner: Optional[hosted_check.Runner] = None,
                guarded: Optional[Callable[[], ContextManager]] = None,
                clock: Callable[[], float] = time.monotonic, budget_s: Optional[float] = None) -> None:
-    """Checks each blocker with no row or a row to retry on the local model,
-    new blockers first, inside the GPU guard; no blocker starts once
-    budget_s is spent. A GPU not quiet gives each new blocker a skipped row
-    and costs no try."""
-    todo = [b for b in blockers if due(_row(entry, b["finding"], LOCAL))]
+    """Checks each hosted row's blocker, as the hosted check saw it, with no
+    local row or a row to retry, on the local model, new blockers first,
+    inside the GPU guard; no blocker starts once budget_s is spent. A GPU
+    not quiet gives each new blocker a skipped row and costs no try."""
+    todo = [i for i in items if due(_row(entry, i["finding"], LOCAL))]
     if not todo:
         return
     budget = config.SHADOW_STEP_BUDGET_S if budget_s is None else budget_s
@@ -144,43 +151,63 @@ def local_step(entry: dict, blockers: List[dict], source, save: Callable[[], Non
     try:
         with (guarded or _guarded)():
             checker = hosted_check.Checker(float("inf"), runner or local_runner(model))
-            for b in sorted(todo, key=lambda b: _row(entry, b["finding"], LOCAL) is not None):
+            for item in sorted(todo, key=lambda i: _row(entry, i["finding"], LOCAL) is not None):
                 if clock() - started >= budget:
                     break
-                prior = _row(entry, b["finding"], LOCAL)
-                row = _local_row(checker, b, source)
+                prior = _row(entry, item["finding"], LOCAL)
+                row = _local_row(checker, item, source)
                 if prior is not None:
                     for k in ("calls", "cost_usd", "secs"):
                         row[k] = round(prior.get(k, 0) + row[k], 6)
-                _put(entry, prior, {"finding": b["finding"], "route": LOCAL, "model": model, **row,
-                                    "attempts": (prior or {}).get("attempts", 0) + 1})
+                _put(entry, prior, {"finding": item["finding"], "route": LOCAL, "model": model,
+                                    **row, "attempts": (prior or {}).get("attempts", 0) + 1})
                 save()
     except gpu_guard.NotQuiet as exc:
-        for b in todo:
-            prior = _row(entry, b["finding"], LOCAL)
-            if prior is None:
-                _put(entry, None, {"finding": b["finding"], "route": LOCAL, "model": model,
-                                   **hosted_check.skipped(text_of(b), f"{GPU_BUSY}: {exc}"),
+        for item in todo:
+            if _row(entry, item["finding"], LOCAL) is None:
+                _put(entry, None, {"finding": item["finding"], "route": LOCAL, "model": model,
+                                   **hosted_check.skipped(item["blocker"], f"{GPU_BUSY}: {exc}"),
                                    "attempts": 0})
         save()
 
 
-def step(record: dict, blockers: List[dict], source, save: Callable[[], None],
-         lumo: Optional[Lumo] = None, routes: Optional[tuple] = None, **local) -> None:
-    """Runs each route the setting names on each blocker with a hosted row,
-    keeping the rows under the record's shadow entry. Never raises: an error
-    is kept as the entry's error, and nothing else in the record changes."""
-    routes = config.SHADOW_CHECKERS if routes is None else routes
-    seen = {i["finding"] for i in (record.get("hosted") or {}).get("items", [])}
-    todo = [b for b in blockers if b["finding"] in seen]
-    if not routes or not todo:
-        return
-    entry = record.setdefault("shadow", {"version": SHADOW_VERSION, "items": []})
+def _guard_errors(entry: dict, save: Callable[[], None], work: Callable[[], None]) -> None:
     try:
-        if LUMO in routes and lumo is not None:
-            lumo_step(entry, todo, lumo, save)
-        if LOCAL in routes:
-            local_step(entry, todo, source, save, **local)
+        work()
     except Exception as exc:  # noqa: BLE001
         entry["error"] = f"{type(exc).__name__}: {exc}"[:300]
         save()
+
+
+def step(record: dict, blockers: List[dict], save: Callable[[], None], lumo: Lumo,
+         routes: Optional[tuple] = None) -> None:
+    """Before a head's review posts: posts the Lumo check of each blocker
+    with a hosted row, a board write and no model call, and keeps the rows
+    under the record's shadow entry. Never raises: an error is kept as the
+    entry's error, and nothing else in the record changes."""
+    routes = config.SHADOW_CHECKERS if routes is None else routes
+    seen = {i["finding"] for i in (record.get("hosted") or {}).get("items", [])}
+    todo = [b for b in blockers if b["finding"] in seen]
+    if LUMO not in routes or not todo:
+        return
+    entry = record.setdefault("shadow", {"version": SHADOW_VERSION, "items": []})
+    _guard_errors(entry, save, lambda: lumo_step(entry, todo, lumo, save))
+
+
+def after_post(record: dict, source, save: Callable[[], None], lumo: Optional[Lumo] = None,
+               routes: Optional[tuple] = None, **local) -> None:
+    """After a head's review has posted: fills in its pending Lumo rows and
+    checks its hosted rows' blockers on the local model. Never raises, and
+    changes nothing in the record but its shadow entry."""
+    routes = config.SHADOW_CHECKERS if routes is None else routes
+    items = (record.get("hosted") or {}).get("items", [])
+    if not record.get("review") or not routes or not items:
+        return
+    entry = record.setdefault("shadow", {"version": SHADOW_VERSION, "items": []})
+
+    def work() -> None:
+        if LUMO in routes and lumo is not None:
+            lumo_fill(entry, lumo, save)
+        if LOCAL in routes:
+            local_step(entry, items, source, save, **local)
+    _guard_errors(entry, save, work)
