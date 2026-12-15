@@ -380,7 +380,8 @@ def tidy_check(repo: str, base: str, head: str, run: Runner, env: dict, compile_
         return Result(name, "skipped", [_no_database(repo, compile_db)])
     targets, missing, notes = tidy_targets(repo, files, dirs, database)
     changed = changed_lines(run, repo, base, head) if warning else None
-    return _run_tidy(repo, binary, database, targets, missing, warning + borrowed + notes, run, changed)
+    return _run_tidy(repo, binary, database, targets, missing, warning + borrowed + notes, run, changed,
+                     bool(borrowed))
 
 
 def _no_database(repo: str, compile_db: str) -> str:
@@ -410,23 +411,44 @@ def _unchanged(line: str, changed: Optional[Dict[str, Set[int]]]) -> bool:
     return not any(number in rows and (path == f or path.endswith("/" + f)) for f, rows in changed.items())
 
 
+def _borrowed_error(code: int, out: str, lines: List[str]) -> str:
+    """Why a run against a borrowed database cannot be judged: a compile error, a missing file, or a bare nonzero exit."""
+    broken = [ln for ln in lines if "[clang-diagnostic-error]" in ln or "file not found" in ln]
+    if broken:
+        return broken[0][:LINE_CHARS]
+    if code != 0 and not lines:
+        return f"clang-tidy exited {code}: {out.strip()[:120]}"
+    return ""
+
+
 def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[str], missing: List[str],
-              notes: List[str], run: Runner, changed: Optional[Dict[str, Set[int]]] = None) -> Result:
+              notes: List[str], run: Runner, changed: Optional[Dict[str, Set[int]]] = None,
+              borrowed: bool = False) -> Result:
     found: List[str] = []
+    skipped: List[str] = []
     sized = unchanged = 0
     for path in targets:
         code, out = run([binary, "-p", database[path], "--quiet", path], repo, None)
         lines = sorted({ln.replace("\\", "/") for ln in out.splitlines() if DIAGNOSTIC.search(ln)})
+        reason = _borrowed_error(code, out, lines) if borrowed else ""
+        if reason:
+            skipped.append(f"{path}: skipped, the main worktree's compile database cannot build it: {reason}")
+            continue
         sized += sum(1 for ln in lines if SIZE_CHECK.search(ln))
         judged = [ln for ln in lines if not SIZE_CHECK.search(ln)]
         unchanged += sum(1 for ln in judged if _unchanged(ln, changed))
         found += [f"{ln[:LINE_CHARS]}" for ln in judged if not _unchanged(ln, changed)]
         if code != 0 and not lines:
             found.append(f"{path}: clang-tidy exited {code}: {out.strip()[:120]}")
-    notes = notes + [f"{m}: not in the compile database, skipped (a platform CI's tidy does not compile)"
-                     for m in missing]
+    shown = skipped[:FIRST_LINES] + ([f"... {len(skipped) - FIRST_LINES} more files skipped the same way"]
+                                     if len(skipped) > FIRST_LINES else [])
+    notes = notes + shown + [f"{m}: not in the compile database, skipped (a platform CI's tidy does not compile)"
+                               for m in missing]
     detail = list(dict.fromkeys(found))
-    tail = [f"{len(targets)} files; size checks not judged here ({sized} lines): CI's baseline ratchet does that"]
+    if skipped and len(skipped) == len(targets):
+        return Result("clang-tidy", "skipped", shown + [n for n in notes if n not in shown])
+    tail = [f"{len(targets) - len(skipped)} files; size checks not judged here ({sized} lines): CI's baseline "
+            "ratchet does that"]
     if unchanged:
         tail.append(f"{unchanged} diagnostics on lines the range does not change not judged: this clang-tidy is newer "
                     "than CI's, so run CI's pinned version to see them")

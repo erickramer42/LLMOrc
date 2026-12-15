@@ -303,6 +303,30 @@ class Tidy(unittest.TestCase):
                     self.assertIn(tree.as_posix(), said[0])
                     self.assertIn("a header changed only in this worktree is read from main's copy", said[0])
 
+    def test_a_borrowed_database_that_errors_skips_the_file_and_an_own_one_fails(self):
+        real = "core/src/b.cpp:3:1: warning: bad [bugprone-x]"
+        shapes = {"compile error": (1, "core/src/a.h:9:1: error: unknown type name 'x' [clang-diagnostic-error]\n"),
+                  "file not found": (1, "core/src/a.cpp:1:10: fatal error: 'gtest/gtest.h' file not found\n"),
+                  "exit without a diagnostic": (1, "boom")}
+        for shape, answer in shapes.items():
+            for borrowed, status in ((True, "skipped"), (False, "fail")):
+                with self.subTest(shape, borrowed=borrowed):
+                    fake = FakeRun(tidy_out={"core/src/a.cpp": answer})
+                    result = precheck._run_tidy("repo", "clang-tidy", {"core/src/a.cpp": "t"}, ["core/src/a.cpp"], [],
+                                                ["compile database is the main worktree's"], fake, None, borrowed)
+                    self.assertEqual(result.status, status)
+                    if borrowed:
+                        self.assertIn("core/src/a.cpp: skipped, the main worktree's compile database cannot build it",
+                                      result.detail[0])
+                        self.assertIn("compile database is the main worktree's", result.detail)
+        mixed = FakeRun(tidy_out={"core/src/a.cpp": shapes["compile error"], "core/src/b.cpp": (1, real + "\n")})
+        result = precheck._run_tidy("repo", "clang-tidy", {"core/src/a.cpp": "t", "core/src/b.cpp": "t"},
+                                    ["core/src/a.cpp", "core/src/b.cpp"], [], [], mixed, None, True)
+        self.assertEqual(result.status, "fail")
+        self.assertEqual([d for d in result.detail if "warning" in d], [real])
+        self.assertTrue(any(d.startswith("core/src/a.cpp: skipped") for d in result.detail))
+        self.assertIn("1 files;", result.detail[-1])
+
     def test_a_linked_worktree_without_the_venv_uses_the_main_worktrees(self):
         tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
