@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -14,11 +15,11 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_actions, pr_hand_check, pr_review, pr_watch  # noqa: E402
+from tasks import pr_actions, pr_hand_check, pr_notify, pr_review, pr_watch  # noqa: E402
 from tasks.__main__ import main as tasks_main  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_hand_check import CONFIRMED, REFUTED  # noqa: E402
-from tasks.projects import load_project  # noqa: E402
+from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 
 CAUSE = "int count = 0;"
@@ -92,6 +93,35 @@ class HandCheckTests(PullTestCase):
                             .read_text(encoding="utf-8"))
         self.assertEqual([(c["finding"], c["verdict"]) for c in record["review"]["hand_checks"]],
                          [(0, REFUTED)])
+
+    def test_held_blockers_are_told_to_the_hand_check_inbox_once_per_blocker_and_head(self):
+        sent, inboxes = [], {}
+        for name in ("lane", "coordinator"):
+            inboxes[name] = self.tmp / f"{name}.json"
+            pr_notify.write_inbox(inboxes[name], {pr_notify.SOCKET_VAR: name,
+                                                  pr_notify.TOKEN_VAR: "t"}, datetime.now())
+        self.configure(notify={"inbox_file": str(inboxes["lane"]),
+                               "hand_check_inbox": str(inboxes["coordinator"])})
+
+        def told():
+            return [data for pipe, data in sent if pipe == "coordinator"]
+        with mock.patch.object(pr_notify, "send", lambda pipe, data: sent.append((pipe, data))):
+            line = self.held([blocker(), SECOND])
+            self.assertTrue(line.startswith(self.waiting(2, "0, 1") + "; noted: pr-watch demo: "))
+            self.watch()
+            self.assertEqual(len(told()), 1)
+            self.assertIn(b"#5 " + self.head[:8].encode() + b" waits on a hand check of "
+                          b"findings 0, 1", told()[0])
+            later = self.commit_on(self.head, "core/a.cpp", "int later = 2;\n")
+            self.held([blocker()], head=later)
+            self.watch()
+        self.assertEqual(len(told()), 2)
+        self.assertIn(b"#5 " + later[:8].encode(), told()[1])
+        self.configure(notify={"inbox_file": str(inboxes["lane"])})
+        self.assertEqual(pr_notify.hand_check_inbox(self.board, "demo"), inboxes["lane"])
+        self.configure(notify={"inbox_file": str(inboxes["lane"]), "hand_check_inbox": " "})
+        with self.assertRaisesRegex(ProjectError, "hand_check_inbox takes a path"):
+            pr_notify.hand_check_inbox(self.board, "demo")
 
     def test_negative_controls(self):
         def moved():

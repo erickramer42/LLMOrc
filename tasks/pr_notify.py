@@ -5,7 +5,7 @@ import os
 import socket
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from tasks import pr_actions, stop_writes
 from tasks.board import STAMP, Board
@@ -15,18 +15,34 @@ SOCKET_VAR, TOKEN_VAR = "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_T
 CONNECT_TIMEOUT_S = 5.0
 
 
+def _entry(board: Board, project: str) -> Optional[dict]:
+    path = Path(board.projects_file or projects_path())
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))["projects"][project].get("notify")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def inbox_file(board: Board, project: str) -> Optional[Path]:
     """The project's notify.inbox_file, or None when it has no notify entry;
     raises ProjectError when the entry is malformed."""
-    path = Path(board.projects_file or projects_path())
-    try:
-        entry = json.loads(path.read_text(encoding="utf-8"))["projects"][project].get("notify")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
+    entry = _entry(board, project)
     where = entry.get("inbox_file") if isinstance(entry, dict) else None
     if entry is not None and not (isinstance(where, str) and where.strip()):
         raise ProjectError(f"project {project!r}: notify takes {{\"inbox_file\": <path>}}")
     return Path(where).expanduser() if entry is not None else None
+
+
+def hand_check_inbox(board: Board, project: str) -> Optional[Path]:
+    """Where a blocker waiting on a hand check is told: the project's
+    notify.hand_check_inbox, else its inbox_file (ADR-0106)."""
+    where = inbox_file(board, project)
+    own = (_entry(board, project) or {}).get("hand_check_inbox")
+    if own is None:
+        return where
+    if not (isinstance(own, str) and own.strip()):
+        raise ProjectError(f"project {project!r}: notify.hand_check_inbox takes a path")
+    return Path(own).expanduser()
 
 
 def write_inbox(where: Path, env: Dict[str, str], now: datetime) -> None:
@@ -88,13 +104,14 @@ def noted_path(board: Board, project: str) -> Path:
     return sent_path(board, project).with_name(f"{project}.noted.json")
 
 
-def note(board: Board, project: str, key_text: str, text: str) -> str:
-    """Sends one line to the project's session once per key_text, kept in
-    its own store; returns the pass's line, "" when none was due, no inbox is
-    configured or the line was sent before, and the reason when the send failed
-    (tried again next pass)."""
+def note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, ...] = (),
+         to: Callable[[Board, str], Optional[Path]] = inbox_file) -> str:
+    """Sends one line to the session at to's inbox once per key_text, kept
+    with the keys in also in its own store; returns the pass's line, "" when
+    none was due, no inbox is configured or the line was sent before, and the
+    reason when the send failed (tried again next pass)."""
     try:
-        where = inbox_file(board, project)
+        where = to(board, project)
     except ProjectError as exc:
         return f"notify: {exc}"
     store = noted_path(board, project)
@@ -109,8 +126,22 @@ def note(board: Board, project: str, key_text: str, text: str) -> str:
     if inbox is None or why:
         return f"notify: the line for {key_text} is unsent, {why}"
     store.parent.mkdir(parents=True, exist_ok=True)
-    _keep(store, _sent(store) + [key_text])
+    _keep(store, _sent(store) + [key_text, *also])
     return f"noted: {text}"
+
+
+def hand_check(board: Board, project: str, number: int, head: str, findings: List[int]) -> str:
+    """Tells hand_check_inbox's session once per blocker and head that the
+    findings wait on a hand check there, the ones told before left out
+    (ADR-0106); the pass's line from note, or ""."""
+    keys = {f: f"hand-check #{number} {head} finding {f}" for f in findings}
+    new = [f for f in findings if not told(board, project, keys[f])]
+    if not new:
+        return ""
+    text = (f"pr-watch {project}: #{number} {head[:8]} waits on a hand check of findings "
+            f"{', '.join(map(str, new))} (pr-hand-check-waiting)")
+    return note(board, project, keys[new[0]], text, tuple(keys[f] for f in new[1:]),
+                hand_check_inbox)
 
 
 def told(board: Board, project: str, key_text: str) -> bool:

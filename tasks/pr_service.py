@@ -129,20 +129,36 @@ def _stamp(now: Callable[[], datetime]) -> str:
     return now().astimezone().isoformat(timespec="seconds")
 
 
+def _sayer(where: Paths, prior: dict, running: dict, secret: str,
+           now: Callable[[], datetime], log_bytes: int, log_keep: int) -> Callable[[List[str]], None]:
+    """Logs a step's lines as the step ends and stamps the running marker's
+    step_at, so the health check tells a slow pass from a silent one (ADR-0106)."""
+    def say(lines: List[str]) -> None:
+        if not lines:
+            return
+        stamp = _stamp(now)
+        append_log(where.log, [f"{stamp} {redact(line, secret)}" for line in lines],
+                   log_bytes, log_keep)
+        _write_health(where.health, {**prior, "running": {**running, "step_at": stamp}})
+    return say
+
+
 def _watch(board: Board, project: str, gh: Optional[GitHub], secret: str,
-           drafts: bool, steps: dict) -> tuple:
-    """The pass's result, its lines and the token's expiry (None when unread);
-    steps gets each pull request's step."""
+           drafts: bool, steps: dict, say: Callable[[List[str]], None]) -> tuple:
+    """The pass's result, its lines, each given to say as it is made, and
+    the token's expiry (None when unread); steps gets each pull request's step."""
     if gh is None and not secret:
+        say([f"error: {TOKEN_VAR} is not set"])
         return TOKEN_MISSING, [f"error: {TOKEN_VAR} is not set"], None
     expiry = None
     try:
         gh = gh or GitHub(pr_review.github_project(board, project).github, token=secret)
         expiry = gh.token_expiry()
         lines = pr_watch.watch_once(board, project, gh, drafts=drafts, fetch=True,
-                                     steps=steps)
+                                     steps=steps, say=say)
     except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
         lines = [f"error: {exc}"]
+        say(lines)
     errors = [line for line in lines if " error: " in f" {line}"]
     if any(REJECTED.search(e) and "rate limit" not in e.lower() for e in errors):
         return TOKEN_REJECTED, lines, expiry
@@ -227,8 +243,9 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
              log_bytes: int = LOG_BYTES, log_keep: int = LOG_KEEP) -> dict:
     """One pr-watch pass under the project's lock, logged, with the health file
     rewritten; raises Busy when another pass is running. The log names
-    each task of the project finished since the last pass's cursor, then
-    each open one waiting for a claim, the pool's budget once its stage
+    each task of the project finished since the last pass's cursor and each
+    step's lines, each logged as it is made, then each open read waiting
+    for a claim, the pool's budget once its stage
     changes past the warning share, each action turned red (pr_actions), then
     each pull request sent to the project's session (pr_notify)."""
     where = paths(board, project)
@@ -236,19 +253,22 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
     with lock(where.lock):
         started = _stamp(now)
         prior = read_health(where.health) or {}
-        _write_health(where.health, {**prior, "running": {"pid": os.getpid(), "started": started}})
+        running = {"pid": os.getpid(), "started": started}
+        _write_health(where.health, {**prior, "running": running})
+        say = _sayer(where, prior, running, secret, now, log_bytes, log_keep)
         cursor = board_now()
         done = finished(board, project, prior.get("finished_cursor"))
+        say(done)
         if any(line.startswith("error: ") for line in done):
             cursor = prior["finished_cursor"]
         steps: dict = {}
-        result, lines, expiry = _watch(board, project, gh, secret, drafts, steps)
+        result, lines, expiry = _watch(board, project, gh, secret, drafts, steps, say)
         reads, open_lines = waiting(board, project)
         turned = _actions(board, project, steps if steps or result == OK else None, reads, now)
         notified, unsent = _notify(board, project, prior)
         pool, pool_lines = _pool_budget(board, project, prior, now)
-        lines = [redact(line, secret) for line in done + lines + open_lines + pool_lines + turned
-                 + notified]
+        rest = [redact(line, secret) for line in open_lines + pool_lines + turned + notified]
+        lines = [redact(line, secret) for line in done + lines] + rest
         errors = [line for line in lines if " error: " in f" {line}"]
         result = ERROR if result == OK and errors else result
         ended = _stamp(now)
@@ -269,8 +289,8 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
             "pool_budget": _stage_key(pool),
             "notify_unsent": unsent,
         }
-        append_log(where.log, [f"{started} {line}" for line in lines]
-                   + [f"{ended} pass {result}"], log_bytes, log_keep)
+        append_log(where.log, [f"{ended} {line}" for line in rest] + [f"{ended} pass {result}"],
+                   log_bytes, log_keep)
         _write_health(where.health, health)
     return health
 

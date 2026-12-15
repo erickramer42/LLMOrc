@@ -26,6 +26,8 @@ from tasks.projects import ProjectError, load_project
 
 PREFIX = "tribunal"
 SHADOW_CALLER = "shadow-pr-{n}"
+SHADOW_POSTER = re.compile(r"shadow-pr-\d+")
+DEFERRED = "eligibility is checked when a tribunal worker takes the copy up"
 PROPOSAL = "Review the change in the diff."
 APPROVALS = (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS)
 MAX_ROWS = 1_000_000
@@ -226,26 +228,35 @@ def shadow(board: Board, project: str, number: int, task_id: str) -> dict:
 
 def copy(board: Board, project: str, number: int, task_id: str, pattern: str) -> dict:
     """Posts a copy of a pull request's read held for the worker pattern, as
-    SHADOW_CALLER: for a tribunal pattern only when the diff passes the input
-    check, for any other as is; the copy's task id, or None, and why, either
-    way (ADR-0056)."""
+    SHADOW_CALLER, and returns its task id and why (ADR-0056). A tribunal
+    pattern's copy goes unchecked, eligible None: run_once checks it, so the
+    caller's pass builds no index (ADR-0106)."""
     task = _task(board, task_id)
-    why = "posted as the read is"
-    if pattern.startswith(PREFIX):
-        passes, _, why = eligibility(board, project, task, profile_of(board, project),
-                                     folder(board))
-        if not passes:
-            return {"task_id": None, "eligible": False, "why": why}
+    tribunal = pattern.startswith(PREFIX)
     out = board.submit(LARGE_DIFF_READ, project, task["commit"], task["payload"],
                        caller=SHADOW_CALLER.format(n=number), workers=[pattern])
-    return {"task_id": out["task_id"], "eligible": True, "why": why}
+    return {"task_id": out["task_id"], "eligible": None if tribunal else True,
+            "why": DEFERRED if tribunal else "posted as the read is"}
+
+
+def _withdrawn(board: Board, row: dict, why: str) -> dict:
+    """The left entry of a read that fails eligibility; a shadow copy is
+    withdrawn with the reason, as pr-watch no longer checks it (ADR-0106)."""
+    if not SHADOW_POSTER.fullmatch(row.get("poster") or ""):
+        return {"task_id": row["task_id"], "why": why}
+    try:
+        board.withdraw(row["task_id"], f"not eligible for the tribunal: {why}")
+    except TaskError as exc:
+        return {"task_id": row["task_id"], "why": f"{why}; not withdrawn: {exc}"}
+    return {"task_id": row["task_id"], "why": why, "withdrawn": True}
 
 
 def run_once(board: Board, project: str, records_dir: Optional[Path] = None,
              run: Callable = debate.run_debate) -> dict:
     """Answers the first held read whose base can be indexed and whose diff,
     with that index's pack, passes the debate's input check; a read that
-    fails either is left unclaimed and listed with the reason."""
+    fails either is left unclaimed, a shadow copy withdrawn, and listed with
+    the reason."""
     try:
         profile = profile_of(board, project)
     except (ProjectError, profiles.ProfileError) as exc:
@@ -260,7 +271,7 @@ def run_once(board: Board, project: str, records_dir: Optional[Path] = None,
             continue
         passes, index, why = eligibility(board, project, task, profile, records_dir)
         if not passes:
-            left.append({"task_id": row["task_id"], "why": why})
+            left.append(_withdrawn(board, row, why))
             continue
         return {"project": project, "left": left,
                 "read": read_one(board, row, profile, records_dir, index, run)}

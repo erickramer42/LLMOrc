@@ -11,8 +11,9 @@ from tasks import pr_notify, pr_service
 from tasks.board import Board
 from tasks.projects import ProjectError, projects_path
 
-OK, RUNNING, STALLED, UNKNOWN = "ok", "running", "stalled", "unknown"
+OK, RUNNING, SILENT, STALLED, UNKNOWN = "ok", "running", "silent", "stalled", "unknown"
 RUNNING_MINUTES = 90
+SILENT_MINUTES = 20
 SCHEDULER_TIMEOUT_S = 60
 STILL_ACTIVE, ACCESS_DENIED, QUERY_LIMITED = 259, 5, 0x1000
 WINDOWS = os.name == "nt"
@@ -65,18 +66,24 @@ def state_path(board: Board, project: str) -> Path:
     return pr_service.paths(board, project).health.with_name(f"{project}.stall.json")
 
 
+def _minutes(now: datetime, since: Optional[datetime]) -> Optional[int]:
+    return int((now - since).total_seconds() // 60) if since else None
+
+
 def classify(health: Optional[dict], now: datetime, stale_minutes: float = pr_service.STALE_MINUTES,
-             alive: Optional[Callable[[object], bool]] = None) -> dict:
-    """The service's state: running (the marker's process lives, never to be
-    ended), stalled (no live process and the last pass finished over
-    stale_minutes ago), ok, or unknown (no pass has ever started).
-    now is timezone-aware."""
+             alive: Optional[Callable[[object], bool]] = None,
+             silent_minutes: float = SILENT_MINUTES) -> dict:
+    """The service's state: running (the marker's process lives and logged a
+    step, or started, within silent_minutes), silent (it lives and has not),
+    stalled (no live process and the last pass finished over stale_minutes
+    ago), ok, or unknown (no pass has ever started). now is timezone-aware."""
     running = (health or {}).get("running")
     if isinstance(running, dict) and (alive or pid_alive)(running.get("pid")):
         started = _when(running.get("started"))
-        minutes = int((now - started).total_seconds() // 60) if started else None
-        return {"state": RUNNING, "pid": running["pid"], "started": running.get("started"),
-                "minutes": minutes}
+        quiet = _minutes(now, _when(running.get("step_at")) or started)
+        out = {"state": RUNNING, "pid": running["pid"], "started": running.get("started"),
+               "minutes": _minutes(now, started), "quiet_minutes": quiet}
+        return {**out, "state": SILENT} if quiet is not None and quiet > silent_minutes else out
     last = (health or {}).get("last_pass") or {}
     since = last.get("finished") or (running.get("started") if isinstance(running, dict) else None)
     seen = _when(since)
@@ -110,13 +117,13 @@ def _record(board: Board, project: str, since: str, now: datetime) -> None:
 
 
 def _recover(board: Board, project: str, name: str, since: str, now: datetime,
-             run) -> List[str]:
+             run, head: str) -> List[str]:
     """Ends and runs the scheduled task once for this stall; returns the log
     line and, when the project's session was told, that line too."""
     _record(board, project, since, now)
     _scheduler(run, "/End", name)
     started, why = _scheduler(run, "/Run", name)
-    said = f"no pass has finished since {since} and no process runs one; "
+    said = f"{head}; "
     said += (f"ended and reran scheduled task {name!r}" if started
              else f"could not run scheduled task {name!r}: {why}")
     told = pr_notify.note(board, project, f"stall {since}", f"pr-watch {project}: {said}")
@@ -126,23 +133,30 @@ def _recover(board: Board, project: str, name: str, since: str, now: datetime,
 def check(board: Board, project: str, health: Optional[dict], now: datetime,
           stale_minutes: float = pr_service.STALE_MINUTES,
           running_minutes: float = RUNNING_MINUTES, run=subprocess.run,
-          alive: Optional[Callable[[object], bool]] = None) -> dict:
-    """The state of the service with the problems it adds; a stalled service
-    gets its scheduled task ended and run again once per stall, logged and
-    told to the project's session. A running pass is only reported."""
-    out = classify(health, now, stale_minutes, alive)
+          alive: Optional[Callable[[object], bool]] = None,
+          silent_minutes: float = SILENT_MINUTES) -> dict:
+    """The state of the service with the problems it adds; a stalled service,
+    or a silent pass (ADR-0106), gets its scheduled task ended and run again
+    once per stall or pass, logged and told to the project's session. A
+    running pass is only reported."""
+    out = classify(health, now, stale_minutes, alive, silent_minutes)
     out["problems"] = []
     if out["state"] == RUNNING:
         if out["minutes"] is not None and out["minutes"] > running_minutes:
             out["problems"].append(f"a pass has run {out['minutes']} minutes (pid {out['pid']}, "
                                    f"started {out['started']}); it is left running")
+    elif out["state"] == SILENT:
+        head = (f"the pass started {out['started']} (pid {out['pid']}) has logged no step for "
+                f"{out['quiet_minutes']} minutes")
+        out["problems"] = _stalled(board, project, f"silent {out['started']}", now, run, head)
     elif out["state"] == STALLED:
         out["problems"] = _stalled(board, project, out["since"], now, run)
     return out
 
 
-def _stalled(board: Board, project: str, since: str, now: datetime, run) -> List[str]:
-    head = f"no pass has finished since {since} and no process runs one"
+def _stalled(board: Board, project: str, since: str, now: datetime, run,
+             head: Optional[str] = None) -> List[str]:
+    head = head or f"no pass has finished since {since} and no process runs one"
     try:
         name = task_name(board, project)
     except ProjectError as exc:
@@ -152,7 +166,7 @@ def _stalled(board: Board, project: str, since: str, now: datetime, run) -> List
                 "have it rerun"]
     if _recorded(board, project) == since:
         return [f"{head}; scheduled task {name!r} was rerun for it and no pass has finished"]
-    lines = _recover(board, project, name, since, now, run)
+    lines = _recover(board, project, name, since, now, run, head)
     stamp = now.isoformat(timespec="seconds")
     pr_service.append_log(pr_service.paths(board, project).log, [f"{stamp} {line}" for line in lines])
     return [lines[0][len("stall: "):]]

@@ -31,6 +31,7 @@ REPRO_TIMEOUT_S = 120
 REPRO_PASS_S = 300
 REPRO_PER_HEAD = 5
 MAX_REPRO_TIMEOUT_S = 1_800
+GIT_TIMEOUT_S = 300
 
 
 class ProjectError(ValueError):
@@ -182,12 +183,16 @@ class Project:
             return False
         return isinstance(spec, dict) and spec.get("comments") == "forbidden"
 
-    def git(self, *args: str, cwd: Optional[Path] = None, ok: Tuple[int, ...] = (0,)) -> str:
-        """git's output; an exit status other than 0 and ok's is a ProjectError."""
+    def git(self, *args: str, cwd: Optional[Path] = None, ok: Tuple[int, ...] = (0,),
+            timeout: float = GIT_TIMEOUT_S) -> str:
+        """git's output; an exit status other than 0 and ok's, or a run past
+        timeout seconds (the process is killed), is a ProjectError."""
         try:
             # --no-optional-locks: status never rewrites the index of a tree others build in
             out = subprocess.run(["git", "--no-optional-locks", "-C", str(cwd or self.root), *args],
-                                 capture_output=True, check=True)
+                                 capture_output=True, check=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise ProjectError(f"git {' '.join(args[:2])} timed out after {timeout:g} s") from None
         except subprocess.CalledProcessError as exc:
             if exc.returncode in ok:
                 return exc.stdout.decode("utf-8", "replace")

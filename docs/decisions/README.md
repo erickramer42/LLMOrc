@@ -27,7 +27,7 @@ How this repository records decisions, checks its comments and Markdown, lints i
 
 ## [Pull Request Reviews](pr-reviews.md)
 
-How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, and the local tribunal as a board worker reading shadow copies.
+How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, the local tribunal as a board worker reading shadow copies, and the bounds on a pr-watch pass.
 
 - A Scorecard Computed from the Stored Records (0068)
 - Computed Facts in the Reviewer's Pack, Off by Default (0069)
@@ -37,6 +37,7 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 - The Local Tribunal as a Board Worker, in Shadow (0055)
 - pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal (0056)
 - Pull Request Labels Ask pr-watch for a Read or a Hold (0101)
+- A pr-watch Pass Builds No Index, Logs Each Step, and Is Ended When Silent (0106)
 
 ## [Pull Request Review Flow](pr-reviews-flow.md)
 

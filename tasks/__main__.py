@@ -196,6 +196,8 @@ def _watch_parsers(sub) -> None:
                     help="alert when the token expires within this many days")
     hc.add_argument("--running-minutes", type=float, default=pr_stall.RUNNING_MINUTES,
                     help="alert when one pass has run longer than this (it is never ended)")
+    hc.add_argument("--silent-minutes", type=float, default=pr_stall.SILENT_MINUTES,
+                    help="end and rerun a pass that has logged no step for this long")
     ac = sub.add_parser("pr-actions", help="Whose move each open pull request and read waits on")
     ac.add_argument("--project", required=True)
     ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
@@ -395,7 +397,8 @@ def _health(board: Board, args) -> int:
     actions = None if pool else pr_actions.read(pr_actions.path(board, args.project))
     now = datetime.now().astimezone()
     stall = None if pool else pr_stall.check(board, args.project, health, now, args.stale_minutes,
-                                             args.running_minutes)
+                                             args.running_minutes,
+                                             silent_minutes=args.silent_minutes)
     found = pr_service.problems(health, now, args.stale_minutes, args.errors,
                                 getattr(args, "expiry_days", pr_service.EXPIRY_DAYS), actions,
                                 in_progress=bool(stall) and stall["state"] == pr_stall.RUNNING)

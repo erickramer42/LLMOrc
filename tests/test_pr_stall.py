@@ -1,4 +1,4 @@
-"""Tests of the pr-watch stall check: running marker, three states, one rerun per stall."""
+"""Tests of the pr-watch stall check: running marker and step stamp, its states, one rerun per stall or silent pass."""
 
 import contextlib
 import io
@@ -28,11 +28,12 @@ def at(minutes_ago: float) -> str:
     return (NOW - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
 
 
-def health(finished_ago=5.0, running_ago=None, pid=4242):
+def health(finished_ago=5.0, running_ago=None, pid=4242, step_ago=1):
     out = {"last_pass": {"result": "ok", "errors": [], "finished": at(finished_ago)},
            "last_ok": at(finished_ago), "errors_in_a_row": 0, "token_expires": None}
     if running_ago is not None:
-        out["running"] = {"pid": pid, "started": at(running_ago)}
+        out["running"] = {"pid": pid, "started": at(running_ago),
+                          **({"step_at": at(step_ago)} if step_ago is not None else {})}
     return out
 
 
@@ -83,6 +84,12 @@ class StallTests(PullTestCase):
             ("no marker and no pass for 35 minutes", health(finished_ago=35), False, "stalled", 2),
             ("a marker over a recent pass, process gone", health(finished_ago=5, running_ago=3),
              False, "ok", 0),
+            ("a live pass with no step for 25 minutes",
+             health(finished_ago=45, running_ago=30, step_ago=25), True, "silent", 2),
+            ("a live pass that never logged a step, started 30 minutes ago",
+             health(finished_ago=45, running_ago=30, step_ago=None), True, "silent", 2),
+            ("a live pass that never logged a step, started 10 minutes ago",
+             health(finished_ago=45, running_ago=10, step_ago=None), True, "running", 0),
         ]
         for name, h, alive, state, calls in cases:
             with self.subTest(name):
@@ -108,6 +115,21 @@ class StallTests(PullTestCase):
         newer = self.check(health(finished_ago=50))
         self.assertEqual((len(self.run_sched.calls), len(self.sent)), (4, 2))
         self.assertIn("ended and reran", newer["problems"][0])
+
+    def test_a_silent_pass_is_ended_then_run_once_and_told_and_the_bound_is_configurable(self):
+        silent = health(finished_ago=45, running_ago=30, step_ago=25)
+        first = self.check(silent, alive=True)
+        self.assertEqual(self.run_sched.calls,
+                         [["schtasks", "/End", "/TN", TASK], ["schtasks", "/Run", "/TN", TASK]])
+        self.assertIn("(pid 4242) has logged no step for 25 minutes; ended and reran scheduled "
+                      f"task '{TASK}'", first["problems"][0])
+        self.assertEqual(len(self.sent), 1)
+        again = self.check(silent, alive=True)
+        self.assertEqual((len(self.run_sched.calls), len(self.sent)), (2, 1))
+        self.assertIn("was rerun for it", again["problems"][0])
+        patient = self.check(silent, alive=True, silent_minutes=30)
+        self.assertEqual((patient["state"], patient["problems"]), ("running", []))
+        self.assertEqual(len(self.run_sched.calls), 2)
 
     def test_a_task_that_will_not_run_is_reported_and_not_retried(self):
         self.run_sched = Scheduler(fail=("/Run",))
@@ -156,11 +178,33 @@ class StallTests(PullTestCase):
             pr_service.run_pass(self.board, "demo", secret=TOKEN, gh=mock.Mock(token_expiry=lambda: None))
         self.assertEqual(pr_service.read_health(where.health)["running"]["pid"], os.getpid())
 
+    def test_a_pass_logs_each_step_as_it_ends_and_stamps_the_marker(self):
+        where = pr_service.paths(self.board, "demo")
+        step, seen = "#5 waiting: read t is open", []
+
+        def watch(*a, say, **kw):
+            say([step])
+            seen.append((where.log.read_text(encoding="utf-8"),
+                         pr_service.read_health(where.health)["running"]))
+            return [step]
+        with mock.patch.object(pr_service.pr_watch, "watch_once", watch):
+            pr_service.run_pass(self.board, "demo", secret=TOKEN,
+                                gh=mock.Mock(token_expiry=lambda: None))
+        log, running = seen[0]
+        self.assertEqual([line.split(" ", 1)[1] for line in log.splitlines()], [step])
+        self.assertEqual(running["step_at"], log.split(" ", 1)[0])
+        lines = [line.split(" ", 1)[1] for line in
+                 where.log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((lines.count(step), lines[-1]), (1, "pass ok"))
+
     def test_the_command_reports_the_state_and_a_running_pass_is_not_a_stale_one(self):
-        for name, h, alive, healthy in (("running", health(finished_ago=45, running_ago=30), True,
-                                         True),
-                                        ("stalled", health(finished_ago=35), False, False)):
-            with self.subTest(name):
+        silent = health(finished_ago=45, running_ago=30, step_ago=25)
+        for name, h, alive, healthy, flags in (
+                ("running", health(finished_ago=45, running_ago=30), True, True, []),
+                ("stalled", health(finished_ago=35), False, False, []),
+                ("silent", silent, True, False, []),
+                ("running", silent, True, True, ["--silent-minutes", "30"])):
+            with self.subTest(name, flags=flags):
                 out = io.StringIO()
                 with mock.patch.object(pr_service, "read_health", return_value=h), \
                         mock.patch.object(pr_stall, "pid_alive", lambda pid, a=alive: a), \
@@ -168,7 +212,7 @@ class StallTests(PullTestCase):
                         mock.patch("tasks.__main__.datetime") as clock, \
                         contextlib.redirect_stdout(out):
                     clock.now.return_value = NOW
-                    code = main(["pr-watch-health", "--project", "demo"])
+                    code = main(["pr-watch-health", "--project", "demo", *flags])
                 printed = json.loads(out.getvalue())
                 self.assertEqual((printed["healthy"], printed["pass"]["state"], code),
                                  (healthy, name, 0 if healthy else 1))

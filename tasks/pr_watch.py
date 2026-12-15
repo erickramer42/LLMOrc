@@ -66,17 +66,24 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
                drafts: bool = False, fetch: bool = False,
-               steps: Optional[Dict[int, dict]] = None) -> List[str]:
+               steps: Optional[Dict[int, dict]] = None,
+               say: Callable[[List[str]], None] = lambda lines: None) -> List[str]:
     """One pass over the open pull requests: one line per pull request saying
     what was done or what it waits on, one per merged or closed pull request
     whose board work was withdrawn, then one per worktree pruned. With
     fetch, the heads and bases the clone lacks are fetched first. steps, when
-    given, gets each pull request's head, draft flag and step text."""
+    given, gets each pull request's head, draft flag and step text; say gets
+    each step's lines as the step ends, every line returned among them."""
     proj = pr_review.github_project(board, project)
     gh = gh or GitHub(proj.github)
     held = holds(board, project)
     pulls = gh.pulls()
-    lines = pr_review.fetch(proj, pulls) if fetch else []
+    lines: List[str] = []
+
+    def add(new: List[str]) -> None:
+        lines.extend(new)
+        say(new)
+    add(pr_review.fetch(proj, pulls) if fetch else [])
     for pull in pulls:
         try:
             step = _step(board, proj, gh, pull, held, drafts)
@@ -84,14 +91,15 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
             step = f"error: {exc}"
         except stop_writes.WritesStopped as exc:
             step = f"writes stopped: {exc}"
-        lines.append(f"#{pull['number']} {step}")
+        add([f"#{pull['number']} {step}"])
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
-    lines += _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
-    lines += _closed_labels(board, proj, gh)
+    add(_withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls}))
+    add(_closed_labels(board, proj, gh))
     shadows(board, proj, pulls)
-    lines += repros(board, proj, pulls)
-    return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
+    add(repros(board, proj, pulls))
+    add(pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj))
+    return lines
 
 
 def _entry_saver(path: Path, record: dict, key: str = "shadow") -> Callable[[], None]:
@@ -271,7 +279,9 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         out = pr_review.submit(board, proj.name, number, gh, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} ({exc})"
     if out.get("hand_waiting"):
-        return pr_hand_check.waiting_line(out["hand_waiting"], head)
+        told = pr_notify.hand_check(board, proj.name, number, head,
+                                    [b["finding"] for b in out["hand_waiting"]])
+        return pr_hand_check.waiting_line(out["hand_waiting"], head) + (f"; {told}" if told else "")
     return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
 
 

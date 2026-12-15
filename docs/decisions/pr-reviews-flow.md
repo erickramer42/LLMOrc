@@ -239,13 +239,13 @@ credentials (a public repository; a private one fails each pass), then runs `pr-
   good pass older than 20 minutes, three failed in a row, the token missing or rejected (HTTP 401, or 403 other than a
   rate limit), the token expiring within seven days, or a red action item. On Windows `scripts/pr_watch_alert.ps1` shows
   these as a desktop notification. Havne's merges need this machine and a valid token; break-glass covers an outage.
-- A pass writes `running` (process id, start) into the health file as it takes the lock; its final health drops it and
-  a crash leaves it. A scheduled task can show Running with no process and refuse every trigger, and the log gets a
-  pass's lines only at its end, so a slow pass looks like a dead one. `pr-watch-health` prints `pass` as ok; running
-  (the process lives: never ended, no stale-pass problem, a problem past `--running-minutes`, 90); or stalled (no live
-  process, no pass finished within `--stale-minutes`). A stalled service gets `schtasks /End`, then `/Run`, on the
-  project's `watch_task` (unset, or off Windows: reported only) once per stall, keyed by the last finished pass in
-  `<name>.stall.json`, with a `stall: ` log line and one to `notify.inbox_file`. The process id is read, never signaled.
+- A pass writes `running` (process id, start) into the health file as it takes the lock and `step_at` as each step's
+  lines reach the log (ADR-0106); its final health drops it and a crash leaves it. `pr-watch-health` prints `pass`
+  as ok; running (the process lives and logged a step, or started, within `--silent-minutes`, 20: no stale-pass
+  problem, a problem past `--running-minutes`, 90); silent (it lives and has not); or stalled (no live process, no
+  pass finished within `--stale-minutes`). A stall or a silent pass gets `schtasks /End`, then `/Run`, on the
+  project's `watch_task` (unset, or off Windows: reported only) once, keyed by the last finished pass or the silent
+  pass's start in `<name>.stall.json`, with a `stall: ` log line and one to `notify.inbox_file`. The process id is read, never signaled.
 
 **The action list.** Each pass rewrites `<name>.actions.json`: one item per open pull request (head, whose move, what it
 needs, the pass's line, since when), then one per open pull request read (ADR-0021). Moves: `author` (answer a COMMENT
