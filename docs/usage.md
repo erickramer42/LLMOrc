@@ -272,7 +272,7 @@ Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2
 - `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`: 1 when a test failed, a binary is stale, a finding fails a check or a mutant survived; `tests` also exits 2 when the log holds no run; `mutants` exits 3 when a mutated file could not be restored.
 - `where`: 1 when nothing at the commit defines the symbol; `affected`: 1 when a changed file names no test; `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
 - `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start. `review`: 1 when an open item holds at the head; 2 when no review is posted.
-- `precheck`: 1 when a check fails or cannot run (clang-tidy or its compile database missing included), 2 when the repository or range cannot be read; the docs-cap warning never fails it. `adr-next`: 1 on a collision or an ADR diff GitHub sent no patch for, 2 when the clone lacks GitHub's main.
+- `precheck`: 1 when a check fails or cannot run (clang-tidy missing or another version included; no compile database is a skip), 2 when the repository or range cannot be read; the docs-cap warning never fails it. `adr-next`: 1 on a collision or an ADR diff GitHub sent no patch for, 2 when the clone lacks GitHub's main.
 - `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows; `conflicts`: 1 when the merge conflicts.
 - `prs`, `followups`: 0, or 2 when `gh`, the records, the roadmap or the project cannot answer; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.
 - `release`, `fix-pr`, `flake-history`, `restack`: ADR-0057, 0058, 0059, 0060 and 0061 give each one's.

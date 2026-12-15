@@ -78,6 +78,15 @@ class FakeRun:
         return 0, ""
 
 
+class WithWorktrees(FakeRun):
+    """FakeRun, except `git worktree list` asks the real git."""
+
+    def __call__(self, argv, cwd, env):
+        if argv[0] == "git" and argv[4:6] == ["worktree", "list"]:
+            return precheck.run_process(argv, cwd, env)
+        return super().__call__(argv, cwd, env)
+
+
 class Repo:
     def __init__(self, tidy=True, database=("core/src/a.cpp", "core/src/b.cpp", "app/c.cpp"),
                  sources=None):
@@ -252,6 +261,48 @@ class Tidy(unittest.TestCase):
                 self.assertEqual(any("2 diagnostics on lines the range does not change" in d for d in result.detail),
                                  noted)
 
+    def test_a_linked_worktree_without_a_database_uses_the_main_worktrees_and_says_so(self):
+        entry = "core/src/a.cpp"
+        cases = [("the database only in main", True, False, "pass", True),
+                 ("the worktree's own wins", True, True, "pass", False),
+                 ("none anywhere", False, False, "skipped", False)]
+        for name, in_main, in_lane, status, borrowed in cases:
+            with self.subTest(name):
+                tmp = Path(tempfile.mkdtemp()).resolve()
+                self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+                main, lane = tmp / "main", tmp / "lane"
+                main.mkdir()
+                git(main, "init", "-q", "-b", "main")
+                for rel, text in (("scripts/tidy.sh", fixture("tidy_filter.sh")), (".github/clang-tidy-requirements.txt", PIN),
+                                  (entry, "\n")):
+                    (main / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (main / rel).write_text(text, encoding="utf-8")
+                git(main, "add", "-A")
+                git(main, "commit", "-q", "-m", "base")
+                git(main, "worktree", "add", "-q", "-b", "lane", str(lane))
+                for flag, root in ((in_main, main), (in_lane, lane)):
+                    if flag:
+                        db = root / "build-tidy-qt" / "compile_commands.json"
+                        db.parent.mkdir()
+                        db.write_text(json.dumps([{"directory": str(root), "file": f"{root.as_posix()}/{entry}"}]),
+                                      encoding="utf-8")
+                fake = WithWorktrees(changed=[entry])
+                result = precheck.tidy_check(str(lane), BASE, HEAD, fake, {"CLANG_TIDY": str(tmp / "clang-tidy")})
+                self.assertEqual(result.status, status)
+                ran = [a for a in fake.calls if a[0].endswith("clang-tidy") and a[1] == "-p"]
+                if not (in_main or in_lane):
+                    self.assertEqual(ran, [])
+                    self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", result.detail[0])
+                    continue
+                tree = (main if borrowed else lane) / "build-tidy-qt"
+                self.assertEqual([(Path(a[2]), a[3:]) for a in ran], [(tree if borrowed else Path("build-tidy-qt"),
+                                                                         ["--quiet", entry])])
+                said = [d for d in result.detail if "main worktree" in d]
+                self.assertEqual(len(said), 1 if borrowed else 0)
+                if borrowed:
+                    self.assertIn(tree.as_posix(), said[0])
+                    self.assertIn("a header changed only in this worktree is read from main's copy", said[0])
+
     def test_a_linked_worktree_without_the_venv_uses_the_main_worktrees(self):
         tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
@@ -306,9 +357,9 @@ class Tidy(unittest.TestCase):
         env = {"CLANG_TIDY": str(repo.tidy), "CLANG_TIDY_ANY": "1"}
         self.assertEqual(self.tidy(repo, fake, env).status, "pass")
 
-    def test_no_compile_database_fails_and_says_which(self):
+    def test_no_compile_database_is_skipped_with_the_hint_never_a_failure(self):
         result = self.tidy(self.repo(database=None), FakeRun(changed=["core/src/a.cpp"]))
-        self.assertEqual(result.status, "fail")
+        self.assertEqual(result.status, "skipped")
         self.assertIn("no compile_commands.json under", result.detail[0])
         self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", result.detail[0])
 

@@ -285,11 +285,12 @@ class Hook(unittest.TestCase):
         self.assertIn("clang-tidy: skipped", text)
         self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", text)
 
-    def test_the_same_missing_database_fails_a_plain_precheck(self):
+    def test_the_same_missing_database_skips_a_plain_precheck_and_fails_nothing(self):
         repo = Repo(database=None)
         self.addCleanup(repo.close)
         results = repo.check(FakeRun(changed=["core/src/a.cpp"]))
-        self.assertEqual(results[-1].status, "fail")
+        self.assertEqual(results[-1].status, "skipped")
+        self.assertFalse(precheck.failed(results))
 
     def test_a_missing_clang_tidy_is_skipped_in_the_hook(self):
         repo = Repo(tidy=False)

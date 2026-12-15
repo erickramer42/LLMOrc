@@ -270,6 +270,28 @@ def _database(repo: str) -> Dict[str, str]:
     return files
 
 
+def _main_worktree(run: Runner, repo: str) -> str:
+    """The main worktree's folder (the first `git worktree list` entry) when `repo` is a linked one, else empty."""
+    listed = _try(run, repo, ["worktree", "list", "--porcelain"]) or ""
+    first = next((ln[len("worktree "):] for ln in listed.splitlines() if ln.startswith("worktree ")), "")
+    if not first or Path(first).resolve() == Path(repo).resolve():
+        return ""
+    return first
+
+
+def _main_database(repo: str, run: Runner) -> Tuple[Dict[str, str], List[str]]:
+    """A linked worktree's fallback: the main worktree's database mapped to this worktree's files by repo-relative path,
+    each with its absolute tree, and the note saying whose it is."""
+    main = _main_worktree(run, repo)
+    found = _database(main) if main else {}
+    files = {rel: str(Path(main) / tree) for rel, tree in found.items() if (Path(repo) / rel).is_file()}
+    if not files:
+        return {}, []
+    trees = ", ".join(sorted({Path(t).as_posix() for t in files.values()}))
+    return files, [f"compile database {trees} is the main worktree's: this worktree has none, and its include paths "
+                   "point at the main worktree, so a header changed only in this worktree is read from main's copy"]
+
+
 def _texts(repo: str, database: Dict[str, str], dirs: Tuple[str, ...]) -> Dict[str, str]:
     paths = [s for s in database if s.endswith(SOURCE_EXT)]
     for folder in dirs:
@@ -351,12 +373,14 @@ def tidy_check(repo: str, base: str, head: str, run: Runner, env: dict, compile_
             return Result(name, cannot, [_install_hint(f"clang-tidy at {binary} is {version.group(1)}; CI pins {pin}")])
         warning = [f"warning: clang-tidy {version.group(1)} is newer than CI's {pin}: a pass here is not "
                    "proof CI passes"]
-    database = _external_database(repo, compile_db) if compile_db else _database(repo)
+    database, borrowed = _external_database(repo, compile_db) if compile_db else _database(repo), []
+    if not database and not compile_db:
+        database, borrowed = _main_database(repo, run)
     if not database:
-        return Result(name, cannot, [_no_database(repo, compile_db)])
+        return Result(name, "skipped", [_no_database(repo, compile_db)])
     targets, missing, notes = tidy_targets(repo, files, dirs, database)
     changed = changed_lines(run, repo, base, head) if warning else None
-    return _run_tidy(repo, binary, database, targets, missing, warning + notes, run, changed)
+    return _run_tidy(repo, binary, database, targets, missing, warning + borrowed + notes, run, changed)
 
 
 def _no_database(repo: str, compile_db: str) -> str:
