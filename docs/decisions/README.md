@@ -271,3 +271,4 @@ The review pipeline's measurements from M-55: each prediction as registered, the
 
 - A Python Reviewer Profile on This Repository's Own Bugs, Pilot (M-55)
 - Cheap Blocker Checkers in Shadow Beside the Hosted Check (M-56)
+- Addressed Text Never Lets a Blocker Decide (M-57)

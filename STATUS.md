@@ -41,6 +41,11 @@ Each is registered in ADR-0002 with its prediction before any sample.
   model beside the hosted check, scored against M-54's blind labels;
   registered, shadows not yet on
   ([M-56](docs/decisions/measurements-55-66.md#m-56-cheap-blocker-checkers-in-shadow-beside-the-hosted-check)).
+- **57th:** addressed text in the input makes every decided verdict
+  manual review, so a planted blocker that passes the evidence check
+  decides nothing; offline replay of M-39's 84 records; registered, not
+  run
+  ([M-57](docs/decisions/measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)).
 - **35th:** two first readers and frozen code against review churn
   (live from 2026-12-11).
 - **36th:** two quotes per blocker and a second model's check against
