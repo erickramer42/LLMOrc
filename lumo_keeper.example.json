@@ -23,6 +23,10 @@
   "min_gap_seconds": 90,
   "max_per_hour": 12,
   "start_line": "/task-board-worker",
+  "limit_pattern": "(?i)too many requests",
+  "backoff_start_minutes": 15,
+  "backoff_cap_minutes": 240,
+  "backoff_starts": 6,
   "default_line": "Continue the task. Read what you need with your tools and answer it with submit_result.",
   "classes": [
     [

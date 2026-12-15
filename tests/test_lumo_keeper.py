@@ -34,6 +34,12 @@ a line that is not a log line
 
 T0 = datetime(2026, 12, 13, 21, 0, tzinfo=timezone.utc)
 
+LIMITED_PAGE = (
+    "/task-board-worker\n\nThis message is empty. Sorry about that.\n\nConversation encrypted\n\n"
+    "Too many requests\n\nYou've sent too many requests in a short time. Wait a moment and try again.\n\n"
+    "Retry\nAsk anything to Lumo\n/task-board-worker \u200b\nTools\nConnecting\nLumo 2.0 Max\n\n"
+    "Lumo can make mistakes. Please double-check responses.")
+
 
 def ev(minutes, kind=keeper_log.TOOL, tool="fs_read"):
     return keeper_log.Event(T0 + timedelta(minutes=minutes), kind, "filesystem", tool)
@@ -127,13 +133,67 @@ class PolicyTest(unittest.TestCase):
                      actions=[T0 + timedelta(minutes=10)])
         self.assertEqual(pol.decide(after, self.P).action, pol.START_WORKER)
 
+    def test_a_rate_limited_page_holds_an_exponential_backoff_that_a_tool_call_or_a_clean_retry_ends(self):
+        now = T0 + timedelta(minutes=60)
+        ago = lambda minutes: now - timedelta(minutes=minutes)  # noqa: E731
+        late = T0 + timedelta(minutes=600)
+        B = pol.Backoff
+        cases = [
+            ("a limited page opens the backoff", snap(page_text=LIMITED_PAGE), pol.HOLD, "rate-limited"),
+            ("inside the first wait", snap(limit=B(1, ago(14))), pol.HOLD, "rate-limited"),
+            ("past the first wait on a clean page", snap(limit=B(1, ago(16))), pol.START_WORKER, "idle"),
+            ("past the first wait on the old banner", snap(limit=B(1, ago(16)), page_text=LIMITED_PAGE),
+             pol.START_WORKER, "idle"),
+            ("the second wait doubles", snap(limit=B(2, ago(29))), pol.HOLD, "rate-limited"),
+            ("past the second wait", snap(limit=B(2, ago(31))), pol.START_WORKER, "idle"),
+            ("the wait stops at the cap", snap(limit=B(10, late - timedelta(minutes=239)), now=late), pol.HOLD, "rate-limited"),
+            ("past the cap", snap(limit=B(10, late - timedelta(minutes=241)), now=late), pol.START_WORKER, "idle"),
+            ("the banner after a retry deepens the backoff", snap(limit=B(1, ago(16), True), page_text=LIMITED_PAGE),
+             pol.HOLD, "rate-limited"),
+            ("a clean read after a retry ends it", snap(limit=B(3, ago(10), True)), pol.START_WORKER, "idle"),
+            ("a streaming reply is not limited", snap(page_text=LIMITED_PAGE, generating=True), pol.HOLD, "generating"),
+            ("a tool call after the limit ends it", snap(limit=B(1, T0 + timedelta(minutes=30)), now=T0 + timedelta(minutes=44),
+                                                         events=[ev(40), ev(41, keeper_log.NOTIFY, "")]),
+             pol.START_WORKER, "idle"),
+        ]
+        for name, s, action, reason in cases:
+            with self.subTest(name):
+                d = pol.decide(s, self.P)
+                self.assertEqual((d.action, d.reason), (action, reason))
+        self.assertEqual(pol.limit_state(snap(limit=B(1, ago(16), True), page_text=LIMITED_PAGE), self.P).level, 2)
+        self.assertIsNone(pol.limit_state(snap(limit=B(3, ago(10), True)), self.P))
+        self.assertIsNone(pol.limit_state(snap(limit=B(1, T0 + timedelta(minutes=30)), events=[ev(40)]), self.P))
+
+    def test_starts_with_no_tool_call_back_off_after_the_sixth(self):
+        now = T0 + timedelta(minutes=60)
+        ago = lambda minutes: now - timedelta(minutes=minutes)  # noqa: E731
+        late = T0 + timedelta(minutes=600)
+        claim = pol.Claim("task_1", T0 + timedelta(seconds=30))
+        cases = [
+            ("five starts still start", snap(starts=(5, ago(5))), pol.START_WORKER, "idle", 6),
+            ("six starts hold 15 minutes", snap(starts=(6, ago(14))), pol.HOLD, "start-backoff", 0),
+            ("past 15 minutes it starts", snap(starts=(6, ago(16))), pol.START_WORKER, "idle", 7),
+            ("seven starts hold 30 minutes", snap(starts=(7, ago(29))), pol.HOLD, "start-backoff", 0),
+            ("the wait stops at the cap", snap(starts=(30, late - timedelta(minutes=239)), now=late), pol.HOLD, "start-backoff", 0),
+            ("a tool call since the last start resets the count",
+             snap(starts=(9, T0 + timedelta(minutes=30)), events=[ev(40), ev(41, keeper_log.NOTIFY, "")]),
+             pol.START_WORKER, "idle", 1),
+            ("a held claim is nudged whatever the starts", snap(starts=(9, ago(1)), claim=claim,
+                                                                reply_text="I read two files."), pol.CONTINUE, "stalled", 0),
+        ]
+        for name, s, action, reason, starts in cases:
+            with self.subTest(name):
+                d = pol.decide(s, self.P)
+                self.assertEqual((d.action, d.reason, d.starts), (action, reason, starts))
+
     def test_the_reply_class_picks_a_fixed_line(self):
         for text, name in [("Shall I continue?", "ask"), ("The read failed: access denied", "blocked"),
-                           ("Result submitted.", "done"), ("Reading the next file.", "default")]:
+                           ("Result submitted.", "done"), ("Reading the next file.", "default"),
+                           (LIMITED_PAGE, "limited")]:
             with self.subTest(text):
                 got, line = pol.classify(text, self.P)
                 self.assertEqual(got, name)
-                self.assertTrue(line)
+                self.assertEqual(bool(line), name != "limited")
         self.assertEqual(pol.classify("x" * 1000 + "Shall I?", self.P)[0], "ask")
 
 
@@ -228,7 +288,7 @@ class FakeDriver:
         self.log, self.reading = log, reading
 
     def read(self):
-        return self.reading
+        return self.reading if len(self.reading) == 3 else (*self.reading, "")
 
     def type(self, line, presses):
         self.log.append(("type", line, presses))
@@ -361,6 +421,32 @@ class KeeperPassTest(unittest.TestCase):
         self.assertEqual(k.run_once().action, pol.START_WORKER)
         self.assertEqual(self.calls, [("type", "/task-board-worker", 1)])
         self.assertNotIn("quiet_since", store.load())
+
+    def test_a_limited_page_holds_the_keeper_across_passes_and_a_clean_retry_clears_it(self):
+        rows = [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")]
+        limited = (None, "This message is empty. Sorry about that.", LIMITED_PAGE)
+        k, store = self.make(FakeBoard(self.folder), rows, reading=limited)
+        start = self.now
+        self.assertEqual(k.run_once().reason, "rate-limited")
+        self.assertEqual((store.load()["limit"]["level"], self.calls), (1, []))
+        self.now = start + timedelta(minutes=10)
+        self.assertEqual(k.run_once().reason, "rate-limited")
+        self.now = start + timedelta(minutes=16)
+        self.assertEqual(k.run_once().action, pol.START_WORKER)
+        self.assertTrue(store.load()["limit"]["retried"])
+        self.assertEqual(store.load()["starts"]["count"], 1)
+        self.now = start + timedelta(minutes=18)
+        self.assertEqual(k.run_once().reason, "rate-limited")
+        self.assertEqual((store.load()["limit"]["level"], store.load()["limit"]["retried"]), (2, False))
+        self.now = start + timedelta(minutes=18 + 31)
+        k.deps.driver = lambda c, port: FakeDriver(self.calls, (None, "ok", "ok"))
+        self.assertEqual(k.run_once().action, pol.START_WORKER)
+        self.assertEqual(len(self.calls), 2)
+        self.now = start + timedelta(minutes=18 + 33)
+        self.assertEqual(k.run_once().reason, "waiting")
+        self.assertNotIn("limit", store.load())
+        self.assertEqual([r["reason"] for r in self.actions(store) if r["action"] == "hold"],
+                         ["rate-limited", "rate-limited", "waiting"])
 
     def test_a_claim_is_matched_to_the_utc_log_line_whatever_the_machine_zone(self):
         board = FakeBoard(self.folder, datetime(2026, 12, 13, 21, 55, 5, tzinfo=timezone.utc))

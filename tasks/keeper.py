@@ -47,6 +47,10 @@ class Config:
     min_gap_seconds: float = Policy.min_gap_seconds
     max_per_hour: int = Policy.max_per_hour
     start_line: str = Policy.start_line
+    limit_pattern: str = Policy.limit_pattern
+    backoff_start_minutes: float = Policy.backoff_start_minutes
+    backoff_cap_minutes: float = Policy.backoff_cap_minutes
+    backoff_starts: int = Policy.backoff_starts
     default_line: str = Policy.default_line
     classes: List[List[str]] = field(default_factory=lambda: [list(c) for c in Policy.classes])
 
@@ -54,7 +58,9 @@ class Config:
         return Policy(idle_minutes=self.idle_minutes, stall_minutes=self.stall_minutes,
                       max_nudges=self.max_nudges, min_gap_seconds=self.min_gap_seconds,
                       settle_seconds=self.settle_seconds, max_per_hour=self.max_per_hour, start_line=self.start_line,
-                      default_line=self.default_line, classes=tuple(tuple(c) for c in self.classes))
+                      default_line=self.default_line, classes=tuple(tuple(c) for c in self.classes),
+                      limit_pattern=self.limit_pattern, backoff_start_minutes=self.backoff_start_minutes,
+                      backoff_cap_minutes=self.backoff_cap_minutes, backoff_starts=self.backoff_starts)
 
 
 def load_config(path: Optional[Path] = None) -> Config:
@@ -139,6 +145,16 @@ def _parse(stamp: str) -> datetime:
     return datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc)
 
 
+def _load_limit(state: dict) -> Optional[keeper_policy.Backoff]:
+    b = state.get("limit")
+    return keeper_policy.Backoff(b["level"], datetime.fromisoformat(b["at"]), b.get("retried", False)) if b else None
+
+
+def _load_starts(state: dict) -> Optional[Tuple[int, datetime]]:
+    s = state.get("starts")
+    return (s["count"], datetime.fromisoformat(s["at"])) if s else None
+
+
 def lumo_claim(board: Board, events: List[keeper_log.Event], cfg: Config) -> Optional[Claim]:
     """The newest claimed task whose worker matches the pattern and whose claim_task call is in Lumo's log within the slack of the claim."""
     claims = [e.ts for e in events if e.kind == keeper_log.TOOL and e.tool == "claim_task"]
@@ -174,12 +190,13 @@ class Driver:
     def _page(self) -> keeper_cdp.Page:
         return keeper_cdp.connect(self.port, self.cfg.page_url_part)
 
-    def read(self) -> Tuple[Optional[bool], str]:
+    def read(self) -> Tuple[Optional[bool], str, str]:
         page = self._page()
         try:
             gen = (page.evaluate(keeper_cdp.present_script(self.cfg.generating_selector))
                    if self.cfg.generating_selector else None)
-            return gen, page.evaluate(keeper_cdp.last_text_script(self.cfg.reply_selector)) or ""
+            return (gen, page.evaluate(keeper_cdp.last_text_script(self.cfg.reply_selector)) or "",
+                    page.evaluate(keeper_cdp.PAGE_TAIL_SCRIPT) or "")
         finally:
             page.close()
 
@@ -228,10 +245,10 @@ class Keeper:
     def snapshot(self, state: dict, now: datetime) -> Snapshot:
         events = keeper_log.parse(keeper_log.tail_text(_path(self.cfg.log)), self.cfg.notify_module, self.cfg.log_timezone)
         app = self._app(state)
-        generating, text = None, ""
+        generating, text, page_text = None, "", ""
         if app == keeper_policy.RUNNING and not self._killed():
             try:
-                generating, text = self.deps.driver(self.cfg, state["port"]).read()
+                generating, text, page_text = self.deps.driver(self.cfg, state["port"]).read()
             except keeper_cdp.CdpError as err:
                 state["read_error"] = str(err)
         return Snapshot(
@@ -241,7 +258,8 @@ class Keeper:
             nudges={k: (v["count"], datetime.fromisoformat(v["at"])) for k, v in state.get("nudges", {}).items()},
             abandoned=set(state.get("abandoned", [])), last_action=state.get("last_action", ""),
             quiet_since=datetime.fromisoformat(state["quiet_since"]) if state.get("quiet_since") else None,
-            claimable=board_claimable(self.board, self.cfg))
+            claimable=board_claimable(self.board, self.cfg), page_text=page_text, limit=_load_limit(state),
+            starts=_load_starts(state))
 
     def _act(self, d: Decision, state: dict) -> Optional[str]:
         """Runs the decision; returns an error text, or None when it worked."""
@@ -270,7 +288,7 @@ class Keeper:
         now = self.deps.now()
         snap = self.snapshot(state, now)
         d = keeper_policy.decide(snap, self.cfg.policy())
-        changed = self._track_quiet(state, snap, now)
+        changed = self._track_quiet(state, snap, now) | self._track_limit(state, snap)
         if d.action == keeper_policy.HOLD:
             if state.get("last_reason") != d.reason:
                 self.store.log({"utc": now.strftime(STAMP), "action": "hold", "reason": d.reason})
@@ -299,6 +317,17 @@ class Keeper:
             state.pop("quiet_since", None)
         return state.get("quiet_since") != before
 
+    def _track_limit(self, state: dict, snap: Snapshot) -> bool:
+        """Keeps the rate-limit backoff in the state file. True when it changed."""
+        b = keeper_policy.limit_state(snap, self.cfg.policy())
+        new = {"level": b.level, "at": b.at.isoformat(), "retried": b.retried} if b else None
+        if new == state.get("limit"):
+            return False
+        state.pop("limit", None)
+        if new:
+            state["limit"] = new
+        return True
+
     def _record(self, state: dict, d: Decision, now: datetime) -> None:
         state.pop("quiet_since", None)
         cutoff = now - timedelta(hours=1)
@@ -307,6 +336,10 @@ class Keeper:
         state["last_action"] = d.action
         nudges = state.setdefault("nudges", {})
         if d.action in (keeper_policy.START_WORKER, keeper_policy.CONTINUE):
+            if state.get("limit"):
+                state["limit"]["retried"] = True
+            if d.action == keeper_policy.START_WORKER:
+                state["starts"] = {"count": d.starts, "at": now.isoformat()}
             nudges[d.key] = {"count": d.count, "at": now.isoformat()}
         elif d.action == keeper_policy.NEW_CHAT:
             nudges.pop(d.key, None)
@@ -343,7 +376,7 @@ class Keeper:
         snap = self.snapshot(state, now)
         out = {"app": snap.app, "port": state.get("port"), "killed": snap.killed,
                "claim": snap.claim.task_id if snap.claim else None, "generating": snap.generating,
-               "reply_class": keeper_policy.classify(snap.reply_text, self.cfg.policy())[0],
+               "reply_class": keeper_policy.classify(snap.page_text or snap.reply_text, self.cfg.policy())[0],
                "decision": keeper_policy.decide(snap, self.cfg.policy()).__dict__,
                "actions_last_hour": len([a for a in snap.actions if now - a < timedelta(hours=1)])}
         if snap.app == keeper_policy.RUNNING:

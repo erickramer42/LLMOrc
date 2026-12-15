@@ -193,6 +193,9 @@ def last_text_script(selector: str) -> str:
             "return all.length ? all[all.length - 1].innerText : ''; })()")
 
 
+PAGE_TAIL_SCRIPT = "(document.body ? document.body.innerText : '').slice(-600)"
+
+
 def present_script(selector: str) -> str:
     return f"!!document.querySelector({js(selector)})"
 
