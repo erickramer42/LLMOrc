@@ -15,7 +15,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_actions, pr_hand_check, pr_notify, pr_review, pr_watch  # noqa: E402
+from tasks import pr_actions, pr_hand_check, pr_notify, pr_review, pr_watch, stop_writes  # noqa: E402
 from tasks.__main__ import main as tasks_main  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_hand_check import CONFIRMED, REFUTED  # noqa: E402
@@ -105,8 +105,14 @@ class HandCheckTests(PullTestCase):
 
         def told():
             return [data for pipe, data in sent if pipe == "coordinator"]
-        with mock.patch.object(pr_notify, "send", lambda pipe, data: sent.append((pipe, data))):
+        refused = stop_writes.WritesStopped("notify send refused: STOP_WRITES is set")
+        with mock.patch.object(pr_notify, "send", side_effect=refused):
             line = self.held([blocker(), SECOND])
+        self.assertTrue(line.endswith("; notify: the line for hand-check #5 " + self.head
+                                      + " finding 0 is unsent, notify send refused: "
+                                        "STOP_WRITES is set"), line)
+        with mock.patch.object(pr_notify, "send", lambda pipe, data: sent.append((pipe, data))):
+            line = self.watch()
             self.assertTrue(line.startswith(self.waiting(2, "0, 1") + "; noted: pr-watch demo: "))
             self.watch()
             self.assertEqual(len(told()), 1)

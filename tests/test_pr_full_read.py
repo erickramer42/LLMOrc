@@ -14,7 +14,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from diff_reader import diff_paths  # noqa: E402
-from tasks import kinds, pr_actions, pr_hand_check, pr_pair, pr_review, pr_rules, pr_watch  # noqa: E402
+from tasks import kinds, pr_actions, pr_hand_check, pr_notify, pr_pair, pr_review, pr_rules, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_rules import SCOPED  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
@@ -166,12 +166,18 @@ class FullReadTests(PullTestCase):
         record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
                             .read_text(encoding="utf-8"))
         self.assertEqual((record["read"], record.get("frozen_from")), ("delta", None))
-        self.configure(hand_check_blockers=True)
+        inbox = self.tmp / "coordinator.json"
+        pr_notify.write_inbox(inbox, {pr_notify.SOCKET_VAR: "pipe", pr_notify.TOKEN_VAR: "t"},
+                              datetime.now())
+        self.configure(hand_check_blockers=True, notify={"inbox_file": str(inbox)})
         self.answer(full, [blocker(), blocker(finding=1, severity="concern",
                                               claim="tick() drops a tick at 10.")],
                     "Read core/a.cpp (full), README.md (full).")
-        self.assertEqual(self.watch(), f"#5 waiting: hand check of 1 blockers at "
-                                       f"{self.head[:12]} (findings {SCOPED})")
+        with mock.patch.object(pr_notify, "send"):
+            self.assertEqual(self.watch(), f"#5 waiting: hand check of 1 blockers at "
+                                           f"{self.head[:12]} (findings {SCOPED}); noted: "
+                                           f"pr-watch demo: #5 {self.head[:8]} waits on a hand "
+                                           f"check of findings {SCOPED} (pr-hand-check-waiting)")
         pr_hand_check.check_blocker(self.board, load_project("demo", self.projects), 5,
                                     self.head, SCOPED, pr_hand_check.CONFIRMED,
                                     "count stops at ten", NEW_LINE)

@@ -11,7 +11,6 @@ from tasks import (
     pr_actions,
     pr_dismiss,
     pr_full_read,
-    pr_hand_check,
     pr_labels,
     pr_lane,
     pr_notify,
@@ -279,9 +278,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         out = pr_review.submit(board, proj.name, number, gh, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} ({exc})"
     if out.get("hand_waiting"):
-        told = pr_notify.hand_check(board, proj.name, number, head,
-                                    [b["finding"] for b in out["hand_waiting"]])
-        return pr_hand_check.waiting_line(out["hand_waiting"], head) + (f"; {told}" if told else "")
+        return pr_notify.hand_waiting(board, proj.name, number, head, out["hand_waiting"])
     return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
 
 

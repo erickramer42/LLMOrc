@@ -113,7 +113,10 @@ class LaneTests(PullTestCase):
         self.assertRegex(line, r"waiting: hand check of 1 blockers.*; lane: #5 \w+ \| held for a "
                                r"hand check \| blockers: core/a\.cpp:\d+ .* \(held\)$")
         self.assertEqual(self.fake.posted, [])
-        self.assertEqual(len(self.sent), 1)
+        texts = [text for _, sent in self.sent for text in sent]
+        self.assertEqual(len(texts), 2)
+        self.assertIn("waits on a hand check of findings 0", texts[0])
+        self.assertIn("held for a hand check", texts[1])
 
     def test_a_review_with_no_blocker_sends_nothing(self):
         self.assertNotIn("lane:", self.post([blocker(severity="concern")]))

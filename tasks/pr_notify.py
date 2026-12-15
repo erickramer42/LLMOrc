@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import pr_actions, stop_writes
+from tasks import pr_actions, pr_hand_check, stop_writes
 from tasks.board import STAMP, Board
 from tasks.projects import ProjectError, projects_path
 
@@ -121,6 +121,8 @@ def note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, 
     if inbox is not None:
         try:
             send(inbox["socket"], texts(inbox["token"], [text]))
+        except stop_writes.WritesStopped as exc:
+            why = str(exc)
         except OSError as exc:
             why = f"pipe {inbox['socket']} closed ({type(exc).__name__})"
     if inbox is None or why:
@@ -142,6 +144,13 @@ def hand_check(board: Board, project: str, number: int, head: str, findings: Lis
             f"{', '.join(map(str, new))} (pr-hand-check-waiting)")
     return note(board, project, keys[new[0]], text, tuple(keys[f] for f in new[1:]),
                 hand_check_inbox)
+
+
+def hand_waiting(board: Board, project: str, number: int, head: str, waits: List[dict]) -> str:
+    """The pass's line for blockers held for a hand check at head, with
+    hand_check's line when it has one."""
+    told = hand_check(board, project, number, head, [b["finding"] for b in waits])
+    return pr_hand_check.waiting_line(waits, head) + (f"; {told}" if told else "")
 
 
 def told(board: Board, project: str, key_text: str) -> bool:
