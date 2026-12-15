@@ -144,6 +144,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - One Digest of a Coordinator Round (0081)
 - A Fuzz Crash From CI's Artifact in About One Kilobyte (0083)
 - A Pull Request That Starts Conflicting With Main Gets Its Markdown Merged (0084)
+- Which Roadmap Follow-ups Probably Landed Already (0098)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 

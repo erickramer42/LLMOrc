@@ -136,6 +136,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     r.add_argument("--name", help="the fresh branch --apply pushes (default <branch>-restack)")
     r.add_argument("--project", help="the projects.json project (default: the one with github)")
     r.add_argument("--apply", action="store_true", help="push the fresh branch (no force) and open its pull request")
+    fu = sub.add_parser("followups", help="Each roadmap follow-up line: likely-landed, maybe or open, from the "
+                                          "project's trunk history; no model, nothing written")
+    fu.add_argument("--project", help="the projects.json project (default: the one with github)")
+    fu.add_argument("--config", help="the followups config (default: profiles/<project>/followups.json)")
+    fu.add_argument("--no-fetch", action="store_true", help="read the clone's own trunk without asking the remote")
     b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file "
                                      "or a pull request")
     b.add_argument("--lane", required=True, help="the lane's name, one word")

@@ -1,0 +1,10 @@
+{
+  "roadmap": "$HAVNE_STATE_DIR/roadmap.md",
+  "section": "^## Follow-ups",
+  "item": "^- ",
+  "trunk": "main",
+  "default_days": 30,
+  "max_days": 60,
+  "common": 2,
+  "ignore_files": ["CHANGELOG.md", "CMakeLists.txt", "README.md", "STATUS.md", "roadmap.md"]
+}

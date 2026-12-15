@@ -225,7 +225,7 @@ Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-determ
 [ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`,
 [ADR-0078](decisions/agent-tools.md#adr-0078-a-projects-cheap-ci-checks-run-locally-before-a-push) for `precheck` and `adr-next`,
 [ADR-0079](decisions/agent-tools.md#adr-0079-which-lane-and-worktree-hold-a-pull-requests-branch) for `owner` and `lane-status`,
-[ADR-0081](decisions/agent-tools.md#adr-0081-one-digest-of-a-coordinator-round) for `round`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0081](decisions/agent-tools.md#adr-0081-one-digest-of-a-coordinator-round) for `round`, [ADR-0098](decisions/agent-tools.md#adr-0098-which-roadmap-follow-ups-probably-landed-already) for `followups`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -252,6 +252,7 @@ python -m agent_tools fix-pr <pr> [--project <name>]   # one step per conflict h
 python -m agent_tools fix-pr <pr> --apply   # runs that plan in the config's fix worktree: rules, one capped pool call per model step, the gate, then a push with no force
 python -m agent_tools flake-history <case|job> [--branch main] [--runs 10] [--project P]   # each recent commit of the branch: pass or fail, the first red, whether pull request CI runs the job, one known-flakes line drafted and not written
 python -m agent_tools restack <branch> [--onto main] [--name N] [--project P]   # a stacked branch replayed onto main without the commits a squash merge already put there: kept and dropped commits, the first conflict's files, the old pull request; a dry run
+python -m agent_tools followups [--project <name>] [--no-fetch]   # each roadmap follow-up line as likely-landed, maybe or open, from the project's trunk history (merged pull requests it cites, commits touching its files and naming its symbols), the evidence commit under each; reads the project's followups.json; never edits the roadmap
 python -m agent_tools restack <branch> --apply   # pushes the replay to a fresh branch (no force, never main) and opens a pull request with the old title and body; never closes the old one
 python -m agent_tools brief --lane <name> --task-file <file> [--project <name>]   # the lane's start footer from the profile's lanes.json: the template with the lane, the task and the tools checkout; no model
 python -m agent_tools brief --lane <name> --pr <number> [--project <name>]   # the same footer with the task built from an open pull request, read only: branch, head, the worktree holding it, holding review items as file:line, red CI jobs with their first error and whether main is red too; at most 2,000 bytes; exclusive with --task-file
@@ -270,17 +271,16 @@ Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2
 
 - `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`: 1 when a test failed, a binary is stale, a finding fails a check or a mutant survived; `tests` also exits 2 when the log holds no run; `mutants` exits 3 when a mutated file could not be restored.
 - `where`: 1 when nothing at the commit defines the symbol; `affected`: 1 when a changed file names no test; `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
-- `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start.
-- `review`: 1 when an open item holds at the head; 2 when no review is posted.
+- `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start. `review`: 1 when an open item holds at the head; 2 when no review is posted.
 - `precheck`: 1 when a check fails or cannot run (clang-tidy or its compile database missing included), 2 when the repository or range cannot be read; the docs-cap warning never fails it. `adr-next`: 1 on a collision or an ADR diff GitHub sent no patch for, 2 when the clone lacks GitHub's main.
 - `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows; `conflicts`: 1 when the merge conflicts.
-- `prs`: 0, or 2 when `gh`, the records or the project cannot answer; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.
+- `prs`, `followups`: 0, or 2 when `gh`, the records, the roadmap or the project cannot answer; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.
 - `release`, `fix-pr`, `flake-history`, `restack`: ADR-0057, 0058, 0059, 0060 and 0061 give each one's.
 - Every call but `usage` appends one line to the local usage log, naming its caller.
 
 Output is short text on stdout, about 2,000 tokens at most, and says what it left out; `--json` gives JSON.
 
-No tool calls a model but `fix-pr --apply`. `ci`, `review`, `prs`, `release`, `fix-pr`, `flake-history`, `adr-next` and precheck's docs-cap warning read GitHub through `gh`, read-only; `restack --apply` also pushes a fresh branch and opens a pull request; `conflicts` fetches a pull request's commits and writes no ref. Only `mutants` writes in the project (the mutated file, always restored), and `precheck` keeps a marker in the checkout's git directory while it runs. `run` writes its log, `conflicts` a CHANGELOG union under `logs/`, `release` its state file and `fix-pr` a log line under the records; the rest only read.
+No tool calls a model but `fix-pr --apply`. `ci`, `review`, `prs`, `release`, `fix-pr`, `flake-history`, `adr-next` and precheck's docs-cap warning read GitHub through `gh`, read-only; `restack --apply` also pushes a fresh branch and opens a pull request; `conflicts` fetches a pull request's commits and `followups` the trunk's, each writing no ref. Only `mutants` writes in the project (the mutated file, always restored), and `precheck` keeps a marker in the checkout's git directory while it runs. `run` writes its log, `conflicts` a CHANGELOG union under `logs/`, `release` its state file and `fix-pr` a log line under the records; the rest only read.
 
 ## Measurements
 

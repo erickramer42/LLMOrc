@@ -6,7 +6,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 _PACKAGE = Path(__file__).resolve().parent
@@ -15,7 +15,7 @@ sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (VERSION, affected, board_rows, brief, build_log, ci, conflicts,  # noqa: E402
                          lane_config, lane_status, ctest_log, owner, round_digest,
-                         findings, fix_pr, flake_history, fix_pr_plan, fuzz, fuzz_rerun, moves, mutants, ninja_state,
+                         findings, fix_pr, flake_history, followups, fix_pr_plan, fuzz, fuzz_rerun, moves, mutants, ninja_state,
                          open_claims,
                          precheck, precheck_hook, prs, pytest_log, release, release_plan, restack, review, runlog, unittest_log,
                          usage_log, where)
@@ -624,6 +624,21 @@ def restack_command(args) -> int:
     return restack.status(plan)
 
 
+def followups_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        cfg = followups.load_config(proj.name, args.config)
+        answer = followups.build(str(proj.root), followups.roadmap_text(cfg), cfg, date.today(),
+                                 fetch=not args.no_fetch)
+    except (followups.FollowupsError, review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"cannot check the follow-ups: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(followups.as_json(answer) | {"digest": followups.describe(answer)}, 0)
+    print("\n".join(followups.describe(answer)))
+    return 0
+
+
 def _lane_project(name):
     try:
         return review.project(name)
@@ -794,6 +809,7 @@ def dispatch(args) -> int:
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command,
+            "followups": followups_command,
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "round": round_command}[args.command](args)
