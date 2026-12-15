@@ -51,7 +51,7 @@ LLMORCH_BLOCKER_GATES=none python -m eval_harness.corpus --manifest docs/fixture
 ## M-56: Cheap Blocker Checkers in Shadow Beside the Hosted Check
 
 Status: Registered, not run.
-Registered: pending
+Registered: 392954d3c244c517350e930d65acd39da728228f
 
 Question: can a free route check a stored blocker about as well as the hosted check, so it can replace the hosted check and the hand
 check that holds a blocker today? Routes ([ADR-0097](review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)):
