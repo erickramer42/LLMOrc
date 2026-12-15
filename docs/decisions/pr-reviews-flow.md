@@ -11,9 +11,8 @@ Date: 2026-12-02
 Havne's agents open topic pull requests to main, and main's ruleset can require one approving review of the last push. A
 `large_diff_read` (ADR-0006) reads a change of up to 6,000 lines with every quote checked against the code. This entry
 joins a pull request to a task and the checked answer to a GitHub review that follows rules, not the worker's judgment.
-An approval means the read found no blocker whose quote is in the code; it does not mean the change is correct, and a
-note that says the diff was read is a claim, not a proof. `tasks/pr_review.py` and its neighbors (`pr_rules`,
-`pr_service`, `pr_ci`, `pr_notify`, `pr_dismiss`) hold the code.
+An approval means no blocker's quote is in the code, not that the change is correct; a note saying the diff was read is
+a claim, not a proof.
 
 **Submit and review.** Two steps, because the worker pulls work and answers later: `python -m tasks pr-submit` and `pr-review`.
 
@@ -32,9 +31,8 @@ note that says the diff was read is a claim, not a proof. `tasks/pr_review.py` a
   project's denylist first; a match posts nothing.
 - A record per reviewed head under `<records>/pr_reviews/` keeps the task id, head, base, event and review id, and the
   worker that claimed the read (a stdio worker is named a local MCP client). A project's `workers` list in
-  `projects.json` limits who may read: any other worker's answer posts nothing. With no list every worker counts; the
-  name is for transparency.
-- The project's repository is a `github` entry (`owner/name`) in `projects.json`.
+  `projects.json` limits who may read: any other worker's answer posts nothing. With no list every worker counts.
+- The project's repository is its `github` entry (`owner/name`).
 
 **Identity and boundary.** Every GitHub call runs `gh api` with `GH_TOKEN` set from `LLMORC_GH_TOKEN` in that call's
 environment only, so other `gh` commands keep the user's login. The token is a classic one scoped to `public_repo` (a
@@ -213,8 +211,8 @@ and still CHANGES_REQUESTED on GitHub by the account that posted the head's revi
 .../pulls/{n}/reviews/{id}/dismissals` and the message "Superseded by review N (EVENT) at <head>, a later review that
 found no blocker standing." It posts no review, so a dismissal never approves. A failed read, a re-approval with no read
 and a read leaving a file unnamed dismiss nothing, nor does an `attribution_reviews` block. The record keeps
-`dismissed`; the pass line ends `(dismissed N, M)` or `(dismissal failed: ...)`, retried next pass. The step runs on the
-pass after the post, before the full-read step; GitHub may refuse a dismissal on a protected branch.
+`dismissed`; the pass line ends `(dismissed N, M)` or `(dismissal failed: ...)`, retried next pass (GitHub may refuse
+one on a protected branch). The step runs on the pass after the post.
 
 **The watch.** `pr-watch --project <name> [--once]` takes the next safe step per open pull request and prints one line
 each; without `--once` it repeats every `--every` seconds. It skips drafts unless `--drafts`, and the pull requests held
@@ -231,51 +229,54 @@ listing is a pass error.
 five minutes. A pass fetches the open pull requests' heads and bases the clone lacks by commit id over https with no
 credentials (a public repository; a private one fails each pass), then runs `pr-watch`.
 
-- One pass at a time: an operating-system lock on `<records>/pr_watch/<name>.lock`; a pass that finds it held exits 0,
-  and a crash frees it.
+- One pass at a time: an operating-system lock on `<records>/pr_watch/<name>.lock`; a pass that finds it held exits 0.
 - `<name>.log` takes each pass's lines (rotated at 1 MB, five kept) and `<name>.health.json` the last pass's times,
   result (`ok`, `error`, `token_missing`, `token_rejected`), actions and errors, the last good pass, the failed passes
-  in a row, and the token's expiry from the `github-authentication-token-expiration` header. The token is read from
-  `LLMORC_GH_TOKEN`, on Windows also from the stored user or machine environment; every written line replaces it and
-  anything shaped like a GitHub token with `[token]`.
+  in a row, and the token's expiry (`github-authentication-token-expiration`). The token is read from `LLMORC_GH_TOKEN`,
+  on Windows also from the stored user or machine environment; every written line replaces it and anything shaped like
+  a GitHub token with `[token]`.
 - `pr-watch-health --project <name>` prints the health file and exits 1, naming each problem: no good pass, the last
   good pass older than 20 minutes, three failed in a row, the token missing or rejected (HTTP 401, or 403 other than a
-  rate limit), the token expiring within seven days, or a red action item. Each threshold is a flag. On Windows
-  `scripts/pr_watch_alert.ps1` shows these as a desktop notification. Havne's merges depend on this machine being on and
-  holding a valid token; Havne's break-glass path covers an outage.
+  rate limit), the token expiring within seven days, or a red action item. On Windows `scripts/pr_watch_alert.ps1` shows
+  these as a desktop notification. Havne's merges need this machine and a valid token; break-glass covers an outage.
+- A pass writes `running` (process id, start) into the health file as it takes the lock; its final health drops it and
+  a crash leaves it. A scheduled task can show Running with no process and refuse every trigger, and the log gets a
+  pass's lines only at its end, so a slow pass looks like a dead one. `pr-watch-health` prints `pass` as ok; running
+  (the process lives: never ended, no stale-pass problem, a problem past `--running-minutes`, 90); or stalled (no live
+  process, no pass finished within `--stale-minutes`). A stalled service gets `schtasks /End`, then `/Run`, on the
+  project's `watch_task` (unset, or off Windows: reported only) once per stall, keyed by the last finished pass in
+  `<name>.stall.json`, with a `stall: ` log line and one to `notify.inbox_file`. The process id is read, never signaled.
 
 **The action list.** Each pass rewrites `<name>.actions.json`: one item per open pull request (head, whose move, what it
 needs, the pass's line, since when), then one per open pull request read (ADR-0021). Moves: `author` (answer a COMMENT
 or REQUEST_CHANGES, fix failed checks, remove refused text, mark a draft ready), `worker` (claim and answer a read),
-`reviewer` (a hold, a failed read, an unfetched head, an unknown line), `owner` (merge an approved head with no auto-merge
-set, ADR-0034, or decide labeled concerns, ADR-0035), `checks` (also an approved head with auto-merge set). Since is when the head and move were first seen
-together or the answered review was posted; a pass that reaches no pull request, or errors for one, keeps the earlier
-item. An item turns red at an author's move 60 minutes old (a draft's included), a reviewer's move 60 minutes old while
-no read of that pull request is open (a hold older than an hour shows red), or a read unclaimed 10 minutes (a split part's red_after is
-the lease its read may idle before the pool takes it, ADR-0096: no part claimed or answered); the pass
-that sees it turn logs one `red: ` line (`last_pass.turned_red`), once per item and since. `python -m tasks pr-actions
---project <name> [--move author ...] [--red]` prints the list with no network call and says when it is over 20 minutes
-old.
+`reviewer` (a hold, a failed read, an unfetched head, an unknown line), `owner` (merge an approved head with no
+auto-merge set, ADR-0034, or decide labeled concerns, ADR-0035), `checks` (also an approved head with auto-merge set).
+Since is when the head and move were first seen together or the answered review was posted; a pass that reaches no pull
+request, or errors for one, keeps the earlier item. An item turns red at an author's move 60 minutes old (a draft's
+included), a reviewer's move 60 minutes old while no read of that pull request is open (a hold older than an hour shows
+red), or a read unclaimed 10 minutes (a split part's red_after is the lease its read may idle before the pool takes it,
+ADR-0096: no part claimed or answered); the pass that sees it turn logs one `red: ` line (`last_pass.turned_red`), once
+per item and since. `pr-actions` prints it offline and says when it is over 20 minutes old.
 
 **Pushing to a session.** A project's `notify` entry names `{"inbox_file": <path>}`. A session's SessionStart hook runs
 `python -m tasks pr-notify-inbox --project <name> [--to <path>]`, saving its `CLAUDE_CODE_MESSAGING_SOCKET` and
 `CLAUDE_CODE_MESSAGING_TOKEN` there (mode 600 on POSIX; on Windows under the owner's profile). After each pass,
 `pr-watch-service` sends every pull request item at move `author` not sent before, over one connection to that socket (a
 named pipe on Windows, a Unix socket elsewhere): `{"type":"auth","token":...}`, then one
-`{"type":"user","message":{"role":"user","content":...}}` per item whose content is `#<n> <head8> | <need> | <pass
-line>`, received as a message from another session. An item's key is its pull request, head and need, kept in
-`<name>.notified.json` while it stays on the list, so each goes once. A missing file or closed pipe sends nothing, keeps
-the items and logs one `notify: ` line per change of reason (`notify_unsent`); it is not a pass error, and neither is a
-malformed `notify` entry. Each sent item logs `notified: ` (`last_pass.notified`). The socket is local IPC, so
-`tasks/pr_notify.py` is not a network exception. The protocol is undocumented past the auth line; a test pins the bytes
-against the agent CLI's format. Each pull request at the owner's move (approved or re-approved, with every check at the
-head green) is also sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`.
+`{"type":"user","message":{"role":"user","content":...}}` per item, content `#<n> <head8> | <need> | <pass line>`,
+received as a message from another session. An item's key (pull request, head, need) is kept in `<name>.notified.json`
+while it stays on the list, so each goes once. A missing file or closed pipe sends nothing, keeps the items and logs
+one `notify: ` line per change of reason (`notify_unsent`); neither it nor a malformed `notify` entry is a pass error.
+Each sent item logs `notified: ` (`last_pass.notified`). The socket is local IPC, so `tasks/pr_notify.py` is not a
+network exception. The protocol is undocumented past the auth line; a test pins the bytes against the agent CLI's
+format. Each pull request at the owner's move (approved or re-approved, every check at the head green) is also sent
+once as `#<n> <head8> | merge-ready: approved and green | <pass line>`.
 
 **CI results to the waiting session** (`tasks/pr_ci.py`, through `pr_github.GitHub`).
 
-- `<name>.ci_waiters.jsonl` holds `{"session": <inbox file path>, "branch", "sha" (full lowercase), "run_id"?,
-  "registered_utc"}`; `python -m tasks ci-wait` checks the fields, stamps the time and appends under the CI lock
-  (waiting up to 30 seconds for a running pass), right after the push.
+- `<name>.ci_waiters.jsonl` holds `{"session": <inbox file path>, "branch", "sha", "run_id"?, "registered_utc"}`;
+  `python -m tasks ci-wait` appends it under the CI lock (up to 30 seconds for a running pass) right after the push.
 - `python -m tasks ci-watch --project <name>`, run every minute by a scheduled task and skipped while webhook events cover it (ADR-0085), is one pass under `<name>.ci.lock`,
   then main's pass (ADR-0082). With no waiter the first asks GitHub nothing; else per waited branch it requests `actions/runs?branch=<branch>&per_page=100`
   with `If-None-Match` set to the last ETag, kept with its runs in `<name>.ci_runs.json` (a 304 reuses them). A waiter's
@@ -296,5 +297,4 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
 - The poller is its own command: the five-minute service pass asks about every pull request, so one a minute there multiplies calls.
 
 **Versions.** `review_rules` `r14`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld11` (the board keeps
-earlier instructions for reads in flight); the pool's prompt `wp6`. No rule here changes the board's checks or
-`JUDGE_VERSION`.
+earlier instructions for reads in flight); the pool's prompt `wp6`. No rule here changes `JUDGE_VERSION`.

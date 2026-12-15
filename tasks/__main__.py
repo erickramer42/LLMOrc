@@ -25,6 +25,7 @@ from tasks import (
     pr_review,
     pr_scorecard,
     pr_service,
+    pr_stall,
     pr_verify,
     pr_watch,
     profile_init,
@@ -191,6 +192,8 @@ def _watch_parsers(sub) -> None:
                     help="alert after this many failed passes in a row")
     hc.add_argument("--expiry-days", type=float, default=pr_service.EXPIRY_DAYS,
                     help="alert when the token expires within this many days")
+    hc.add_argument("--running-minutes", type=float, default=pr_stall.RUNNING_MINUTES,
+                    help="alert when one pass has run longer than this (it is never ended)")
     ac = sub.add_parser("pr-actions", help="Whose move each open pull request and read waits on")
     ac.add_argument("--project", required=True)
     ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
@@ -369,15 +372,21 @@ def _health(board: Board, args) -> int:
     where = (worker_pool if pool else pr_service).paths(board, args.project).health
     health = pr_service.read_health(where)
     actions = None if pool else pr_actions.read(pr_actions.path(board, args.project))
-    found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
-                                args.errors, getattr(args, "expiry_days", pr_service.EXPIRY_DAYS),
-                                actions)
+    now = datetime.now().astimezone()
+    stall = None if pool else pr_stall.check(board, args.project, health, now, args.stale_minutes,
+                                             args.running_minutes)
+    found = pr_service.problems(health, now, args.stale_minutes, args.errors,
+                                getattr(args, "expiry_days", pr_service.EXPIRY_DAYS), actions,
+                                in_progress=bool(stall) and stall["state"] == pr_stall.RUNNING)
+    found = (stall["problems"] if stall else []) + found
     stuck = None if pool else main_ci.unsent_problem(board, args.project)
     found += [stuck] if stuck else []
     forwarder = None if pool else gh_webhook_service.forwarder_problem(
         board, args.project, datetime.now().astimezone())
     found += [forwarder] if forwarder else []
     out = {"healthy": not found, "problems": found, "health": health}
+    if stall:
+        out["pass"] = {k: v for k, v in stall.items() if k != "problems"}
     if pool and (health or {}).get("budget"):
         out["budget_line"] = pool_budget.describe(health["budget"])
     print(json.dumps(out, indent=2, ensure_ascii=False))

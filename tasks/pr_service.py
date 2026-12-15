@@ -236,6 +236,7 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
     with lock(where.lock):
         started = _stamp(now)
         prior = read_health(where.health) or {}
+        _write_health(where.health, {**prior, "running": {"pid": os.getpid(), "started": started}})
         cursor = board_now()
         done = finished(board, project, prior.get("finished_cursor"))
         if any(line.startswith("error: ") for line in done):
@@ -284,9 +285,10 @@ def _expires_at(text: str) -> Optional[datetime]:
 
 def problems(health: Optional[dict], now: datetime, stale_minutes: float = STALE_MINUTES,
              errors_in_a_row: int = ERRORS_IN_A_ROW,
-             expiry_days: float = EXPIRY_DAYS, actions: Optional[dict] = None) -> List[str]:
+             expiry_days: float = EXPIRY_DAYS, actions: Optional[dict] = None,
+             in_progress: bool = False) -> List[str]:
     """Why the reviewer needs attention, or an empty list, red actions last;
-    now is timezone-aware."""
+    now is timezone-aware. A pass in progress is not a stale one."""
     if not health:
         return ["no pass has written a health file yet"]
     out, last = [], health.get("last_pass") or {}
@@ -297,7 +299,7 @@ def problems(health: Optional[dict], now: datetime, stale_minutes: float = STALE
     ok = health.get("last_ok")
     if not ok:
         out.append("no pass has succeeded yet")
-    elif now - datetime.fromisoformat(ok) > timedelta(minutes=stale_minutes):
+    elif not in_progress and now - datetime.fromisoformat(ok) > timedelta(minutes=stale_minutes):
         minutes = int((now - datetime.fromisoformat(ok)).total_seconds() // 60)
         out.append(f"the last good pass was {minutes} minutes ago, at {ok}")
     failed = int(health.get("errors_in_a_row", 0))
