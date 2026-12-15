@@ -147,7 +147,11 @@ def _parse(stamp: str) -> datetime:
 
 def _load_limit(state: dict) -> Optional[keeper_policy.Backoff]:
     b = state.get("limit")
-    return keeper_policy.Backoff(b["level"], datetime.fromisoformat(b["at"]), b.get("retried", False)) if b else None
+    if not b:
+        return None
+    retried = b.get("retried")
+    return keeper_policy.Backoff(b["level"], datetime.fromisoformat(b["at"]),
+                                 datetime.fromisoformat(retried) if isinstance(retried, str) else None)
 
 
 def _load_starts(state: dict) -> Optional[Tuple[int, datetime]]:
@@ -320,7 +324,7 @@ class Keeper:
     def _track_limit(self, state: dict, snap: Snapshot) -> bool:
         """Keeps the rate-limit backoff in the state file. True when it changed."""
         b = keeper_policy.limit_state(snap, self.cfg.policy())
-        new = {"level": b.level, "at": b.at.isoformat(), "retried": b.retried} if b else None
+        new = {"level": b.level, "at": b.at.isoformat(), "retried": b.retried.isoformat() if b.retried else None} if b else None
         if new == state.get("limit"):
             return False
         state.pop("limit", None)
@@ -337,7 +341,7 @@ class Keeper:
         nudges = state.setdefault("nudges", {})
         if d.action in (keeper_policy.START_WORKER, keeper_policy.CONTINUE):
             if state.get("limit"):
-                state["limit"]["retried"] = True
+                state["limit"]["retried"] = now.isoformat()
             if d.action == keeper_policy.START_WORKER:
                 state["starts"] = {"count": d.starts, "at": now.isoformat()}
             nudges[d.key] = {"count": d.count, "at": now.isoformat()}

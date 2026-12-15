@@ -47,7 +47,7 @@ class Claim:
 class Backoff:
     level: int
     at: datetime
-    retried: bool = False
+    retried: Optional[datetime] = None
 
 
 @dataclass(frozen=True)
@@ -102,16 +102,21 @@ def _wait(p: Policy, level: int) -> timedelta:
 
 
 def limit_state(s: Snapshot, p: Policy) -> Optional[Backoff]:
-    """The rate-limit backoff after this read: a limited page opens it, a limited page after a retry deepens it, a tool call or a retry that reads clean ends it."""
+    """The rate-limit backoff after this read: a limited page opens it, a limited page after a retry deepens it, a tool call or a reply finished after the retry ends it; a streaming read changes nothing."""
     last_tool = keeper_log.latest(s.events, keeper_log.TOOL, keeper_log.TOOL_FAILED)
     b = s.limit
     if b and last_tool and last_tool > b.at:
         b = None
-    if not s.generating and classify(s.page_text, p)[0] == LIMITED:
+    if s.generating:
+        return b
+    if classify(s.page_text, p)[0] == LIMITED:
         if b is None:
             return Backoff(1, s.now)
         return Backoff(b.level + 1, s.now) if b.retried else b
-    return None if b and b.retried else b
+    if b and b.retried:
+        done = keeper_log.latest(s.events, keeper_log.NOTIFY)
+        return None if done and done > b.retried else b
+    return b
 
 
 def fruitless_starts(s: Snapshot) -> int:

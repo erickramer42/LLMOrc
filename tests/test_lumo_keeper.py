@@ -137,6 +137,7 @@ class PolicyTest(unittest.TestCase):
         now = T0 + timedelta(minutes=60)
         ago = lambda minutes: now - timedelta(minutes=minutes)  # noqa: E731
         late = T0 + timedelta(minutes=600)
+        notified = [ev(0), ev(1, keeper_log.NOTIFY, ""), ev(55, keeper_log.NOTIFY, "")]
         B = pol.Backoff
         cases = [
             ("a limited page opens the backoff", snap(page_text=LIMITED_PAGE), pol.HOLD, "rate-limited"),
@@ -148,9 +149,12 @@ class PolicyTest(unittest.TestCase):
             ("past the second wait", snap(limit=B(2, ago(31))), pol.START_WORKER, "idle"),
             ("the wait stops at the cap", snap(limit=B(10, late - timedelta(minutes=239)), now=late), pol.HOLD, "rate-limited"),
             ("past the cap", snap(limit=B(10, late - timedelta(minutes=241)), now=late), pol.START_WORKER, "idle"),
-            ("the banner after a retry deepens the backoff", snap(limit=B(1, ago(16), True), page_text=LIMITED_PAGE),
+            ("the banner after a retry deepens the backoff", snap(limit=B(1, ago(16), ago(15)), page_text=LIMITED_PAGE),
              pol.HOLD, "rate-limited"),
-            ("a clean read after a retry ends it", snap(limit=B(3, ago(10), True)), pol.START_WORKER, "idle"),
+            ("a clean read before the retry's reply finished keeps it", snap(limit=B(1, ago(16), ago(15))),
+             pol.START_WORKER, "idle"),
+            ("a reply finished after the retry ends it", snap(limit=B(3, ago(10), ago(9)), events=notified),
+             pol.START_WORKER, "idle"),
             ("a streaming reply is not limited", snap(page_text=LIMITED_PAGE, generating=True), pol.HOLD, "generating"),
             ("a tool call after the limit ends it", snap(limit=B(1, T0 + timedelta(minutes=30)), now=T0 + timedelta(minutes=44),
                                                          events=[ev(40), ev(41, keeper_log.NOTIFY, "")]),
@@ -160,8 +164,13 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(name):
                 d = pol.decide(s, self.P)
                 self.assertEqual((d.action, d.reason), (action, reason))
-        self.assertEqual(pol.limit_state(snap(limit=B(1, ago(16), True), page_text=LIMITED_PAGE), self.P).level, 2)
-        self.assertIsNone(pol.limit_state(snap(limit=B(3, ago(10), True)), self.P))
+        retried = B(1, ago(16), ago(15))
+        self.assertEqual(pol.limit_state(snap(limit=retried, page_text=LIMITED_PAGE), self.P).level, 2)
+        self.assertEqual(pol.limit_state(snap(limit=retried, generating=True), self.P), retried)
+        self.assertEqual(pol.limit_state(snap(limit=retried), self.P), retried)
+        self.assertIsNone(pol.limit_state(snap(limit=B(3, ago(10), ago(9)), events=notified), self.P))
+        again = pol.limit_state(snap(limit=retried, page_text=LIMITED_PAGE, generating=None), self.P)
+        self.assertEqual((again.level, again.retried), (2, None))
         self.assertIsNone(pol.limit_state(snap(limit=B(1, T0 + timedelta(minutes=30)), events=[ev(40)]), self.P))
 
     def test_starts_with_no_tool_call_back_off_after_the_sixth(self):
@@ -433,20 +442,29 @@ class KeeperPassTest(unittest.TestCase):
         self.assertEqual(k.run_once().reason, "rate-limited")
         self.now = start + timedelta(minutes=16)
         self.assertEqual(k.run_once().action, pol.START_WORKER)
-        self.assertTrue(store.load()["limit"]["retried"])
+        self.assertEqual(store.load()["limit"]["retried"], self.now.isoformat())
         self.assertEqual(store.load()["starts"]["count"], 1)
+        self.now = start + timedelta(minutes=17)
+        k.deps.driver = lambda c, port: FakeDriver(self.calls, (True, "", ""))
+        k.run_once()
+        k.deps.driver = lambda c, port: FakeDriver(self.calls, (None, "", "Connecting"))
+        k.run_once()
+        self.assertEqual(store.load()["limit"]["level"], 1)
+        k.deps.driver = lambda c, port: FakeDriver(self.calls, limited)
         self.now = start + timedelta(minutes=18)
         self.assertEqual(k.run_once().reason, "rate-limited")
-        self.assertEqual((store.load()["limit"]["level"], store.load()["limit"]["retried"]), (2, False))
+        self.assertEqual((store.load()["limit"]["level"], store.load()["limit"]["retried"]), (2, None))
         self.now = start + timedelta(minutes=18 + 31)
         k.deps.driver = lambda c, port: FakeDriver(self.calls, (None, "ok", "ok"))
         self.assertEqual(k.run_once().action, pol.START_WORKER)
         self.assertEqual(len(self.calls), 2)
         self.now = start + timedelta(minutes=18 + 33)
+        with (self.folder / "Lumo.log").open("a", encoding="utf-8") as handle:
+            handle.write(f"{self.now:[%Y-%m-%d][%H:%M:%S]}[lumo_lib::notifications::windows][INFO] reply done" + chr(10))
         self.assertEqual(k.run_once().reason, "waiting")
         self.assertNotIn("limit", store.load())
         self.assertEqual([r["reason"] for r in self.actions(store) if r["action"] == "hold"],
-                         ["rate-limited", "rate-limited", "waiting"])
+                         ["rate-limited", "min-gap", "rate-limited", "waiting"])
 
     def test_a_claim_is_matched_to_the_utc_log_line_whatever_the_machine_zone(self):
         board = FakeBoard(self.folder, datetime(2026, 12, 13, 21, 55, 5, tzinfo=timezone.utc))
