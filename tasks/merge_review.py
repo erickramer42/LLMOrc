@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
-from tasks import kinds, pool_budget, pr_escapes, pr_review, pr_service, worker_pool
+from tasks import kinds, pool_budget, pr_escapes, pr_moves, pr_review, pr_service, worker_pool
 from tasks.board import DONE, Board, TaskError, _now
 from tasks.projects import Project, ProjectError
 
@@ -94,14 +94,16 @@ def _checkout(proj: Project, sha: str) -> Optional[Path]:
 
 
 def read_merge(board: Board, proj: Project, spec: pool_budget.PoolSpec, merge: Merge, ref: str,
-               run: Callable, timeout: float) -> Tuple[dict, List[str]]:
-    """One merge's large diff read from its first parent, held for the
-    route's workers and answered by worker_pool.read_one; withdrawn when it
-    ends with no answer, and the worktree made for it removed. Returns the
-    read and a line per worktree kept."""
+               run: Callable, timeout: float, cut: Optional[dict] = None
+               ) -> Tuple[dict, List[str]]:
+    """One merge's large diff read from its first parent, cut to its unmatched lines when a
+    moves plan (pr_moves.plan) is given, held for the route's workers and answered by
+    worker_pool.read_one; withdrawn when it ends with no answer, and the worktree made for it
+    removed. Returns the read and a line per worktree kept."""
     made, kept = _checkout(proj, merge.sha), []
     try:
-        payload = {"base": merge.parent, "files": [], "question": question(merge, ref)}
+        payload = {"base": merge.parent, "files": [], "question": question(merge, ref),
+                   **({"moves": cut["payload"]} if cut else {})}
         task_id = board.submit(kinds.LARGE_DIFF_READ, proj.name, merge.sha, payload,
                                caller=CALLER, workers=[spec.prefix + "*"])["task_id"]
         got = worker_pool.read_one(board, proj.name, spec,
@@ -208,15 +210,18 @@ def review_merge(board: Board, proj: Project, spec: pool_budget.PoolSpec, merge:
              dry_run: bool, run: Callable, timeout: float,
              now: Callable[[], datetime]) -> dict:
     """One merge: skipped when its record exists, recorded unread when its
-    diff is empty or over the read cap, skipped once the route's day reaches
-    its cap; else read, the read's calls added to the pool's ledger as route
-    merge_review, and a record kept only for a done read."""
+    diff is empty or over the read cap that moves (ADR-0102) leave it over,
+    skipped once the route's day reaches its cap; else read, the read's calls
+    added to the pool's ledger as route merge_review, and a record kept only
+    for a done read."""
     out = {"sha": merge.sha, "pr": merge.pr, "subject": merge.subject}
     path = record_path(board, proj.github, merge.sha)
     if path.is_file():
         return {**out, "status": READ_BEFORE}
     _, _, lines, files = proj.diff(merge.parent, merge.sha)
-    if not files or lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
+    over = lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES
+    cut = pr_moves.plan(proj, merge.parent, merge.sha) if files and over else None
+    if not files or (over and not cut):
         why = (f"{lines} changed lines in {files} files, over the read cap of "
                f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files"
                if files else "no change to read")
@@ -230,18 +235,22 @@ def review_merge(board: Board, proj: Project, spec: pool_budget.PoolSpec, merge:
         return {**out, "status": CAPPED, "why": f"${spent:.2f} of ${spec.limits.daily_usd:g} "
                                                 "spent today; not read"}
     if dry_run:
-        return {**out, "status": WOULD_READ, "why": f"{lines} changed lines in {files} files"}
+        return {**out, "status": WOULD_READ,
+                "why": f"{lines} changed lines in {files} files"
+                       + (f", {cut['record']['read_lines']} after moves" if cut else "")}
     try:
-        got, kept = read_merge(board, proj, spec, merge, ref, run, timeout)
+        got, kept = read_merge(board, proj, spec, merge, ref, run, timeout, cut)
     except (TaskError, ProjectError) as exc:
         return {**out, "status": ERROR, "why": str(exc)}
     got = {**got, "route": pool_budget.MERGE_ROUTE}
     pool_budget.append(ledger, [pool_budget.entry(got, now())] if got.get("calls") else [])
-    out.update(task_id=got["task_id"], cost_usd=_cost(got), kept=kept)
+    out.update(task_id=got["task_id"], cost_usd=_cost(got), kept=kept,
+               **({"moves": cut["record"]} if cut else {}))
     if got["outcome"] != DONE:
         why = got.get("why") or board.peek(got["task_id"]).get("failure") or "no reason given"
         return {**out, "status": got["outcome"], "why": why}
-    record = _answered(board, proj, merge, ref, got)
+    record = {**_answered(board, proj, merge, ref, got),
+              **({"moves": cut["record"]} if cut else {})}
     _save(path, record)
     return {**out, "status": DONE, "findings": record["findings"]}
 
@@ -270,6 +279,7 @@ def digest(result: dict) -> List[str]:
             out.append(f"  {f['severity']} {f['file']}:{f['line'] or '?'} ({_named(f)}): "
                        f"{f['claim']}")
             out += [f"    | {line}" for line in f["quote"].splitlines()]
+        out += [f"  {line}" for line in pr_moves.lines(m) if line]
         out += [f"  {line}" for line in m.get("kept") or []]
     return out
 

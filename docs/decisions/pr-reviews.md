@@ -167,25 +167,21 @@ guardrails before anything counts as a blocker. Diverse redundancy is how a
 reliable result comes from unreliable parts. Its reads of new Havne diffs are
 also fresh samples, never tuned on.
 
-**The command.** `python -m tasks tribunal-worker --project NAME` runs one pass.
-It lists the project's open `large_diff_read` tasks held for a worker pattern
-starting with `tribunal` (posted with `--workers 'tribunal*'`), in the board's
-claim order. A read the tribunal's input check refuses (`debate.check_input`: no
-code, or a round-1 request over `NUM_CTX - NUM_PREDICT` tokens) is left
-unclaimed and listed with the reason. The first read that passes is claimed as
-`tribunal-<task id suffix>` and answered; one read per pass, since the GPU runs
-one debate at a time. The command exits 1 when the claim was released or
-refused.
+**The command.** `python -m tasks tribunal-worker --project NAME` runs one pass. It lists the
+project's open `large_diff_read` tasks held for a worker pattern starting with `tribunal` (posted
+with `--workers 'tribunal*'`), in the board's claim order. A read the tribunal's input check refuses
+(`debate.check_input`: no code, or a round-1 request over `NUM_CTX - NUM_PREDICT` tokens) is left
+unclaimed and listed with the reason. The first read that passes is claimed as `tribunal-<task id
+suffix>` and answered; one read per pass, since the GPU runs one debate at a time. The command exits
+1 when the claim was released or refused.
 
-**The index is the read's base.** A profile's committed index is built at one
-old commit, so a later diff's pack may describe other versions of the changed
-files. Before the input check the worker builds an index of the read's base
-commit without a model (`--index --no-llm`) from a detached worktree of the
-project's repository at the base, removed after, kept per commit under
-`tribunal/indexes/<base>.json` and reused; the input check and the debate read
-it. A read whose base cannot be indexed is left unclaimed with the reason and
-nothing is sent; no debate runs on the committed index. A profile with no index
-has no pack.
+**The index is the read's base.** A profile's committed index is built at one old commit, so a later
+diff's pack may describe other versions of the changed files. Before the input check the worker
+builds an index of the read's base commit without a model (`--index --no-llm`) from a detached
+worktree of the project's repository at the base, removed after, kept per commit under
+`tribunal/indexes/<base>.json` and reused; the input check and the debate read it. A read whose base
+cannot be indexed is left unclaimed with the reason and nothing is sent; no debate runs on the
+committed index. A profile with no index has no pack.
 
 **The debate.** `debate.run_debate` runs unchanged on the task's diff, no code
 context, the base index, the task's question as the proposal (else a fixed
@@ -256,23 +252,20 @@ is never posted to GitHub; it never sets a hold; the action list leaves it out
 claim on it never falls back to the pool, as only `pr-<n>` reads do; and its
 spend counts toward no per pull request flag.
 
-**Shadow readers.** A project's `shadow_readers` in projects.json lists worker
-patterns, such as `["tribunal*", "stdio*"]`, and replaces `tribunal_shadow`; naming
-both is a config error. Each head the pool reads gets one copy per pattern, with
-the read's commit and payload, held for that pattern and posted as `shadow-pr-<n>`.
-A tribunal pattern keeps the eligibility check above; any other pattern's copy is
-posted as the read is. A copy posted for this list is withdrawn when its pull request
-moves on to another head, and, while open or claimed, when pr-watch sees the pull
-request merged or closed (the reason names that, as for the read's own board work,
-ADR-0013), unlike the legacy switch's. The record's `shadow_copies`
-holds one entry per pattern: the pattern, the copy's task id or none, why, the
-check time, and, for a posted copy, `posted_utc`, so a measurement can hold a
-copy's answer to a window from its post (the Fiftieth Measurement's 24 hours).
-A fresh read at the same head keeps each copy already posted and retries a
-pattern with none. Everything under "Never part of the review" holds for each
-copy, and the pool's shadow-only mode counts a head as copied by a tribunal
-pattern's copy only. With `tribunal_shadow` true, behavior is as above, byte for
-byte, and the `tribunal_shadow` entry is the record's.
+**Shadow readers.** A project's `shadow_readers` in projects.json lists worker patterns, such as
+`["tribunal*", "stdio*"]`, and replaces `tribunal_shadow`; naming both is a config error. Each head
+the pool reads gets one copy per pattern, with the read's commit and payload, held for that pattern
+and posted as `shadow-pr-<n>`. A tribunal pattern keeps the eligibility check above; any other
+pattern's copy is posted as the read is. A copy posted for this list is withdrawn when its pull
+request moves on to another head, and, while open or claimed, when pr-watch sees the pull request
+merged or closed (the reason names that, as for the read's own board work, ADR-0013), unlike the
+legacy switch's. The record's `shadow_copies` holds one entry per pattern: the pattern, the copy's
+task id or none, why, the check time, and, for a posted copy, `posted_utc`, so a measurement can
+hold a copy's answer to a window from its post (the Fiftieth Measurement's 24 hours). A fresh read
+at the same head keeps each copy already posted and retries a pattern with none. Everything under
+"Never part of the review" holds for each copy, and the pool's shadow-only mode counts a head as
+copied by a tribunal pattern's copy only. With `tribunal_shadow` true, behavior is as above, byte
+for byte, and the `tribunal_shadow` entry is the record's.
 
 **Failures.** Any error while checking or posting the copy is logged, kept as
 the entry's `error`, named on pr-watch's line, and never stops the real read.
@@ -308,8 +301,13 @@ Other lines stay as sub-hunks with 3 lines of context, a build file whole, and `
 
 **The cap and failure.** The read happens when the unmatched lines and the cut diff are
 within the cap. `"moves": false`, an unreadable or ambiguous range, diff or path, no moved
-line, a cut over the cap or an error in the cut posts the cap comment, never an approval.
+line, a cut over the cap or an error in the cut keeps the skip, never an approval. The cut
+serves every read the raw cap skipped: pr-submit (a safety or abi pull request is a full read
+from the first), a merge's cold read, a resolution read and the full read pr-watch queues (a
+delta read's whole change, or the files read in part, matched among those files alone). A
+full read of a cut change is every unmatched line plus the moved-block record.
 
 **The record.** Each moved block (`from`, `to`, `lines`) is in the task's `diff.moved`, the
-result's `moved`, the record's `moves` and the review's "Checked: moved unchanged" lines. A
-cut read is never split into parts. projects.json `moves`: `build_files`, `context`, `min_block`.
+result's `moved`, the record's `moves` (a full read's in its `full_read`, a merge's also in its
+digest) and the review's "Checked: moved unchanged" lines. A cut read is never split into
+parts. projects.json `moves`: `build_files`, `context`, `min_block`.

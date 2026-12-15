@@ -2,7 +2,7 @@
 
 from typing import Callable, List, Optional, Tuple
 
-from tasks import kinds, pr_carry, pr_pair, pr_rules, pr_settled
+from tasks import kinds, pr_carry, pr_moves, pr_pair, pr_rules, pr_settled
 from tasks.board import Board, TaskError, _now
 from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_review import (
@@ -212,17 +212,21 @@ def submit_resolution(board: Board, project: str, number: int, gh: GitHub,
                         "resolved": found.carry.resolved},
               **pr_rules.carried(records, head),
               **pr_settled.carried(board, proj.github, number, head)}
+    cut = pr_moves.over_cap(proj, auto, head)
     made = _checkout(proj, number, head)
     try:
         out = board.submit(kinds.LARGE_DIFF_READ, proj.name, head,
                            {"base": auto, "files": pr_settled.rule_files(proj, record),
-                            "question": QUESTION.format(n=number), "earlier": earlier},
+                            "question": QUESTION.format(n=number), "earlier": earlier,
+                            **({"moves": cut["payload"]} if cut else {})},
                            caller=f"pr-{number}", ahead=True)
     except TaskError:
         if made:
             proj.remove_worktree(made, head)
         raise
     record["task_id"] = out["task_id"]
+    if cut:
+        record["moves"] = cut["record"]
     record.update({"worktree": str(made)} if made else {})
     _save(path, record)
     return record

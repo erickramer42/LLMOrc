@@ -446,8 +446,8 @@ def large_diff_payload(payload) -> dict:
     if payload.get("first") is not None:
         out["first"] = _whole(payload["first"], "first")
     if payload.get("moves") is not None:
-        if "whole" in out:
-            raise PayloadError("moves and whole name two ways to cut the diff; send one")
+        if "hunks" in out:
+            raise PayloadError("moves and hunks name two ways to cut the diff; send one")
         out["moves"] = _moves(payload["moves"])
     return out
 

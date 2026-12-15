@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -15,7 +16,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import board_moves, kinds, pr_moves, pr_review  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from tasks import board_moves, kinds, merge_review, pr_full_read, pr_moves, pr_review  # noqa: E402
+from tasks.board import TaskError  # noqa: E402
 from tasks.projects import MovesRule, Project, ProjectError  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402
 
@@ -264,6 +268,16 @@ class SubmitTests(BoardCase):
                 self.assertIn("over the review cap", self.fake.posted[0]["body"])
                 self.assertNotIn("moves", rec)
 
+    def test_a_safety_or_abi_pull_request_is_cut_as_a_full_read(self):
+        for label in ("safety", "abi"):
+            with self.subTest(label):
+                self.fake.pull["labels"] = [{"name": label}]
+                pr_review.record_path(self.board, "owner/demo", 5, self.head2).unlink(
+                    missing_ok=True)
+                rec = pr_review.submit(self.board, "demo", 5, self.gh)
+                self.assertEqual((rec["read"], rec["moves"]["unmatched"]), ("full", 4))
+                self.assertEqual(self.record(rec["task_id"])["diff"]["unmatched"], 4)
+
     def test_a_cut_read_is_never_split_into_parts(self):
         from tasks import board_split
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
@@ -273,6 +287,69 @@ class SubmitTests(BoardCase):
         self.assertFalse(board_split.splits(proj, task, "w", mock.Mock(fullmatch=lambda c: True)))
         task["payload"].pop("moves")
         self.assertTrue(board_split.splits(proj, task, "w", mock.Mock(fullmatch=lambda c: True)))
+
+
+class RouteTests(BoardCase):
+    """Each read that skipped at the raw cap takes the cut as pr-submit does, or skips as before."""
+
+    def merge(self):
+        return merge_review.Merge(self.head2, self.base2, "2030-01-01", "move code (#5)", 5)
+
+    def merge_pass(self, dry_run):
+        spec = SimpleNamespace(limits=SimpleNamespace(daily_usd=1))
+        proj = pr_review.github_project(self.board, "demo")
+        return merge_review.review_merge(self.board, proj, spec, self.merge(), "main", dry_run,
+                                         None, 1, datetime.now)
+
+    def test_a_merge_over_the_cap_is_read_cut_by_moves_or_recorded_unread(self):
+        cases = [("moves on", {}, "would read"), ("moves off", {"moves": False}, "not read")]
+        for name, config, status in cases:
+            with self.subTest(name):
+                self.configure(**config)
+                got = self.merge_pass(dry_run=True)
+                self.assertEqual(got["status"], status)
+                self.assertEqual("after moves" in got.get("why", ""), status == "would read")
+        self.configure(moves={})
+        with mock.patch.object(merge_review, "read_merge", side_effect=TaskError("x")) as read:
+            self.merge_pass(dry_run=False)
+        cut = read.call_args.args[-1]
+        self.assertEqual(sorted(cut["payload"]["files"]),
+                         ["CMakeLists.txt", "core/alpha.cpp", "core/big.cpp", "core/host.cpp"])
+
+    def test_a_merge_digest_names_each_moved_block_as_checked_unchanged(self):
+        entry = {"sha": self.head2, "pr": 5, "subject": "move code", "status": "done",
+                 "findings": [], "cost_usd": 0.0, "moves": pr_moves.plan(
+                     pr_review.github_project(self.board, "demo"), self.base2, self.head2)["record"]}
+        lines = merge_review.digest({"project": "demo", "ref": "main", "since": "s", "started": "t",
+                                     "spent_usd": 0, "daily_usd": 1, "lines": [],
+                                     "merges": [entry]})
+        text = "\n".join(lines)
+        self.assertIn("Checked: moved unchanged, 60 lines in 2 file pairs", text)
+        self.assertIn("- `core/big.cpp` to `core/host.cpp` (30 lines)", text)
+
+    def full_read(self, record, files):
+        proj = pr_review.github_project(self.board, "demo")
+        path = self.tmp / "record.json"
+        record = {"repo": "owner/demo", "pr": 5, "head": self.head2, "base": self.base2, **record}
+        pr_full_read._post(self.board, proj, 5, path, record, files)
+        return record
+
+    def test_a_full_read_over_the_cap_is_cut_by_moves_or_not_posted_as_before(self):
+        every = ["CMakeLists.txt", "core/alpha.cpp", "core/big.cpp", "core/host.cpp"]
+        cases = [("a delta read's whole change", {"read": "delta"}, every, True),
+                 ("every file read in part", {"read": "full"}, every, True),
+                 ("files whose moves come from outside them", {"read": "full"}, ["core/host.cpp"],
+                  False)]
+        for name, record, files, cut in cases:
+            with self.subTest(name), mock.patch.object(kinds, "MAX_DIFF_LINES", 20 if not cut
+                                                      else 40):
+                got = self.full_read(record, files)
+                task = self.record(got["full_read"]["task_id"]) if "full_read" in got else None
+                self.assertEqual(bool(task and task["payload"].get("moves")), cut)
+                self.assertEqual(task is not None, cut)
+                if cut:
+                    self.assertEqual(got["full_read"]["moves"]["unmatched"], 4)
+                    self.assertIn("Checked: moved unchanged", "\n".join(pr_moves.lines(got)))
 
 
 class PayloadTests(unittest.TestCase):
@@ -288,7 +365,9 @@ class PayloadTests(unittest.TestCase):
             with self.subTest(plan), self.assertRaises(kinds.PayloadError):
                 kinds.large_diff_payload({"base": "abc", "moves": plan})
         with self.assertRaisesRegex(kinds.PayloadError, "send one"):
-            kinds.large_diff_payload({"base": "abc", "moves": good, "whole": ["a.cpp"]})
+            kinds.large_diff_payload({"base": "abc", "moves": good, "whole": ["a.cpp"],
+                                      "hunks": {"a.cpp": ["-1,2 +1,2"]}})
+        kinds.large_diff_payload({"base": "abc", "moves": good, "whole": ["a.cpp"]})
 
     def test_projects_json_sets_the_cut_or_turns_it_off(self):
         from tasks import projects

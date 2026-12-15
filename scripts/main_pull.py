@@ -20,7 +20,8 @@ from tasks.projects import projects_path  # noqa: E402
 BRANCH = "dev"
 WORKFLOW = "ci.yml"
 BOARD_CODE = ("tasks/board.py", "tasks/board_split.py", "tasks/board_records.py",
-              "tasks/board_files.py", "tasks/board_context.py", "tasks/kinds.py",
+              "tasks/board_files.py", "tasks/board_context.py", "tasks/board_moves.py",
+              "tasks/kinds.py",
               "tasks/projects.py", "tasks/quotes.py", "adjudication.py", "diff_reader.py")
 RESTART_FILES = ("adjudication.py", "agent_client.py", "agent_tools/__init__.py",
                  "agent_tools/where.py", "blocker_gates.py", "config.py", "debate.py", "diff_reader.py",

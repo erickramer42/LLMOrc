@@ -93,6 +93,7 @@ def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] =
     hunk; the files first names lead the text and the changed paths."""
     full = proj.resolve(base)
     text, changed, lines, files = proj.diff(full, head, whole and whole + (deleted or []))
+    in_diff = changed
     if moves:
         text = board_moves.reduce(text, moves, lambda p: proj.show(head, p))
         rows = board_split.file_lines(text)
@@ -103,7 +104,7 @@ def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] =
         lines = sum(n for _, n, _ in board_split.file_lines(text))
     if not text.strip():
         raise ProjectError(f"no change from {full[:12]} to {head[:12]}")
-    unchanged = [p for p in whole or [] if p not in changed]
+    unchanged = [p for p in whole or [] if p not in in_diff]
     if unchanged:
         raise ProjectError(f"whole names files the change does not have at {head[:12]}: "
                            + ", ".join(unchanged))

@@ -113,11 +113,14 @@ def match_runs(removed: List[Run], added: List[Run], min_block: int
     return fragments, covered_added, covered_removed
 
 
-def _unmatched(answer: moves.Answer, proj: Project) -> Tuple[Set[str], int]:
-    """The files with an unmatched binary blob, and the count of unmatched lines and blobs."""
+def _unmatched(answer: moves.Answer, proj: Project, only: Optional[List[str]] = None
+               ) -> Tuple[Set[str], int]:
+    """The files with an unmatched binary blob, and the count of unmatched lines and blobs,
+    in the files `only` names when given."""
     never = tuple(n.rstrip("/") for n in proj.never)
     mine = [i for i in answer.missing + answer.new
-            if not any(i.path == n or i.path.startswith(n + "/") for n in never)]
+            if not any(i.path == n or i.path.startswith(n + "/") for n in never)
+            and (only is None or i.path in only)]
     return {i.path for i in mine if i.line is None}, len(mine)
 
 
@@ -162,28 +165,43 @@ def _blocks(fragments: List[Fragment]) -> List[dict]:
             for (to, src), (n, b) in sorted(rows.items())]
 
 
-def plan(proj: Project, base: str, head: str) -> Optional[dict]:
+def plan(proj: Project, base: str, head: str, only: Optional[List[str]] = None) -> Optional[dict]:
     """What a read of base..head keeps when moves leave it under the cap, or None to read it
     as before: {payload, record}. None when the project turns moves off, a range, diff or path
     is unreadable or ambiguous, no line is dropped as moved, or what remains is over the cap.
     A changed line is dropped as moved only when no line check (agent_tools.moves) leaves it
     unmatched and it is in a run of at least min_block substantial lines equal, line for line,
-    to a run removed elsewhere."""
+    to a run removed elsewhere. With `only`, the files of a read of those files whole: the diff,
+    the runs and the unmatched lines are theirs alone."""
     rule = proj.moves
     if rule is None:
         return None
     try:
         answer = moves.find(str(proj.root), f"{base}..{head}")
-        text = proj.diff(base, head)[0]
-        payload = _payload(proj, rule, answer, text)
+        text = proj.diff(base, head, only)[0]
+        payload = _payload(proj, rule, answer, text, only)
         return _checked(proj, text, payload, head) if payload else None
     except (moves.MovesError, ProjectError, OSError, ValueError):
         return None
 
 
-def _payload(proj: Project, rule: MovesRule, answer: moves.Answer, text: str
+def over_cap(proj: Project, base: str, head: str, only: Optional[List[str]] = None
              ) -> Optional[dict]:
-    blobs, unmatched = _unmatched(answer, proj)
+    """plan() of a read of base..head (of the files `only` names, each whole) when its raw
+    diff is over the size cap, as pr-submit cuts one; None when it fits, cannot be diffed or
+    no plan brings it under the cap, so the read goes as before."""
+    try:
+        _, _, lines, files = proj.diff(base, head, only)
+    except ProjectError:
+        return None
+    if lines <= kinds.MAX_DIFF_LINES and files <= kinds.MAX_DIFF_FILES:
+        return None
+    return plan(proj, base, head, only)
+
+
+def _payload(proj: Project, rule: MovesRule, answer: moves.Answer, text: str,
+             only: Optional[List[str]] = None) -> Optional[dict]:
+    blobs, unmatched = _unmatched(answer, proj, only)
     diffs = board_context.file_diffs(text)
     parsed: List[Parsed] = []
     for f in diffs:
@@ -241,7 +259,7 @@ def _checked(proj: Project, text: str, payload: dict, head: str) -> Optional[dic
 def lines(record: dict) -> List[str]:
     """The review's lines for a read cut by moves: what was read and each moved block
     checked unchanged, the first SHOWN_BLOCKS of them."""
-    got = record.get("moves")
+    got = record.get("moves") or (record.get("full_read") or {}).get("moves")
     if not got:
         return []
     blocks = got["blocks"]
