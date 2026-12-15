@@ -18,8 +18,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import affected, ci, conflicts, fix_pr, fix_pr_plan  # noqa: E402
-from tests.test_agent_conflicts import (CLEAR, DUMP, FLASH, RELEASES, UNLOCK, commit,  # noqa: E402
-                                        git, log)
+from tests.test_agent_conflicts import CLEAR, DUMP, FLASH, RELEASES, UNLOCK, commit, git, log  # noqa: E402
 
 GITHUB = "owner/app"
 CFG = {"trunk": "main", "append_only": ["changelog.d/*.txt", "flakes.txt"],

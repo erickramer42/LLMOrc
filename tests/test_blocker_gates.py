@@ -4,8 +4,8 @@ import json
 import os
 import subprocess
 import sys
-import types
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,8 +21,8 @@ import thread_roles  # noqa: E402
 from adjudication import normalize_agent_output  # noqa: E402
 from diff_reader import hunks, post_image  # noqa: E402
 from eval_harness.common import demoted_tail  # noqa: E402
+from support import REVIEWER_CLEAN, NoSleep, fake_ollama, quoted  # noqa: E402
 from tasks.tribunal_worker import profile_of  # noqa: E402
-from support import NoSleep, REVIEWER_CLEAN, fake_ollama, quoted  # noqa: E402
 
 BRIDGE = """#include <QObject>
 class Bridge : public QObject {

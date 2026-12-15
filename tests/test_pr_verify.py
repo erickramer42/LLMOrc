@@ -12,8 +12,8 @@ for p in (TESTS.parent, TESTS):
 from tasks import pool_budget, pr_review, pr_rules, pr_verify, pr_watch, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
-from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
 from test_pr_reread import reply  # noqa: E402
+from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
 from test_worker_pool import LIGHT, NOTE, POOL, STRONG, FakeCli  # noqa: E402
 
 REASON = "tick() stops counting at 10 and drops each later tick."

@@ -32,7 +32,7 @@ from typing import List, Optional, Tuple
 
 import adjudication
 from debate import text_sha256
-from diff_reader import read_diff, diff_paths
+from diff_reader import diff_paths, read_diff
 from eval_harness import raw_call
 from eval_harness.common import load_records
 from eval_harness.corpus import LABELS_PATH as CORPUS_LABELS_PATH

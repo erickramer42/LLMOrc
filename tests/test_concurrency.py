@@ -22,8 +22,7 @@ import debate  # noqa: E402
 from adjudication import AGENT_FAILURE_VERDICT  # noqa: E402
 from agent_client import call_agent  # noqa: E402
 from config import MODELS  # noqa: E402
-from support import (ENGINEER_CLEAN, FakeResp, NoSleep, QUOTED_DIFF,  # noqa: E402
-                     REVIEWER_CLEAN)
+from support import ENGINEER_CLEAN, QUOTED_DIFF, REVIEWER_CLEAN, FakeResp, NoSleep  # noqa: E402
 
 
 def inflight(n):

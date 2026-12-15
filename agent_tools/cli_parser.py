@@ -2,7 +2,7 @@
 
 import argparse
 
-from agent_tools import conflicts, ci, flake_history, fuzz_rerun, usage_log
+from agent_tools import ci, conflicts, flake_history, fuzz_rerun, usage_log
 
 
 def _leaves(parent):

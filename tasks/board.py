@@ -36,10 +36,32 @@ import diff_reader
 from diff_reader import diff_paths
 from tasks import board_split, board_worktrees, kinds
 from tasks.board_files import _deny, _index_context, _read_diff, _Sources
-from tasks.board_records import (CLAIM_WORKTREE, CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, RETRY,
-                                 STAMP, WITHDRAWN, TaskError, _bundle, _claim_order, _claims_row,
-                                 _diff_stats, _finished_utc, _holds_row, _may_claim, _notes,
-                                 _patterns, _since, _spec, _stale_read, _view)
+from tasks.board_records import (
+    CLAIM_WORKTREE,
+    CLAIMED,
+    DONE,
+    FAILED,
+    FINISHED,
+    OPEN,
+    POSTED_BY_PR,
+    RETRY,
+    STAMP,
+    WITHDRAWN,
+    TaskError,
+    _bundle,
+    _claim_order,
+    _claims_row,
+    _diff_stats,
+    _finished_utc,
+    _holds_row,
+    _may_claim,
+    _notes,
+    _patterns,
+    _since,
+    _spec,
+    _stale_read,
+    _view,
+)
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 

@@ -12,8 +12,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-from adjudication import (JUDGE_VERSION, demote_hedged_blockers, evidence_sources,
-                          hunk_identifiers, index_symbols, judge_finding)
+from adjudication import (
+    JUDGE_VERSION,
+    demote_hedged_blockers,
+    evidence_sources,
+    hunk_identifiers,
+    index_symbols,
+    judge_finding,
+)
 from config import MODELS, TEMPERATURE_RETRY
 from debate import review_round1
 from review_fixtures import ABI_TYPE_LEAK, CANFD_BUFFER_OVERFLOW, CLEAN_ABI_HEADER

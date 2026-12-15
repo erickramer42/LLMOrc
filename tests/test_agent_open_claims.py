@@ -199,8 +199,9 @@ class DocsCapTest(unittest.TestCase):
 
 class CliTest(unittest.TestCase):
     def test_adr_next_prints_the_answer_and_exits_by_its_status(self):
-        from agent_tools import __main__ as cli
         from unittest import mock
+
+        from agent_tools import __main__ as cli
         answer = open_claims.AdrAnswer("main", MAIN, {71}, {}, [])
         with mock.patch.object(cli.review, "project", return_value=mock.Mock(github="o/n", root="r")), \
                 mock.patch.object(cli.open_claims, "adr_next", return_value=answer) as called, \
@@ -211,8 +212,9 @@ class CliTest(unittest.TestCase):
         self.assertEqual(called.call_args.args[1:], ("r", "main", "docs/adr/"))
 
     def test_precheck_prints_the_warning_after_the_checks_and_keeps_its_status(self):
-        from agent_tools import __main__ as cli
         from unittest import mock
+
+        from agent_tools import __main__ as cli
         warn = precheck.Result("docs-cap", "warn", ["docs/surrogate.md: 300 lines here"])
         with mock.patch.object(cli.precheck, "check", return_value=[precheck.Result("docs_size", "pass", [])]), \
                 mock.patch.object(cli.open_claims, "precheck_results", return_value=[warn]) as called, \

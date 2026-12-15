@@ -18,8 +18,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import main_ci, main_precheck, pr_actions, pr_notify  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
+from tasks import main_ci, main_precheck, pr_actions, pr_notify  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
 

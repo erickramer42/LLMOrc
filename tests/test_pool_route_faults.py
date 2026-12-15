@@ -12,9 +12,9 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pool_budget, pr_review, worker_pool  # noqa: E402
 import test_pool_route as route  # noqa: E402
 import test_pr_review  # noqa: E402
+from tasks import pool_budget, pr_review, worker_pool  # noqa: E402
 from test_pool_route import ROUTE, SAMPLE, SIDE, answer  # noqa: E402
 from test_worker_pool import LIGHT, POOL, STRONG, FakeCli  # noqa: E402
 

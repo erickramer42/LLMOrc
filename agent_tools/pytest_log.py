@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 
 from agent_tools.logtext import shorten, source_location
-from agent_tools.unittest_log import Failure, _RUNNER_ROOT
+from agent_tools.unittest_log import _RUNNER_ROOT, Failure
 
 _COUNT = r"\d+ (?:failed|passed|skipped|deselected|xfailed|xpassed|errors?|warnings?|rerun)"
 _TOTALS = re.compile(r"^=*\s*(?P<totals>(?:(?:" + _COUNT + r")(?:, )?)+|no tests ran)"

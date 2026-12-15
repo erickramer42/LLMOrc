@@ -9,8 +9,8 @@ from agent_tools import review
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
 from tasks import pr_escalate, pr_pair, pr_watch
-from tasks.pr_actions import AUTHOR, CHECKS, OWNER, REVIEWER
 from tasks.board import FAILED, Board, TaskError, records_dir
+from tasks.pr_actions import AUTHOR, CHECKS, OWNER, REVIEWER
 from tasks.pr_github import Checks, GitHub
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES
 from tasks.projects import ProjectError, load_project, projects_path

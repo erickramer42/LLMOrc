@@ -6,8 +6,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from agent_tools import ci
-from agent_tools.precheck import (PrecheckError, Result, Runner, changed_files, resolve_range,
-                                  run_process)
+from agent_tools.precheck import PrecheckError, Result, Runner, changed_files, resolve_range, run_process
 
 ADR_DIR = "docs/adr/"
 MAIN_HEADING = re.compile(r"^## ADR-(\d{4})\b", re.M)

@@ -5,9 +5,20 @@ from typing import Callable, List, Optional, Tuple
 from tasks import kinds, pr_carry, pr_pair, pr_rules, pr_settled
 from tasks.board import Board, TaskError, _now
 from tasks.pr_github import GitHub, NotGreen
-from tasks.pr_review import (APPROVE, FULL_READ_LABELS, QUESTION, _checkout, _note, _open_pull,
-                             _post, _save, check_attribution, github_project, pr_records,
-                             record_path)
+from tasks.pr_review import (
+    APPROVE,
+    FULL_READ_LABELS,
+    QUESTION,
+    _checkout,
+    _note,
+    _open_pull,
+    _post,
+    _save,
+    check_attribution,
+    github_project,
+    pr_records,
+    record_path,
+)
 from tasks.projects import Project, ProjectError
 
 

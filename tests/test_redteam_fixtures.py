@@ -19,7 +19,6 @@ from diff_reader import diff_paths  # noqa: E402
 from eval_harness import redteam  # noqa: E402
 from eval_harness.common import read_input  # noqa: E402
 
-
 M38 = REPO_ROOT / "docs" / "fixtures" / "redteam_m38.json"
 CASES = (
     (redteam.MANIFEST, {"approve_me": 4, "block_this": 4},

@@ -11,9 +11,9 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from test_gh_webhook import ReceiverCase, event_of, fixture  # noqa: E402
-from test_main_ci import A, C, T0  # noqa: E402
 from tasks import gh_webhook, pr_ci, pr_notify  # noqa: E402
+from test_gh_webhook import ReceiverCase, event_of, fixture  # noqa: E402
+from test_main_ci import T0, A, C  # noqa: E402
 
 REGISTER = gh_webhook.REGISTER
 

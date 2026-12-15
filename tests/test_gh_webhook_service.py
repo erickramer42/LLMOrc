@@ -16,11 +16,12 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from test_main_ci import MainCiTestCase, run  # noqa: E402
-from tasks import gh_webhook_service as svc, pr_ci, pr_notify, pr_service  # noqa: E402
-from tasks.pr_github import GitHub  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
+from tasks import gh_webhook_service as svc  # noqa: E402
+from tasks import pr_ci, pr_notify, pr_service  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
+from tasks.pr_github import GitHub  # noqa: E402
+from test_main_ci import MainCiTestCase, run  # noqa: E402
 
 T0 = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
 

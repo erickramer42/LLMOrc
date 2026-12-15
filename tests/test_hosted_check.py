@@ -16,8 +16,7 @@ if str(REPO_ROOT) not in sys.path:
 import config  # noqa: E402
 import debate  # noqa: E402
 import hosted_check  # noqa: E402
-from support import (ENGINEER_CLEAN, NoSleep, QUOTE, QUOTED_DIFF, REVIEWER_CLEAN,  # noqa: E402
-                     fake_ollama, quoted)
+from support import ENGINEER_CLEAN, QUOTE, QUOTED_DIFF, REVIEWER_CLEAN, NoSleep, fake_ollama, quoted  # noqa: E402
 
 REASON = "memcpy copies msg->len bytes into buf with no bound on the length."
 BLOCKER = "claim: memcpy overflows buf; file: core/src/x.cpp; quote: " + QUOTE

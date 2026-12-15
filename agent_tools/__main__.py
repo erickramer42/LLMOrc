@@ -13,15 +13,46 @@ _PACKAGE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
-from agent_tools import (VERSION, affected, board_rows, brief, build_log, ci, conflicts,  # noqa: E402
-                         lane_config, lane_status, ctest_log, owner, round_digest,
-                         findings, fix_pr, flake_history, followups, fix_pr_plan, fuzz, fuzz_rerun, moves, mutants, ninja_state,
-                         open_claims,
-                         precheck, precheck_hook, prs, pytest_log, release, release_plan, restack, review, runlog, unittest_log,
-                         usage_log, where)
-from tasks.board import records_dir  # noqa: E402
-from agent_tools.logtext import read_log, shorten  # noqa: E402
+from agent_tools import (  # noqa: E402
+    VERSION,
+    affected,
+    board_rows,
+    brief,
+    build_log,
+    ci,
+    conflicts,
+    ctest_log,
+    findings,
+    fix_pr,
+    fix_pr_plan,
+    flake_history,
+    followups,
+    fuzz,
+    fuzz_rerun,
+    lane_config,
+    lane_status,
+    moves,
+    mutants,
+    ninja_state,
+    open_claims,
+    owner,
+    precheck,
+    precheck_hook,
+    prs,
+    pytest_log,
+    release,
+    release_plan,
+    restack,
+    review,
+    round_digest,
+    runlog,
+    unittest_log,
+    usage_log,
+    where,
+)
 from agent_tools.cli_parser import build_parser  # noqa: E402
+from agent_tools.logtext import read_log, shorten  # noqa: E402
+from tasks.board import records_dir  # noqa: E402
 
 _MAX_FAILURES = 15
 _MAX_NOT_RUN = 10

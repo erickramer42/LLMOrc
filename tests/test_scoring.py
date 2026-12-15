@@ -26,9 +26,7 @@ from eval_harness import common, outside, raw_call, replay, round1, round2, runa
 from eval_harness.bakeoff import tally  # noqa: E402
 from eval_harness.probe import summarize  # noqa: E402
 from golden_tests import score_fixture  # noqa: E402
-from support import (ENGINEER_CLEAN, FakeResp, GATE_LINE, REPLAY_DIFF, REVIEWER_CLEAN,  # noqa: E402
-                     ROUND1_DIFF, fake_ollama)
-
+from support import ENGINEER_CLEAN, GATE_LINE, REPLAY_DIFF, REVIEWER_CLEAN, ROUND1_DIFF, FakeResp, fake_ollama  # noqa: E402
 
 # Eval scoring
 

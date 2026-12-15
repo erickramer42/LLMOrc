@@ -37,7 +37,8 @@ from mcp_server.jobs import ReviewQueue, marker_path  # noqa: E402
 from mcp_server.server import MAX_FIELD_CHARS, Settings, build_server  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from test_tasks import FINDING as TASK_FINDING  # noqa: E402
-from test_tasks import item as task_item, make_project  # noqa: E402
+from test_tasks import item as task_item  # noqa: E402
+from test_tasks import make_project  # noqa: E402
 
 logging.getLogger("agent_client").addHandler(logging.NullHandler())
 

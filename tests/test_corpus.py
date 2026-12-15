@@ -25,9 +25,7 @@ import retrieval  # noqa: E402
 from agent_client import failure_result  # noqa: E402
 from diff_reader import diff_paths  # noqa: E402
 from eval_harness import common, corpus, runaway  # noqa: E402
-from support import (ENGINEER_CLEAN, NoSleep, QUOTED_DIFF, REVIEWER_CLEAN, fake_ollama,  # noqa: E402
-                     quoted)
-
+from support import ENGINEER_CLEAN, QUOTED_DIFF, REVIEWER_CLEAN, NoSleep, fake_ollama, quoted  # noqa: E402
 
 # Indexer
 

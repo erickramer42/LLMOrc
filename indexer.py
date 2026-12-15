@@ -37,8 +37,7 @@ import index_symbols
 import profiles
 from agent_client import call_agent
 from config import MODELS, TEMPERATURE_RETRY
-from retrieval import (CONTEXT_PATH, PURPOSE_LIMIT, QUEUED_CONN_RE,
-                       SNIPPET_LIMIT, blank_comments, clip)
+from retrieval import CONTEXT_PATH, PURPOSE_LIMIT, QUEUED_CONN_RE, SNIPPET_LIMIT, blank_comments, clip
 
 log = logging.getLogger(__name__)
 

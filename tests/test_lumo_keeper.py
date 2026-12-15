@@ -14,7 +14,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import keeper, keeper_cdp, keeper_log, keeper_policy as pol  # noqa: E402
+from tasks import keeper, keeper_cdp, keeper_log  # noqa: E402
+from tasks import keeper_policy as pol  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 
 LOG = """\

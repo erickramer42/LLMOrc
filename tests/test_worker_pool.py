@@ -15,8 +15,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import (kinds, pool_budget, pr_github, pr_notify, pr_review, pr_rules,  # noqa: E402
-                   pr_service, worker_pool)
+from tasks import kinds, pool_budget, pr_github, pr_notify, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_tasks import at  # noqa: E402

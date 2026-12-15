@@ -19,7 +19,6 @@ from typing import Callable, Iterator, List, Optional, Tuple
 from diff_reader import IDENT, code_like
 from gpu_run import live_run
 
-
 # Inputs and records
 
 def read_input(path: str) -> str:

@@ -18,8 +18,18 @@ if str(ROOT) not in sys.path:
 from tasks import pr_hand_check, pr_notify  # noqa: E402
 from tasks.board import Board, _now  # noqa: E402
 from tasks.pr_github import TOKEN_VAR, Checks, GitHub  # noqa: E402
-from tasks.pr_review import (APPROVE, COMMENT, _note, _open_pull, _post, _save,  # noqa: E402
-                             check_attribution, fetch, github_project, record_path)
+from tasks.pr_review import (  # noqa: E402
+    APPROVE,
+    COMMENT,
+    _note,
+    _open_pull,
+    _post,
+    _save,
+    check_attribution,
+    fetch,
+    github_project,
+    record_path,
+)
 from tasks.projects import Project, ProjectError, projects_path  # noqa: E402
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}")

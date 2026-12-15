@@ -9,12 +9,11 @@ from unittest import mock
 
 import requests
 
-from support import NoSleep, FakeResp, HttpErrorResp, QUOTED_DIFF, REVIEWER_CLEAN
-
 import agent_client
 import debate
 from agent_client import SCHEMA_PREFIX, call_agent, provider_for
 from config import NUM_CTX, NUM_PREDICT
+from support import QUOTED_DIFF, REVIEWER_CLEAN, FakeResp, HttpErrorResp, NoSleep
 
 
 class FakeOpenAIResp:

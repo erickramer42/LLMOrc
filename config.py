@@ -7,8 +7,7 @@ numbers stay comparable with ADR-0001's."""
 import json
 import os
 
-from reviewer_prompt import (REVIEWER_SYSTEM, IMPL_SCOPE_CLAUSE,
-                             HEADER_SCOPE_CLAUSE)
+from reviewer_prompt import HEADER_SCOPE_CLAUSE, IMPL_SCOPE_CLAUSE, REVIEWER_SYSTEM
 
 # Runtime
 OLLAMA_BASE_URL = os.environ.get("LLMORCH_OLLAMA_URL", "http://localhost:11434/api/chat")

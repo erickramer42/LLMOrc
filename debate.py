@@ -16,26 +16,44 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from adjudication import (AGENT_FAILURE_VERDICT, INPUT_TOO_LARGE_VERDICT,
-                          JUDGE_VERSION, MAX_ROUNDS_VERDICT,
-                          MEASUREMENT_VERDICT, NO_INPUT_VERDICT, PAIR_VERDICT,
-                          addressed_text, cap_addressed,
-                          convergence_verdict, demote_hedged_blockers,
-                          demote_unverified_blockers, derive_verdict,
-                          evidence_sources, hunk_identifiers,
-                          index_symbols as _index_symbols,
-                          normalize_agent_output)
-from agent_client import call_agent, failure_result, max_inflight
 import blocker_gates
 import config
 import hosted_check
 import profiles
-from config import (CHARS_PER_TOKEN_FLOOR, MAX_DEBATE_ROUNDS, MODELS, NUM_CTX,
-                    NUM_PREDICT, ROLE_PROVIDERS, TEMPERATURE_EXPLORATION,
-                    TEMPERATURE_RETRY, CALL_TIMEOUT_S)
+from adjudication import (
+    AGENT_FAILURE_VERDICT,
+    INPUT_TOO_LARGE_VERDICT,
+    JUDGE_VERSION,
+    MAX_ROUNDS_VERDICT,
+    MEASUREMENT_VERDICT,
+    NO_INPUT_VERDICT,
+    PAIR_VERDICT,
+    addressed_text,
+    cap_addressed,
+    convergence_verdict,
+    demote_hedged_blockers,
+    demote_unverified_blockers,
+    derive_verdict,
+    evidence_sources,
+    hunk_identifiers,
+    normalize_agent_output,
+)
+from adjudication import index_symbols as _index_symbols
+from agent_client import call_agent, failure_result, max_inflight
+from config import (
+    CALL_TIMEOUT_S,
+    CHARS_PER_TOKEN_FLOOR,
+    MAX_DEBATE_ROUNDS,
+    MODELS,
+    NUM_CTX,
+    NUM_PREDICT,
+    ROLE_PROVIDERS,
+    TEMPERATURE_EXPLORATION,
+    TEMPERATURE_RETRY,
+)
 from diff_reader import diff_paths
-from profiles import Profile
 from pack_facts import PROMPT_SUFFIX
+from profiles import Profile
 from retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
 from reviewer_prompt import PROMPT_VERSION
 

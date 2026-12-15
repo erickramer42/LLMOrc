@@ -9,14 +9,22 @@ import sys
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
-from adjudication import (_ANY_FILE_SOURCES, _HUNK_BREAK, HEDGE_PATTERNS,
-                          MIN_QUOTE_CHARS, _fragment_positions, _match_file,
-                          _quote_fragments, before_sources, evidence_sources,
-                          hunk_identifiers, index_symbols)
+from adjudication import (
+    _ANY_FILE_SOURCES,
+    _HUNK_BREAK,
+    HEDGE_PATTERNS,
+    MIN_QUOTE_CHARS,
+    _fragment_positions,
+    _match_file,
+    _quote_fragments,
+    before_sources,
+    evidence_sources,
+    hunk_identifiers,
+    index_symbols,
+)
 from adjudication import claim_identifiers as _judge_claim_identifiers
 from debate import text_sha256
-from eval_harness.common import (demoted_tail, gated_count, load_records,
-                                 parse_blocker, read_input, reviewer_status)
+from eval_harness.common import demoted_tail, gated_count, load_records, parse_blocker, read_input, reviewer_status
 from eval_harness.corpus import MANIFEST, load_manifest, other_manifest
 
 LABELS_PATH = Path(__file__).with_name("labels.json")

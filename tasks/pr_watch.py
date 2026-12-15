@@ -7,11 +7,23 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 import config
-from tasks import (pr_actions, pr_dismiss, pr_full_read, pr_hand_check, pr_lane, pr_notify, pr_pair,
-                   pr_reapprove, pr_reread, pr_review, pr_settle, pr_verify)
+from tasks import (
+    pr_actions,
+    pr_dismiss,
+    pr_full_read,
+    pr_hand_check,
+    pr_lane,
+    pr_notify,
+    pr_pair,
+    pr_reapprove,
+    pr_reread,
+    pr_review,
+    pr_settle,
+    pr_verify,
+)
 from tasks.board import CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError
-from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_carry import NoCarry
+from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_reapprove import NotEligible, Resolution
 from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError

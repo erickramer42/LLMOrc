@@ -11,8 +11,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import (board_handoff, board_split, kinds, pr_actions, pr_review, pr_verify,  # noqa: E402
-                   pr_watch, worker_pool)
+from tasks import board_handoff, board_split, kinds, pr_actions, pr_review, pr_verify, pr_watch, worker_pool  # noqa: E402
 from tasks.board import Board, TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402

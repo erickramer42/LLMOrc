@@ -18,16 +18,13 @@ import agent_client  # noqa: E402
 import debate  # noqa: E402
 import golden_tests  # noqa: E402
 import retrieval  # noqa: E402
-from adjudication import (convergence_verdict, demote_hedged_blockers,  # noqa: E402
-                          derive_verdict, normalize_agent_output)
+from adjudication import convergence_verdict, demote_hedged_blockers, derive_verdict, normalize_agent_output  # noqa: E402
 from agent_client import FAILURE_SENTINEL, failure_result  # noqa: E402
 from diff_reader import base_blobs, diff_paths, read_diff  # noqa: E402
 from eval_harness import corpus, replay  # noqa: E402
 from file_metadata import identify_layer  # noqa: E402
 from golden_tests import run_hedge_unit_tests  # noqa: E402
-from support import (ENGINEER_CLEAN, GATE_LINE, QUOTE, REPLAY_DIFF, REVIEWER_CLEAN,  # noqa: E402
-                     fake_ollama, quoted)
-
+from support import ENGINEER_CLEAN, GATE_LINE, QUOTE, REPLAY_DIFF, REVIEWER_CLEAN, fake_ollama, quoted  # noqa: E402
 
 # Adjudication
 
