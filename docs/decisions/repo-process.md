@@ -1,6 +1,6 @@
 # Repo Process
 
-How this repository records decisions, checks its comments and Markdown, pulls main when green, guards the main checkout's refs, and describes another codebase as a profile.
+How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, and describes another codebase as a profile.
 
 ## ADR-0067: ADRs Are Entries in Area Files, and One Check Accepts Both Forms
 
@@ -148,3 +148,15 @@ A toy text that is not rewritten reviews another codebase as a statistics tool, 
 - **Nothing or all.** A name that is not lowercase letters, digits, `-` and `_`, a name `profiles/` or `projects.json` already holds, or a missing repository exits 2. Every file is written into a staging folder under `profiles/` and renamed into place only after the index is built; `projects.json` is replaced atomically, and when that fails the folder is removed. Any failure exits 1 and leaves both as they were.
 
 A test drafts `examples/toy` and gets the hand-written profile's layers, patterns and index layers.
+
+## ADR-0099: Ruff Lints the Python in CI
+
+Status: Accepted
+Date: 2026-12-14
+
+`ruff check .` runs in CI's `comments` job on one Python version, with ruff pinned exactly in `requirements-dev.txt`. It is not in the pre-commit hook, and no runtime requirements file includes it. `pyproject.toml` holds the configuration and `requires-python`, nothing for packaging.
+
+- **Rules.** `E`, `F`, `W`, `B` and `I` (pycodestyle, pyflakes, bugbear, import order), less three: `E501`, since prompts, layer notes, docstrings and test inputs copied from records are long lines that are data; `E731`, a named lambda; and `B905`, a `zip` without `strict=`, whose default is the behavior the code wants. `mcp_server/web.py` ignores `B008`, because a `Depends` call in a default is how FastAPI injects. `src` names the root, `tests` and `tests_mcp`, so the test helpers sort as first-party.
+- **Hits.** A closure over a loop variable that runs inside its own iteration carries `# noqa: B023`; every other hit is fixed. Import sorting moves imports only within a block, never across code; the one import-time side effect, `tests/support.py` turning the GPU guard off, is read at call time, so the order does not matter.
+- **Model-facing text.** A fix never changes a prompt, template, layer note, fixture snippet, MCP tool docstring or a test input copied from a record. A rule that would is ignored for that file in `per-file-ignores`. The debate fingerprint and the pinned prompt tests show the output unchanged.
+- **Adding a rule.** Add it to `select` or drop it from `ignore`, run `ruff check .`, fix the behavior-neutral hits in their own mechanical commit and ignore the rest per file. A ruff upgrade is a pin change in `requirements-dev.txt` with its new hits handled the same way.

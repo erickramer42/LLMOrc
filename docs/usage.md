@@ -1,8 +1,7 @@
 # Usage
 
-Every command runs from the repo root, and `--help` on each is the
-reference for its flags. Output goes to `coach_artifacts/`,
-`probe_logs/`, `gold_tests/` and `mcp_records/` (git-ignored).
+Every command runs from the repo root, and `--help` on each is the reference for its flags.
+Output goes to `coach_artifacts/`, `probe_logs/`, `gold_tests/` and `mcp_records/` (git-ignored).
 
 ## Setup
 
@@ -17,6 +16,7 @@ python -m unittest discover -s tests            # no model needed
 python -m unittest discover -s tests_mcp
 python scripts/adr_check.py [--staged]          # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067); CI runs it; --staged (pre-commit) lets `Registered: pending` pass
 python scripts/docs_size.py check|count           # Markdown file and line caps and ratchet (ADR-0066); count prints files, lines, files over 300
+pip install -r requirements-dev.txt && ruff check .   # lint, pinned ruff, rules in pyproject.toml (ADR-0099); CI runs it
 ```
 
 | Environment | Effect |
