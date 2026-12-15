@@ -146,7 +146,7 @@ def _conflict_steps(f: Facts, cfg: dict, item: conflicts.Conflict) -> list[Step]
         if rule:
             return [Step(MERGE, path, rule, why)]
         return [Step(MERGE, path, None, f"resolve the file: {why}",
-                     f"the file's three sides; answers the merged file",
+                     "the file's three sides; answers the merged file",
                      sum(len(t or "") for t in f.texts.get(path) or ()))]
     hunks = f.hunks.get(path)
     if hunks is None:
@@ -201,8 +201,8 @@ def job_step(job: ci.Job, cfg: dict, waived: dict, today: str) -> Step:
         return Step(CI, job.name, "autofix", "run " + "; ".join(fixes))
     excerpt = len(job.line) + sum(len(x) + 1 for x in job.context)
     return Step(CI, job.name, None, f"fix the {job.kind} failure: {shorten(job.line, 80)}",
-                f"the job's failing step, first error and context lines (ci --errors), the "
-                f"pull request's changed files; answers a patch", excerpt + 400)
+                "the job's failing step, first error and context lines (ci --errors), the "
+                "pull request's changed files; answers a patch", excerpt + 400)
 
 
 def ci_steps(f: Facts, cfg: dict, today: str) -> list[Step]:

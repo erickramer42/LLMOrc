@@ -248,7 +248,7 @@ def length_facts(path: str, hunk: Hunk, members: Dict[str, Dict[str, Tuple[str, 
         fields = FIELD.findall(_CAST.sub("", length))
         for obj, field in fields:
             for arr in (f for src in sources for o, f in FIELD.findall(_CAST.sub("", src)) if o == obj):
-                for tname, mem in members.items():
+                for _tname, mem in members.items():
                     if field in mem and arr in mem and mem[arr][1] and mem[field][0] in INT_MAX:
                         size, top = evaluate(mem[arr][1], table), INT_MAX[mem[field][0]]
                         at = next((i for i, (tag, t) in enumerate(rows) if tag == "+" and name in t), 0)

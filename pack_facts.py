@@ -53,8 +53,8 @@ def diff_facts(code_diff: str, index: dict, read_base: Optional[BaseReader] = No
         old_path = file_hunks[0].old_path
         blob = blobs.get(old_path)
         base = read_base(old_path, blob) if read_base and blob else None
-        for extractor in (lambda: pack_arith.facts(path, file_hunks, index, base or ""),
-                          lambda: pack_guards.facts(path, file_hunks, base)):
+        for extractor in (lambda: pack_arith.facts(path, file_hunks, index, base or ""),  # noqa: B023
+                          lambda: pack_guards.facts(path, file_hunks, base)):  # noqa: B023
             try:
                 found = extractor()
             except Exception:

@@ -18,7 +18,7 @@ import agent_client  # noqa: E402
 import debate  # noqa: E402
 import golden_tests  # noqa: E402
 import retrieval  # noqa: E402
-from adjudication import (JUDGE_VERSION, convergence_verdict, demote_hedged_blockers,  # noqa: E402
+from adjudication import (convergence_verdict, demote_hedged_blockers,  # noqa: E402
                           derive_verdict, normalize_agent_output)
 from agent_client import FAILURE_SENTINEL, failure_result  # noqa: E402
 from diff_reader import base_blobs, diff_paths, read_diff  # noqa: E402

@@ -80,7 +80,7 @@ class DurableJobTests(ServerTestCase):
                 seen = []
 
                 def run(*a, **k):
-                    seen.append(k["resume_rounds"])
+                    seen.append(k["resume_rounds"])  # noqa: B023
                     return {}
                 q = self.queue(run)
                 job = stored_job(**fields)

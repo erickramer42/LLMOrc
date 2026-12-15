@@ -115,7 +115,7 @@ class HttpTestCase(unittest.TestCase):
     def audit(self):
         if not self.audit_path.exists():
             return []
-        return [json.loads(l) for l in self.audit_path.read_text(encoding="utf-8").splitlines()]
+        return [json.loads(line) for line in self.audit_path.read_text(encoding="utf-8").splitlines()]
 
 
 

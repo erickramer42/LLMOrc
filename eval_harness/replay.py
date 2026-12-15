@@ -250,7 +250,7 @@ def replay(records: List[tuple], code_diff: str, label_doc: dict,
     diff_hash = text_sha256(code_diff)
     samples: Dict[str, List[List[Item]]] = {}
     excluded, mismatches, unlabeled, gated = [], [], [], {}
-    for path, rec in records:
+    for _record_path, rec in records:
         sample = rec["metadata"]["debate_id"]
         entry = label_doc["records"].get(sample)
         if rec.get("inputs", {}).get("diff_sha256") != diff_hash:
@@ -347,7 +347,7 @@ def replay_corpus(records: List[tuple], manifest: dict, label_doc: dict,
     valid_classes = set(label_doc.get("valid", []))
     slots: Dict[str, dict] = {}
     excluded, mismatches, unlabeled, gated = [], [], [], {}
-    for path, rec in records:
+    for _record_path, rec in records:
         sample = rec["metadata"]["debate_id"]
         entry = label_doc["records"].get(sample)
         fixture = by_hash.get(rec.get("inputs", {}).get("diff_sha256"))

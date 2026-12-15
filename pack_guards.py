@@ -146,7 +146,7 @@ def depth_facts(path: str, hunk_list: List[Hunk], base: Optional[str]) -> List[s
     gone = {r.raw.strip() for rs in olds for r in rs if r.tag == "-"}
     out = []
     for old, own in zip(olds, news):
-        for row, cond in _removed_guards(old):
+        for _row, cond in _removed_guards(old):
             ids = guard_ids(cond)
             if ids:
                 out.extend(_guard_fact(path, cond, ids, own, stream, base, gone))

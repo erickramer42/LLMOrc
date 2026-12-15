@@ -60,7 +60,7 @@ def collect_items(records: List[tuple], manifest: dict, labels: dict, repo: Opti
                           "thread": bg.thread_gate(ev, ctx), "claim": bg.claim_gate(ev, ctx),
                           "spot": bg.location(ev, ctx.sources)})
     group = {}
-    for fid, rids in runs.items():
+    for _fid, rids in runs.items():
         for j in range(0, len(rids), k):
             for rid in rids[j:j + k]:
                 group[rid] = rids[j:j + k]

@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import precheck
 from tasks import pr_ci, pr_review
-from tasks.board import Board, TaskError
+from tasks.board import Board
 from tasks.pr_github import GitHub
 from tasks.projects import Project, ProjectError
 

@@ -284,7 +284,7 @@ class DeltaTests(PullTestCase):
             with self.subTest(name):
                 diffs = {("h1", "new"): lines}
                 proj = SimpleNamespace(git=lambda *a: a[1] if a[0] == "merge-base" else "",
-                                       diff=lambda a, b: ("text", [], diffs.get((a, b), 1), 1))
+                                       diff=lambda a, b: ("text", [], diffs.get((a, b), 1), 1))  # noqa: B023
                 got = pr_rules.plan(proj, records, "new", lambda r: r["state"], pr_lines)
                 self.assertEqual((got["round"], got["read"]), (len(records) + 1, want))
 

@@ -183,7 +183,7 @@ def score_records(records: List[tuple], manifest: dict, role: str = "reviewer") 
         def tag(text: str) -> dict:
             claim = parse_blocker(text)["hedge_text"]  # claim and file, not the quote
             return {"text": text,
-                    "bugs": [b["id"] for b in bugs if m1_hits(claim, b["symbols"])]}
+                    "bugs": [b["id"] for b in bugs if m1_hits(claim, b["symbols"])]}  # noqa: B023
         out = rounds[0][role]
         row = {"id": record_id, "path": str(path), "status": status,
                "fingerprint": rec["metadata"].get("prompt_fingerprint"),

@@ -113,7 +113,7 @@ def score_pairs(records: List[tuple], code_diff: str, symbols: List[str],
             continue
 
         def tag(text: str) -> dict:
-            return {"text": text, "origin": origin(text, first),
+            return {"text": text, "origin": origin(text, first),  # noqa: B023
                     "m1": m1_hits(text, symbols),
                     "m2": m2_candidates(text, removed, lacks) if lacks else []}
         scored = {}
