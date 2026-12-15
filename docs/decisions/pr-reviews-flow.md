@@ -281,7 +281,8 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
   with `If-None-Match` set to the last ETag, kept with its runs in `<name>.ci_runs.json` (a 304 reuses them). A waiter's
   runs are the newest of each workflow at its commit, or its `run_id` alone. Once each has completed it sends `CI <run
   ids> <branch>@<sha12>: green` or `: red: <failed jobs>` (`run <id> <conclusion>` for a failed run with no failed job),
-  and the waiter leaves, so each result goes once.
+  and the waiter leaves, so each result goes once. A red whose failed jobs are all infra is first rerun as ADR-0082
+  says (`reran` in `<name>.ci_runs.json`); the waiter stays, and a red result reads `: red after one infra rerun: <jobs>`.
 - A later line for the same branch at another commit drops the earlier, and so does a run at another commit created
   after every run at the waiter's commit and after it registered; neither sends. A commit with no run yet is not dropped
   by GitHub's runs. After 12 hours with no finished run the session gets `CI <run ids> <branch>@<sha12>: no finished run
@@ -292,8 +293,7 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
   `ci: N unsent, <why>` line is logged per change of reason. `<name>.ci.log` takes `sent: `, `dropped: ` and `error: ci:
   ` (a `gh` failure keeps the waiter and exits 1). Each result its own session took is also copied to the project's
   inbox, and a copy no pipe takes is retried (ADR-0082).
-- The poller is its own command: the service pass runs every five minutes and asks about every open pull request, so a
-  one-minute cadence there would multiply calls and hold its lock longer.
+- The poller is its own command: the five-minute service pass asks about every pull request, so one a minute there multiplies calls.
 
 **Versions.** `review_rules` `r14`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld11` (the board keeps
 earlier instructions for reads in flight); the pool's prompt `wp6`. No rule here changes the board's checks or

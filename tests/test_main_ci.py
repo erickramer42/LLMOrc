@@ -28,6 +28,10 @@ T0 = datetime(2026, 12, 12, 9, 0, tzinfo=timezone.utc)
 LOG = ("2026-12-12T09:00:00.0000000Z ##[group]Run ./fuzz.sh\n"
        "2026-12-12T09:00:00.0000000Z ##[endgroup]\n"
        "2026-12-12T09:00:01.0000000Z ##[error]fuzz_parser: crash on input 3\n")
+INFRA_LOG = ("2026-12-12T09:00:00.0000000Z ##[group]Run ./gradlew build\n"
+             "2026-12-12T09:00:00.0000000Z ##[endgroup]\n"
+             "2026-12-12T09:00:01.0000000Z > Could not resolve all artifacts for configuration ':app:debugClasspath'.\n"
+             "2026-12-12T09:00:02.0000000Z ##[error]Process completed with exit code 1.\n")
 
 
 def run(rid, sha, minute, conclusion="success", flow=1, status="completed"):
@@ -48,6 +52,7 @@ class FakeGh:
 
     def __init__(self):
         self.runs, self.jobs, self.logs, self.pulls, self.calls = [], {}, {}, {}, []
+        self.reruns, self.rerun_refused = [], False
         self.open_pulls = []
         self.strict, self.not_ready = False, 0
 
@@ -57,6 +62,11 @@ class FakeGh:
         if "/jobs?" in path:
             jobs = self.jobs[int(path.split("/runs/")[1].split("/")[0])]
             return self.ok(json.dumps({"total_count": len(jobs), "jobs": jobs}))
+        if path.endswith("/rerun-failed-jobs"):
+            if self.rerun_refused:
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: HTTP 403")
+            self.reruns.append(int(path.split("/runs/")[1].split("/")[0]))
+            return self.ok("")
         if path.endswith("/logs"):
             if self.strict and "--allow-escape-sequences" not in args:
                 return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: unsafe output")
@@ -245,6 +255,91 @@ class NoticeTests(MainCiTestCase):
         self.assertEqual(code, 0, out.getvalue())
         self.assertEqual(len(json.loads(out.getvalue())["lines"]), 1)
         self.assertTrue(self.sent[0].startswith(f"main red from {B[:12]}"))
+
+
+class InfraRerunTests(MainCiTestCase):
+
+    def red_b(self, jobs, logs, not_ready=0):
+        self.gh.runs = [run(11, A, 1), run(12, B, 2, "failure")]
+        self.gh.jobs[12], self.gh.logs, self.gh.not_ready = jobs, logs, not_ready
+
+    def again(self):
+        self.tearDown()
+        self.setUp()
+
+    def test_a_run_failing_only_infra_jobs_is_rerun_once_without_a_line(self):
+        self.red_b([job(501, "android"), job(502, "macos", "cancelled")], {501: INFRA_LOG})
+        self.assertEqual((self.poll(), self.gh.reruns, self.sent), ([], [12], []))
+        self.assertEqual((self.poll(), self.gh.reruns, self.sent), ([], [12], []))
+        self.again()
+        self.red_b([job(501, "macos", "cancelled")], {}, 99)
+        self.assertEqual((self.poll(), self.gh.reruns, self.sent), ([], [12], []))
+
+    def test_a_roll_up_job_beside_infra_jobs_does_not_stop_the_rerun_but_alone_it_does(self):
+        rollup = LOG.replace("fuzz_parser: crash on input 3", "android failed")
+        both = [job(501, "android"), job(504, "ci-result")]
+        self.red_b(both, {501: INFRA_LOG, 504: rollup})
+        self.assertEqual((self.poll(), self.gh.reruns), ([], [12]))
+        self.again()
+        self.red_b(both[1:], {504: rollup})
+        self.assertTrue(self.poll()[0].startswith(f"sent: main red from {B[:12]}"))
+        self.assertEqual(self.gh.reruns, [])
+
+    def test_a_second_pass_or_a_restart_never_reruns_a_run_twice(self):
+        self.red_b([job(501, "android")], {501: INFRA_LOG})
+        self.poll()
+        self.gh.runs[1] = dict(run(12, B, 2, "failure"), run_attempt=2)
+        self.assertEqual(len(self.poll()), 1)
+        self.assertEqual((self.poll(), self.gh.reruns), ([], [12]))
+
+    def test_a_rerun_not_yet_visible_in_the_runs_is_not_reported_as_red(self):
+        self.red_b([job(501, "android")], {501: INFRA_LOG})
+        self.poll()
+        self.assertEqual((self.poll(), self.sent), ([], []))
+
+    def test_a_rerun_that_goes_green_is_a_green_push_and_one_that_fails_says_so(self):
+        self.red_b([job(501, "android")], {501: INFRA_LOG})
+        self.poll()
+        self.gh.runs[1] = dict(run(12, B, 2), run_attempt=2)
+        self.assertEqual(self.poll(), [f"sent: main green at {B[:12]}"])
+        self.again()
+        self.red_b([job(501, "android")], {501: INFRA_LOG})
+        self.poll()
+        self.gh.runs[1] = dict(run(12, B, 2, "failure"), run_attempt=2)
+        want = (f"main red from {B[:12]}, merged in #256 fuzz: grow the corpus, after one infra rerun: "
+                "android: > Could not resolve all artifacts for configuration ':app:debugClasspath'.")
+        self.assertEqual(self.poll(), [f"sent: {want}"])
+
+    def test_a_newer_push_is_told_while_a_rerun_runs_and_the_rerun_when_it_ends(self):
+        self.red_b([job(501, "android")], {501: INFRA_LOG})
+        self.poll()
+        queued = dict(run(12, B, 2, status="queued"), run_attempt=2)
+        self.gh.runs = [run(13, C, 3), queued, run(11, A, 1)]
+        self.assertEqual(self.poll(), [f"sent: main green at {C[:12]}"])
+        self.gh.runs[1] = dict(run(12, B, 2), run_attempt=2)
+        self.assertEqual(self.poll(), [f"sent: main green at {B[:12]}"])
+        self.assertEqual(self.poll(), [])
+
+    def test_anything_but_infra_alone_is_reported_as_before(self):
+        cases = [
+            ("infra and real", [job(501, "android"), job(503, "fuzz")], {501: INFRA_LOG, 503: LOG}, 0),
+            ("real alone", [job(503, "fuzz")], {503: LOG}, 0),
+            ("a log gh cannot read", [job(501, "android")], {}, 99),
+            ("a failed run with no failed job", [], {}, 0),
+        ]
+        for name, jobs, logs, not_ready in cases:
+            with self.subTest(name):
+                self.again()
+                self.red_b(jobs, logs, not_ready)
+                got = [self.poll() for _ in range(3)]
+                self.assertEqual(self.gh.reruns, [])
+                self.assertTrue(any(g and g[0].startswith(f"sent: main red from {B[:12]}") for g in got), got)
+
+    def test_a_rerun_gh_refuses_is_reported_as_red_and_not_asked_again(self):
+        self.red_b([job(501, "android")], {501: INFRA_LOG})
+        self.gh.rerun_refused = True
+        self.assertTrue(self.poll()[0].startswith(f"sent: main red from {B[:12]}"))
+        self.assertEqual((self.poll(), self.gh.reruns), ([], []))
 
 
 class PushLineTests(MainCiTestCase):

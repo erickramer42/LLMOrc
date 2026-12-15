@@ -138,6 +138,27 @@ class JobDigestTest(unittest.TestCase):
                                                      "##[error]Process completed with exit code 1."])
                 self.assertEqual(ci.digest_job(job, text, []).kind, "infra")
 
+    def test_a_dependency_fetch_failure_is_infra_and_a_missing_class_stays_real(self):
+        stamp = "2026-12-14T01:00:00.0000000Z "
+        cases = [
+            ("infra", ["Execution failed for task ':app:checkDebugAarMetadata'.",
+                       "> Could not resolve all artifacts for configuration ':app:debugCompileClasspath'."]),
+            ("infra", ["> Could not resolve all files for configuration ':app:debugRuntimeClasspath'.",
+                       "   > Could not find org.jetbrains.kotlin:kotlin-stdlib:2.0.0."]),
+            ("infra", ["> Could not GET 'https://repo.maven.apache.org/maven2/a.pom'. Received status 503"]),
+            ("real", ["e: Main.kt:3:1 Could not find class org.jetbrains.kotlin.Missing"]),
+            ("real", ["Execution failed for task ':app:compileDebugKotlin'.",
+                      "> Could not find class org.jetbrains.kotlin.Missing in the sources"]),
+        ]
+        for kind, body in cases:
+            with self.subTest(body=body[0]):
+                job = {"name": "android", "id": 1, "status": "completed", "conclusion": "failure",
+                       "steps": [{"name": "Build debug APK", "conclusion": "failure"}]}
+                lines = ["##[group]Run ./gradlew assembleDebug", "##[endgroup]", *body,
+                         "##[error]Process completed with exit code 1."]
+                text = "\n".join(stamp + x for x in lines)
+                self.assertEqual(ci.digest_job(job, text, []).kind, kind)
+
 
 class ReportTest(unittest.TestCase):
     def setUp(self):

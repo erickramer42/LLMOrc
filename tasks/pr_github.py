@@ -199,6 +199,10 @@ class GitHub:
             raise TaskError(f"gh api GET {path} failed: {detail}")
         return (out.stdout or b"").decode("utf-8", "replace")
 
+    def rerun_failed(self, run_id: int) -> None:
+        """Reruns the run's failed jobs (the one write the CI watchers make)."""
+        self._api(f"actions/runs/{int(run_id)}/rerun-failed-jobs", "POST")
+
     def commit_pulls(self, sha: str) -> List[dict]:
         """The pull requests GitHub associates with the commit, as it lists them."""
         return self._api(f"commits/{sha}/pulls?per_page=100") or []

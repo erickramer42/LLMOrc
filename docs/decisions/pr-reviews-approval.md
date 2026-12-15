@@ -124,28 +124,28 @@ main is also told to the project's session, so a green or red there never waits 
   streak's signature in `<name>.main_ci.json`, and stops at the first line unsent, so a closed pipe delays the rest and
   loses none. A log read that fails is read again on the next two passes, as for the streak's first line.
 - **Delivery.** A closed pipe keeps the line for the next pass and logs one `main: unsent, <why>` per change of reason; a
-  `gh` failure logs `error: main: ` and exits 1. Lines go to `<name>.ci.log`. Nothing is written to GitHub.
-  A log gh cannot read yet (a 404, or an error) is read again on the next two passes before the line goes with
-  `no logs`; gh 2.103 refuses a log with escape sequences without `--allow-escape-sequences`, so the read passes it, as
-  `ci` does, and asks again without it for an older gh. `pr-watch-health` exits 1 while a main line is unsent, naming
-  `python -m tasks pr-notify-inbox --project <name>` as the fix.
+  `gh` failure logs `error: main: ` and exits 1. Lines go to `<name>.ci.log`. A log gh cannot read yet (a 404, or an
+  error) is read again on the next two passes before the line goes with `no logs`; the read passes
+  `--allow-escape-sequences` (gh 2.103 refuses a log with escapes without it) and asks again without it for an older gh.
+  `pr-watch-health` exits 1 while a main line is unsent, naming `python -m tasks pr-notify-inbox --project <name>`.
+- **One infra rerun** (2026-12-14). A red commit whose failed jobs are all infra by agent_tools `ci`'s classifier (a log
+  read; a real, refusal or other job or a canceled run is not) has them rerun once for each run id: `rerun --failed`,
+  the one GitHub write the watchers make. The id and attempt are saved in `reran` of `<name>.main_ci.json` first, so a
+  restart never reruns twice. No line goes for it; its result goes when it ends, red with `, after one infra rerun`.
 - **Lane results are copied.** Each waiter's `CI <run ids> <branch>@<sha12>: ...` result (ADR-0013) that its own session
   took is also sent to the project's inbox as `for <inbox file name>: <result>`, unless that session is the project's
-  inbox. A copy no pipe takes stays in `<name>.ci_runs.json` (the newest 50) and is retried on every pass, with or
-  without a waiter, logging one `ci: N copies unsent, <why>` per change of reason.
-- **Callable on its own.** `main_ci.poll` and `pr_ci.poll` each take the board, project and a GitHub factory and hold
-  their own locks, so a push webhook can call either without `ci-watch`; both are deterministic, with no model call and
-  no poller of their own.
+  inbox. A copy no pipe takes stays in `<name>.ci_runs.json` (the newest 50) and is retried on every pass, logging one
+  `ci: N copies unsent, <why>` per change of reason.
+- **Callable on its own.** `main_ci.poll` and `pr_ci.poll` take the board, project and a GitHub factory and hold their
+  own locks, so a push webhook can call either without `ci-watch`; both are deterministic, with no model call.
 - **`pr-actions` labels** a pull request whose `checks failed` line names a job that failed on main's latest decided
   commit: `; main's red, not the author's: <jobs> also red on main at <sha12>`. The item keeps its move, need and red
   state; the label only names what main shares.
 
-A red main reaches the project's session within a minute of its run finishing, with the merge that caused it, instead
-of through a later pull request's red and the flake history, and a second failure stacked on a red main is told when
-it lands. The tests drive the pass with a fake `gh`, and each of the streak's two named lines, the per-push line, the
-changed-or-same signature, the catch-up order, the retry of an unsent push line, the lane copy and its retry, the log
-read and its retry, the unsent problem, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and
-the `ci-watch` wiring is seen to fail with its code removed.
+A red main reaches the project's session within a minute of its run finishing, with the merge that caused it. The tests
+drive the pass with a fake `gh`; each line, the signature, the catch-up order, the retries, the lane copy, the
+canceled-run rule, the first-red walk, the label, the wiring and the rerun (once, held while its old attempt shows) is
+seen to fail without its code.
 
 ## ADR-0085: GitHub Webhook Events Run the Standalone Hooks, the Poll Is the Fallback
 
