@@ -78,7 +78,7 @@ task tools pass `worker`, and a pattern `stdio` matches both
 ([ADR-0030](decisions/task-board-claims.md#adr-0030-a-new-worker-name-tool)). With
 `split`, a claim by a worker it names splits a pull request read past its
 size line into parts of a few files each
-([ADR-0025](decisions/task-board-splits.md#adr-0025-split-reads-for-a-worker-that-reads-large-diffs-in-part)). `"index_reads": true`
+([ADR-0025](decisions/task-board-splits.md#adr-0025-split-reads-for-a-worker-that-reads-large-diffs-in-part)). A pull request over the size cap whose lines mostly move is read by its unmatched lines unless `"moves": false` ([ADR-0102](decisions/pr-reviews.md#adr-0102-a-mostly-moved-pull-request-is-read-by-its-unmatched-lines)). `"index_reads": true`
 (off by default, the Fortieth Measurement's F1 and F4 in
 [ADR-0002](decisions/measurements-37-47.md#m-40-do-deterministic-context-claim-checks-and-demonstrated-blockers-fix-the-pull-request-reads)) gives each pull request
 read the definitions and callers of the names its changed hunks call or

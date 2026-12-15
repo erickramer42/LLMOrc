@@ -292,3 +292,24 @@ An agent on a pull request can ask for a re-read or a hold without a session at 
 - **Closed.** Each pass lists the closed and merged pull requests that still carry a configured label, comments once and takes it off.
 
 The poll sees a label within a pass; the webhook does not route `labeled` events. No prompt, kind, board or judge version changes.
+
+## ADR-0102: A Mostly-Moved Pull Request Is Read by Its Unmatched Lines
+
+Status: Accepted
+Date: 2026-12-15
+
+The cap skipped a pull request of 9483 changed lines, 340 matched by no move (ADR-0046).
+
+**The cut.** Over the cap, `tasks/pr_moves.py` runs `moves.find` on base to head and drops
+a hunk only when no line of it is unmatched and each is in a run of `min_block` (4) or more
+substantial lines (8 characters) equal, line for line, to a run removed elsewhere, each
+removed line used once. Other hunks stay, a build file whole, with `context` (10) unchanged
+lines around each landing site as context-only hunks (`tasks/board_moves.py`).
+
+**The cap and failure.** The read happens when the unmatched lines and the cut diff are
+within the cap. `"moves": false`, an unreadable or ambiguous range, diff or path, no moved
+hunk, a cut over the cap or an error in the cut posts the cap comment, never an approval.
+
+**The record.** Each moved block (`from`, `to`, `lines`) is in the task's `diff.moved`, the
+result's `moved`, the record's `moves` and the review's "Checked: moved unchanged" lines. A
+cut read is never split into parts. projects.json `moves`: `build_files`, `context`, `min_block`.

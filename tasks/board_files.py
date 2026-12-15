@@ -4,7 +4,7 @@ import json
 from typing import TYPE_CHECKING, Dict, List, Optional
 
 import adjudication
-from tasks import board_context, board_split, kinds
+from tasks import board_context, board_moves, board_split, kinds
 from tasks.board_records import TaskError
 from tasks.projects import Project, ProjectError
 
@@ -85,7 +85,7 @@ def _deny(proj: Project, value, what: str) -> None:
 
 def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] = None,
                deleted: Optional[List[str]] = None, hunks: Optional[Dict[str, List[str]]] = None,
-               first: Optional[List[str]] = None):
+               first: Optional[List[str]] = None, moves: Optional[dict] = None):
     """(the diff's record fields, its text, the changed paths at head), the
     change to the whole files (and the deleted ones) alone when given, and
     of a file hunks names only those hunks, or ProjectError when the change
@@ -93,6 +93,11 @@ def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] =
     hunk; the files first names lead the text and the changed paths."""
     full = proj.resolve(base)
     text, changed, lines, files = proj.diff(full, head, whole and whole + (deleted or []))
+    if moves:
+        text = board_moves.reduce(text, moves, lambda p: proj.show(head, p))
+        rows = board_split.file_lines(text)
+        changed = [p for p in changed if p in moves["files"]]
+        lines, files = sum(n for _, n, _ in rows), len(rows)
     if hunks:
         text = board_context.keep_hunks(text, hunks)
         lines = sum(n for _, n, _ in board_split.file_lines(text))
@@ -115,4 +120,7 @@ def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] =
     if first:
         text = board_context.order_first(text, first)
         changed = [p for p in changed if p in first] + [p for p in changed if p not in first]
-    return {"base": full, "changed_lines": lines, "changed_files": files}, text, changed
+    out = {"base": full, "changed_lines": lines, "changed_files": files}
+    if moves:
+        out.update(moved=moves["blocks"], unmatched=moves["unmatched"])
+    return out, text, changed

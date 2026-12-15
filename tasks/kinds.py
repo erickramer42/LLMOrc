@@ -423,7 +423,7 @@ def second_read_result(passed: dict, unverified: list, payload: dict, note: str)
 # large_diff_read
 
 def large_diff_payload(payload) -> dict:
-    """{base, files?, question?, earlier?, replies?, whole?, deleted?, first?}, normalized; the
+    """{base, files?, question?, earlier?, replies?, whole?, deleted?, first?, moves?}, normalized; the
     board resolves base and reads the diff, to the whole files (and the
     deleted ones) alone when given, with the first files ahead of the rest."""
     if not isinstance(payload, dict):
@@ -445,7 +445,38 @@ def large_diff_payload(payload) -> dict:
         out["hunks"] = _hunks(payload["hunks"], out.get("whole") or [])
     if payload.get("first") is not None:
         out["first"] = _whole(payload["first"], "first")
+    if payload.get("moves") is not None:
+        if "whole" in out:
+            raise PayloadError("moves and whole name two ways to cut the diff; send one")
+        out["moves"] = _moves(payload["moves"])
     return out
+
+
+def _moves(value) -> dict:
+    """A moves plan (tasks.pr_moves): per file the hunks it keeps, the line ranges moved code
+    landed in and whether its header stays, the context lines around a range, the lines no move
+    matched and the moved blocks."""
+    ok = (isinstance(value, dict) and isinstance(value.get("files"), dict) and value["files"]
+          and isinstance(value.get("blocks"), list) and isinstance(value.get("context"), int)
+          and not isinstance(value["context"], bool) and 0 <= value["context"] <= 100
+          and isinstance(value.get("unmatched"), int) and value["unmatched"] >= 0)
+    if ok:
+        for path, spec in value["files"].items():
+            ok = ok and isinstance(path, str) and isinstance(spec, dict) and (
+                isinstance(spec.get("header"), bool)
+                and isinstance(spec.get("keep"), list)
+                and all(isinstance(k, str) and HUNK_KEY.fullmatch(k) for k in spec["keep"])
+                and isinstance(spec.get("landed"), list)
+                and all(isinstance(r, list) and len(r) == 2 and all(
+                    isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in r)
+                    for r in spec["landed"]))
+        ok = ok and all(isinstance(b, dict) and all(isinstance(b.get(k), str)
+                                                    for k in ("from", "to"))
+                        and isinstance(b.get("lines"), int) for b in value["blocks"])
+    if not ok:
+        raise PayloadError("moves must be a plan from tasks.pr_moves: files, blocks, context "
+                           "and unmatched")
+    return {k: value[k] for k in ("files", "blocks", "context", "unmatched")}
 
 
 def _hunks(value, whole: List[str]) -> Dict[str, List[str]]:

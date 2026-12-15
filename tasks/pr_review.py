@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from tasks import kinds, pr_answers, pr_carry, pr_escalate, pr_hand_check, pr_pair, pr_rules, pr_settled, pr_verify
+from tasks import kinds, pr_answers, pr_carry, pr_escalate, pr_hand_check, pr_moves, pr_pair, pr_rules, pr_settled, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.pr_rules import pr_records
@@ -215,7 +215,7 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
            confirmed: Iterable[Tuple[dict, str]] = (),
            refuted: Iterable[Tuple[dict, str]] = (), extra: Iterable[str] = (),
            reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
-           earlier: Iterable[Tuple[dict, dict]] = ()) -> str:
+           earlier: Iterable[Tuple[dict, dict]] = (), moved: Iterable[str] = ()) -> str:
     """The review's body: what was read, why, the blockers with their quotes,
     the concerns that stand, each unverified concern checked by hand with
     how, each blocker and concern refuted by hand with how, each concern an
@@ -256,6 +256,7 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
     out += extra
     if event == APPROVE and not concerns and not confirmed and not extra:
         out += ["", "No defects found."]
+    out += list(moved)
     return MENTION.sub("&#64;", "\n".join(out))
 
 
@@ -362,7 +363,9 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     replies = _author_replies(gh, number, pull, records, head)
     record.update(pr_answers.answered(proj, records, replies, head))
     sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
-    if lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES:
+    over = lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES
+    cut = pr_moves.plan(proj, record.get("delta_from", base), head) if over else None
+    if over and not cut:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "
                 "Split the change to get a review.")
@@ -375,7 +378,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
                        "question": QUESTION.format(n=number),
                        "earlier": record.get("earlier_findings") or [],
                        **_delta_replies(proj, records, record, replies),
-                       **_unread_first(board, proj, records, record, changed)}
+                       **_unread_first(board, proj, records, record, changed),
+                       **({"moves": cut["payload"]} if cut else {})}
             if sides:
                 out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
                                         sides, caller=f"pr-{number}")
@@ -388,6 +392,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
                 proj.remove_worktree(made, head)
             raise
         record["task_id"] = out["task_id"]
+        if cut:
+            record["moves"] = cut["record"]
         if made:
             record["worktree"] = str(made)
         record.update(_tribunal_shadow(board, proj, number, record, old))
@@ -706,7 +712,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     extra = (pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
              + pr_rules.unread_lines(view, why) + carried)
     record["review"] = _post(gh, proj, number, head, event,
-                             render(view, event, why, show, checked, gone, extra, reread, kept))
+                             render(view, event, why, show, checked, gone, extra, reread, kept,
+                                    moved=pr_moves.lines(record)))
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
     pr_pair.settle(board, record, view)

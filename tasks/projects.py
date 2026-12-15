@@ -47,6 +47,26 @@ class PairRule(NamedTuple):
                 or any(path.startswith(self.paths) for path in changed if self.paths))
 
 
+BUILD_FILES = ("CMakeLists.txt", "*.cmake", "*.pro", "*.pri", "pyproject.toml", "requirements*.txt",
+               "setup.py", "setup.cfg", "package.json", "vcpkg.json", "conanfile.*")
+MOVES_CONTEXT = 10
+MOVES_MIN_BLOCK = 4
+
+
+class MovesRule(NamedTuple):
+    """How a read of a change over the size cap is cut to what moves leave: the build
+    files it keeps whole (globs on the path or the file name), the lines of context kept
+    around where moved code landed, and the fewest substantial lines a moved block has."""
+    build_files: Tuple[str, ...] = BUILD_FILES
+    context: int = MOVES_CONTEXT
+    min_block: int = MOVES_MIN_BLOCK
+
+    def is_build(self, path: str) -> bool:
+        name = path.rsplit("/", 1)[-1]
+        return any(fnmatch.fnmatchcase(path, g) or fnmatch.fnmatchcase(name, g)
+                   for g in self.build_files)
+
+
 STDIO = "stdio"
 
 
@@ -91,6 +111,7 @@ class Project:
     unrun_cancels: Tuple[str, ...] = ()
     pair: Optional[PairRule] = None
     split: Optional[SplitRule] = None
+    moves: Optional[MovesRule] = MovesRule()
     profile: Optional[Path] = None
     claim_minutes: int = CLAIM_MINUTES
     worker_claim_minutes: Tuple[Tuple[str, int], ...] = ()
@@ -348,6 +369,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    unrun_cancels=tuple(entry.get("unrun_cancels", [])),
                    pair=_pair_rule(entry.get("pair"), name),
                    split=_split_rule(entry.get("split"), name),
+                   moves=_moves_rule(entry.get("moves", {}), name),
                    profile=(path.parent / entry["profile"]).resolve()
                    if entry.get("profile") else None,
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
@@ -391,6 +413,23 @@ def _pr_labels(value, name: str) -> Tuple[Tuple[str, str], ...]:
         raise ProjectError(f"project {name!r}: pr_labels names each action's label once, "
                            "apart from safety and abi")
     return tuple((a, value[a]) for a in PR_LABEL_ACTIONS if a in value)
+
+
+def _moves_rule(value, name: str) -> Optional[MovesRule]:
+    """The moves-aware cut of an over-cap read (ADR-0102): false turns it off, an object
+    sets build_files, context and min_block."""
+    if value is False:
+        return None
+    if not isinstance(value, dict) or set(value) - {"build_files", "context", "min_block"}:
+        raise ProjectError(f"project {name!r}: moves takes false or an object of build_files, "
+                           "context and min_block")
+    for key in ("context", "min_block"):
+        if key in value and (isinstance(value[key], bool) or not isinstance(value[key], int)
+                             or value[key] < (0 if key == "context" else 1)):
+            raise ProjectError(f"project {name!r}: moves {key} takes a whole number")
+    return MovesRule(_texts(value.get("build_files", list(BUILD_FILES)), "moves build_files",
+                            name), value.get("context", MOVES_CONTEXT),
+                     value.get("min_block", MOVES_MIN_BLOCK))
 
 
 def _approval_rule(value, name: str) -> Optional[str]:
