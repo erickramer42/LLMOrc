@@ -149,7 +149,7 @@ ending in manual review.
 ## M-58: An Executable Verifier on This Repository's Own Bugs, Pilot
 
 Status: Registered, not run.
-Registered: pending
+Registered: 0574fae51be902b42821463e629a8c96150f5764
 
 Question: does a verifier that runs the change catch known bugs often enough, and fail clean changes rarely enough, to gate an
 approval? The verifier, a board kind not yet built, checks out a head, runs the tests `agent_tools affected` names for the change,
