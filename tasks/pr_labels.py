@@ -80,6 +80,8 @@ def _act(board: Board, proj: Project, gh: GitHub, pull: dict, action: str, name:
     names = dict(proj.pr_labels)
     if action == "release":
         was = held.get(number)
+        if was and not was.startswith("label "):
+            return f"held by hand ({was}), a label cannot release it"
         held.clear()
         held.update(hold(board, proj.name, number, None))
         return f"released the hold ({was})" if was else "no hold was set"

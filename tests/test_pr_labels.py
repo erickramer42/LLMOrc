@@ -130,6 +130,16 @@ class LabelTests(PullTestCase):
         self.watch()
         self.assertEqual(pr_watch.holds(self.board, "demo"), {5: "label pr:hold"})
 
+    def test_a_release_label_lifts_only_a_hold_a_label_set(self):
+        pr_watch.hold(self.board, "demo", 5, "lane D lands first")
+        self.label("release")
+        line, = self.watch()
+        self.assertEqual(line, "#5 held: lane D lands first; label pr:release: held by hand "
+                               "(lane D lands first), a label cannot release it")
+        self.assertEqual((pr_watch.holds(self.board, "demo"), self.fake.removed),
+                         ({5: "lane D lands first"}, [(5, "pr:release")]))
+        self.assertIn("a label cannot release it", self.fake.comments[-1][1])
+
     def test_a_read_label_the_guards_refuse_is_answered_and_taken_off_with_no_read(self):
         def hold():
             pr_watch.hold(self.board, "demo", 5, "lane D lands first")
