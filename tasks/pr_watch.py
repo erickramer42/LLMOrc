@@ -15,6 +15,7 @@ from tasks import (
     pr_labels,
     pr_lane,
     pr_notify,
+    pr_owner_approval,
     pr_pair,
     pr_reapprove,
     pr_repro,
@@ -195,7 +196,15 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
         line = _next(board, proj, gh, number, head)
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
-    return line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
+    return (line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
+            + _signed(board, proj, gh, pull))
+
+
+def _signed(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
+    try:
+        return pr_owner_approval.step(board, proj, gh, pull)
+    except TaskError as exc:
+        return f"; owner approval not read: {exc}"
 
 
 def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:

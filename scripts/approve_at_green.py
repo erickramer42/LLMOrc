@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tasks import pr_hand_check, pr_notify, stop_writes  # noqa: E402
+from tasks import pr_hand_check, pr_notify, pr_owner_approval, stop_writes  # noqa: E402
 from tasks.board import Board, _now  # noqa: E402
 from tasks.pr_github import TOKEN_VAR, Checks, GitHub  # noqa: E402
 from tasks.pr_review import (  # noqa: E402
@@ -33,7 +33,7 @@ from tasks.pr_review import (  # noqa: E402
 from tasks.projects import Project, ProjectError, projects_path  # noqa: E402
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
-RULE_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEnJ2VtxH0Qet8k8k7mVKeD/jYw1NdZ43Bv0/enJyj8o"
+RULE_KEY = pr_owner_approval.PINNED_KEY
 RULE_REPO = ROOT
 SSH_KEYGEN = "ssh-keygen"
 WATCH_INTERVAL_S = 30

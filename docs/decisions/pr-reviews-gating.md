@@ -282,3 +282,17 @@ held for files in part. A finding in those files surfaced only at the fifth head
   COMMENT, as before.
 
 The kind moves to `ld11` (the board keeps `ld10`); `review_rules` `r14`.
+
+## ADR-0108: A Signed Comment Approves One Head
+
+Status: Accepted
+Date: 2026-12-15
+
+A pull request comment approves a head only when its signature verifies against ADR-0063's pinned key; a login alone approves nothing.
+
+- **The comment.** `python scripts/sign_approval.py --repo R --pr N --head SHA --key K` prints the body: the line `approve <repo>#<n> <head>` and its `ssh-keygen -Y sign -n orchestrator-approve` signature. The key's text lives in `tasks/pr_owner_approval.py`; `approve_at_green.py` reads it from there.
+- **The check.** Each pass, `pr-watch` reads the comments of the project's `owner` and the pull request's author, runs `ssh-keygen -Y verify -n orchestrator-approve` on each against the pinned key, then checks that the signed line names this repository, this pull request and the current head. The first that passes is recorded as `<repo>_pr<n>_<head12>.owner_approval.json` (comment, author, signature digest), and the pass line says so once.
+- **Fail closed.** A wrong key or namespace, an edited line, another repository, pull request or commit, a head that moved since signing, an `ssh-keygen` that is missing or fails, and a comment with no signature block record nothing; the newest refusal is on the pass line. One approval per head: a later comment, a copy of the first included, changes no record, and a new head needs a new signature.
+- **Nothing else moves.** No unsigned comment approves anything. The standing rule, the hand check and `approve_at_green.py` read no record yet (ADR-0063); the record is what a later gate reads.
+
+The tests sign with a throwaway keypair, and each refusal is seen to fail with its check removed.

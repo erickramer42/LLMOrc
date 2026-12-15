@@ -134,8 +134,7 @@ python scripts/main_pull.py --when-green --session <inbox>                  # de
 sh scripts/main_ref_guard.sh install [--apply]                           # dry run, or write the main checkout's ref guard hook (ADR-0086)
 python -m tasks pr-hand-check --project <name> --pr <n> --head <sha> --body-file <f> [--blocker "..."]   # record a hand check
 python scripts/approve_at_green.py <n> --head <sha> --body-file <f> --session <inbox>   # detached, after a recorded hand check: approve at green under the signed rule (ADR-0063)
-scripts/aag_launch.ps1 <n> <sha> <body-file> <inbox> [-Project <name>]   # start approve_at_green from a fresh worktree of origin/main
-```
+scripts/aag_launch.ps1 <n> <sha> <body-file> <inbox> [-Project <name>]   # start approve_at_green from a fresh worktree of origin/main; `python scripts/sign_approval.py --repo R --pr N --head SHA --key K` prints a signed approval comment that pr-watch records (ADR-0108)```
 
 Finding numbers in `--refuted` are 0-based; a delta read's earlier
 findings start at 100, side B of two first readers at 200, a scoped full
