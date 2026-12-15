@@ -104,7 +104,7 @@ def _env_routes(name: str, known: tuple) -> tuple:
 SHADOW_ROUTES = ("lumo", "local")
 SHADOW_CHECKERS = _env_routes("LLMORCH_SHADOW_CHECKERS", SHADOW_ROUTES)
 SHADOW_LOCAL_MODEL = os.environ.get("LLMORCH_SHADOW_LOCAL_MODEL") or MODELS["code_reviewer"]
-SHADOW_STEP_BUDGET_S = _env_number("LLMORCH_SHADOW_STEP_BUDGET_S", float, 300.0, 1)
+SHADOW_STEP_BUDGET_S = _env_number("LLMORCH_SHADOW_STEP_BUDGET_S", float, 60.0, 1)
 
 # Prompt composition
 REVIEWER_IMPL_PROMPT = REVIEWER_SYSTEM + IMPL_SCOPE_CLAUSE

@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -264,6 +265,26 @@ class LocalTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+
+    def test_a_pass_spends_60_seconds_on_shadows_unless_set(self):
+        env = {k: v for k, v in os.environ.items() if k != "LLMORCH_SHADOW_STEP_BUDGET_S"}
+        done = subprocess.run([sys.executable, "-c", "import config; print(config.SHADOW_STEP_BUDGET_S)"],
+                              cwd=TESTS.parent, env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout.strip(), "60.0")
+
+    def test_a_pass_starts_no_head_s_shadows_once_the_budget_is_spent(self):
+        calls, ticks = [], iter([0.0, 0.0, 61.0])
+        heads = [{"number": n, "head": f"{n:040d}"} for n in (1, 2)]
+        with tempfile.TemporaryDirectory() as tmp,                 mock.patch.object(config, "SHADOW_CHECKERS", ("local",)),                 mock.patch.object(config, "SHADOW_STEP_BUDGET_S", 60.0),                 mock.patch.object(pr_verify, "shadows_after",
+                                  side_effect=lambda *a: calls.append(a[-1])):
+            board = mock.Mock(dir=Path(tmp) / "tasks")
+            proj = mock.Mock(github="owner/demo")
+            for pull in heads:
+                path = pr_review.record_path(board, "owner/demo", pull["number"], pull["head"])
+                pr_review._save(path, {"review": {"event": REQUEST_CHANGES},
+                                       "hosted": {"items": [{"finding": 0}]}})
+            pr_watch.shadows(board, proj, heads, clock=lambda: next(ticks))
+        self.assertEqual(calls, [60.0])
 
     def test_the_routes_setting_takes_known_routes_once_and_refuses_others(self):
         for raw, want in (("", ()), ("lumo", ("lumo",)), (" local , lumo,local", ("local", "lumo"))):
