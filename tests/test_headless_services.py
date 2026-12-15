@@ -213,7 +213,7 @@ class KeeperShortcut(unittest.TestCase):
             link = str(Path(tmp) / "menu" / "Lumo (keeper).lnk")
             got = keeper_shortcut.create(link, self.EXE, None, True, PY, run)
             self.assertEqual((got["created"], run.call_count), (False, 0))
-            with mock.patch.object(keeper_shortcut.os, "name", "nt"):
+            with mock.patch.object(keeper_shortcut, "WINDOWS", True):
                 got = keeper_shortcut.create(link, self.EXE, None, False, PY, run)
             self.assertTrue(got["created"])
             self.assertTrue(Path(link).parent.is_dir())
@@ -222,7 +222,7 @@ class KeeperShortcut(unittest.TestCase):
         self.assertEqual(argv[-1], got["script"])
 
     def test_a_failed_shell_is_returned_not_raised(self):
-        with mock.patch.object(keeper_shortcut.os, "name", "nt"), tempfile.TemporaryDirectory() as tmp:
+        with mock.patch.object(keeper_shortcut, "WINDOWS", True), tempfile.TemporaryDirectory() as tmp:
             got = keeper_shortcut.create(str(Path(tmp) / "a.lnk"), self.EXE, None, False, PY, mock.Mock(return_value=done(1, err="no COM")))
         self.assertEqual((got["created"], got["why"]), (False, "no COM"))
 

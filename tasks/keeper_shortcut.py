@@ -9,6 +9,7 @@ from typing import Callable, Optional
 from tasks.services_install import RUN_TASKS
 
 SHELL_TIMEOUT_S = 60
+WINDOWS = os.name == "nt"
 
 
 def _quote(text: str) -> str:
@@ -36,7 +37,7 @@ def create(shortcut: str, exe: str, config: Optional[str], dry_run: bool, python
     out = {"shortcut": str(link), "script": text}
     if dry_run:
         return dict(out, created=False)
-    if os.name != "nt":
+    if not WINDOWS:
         return dict(out, created=False, why="a shortcut is made on Windows only")
     link.parent.mkdir(parents=True, exist_ok=True)
     try:
