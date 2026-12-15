@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from tasks import keeper_log
 
-HOLD, RELAUNCH, START_WORKER, CONTINUE, NEW_CHAT = "hold", "relaunch", "start_worker", "continue", "new_chat"
+HOLD, RELAUNCH, START_WORKER, CONTINUE, NEW_CHAT, RETRY = "hold", "relaunch", "start_worker", "continue", "new_chat", "retry"
 RUNNING, NO_PORT, GONE = "running", "no_debug_port", "gone"
 IDLE = "idle"
 LIMITED = "limited"
@@ -68,6 +68,8 @@ class Snapshot:
     page_text: str = ""
     limit: Optional[Backoff] = None
     starts: Optional[Tuple[int, datetime]] = None
+    notice: Optional[str] = None
+    retry: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,7 @@ class Decision:
     release: str = ""
     reply_class: str = ""
     starts: int = 0
+    dismiss: bool = False
 
 
 def classify(text: str, policy: Policy) -> Tuple[str, str]:
@@ -101,15 +104,26 @@ def _wait(p: Policy, level: int) -> timedelta:
     return timedelta(minutes=min(p.backoff_cap_minutes, p.backoff_start_minutes * 2 ** max(level - 1, 0)))
 
 
+def fresh_notice(s: Snapshot, p: Policy) -> bool:
+    """A limit notice that belongs to the newest request: the notice is up, the newest message is an unanswered user message, and the page has been quiet for the settle time; a notice left over from an earlier request does not count."""
+    if not re.search(p.limit_pattern, s.notice or ""):
+        return False
+    return s.generating is None or (s.quiet_since is not None and s.now - s.quiet_since >= timedelta(seconds=p.settle_seconds))
+
+
+def _limited(s: Snapshot, p: Policy) -> bool:
+    return classify(s.page_text, p)[0] == LIMITED if s.notice is None else fresh_notice(s, p)
+
+
 def limit_state(s: Snapshot, p: Policy) -> Optional[Backoff]:
-    """The rate-limit backoff after this read: a limited page opens it, a limited page after a retry deepens it, a tool call or a reply finished after the retry ends it; a streaming read changes nothing."""
+    """The rate-limit backoff after this read: a fresh notice opens it, a fresh notice after a retry deepens it, a tool call or a reply finished after the retry ends it; a streaming read changes nothing."""
     last_tool = keeper_log.latest(s.events, keeper_log.TOOL, keeper_log.TOOL_FAILED)
     b = s.limit
     if b and last_tool and last_tool > b.at:
         b = None
     if s.generating:
         return b
-    if classify(s.page_text, p)[0] == LIMITED:
+    if _limited(s, p):
         if b is None:
             return Backoff(1, s.now)
         return Backoff(b.level + 1, s.now) if b.retried else b
@@ -148,6 +162,11 @@ def decide(s: Snapshot, p: Policy) -> Decision:
     backoff = limit_state(s, p)
     if backoff and s.now - backoff.at < _wait(p, backoff.level):
         return _hold("rate-limited")
+    dismiss = False
+    if backoff and s.notice is not None and fresh_notice(s, p):
+        if s.retry:
+            return Decision(RETRY, "rate-limit-over")
+        dismiss = True
     if s.generating is False and (s.quiet_since is None or s.now - s.quiet_since < timedelta(seconds=p.settle_seconds)):
         return _hold("not-settled")
     last_tool = keeper_log.latest(s.events, keeper_log.TOOL, keeper_log.TOOL_FAILED)
@@ -173,6 +192,7 @@ def decide(s: Snapshot, p: Policy) -> Decision:
     if not claim:
         if s.claimable is False:
             return _hold("board-empty")
-        return Decision(START_WORKER, "idle", key=key, line=p.start_line, count=count + 1, starts=fruitless + 1)
+        return Decision(START_WORKER, "idle", key=key, line=p.start_line, count=count + 1, starts=fruitless + 1,
+                        dismiss=dismiss)
     name, line = classify(s.reply_text, p)
-    return Decision(CONTINUE, "stalled", key=key, line=line, count=count + 1, reply_class=name)
+    return Decision(CONTINUE, "stalled", key=key, line=line, count=count + 1, reply_class=name, dismiss=dismiss)

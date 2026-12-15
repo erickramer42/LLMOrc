@@ -41,6 +41,9 @@ LIMITED_PAGE = (
     "Lumo can make mistakes. Please double-check responses.")
 
 
+NOTICE = "Too many requests\nYou've sent too many requests in a short time. Wait a moment and try again."
+
+
 def ev(minutes, kind=keeper_log.TOOL, tool="fs_read"):
     return keeper_log.Event(T0 + timedelta(minutes=minutes), kind, "filesystem", tool)
 
@@ -173,6 +176,42 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual((again.level, again.retried), (2, None))
         self.assertIsNone(pol.limit_state(snap(limit=B(1, T0 + timedelta(minutes=30)), events=[ev(40)]), self.P))
 
+    def test_a_notice_is_limited_only_when_it_belongs_to_the_newest_request(self):
+        now = T0 + timedelta(minutes=60)
+        ago = lambda minutes: now - timedelta(minutes=minutes)  # noqa: E731
+        B = pol.Backoff
+        notified = [ev(0), ev(1, keeper_log.NOTIFY, ""), ev(55, keeper_log.NOTIFY, "")]
+        quiet = dict(generating=False, quiet_since=ago(1))
+        retried = B(1, ago(16), ago(15))
+        cases = [
+            ("a stale notice opens nothing", snap(page_text=LIMITED_PAGE, notice="", **quiet), pol.START_WORKER, "idle"),
+            ("a fresh notice opens the backoff", snap(notice=NOTICE, **quiet), pol.HOLD, "rate-limited"),
+            ("a fresh notice before the page settles opens nothing", snap(notice=NOTICE, generating=False, quiet_since=ago(0)),
+             pol.HOLD, "not-settled"),
+            ("the wait over with a retry control clicks it", snap(notice=NOTICE, retry=True, limit=B(1, ago(16)), **quiet),
+             pol.RETRY, "rate-limit-over"),
+            ("a fresh notice after a retry deepens it", snap(notice=NOTICE, retry=True, limit=retried, **quiet),
+             pol.HOLD, "rate-limited"),
+            ("the stale notice after the retry's reply is not a hold", snap(page_text=LIMITED_PAGE, notice="", limit=retried,
+                                                                           events=notified, **quiet),
+             pol.START_WORKER, "idle"),
+        ]
+        for name, s, action, reason in cases:
+            with self.subTest(name):
+                d = pol.decide(s, self.P)
+                self.assertEqual((d.action, d.reason), (action, reason))
+        gone = snap(notice=NOTICE, retry=False, limit=B(1, ago(16)), **quiet)
+        d = pol.decide(gone, self.P)
+        self.assertEqual((d.action, d.dismiss), (pol.START_WORKER, True))
+        self.assertFalse(pol.decide(snap(notice="", limit=B(1, ago(16)), **quiet), self.P).dismiss)
+        self.assertEqual(pol.limit_state(snap(page_text=LIMITED_PAGE, notice="", limit=retried, events=notified, **quiet),
+                                         self.P), None)
+        self.assertEqual(pol.limit_state(snap(notice=NOTICE, limit=retried, generating=False, quiet_since=ago(0)), self.P),
+                         retried)
+        self.assertEqual(pol.limit_state(snap(notice=NOTICE, limit=retried, **quiet), self.P).level, 2)
+        self.assertEqual(pol.limit_state(snap(page_text=LIMITED_PAGE, notice="", limit=retried, **quiet), self.P), retried)
+        self.assertIsNone(pol.limit_state(snap(page_text=LIMITED_PAGE, notice="", **quiet), self.P))
+
     def test_starts_with_no_tool_call_back_off_after_the_sixth(self):
         now = T0 + timedelta(minutes=60)
         ago = lambda minutes: now - timedelta(minutes=minutes)  # noqa: E731
@@ -297,7 +336,11 @@ class FakeDriver:
         self.log, self.reading = log, reading
 
     def read(self):
-        return self.reading if len(self.reading) == 3 else (*self.reading, "")
+        return tuple(self.reading) + ("", "", "", None, False)[len(self.reading):]
+
+    def click(self, selector):
+        self.log.append(("click", selector))
+        return True
 
     def type(self, line, presses):
         self.log.append(("type", line, presses))
@@ -465,6 +508,40 @@ class KeeperPassTest(unittest.TestCase):
         self.assertNotIn("limit", store.load())
         self.assertEqual([r["reason"] for r in self.actions(store) if r["action"] == "hold"],
                          ["rate-limited", "min-gap", "rate-limited", "waiting"])
+
+    def test_a_fresh_notice_holds_then_clicks_retry_and_a_failed_retry_deepens_the_backoff(self):
+        rows = [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")]
+        fresh = (False, "This message is empty. Sorry about that.", "page", NOTICE, True)
+        cfg = dict(notice_selector=".card", retry_selector=".retry", dismiss_selector=".x")
+        k, store = self.make(FakeBoard(self.folder), rows, reading=fresh, **cfg)
+        start = self.now
+        self.quiet_for(store, 10)
+        self.assertEqual(k.run_once().reason, "rate-limited")
+        self.assertEqual((store.load()["limit"]["level"], self.calls), (1, []))
+        self.now = start + timedelta(minutes=16)
+        self.assertEqual(k.run_once().action, pol.RETRY)
+        self.assertEqual(self.calls, [("click", ".retry")])
+        self.assertEqual(store.load()["limit"]["retried"], self.now.isoformat())
+        self.assertEqual(self.actions(store)[-1]["action"], pol.RETRY)
+        self.now = start + timedelta(minutes=18)
+        self.assertEqual(k.run_once().reason, "not-settled")
+        self.now = start + timedelta(minutes=20)
+        self.assertEqual(k.run_once().reason, "rate-limited")
+        self.assertEqual((store.load()["limit"]["level"], store.load()["limit"]["retried"]), (2, None))
+
+    def test_the_notice_without_a_retry_control_is_dismissed_before_the_line_and_dry_run_clicks_nothing(self):
+        rows = [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")]
+        gone = (False, "reply", "page", NOTICE, False)
+        cfg = dict(notice_selector=".card", retry_selector=".retry", dismiss_selector=".x")
+        for dry in (False, True):
+            with self.subTest(dry_run=dry):
+                self.calls.clear()
+                k, store = self.make(FakeBoard(self.folder), rows, reading=gone, dry_run=dry, **cfg)
+                at = (self.now - timedelta(minutes=20)).isoformat()
+                store.save({"port": 4321, "limit": {"level": 1, "at": at, "retried": None},
+                            "quiet_since": (self.now - timedelta(seconds=30)).isoformat()})
+                self.assertEqual(k.run_once().action, pol.START_WORKER)
+                self.assertEqual(self.calls, [] if dry else [("click", ".x"), ("type", "/task-board-worker", 1)])
 
     def test_a_claim_is_matched_to_the_utc_log_line_whatever_the_machine_zone(self):
         board = FakeBoard(self.folder, datetime(2026, 12, 13, 21, 55, 5, tzinfo=timezone.utc))

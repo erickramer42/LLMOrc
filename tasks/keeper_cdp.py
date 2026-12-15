@@ -196,6 +196,12 @@ def last_text_script(selector: str) -> str:
 PAGE_TAIL_SCRIPT = "(document.body ? document.body.innerText : '').slice(-600)"
 
 
+def notice_script(notice: str, messages: str, user: str) -> str:
+    return (f"(() => {{ const card = document.querySelector({js(notice)}); if (!card) return ''; "
+            f"const all = document.querySelectorAll({js(messages)}); "
+            f"if (!all.length || !all[all.length - 1].matches({js(user)})) return ''; return card.innerText; }})()")
+
+
 def present_script(selector: str) -> str:
     return f"!!document.querySelector({js(selector)})"
 

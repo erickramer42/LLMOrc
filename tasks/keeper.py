@@ -37,6 +37,11 @@ class Config:
     input_selector: str = "textarea, [contenteditable='true']"
     reply_selector: str = "[data-role='assistant'], [class*='assistant']"
     generating_selector: str = ""
+    notice_selector: str = ""
+    message_selector: str = "[data-message-role]"
+    user_selector: str = "[data-message-role='user']"
+    retry_selector: str = ""
+    dismiss_selector: str = ""
     new_chat_selector: str = ""
     new_chat_url: str = ""
     start_presses: int = 1
@@ -194,13 +199,27 @@ class Driver:
     def _page(self) -> keeper_cdp.Page:
         return keeper_cdp.connect(self.port, self.cfg.page_url_part)
 
-    def read(self) -> Tuple[Optional[bool], str, str]:
+    def read(self) -> Tuple[Optional[bool], str, str, Optional[str], bool]:
+        """Streaming, the last reply, the page's tail, the limit notice (None when no notice selector is set; empty when it is not on the newest request), whether its retry control is up."""
         page = self._page()
         try:
-            gen = (page.evaluate(keeper_cdp.present_script(self.cfg.generating_selector))
-                   if self.cfg.generating_selector else None)
-            return (gen, page.evaluate(keeper_cdp.last_text_script(self.cfg.reply_selector)) or "",
-                    page.evaluate(keeper_cdp.PAGE_TAIL_SCRIPT) or "")
+            cfg = self.cfg
+            gen = page.evaluate(keeper_cdp.present_script(cfg.generating_selector)) if cfg.generating_selector else None
+            reply = page.evaluate(keeper_cdp.last_text_script(cfg.reply_selector)) or ""
+            tail = page.evaluate(keeper_cdp.PAGE_TAIL_SCRIPT) or ""
+            notice = None
+            if cfg.notice_selector:
+                notice = page.evaluate(keeper_cdp.notice_script(cfg.notice_selector, cfg.message_selector,
+                                                                cfg.user_selector)) or ""
+            retry = bool(notice and cfg.retry_selector and page.evaluate(keeper_cdp.present_script(cfg.retry_selector)))
+            return gen, reply, tail, notice, retry
+        finally:
+            page.close()
+
+    def click(self, selector: str) -> bool:
+        page = self._page()
+        try:
+            return bool(selector and page.evaluate(keeper_cdp.click_script(selector)))
         finally:
             page.close()
 
@@ -249,10 +268,10 @@ class Keeper:
     def snapshot(self, state: dict, now: datetime) -> Snapshot:
         events = keeper_log.parse(keeper_log.tail_text(_path(self.cfg.log)), self.cfg.notify_module, self.cfg.log_timezone)
         app = self._app(state)
-        generating, text, page_text = None, "", ""
+        generating, text, page_text, notice, retry = None, "", "", None, False
         if app == keeper_policy.RUNNING and not self._killed():
             try:
-                generating, text, page_text = self.deps.driver(self.cfg, state["port"]).read()
+                generating, text, page_text, notice, retry = self.deps.driver(self.cfg, state["port"]).read()
             except keeper_cdp.CdpError as err:
                 state["read_error"] = str(err)
         return Snapshot(
@@ -263,7 +282,7 @@ class Keeper:
             abandoned=set(state.get("abandoned", [])), last_action=state.get("last_action", ""),
             quiet_since=datetime.fromisoformat(state["quiet_since"]) if state.get("quiet_since") else None,
             claimable=board_claimable(self.board, self.cfg), page_text=page_text, limit=_load_limit(state),
-            starts=_load_starts(state))
+            starts=_load_starts(state), notice=notice, retry=retry)
 
     def _act(self, d: Decision, state: dict) -> Optional[str]:
         """Runs the decision; returns an error text, or None when it worked."""
@@ -280,9 +299,15 @@ class Keeper:
                     except TaskError as err:
                         state.setdefault("notes", []).append(str(err))
                 self.deps.driver(self.cfg, state["port"]).new_chat()
+            elif d.action == keeper_policy.RETRY:
+                if not self.deps.driver(self.cfg, state["port"]).click(self.cfg.retry_selector):
+                    raise keeper_cdp.CdpError(f"no retry control matches {self.cfg.retry_selector!r}")
             else:
+                driver = self.deps.driver(self.cfg, state["port"])
+                if d.dismiss:
+                    driver.click(self.cfg.dismiss_selector)
                 presses = self.cfg.start_presses if d.action == keeper_policy.START_WORKER else 1
-                self.deps.driver(self.cfg, state["port"]).type(d.line, presses)
+                driver.type(d.line, presses)
         except (keeper_cdp.CdpError, OSError, ValueError) as err:
             return f"{type(err).__name__}: {err}"
         return None
@@ -304,7 +329,7 @@ class Keeper:
         error = self._act(d, state)
         self.store.log({"utc": now.strftime(STAMP), "action": d.action, "reason": d.reason, "key": d.key,
                         "line": d.line, "class": d.reply_class, "release": d.release,
-                        "dry_run": self.dry_run, **({"error": error} if error else {})})
+                        "dismiss": d.dismiss, "dry_run": self.dry_run, **({"error": error} if error else {})})
         if not self.dry_run:
             self._record(state, d, now)
         state["last_reason"] = d.reason
@@ -339,9 +364,9 @@ class Keeper:
         state["actions"].append(now.isoformat())
         state["last_action"] = d.action
         nudges = state.setdefault("nudges", {})
+        if d.action in (keeper_policy.START_WORKER, keeper_policy.CONTINUE, keeper_policy.RETRY) and state.get("limit"):
+            state["limit"]["retried"] = now.isoformat()
         if d.action in (keeper_policy.START_WORKER, keeper_policy.CONTINUE):
-            if state.get("limit"):
-                state["limit"]["retried"] = now.isoformat()
             if d.action == keeper_policy.START_WORKER:
                 state["starts"] = {"count": d.starts, "at": now.isoformat()}
             nudges[d.key] = {"count": d.count, "at": now.isoformat()}
@@ -389,7 +414,9 @@ class Keeper:
                 try:
                     out["selectors"] = keeper_cdp.selectors_report(page, {
                         "input": self.cfg.input_selector, "reply": self.cfg.reply_selector,
-                        "generating": self.cfg.generating_selector, "new_chat": self.cfg.new_chat_selector})
+                        "generating": self.cfg.generating_selector, "new_chat": self.cfg.new_chat_selector,
+                        "notice": self.cfg.notice_selector, "retry": self.cfg.retry_selector,
+                        "dismiss": self.cfg.dismiss_selector})
                 finally:
                     page.close()
             except keeper_cdp.CdpError as err:
