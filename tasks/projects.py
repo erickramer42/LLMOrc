@@ -258,6 +258,22 @@ class Project:
         text = self.git("diff", "-M", "--no-color", "--no-ext-diff", base, head, *spec)
         return text, [n for n in names.split("\0") if n], lines, files
 
+    def patch_id(self, base: str, head: str) -> Tuple[str, List[str]]:
+        """git patch-id --stable of the change from base to head, and its
+        changed paths; ProjectError when the change is empty or git fails."""
+        try:
+            diff = subprocess.run(["git", "--no-optional-locks", "-C", str(self.root), "diff",
+                                   "--no-color", "--no-ext-diff", base, head],
+                                  capture_output=True, check=True).stdout
+            out = subprocess.run(["git", "-C", str(self.root), "patch-id", "--stable"],
+                                 input=diff, capture_output=True, check=True).stdout.split()
+        except (subprocess.CalledProcessError, OSError) as exc:
+            raise ProjectError(f"git patch-id failed: {exc}") from None
+        if not diff.strip() or not out:
+            raise ProjectError(f"no change from {base[:12]} to {head[:12]}")
+        names = self.git("diff", "-z", "--name-only", base, head)
+        return out[0].decode("ascii", "replace"), sorted(n for n in names.split("\0") if n)
+
     def dirty(self, checkout: Path, paths: List[str]) -> List[str]:
         if not paths:
             return []

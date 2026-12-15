@@ -27,6 +27,7 @@ from tasks import (
 from tasks.board import CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError
 from tasks.pr_carry import NoCarry
 from tasks.pr_github import GitHub, NotGreen
+from tasks.pr_patch_id import PATCH_ID
 from tasks.pr_reapprove import NotEligible, Resolution
 from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
@@ -324,6 +325,11 @@ def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -
     note = f" ({'; '.join(skipped)})" if skipped else ""
     try:
         out = pr_reapprove.reapprove(board, proj.name, number, gh)
+        if (out.get("carried") or {}).get("rule") == PATCH_ID:
+            what = ("reapproved" if out.get("reapproved_from")
+                    else f"{out['review']['event']} kept, no new read")
+            return (f"{what}: {head[:12]}, carried by patch-id from "
+                    f"{out['carried']['from'][:12]}" + _noted(out) + note)
         return (f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}"
                 + _noted(out) + note)
     except NotGreen as exc:
