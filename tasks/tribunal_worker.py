@@ -70,12 +70,16 @@ def note(changed: List[str], result: dict) -> str:
             "Read from the diff alone: " + ", ".join(f"{p} (part)" for p in changed) + ".")
 
 
-def final_blockers(result: dict) -> List[str]:
+def final_blockers(result: dict) -> Tuple[List[str], List[Optional[dict]]]:
     """The reviewer's blockers in the debate's last round, as its record keeps
-    them: each quoted, verified against the diff and unhedged, as text."""
+    them: each quoted, verified against the diff and unhedged, as text, and
+    each one's repro, or None, in the same order."""
     record = json.loads(Path(result["decision_record_path"]).read_text(encoding="utf-8"))
     rounds = record["outputs"]["round_history"]
-    return list(rounds[-1]["reviewer"].get("blockers") or []) if rounds else []
+    last = rounds[-1]["reviewer"] if rounds else {}
+    blockers = list(last.get("blockers") or [])
+    repros = list(last.get("blocker_repros") or [])
+    return blockers, (repros if len(repros) == len(blockers) else [None] * len(blockers))
 
 
 def fields(blocker: str, sources: dict) -> Optional[dict]:
@@ -104,7 +108,7 @@ def answer(result: dict, diff: str) -> Tuple[Optional[list], str]:
     verdict = result["final_verdict"]
     if verdict in APPROVALS:
         return [], note(diff_paths(diff), result)
-    blockers = final_blockers(result) if verdict == MAX_ROUNDS_VERDICT else []
+    blockers, repros = final_blockers(result) if verdict == MAX_ROUNDS_VERDICT else ([], [])
     if not blockers:
         return None, f"the debate gave no answer to send: {verdict}"
     sources = evidence_sources(diff)
@@ -113,7 +117,8 @@ def answer(result: dict, diff: str) -> Tuple[Optional[list], str]:
         return None, (f"{read.count(None)} of the debate's {len(read)} blockers could not "
                       "be read back as claim, file and quote")
     items = [{"finding": i, "severity": "blocker", **b, "cause_file": b["file"],
-              "cause": b["quote"]} for i, b in enumerate(read)]
+              "cause": b["quote"], **({"repro": repros[i]} if repros[i] else {})}
+             for i, b in enumerate(read)]
     return items, note(diff_paths(diff), result)
 
 

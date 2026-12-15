@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,10 @@ PART_LINES = 600
 FOLLOW_UP_PATHS = ("docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**")
 TEST_PATHS = ("tests/**", "test/**")
 CARRY_PATHS = ("docs/**", "changelog.d/**")
+REPRO_TIMEOUT_S = 120
+REPRO_PASS_S = 300
+REPRO_PER_HEAD = 5
+MAX_REPRO_TIMEOUT_S = 1_800
 
 
 class ProjectError(ValueError):
@@ -65,6 +70,25 @@ class MovesRule(NamedTuple):
         name = path.rsplit("/", 1)[-1]
         return any(fnmatch.fnmatchcase(path, g) or fnmatch.fnmatchcase(name, g)
                    for g in self.build_files)
+
+
+class ReproRule(NamedTuple):
+    """Which commands a blocker's repro may run (ADR-0105): allow and build are
+    token prefixes (a command runs when its tokens start with one of allow's;
+    one that also starts with one of build's needs the quiet GPU), timeout_s
+    bounds one run, pass_s the runs of one watch pass, per_head the runs of
+    one head."""
+    allow: Tuple[Tuple[str, ...], ...]
+    build: Tuple[Tuple[str, ...], ...] = ()
+    timeout_s: int = REPRO_TIMEOUT_S
+    pass_s: int = REPRO_PASS_S
+    per_head: int = REPRO_PER_HEAD
+
+    def allows(self, argv: List[str]) -> bool:
+        return any(argv[:len(p)] == list(p) for p in self.allow)
+
+    def builds(self, argv: List[str]) -> bool:
+        return any(argv[:len(p)] == list(p) for p in self.build)
 
 
 STDIO = "stdio"
@@ -129,6 +153,7 @@ class Project:
     hand_check_blockers: bool = True
     owner: Optional[str] = None
     pr_labels: Tuple[Tuple[str, str], ...] = ()
+    repro: Optional[ReproRule] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -393,7 +418,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    hand_check_blockers=_flag(entry.get("hand_check_blockers", True),
                                              "hand_check_blockers", name),
                    owner=_login(entry.get("owner"), name),
-                   pr_labels=_pr_labels(entry.get("pr_labels"), name))
+                   pr_labels=_pr_labels(entry.get("pr_labels"), name),
+                   repro=_repro_rule(entry.get("repro"), name))
 
 
 PR_LABEL_ACTIONS = ("release", "hold", "reread", "reread_full")
@@ -519,6 +545,38 @@ def _pair_rule(entry, name: str) -> Optional[PairRule]:
     if isinstance(wait, bool) or not isinstance(wait, int) or wait < 1:
         raise ProjectError(f"project {name!r}: pair.wait_minutes takes a whole number, 1 or more")
     return rule._replace(first_read=first, wait_minutes=wait)
+
+
+def _prefixes(value, key: str, name: str) -> Tuple[Tuple[str, ...], ...]:
+    out = []
+    for text in _texts(value, f"repro.{key}", name):
+        try:
+            tokens = tuple(shlex.split(text))
+        except ValueError:
+            tokens = ()
+        if not tokens:
+            raise ProjectError(f"project {name!r}: repro.{key} entry {text!r} is no command prefix")
+        out.append(tokens)
+    return tuple(out)
+
+
+def _repro_rule(entry, name: str) -> Optional[ReproRule]:
+    if entry is None:
+        return None
+    why = (f"project {name!r}: repro takes allow (a non-empty list of command prefixes), "
+           "optional build (command prefixes that need a quiet GPU), timeout_s, pass_s and "
+           "per_head, each a whole number, 1 or more")
+    if not isinstance(entry, dict) or set(entry) - set(ReproRule._fields) or not entry.get("allow"):
+        raise ProjectError(why)
+    numbers = {k: entry.get(k, d) for k, d in (("timeout_s", REPRO_TIMEOUT_S),
+                                               ("pass_s", REPRO_PASS_S),
+                                               ("per_head", REPRO_PER_HEAD))}
+    if any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in numbers.values()):
+        raise ProjectError(why)
+    if numbers["timeout_s"] > MAX_REPRO_TIMEOUT_S:
+        raise ProjectError(f"project {name!r}: repro.timeout_s is at most {MAX_REPRO_TIMEOUT_S}")
+    return ReproRule(_prefixes(entry["allow"], "allow", name),
+                     _prefixes(entry.get("build", []), "build", name), **numbers)
 
 
 def _split_rule(entry, name: str) -> Optional[SplitRule]:

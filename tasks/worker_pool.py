@@ -17,7 +17,7 @@ from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ
 from tasks.projects import ProjectError
 
-POOL_PROMPT_VERSION = "wp6"
+POOL_PROMPT_VERSION = "wp7"
 MAX_CONTEXT_NAMES = 40
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800

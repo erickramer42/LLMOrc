@@ -147,7 +147,7 @@ the change touches from one that is only there for context.
 - **Unchanged.** The switch stays off by default; no measurement has shipped it (M-40: F1 and F4 caught 0 of 8 targets
   against 2 for the control). Turning it on for a pool read waits on a registered measurement.
 
-`POOL_PROMPT_VERSION` is `wp6`: a read with the switch on has a different prompt. `PROMPT_VERSION`, `PACK_FORMAT_VERSION`
+`POOL_PROMPT_VERSION` is `wp7`: a read with the switch on has a different prompt. `PROMPT_VERSION`, `PACK_FORMAT_VERSION`
 and `JUDGE_VERSION` are unchanged.
 
 ## ADR-0102: A Mostly-Moved Pull Request Is Read by Its Unmatched Lines

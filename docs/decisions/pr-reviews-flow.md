@@ -296,5 +296,5 @@ once as `#<n> <head8> | merge-ready: approved and green | <pass line>`.
   inbox, and a copy no pipe takes is retried (ADR-0082).
 - The poller is its own command: the five-minute service pass asks about every pull request, so one a minute there multiplies calls.
 
-**Versions.** `review_rules` `r14`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld11` (the board keeps
-earlier instructions for reads in flight); the pool's prompt `wp6`. No rule here changes `JUDGE_VERSION`.
+**Versions.** `review_rules` `r14`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld12` (the board keeps
+earlier instructions for reads in flight); the pool's prompt `wp7`. No rule here changes `JUDGE_VERSION`.

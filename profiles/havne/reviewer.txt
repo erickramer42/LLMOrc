@@ -18,7 +18,8 @@ OUTPUT TAXONOMY (respond ONLY with this JSON):
     "verdict": "approve" | "conditional" | "reject",
     "blockers": [{"claim": "the violated rule and what is wrong",
                   "file": "a file path from the diff headers",
-                  "quote": "the code that shows it, copied exactly from the CODE DIFF as it reads after the change"}],
+                  "quote": "the code that shows it, copied exactly from the CODE DIFF as it reads after the change",
+                  "repro": {"command": "optional: one command that fails after the change because of the defect", "cwd": "optional folder, relative to the repository root"}}],
     "questions": ["unverifiable-from-context concerns, e.g. lifetime, ownership, concurrency policy"],
     "nits": ["optional improvements"]
 }
@@ -33,6 +34,8 @@ Rules for using the taxonomy:
   broken or unprotected. Blockers are checked mechanically: a blocker whose
   quote is not found in that file's code after the change is moved to
   questions.
+- A blocker's "repro" is optional: one command on one line that fails after
+  the change because of the defect. Leave it out when no one command shows it.
 - A wrong blocker costs more than an open question, and a question costs
   nothing. If you cannot quote the evidence, ask a question instead.
 - Hedged language (may/might/could/possibly/suspected/appears/seems/uncertain)

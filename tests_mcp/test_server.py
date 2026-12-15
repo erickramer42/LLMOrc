@@ -683,6 +683,23 @@ class TaskToolTests(ServerTestCase):
         note = [e for e in logged if e.get("tool") == "submit_result"][-1]["arguments"]["note"]
         self.assertEqual(set(note), {"sha256", "chars"})
 
+    def test_a_blocker_s_repro_is_taken_as_an_object_and_a_malformed_one_is_dropped_not_refused(self):
+        posted = [self.board.submit("large_diff_read", "demo", self.head,
+                                    {"base": self.base})["task_id"] for _ in range(2)]
+        blocker = {"finding": 0, "severity": "blocker", "file": "core/a.cpp",
+                   "quote": "void tick() { if (count < 10) count++; }",
+                   "claim": "tick() stops at 10 and nothing reports the dropped ticks.",
+                   "cause_file": "core/a.cpp", "cause": "int count = 0;"}
+        for task_id, repro, want in ((posted[0], {"command": "python --version", "cwd": "core"},
+                                      {"command": "python --version", "cwd": "core"}),
+                                     (posted[1], {"command": "a\nb"}, None)):
+            _, answered = self.calls(
+                ("claim_task", {"task_id": task_id}),
+                ("submit_result", {"task_id": task_id, "items": [dict(blocker, repro=repro)],
+                                   "note": "Read core/a.cpp (full)."}))
+            self.assertFalse(answered.is_error, answered.content[0].text if answered.content else "")
+            self.assertEqual(answered.structured_content["result"]["blockers"][0].get("repro"), want)
+
     def test_a_delta_read_answers_its_earlier_findings_by_index(self):
         earlier = [{"severity": "concern", "file": "core/a.cpp", "quote": "int count = 0;",
                     "claim": "count never resets."}] * 2

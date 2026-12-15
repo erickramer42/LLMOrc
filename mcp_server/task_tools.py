@@ -15,6 +15,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field
 
+from adjudication import MAX_REPRO_COMMAND, MAX_REPRO_CWD
 from mcp_server.board_code import BoardCode
 from mcp_server.guard import STDIO_CALLER, STDIO_WORKER, current_caller, current_transport, note_audit
 from tasks.kinds import EARLIER_VERDICTS, MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES, VERDICTS
@@ -28,6 +29,16 @@ NAMES = ToolAnnotations(read_only_hint=True, destructive_hint=False,
                         idempotent_hint=False, open_world_hint=False)
 WRITES = ToolAnnotations(read_only_hint=False, destructive_hint=False,
                          idempotent_hint=False, open_world_hint=False)
+
+
+class Repro(BaseModel):
+    """A blocker's command, which fails at the task's commit because of the defect."""
+    command: str = Field(max_length=MAX_REPRO_COMMAND,
+                         description="one command, one line, that fails at the task's commit "
+                                     "because of the defect")
+    cwd: str = Field("", max_length=MAX_REPRO_CWD,
+                     description="optional: the folder to run it in, relative to the repository "
+                                 "root")
 
 
 class AnswerItem(BaseModel):
@@ -63,6 +74,9 @@ class AnswerItem(BaseModel):
     cause: str = Field("", max_length=MAX_TEXT,
                        description="large_diff_read, a blocker: the code that makes the quoted "
                                    "line wrong, copied exactly from that file, whole lines")
+    repro: Repro | None = Field(None, description="large_diff_read, a blocker, optional: one "
+                                                  "command that fails at the task's commit "
+                                                  "because of the defect")
 
 
 def _worker(name: str) -> str:

@@ -64,12 +64,13 @@ class NoCommentsTests(LargeDiffTestCase):
                     bundle = self.board.claim(task_id, f"w-{kind}-{setting}")
                     self.assertEqual(bundle["instructions"], base + line)
                     self.assertEqual(bundle["kind_version"], kinds.KINDS[kind]["version"])
-        self.assertEqual((kinds.SECOND_READ_VERSION, kinds.LARGE_DIFF_READ_VERSION), ("sr4", "ld11"))
+        self.assertEqual((kinds.SECOND_READ_VERSION, kinds.LARGE_DIFF_READ_VERSION), ("sr4", "ld12"))
 
     def test_a_task_posted_under_the_earlier_versions_reads_them_without_the_line(self):
         self.forbid("forbidden")
         for kind, version, base in (("second_read", "sr3", kinds.SECOND_READ_INSTRUCTIONS),
-                                    (LD, "ld9", kinds.LARGE_DIFF_READ_INSTRUCTIONS)):
+                                    (LD, "ld9", kinds.LD11_INSTRUCTIONS),
+                                    (LD, "ld11", kinds.LD11_INSTRUCTIONS)):
             self.assertEqual(kinds.spec(kind, version)["instructions"], base)
             self.assertEqual(kinds.spec(kind, version)["version"], version)
 

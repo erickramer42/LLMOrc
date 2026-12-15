@@ -140,3 +140,17 @@ The hosted check (ADR-0091) costs about $0.03 a blocker. Lumo costs nothing and 
 - **Versions.** Rows carry `sh1`. No prompt, template or judge changes: the hosted rows, the review and the local reader are as before, so `PROMPT_VERSION` and `JUDGE_VERSION` stay.
 
 **Costs.** With `local` on, a pass ends up to the shadow budget plus one blocker's calls later, which can push the next pass's posts back by as much, about a minute by default; the shadows unload the models they used when they end. Lumo reads a check per blocker on top of its reads. Whether a cheap route ships is a registered measurement's call, its prediction committed before the setting is turned on.
+
+## ADR-0105: A Blocker May Carry a Repro the Board Runs at the Head, in Shadow
+
+Status: Accepted
+Date: 2026-12-15
+
+A blocker is demonstrable when one command fails at the head because of its defect. A blocker may carry such a command; the board runs it and records whether it fails, so a later measurement can decide whether a passing repro predicts a false blocker. No result changes a verdict, a hold or a post, and a project with no `repro` rule runs nothing.
+
+**Decision.**
+
+- **Shape.** `repro` is `{command, cwd?}`: a one-line command and a folder relative to the repository root. It is optional on a blocker of `large_diff_read` (`ld12`; the board keeps `ld11`) and of the tribunal reviewer (prompt `v11.2-blocker-repro`, kept beside the blockers as `blocker_repros`; the pool's prompt is `wp7`). A malformed repro is dropped and the blocker stands as before. No check reads it, and the judge reads a blocker as if it had none, so `JUDGE_VERSION` stays; the tribunal worker sends it on with the blocker it reads back.
+- **Rule.** A project's `repro` in projects.json gives `allow` (command prefixes, matched by tokens), `build` (prefixes that also need a quiet GPU), `timeout_s` (120), `pass_s` (300, the runs one pr-watch pass starts) and `per_head` (5). A command that does not start with an allowed prefix, has shell syntax, or names a folder outside the repository is `refused` and never started. The allowlist bounds the entry points only: an allowed test command runs the pull request's own code, so it names what the project runs on any head.
+- **Runner.** `repro_runner.run(project, rule, head, command, cwd)` makes a worktree at the head, runs the argument list with no shell and removes the worktree, and gives `fails` (nonzero exit), `passes`, `timeout`, `refused` or `error`, with the exit, the last 4,000 characters of output, the wall time and `network`. It never raises. The environment drops secrets and the Python path, points proxies nowhere and hides the GPU; a Linux host with `unshare` also gives it no network (`netns`, else `env`). A build command runs inside the GPU guard of ADR-0088 without waiting, and a busy GPU is a `refused` with `retry`. M-58's verifier reuses it.
+- **pr-watch.** After a pass's steps, each open head's done reads give their blockers' repros, run once each under `per_head` and `pass_s`; an `error` or a busy refusal is tried at most three times. The rows are kept in the head's record under `repro` and appended to `worker_pool/<project>.repros.jsonl` beside the board; a failure in either is the entry's `error`.

@@ -17,6 +17,7 @@ from tasks import (
     pr_notify,
     pr_pair,
     pr_reapprove,
+    pr_repro,
     pr_reread,
     pr_review,
     pr_settle,
@@ -84,15 +85,16 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     lines += _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
     lines += _closed_labels(board, proj, gh)
     shadows(board, proj, pulls)
+    lines += repros(board, proj, pulls)
     return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
 
 
-def _shadow_saver(path: Path, record: dict) -> Callable[[], None]:
-    """Writes the record's shadow entry into the record as it is on disk now,
+def _entry_saver(path: Path, record: dict, key: str = "shadow") -> Callable[[], None]:
+    """Writes the record's entry under key into the record as it is on disk now,
     so a shadow never undoes what another pass wrote meanwhile."""
     def save() -> None:
         fresh = json.loads(path.read_text(encoding="utf-8"))
-        pr_review._save(path, {**fresh, "shadow": record["shadow"]})
+        pr_review._save(path, {**fresh, key: record[key]})
     return save
 
 
@@ -114,7 +116,29 @@ def shadows(board: Board, proj: Project, pulls: List[dict],
         except (OSError, ValueError):
             continue
         if record.get("review") and (record.get("hosted") or {}).get("items"):
-            pr_verify.shadows_after(board, proj, record, _shadow_saver(path, record), left)
+            pr_verify.shadows_after(board, proj, record, _entry_saver(path, record), left)
+
+
+def repros(board: Board, proj: Project, pulls: List[dict],
+           clock: Callable[[], float] = time.monotonic) -> List[str]:
+    """After every pull request's step of a pass, the repro of each blocker a read of an open head
+    holds (ADR-0105), when the project's repro rule allows commands, within the rule's pass
+    budget; shadow only: no result changes a verdict, a hold or a post."""
+    if proj.repro is None:
+        return []
+    started, lines = clock(), []
+    for pull in pulls:
+        if clock() - started >= proj.repro.pass_s:
+            break
+        path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+        try:
+            record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError):
+            continue
+        if record.get("task_id"):
+            lines += [f"#{pull['number']} {line}" for line in
+                      pr_repro.step(board, proj, record, _entry_saver(path, record, "repro"), clock)]
+    return lines
 
 
 def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = None,

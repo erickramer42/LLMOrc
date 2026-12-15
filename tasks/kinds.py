@@ -16,6 +16,8 @@ import hashlib
 import re
 from typing import Dict, List, Optional, Tuple
 
+from adjudication import normalize_repro
+
 MAX_FINDINGS = 100
 MAX_FILES = 50  # files a submitter adds beyond the findings' own
 MAX_TEXT = 20_000
@@ -61,7 +63,7 @@ and refute it only with code that shows it is wrong.
 """
 
 LARGE_DIFF_READ = "large_diff_read"
-LARGE_DIFF_READ_VERSION = "ld11"
+LARGE_DIFF_READ_VERSION = "ld12"
 NO_COMMENTS = (
     "\nThis project forbids code comments. Never ask for a comment to be added: evidence\n"
     "goes in the pull request body or an ADR, never a code comment.\n")
@@ -140,13 +142,26 @@ alone.
 """
 LD8_INSTRUCTIONS = LD7_INSTRUCTIONS + REPLIES_PARAGRAPH
 
-LARGE_DIFF_READ_INSTRUCTIONS = LD7_INSTRUCTIONS + """
+SHARED_PARAGRAPH = """
 If the task names a part after part 1, the files every read of this
 project lists are under shared, not under files: part 1 lists them under
 files. Read each at its read_from path unless you read it for part 1 of
 this read. A quote from one of them gives its path as listed under
 shared.
-""" + REPLIES_PARAGRAPH
+"""
+LD11_INSTRUCTIONS = LD7_INSTRUCTIONS + SHARED_PARAGRAPH + REPLIES_PARAGRAPH
+CAUSE_ROW = """\
+  cause       for a blocker, the code that makes the quoted line wrong, copied
+              exactly from that file as the quote is
+"""
+REPRO_ROW = """\
+  repro       for a blocker, optional: one command that fails at this task's
+              commit because of the defect, as {"command": "...", "cwd": "..."}
+              with cwd optional, relative to the repository root; the board
+              runs it. Leave it out when no one command shows the defect
+"""
+LARGE_DIFF_READ_INSTRUCTIONS = (LD7_INSTRUCTIONS.replace(CAUSE_ROW, CAUSE_ROW + REPRO_ROW, 1)
+                                + SHARED_PARAGRAPH + REPLIES_PARAGRAPH)
 
 LD6_INSTRUCTIONS = """\
 Large diff read. Review the change from this task's base commit to its
@@ -521,7 +536,8 @@ def large_diff_item(item, payload: dict) -> Tuple[Optional[dict], Optional[str]]
     if not all(isinstance(v, str) and len(v) <= MAX_TEXT and v.strip() for v in cause.values()):
         return None, ("a blocker needs a cause_file and a cause, each text: the code that "
                       "makes the quoted line wrong, from a changed file")
-    return {**out, **cause}, None
+    repro = normalize_repro(item.get("repro"))
+    return {**out, **cause, **({"repro": repro} if repro else {})}, None
 
 
 def ld5_item(item, payload: dict) -> Tuple[Optional[dict], Optional[str]]:
@@ -616,8 +632,9 @@ KINDS = {SECOND_READ: {"version": SECOND_READ_VERSION,
                            "result": large_diff_result,
                            "row": lambda task: {"changed_lines": task["diff"]["changed_lines"]},
                            "diff": True, "note": True,
-                           "kept": {"ld10": {"instructions": LARGE_DIFF_READ_INSTRUCTIONS},
-                                    "ld9": {"instructions": LARGE_DIFF_READ_INSTRUCTIONS},
+                           "kept": {"ld11": {"instructions": LD11_INSTRUCTIONS},
+                                    "ld10": {"instructions": LD11_INSTRUCTIONS},
+                                    "ld9": {"instructions": LD11_INSTRUCTIONS},
                                     "ld5": {"instructions": LD5_INSTRUCTIONS,
                                             "item": ld5_item, "checked": ld5_checked},
                                     "ld6": {"instructions": LD6_INSTRUCTIONS},
