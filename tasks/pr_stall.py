@@ -154,5 +154,5 @@ def _stalled(board: Board, project: str, since: str, now: datetime, run) -> List
         return [f"{head}; scheduled task {name!r} was rerun for it and no pass has finished"]
     lines = _recover(board, project, name, since, now, run)
     stamp = now.isoformat(timespec="seconds")
-    pr_service.append_log(pr_service.paths(board, project).log, [f"{stamp} {l}" for l in lines])
+    pr_service.append_log(pr_service.paths(board, project).log, [f"{stamp} {line}" for line in lines])
     return [lines[0][len("stall: "):]]

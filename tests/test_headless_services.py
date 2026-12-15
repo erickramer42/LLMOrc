@@ -79,7 +79,7 @@ class ServiceTasks(unittest.TestCase):
         run = mock.Mock(return_value=done(0, "SUCCESS: created"))
         lines = services_install.install(False, PY, run=run)
         run.assert_not_called()
-        self.assertEqual(len([l for l in lines if l.startswith("schtasks /Create /F /TN")]), 2)
+        self.assertEqual(len([line for line in lines if line.startswith("schtasks /Create /F /TN")]), 2)
         written = {}
 
         def read_xml(argv, **kw):
@@ -139,7 +139,7 @@ class GpuHold(unittest.TestCase):
         for exc in (KeyError("run failed"), KeyboardInterrupt()):
             sched = Scheduler()
             with self.subTest(exc=type(exc).__name__), self.assertRaises(type(exc)):
-                self.hold(sched, body=lambda: (_ for _ in ()).throw(exc))
+                self.hold(sched, body=lambda e=exc: (_ for _ in ()).throw(e))
             self.assertEqual(sched.verbs()[-2:], ["/Change/ENABLE", "/Run"])
 
     def test_a_task_that_cannot_be_held_is_never_enabled_and_says_why(self):
