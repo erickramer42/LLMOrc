@@ -40,6 +40,8 @@ from agent_tools import (  # noqa: E402
     precheck,
     precheck_hook,
     prs,
+    prune,
+    prune_install,
     pytest_log,
     release,
     release_plan,
@@ -814,6 +816,28 @@ def lanes_command(args) -> int:
     return 0
 
 
+def prune_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        if args.install:
+            print("\n".join(prune_install.describe(proj.name)))
+            return 0
+        answer = prune.plan(proj, only=args.branch)
+        lines = prune.describe(answer, args.apply)
+        failed = 0
+        if args.apply:
+            done, failed = prune.apply(answer)
+            lines += done
+            prune.log(proj.name, done)
+    except (prune.PruneError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
+        print(f"cannot prune: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
+    print("\n".join(lines))
+    return 1 if failed else 0
+
+
 def round_command(args) -> int:
     try:
         proj = review.project(args.project)
@@ -857,7 +881,7 @@ def dispatch(args) -> int:
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "owner": owner_command, "adr-next": adr_next_command,
-            "lane-status": lane_status_command, "lanes": lanes_command,
+            "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
             "round": round_command}[args.command](args)
 
 

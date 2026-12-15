@@ -161,6 +161,13 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                       "precheck, pull request and CI, read only")
     la.add_argument("--project", help="the projects.json project (default: the one with github)")
     la.add_argument("--all", action="store_true", help="every worktree no lane holds, the quiet ones too")
+    pr = sub.add_parser("prune", help="Worktrees and local branches whose pull request is merged or closed, "
+                                      "or detached claim leftovers: a dry run with the reason for each keep, "
+                                      "--apply removes them; --install prints the nightly task and a land hook")
+    pr.add_argument("--project", help="the projects.json project (default: the one with github)")
+    pr.add_argument("--apply", action="store_true", help="remove each worktree and delete each branch the dry run lists")
+    pr.add_argument("--branch", help="only this branch")
+    pr.add_argument("--install", action="store_true", help="print the nightly scheduled task and the land hook line; registers nothing")
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")
