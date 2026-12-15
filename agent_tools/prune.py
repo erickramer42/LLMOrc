@@ -119,8 +119,8 @@ def _unpushed(root, head: str, pull: dict | None, run) -> bool:
     return not _git(root, ["for-each-ref", "--contains", head, "--format=%(refname)", "refs/remotes"], run).strip()
 
 
-def _tag(branch: str | None, day: str) -> str:
-    return f"{TAG_PREFIX}{branch}-{day}" if branch else ""
+def _tag(name: str, day: str) -> str:
+    return f"{TAG_PREFIX}{name}-{day}"
 
 
 def _detached_state(trees_pulls: list[dict], head: str) -> tuple[str, dict | None]:
@@ -170,8 +170,8 @@ def _worktree(tree, grouped, found, protected, marks, holders, root, day, run) -
 
     def verdict(act: bool, reason: str, pull: dict | None = None) -> Item:
         tag = ""
-        if act and tree.branch and _unpushed(root, tree.head, pull, run):
-            tag = _tag(tree.branch, day)
+        if act and _unpushed(root, tree.head, pull, run):
+            tag = _tag(label, day)
         return Item("worktree", label, tree.path, tree.branch, tree.head, act, reason, tag)
 
     if tree.prunable:

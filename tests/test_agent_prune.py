@@ -169,6 +169,24 @@ class PlanTests(Case):
         self.pulls = [pull(5, "feat/y", "OPEN", head)]
         self.assertEqual(self.by_name(self.plan())["board-claim-1"].reason, "pull request #5 is open at its head")
 
+    def test_a_detached_leftover_with_an_unpushed_commit_is_tagged_then_removed(self):
+        head = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "worktree", "add", "-q", "--detach", str(self.dir / "board-claim-1"), head)
+        lost = self.dir / "agent-3"
+        git(self.root, "worktree", "add", "-q", "--detach", str(lost), head)
+        (lost / "work.txt").write_text("work", encoding="utf-8")
+        git(lost, "add", "-A")
+        git(lost, "commit", "-qm", "work")
+        tip = git(lost, "rev-parse", "HEAD")
+        self.pulls = []
+        items = self.by_name(self.plan())
+        self.assertEqual((items["board-claim-1"].act, items["board-claim-1"].tag), (True, ""))
+        self.assertEqual((items["agent-3"].act, items["agent-3"].tag), (True, f"prune/agent-3-{DAY}"))
+        done, failed = prune.apply(self.plan(), self.gh)
+        self.assertEqual(failed, 0)
+        self.assertEqual(git(self.root, "rev-parse", f"prune/agent-3-{DAY}"), tip)
+        self.assertEqual(self.worktrees(), 1)
+
     def test_the_main_checkout_and_the_branch_filter(self):
         self.branch("feat/a")
         self.branch("feat/b")
