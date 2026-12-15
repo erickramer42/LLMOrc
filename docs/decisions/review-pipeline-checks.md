@@ -102,7 +102,7 @@ Date: 2026-12-13
 
 **Fails toward the blocker.** Every unknown keeps a blocker: no named state, a file not read, a function of a file without Qt (no GUI role), a name the index and the changed files do not define. A gate never approves on its own; it moves a blocker to the questions, so a round whose blockers are all gated can converge with open questions. A gate goes on by default only when a measurement ships it.
 
-**Limits.** The map covers the changed files only, so a callback registered in another file is not seen. A race claimed between two GUI accesses of state a worker also uses stands. The vote multiplies the reviewer's calls per round by `k`. On M-53's held-out records G1 and G2 together raise the valid share from 43% to 55% and lose no valid blocker; the vote reaches 83% and loses 6 of 30, so it stays off.
+**Limits.** The map covers the changed files only, so a callback registered in another file is not seen. A race claimed between two GUI accesses of state a worker also uses stands. The vote multiplies the reviewer's calls per round by `k`. On M-53's held-out records G1 and G2 together raise the valid share from 43% to 55% and lose no valid blocker; the vote reaches 83% and loses 6 of 30, so it stays off. The offline replay (`eval_harness.replay`) judges the reviewer's blockers as stored and leaves gated ones out of every variant, so it does not re-judge them; its report counts them per record and in total, and prints 0 when there are none.
 
 ## ADR-0091: A Hosted Check of Each Stored Blocker, Off by Default
 

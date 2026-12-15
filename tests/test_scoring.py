@@ -64,7 +64,8 @@ class EvalScoringTests(unittest.TestCase):
 
 
 def round1_record(record_id, blockers, diff=ROUND1_DIFF, attempts=(0,),
-                  failed=False, questions=(), hedge_demoted=0, evidence_demoted=0):
+                  failed=False, questions=(), hedge_demoted=0, evidence_demoted=0,
+                  gate_demoted=0):
     """A minimal decision record: round 1's reviewer, its telemetry and
     the diff hash. attempts=None leaves telemetry out (pre-v5.2)."""
     reviewer = (failure_result("x") if failed
@@ -73,6 +74,8 @@ def round1_record(record_id, blockers, diff=ROUND1_DIFF, attempts=(0,),
     first_round = {"round": 1, "reviewer": reviewer,
                    "evidence_demotions": {"reviewer_demoted": evidence_demoted},
                    "hedge_demotions": {"reviewer_demoted": hedge_demoted}}
+    if gate_demoted:
+        first_round["gate_demotions"] = {"reviewer_demoted": gate_demoted}
     if attempts is not None:
         first_round["telemetry"] = {"reviewer": [{"attempt": a} for a in attempts]}
     return {"metadata": {"debate_id": record_id, "prompt_version": "v",
@@ -317,6 +320,47 @@ class ReplayTests(unittest.TestCase):
             "m_count races", "no such line in the diff")
         out = replay.replay([("p", rec)], REPLAY_DIFF, labels, n=1, k=1)
         self.assertEqual(out["mismatches"], [("r1", "#1", None, "evidence")])
+
+    def test_replay_counts_the_gated_blockers_it_leaves_out(self):
+        stored = flat("m_count is read on the worker thread", GATE_LINE)
+        hedged = flat("m_dropped might race", "m_dropped.fetch_add(1);")
+        labels = {"records": {"g": {"set": "s", "labels": {"#1": "race", "#h1": "other-fp"}},
+                              "n": {"set": "s", "labels": {"#1": "race"}}}}
+        gated = round1_record("g", [stored], diff=REPLAY_DIFF, evidence_demoted=0,
+                              questions=["gated one?", "gated two?", hedged],
+                              hedge_demoted=1, gate_demoted=2)
+        plain = round1_record("n", [stored], diff=REPLAY_DIFF)
+        out = replay.replay([("a", gated), ("b", plain)], REPLAY_DIFF, labels, n=1, k=1)
+        self.assertEqual((out["gated"], out["gated_total"]), ({"g": 2, "n": 0}, 2))
+        self.assertEqual(out["mismatches"], [])
+        self.assertEqual(out["unlabeled"], [])
+        self.assertEqual(out["results"]["j7"]["pooled"]["blockers_per_review"], 1)
+        none = replay.replay([("b", plain)], REPLAY_DIFF, labels, n=1, k=1)
+        self.assertEqual((none["gated"], none["gated_total"]), ({"n": 0}, 0))
+        for result, total, lines in ((out, 2, ["  g: 2"]), (none, 0, [])):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                replay.print_report(result)
+            text = buf.getvalue().splitlines()
+            line = (f"{total} gated blockers (j12/j14 gates) left out of every variant: "
+                    f"not re-judged")
+            self.assertEqual(text.count(line), 1)
+            at = text.index(line)
+            self.assertEqual(text[at + 1:at + 1 + len(lines)], lines)
+        with tempfile.TemporaryDirectory() as tmp:
+            diff_path = Path(tmp) / "x.diff"
+            diff_path.write_text(REPLAY_DIFF, encoding="utf-8")
+            manifest = {"fixtures": [{"id": "fx", "kind": "clean", "diff_path": diff_path}]}
+            corpus = replay.replay_corpus([("a", gated), ("b", plain)], manifest,
+                                          {"valid": [], "records": {
+                                              "g": {"labels": {"#1": [], "#h1": []}},
+                                              "n": {"labels": {"#1": []}}}}, n=1, k=1)
+        self.assertEqual((corpus["gated"], corpus["gated_total"]), ({"g": 2, "n": 0}, 2))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            replay.print_corpus_report(corpus)
+        self.assertIn("2 gated blockers (j12/j14 gates) left out of every variant: not re-judged",
+                      buf.getvalue())
 
     def test_removed_variants_accept_pre_change_quotes_as_registered(self):
         # ADR-0002, fifteenth measurement: a quote of a removed line fails

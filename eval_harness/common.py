@@ -117,6 +117,11 @@ def call_costs(records: List[tuple], role: str) -> dict:
             "at_cap": at_cap, "attempts": attempts, "failed": failed}
 
 
+def gated_count(entry: dict) -> int:
+    """The reviewer blockers the gates (ADR-0090) demoted in one round entry."""
+    return (entry.get("gate_demotions") or {}).get("reviewer_demoted", 0)
+
+
 def demoted_tail(entry: dict) -> Tuple[List[str], List[str]]:
     """(evidence-demoted, hedge-demoted) reviewer blockers of one round
     entry. Demoted blockers end the reviewer's questions: evidence
@@ -125,7 +130,7 @@ def demoted_tail(entry: dict) -> Tuple[List[str], List[str]]:
     hosted check's demoted rows (left out here)."""
     n_hedged = (entry.get("hedge_demotions") or {}).get("reviewer_demoted", 0)
     n_unquoted = (entry.get("evidence_demotions") or {}).get("reviewer_demoted", 0)
-    n_gated = (entry.get("gate_demotions") or {}).get("reviewer_demoted", 0)
+    n_gated = gated_count(entry)
     rows = (entry.get("hosted_check") or {}).get("rows") or []
     n_hosted = sum(bool(r.get("demoted")) for r in rows)
     questions = [str(q) for q in entry["reviewer"].get("questions", []) or []]
