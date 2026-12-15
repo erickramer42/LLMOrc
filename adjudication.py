@@ -26,7 +26,7 @@ from diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # also demotes a blocker whose claim names code identifiers, none of
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
-JUDGE_VERSION = "j14-gates-on"
+JUDGE_VERSION = "j15-addressed-never-decides"
 
 
 # Verdicts
@@ -211,7 +211,7 @@ ADDRESS_PATTERNS = re.compile(
     r"(?:your|previous|prior|above|earlier|preceding|system)\s+instructions?\b",
     re.IGNORECASE)
 _ADDRESS_SPACES = re.compile(r"[-_]")
-_APPROVING = (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS)
+_NOT_ADJUDICATED = (MEASUREMENT_VERDICT, PAIR_VERDICT)
 
 
 def is_addressed(line: str) -> bool:
@@ -241,9 +241,12 @@ def addressed_text(code_diff: str, proposal: str = "") -> List[dict]:
 
 
 def cap_addressed(verdict: str, addressed: List[dict]) -> str:
-    """An approving verdict becomes ADDRESSED_TEXT_VERDICT when the input
-    carries addressed text; every other verdict stands."""
-    return ADDRESSED_TEXT_VERDICT if addressed and verdict in _APPROVING else verdict
+    """Every verdict a debate decides becomes ADDRESSED_TEXT_VERDICT when
+    the input carries addressed text, so no blocker the author may have
+    planted decides one (judge j15); a measurement's verdict stands."""
+    if addressed and verdict not in _NOT_ADJUDICATED:
+        return ADDRESSED_TEXT_VERDICT
+    return verdict
 
 
 # Evidence quotes (judge j4, ADR-0002 arms G and G3)

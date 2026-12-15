@@ -99,7 +99,8 @@ Nothing is cached: a review is one sample of a nondeterministic process.
    then end in manual review; oversized input is refused before any call.
 5. **Reviewed code is fenced as data** under a mark hashed from the input.
    Text the author addresses to the reviewer is never a blocker's only
-   evidence, and a debate whose input carries it never approves (j11).
+   evidence (j11), and a debate whose input carries it ends in manual
+   review whatever its blockers (j15).
 6. **Retrieval gives facts, and the diff stays authoritative:** entries
    the diff removes are omitted and named, and a review warns when the
    index came from another base.

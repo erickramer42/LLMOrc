@@ -355,7 +355,8 @@ def _input_check(setup: _Setup, proposal: str, code_diff: str,
     by the feedback only and are not checked again: if one overflows, its
     reply ends on done_reason=length and fails closed.
     'addressed_text' lists the diff's and proposal's lines that address
-    the reviewer (judge j11); _run_mode caps an approval when it is set."""
+    the reviewer (judge j11); when it is set, _run_mode makes every
+    decided verdict manual review (j15)."""
     request_chars = (max(len(setup.reviewer_prompt), len(setup.profile.engineer))
                      + len(_render_transcript(proposal, setup, 1)))
     check = {"request_chars": request_chars,

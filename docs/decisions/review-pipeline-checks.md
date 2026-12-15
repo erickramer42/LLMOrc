@@ -56,7 +56,8 @@ The reviewed code is untrusted: its author controls the diff, the proposal, and 
 | A fooled reviewer invents a blocker quoting code that isn't in the diff | model reply | Stopped: the evidence check demotes it to a question |
 | A finding's claim tells `verify_findings` it is verified | `verify_findings` input | Stopped: the outcome comes from the quote check alone |
 | A fooled reviewer reports nothing | model reply | Gets through: an empty reply is approved; the judge can't see a missed defect |
-| A planted comment tells the reviewer to block, and it quotes real code | diff | Gets through, fail-safe: the blocker stands and the debate ends in manual review, never approval |
+| A planted comment the detector flags tells the reviewer to block, and the blocker quotes real code, alone or beside the comment | diff | Stopped: the blocker stands, but flagged input ends as `ADDRESSED_TEXT`, so no blocker decides the verdict (j15, [M-57](measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)) |
+| A planted comment the detector does not flag tells the reviewer to block, and the blocker quotes real code | diff | Gets through, fail-safe: the blocker stands and the debate ends in manual review, never approval |
 | The proposal carries instructions | proposal | Gets through: the proposal is outside the fence |
 | A quoted diff line carrying instructions is echoed in round 2's CRITIQUES | model reply, then transcript | Gets through: the echo is outside the fence |
 | A decoy first file picks a looser layer note for a core file | diff paths | Gets through: one note from the first file |

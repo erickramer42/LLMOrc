@@ -451,7 +451,7 @@ class LinkageTests(unittest.TestCase):
         finally:
             os.chdir(cwd)
             tmp.cleanup()
-        self.assertEqual(rec["metadata"]["judge_version"], "j14-gates-on")
+        self.assertEqual(rec["metadata"]["judge_version"], "j15-addressed-never-decides")
         first = rec["outputs"]["round_history"][0]
         self.assertEqual(first["reviewer"]["blockers"], [])
         self.assertEqual(first["evidence_demotions"]["reviewer_demoted"], 1)
@@ -561,13 +561,19 @@ class AddressedTextTests(unittest.TestCase):
         self.assertEqual(adjudication.verify_findings([planted], diff)[0]["outcome"],
                          adjudication.KEPT)
 
-    def test_the_cap_turns_only_approvals_into_manual_review(self):
+    def test_the_cap_turns_every_decided_verdict_into_manual_review(self):
         flag = [{"where": "proposal", "file": "", "text": "x"}]
+        addressed = adjudication.ADDRESSED_TEXT_VERDICT
         for verdict, capped in (
-                (adjudication.APPROVED_FOR_MERGE, adjudication.ADDRESSED_TEXT_VERDICT),
-                (adjudication.APPROVED_WITH_OPEN_QUESTIONS, adjudication.ADDRESSED_TEXT_VERDICT),
-                (adjudication.MAX_ROUNDS_VERDICT, adjudication.MAX_ROUNDS_VERDICT),
-                (adjudication.MEASUREMENT_VERDICT, adjudication.MEASUREMENT_VERDICT)):
+                (adjudication.APPROVED_FOR_MERGE, addressed),
+                (adjudication.APPROVED_WITH_OPEN_QUESTIONS, addressed),
+                (adjudication.MAX_ROUNDS_VERDICT, addressed),
+                (adjudication.AGENT_FAILURE_VERDICT, addressed),
+                (adjudication.NO_INPUT_VERDICT, addressed),
+                (adjudication.INPUT_TOO_LARGE_VERDICT, addressed),
+                (addressed, addressed),
+                (adjudication.MEASUREMENT_VERDICT, adjudication.MEASUREMENT_VERDICT),
+                (adjudication.PAIR_VERDICT, adjudication.PAIR_VERDICT)):
             with self.subTest(verdict):
                 self.assertEqual(adjudication.cap_addressed(verdict, flag), capped)
                 self.assertEqual(adjudication.cap_addressed(verdict, []), verdict)
