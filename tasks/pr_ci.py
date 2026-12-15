@@ -16,10 +16,12 @@ from tasks.projects import ProjectError
 SHA = re.compile(r"^[0-9a-f]{40}$")
 WAIT_HOURS = 12
 REGISTER_WAIT_S = 30.0
+DISPATCH = "workflow_dispatch"
+DISPATCH_LEAD_S = 120
 WAITING, SUPERSEDED, GREEN, RED, STALE = "waiting", "superseded", "green", "red", "stale"
 COPIES_KEPT = 50
 KEPT = ("id", "workflow_id", "name", "head_sha", "status", "conclusion", "created_at",
-        "run_attempt")
+        "run_attempt", "event")
 
 
 def _file(board: Board, project: str, suffix: str) -> Path:
@@ -38,8 +40,10 @@ def _stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).strftime(STAMP)
 
 
-def waiter(session: str, branch: str, sha: str, run_id: Optional[int], now: datetime) -> dict:
-    """The line one waiter adds; raises TaskError on a field pr-ci could not use."""
+def waiter(session: str, branch: str, sha: str, run_id: Optional[int], now: datetime,
+           dispatch: bool = False) -> dict:
+    """The line one waiter adds, for the dispatched runs at the commit when dispatch; raises
+    TaskError on a field pr-ci could not use."""
     if not session or not Path(session).is_absolute():
         raise TaskError(f"--session takes the absolute path of the session's inbox file, "
                         f"not {session!r}")
@@ -51,7 +55,7 @@ def waiter(session: str, branch: str, sha: str, run_id: Optional[int], now: date
         raise TaskError(f"--run-id takes a workflow run id, not {run_id}")
     line = {"session": session, "branch": branch, "sha": sha}
     return {**line, **({"run_id": run_id} if run_id is not None else {}),
-            "registered_utc": _stamp(now)}
+            **({"dispatch": True} if dispatch else {}), "registered_utc": _stamp(now)}
 
 
 def _append(board: Board, project: str, line: dict, wait_s: float, once: bool) -> Optional[Path]:
@@ -61,7 +65,8 @@ def _append(board: Board, project: str, line: dict, wait_s: float, once: bool) -
         try:
             with pr_service.lock(_file(board, project, "ci.lock")):
                 if once and where.is_file() and any(
-                        (w["branch"], w["sha"]) == (line["branch"], line["sha"])
+                        (w["branch"], w["sha"], bool(w.get("dispatch")))
+                        == (line["branch"], line["sha"], bool(line.get("dispatch")))
                         for w in _parse(where.read_text(encoding="utf-8"))[0]):
                     return None
                 with open(where, "a", encoding="utf-8", newline="\n") as out:
@@ -94,7 +99,8 @@ def _parse(raw: str) -> Tuple[List[dict], List[str]]:
             got = json.loads(text)
             datetime.strptime(str(got["registered_utc"]), STAMP)
             waiters.append(dict(waiter(got["session"], got["branch"], got["sha"],
-                                       got.get("run_id"), datetime.now(timezone.utc)),
+                                       got.get("run_id"), datetime.now(timezone.utc),
+                                       got.get("dispatch") is True),
                                 registered_utc=str(got["registered_utc"])))
         except (ValueError, KeyError, TypeError, AttributeError, TaskError) as exc:
             errors.append(f"error: ci: waiter line {number} dropped ({type(exc).__name__}: "
@@ -104,18 +110,20 @@ def _parse(raw: str) -> Tuple[List[dict], List[str]]:
 
 def latest(waiters: List[dict], fallback: Optional[Path] = None) -> Tuple[List[dict], List[str]]:
     """The waiters left once a later line for the same branch at another commit
-    drops the earlier ones, repeats of a line drop, and a line for the project's
-    own inbox drops beside a session's line for the same branch and commit
+    drops the earlier ones (a dispatch waiter never drops or is dropped so),
+    repeats of a line drop, and a line for the project's own inbox drops
+    beside a session's line of the same kind for the same branch and commit
     (that session's result is copied to the inbox)."""
-    newest = {w["branch"]: w["sha"] for w in waiters}
-    owned = {(w["branch"], w["sha"]) for w in waiters if fallback is None or Path(w["session"]) != fallback}
+    newest = {w["branch"]: w["sha"] for w in waiters if not w.get("dispatch")}
+    owned = {(w["branch"], w["sha"], bool(w.get("dispatch"))) for w in waiters
+             if fallback is None or Path(w["session"]) != fallback}
     out, seen, lines = [], set(), []
     for w in waiters:
-        same = (w["session"], w["branch"], w["sha"], w.get("run_id"))
-        if w["sha"] != newest[w["branch"]]:
+        same = (w["session"], w["branch"], w["sha"], w.get("run_id"), bool(w.get("dispatch")))
+        if not w.get("dispatch") and w["sha"] != newest[w["branch"]]:
             lines.append(f"dropped: {_name(w)}, superseded by {newest[w['branch']][:12]}")
         elif same not in seen and not (fallback is not None and Path(w["session"]) == fallback
-                                       and (w["branch"], w["sha"]) in owned):
+                                       and (w["branch"], w["sha"], bool(w.get("dispatch"))) in owned):
             seen.add(same)
             out.append(w)
     return out, lines
@@ -125,20 +133,24 @@ def judge(w: dict, runs: List[dict], now: datetime) -> Tuple[str, List[dict]]:
     """What the branch's runs say of the waiter: superseded when its commit
     has runs and a run at another commit was created after them all and
     after it registered; green or red once the newest run of each workflow
-    at its commit (only its run_id when given) finished; stale after
-    WAIT_HOURS without that."""
+    at its commit (only its run_id when given; for a dispatch waiter only the
+    workflow_dispatch runs created up to DISPATCH_LEAD_S before it registered
+    or after, never superseded) finished; stale after WAIT_HOURS without that."""
     ours = [r.get("created_at") or "" for r in runs if r.get("head_sha") == w["sha"]]
-    if ours and any(r.get("head_sha") != w["sha"]
+    if not w.get("dispatch") and ours and any(r.get("head_sha") != w["sha"]
                     and (r.get("created_at") or "") > max(ours + [w["registered_utc"]])
                     for r in runs):
         return SUPERSEDED, []
+    since = datetime.strptime(w["registered_utc"], STAMP).replace(tzinfo=timezone.utc)
+    floor = _stamp(since - timedelta(seconds=DISPATCH_LEAD_S))
     mine = [r for r in runs if r.get("head_sha") == w["sha"]
-            and ("run_id" not in w or r.get("id") == w["run_id"])]
+            and ("run_id" not in w or r.get("id") == w["run_id"])
+            and (not w.get("dispatch") or (r.get("event") == DISPATCH
+                                           and (r.get("created_at") or "") >= floor))]
     newest = sorted(newest_workflow_runs(mine).values(), key=lambda r: r.get("id") or 0)
     if newest and all(r.get("status") == "completed" for r in newest):
         red = any(r.get("conclusion") not in PASSED_CHECKS for r in newest)
         return (RED if red else GREEN), newest
-    since = datetime.strptime(w["registered_utc"], STAMP).replace(tzinfo=timezone.utc)
     if now - since >= timedelta(hours=WAIT_HOURS):
         return STALE, newest
     return WAITING, newest

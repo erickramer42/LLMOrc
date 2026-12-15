@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import zlib
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import cached_property
@@ -37,6 +38,7 @@ MERGE_SUBJECT = re.compile(r"\(#(\d+)\)\s*$|^Merge pull request #(\d+)")
 PR_SUFFIX = re.compile(r"\s*\(#\d+\)\s*$")
 WORD = re.compile(r"\w+")
 RECORD, FIELD = "\x1e", "\x1f"
+CACHE_VERSION = 1
 
 
 class FollowupsError(Exception):
@@ -229,10 +231,10 @@ def extract(text: str, today: date) -> Cites:
     return Cites(claimed, cited, refs, files, symbols, shas, line_day(text, today))
 
 
-def _git(repo: str, args: list, ok=(0,)) -> bytes:
+def _git(repo: str, args: list, ok=(0,), stdin: bytes | None = None) -> bytes:
     try:
         out = subprocess.run(["git", "--no-optional-locks", "-c", "core.quotepath=false", "-C", repo, *args],
-                             capture_output=True, check=False)
+                             input=stdin, capture_output=True, check=False)
     except OSError as exc:
         raise FollowupsError(f"git could not run: {exc}") from None
     if out.returncode not in ok:
@@ -268,25 +270,66 @@ def trunk_tip(repo: str, trunk: str, remote: str, fetch: bool) -> tuple:
     raise FollowupsError(f"the clone has no {trunk} branch: fetch it or fix the config's trunk")
 
 
-def history(repo: str, tip: str, since: date) -> list:
-    """The trunk's commits since a day, newest first, each with its files and changed lines."""
-    raw = _git(repo, ["log", tip, f"--since={since.isoformat()}T00:00:00", "-p", "-U0", "--no-color", "--no-renames",
-                      "--no-ext-diff", f"--format={RECORD}%h{FIELD}%cs{FIELD}%s{FIELD}%b{FIELD}"])
+def cache_path(project: str) -> Path:
+    """Where a project's parsed commits are kept: the records folder, which no commit holds."""
+    root = os.environ.get("LLMORCH_RECORDS_DIR") or REPO_ROOT / "mcp_records"
+    return Path(root) / "followups" / f"{project}.history.z"
+
+
+def _cached(where: Path | None) -> dict:
+    try:
+        got = json.loads(zlib.decompress(where.read_bytes()).decode("utf-8")) if where else {}
+    except (OSError, ValueError, zlib.error):
+        return {}
+    return got if isinstance(got, dict) and got.get("version") == CACHE_VERSION else {}
+
+
+def _parse(record: str) -> tuple:
+    full, short, day, subject, body, diff = record.split(FIELD, 5)
+    files, changed = [], []
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            paths = re.match(r"diff --git a/(.+) b/\1$", line)
+            if paths:
+                files.append(paths.group(1))
+        elif line[:1] in "+-" and not line.startswith(("+++", "---")):
+            changed.append(line[1:])
+    return full, [short, day, subject, body, files, "\n".join(changed)[:MAX_CHANGED]]
+
+
+def _fetch(repo: str, shas: list) -> dict:
+    """The parsed commits among shas (a commit's text and changed lines never change): one git log
+    -p over the ones asked for, in no walk."""
+    if not shas:
+        return {}
+    raw = _git(repo, ["log", "--no-walk=unsorted", "--stdin", "-p", "-U0", "--no-color", "--no-renames",
+                      "--no-ext-diff", f"--format={RECORD}%H{FIELD}%h{FIELD}%cs{FIELD}%s{FIELD}%b{FIELD}"],
+               stdin="".join(f"{s}\n" for s in shas).encode())
+    return dict(_parse(r) for r in raw.decode("utf-8", "replace").split(RECORD)[1:])
+
+
+def history(repo: str, tip: str, since: date, cache: Path | None = None) -> list:
+    """The trunk's commits since a day, newest first, each with its files and changed lines; the
+    ones a cache file holds are not read from git again, and it keeps those since the day."""
+    listed = _git(repo, ["log", tip, f"--since={since.isoformat()}T00:00:00", "--format=%H"]).decode().split()
+    saved = _cached(cache).get("commits", {})
+    kept = {k: v for k, v in saved.items() if v[1] >= since.isoformat()}
+    kept.update(_fetch(repo, [s for s in listed if s not in kept]))
+    if cache is not None and kept.keys() != saved.keys():
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            part = cache.with_name(cache.name + ".part")
+            part.write_bytes(zlib.compress(json.dumps({"version": CACHE_VERSION, "commits": kept}).encode("utf-8"), 3))
+            os.replace(part, cache)
+        except OSError:
+            pass
     out = []
-    for record in raw.decode("utf-8", "replace").split(RECORD)[1:]:
-        sha, day, subject, body, diff = record.split(FIELD, 4)
-        files, changed = [], []
-        for line in diff.splitlines():
-            if line.startswith("diff --git "):
-                paths = re.match(r"diff --git a/(.+) b/\1$", line)
-                if paths:
-                    files.append(paths.group(1))
-            elif line[:1] in "+-" and not line.startswith(("+++", "---")):
-                changed.append(line[1:])
-        found = MERGE_SUBJECT.search(subject)
-        pr = int(found.group(1) or found.group(2)) if found else None
-        out.append(Commit(sha, date.fromisoformat(day), subject, body, files,
-                          "\n".join(changed)[:MAX_CHANGED], pr))
+    for sha in listed:
+        if sha in kept:
+            short, day, subject, body, files, changed = kept[sha]
+            found = MERGE_SUBJECT.search(subject)
+            out.append(Commit(short, date.fromisoformat(day), subject, body, files, changed,
+                              int(found.group(1) or found.group(2)) if found else None))
     return out
 
 
@@ -369,14 +412,15 @@ def judge(repo: str, text: str, cites: Cites, since: date, commits: list, tip: s
     return Row(text, verdict, since, cites, _merged(both + cited + single))
 
 
-def build(repo: str, text: str, cfg: dict, today: date, remote: str = "origin", fetch: bool = True) -> dict:
+def build(repo: str, text: str, cfg: dict, today: date, remote: str = "origin", fetch: bool = True,
+          cache: Path | None = None) -> dict:
     """Every follow-up line's row and the trunk read."""
     lines = items(text, cfg)
     cites = [extract(line, today) for line in lines]
     floor = today - timedelta(days=cfg["max_days"])
     starts = [max(c.day, floor) if c.day else today - timedelta(days=cfg["default_days"]) for c in cites]
     tip, how = trunk_tip(repo, cfg["trunk"], remote, fetch)
-    commits = history(repo, tip, min(starts)) if starts else []
+    commits = history(repo, tip, min(starts), cache) if starts else []
     rows = [judge(repo, line, c, s, commits, tip, cfg["common"], cfg["ignore_files"])
             for line, c, s in zip(lines, cites, starts)]
     return {"trunk": cfg["trunk"], "tip": tip[:8], "how": how, "rows": rows}

@@ -1,0 +1,158 @@
+"""Tells a healthy, a running and a stalled pr-watch service apart and reruns a stalled scheduled task once."""
+
+import json
+import os
+import subprocess
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from tasks import pr_notify, pr_service
+from tasks.board import Board
+from tasks.projects import ProjectError, projects_path
+
+OK, RUNNING, STALLED, UNKNOWN = "ok", "running", "stalled", "unknown"
+RUNNING_MINUTES = 90
+SCHEDULER_TIMEOUT_S = 60
+STILL_ACTIVE, ACCESS_DENIED, QUERY_LIMITED = 259, 5, 0x1000
+WINDOWS = os.name == "nt"
+
+
+def pid_alive(pid) -> bool:
+    """Whether a process with this id exists; it never signals the process."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel.OpenProcess(QUERY_LIMITED, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == ACCESS_DENIED
+        code = ctypes.c_ulong()
+        got = kernel.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel.CloseHandle(handle)
+        return bool(got) and code.value == STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def task_name(board: Board, project: str) -> Optional[str]:
+    """The project's watch_task, the scheduled task that runs pr-watch-service,
+    or None when the config names none."""
+    path = Path(board.projects_file or projects_path())
+    try:
+        name = json.loads(path.read_text(encoding="utf-8"))["projects"][project].get("watch_task")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if name is not None and not (isinstance(name, str) and name.strip()):
+        raise ProjectError(f"project {project!r}: watch_task takes a scheduled task's name")
+    return name.strip() if name else None
+
+
+def _when(text) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def state_path(board: Board, project: str) -> Path:
+    return pr_service.paths(board, project).health.with_name(f"{project}.stall.json")
+
+
+def classify(health: Optional[dict], now: datetime, stale_minutes: float = pr_service.STALE_MINUTES,
+             alive: Optional[Callable[[object], bool]] = None) -> dict:
+    """The service's state: running (the marker's process lives, never to be
+    ended), stalled (no live process and the last pass finished over
+    stale_minutes ago), ok, or unknown (no pass has ever started).
+    now is timezone-aware."""
+    running = (health or {}).get("running")
+    if isinstance(running, dict) and (alive or pid_alive)(running.get("pid")):
+        started = _when(running.get("started"))
+        minutes = int((now - started).total_seconds() // 60) if started else None
+        return {"state": RUNNING, "pid": running["pid"], "started": running.get("started"),
+                "minutes": minutes}
+    last = (health or {}).get("last_pass") or {}
+    since = last.get("finished") or (running.get("started") if isinstance(running, dict) else None)
+    seen = _when(since)
+    if seen is None:
+        return {"state": UNKNOWN}
+    state = STALLED if now - seen > timedelta(minutes=stale_minutes) else OK
+    return {"state": state, "since": since}
+
+
+def _scheduler(run, verb: str, name: str) -> tuple:
+    try:
+        done = run(["schtasks", verb, "/TN", name], capture_output=True, text=True,
+                   timeout=SCHEDULER_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"{type(exc).__name__}"
+    return done.returncode == 0, (done.stderr or done.stdout or "").strip()[:200]
+
+
+def _recorded(board: Board, project: str) -> Optional[str]:
+    try:
+        return json.loads(state_path(board, project).read_text(encoding="utf-8"))["since"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _record(board: Board, project: str, since: str, now: datetime) -> None:
+    path = state_path(board, project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"since": since, "at": now.isoformat(timespec="seconds")}),
+                    encoding="utf-8")
+
+
+def _recover(board: Board, project: str, name: str, since: str, now: datetime,
+             run) -> List[str]:
+    """Ends and runs the scheduled task once for this stall; returns the log
+    line and, when the project's session was told, that line too."""
+    _record(board, project, since, now)
+    _scheduler(run, "/End", name)
+    started, why = _scheduler(run, "/Run", name)
+    said = f"no pass has finished since {since} and no process runs one; "
+    said += (f"ended and reran scheduled task {name!r}" if started
+             else f"could not run scheduled task {name!r}: {why}")
+    told = pr_notify.note(board, project, f"stall {since}", f"pr-watch {project}: {said}")
+    return [f"stall: {said}"] + ([told] if told else [])
+
+
+def check(board: Board, project: str, health: Optional[dict], now: datetime,
+          stale_minutes: float = pr_service.STALE_MINUTES,
+          running_minutes: float = RUNNING_MINUTES, run=subprocess.run,
+          alive: Optional[Callable[[object], bool]] = None) -> dict:
+    """The state of the service with the problems it adds; a stalled service
+    gets its scheduled task ended and run again once per stall, logged and
+    told to the project's session. A running pass is only reported."""
+    out = classify(health, now, stale_minutes, alive)
+    out["problems"] = []
+    if out["state"] == RUNNING:
+        if out["minutes"] is not None and out["minutes"] > running_minutes:
+            out["problems"].append(f"a pass has run {out['minutes']} minutes (pid {out['pid']}, "
+                                   f"started {out['started']}); it is left running")
+    elif out["state"] == STALLED:
+        out["problems"] = _stalled(board, project, out["since"], now, run)
+    return out
+
+
+def _stalled(board: Board, project: str, since: str, now: datetime, run) -> List[str]:
+    head = f"no pass has finished since {since} and no process runs one"
+    try:
+        name = task_name(board, project)
+    except ProjectError as exc:
+        return [f"{head}; {exc}"]
+    if name is None or not WINDOWS:
+        return [f"{head}; set watch_task in the project config to a Windows scheduled task to "
+                "have it rerun"]
+    if _recorded(board, project) == since:
+        return [f"{head}; scheduled task {name!r} was rerun for it and no pass has finished"]
+    lines = _recover(board, project, name, since, now, run)
+    stamp = now.isoformat(timespec="seconds")
+    pr_service.append_log(pr_service.paths(board, project).log, [f"{stamp} {line}" for line in lines])
+    return [lines[0][len("stall: "):]]

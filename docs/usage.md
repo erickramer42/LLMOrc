@@ -103,7 +103,7 @@ python -m tasks hand-off <task_id> --to <prefix>         # reserve a read's unfi
 python -m tasks rules --project <name> <path> ...      # the rule files that cover those paths
 ```
 
-Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/pr-reviews.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. By day a live-model command waits for a quiet GPU (the profile's `gpu_quiet` block; `tribunal-worker` exits 0 without claiming when it is busy; `LLMORCH_GPU_GUARD=off` skips the wait) and unloads its Ollama models when it ends ([ADR-0088](decisions/review-pipeline.md#adr-0088-a-live-model-run-waits-for-a-quiet-gpu-by-day-and-unloads-its-models-when-it-ends)). `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
+Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 when the name is taken, and 1 on any other failure, leaving no files and no `projects.json` change. `tribunal-worker` exits 1 when the debate gave no answer and the claim was released ([ADR-0055](decisions/pr-reviews.md#adr-0055-the-local-tribunal-as-a-board-worker-in-shadow)). Output is JSON on stdout. By day a live-model command waits for a quiet GPU (the profile's `gpu_quiet` block; `tribunal-worker` exits 0 without claiming when it is busy; `LLMORCH_GPU_GUARD=off` skips the wait) and unloads its Ollama models when it ends ([ADR-0088](decisions/review-pipeline.md#adr-0088-a-live-model-run-waits-for-a-quiet-gpu-by-day-and-unloads-its-models-when-it-ends)). With `LLMORCH_TAKE_GPU=<project>` set, a live-model run disables the project's `tribunal_task` (a scheduled task name in `projects.json`) first and, however it ends, enables and starts it again after the unload, logging one `gpu-hold:` line. `LLMORC_GH_TOKEN` names the account `pr-review` posts as ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
 
 ## Pull request reviews
 
@@ -115,16 +115,16 @@ python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post 
 python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files, or a head the approval carries to across a merge of main (ADR-0095)
 python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on; an approved head with no auto-merge set is the owner's (ADR-0034); a failed check also red on main is labeled main's (ADR-0082)
 python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json] [--main-ref REF] [--escape-labels FILE]   # posted reviews, blockers and how they ended, cost, waits, lapsed reads, and later fix commits that touch an approved pull request's lines (fetches origin/<branch> first; candidates; escapes only from the labels file, labeled per pull request and fix)
-python -m tasks pr-watch-health --project <name>             # exit 1 with the problems
+python -m tasks pr-watch-health --project <name>             # exit 1 with the problems; ends and reruns a stalled `watch_task` once per stall (ADR-0013)
 python -m tasks pr-review --project <name> --pr <n> --refuted "N=how" | --confirmed "N=how" | --comment "reason" | --read-in-full all --how "..."
 python -m tasks pr-hand-check-blocker --project <name> --pr <n> --head <sha> --finding N --confirm|--refute --reason "..." --quote "<code>" [--file F]   # a blocker pr-watch holds, checked by hand; pr-hand-check-waiting --project <name> lists them
 python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release; a hand hold, which an escalation never places
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap; worker-pool-health: exit 1 with the problems, the budget line
-python -m tasks lumo-keeper launch|status|once|watch [--config F] [--dry-run]   # keep the Lumo desktop app working the board: launch with a loopback debug port, nudge a stalled chat by rule, kill switch keeper/STOP (ADR-0089)
+python -m tasks lumo-keeper launch|status|once|watch|shortcut [--config F] [--dry-run]   # keep the Lumo desktop app working the board: launch with a loopback debug port (`shortcut` writes a Start Menu entry that starts Lumo through `launch`), nudge a stalled chat by rule, kill switch keeper/STOP (ADR-0089)
 python -m tasks tribunal-worker --project <name>                             # a local debate answers one read held for tribunal*
 python -m tasks merge-review --project <name> [--since ISO] [--ref origin/main] [--dry-run]   # one cold read of each commit merged in the last day
 python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a second model's check of stored blockers
-python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
+python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha> [--run-id <id>] [--dispatch]   # --dispatch right after gh workflow run: wait on the workflow_dispatch runs at the commit (ADR-0100)
 python scripts/run_tasks.py ci-watch --project <name>                         # one pass: CI results to their waiters and copied to the project inbox; one inbox line for each main push, its red streak named (ADR-0082); prints skipped while the webhook service covers it and a pass ran within 15 minutes (ADR-0085)
 python scripts/run_tasks.py gh-webhook --project <name> [--port 8775]          # listen on 127.0.0.1 for the events gh webhook forward delivers; each runs its hook at once, a push to an open pull request's branch registers its CI waiter, signed by GH_WEBHOOK_SECRET when set (ADR-0085)
 python scripts/run_tasks.py gh-webhook-service --project <name> [--install [--apply]]   # keep the listener and gh webhook forward running with a stored secret, on Windows in one job that ends with the service; --install prints the schtasks commands, --apply runs them (ADR-0085)
@@ -203,7 +203,7 @@ schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
 
 `/RP *` lets the pr-watch task run while logged off; new tasks start only
 on AC power unless that condition is cleared. `gh-webhook-service --install --apply` creates the
-logon and repeating tasks for the webhook listener and forwarder.
+logon and repeating tasks for the webhook listener and forwarder. `python -m tasks services-install [--config F] [--apply]` prints, or with `--apply` registers, the `llmorch lumo-keeper` and `llmorch mcp-http` tasks (task XML: at logon, every 5 minutes, one instance, restarted on failure, `conhost --headless`, started in the repository folder); run it from an ordinary prompt, and set the MCP server's variables in the user environment.
 
 ## Agent tools
 
@@ -225,7 +225,7 @@ Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-determ
 [ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`,
 [ADR-0078](decisions/agent-tools.md#adr-0078-a-projects-cheap-ci-checks-run-locally-before-a-push) for `precheck` and `adr-next`,
 [ADR-0079](decisions/agent-tools.md#adr-0079-which-lane-and-worktree-hold-a-pull-requests-branch) for `owner`, `lane-status` and `lanes`,
-[ADR-0081](decisions/agent-tools.md#adr-0081-one-digest-of-a-coordinator-round) for `round`, [ADR-0098](decisions/agent-tools.md#adr-0098-which-roadmap-follow-ups-probably-landed-already) for `followups`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0081](decisions/agent-tools.md#adr-0081-one-digest-of-a-coordinator-round) for `round`, [ADR-0098](decisions/agent-tools.md#adr-0098-which-roadmap-follow-ups-probably-landed-already) for `followups`, [ADR-0101](decisions/agent-tools.md#adr-0101-prune-removes-finished-worktrees-and-branches-by-their-pull-request) for `prune`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -261,6 +261,7 @@ python -m agent_tools fuzz <pr> --rerun [--checkout <dir>] [--timeout S]   # bui
 python -m agent_tools owner <pr> [--project <name>]   # five lines: the pull request's branch and head, the worktrees holding the branch or detached at the head (locked, dirty), the lanes naming it in the coordination file, the fix when a worktree blocks a checkout; read only
 python -m agent_tools lane-status <lane> [--project <name>]   # one line per worktree the lane holds, newest commit first: the one its Sessions row names (branch, folder, @sha, else a pull request's branch through gh) and those stacked on it that no other row names, each with its last commit's age, ahead or behind its upstream, the verify-turn slot it holds or its queue place (lanes.json status.verify_dir) and a precheck or pre-push hook running in it; read only
 python -m agent_tools lanes [--project <name>] [--all]   # the same for every Sessions row and each busy worktree no lane holds (--all: every one), a worktree's lane read first from agent_tools-lane in its git directory, plus uncommitted changes, the logs written in the last 10 minutes, else the newest (lanes.json status.log_dir) and the open pull request with its CI from one gh pr list; push state as of the last fetch; read only
+python -m agent_tools prune [--project <name>] [--branch <b>] [--apply] [--install]   # a dry run: each worktree and each local branch no worktree holds as remove or keep with its reason, judged by its pull request on GitHub (merged or closed, none open; detached board-claim-* and agent-* leftovers), kept when dirty, locked, named by a lane file or a Sessions row, a base or the default branch; --apply tags an unpushed tip as prune/<branch>-<date>, removes the tree and deletes the branch, logging under the records; --install prints the nightly task and a land-script line, registering nothing
 python -m agent_tools round [--project <name>]   # one digest under 1.5 KB for a coordinator round: the coordination file's Now and Sessions, the action queue, each open pull request's head, review, holding items and first CI error, main's push CI, and the file's drift from GitHub, with an idle lane suggested for each pull request no lane holds that waits on its author; a failed part says so; read only
 python -m agent_tools board set-row <key> <text> [--project <name>] [--apply] [--dry-run]   # one row of the coordination table, found by its first cell, replaced in place; refuses an unknown key or a file past its line limit; a tracked file is a dry run until --apply
 python -m agent_tools precheck --install-hook [--project <name>] [--repo <checkout>] [--apply]   # prints the pre-push hook; --apply writes it, a hook this tool did not write is moved to pre-push.local and run first; LLMORC_DIR overrides the installing checkout's root; lanes.json precheck.compile_db (or --compile-db) points clang-tidy at a WSL build's compile_commands.json, a pre-push run skips clang-tidy that cannot run and fails when the checkout has no precheck
@@ -274,18 +275,16 @@ Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2
 - `where`: 1 when nothing at the commit defines the symbol; `affected`: 1 when a changed file names no test; `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
 - `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start. `review`: 1 when an open item holds at the head; 2 when no review is posted.
 - `precheck`: 1 when a check fails or cannot run (clang-tidy missing or another version included; no compile database, or a file a borrowed one cannot build, is a skip), 2 when the repository or range cannot be read; the docs-cap warning never fails it. `adr-next`: 1 on a collision or an ADR diff GitHub sent no patch for, 2 when the clone lacks GitHub's main.
-- `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows; `conflicts`: 1 when the merge conflicts; `prs`, `followups`, `lanes`: 0, or 2 when `gh`, the records, the roadmap or the project cannot answer; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.
-- `release`, `fix-pr`, `flake-history`, `restack`: ADR-0057, 0058, 0059, 0060 and 0061 give each one's.
-- Every call but `usage` appends one line to the local usage log, naming its caller.
+- `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows; `conflicts`: 1 when the merge conflicts; `prs`, `followups`, `lanes`: 0, or 2 when `gh`, the records, the roadmap or the project cannot answer; `prune`: the same, and 1 when an action failed; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.
+- `release`, `fix-pr`, `flake-history`, `restack`: ADR-0057, 0058, 0059, 0060 and 0061 give each one's. Every call but `usage` appends one line to the local usage log, naming its caller.
 
 Output is short text on stdout, about 2,000 tokens at most, and says what it left out; `--json` gives JSON.
 
-No tool calls a model but `fix-pr --apply`. `ci`, `review`, `prs`, `owner`, `lane-status`, `lanes`, `release`, `fix-pr`, `flake-history`, `adr-next` and precheck's docs-cap warning read GitHub through `gh`, read-only; `restack --apply` also pushes a fresh branch and opens a pull request; `conflicts` fetches a pull request's commits and `followups` the trunk's, each writing no ref. Only `mutants` writes in the project (the mutated file, always restored), and `precheck` keeps a marker in the checkout's git directory while it runs. `run` writes its log, `conflicts` a CHANGELOG union under `logs/`, `release` its state file and `fix-pr` a log line under the records; the rest only read.
+No tool calls a model but `fix-pr --apply`. `ci`, `review`, `prs`, `owner`, `lane-status`, `lanes`, `prune`, `release`, `fix-pr`, `flake-history`, `adr-next` and precheck's docs-cap warning read GitHub through `gh`, read-only; `restack --apply` also pushes a fresh branch and opens a pull request; `conflicts` fetches a pull request's commits and `followups` the trunk's, each writing no ref. Only `mutants` writes in the project (the mutated file, always restored) and `prune --apply` changes the clone's worktrees, tags and local branches, and `precheck` keeps a marker in the checkout's git directory while it runs. `run` writes its log, `conflicts` a CHANGELOG union under `logs/`, `release` its state file and `fix-pr` a log line under the records; the rest only read.
 
 ## Measurements
 
-The eval harness runs ADR-0002's measurements; each module's `--help`
-lists its subcommands.
+The eval harness runs ADR-0002's measurements; each module's `--help` lists its subcommands.
 
 ```sh
 python -m eval_harness.round1 run|score ...      # round-1 samples and their scorer

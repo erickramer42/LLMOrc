@@ -140,6 +140,22 @@ class FollowupsTest(unittest.TestCase):
                 else:
                     self.assertEqual(evidence, [])
 
+    def test_a_cache_file_spares_git_the_commits_it_holds(self):
+        cache, since = self.root / "records" / "h.history.z", date(2026, 12, 1)
+        first = followups.history(str(self.work), self.tip, since, cache)
+        new = commit(self.work, {"n.h": "new_symbol_name();\n"}, "feat: new (#400)", "2026-12-14")
+        with mock.patch.object(followups, "_fetch", wraps=followups._fetch) as fetch:
+            second = followups.history(str(self.work), new, since, cache)
+            self.assertEqual([c.pr for c in followups.history(str(self.work), new, since, cache)][:1], [400])
+        self.assertEqual([call.args[1] for call in fetch.call_args_list], [[new], []])
+        self.assertEqual(second[1:], first)
+        self.assertEqual(second, followups.history(str(self.work), new, since))
+        mtime = cache.stat().st_mtime_ns
+        followups.history(str(self.work), new, since, cache)
+        self.assertEqual(cache.stat().st_mtime_ns, mtime)
+        cache.write_bytes(b"not a cache")
+        self.assertEqual(followups.history(str(self.work), new, since, cache), second)
+
     def test_a_pull_request_after_which_the_work_waits_is_named_not_counted(self):
         answer = self.build("## Follow-ups\n- J2534 on Linux 12-09 after #265 and #296: the items.\n")
         row = answer["rows"][0]
@@ -266,7 +282,8 @@ class CommandTest(unittest.TestCase):
     def call(self, *extra: str) -> tuple:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch.dict(os.environ, {"AGENT_TOOLS_NO_LOG": "1"}):
+                mock.patch.dict(os.environ, {"AGENT_TOOLS_NO_LOG": "1",
+                                             "LLMORCH_RECORDS_DIR": str(self.root / "records")}):
             code = cli.dispatch(cli.parse(["followups", "--config", str(self.config), "--no-fetch", *extra]))
         return code, out.getvalue(), err.getvalue()
 

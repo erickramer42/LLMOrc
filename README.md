@@ -34,22 +34,27 @@ OBD-II scan tool, on one 12 GB GPU.
 
 ## How it works
 
+Four parts; pull request reviews run on the task board:
+
 ```
- coding sessions (hosted model)               pull requests
-      |               |                              |
-      v               v                              v
-  agent_tools     task board  <---post------  pr-watch (every 5 min)
-  no model:       post, get   ----result--->  GitHub review by fixed
-  logs, stale,      |    ^                    rules, after green CI
-  findings,   claim |    | answer           ci-watch: CI result -->
-  mutants           v    |                    the waiting session
-                Lumo, or the worker pool (hosted, budget-capped):
-                quotes each item; the board checks each quote
-      |
-  review tribunal (CLI or MCP server):
-  diff --> reviewer + engineer (local LLMs) --> schema check
-       --> evidence check --> hedge demotion --> rule-based judge
-       --> merge | open questions | another round | manual review
+1. Task board: shared reads
+   a session posts files to read --> a free cloud model (Lumo) or a hosted
+     worker (budget-capped) claims them
+     --> it answers with a quote per item --> the board checks every quote
+     --> the checked answer goes back to the session
+
+2. Pull request reviews (pr-watch, every 5 minutes)
+   new head on a pull request --> CI goes green --> a read of the diff on the task board
+     --> a GitHub review by fixed rules: approve, request changes or comment
+
+3. Review tribunal (CLI or MCP server)
+   diff --> reviewer and engineer (two local models) debate
+     --> schema check --> evidence check --> hedge check --> rule-based judge
+     --> merge, open questions, another round or manual review
+
+4. Agent tools (no model)
+   test logs, stale build files, findings, mutants --> short answers for a session;
+   ci-watch tells a waiting session its CI result
 ```
 
 - A malformed reply, a timeout or oversized input ends in manual

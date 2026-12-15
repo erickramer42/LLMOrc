@@ -25,9 +25,11 @@ from tasks import (
     pr_review,
     pr_scorecard,
     pr_service,
+    pr_stall,
     pr_verify,
     pr_watch,
     profile_init,
+    services_install,
     worker_pool,
 )
 from tasks.board import Board, TaskError
@@ -191,6 +193,8 @@ def _watch_parsers(sub) -> None:
                     help="alert after this many failed passes in a row")
     hc.add_argument("--expiry-days", type=float, default=pr_service.EXPIRY_DAYS,
                     help="alert when the token expires within this many days")
+    hc.add_argument("--running-minutes", type=float, default=pr_stall.RUNNING_MINUTES,
+                    help="alert when one pass has run longer than this (it is never ended)")
     ac = sub.add_parser("pr-actions", help="Whose move each open pull request and read waits on")
     ac.add_argument("--project", required=True)
     ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
@@ -282,6 +286,8 @@ def _session_parsers(sub) -> None:
     cw.add_argument("--branch", required=True)
     cw.add_argument("--sha", required=True, help="the full commit pushed")
     cw.add_argument("--run-id", type=int, help="wait on this workflow run alone")
+    cw.add_argument("--dispatch", action="store_true",
+                    help="wait on the workflow_dispatch runs at the commit, run right after gh workflow run")
     cv = sub.add_parser("ci-watch", help="One pass sending finished CI to its waiters")
     cv.add_argument("--project", required=True)
     gw = sub.add_parser("gh-webhook", help="Listen for the events gh webhook forward delivers (ADR-0085)")
@@ -295,10 +301,13 @@ def _session_parsers(sub) -> None:
     gs.add_argument("--install", action="store_true", help="print the schtasks commands that start it at logon and every 10 minutes")
     gs.add_argument("--apply", action="store_true", help="with --install, run them")
     lk = sub.add_parser("lumo-keeper", help="Keep the Lumo desktop app working the board: launch it with a loopback debug port, watch, nudge (ADR-0089)")
-    lk.add_argument("mode", choices=("launch", "status", "once", "watch"))
+    lk.add_argument("mode", choices=("launch", "status", "once", "watch", "shortcut"))
     lk.add_argument("--config", help="the keeper's JSON config (default lumo_keeper.json beside the repo)")
     lk.add_argument("--dry-run", action="store_true", help="decide and log, never act")
     lk.add_argument("--passes", type=int, help="with watch, stop after this many passes")
+    si = sub.add_parser("services-install", help="Print the scheduled tasks that run the Lumo keeper and the MCP HTTP server at logon, restarted on failure, one instance, no window (ADR-0089)")
+    si.add_argument("--config", help="the keeper's JSON config passed to its task")
+    si.add_argument("--apply", action="store_true", help="register the tasks with schtasks (Windows)")
     vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")
     vf.add_argument("--project", required=True)
     vf.add_argument("task_ids", nargs="+", help="done large diff reads")
@@ -367,15 +376,21 @@ def _health(board: Board, args) -> int:
     where = (worker_pool if pool else pr_service).paths(board, args.project).health
     health = pr_service.read_health(where)
     actions = None if pool else pr_actions.read(pr_actions.path(board, args.project))
-    found = pr_service.problems(health, datetime.now().astimezone(), args.stale_minutes,
-                                args.errors, getattr(args, "expiry_days", pr_service.EXPIRY_DAYS),
-                                actions)
+    now = datetime.now().astimezone()
+    stall = None if pool else pr_stall.check(board, args.project, health, now, args.stale_minutes,
+                                             args.running_minutes)
+    found = pr_service.problems(health, now, args.stale_minutes, args.errors,
+                                getattr(args, "expiry_days", pr_service.EXPIRY_DAYS), actions,
+                                in_progress=bool(stall) and stall["state"] == pr_stall.RUNNING)
+    found = (stall["problems"] if stall else []) + found
     stuck = None if pool else main_ci.unsent_problem(board, args.project)
     found += [stuck] if stuck else []
     forwarder = None if pool else gh_webhook_service.forwarder_problem(
         board, args.project, datetime.now().astimezone())
     found += [forwarder] if forwarder else []
     out = {"healthy": not found, "problems": found, "health": health}
+    if stall:
+        out["pass"] = {k: v for k, v in stall.items() if k != "problems"}
     if pool and (health or {}).get("budget"):
         out["budget_line"] = pool_budget.describe(health["budget"])
     print(json.dumps(out, indent=2, ensure_ascii=False))
@@ -448,7 +463,7 @@ def _ci(board: Board, args) -> int:
     if args.command == "ci-watch":
         return _ci_watch(board, args.project)
     try:
-        line = pr_ci.waiter(args.session, args.branch, args.sha, args.run_id, datetime.now())
+        line = pr_ci.waiter(args.session, args.branch, args.sha, args.run_id, datetime.now(), args.dispatch)
         where = pr_ci.register(board, args.project, line)
     except (TaskError, OSError) as exc:
         print(json.dumps({"error": str(exc)}))
@@ -596,6 +611,12 @@ def main(argv=None) -> int:
         try:
             return keeper.command(board, args.mode, args.config, args.dry_run, args.passes)
         except (ValueError, OSError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
+    if args.command == "services-install":
+        try:
+            return services_install.command(args.config, args.apply)
+        except (TaskError, OSError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 1
     if args.command == "gh-webhook-service":

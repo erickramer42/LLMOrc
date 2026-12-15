@@ -1,0 +1,316 @@
+"""agent_tools prune on real git repositories and a fake gh: each keep's reason, each removal, the tag and the refusals."""
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import __main__ as cli  # noqa: E402
+from agent_tools import prune, prune_install  # noqa: E402
+
+REAL_RUN = subprocess.run
+NOW = 1797300000.0
+DAY = time.strftime("%Y%m%d", time.localtime(NOW))
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                           *args], capture_output=True, check=True).stdout.decode().strip()
+
+
+def pull(number, branch, state, head="", base="main", cross=False):
+    return {"number": number, "headRefName": branch, "headRefOid": head, "baseRefName": base, "state": state,
+            "isCrossRepository": cross}
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name).resolve()
+        self.origin, self.root = self.dir / "origin.git", self.dir / "proj"
+        git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        git(self.dir, "clone", "-q", str(self.origin), str(self.root))
+        git(self.root, "checkout", "-q", "-b", "main")
+        (self.root / ".gitignore").write_text("*.log\n", encoding="utf-8")
+        (self.root / "state").mkdir()
+        self.write_board(["## Sessions", "", "| Session | Task |", "|---|---|", "| havne2 | feat/row: reading |"])
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "base")
+        git(self.root, "push", "-q", "origin", "main")
+        git(self.root, "remote", "set-head", "origin", "main")
+        self.profile = self.dir / "profile"
+        self.profile.mkdir()
+        self.write_lanes()
+        self.pulls = []
+        self.proj = SimpleNamespace(name="havne", root=self.root, github="o/p", profile=self.profile)
+
+    def write_board(self, lines):
+        (self.root / "state" / "coordination.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def write_lanes(self):
+        (self.profile / "lanes.json").write_text(json.dumps({
+            "template": ["{lane} {task}"],
+            "board": {"file": "state/coordination.md", "section": "## Sessions", "max_lines": 40,
+                      "max_line_chars": 400}}), encoding="utf-8")
+
+    def branch(self, name, tree=True, push=True, extra=False):
+        """A branch with one commit, in a worktree next to the clone when tree; pushed, or with a second local-only commit."""
+        folder = self.dir / name.replace("/", "-")
+        git(self.root, "worktree", "add", "-q", "-b", name, str(folder), "main")
+        (folder / f"{name.replace('/', '-')}.txt").write_text(name, encoding="utf-8")
+        git(folder, "add", "-A")
+        git(folder, "commit", "-qm", name)
+        head = git(folder, "rev-parse", "HEAD")
+        if push:
+            git(folder, "push", "-q", "origin", f"{name}:{name}")
+        if extra:
+            (folder / "more.txt").write_text("more", encoding="utf-8")
+            git(folder, "add", "-A")
+            git(folder, "commit", "-qm", "more")
+        if not tree:
+            git(self.root, "worktree", "remove", "--force", str(folder))
+        return folder, head
+
+    def gh(self, args, **kwargs):
+        if args[0] != "gh":
+            return REAL_RUN(args, **kwargs)
+        if self.pulls is None:
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"HTTP 502")
+        return SimpleNamespace(returncode=0, stdout=json.dumps(self.pulls).encode(), stderr=b"")
+
+    def plan(self, **kwargs):
+        return prune.plan(self.proj, run=self.gh, now=NOW, **kwargs)
+
+    def by_name(self, answer):
+        return {i.name: i for i in answer.items}
+
+    def worktrees(self):
+        return git(self.root, "worktree", "list", "--porcelain").count("worktree ")
+
+
+class PlanTests(Case):
+    maxDiff = None
+
+    def test_each_branch_is_judged_by_its_pull_request_and_each_guard_names_its_reason(self):
+        _, merged = self.branch("feat/merged")
+        _, closed = self.branch("feat/closed")
+        _, extra = self.branch("feat/extra", extra=True)
+        _, opened = self.branch("feat/open")
+        self.branch("feat/nopr")
+        self.branch("feat/fork")
+        self.branch("feat/branchonly", tree=False, push=False)
+        lock_dir, locked = self.branch("feat/locked")
+        git(self.root, "worktree", "lock", str(lock_dir))
+        self.branch("dev")
+        dirty_dir, dirty = self.branch("feat/dirty")
+        (dirty_dir / "scratch.txt").write_text("x", encoding="utf-8")
+        ignored_dir, ignored = self.branch("feat/ignored")
+        (ignored_dir / "build.log").write_text("x", encoding="utf-8")
+        row_dir, row = self.branch("feat/row")
+        lane_dir, _ = self.branch("feat/lane")
+        (Path(git(lane_dir, "rev-parse", "--absolute-git-dir")) / "agent_tools-lane").write_text("havne2\n", encoding="utf-8")
+        self.pulls = [
+            pull(1, "feat/merged", "MERGED", merged), pull(2, "feat/closed", "CLOSED", closed),
+            pull(3, "feat/extra", "MERGED", "0" * 40), pull(4, "feat/open", "OPEN", opened),
+            pull(5, "feat/fork", "MERGED", "1" * 40, cross=True), pull(6, "feat/locked", "MERGED", locked),
+            pull(7, "feat/dirty", "MERGED", dirty), pull(8, "feat/ignored", "MERGED", ignored),
+            pull(9, "feat/row", "MERGED", row), pull(10, "feat/lane", "MERGED", "2" * 40),
+            pull(11, "dev", "MERGED", "3" * 40), pull(12, "feat/branchonly", "CLOSED", "4" * 40),
+            pull(13, "feat/x", "OPEN", "5" * 40, base="dev")]
+        items = self.by_name(self.plan())
+        got = {name: (item.act, item.reason, item.tag) for name, item in items.items()}
+        self.assertEqual(got, {
+            "feat/merged": (True, "pull request #1 is merged", ""),
+            "feat/closed": (True, "pull request #2 is closed", ""),
+            "feat/extra": (True, "pull request #3 is merged", f"prune/feat/extra-{DAY}"),
+            "feat/open": (False, "pull request #4 is open", ""),
+            "feat/nopr": (False, "no pull request on this branch", ""),
+            "feat/fork": (False, "no pull request on this branch", ""),
+            "feat/branchonly": (True, "pull request #12 is closed", f"prune/feat/branchonly-{DAY}"),
+            "feat/locked": (False, "locked", ""),
+            "dev": (False, "a branch that is the default, main or a pull request's base", ""),
+            "feat/dirty": (False, "1 uncommitted path", ""),
+            "feat/ignored": (True, "pull request #8 is merged", ""),
+            "feat/row": (False, "the Sessions row havne2 holds it", ""),
+            "feat/lane": (False, "its lane file names havne2", ""),
+        })
+
+    def test_a_branch_no_worktree_holds_is_kept_when_a_row_names_it_or_it_is_the_default(self):
+        self.branch("feat/row", tree=False)
+        self.branch("feat/free", tree=False)
+        self.pulls = [pull(1, "feat/row", "MERGED", "0" * 40), pull(2, "feat/free", "MERGED", "0" * 40)]
+        got = {n: (i.act, i.reason) for n, i in self.by_name(self.plan()).items()}
+        self.assertEqual(got["feat/row"], (False, "the Sessions row havne2 names it"))
+        self.assertEqual(got["feat/free"], (True, "pull request #2 is merged"))
+
+    def test_a_detached_tree_goes_only_when_named_as_a_leftover_and_no_open_pull_request_is_at_its_head(self):
+        head = git(self.root, "rev-parse", "HEAD")
+        for name in ("board-claim-1", "agent-2", "scratch"):
+            git(self.root, "worktree", "add", "-q", "--detach", str(self.dir / name), head)
+        (self.dir / "agent-2" / "new.txt").write_text("edit", encoding="utf-8")
+        self.pulls = []
+        got = {n: (i.act, i.reason) for n, i in self.by_name(self.plan()).items()}
+        self.assertEqual(got["board-claim-1"], (True, "a detached leftover with no open pull request"))
+        self.assertEqual(got["agent-2"], (False, "1 uncommitted path"))
+        self.assertEqual(got["scratch"], (False, "detached, not a board-claim-* or agent-* leftover"))
+        self.pulls = [pull(5, "feat/y", "OPEN", head)]
+        self.assertEqual(self.by_name(self.plan())["board-claim-1"].reason, "pull request #5 is open at its head")
+
+    def test_a_detached_leftover_with_an_unpushed_commit_is_tagged_then_removed(self):
+        head = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "worktree", "add", "-q", "--detach", str(self.dir / "board-claim-1"), head)
+        lost = self.dir / "agent-3"
+        git(self.root, "worktree", "add", "-q", "--detach", str(lost), head)
+        (lost / "work.txt").write_text("work", encoding="utf-8")
+        git(lost, "add", "-A")
+        git(lost, "commit", "-qm", "work")
+        tip = git(lost, "rev-parse", "HEAD")
+        self.pulls = []
+        items = self.by_name(self.plan())
+        self.assertEqual((items["board-claim-1"].act, items["board-claim-1"].tag), (True, ""))
+        self.assertEqual((items["agent-3"].act, items["agent-3"].tag), (True, f"prune/agent-3-{DAY}"))
+        done, failed = prune.apply(self.plan(), self.gh)
+        self.assertEqual(failed, 0)
+        self.assertEqual(git(self.root, "rev-parse", f"prune/agent-3-{DAY}"), tip)
+        self.assertEqual(self.worktrees(), 1)
+
+    def test_the_main_checkout_and_the_branch_filter(self):
+        self.branch("feat/a")
+        self.branch("feat/b")
+        self.pulls = [pull(1, "feat/a", "MERGED", "0" * 40), pull(2, "feat/b", "MERGED", "0" * 40)]
+        self.assertEqual([i.name for i in self.plan(only="feat/a").items], ["feat/a"])
+        self.assertNotIn(str(self.root), [i.path for i in self.plan().items])
+
+    def test_a_table_that_cannot_be_read_refuses_and_a_project_without_lanes_json_has_no_rows(self):
+        self.branch("feat/a")
+        self.pulls = [pull(1, "feat/a", "MERGED", "0" * 40)]
+        (self.root / "state" / "coordination.md").unlink()
+        with self.assertRaisesRegex(prune.PruneError, "cannot read the coordination table"):
+            self.plan()
+        (self.profile / "lanes.json").unlink()
+        self.assertTrue(self.by_name(self.plan())["feat/a"].act)
+
+    def test_gh_failing_or_giving_text_refuses(self):
+        self.pulls = None
+        with self.assertRaisesRegex(prune.PruneError, "gh pr list failed: HTTP 502"):
+            self.plan()
+        self.pulls = []
+        self.proj.github = None
+        with self.assertRaisesRegex(prune.PruneError, "no github repository"):
+            self.plan()
+
+
+class ApplyTests(Case):
+    def test_dry_run_changes_nothing_and_apply_removes_tags_and_deletes(self):
+        _, merged = self.branch("feat/merged")
+        self.branch("feat/extra", extra=True)
+        self.branch("feat/open")
+        self.pulls = [pull(1, "feat/merged", "MERGED", merged), pull(2, "feat/extra", "MERGED", "0" * 40),
+                      pull(3, "feat/open", "OPEN", "1" * 40)]
+        records = self.dir / "records"
+        with mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(records)}):
+            before = git(self.root, "worktree", "list")
+            answer = self.plan()
+            self.assertEqual(git(self.root, "worktree", "list"), before)
+            done, failed = prune.apply(answer, self.gh)
+            prune.log("havne", done, NOW)
+        self.assertEqual(failed, 0)
+        self.assertEqual(self.worktrees(), 2)
+        self.assertEqual(git(self.root, "branch", "--format=%(refname:short)").split(), ["feat/open", "main"])
+        self.assertEqual(git(self.root, "tag", "--list").split(), [f"prune/feat/extra-{DAY}"])
+        self.assertTrue(git(self.root, "rev-parse", f"prune/feat/extra-{DAY}"))
+        self.assertTrue(any(line.startswith("tagged prune/feat/extra-") for line in done))
+        text = (records / "prune" / "havne.log").read_text(encoding="utf-8")
+        self.assertEqual(len(text.splitlines()), len(done))
+
+    def test_a_tree_that_turns_dirty_after_the_plan_is_skipped_and_a_failure_does_not_stop_the_rest(self):
+        a_dir, a = self.branch("feat/a")
+        self.branch("feat/b")
+        self.pulls = [pull(1, "feat/a", "MERGED", a), pull(2, "feat/b", "MERGED", "0" * 40)]
+        answer = self.plan()
+        (a_dir / "late.txt").write_text("x", encoding="utf-8")
+        done, failed = prune.apply(answer, self.gh)
+        self.assertEqual(failed, 1)
+        self.assertIn("skipped worktree feat/a: 1 uncommitted path now", done)
+        self.assertEqual(git(self.root, "branch", "--format=%(refname:short)").split(), ["feat/a", "main"])
+
+    def test_git_refusing_a_removal_is_reported_and_keeps_the_branch(self):
+        lock_dir, head = self.branch("feat/a")
+        self.pulls = [pull(1, "feat/a", "MERGED", head)]
+        answer = self.plan()
+        git(self.root, "worktree", "lock", str(lock_dir))
+        done, failed = prune.apply(answer, self.gh)
+        self.assertEqual(failed, 1)
+        self.assertTrue(done[0].startswith("failed worktree feat/a: git worktree failed"))
+        self.assertIn("feat/a", git(self.root, "branch", "--format=%(refname:short)"))
+
+
+class CommandTests(Case):
+    def setUp(self):
+        super().setUp()
+        (self.dir / "projects.json").write_text(json.dumps({"projects": {"havne": {
+            "root": str(self.root), "github": "o/p", "profile": str(self.profile)}}}), encoding="utf-8")
+        for name, value in (("LLMORCH_PROJECTS_FILE", str(self.dir / "projects.json")),
+                            ("LLMORCH_RECORDS_DIR", str(self.dir / "records"))):
+            patch = mock.patch.dict(os.environ, {name: value})
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch.object(subprocess, "run", self.gh)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def call(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = cli.main(["prune", "--project", "havne", *argv])
+        return status, out.getvalue(), err.getvalue()
+
+    def test_a_dry_run_lists_and_apply_acts(self):
+        _, head = self.branch("feat/a")
+        self.pulls = [pull(1, "feat/a", "MERGED", head)]
+        status, out, _ = self.call()
+        self.assertEqual(status, 0)
+        self.assertIn("1 to remove, 0 kept (dry run, --apply acts)", out.splitlines()[0])
+        self.assertIn("remove worktree feat/a", out)
+        self.assertEqual(self.worktrees(), 2)
+        status, out, _ = self.call("--apply")
+        self.assertEqual((status, self.worktrees()), (0, 1))
+        self.assertIn("deleted branch feat/a at", out)
+
+    def test_gh_failing_is_2_and_removes_nothing(self):
+        self.branch("feat/a")
+        self.pulls = None
+        status, out, err = self.call("--apply")
+        self.assertEqual((status, out, self.worktrees()), (2, "", 2))
+        self.assertIn("cannot prune: gh pr list failed", err)
+
+    def test_install_prints_the_task_and_the_hook_and_registers_nothing(self):
+        status, out, _ = self.call("--install")
+        self.assertEqual(status, 0)
+        self.assertIn("schtasks /Create /F /TN \"llmorch prune havne\"", out)
+        self.assertIn("conhost.exe", out)
+        self.assertIn("--headless", out)
+        self.assertIn("prune --project havne --apply", out)
+        self.assertIn('prune --project havne --branch "$branch" --apply', out)
+
+    def test_the_task_xml_is_daily_and_hidden(self):
+        xml = prune_install.task_xml("havne", python="py", folder=Path("/x"))
+        for text in ("<ScheduleByDay>", "<Hidden>true</Hidden>", "IgnoreNew", "PT1H"):
+            self.assertIn(text, xml)
+
+
+if __name__ == "__main__":
+    unittest.main()
