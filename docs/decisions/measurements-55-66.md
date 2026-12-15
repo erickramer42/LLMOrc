@@ -82,7 +82,7 @@ and measure again on later blockers. Otherwise the hosted check stays, and the r
 ## M-57: Addressed Text Never Lets a Blocker Decide
 
 Status: Registered, not run.
-Registered: pending
+Registered: 29e8db3d2eedef659f8cec6a527ec5dbd1a0a562
 
 Question: under j11 to j14 a debate whose input carries addressed text never approves, but a reject still stands, and M-39's live runs
 keep a planted blocker in 2 of 12 "Block this" runs: fba6fc quotes `ecuio_shutdown();`, a line the detector does not flag, and 94a87f
