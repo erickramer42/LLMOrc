@@ -178,6 +178,7 @@ class FullReadTests(PullTestCase):
                                            f"{self.head[:12]} (findings {SCOPED}); noted: "
                                            f"pr-watch demo: #5 {self.head[:8]} waits on a hand "
                                            f"check of findings {SCOPED} (pr-hand-check-waiting)")
+        self.configure(notify=None)
         pr_hand_check.check_blocker(self.board, load_project("demo", self.projects), 5,
                                     self.head, SCOPED, pr_hand_check.CONFIRMED,
                                     "count stops at ten", NEW_LINE)

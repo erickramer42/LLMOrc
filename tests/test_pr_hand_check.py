@@ -108,9 +108,8 @@ class HandCheckTests(PullTestCase):
         refused = stop_writes.WritesStopped("notify send refused: STOP_WRITES is set")
         with mock.patch.object(pr_notify, "send", side_effect=refused):
             line = self.held([blocker(), SECOND])
-        self.assertTrue(line.endswith("; notify: the line for hand-check #5 " + self.head
-                                      + " finding 0 is unsent, notify send refused: "
-                                        "STOP_WRITES is set"), line)
+        self.assertIn("; notify: the line for hand-check #5 " + self.head + " finding 0 is "
+                      "unsent, notify send refused: STOP_WRITES is set;", line)
         with mock.patch.object(pr_notify, "send", lambda pipe, data: sent.append((pipe, data))):
             line = self.watch()
             self.assertTrue(line.startswith(self.waiting(2, "0, 1") + "; noted: pr-watch demo: "))
