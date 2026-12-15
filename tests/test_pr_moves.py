@@ -6,8 +6,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
