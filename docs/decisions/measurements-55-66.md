@@ -47,3 +47,34 @@ LLMORCH_BLOCKER_GATES=none python -m eval_harness.corpus --manifest docs/fixture
   --fixture checks_rerun_0ddc342 --fixture check_name_key_3567775 --fixture job_finish_race_f0ffa5a \
   --fixture audit_after_response_b137430 --fixture escape_window_a7b04a3 --runs 5
 ```
+
+## M-56: Cheap Blocker Checkers in Shadow Beside the Hosted Check
+
+Status: Registered, not run.
+Registered: pending
+
+Question: can a free route check a stored blocker about as well as the hosted check, so it can replace the hosted check and the hand
+check that holds a blocker today? Routes ([ADR-0097](review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)):
+`hosted` (M-54 arm A, the Opus verifier, prompt `hc1`), `lumo` (a `second_read` held for `stdio*` workers, prompt `sr4`: the route
+and its prompt are measured together) and `local` (`hosted_check.Checker` on the reviewer model, `laguna-xs-2.1`). Sample, prospective
+from the hour `LLMORCH_SHADOW_CHECKERS=lumo,local` is set after the code reaches the main checkout: every M-54 arm A blocker with a
+final `hosted` row, until M-54 stops (80 blockers, 2026-12-28 or $35). A blocker counts once, at its first head. A route's `failed`,
+`skipped` or never-answered row counts as no verdict.
+
+Labels: M-54's blind labels (valid or false, by an Opus headless lane that never saw rows or routes), committed before any score.
+Scored with `python -m eval_harness.shadow_score --labels <file> --board`. A verdict is right when `supported` meets valid or `refuted`
+meets false; `unclear` and no verdict are wrong for accuracy and are counted apart.
+
+Measures, per route on the blockers all three answered and on each route's own answered set: (1) accuracy; (2) false refutes (valid
+called `refuted`), the costly error, since it drops a real blocker; (3) false supports; (4) `unclear` share; (5) no-verdict share; (6)
+cost per blocker; (7) median seconds from the hosted row to the route's verdict.
+
+Prediction (2026-12-14, before the switch-on): (1) hosted 85 to 95%, lumo 60 to 80%, local 45 to 70%; (2) hosted 0 to 1 of the valid,
+lumo 1 to 4, local 2 to 6; (4) lumo 10 to 30%, local 15 to 40%; (5) lumo 5 to 25% (board waits), local 5 to 20% (GPU guard skips by
+day); (6) hosted $0.25 to $0.50 (its first 9 blockers: $3.62), lumo and local $0; (7) lumo 5 to 30 minutes, local 1 to 10 minutes.
+
+Ship rule, with at least 20 labeled blockers all three answered, of them at least 8 valid and 4 false (fewer: undecided, and the
+owner decides on more sample): a route replaces the hosted check and the hand-check hold when its accuracy on the shared set is within
+5 points of hosted, its false refutes are no more than hosted's, and its no-verdict share is at most 10%. If both pass, local ships (no
+board wait). A route whose accuracy is within 15 points but fails a rule: fix that route (prompt, pack or model) under a new version
+and measure again on later blockers. Otherwise the hosted check stays, and the result lists each false refute by defect.

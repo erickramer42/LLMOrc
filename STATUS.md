@@ -35,8 +35,12 @@ Each is registered in ADR-0002 with its prediction before any sample.
   gates off; registered, not run
   ([M-55](docs/decisions/measurements-55-66.md#m-55-a-python-reviewer-profile-on-this-repositorys-own-bugs-pilot)).
 - **54th:** the hosted blocker check on pull request reads, live: 80
-  blockers, 14 days or $10 from the day the command is set; labels
+  blockers, 14 days or $35 from the day the command is set; labels
   pending.
+- **56th:** the same blockers checked in shadow on Lumo and the local
+  model beside the hosted check, scored against M-54's blind labels;
+  registered, shadows not yet on
+  ([M-56](docs/decisions/measurements-55-66.md#m-56-cheap-blocker-checkers-in-shadow-beside-the-hosted-check)).
 - **35th:** two first readers and frozen code against review churn
   (live from 2026-12-11).
 - **36th:** two quotes per blocker and a second model's check against

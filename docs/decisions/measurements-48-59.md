@@ -284,7 +284,7 @@ Question: with `LLMORCH_HOSTED_CHECK_COMMAND` set ([ADR-0091](review-pipeline-ch
 does the check keep valid blockers and demote false ones on Havne pull request reads as on M-51's fixtures (93% of supported valid, 7 of 76
 dropped)? Sample, prospective from the day the command is set after the code reaches main: arm A (shipped path), the first 80 blockers of
 gating review records with a final `hosted` row, from any reader; arm B (replay, never posted), the tribunal and Lumo shadow copies'
-blockers on the same heads through the same `Checker`. Stop at 80 blockers, 14 days or $10 spend (the command is unset; per-head cap
+blockers on the same heads through the same `Checker`. Stop at 80 blockers, 14 days or $35 spend (raised from $10 on 2026-12-14: the first 9 blockers cost $3.62; the command is unset; per-head cap
 $2). A finding counts once, at its first head; `failed` and `skipped` rows count in (5) only.
 
 Measures, per arm and reader: (1) valid share of the blockers that stand, beside the share before the check; (2) valid share of the
