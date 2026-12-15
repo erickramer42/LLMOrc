@@ -1,5 +1,6 @@
 """Scheduled-task definitions for the services that run with no session: the Lumo keeper and the MCP HTTP server (ADR-0089)."""
 
+import getpass
 import os
 import subprocess
 import sys
@@ -21,12 +22,13 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers>
     <LogonTrigger>
+      <UserId>{user}</UserId>
       <Repetition><Interval>{repeat}</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
       <Enabled>true</Enabled>
     </LogonTrigger>
   </Triggers>
   <Principals>
-    <Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>
+    <Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>
   </Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
@@ -48,18 +50,26 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-16"?>
 """
 
 
-def task_xml(argv: List[str], folder: Path = REPO) -> str:
-    """One task: at logon, repeating so a stopped or exited service starts again, one instance, restarted on failure, no window."""
+def current_user() -> str:
+    """The account the tasks run as, prefixed by the Windows domain when one is set."""
+    domain = os.environ.get("USERDOMAIN", "")
+    return "\\".join([domain, getpass.getuser()]) if domain else getpass.getuser()
+
+
+def task_xml(argv: List[str], folder: Path = REPO, user: Optional[str] = None) -> str:
+    """One task: at logon of one user, repeating so a stopped or exited service starts again, one instance,
+    restarted on failure, no window. A logon trigger with no user needs an administrator to register."""
     arguments = subprocess.list2cmdline(["--headless"] + argv)
     return TEMPLATE.format(repeat=REPEAT, restart=RESTART, restarts=RESTARTS, arguments=escape(arguments),
-                           folder=escape(str(folder)))
+                           folder=escape(str(folder)), user=escape(user or current_user()))
 
 
-def definitions(python: str = sys.executable, config: Optional[str] = None) -> Dict[str, str]:
+def definitions(python: str = sys.executable, config: Optional[str] = None,
+                user: Optional[str] = None) -> Dict[str, str]:
     """Task name to its XML."""
     keeper = [python, str(RUN_TASKS), "lumo-keeper", "watch"] + (["--config", config] if config else [])
-    return {"llmorch lumo-keeper": task_xml(keeper),
-            "llmorch mcp-http": task_xml([python, "-m", "mcp_server", "--http"])}
+    return {"llmorch lumo-keeper": task_xml(keeper, user=user),
+            "llmorch mcp-http": task_xml([python, "-m", "mcp_server", "--http"], user=user)}
 
 
 def install(apply: bool, python: str = sys.executable, config: Optional[str] = None,
