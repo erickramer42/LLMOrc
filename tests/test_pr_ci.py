@@ -28,10 +28,10 @@ T0 = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 
 
 def run(rid, flow, sha=SHA, status="completed", conclusion="success",
-        created="2026-12-04T12:01:00Z"):
+        created="2026-12-04T12:01:00Z", event="push"):
     return {"id": rid, "workflow_id": flow, "name": f"wf{flow}", "head_sha": sha,
             "status": status, "conclusion": conclusion if status == "completed" else None,
-            "created_at": created, "run_attempt": 1}
+            "created_at": created, "run_attempt": 1, "event": event}
 
 
 class FakeRuns:
@@ -98,7 +98,8 @@ class CiTestCase(unittest.TestCase):
 
     def wait(self, sha=SHA, branch="dev", **kw):
         pr_ci.register(self.board, "demo",
-                       pr_ci.waiter(str(self.own), branch, sha, kw.get("run_id"), T0))
+                       pr_ci.waiter(str(self.own), branch, sha, kw.get("run_id"), T0,
+                                    kw.get("dispatch", False)))
 
     def poll(self, minutes=1):
         def send(address, data):
@@ -250,6 +251,26 @@ class ResultTests(CiTestCase):
         self.gh.runs = [run(11, 1), run(12, 2, status="queued")]
         self.wait(run_id=11)
         self.assertEqual(self.poll(), [f"sent: CI 11 dev@{SHA[:12]}: green"])
+
+    def test_a_dispatch_waiter_waits_on_the_dispatched_run_alone(self):
+        code, out = WaiterTests.cli(self, "ci-wait", "--project", "demo", "--session", str(self.own),
+                                    "--branch", "tmp/x", "--sha", SHA, "--dispatch")
+        self.assertEqual((code, self.waiting()[0].get("dispatch")), (0, True), out)
+        self.setUp()
+        old = run(10, 1, created="2026-12-04T11:50:00Z", event="workflow_dispatch")
+        self.gh.runs = [run(11, 1), old]
+        self.wait(dispatch=True)
+        self.wait(sha=NEXT)
+        self.assertEqual(self.poll(1), [])
+        self.assertEqual((self.sent, len(self.waiting())), ([], 2))
+        self.gh.runs = [run(11, 1), old, run(12, 1, status="queued", event="workflow_dispatch",
+                                             created="2026-12-04T11:59:00Z")]
+        self.assertEqual(self.poll(2), [])
+        self.gh.runs[2] = run(12, 1, conclusion="failure", event="workflow_dispatch",
+                              created="2026-12-04T11:59:00Z")
+        self.gh.jobs[12] = [{"name": "mutants", "conclusion": "failure", "status": "completed"}]
+        self.assertEqual(self.poll(3), [f"sent: CI 12 dev@{SHA[:12]}: red: mutants"])
+        self.assertEqual([w["sha"] for w in self.waiting()], [NEXT])
 
     def test_a_superseded_commit_is_dropped_unsent(self):
         self.gh.runs = [run(11, 1, status="in_progress")]

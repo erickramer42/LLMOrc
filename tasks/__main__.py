@@ -282,6 +282,8 @@ def _session_parsers(sub) -> None:
     cw.add_argument("--branch", required=True)
     cw.add_argument("--sha", required=True, help="the full commit pushed")
     cw.add_argument("--run-id", type=int, help="wait on this workflow run alone")
+    cw.add_argument("--dispatch", action="store_true",
+                    help="wait on the workflow_dispatch runs at the commit, run right after gh workflow run")
     cv = sub.add_parser("ci-watch", help="One pass sending finished CI to its waiters")
     cv.add_argument("--project", required=True)
     gw = sub.add_parser("gh-webhook", help="Listen for the events gh webhook forward delivers (ADR-0085)")
@@ -448,7 +450,7 @@ def _ci(board: Board, args) -> int:
     if args.command == "ci-watch":
         return _ci_watch(board, args.project)
     try:
-        line = pr_ci.waiter(args.session, args.branch, args.sha, args.run_id, datetime.now())
+        line = pr_ci.waiter(args.session, args.branch, args.sha, args.run_id, datetime.now(), args.dispatch)
         where = pr_ci.register(board, args.project, line)
     except (TaskError, OSError) as exc:
         print(json.dumps({"error": str(exc)}))

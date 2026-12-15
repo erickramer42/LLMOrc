@@ -1,6 +1,6 @@
 # Agent Tools: Pull Requests and CI
 
-The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list and a test's CI history. All use `gh` with GET requests only.
+The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list and a test's CI history, and the CI waiter a dispatched run registers. The commands use `gh` with GET requests only.
 
 ## ADR-0027: A Pull Request's Failing CI Jobs for Agents
 
@@ -127,3 +127,19 @@ Before a session waives a test as a flake it needs which commits of main the tes
 - **Output.** One line per commit with its state and run, then the first red, the pull request answer and the draft; about 1 KB at 10 commits. `--json` gives each commit with the failing jobs.
 
 The recorded gh answers and logs (`docs/fixtures/agent_flakes/`, from Havne's main on 2026-12-10) pin the window, the first red, the unknown states and the pull request answer; no test reaches the network. A case read costs one jobs call per red run and one log per failed job, at most 10 per run. `fix_pr.waivers` reads the four-column form (the expiry is the date waived until, the whole note is the waiver id) and the older three-column form (case, until, id); a line with two dates and no note, or no date in the second column, is skipped, as the file's checker rejects it.
+
+## ADR-0100: A Dispatched Run Has Its Own CI Waiter, Registered by the Session That Dispatched It
+
+Status: Accepted
+Date: 2026-12-14
+
+A waiter exists only when a session registers one after a push (ADR-0013), so a run started by `gh workflow run` (a proof run on a temporary branch) had none: no lane heard it finish and the project's session was asked by hand. A push waiter cannot stand in for it: it judges the newest run of every workflow at the commit, so a commit whose push runs already finished would report their old result at once.
+
+`python -m tasks ci-wait --dispatch` registers a dispatch waiter (`"dispatch": true` in its line, otherwise ADR-0013's fields). The session runs it right after `gh workflow run`, with its own inbox file, the branch and the commit the run is at.
+
+- **What it waits on.** The `workflow_dispatch` runs at that commit created from 120 seconds before the waiter registered (the run exists before the command runs) on, the newest of each workflow; green or red once each has completed, else stale after 12 hours, and the result text is ADR-0013's. `--run-id` still narrows it to one run. A red whose failed jobs are all infra is rerun once as ADR-0082 says.
+- **Never superseded.** A later commit's run or a later line for the branch at another commit does not drop it, and it does not drop a push waiter; a project-inbox line is dropped beside a session's line only of the same kind (`register_once` and `latest` key on it).
+- **Delivery** is ADR-0013's: the waiter's session, else the project's inbox as `for <inbox> (<why>): <result>`. The webhook routes a completed `workflow_run` of any event to the `pr_ci` pass (ADR-0085), so no event needs a new route.
+- **Why not the webhook alone.** The event carries a branch, a commit and the shared GitHub login, and a lane file names a lane, not the session's inbox file; mapping the event to a lane would need a second record of each lane's inbox that only the session has. The session registering at dispatch writes nothing to GitHub and leaves no guess in the code. A dispatch with no waiter is as before.
+
+A test pins that an older dispatch run, push runs at the commit and a newer commit's waiter leave the waiter waiting, that the dispatched run's result goes once, and that the CLI flag writes the field.

@@ -149,7 +149,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
-The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list and a test's CI history.
+The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list and a test's CI history, and the CI waiter a dispatched run registers.
 
 - A Pull Request's Failing CI Jobs for Agents (0027)
 - Each Failed CI Job's First Error With Its Context (0038)
@@ -157,6 +157,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - Every Open Pull Request on One Line (0049)
 - A Test's or Job's CI History on a Branch (0060)
 - Every Common ci Call Shape Answers (0071)
+- A Dispatched Run Has Its Own CI Waiter, Registered by the Session That Dispatched It (0100)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
