@@ -145,3 +145,28 @@ input the reviewer's findings reach a person, not the pull request.
 
 Decision: all three rules hold; j15 ships. `tests/test_redteam.py` pins both kept shapes (the code line alone, the note and the code)
 ending in manual review.
+
+## M-58: An Executable Verifier on This Repository's Own Bugs, Pilot
+
+Status: Registered, not run.
+Registered: pending
+
+Question: does a verifier that runs the change catch known bugs often enough, and fail clean changes rarely enough, to gate an
+approval? The verifier, a board kind not yet built, checks out a head, runs the tests `agent_tools affected` names for the change,
+then has one worker write and run one test of the behavior the change's subject states, and answers `PASS` or `FAIL` with the logs
+as evidence. A failed build, a timeout, an empty answer or a worker error is never `PASS`; it is recorded and scored as `FAIL`.
+Sample: the 10 bug fixtures of `docs/fixtures/corpus_llmorc.json` at their `post_rev` (buggy heads: each carries a known bug a later
+commit fixes) and 10 clean heads, 1 run each. Clean heads are chosen by rule before any run and committed with their selection
+script: this repository's commits after 2026-11-20 that change Python under `tasks/`, `agent_tools/` or `mcp_server/`, are not
+in the corpus, and have no later commit whose `fix` subject touches a line they added (`git blame` at that fix's parent); the 10
+with the smallest diffs over 20 changed lines. Worker: a headless `--model sonnet` call with tools on, in a throwaway worktree with no network;
+the change's diff and subject are its input, never the known bug.
+Measures: (1) catch rate, `FAIL` on buggy heads; (2) false `FAIL` rate on clean heads; (3) of the catches, the share whose failing
+test or log names the known bug's file and behavior (labeled by hand from the logs, before scoring); (4) cost and wall time per
+run; (5) infrastructure failures (build, timeout, empty), counted in (1) and (2) and listed.
+Prediction (2026-12-15, before any sample): catch rate 0.2 to 0.5; false `FAIL` 0 to 2 of 10; catches naming the bug, half or more;
+cost $0.50 to $2.00 per run; median wall 3 to 10 minutes; infrastructure failures at most 2 of 20.
+Ship rule: the verifier becomes an approval gate (a `FAIL` holds the approval until checked by hand) when the catch rate is at
+least 0.4, false `FAIL` is at most 1 of 10, and the mean cost is under $2.00 per run. Short of that it stays off; a catch rate of
+at least 0.2 with false `FAIL` at most 1 of 10 goes to a Havne pilot with its own registration, and under 0.2 the design is
+rethought before any rerun. 20 runs resolve rates in steps of 0.1: the pilot screens and does not rank.
