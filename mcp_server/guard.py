@@ -21,8 +21,14 @@ from typing import Callable, Optional, Tuple
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.shared.exceptions import MCPError
-from mcp_types import (CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, INVALID_REQUEST,
-                       PROTOCOL_VERSION_META_KEY, CallToolResult, TextContent)
+from mcp_types import (
+    CLIENT_CAPABILITIES_META_KEY,
+    CLIENT_INFO_META_KEY,
+    INVALID_REQUEST,
+    PROTOCOL_VERSION_META_KEY,
+    CallToolResult,
+    TextContent,
+)
 from pydantic import BaseModel
 
 from mcp_server import __version__

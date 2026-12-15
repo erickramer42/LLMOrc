@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from tasks import kinds, pr_github, pr_hand_check, pr_pair, pr_review, pr_verify
-from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
+from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.projects import Project
 
 QUESTION = ("Pull request #{n}. An earlier read of this change at this commit read the files "
@@ -29,8 +29,43 @@ def scope(board: Board, proj: Project, record: dict) -> List[str]:
     return list((pr_pair.view(board, proj, record).get("result") or {}).get("partial") or [])
 
 
+def left(record: dict, view: dict, labeled: bool) -> List[str]:
+    """The files a done full read left unread, and on a safety or abi pull
+    request in part too, for the follow-up read made before its review posts."""
+    result = view.get("result") or {}
+    if view["state"] != DONE or record.get("read") != "full" or "partial" not in result:
+        return []
+    return list(result["partial"] if labeled else result.get("unread") or [])
+
+
+def before(board: Board, proj: Project, number: int, path: Path, record: dict,
+           view: dict) -> Optional[str]:
+    """pr-watch's step for a done full read with files left, before its review
+    posts: one read of those files, waited for, its answer merged in by
+    pr_pair.view; None when none is due, or when the read could not be posted
+    (kept as followup_error, so the review posts without it)."""
+    entry = record.get("full_read")
+    if entry is None:
+        if record.get("followup_error"):
+            return None
+        labeled = bool(pr_review.FULL_READ_LABELS.intersection(record.get("labels") or []))
+        files = left(record, view, labeled)
+        if not files:
+            return None
+        out = _post(board, proj, number, path, record, files, before=True)
+        if out.startswith("error:"):
+            record["followup_error"] = out
+            pr_review._save(path, record)
+            return None
+        return out
+    state = board.peek(entry["task_id"])["state"]
+    if entry.get("before") and state in PENDING:
+        return f"waiting: full read {entry['task_id']} is {state}"
+    return None
+
+
 def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
-          files: List[str]) -> str:
+          files: List[str], before: bool = False) -> str:
     head = record["head"]
     payload = {"base": record.get("delta_from", record["base"]), "files": [], "whole": files,
                "question": QUESTION.format(n=number)}
@@ -46,12 +81,14 @@ def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
         if made:
             proj.remove_worktree(made, head)
         return f"error: full read not posted: {exc}"
-    record["full_read"] = {"task_id": out["task_id"], "files": files, "created_utc": _now()}
+    record["full_read"] = {"task_id": out["task_id"], "files": files, "created_utc": _now(),
+                           **({"before": True} if before else {})}
     if made:
         record["worktree"] = str(made)
         record.pop("worktree_removed_utc", None)
     pr_review._save(path, record)
-    why = "changed, after a delta read" if "earlier" in payload else "read in part"
+    why = ("changed, after a delta read" if "earlier" in payload
+           else "left unread or in part" if before else "read in part")
     return f"submitted: full read {out['task_id']} at {head[:12]} of {len(files)} files {why}"
 
 
@@ -70,6 +107,12 @@ def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: P
     if entry.get("settled"):
         return None
     view = board.peek(entry["task_id"])
+    if entry.get("before"):
+        if view["state"] in PENDING:
+            board.withdraw(entry["task_id"], "the review at its head no longer waits on it")
+        entry["settled"] = "superseded" if view["state"] in PENDING else "merged"
+        pr_review._save(path, record)
+        return None
     if not _in_part(record):
         if view["state"] in PENDING:
             board.withdraw(entry["task_id"], "the review at its head no longer waits on it")

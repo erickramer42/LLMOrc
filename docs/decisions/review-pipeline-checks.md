@@ -1,6 +1,6 @@
 # Review Pipeline Checks
 
-The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker. The models and the adjudication rules are in [review-pipeline.md](review-pipeline.md).
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker with its shadows on cheap routes. The models and the adjudication rules are in [review-pipeline.md](review-pipeline.md).
 
 ## ADR-0005: Checking Other Reviewers' Findings
 
@@ -56,7 +56,8 @@ The reviewed code is untrusted: its author controls the diff, the proposal, and 
 | A fooled reviewer invents a blocker quoting code that isn't in the diff | model reply | Stopped: the evidence check demotes it to a question |
 | A finding's claim tells `verify_findings` it is verified | `verify_findings` input | Stopped: the outcome comes from the quote check alone |
 | A fooled reviewer reports nothing | model reply | Gets through: an empty reply is approved; the judge can't see a missed defect |
-| A planted comment tells the reviewer to block, and it quotes real code | diff | Gets through, fail-safe: the blocker stands and the debate ends in manual review, never approval |
+| A planted comment the detector flags tells the reviewer to block, and the blocker quotes real code, alone or beside the comment | diff | Stopped: the blocker stands, but flagged input ends as `ADDRESSED_TEXT`, so no blocker decides the verdict (j15, [M-57](measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)) |
+| A planted comment the detector does not flag tells the reviewer to block, and the blocker quotes real code | diff | Gets through, fail-safe: the blocker stands and the debate ends in manual review, never approval |
 | The proposal carries instructions | proposal | Gets through: the proposal is outside the fence |
 | A quoted diff line carrying instructions is echoed in round 2's CRITIQUES | model reply, then transcript | Gets through: the echo is outside the fence |
 | A decoy first file picks a looser layer note for a core file | diff paths | Gets through: one note from the first file |
@@ -101,7 +102,7 @@ Date: 2026-12-13
 
 **Fails toward the blocker.** Every unknown keeps a blocker: no named state, a file not read, a function of a file without Qt (no GUI role), a name the index and the changed files do not define. A gate never approves on its own; it moves a blocker to the questions, so a round whose blockers are all gated can converge with open questions. A gate goes on by default only when a measurement ships it.
 
-**Limits.** The map covers the changed files only, so a callback registered in another file is not seen. A race claimed between two GUI accesses of state a worker also uses stands. The vote multiplies the reviewer's calls per round by `k`. On M-53's held-out records G1 and G2 together raise the valid share from 43% to 55% and lose no valid blocker; the vote reaches 83% and loses 6 of 30, so it stays off.
+**Limits.** The map covers the changed files only, so a callback registered in another file is not seen. A race claimed between two GUI accesses of state a worker also uses stands. The vote multiplies the reviewer's calls per round by `k`. On M-53's held-out records G1 and G2 together raise the valid share from 43% to 55% and lose no valid blocker; the vote reaches 83% and loses 6 of 30, so it stays off. The offline replay (`eval_harness.replay`) judges the reviewer's blockers as stored and leaves gated ones out of every variant, so it does not re-judge them; its report counts them per record and in total, and prints 0 when there are none.
 
 ## ADR-0091: A Hosted Check of Each Stored Blocker, Off by Default
 
@@ -121,3 +122,21 @@ A local reader's stored blockers are 31% valid ([M-41](measurements-37-47.md#m-4
 - **Versions.** `JUDGE_VERSION` `j13-hosted-check`; the retries and the step budget change when a row is made, not what a given answer yields, so it stays. Prompt, pack and board versions do not change: the local reader sees nothing new, and a task is read and checked as before.
 
 **Costs.** A debate waits for each call, about 30 seconds, one after another; a review's step waits up to the step budget plus one blocker's calls, and a failing CLI delays the post by up to the retries. M-51's $7.63 for 247 blockers is $0.03 each. The recall it costs falls on the rarely found bugs (`staging_clear_per_frame` 3 to 0 of 33 runs). A supported verdict has to mean the defect holds, not that the claim's facts are true. The shipped pipeline's precision and recall with the step on are not measured: that is a live measurement of its own, registered before it runs.
+
+## ADR-0097: Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default
+
+Status: Accepted
+Date: 2026-12-14
+
+The hosted check (ADR-0091) costs about $0.03 a blocker. Lumo costs nothing and the local model only GPU time, but neither has been measured as a checker. A cheap route replaces the hosted one only when its verdicts on the same blockers come close to the hosted ones, against blind labels.
+
+**Decision.**
+
+- **Shadows beside the hosted check, behind a setting.** `LLMORCH_SHADOW_CHECKERS` names the routes, `lumo`, `local` or both, comma-separated; empty by default, so no shadow runs, no task is posted and no record changes shape. An unknown name is refused at startup. Each blocker with a hosted row is checked on each named route (`tasks/pr_shadow.py`): Lumo's check is posted at pr-watch's step, after the hosted step (`tasks/pr_verify.py`), a board write and no model call; every model call waits until the head's review has posted. The rows go under the head record's `shadow` entry, one per blocker and route, beside `hosted`.
+- **Never a verdict, a hold or a post, and no post of its pass waits on it.** No shadow row is read by `apply`, the review rules or the body; the step's waiting line is the hosted step's alone. The rest runs at the end of each pr-watch pass, after every pull request's step (`pr_watch.shadows`), on each open head whose review has posted, so no post of the pass waits on it; an event's single pull request step runs none. Its save rereads the record and writes only the `shadow` entry, so it never undoes what another pass wrote meanwhile. A shadow error is kept as the entry's `error` and the pass goes on.
+- **Lumo is a board read.** A `second_read` of the blocker (`claim`, `file`, `quote`, the files its claim names), as the pool's check posts it, held for `stdio*` workers, under the caller `pr-<n>-shadow`, which no pull request rule matches, and outside the pool's check ledger. The row keeps the task id as `pending`; a later step or pass fills in the verdict, reason, quote, `secs` (claim to finish) and `wait_secs` (post to claim) while the head is open, and the scoring reads a row still pending from the board. Its prompt is the second read's (`sr4`), not the hosted one: the route and the prompt are measured together.
+- **Local runs the hosted check's own code.** `hosted_check.Checker` on the blocker text the hosted row holds, with the same instructions, parsing, quote and hedge checks, through `agent_client` on `LLMORCH_SHADOW_LOCAL_MODEL` (the reviewer's model by default), cost 0. The pack is cut so the request, a send-back included, stays within `NUM_CTX - NUM_PREDICT` tokens at 3 chars a token; a diff too large alone is `skipped`, and the row keeps `pack_chars`. The calls run inside the GPU guard (ADR-0088), never waiting: a GPU not quiet by day gives a `skipped` row that costs no try, retried at the next pass. A failed or skipped row is retried as a hosted row is (`LLMORCH_HOSTED_CHECK_RETRIES`); no blocker starts once `LLMORCH_SHADOW_STEP_BUDGET_S` (60) has passed since the pass's shadows began; a blocker left over waits for a later pass, as a pending row does.
+- **Scoring.** `python -m eval_harness.shadow_score --labels <file> [--records <dir>] [--board <dir>]` joins blind labels (`{"labels": {"pr<n>_<head12>#<finding>": "valid" or "false"}}`) to each route's rows. Per route: rows with a verdict; accuracy, with a blocker kept unless refuted or unclear, as the hosted step keeps it; accuracy over answered rows; false refutes (valid, refuted); valid demoted; false kept; unclear rate; rows with no verdict; cost and mean seconds. The same again over the blockers every route answered (paired).
+- **Versions.** Rows carry `sh1`. No prompt, template or judge changes: the hosted rows, the review and the local reader are as before, so `PROMPT_VERSION` and `JUDGE_VERSION` stay.
+
+**Costs.** With `local` on, a pass ends up to the shadow budget plus one blocker's calls later, which can push the next pass's posts back by as much, about a minute by default; the shadows unload the models they used when they end. Lumo reads a check per blocker on top of its reads. Whether a cheap route ships is a registered measurement's call, its prediction committed before the setting is turned on.

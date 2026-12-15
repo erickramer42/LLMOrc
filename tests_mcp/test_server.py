@@ -37,7 +37,8 @@ from mcp_server.jobs import ReviewQueue, marker_path  # noqa: E402
 from mcp_server.server import MAX_FIELD_CHARS, Settings, build_server  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from test_tasks import FINDING as TASK_FINDING  # noqa: E402
-from test_tasks import item as task_item, make_project  # noqa: E402
+from test_tasks import item as task_item  # noqa: E402
+from test_tasks import make_project  # noqa: E402
 
 logging.getLogger("agent_client").addHandler(logging.NullHandler())
 
@@ -180,7 +181,7 @@ class ToolTests(ServerTestCase):
         run(lambda: go("legacy", sampling_callback=sample))
         run(go, "auto")
         run(lambda: go("auto", sampling_callback=sample))
-        lines = [json.loads(l) for l in
+        lines = [json.loads(line) for line in
                  (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
         got = [(e["event"], e["client_name"], e["client_version"], e["sampling"],
                 "sampling" in e["capabilities"], e["transport"], e["caller"])
@@ -208,7 +209,7 @@ class ToolTests(ServerTestCase):
         self.assertEqual(rec["inputs"]["diff_sha256"], final["diff_sha256"])
         self.assertFalse(marker_path(self.records, rid).exists())
         self.assertFalse((self.tmp / "coach_artifacts").exists())
-        lines = [json.loads(l) for l in
+        lines = [json.loads(line) for line in
                  (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual({(e["transport"], e["caller"]) for e in lines}, {("stdio", "stdio")})
         submit = next(e for e in lines if e.get("tool") == "review_diff")

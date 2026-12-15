@@ -28,12 +28,11 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from adjudication import (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS,
-                          MAX_ROUNDS_VERDICT)
+import profiles
+from adjudication import APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS, MAX_ROUNDS_VERDICT
 from debate import run_debate
 from golden_tests import print_summary, run_golden_tests
 from gpu_run import live_run
-import profiles
 from profiles import Profile, ProfileError
 from tasks.projects import ProjectError, load_project
 

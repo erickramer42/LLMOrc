@@ -1,17 +1,40 @@
-"""Re-approval of a new head from an approval at an earlier one, with no new read (ADR-0013)."""
+"""Re-approval of a new head from an approval at an earlier one, with no new read (ADR-0013) or with a read of a merge's conflict resolution alone (ADR-0095)."""
 
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
-from tasks import pr_pair, pr_rules
+from tasks import kinds, pr_carry, pr_pair, pr_rules, pr_settled
 from tasks.board import Board, TaskError, _now
 from tasks.pr_github import GitHub, NotGreen
-from tasks.pr_review import (APPROVE, FULL_READ_LABELS, _note, _open_pull, _post, _save,
-                             check_attribution, github_project, pr_records, record_path)
+from tasks.pr_review import (
+    APPROVE,
+    FULL_READ_LABELS,
+    QUESTION,
+    _checkout,
+    _note,
+    _open_pull,
+    _post,
+    _save,
+    check_attribution,
+    github_project,
+    pr_records,
+    record_path,
+)
 from tasks.projects import Project, ProjectError
 
 
 class NotEligible(TaskError):
     """A head that pr-reapprove does not cover: it needs a full read."""
+
+
+class Resolution(NotEligible):
+    """An approval that carries once a read of the head merge's conflict
+    resolution holds no blocker (ADR-0095): submit_resolution posts it."""
+
+    def __init__(self, prior: dict, carry: pr_carry.Carry):
+        super().__init__(f"the merge at {carry.merges[0][:12]} after the approval at "
+                         f"{prior['head'][:12]} resolved conflicts in "
+                         f"{', '.join(carry.resolved)}: pr-watch posts the read of its resolution")
+        self.prior, self.carry = prior, carry
 
 
 def _posted(board: Board, repo: str, number: int) -> List[dict]:
@@ -69,56 +92,137 @@ def _same_change(proj: Project, prior: dict, head: str, main: str) -> Tuple[str,
     return base, gone
 
 
+def _fixes(proj: Project, prior: dict, head: str, pull: dict, files: List[str]
+           ) -> Tuple[Optional[Callable[[str], str]], dict, str]:
+    """The body maker and record fields when the commits since the approval,
+    none a merge, change only its concern files, or they only merge main in
+    (ADR-0013), else None and why not."""
+    try:
+        commits = int(proj.git("rev-list", "--count", f"{prior['head']}..{head}").strip())
+        merges = proj.git("rev-list", "--merges", f"{prior['head']}..{head}").strip()
+        changed = sorted(n for n in proj.git("diff", "-z", "--name-only", prior["head"], head)
+                         .split("\0") if n)
+    except ProjectError as exc:
+        raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None
+    outside = [n for n in changed if n not in files]
+    if commits and not outside and not merges:
+        return (lambda checks: (
+            f"Re-approved {head[:12]}: the {commits} commits since the approval at "
+            f"{prior['head'][:12]} change only {', '.join(changed)}, files that approval's "
+            f"concerns name, and {checks}. This is not a full read: the commits are "
+            "taken to address those concerns."), {"base": prior["base"]}, "")
+    try:
+        base, gone = _same_change(proj, prior, head, proj.resolve(pull["base"]))
+    except (TaskError, ProjectError) as exc:
+        return None, {}, (f"the commits since {prior['head'][:12]} change files no concern "
+                          f"names: {', '.join(outside) or 'none changed'}, and {exc}")
+    return (lambda checks: (
+        f"Re-approved {head[:12]}: it merges main into the approval at "
+        f"{prior['head'][:12]}, its change against main is byte-identical to the "
+        f"approved one apart from files main deleted ({', '.join(gone) or 'none'}), "
+        f"and {checks}. This is not a full read of the merged tree."), {"base": base}, "")
+
+
+def _carried(board: Board, gh: GitHub, proj: Project, number: int, prior: dict, head: str,
+             pull: dict, why_not: str) -> Tuple[Callable[[str], str], dict]:
+    """The body maker and record fields of an approval carried across merges
+    of main (ADR-0095); Resolution when it waits on a read of the head
+    merge's resolution, NotEligible when it does not carry."""
+    try:
+        main = proj.resolve(pull["base"])
+        carry = pr_carry.plan(proj, prior["head"], head, main)
+        base = proj.git("merge-base", main, head).strip()
+    except (pr_carry.NoCarry, ProjectError) as exc:
+        raise NotEligible(f"{why_not}, and the approval does not carry: {exc}; "
+                          "run pr-submit") from None
+    refused = pr_carry.refusal(board, gh, proj.github, number, prior["head"])
+    if refused:
+        raise NotEligible(f"{why_not}, and the approval does not carry: {refused}; run pr-submit")
+    if carry.rule == pr_carry.RESOLUTION:
+        raise Resolution(prior, carry)
+    parts = ([f"{len(carry.merges)} merges whose git show --remerge-diff names no file "
+              f"outside {', '.join(proj.carry_paths)}"] if carry.merges else [])
+    parts += [f"changes to {', '.join(carry.paths)} alone"] if carry.paths else []
+    why = " and ".join(parts) or "commits that change no file"
+    return (lambda checks: (
+        f"Re-approved {head[:12]}: the approval at {prior['head'][:12]} carries, as the "
+        f"commits since it that main lacks are {why}, and {checks}. This is not a full read "
+        "of the merged tree."),
+        {"base": base, "carried": {"rule": carry.rule, "merges": carry.merges,
+                                   "paths": carry.paths}})
+
+
 def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = None) -> dict:
-    """Approves a new head whose commits since an approved head change only the
-    files that approval's concerns name, or only merge main in, with every check
-    at the head passed (ADR-0013); anything else needs a full read from pr-submit."""
+    """Approves a new head from an APPROVE at an earlier head it descends
+    from, with every check at the head passed: when the commits since change
+    only that approval's concern files or only merge main in (ADR-0013), or,
+    on a labeled pull request too, the approval carries across merges of main
+    (ADR-0095). Resolution when the carry waits on a read of the head merge's
+    conflict resolution; anything else needs a full read from pr-submit."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
-    if labels:
-        raise NotEligible(f"#{number} is labeled {', '.join(labels)}: "
-                          "run pr-submit for a full read")
     path = record_path(board, proj.github, number, pull["head"])
     if path.is_file():
         raise TaskError(f"#{number} at {pull['head'][:12]} already has a record: {path.name}")
     try:
         head = proj.resolve(pull["head"])
         prior = _fix_base(proj, _posted(board, proj.github, number), head)
-        commits = int(proj.git("rev-list", "--count", f"{prior['head']}..{head}").strip())
-        changed = sorted(n for n in proj.git("diff", "-z", "--name-only", prior["head"], head)
-                         .split("\0") if n)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None
     files = _concern_files(board, proj, prior)
-    outside = [n for n in changed if n not in files]
-    base, gone = prior["base"], None
-    if not commits or outside:
-        try:
-            base, gone = _same_change(proj, prior, head, proj.resolve(pull["base"]))
-        except (TaskError, ProjectError) as exc:
-            raise NotEligible(f"the commits since {prior['head'][:12]} change files no concern "
-                              f"names: {', '.join(outside) or 'none changed'}, and {exc}; "
-                              "run pr-submit") from None
+    say, fields, why_not = (None, {}, f"#{number} is labeled {', '.join(labels)}"
+                            ) if labels else _fixes(proj, prior, head, pull, files)
+    if say is None:
+        say, fields = _carried(board, gh, proj, number, prior, head, pull, why_not)
     note = check_attribution(gh, proj, number)
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
         raise NotGreen(head, got)
-    checks = got.passed_text()
-    if gone is None:
-        body = (f"Re-approved {head[:12]}: the {commits} commits since the approval at "
-                f"{prior['head'][:12]} change only {', '.join(changed)}, files that approval's "
-                f"concerns name, and {checks}. This is not a full read: the commits are "
-                "taken to address those concerns.")
-    else:
-        body = (f"Re-approved {head[:12]}: it merges main into the approval at "
-                f"{prior['head'][:12]}, its change against main is byte-identical to the "
-                f"approved one apart from files main deleted ({', '.join(gone) or 'none'}), "
-                f"and {checks}. This is not a full read of the merged tree.")
-    record = {"repo": proj.github, "pr": number, "head": head, "base": base,
+    record = {"repo": proj.github, "pr": number, "head": head, **fields,
               "created_utc": _now(), "task_id": None, "reapproved_from": prior["head"],
-              "concern_files": files, "review": _post(gh, proj, number, head, APPROVE, body)}
+              "concern_files": files,
+              "review": _post(gh, proj, number, head, APPROVE, say(got.passed_text()))}
     _note(record, note)
+    _save(path, record)
+    return record
+
+
+def submit_resolution(board: Board, project: str, number: int, gh: GitHub,
+                      found: "Resolution") -> dict:
+    """Posts the read of only the head merge's conflict resolution, ahead of
+    the other reads: a delta from git's own merge of its parents, with the
+    findings that stood at the approval (ADR-0095)."""
+    proj = github_project(board, project)
+    pull = _open_pull(gh, number)
+    path = record_path(board, proj.github, number, pull["head"])
+    if path.is_file():
+        raise TaskError(f"#{number} at {pull['head'][:12]} already has a record: {path.name}")
+    head, prior = proj.resolve(pull["head"]), found.prior
+    auto = pr_carry.merged(proj, head)
+    records = [r for _, r in pr_records(board, proj.github, number)]
+    earlier = [{k: f[k] for k in pr_rules.STANDING_KEYS} for f in prior.get("standing") or []]
+    record = {"repo": proj.github, "pr": number, "head": head,
+              "base": proj.git("merge-base", proj.resolve(pull["base"]), head).strip(),
+              "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
+              "read": "delta", "round": len([r for r in records if r.get("task_id")]) + 1,
+              "delta_from": auto, "earlier_findings": earlier,
+              "carry": {"from": prior["head"], "merges": found.carry.merges,
+                        "resolved": found.carry.resolved},
+              **pr_rules.carried(records, head),
+              **pr_settled.carried(board, proj.github, number, head)}
+    made = _checkout(proj, number, head)
+    try:
+        out = board.submit(kinds.LARGE_DIFF_READ, proj.name, head,
+                           {"base": auto, "files": pr_settled.rule_files(proj, record),
+                            "question": QUESTION.format(n=number), "earlier": earlier},
+                           caller=f"pr-{number}", ahead=True)
+    except TaskError:
+        if made:
+            proj.remove_worktree(made, head)
+        raise
+    record["task_id"] = out["task_id"]
+    record.update({"worktree": str(made)} if made else {})
     _save(path, record)
     return record

@@ -13,6 +13,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from diff_reader import diff_paths  # noqa: E402
 from tasks import kinds, pr_actions, pr_hand_check, pr_pair, pr_review, pr_rules, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_rules import SCOPED  # noqa: E402
@@ -20,6 +21,7 @@ from tasks.projects import load_project  # noqa: E402
 from test_pr_pair import ALPHA, TEXT, item  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_pr_watch import TASK  # noqa: E402
+from test_tasks import _git  # noqa: E402
 
 
 class MergeTests(unittest.TestCase):
@@ -56,13 +58,20 @@ class FullReadTests(PullTestCase):
         line, = pr_watch.watch_once(self.board, "demo", self.gh)
         return line
 
-    def in_part(self, note, scope="1 files read in part"):
-        """The pull request read with the note's marks, its COMMENT posted,
-        then its full read posted; the full read's task id."""
+    def in_part(self, note, scope="1 files left unread or in part", unlabeled_read=False):
+        """The pull request read with the note's marks, then its full read posted
+        before the review (a delta read posts its COMMENT first); the full read's
+        task id. With unlabeled_read the label is off while the read is posted
+        and on again for its review, so the read is a delta."""
+        if unlabeled_read:
+            self.fake.pull["labels"] = []
         task_id = self.watch().split()[3]
+        self.fake.pull["labels"] = [{"name": "safety"}]
         self.answer(task_id, [], note)
-        self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]}")
         line = self.watch()
+        if unlabeled_read:
+            self.assertEqual(line, f"#5 posted: COMMENT at {self.head[:12]}")
+            line = self.watch()
         self.assertRegex(line, rf"^#5 submitted: full read {TASK} at {self.head[:12]} of {scope}$")
         self.assertEqual(pr_actions.classify(line[3:])[0], pr_actions.WORKER)
         return line.split()[4]
@@ -75,12 +84,11 @@ class FullReadTests(PullTestCase):
         self.assertEqual(self.watch(), f"#5 waiting: full read {full} is open")
         self.assertEqual(self.board.claim(full, "lumo")["whole"], ["README.md"])
         self.board.submit_result(full, "lumo", [], "Read README.md (full).")
-        self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]} after full "
-                                       f"read {full}")
+        self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
         self.assertIn(f"then the files read in part by `lumo` in full read {full}.",
                       self.fake.posted[-1]["body"])
         self.assertEqual(self.watch(), f"#5 reviewed: APPROVE at {self.head[:12]}")
-        self.assertEqual([p["event"] for p in self.fake.posted], ["COMMENT", "APPROVE"])
+        self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE"])
         payload = {**task["payload"], "whole": ["README.md", "NOTES.md"]}
         with self.assertRaisesRegex(TaskError, "whole names files the change does not have"):
             self.board.submit(kinds.LARGE_DIFF_READ, "demo", self.head, payload)
@@ -89,7 +97,7 @@ class FullReadTests(PullTestCase):
         full = self.in_part("Read core/a.cpp (part), README.md (full).")
         self.answer(full, [blocker(severity="concern", claim="tick() drops a tick at 10.")])
         step = self.watch()
-        self.assertEqual(step, f"#5 posted: COMMENT at {self.head[:12]} after full read {full}")
+        self.assertEqual(step, f"#5 posted: COMMENT at {self.head[:12]}")
         self.assertIn("- `core/a.cpp:2`: tick() drops a tick at 10.", self.fake.posted[-1]["body"])
         steps = {5: {"head": self.head, "draft": False, "step": step[3:]}}
         pull = pr_actions.build(self.board, "demo", steps, [], None,
@@ -100,7 +108,7 @@ class FullReadTests(PullTestCase):
         full = self.in_part("Read core/a.cpp (full), README.md (part).")
         self.board.claim(full, "lumo")
         self.board.submit_result(full, "lumo", [], "Read README.md (part).")
-        self.watch()
+        self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]}")
         step = self.watch()
         self.assertEqual(step, f"#5 reviewed: COMMENT at {self.head[:12]}")
         record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
@@ -122,26 +130,30 @@ class FullReadTests(PullTestCase):
         for _ in range(2):
             self.board.submit_result(full, "lumo", [], "")
         self.assertEqual(self.board.peek(full)["state"], "failed")
-        for _ in range(2):
-            self.assertEqual(self.watch(), f"#5 reviewed: COMMENT at {self.head[:12]}")
+        self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]}")
+        self.assertEqual(self.watch(), f"#5 reviewed: COMMENT at {self.head[:12]}")
         self.assertEqual([p["event"] for p in self.fake.posted], ["COMMENT"])
 
-    def test_a_delta_read_does_not_approve_a_labeled_pull_request_until_a_full_read_does(self):
+    def test_a_labeled_pull_request_gets_a_full_read_per_push_and_an_unlabeled_one_a_delta(self):
         first = self.watch().split()[3]
         self.answer(first, [], "Read core/a.cpp (full), README.md (full).")
         self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
-        base = self.record(first)["payload"]["base"]
-        self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
-        full = self.in_part("Read README.md (full).", "2 files changed, after a delta read")
-        self.assertIn("so a read of the change since the last review does not approve it",
-                      self.fake.posted[-1]["body"])
-        task = self.record(full)
-        self.assertEqual((task["payload"]["base"], task["payload"]["question"],
-                          task["payload"].get("whole"), task["diff"]["changed_files"]),
-                         (base, pr_review.QUESTION.format(n=5), None, 2))
-        self.answer(full, [], "Read core/a.cpp (full), README.md (full).")
-        self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]} after full "
-                                       f"read {full}")
+        for labels, kind in (([{"name": "safety"}], "full"), ([], "delta")):
+            with self.subTest(kind):
+                self.fake.pull["labels"] = labels
+                self.fake.pull["head"]["sha"] = self.head = self.commit_on(
+                    "fix", "README.md", f"push {kind}\n")
+                read = self.watch().split()[3]
+                self.assertEqual(self.record(read)["payload"]["base"] == self.base_of(first),
+                                 kind == "full")
+                self.answer(read, [], "Read core/a.cpp (full), README.md (full).")
+                self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
+                record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                                    .read_text(encoding="utf-8"))
+                self.assertEqual((record["read"], "full_read" in record), (kind, False))
+
+    def base_of(self, task_id):
+        return self.record(task_id)["payload"]["base"]
 
     def test_the_full_read_s_blocker_holds_in_lines_the_delta_did_not_change(self):
         first = self.watch().split()[3]
@@ -149,7 +161,8 @@ class FullReadTests(PullTestCase):
         self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
         self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
         with mock.patch.object(pr_rules, "frozen", return_value={}):
-            full = self.in_part("Read README.md (full).", "2 files changed, after a delta read")
+            full = self.in_part("Read README.md (full).", "2 files changed, after a delta read",
+                                unlabeled_read=True)
         record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
                             .read_text(encoding="utf-8"))
         self.assertEqual((record["read"], record.get("frozen_from")), ("delta", None))
@@ -170,6 +183,53 @@ class FullReadTests(PullTestCase):
                          [(SCOPED + 1, "outside the change since the last read")])
         self.assertIn("- `core/a.cpp:2`: tick() stops at 10", self.fake.posted[-1]["body"])
 
+    def fail(self, task_id):
+        self.board.claim(task_id, "lumo")
+        for _ in range(2):
+            self.board.submit_result(task_id, "lumo", [], "")
+        self.assertEqual(self.board.peek(task_id)["state"], "failed")
+
+    def answer_twice(self, task_id, items, note):
+        """The answer the board takes with a changed file still unnamed: its second attempt."""
+        self.board.claim(task_id, "lumo")
+        self.board.submit_result(task_id, "lumo", items, note)
+        self.board.submit_result(task_id, "lumo", [], note)
+        self.assertEqual(self.board.peek(task_id)["state"], "done")
+
+    def test_a_full_read_puts_first_the_files_no_earlier_read_read_in_full(self):
+        self.fail(self.in_part("Read README.md (full), core/a.cpp (part)."))
+        self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]}")
+        root = self.tmp / "proj"
+        _git(root, "checkout", "-q", "-B", "fix", self.head)
+        (root / "zz.txt").write_text("a new file" + chr(10), encoding="utf-8")
+        _git(root, "add", "zz.txt")
+        _git(root, "commit", "-q", "-m", "a new file")
+        self.fake.pull["head"]["sha"] = self.head = _git(root, "rev-parse", "HEAD")
+        second = self.watch().split()[3]
+        task = self.record(second)
+        self.assertEqual(task["payload"]["first"], ["core/a.cpp", "zz.txt"])
+        self.assertEqual(diff_paths(self.board._diff_text(task)),
+                         ["core/a.cpp", "zz.txt", "README.md"])
+
+    def test_a_read_that_leaves_files_unread_gets_a_follow_up_read_of_them_before_its_review(self):
+        self.fake.pull["labels"] = []
+        first = self.watch().split()[3]
+        self.answer_twice(first, [], "Read core/a.cpp (full).")
+        line = self.watch()
+        self.assertRegex(line, rf"^#5 submitted: full read {TASK} at {self.head[:12]} of 1 files "
+                               "left unread or in part$")
+        self.assertEqual(self.record(line.split()[4])["payload"]["whole"], ["README.md"])
+        self.assertEqual(self.fake.posted, [])
+
+    def test_a_review_with_a_blocker_names_the_files_still_unread(self):
+        self.fake.pull["labels"] = []
+        first = self.watch().split()[3]
+        self.answer_twice(first, [blocker()], "Read core/a.cpp (full).")
+        self.fail(self.watch().split()[4])
+        self.assertEqual(self.watch(), f"#5 posted: REQUEST_CHANGES at {self.head[:12]}")
+        self.assertIn("The read does not name 1 changed files as read: `README.md`.",
+                      self.fake.posted[-1]["body"])
+
     def test_a_push_or_a_hand_read_withdraws_an_open_full_read(self):
         full = self.in_part("Read core/a.cpp (full), README.md (part).")
         pr_review.review(self.board, "demo", 5, self.gh,
@@ -177,8 +237,7 @@ class FullReadTests(PullTestCase):
         self.assertEqual(self.watch(), f"#5 reviewed: APPROVE at {self.head[:12]}")
         self.assertEqual(self.board.peek(full)["state"], "withdrawn")
         self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
-        full = self.in_part("Read core/a.cpp (full), README.md (part).",
-                            "2 files changed, after a delta read")
+        full = self.in_part("Read core/a.cpp (full), README.md (part).")
         self.fake.pull["head"]["sha"] = self.commit_on("fix", "README.md", "a push\n")
         self.assertRegex(self.watch(), rf"\(withdrew {full}\)$")
         self.assertEqual(self.board.peek(full)["state"], "withdrawn")

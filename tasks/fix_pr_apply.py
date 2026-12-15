@@ -9,11 +9,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from agent_tools import changelog, conflicts
+from agent_tools import changelog, conflicts, fix_pr_plan
 from agent_tools.fix_pr import Facts, Hunk, whole_file
-from agent_tools import fix_pr_plan
-from agent_tools.fix_pr_plan import (CI, MERGE, REVIEW, REVIEW_LINES, RERUNS, Step, file_rule,
-                                     gate_command, hunk_rule, parse_body, same_line)
+from agent_tools.fix_pr_plan import (
+    CI,
+    MERGE,
+    RERUNS,
+    REVIEW,
+    REVIEW_LINES,
+    Step,
+    gate_command,
+    hunk_rule,
+    parse_body,
+    same_line,
+)
 from tasks import fix_pr_prompts as prompts
 from tasks import fix_pr_resolve as resolve
 

@@ -1,4 +1,4 @@
-"""How a pull request read's findings count toward its review, review rules r12 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0087): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r13 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0087, ADR-0092, ADR-0093): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
@@ -11,10 +11,12 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r12"
+REVIEW_RULES = "r15"
+AFTER_FIRST = "a concern after the first posted review does not hold this one"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 FROZEN = "frozen code"
+UNREAD_SHOWN = 20
 FULL_LINES = 400
 C_LIKE = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".cs", ".java", ".js",
           ".jsx", ".ts", ".tsx", ".rs", ".go", ".swift", ".kt", ".kts", ".scala", ".qml",
@@ -82,18 +84,18 @@ def touched(proj: Project, base: str, head: str) -> Dict[str, Set[int]]:
 
 
 def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict], str],
-         pr_lines: int = 0) -> dict:
-    """A new head's read (ADR-0024): full for the pull request's first read,
-    else a delta from the last done and reviewed read's head (state_of gives
-    a record's read state) with the findings that stood after it; full when
-    that head is not an ancestor, the commits since it hold a merge or
-    change nothing, it kept no standing list, or the changed lines since
-    the last done and reviewed full read pass FULL_LINES or half of the
-    pull request's pr_lines."""
+         pr_lines: int = 0, labeled: bool = False) -> dict:
+    """A new head's read (ADR-0024): full for the pull request's first read and
+    for every read of a labeled (safety or abi) one, else a delta from the last
+    done and reviewed read's head (state_of gives a record's read state) with
+    the findings that stood after it; full when that head is not an ancestor,
+    the commits since it hold a merge or change nothing, it kept no standing
+    list, or the changed lines since the last done and reviewed full read pass
+    FULL_LINES or half of the pull request's pr_lines."""
     reads = [r for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
-    if number == 1:
+    if number == 1 or labeled:
         return full
     done = [r for r in reads if r.get("review") and _done(r, state_of)]
     kept = [r for r in done if "standing" in r]
@@ -173,6 +175,42 @@ def frozen(board: Board, proj: Project, records: List[dict], head: str,
     return {}
 
 
+def covered(board: Board, proj: Project, records: List[dict], head: str,
+            view_of: Optional[Callable[[dict], dict]] = None) -> Set[str]:
+    """The files an earlier read of the pull request read in full and no push
+    changed since: those a done read at another head changed and marked read
+    in full (a follow-up read's answer merged in); none for a read that
+    predates the marks or rests on one of two first readers."""
+    out: Set[str] = set()
+    for r in records:
+        if not r.get("task_id") or r["head"] == head or r.get("read", "full") != "full":
+            continue
+        try:
+            view = view_of(r) if view_of else board.peek(r["task_id"])
+            result = view.get("result") or {}
+            if view["state"] != DONE or "partial" not in result or view.get("one_side"):
+                continue
+            changed = proj.diff(r["base"], r["head"])[1]
+            part = set(result.get("partial_any", result["partial"])) | set(
+                kinds.partial(result.get("note") or "", changed))
+            since = set(touched(proj, r["head"], head))
+        except (TaskError, ProjectError):
+            continue
+        out |= {p for p in changed if p not in part and p not in since}
+    return out
+
+
+def unread_lines(view: dict, why: str) -> List[str]:
+    """The review's line naming the changed files the done read did not name as
+    read, unless the reason already names them."""
+    unread = (view.get("result") or {}).get("unread") or []
+    if not unread or unread[0] in why:
+        return []
+    shown = ", ".join(f"`{p}`" for p in unread[:UNREAD_SHOWN])
+    more = f" and {len(unread) - UNREAD_SHOWN} more" if len(unread) > UNREAD_SHOWN else ""
+    return ["", f"The read does not name {len(unread)} changed files as read: {shown}{more}."]
+
+
 def carried(records: List[dict], head: str) -> dict:
     """refuted_before: each finding refuted at another head of the pull
     request, by hand or by a re-read's drop, as its standing keys with that
@@ -202,7 +240,8 @@ def _unchanged(proj: Project, record: dict) -> List[Tuple[dict, Set[int]]]:
     cannot diff."""
     out, diffs = [], {}
     head = record["head"]
-    for ref in (record.get("refuted_before") or []) + (record.get("answered_before") or []):
+    for ref in ((record.get("refuted_before") or []) + (record.get("answered_before") or [])
+                + (record.get("settled_before") or [])):
         try:
             if ref["head"] not in diffs:
                 diffs[ref["head"]] = touched(proj, ref["head"], head)
@@ -228,7 +267,7 @@ def _refuted_before(item: dict, proj: Project, head: str,
             continue
         spans = _spans(proj, head, item) if spans is None else spans
         if spans & lines:
-            verb = "answered" if "reply" in ref else "refuted"
+            verb = "answered" if "reply" in ref else "settled" if "settled" in ref else "refuted"
             return f"{verb} at {ref['head'][:12]}, unchanged: {ref['how']}"
     return None
 
@@ -298,6 +337,23 @@ def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
     return stand, dropped
 
 
+def pr_records(board: Board, repo: str, number: Optional[int] = None) -> List[Tuple[Path, dict]]:
+    """The records of one pull request, or of every one, with their paths."""
+    folder = board.dir.parent / "pr_reviews"
+    pr = str(number) if number is not None else r"\d+"
+    name = re.compile(rf"{re.escape(repo.replace('/', '__'))}_pr{pr}_[0-9a-f]{{12}}[.]json")
+    paths = sorted(folder.iterdir()) if folder.is_dir() else []
+    return [(p, json.loads(p.read_text(encoding="utf-8"))) for p in paths if name.fullmatch(p.name)]
+
+
+def posted_before(board: Board, record: dict) -> bool:
+    """Whether the pull request has a posted review at another head than the record's."""
+    if "repo" not in record or "pr" not in record:
+        return False
+    return any(r.get("review") and r["head"] != record["head"]
+               for _, r in pr_records(board, record["repo"], record["pr"]))
+
+
 def gate_blockers(board: Board, view: dict, labeled: bool) -> Set[int]:
     """The numbers a full read merged into a safety or abi read gives its own
     blockers, SCOPED on, kept or named as also (ADR-0028)."""
@@ -320,6 +376,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     refuted = _unchanged(proj, record)
     no_comments = proj.comments_forbidden()
     gate = gate_blockers(board, view, labeled)
+    later = posted_before(board, record)
     held: Dict[str, List[dict]] = {"blockers": [], "concerns": []}
     followups = []
     for key in ("blockers", "concerns"):
@@ -327,6 +384,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             whole = key == "blockers" and bool(gate & {item["finding"], item.get("also")})
             why = _follow_up(item, proj, labeled, None if whole else lines, record["head"],
                              frozen, refuted, no_comments)
+            why = why or (AFTER_FIRST if later and key == "concerns" else None)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     for u in result.get("unverified") or []:
         item = sent(board, view, u)
@@ -334,10 +392,29 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             followups.append({**item, "why": f"unverified: {u['why']}"})
     stand, dropped = _earlier(record, result)
     held["blockers"] += [f for f in stand if f["severity"] == "blocker"]
-    held["concerns"] += [f for f in stand if f["severity"] == "concern"]
+    for f in stand:
+        if f["severity"] == "concern" and later:
+            if (f["file"], f["quote"]) not in {(r["file"], r["quote"]) for r in followups}:
+                followups.append({**f, "why": AFTER_FIRST})
+        elif f["severity"] == "concern":
+            held["concerns"].append(f)
     kept = [u for u in result.get("unverified") or [] if u["finding"] in confirmed]
     return ({**view, "result": {**result, **held, "unverified": kept}},
             {"followups": followups, "dropped": dropped})
+
+
+def after_first(board: Board, record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
+    """After the pull request's first posted review, every concern the view
+    still holds (a blocker kept as a concern included) is a follow-up row, so
+    a later head's review holds only blockers."""
+    result = view.get("result") or {}
+    if view["state"] != DONE or not result.get("concerns") or not posted_before(board, record):
+        return view, rows
+    seen = {(r["file"], r["quote"]) for r in rows["followups"]}
+    moved = [{**c, "why": AFTER_FIRST} for c in result["concerns"]
+             if (c["file"], c["quote"]) not in seen]
+    return ({**view, "result": {**result, "concerns": []}},
+            {**rows, "followups": rows["followups"] + moved})
 
 
 def refutations(board: Board, view: dict, record: dict, refuted: Dict[int, str],

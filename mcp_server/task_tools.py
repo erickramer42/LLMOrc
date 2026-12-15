@@ -16,10 +16,8 @@ from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from mcp_server.board_code import BoardCode
-from mcp_server.guard import (STDIO_CALLER, STDIO_WORKER, current_caller, current_transport,
-                              note_audit)
-from tasks.kinds import (EARLIER_VERDICTS, MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES,
-                         VERDICTS)
+from mcp_server.guard import STDIO_CALLER, STDIO_WORKER, current_caller, current_transport, note_audit
+from tasks.kinds import EARLIER_VERDICTS, MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES, VERDICTS
 
 MAX_PATHS = 500
 WORKER_NAME = re.compile(rf"(?:{STDIO_CALLER}-)?([A-Za-z0-9][A-Za-z0-9._-]{{0,39}})")

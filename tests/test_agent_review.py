@@ -94,7 +94,7 @@ class OpenItemsTest(unittest.TestCase):
         for last, expected in cases:
             kept = names[:names.index(f"erickramer42__havne_pr126_{last}.json") + 1]
             with self.subTest(through=last):
-                items = self.open_after(lambda name, record: record if name in kept else None)
+                items = self.open_after(lambda name, record: record if name in kept else None)  # noqa: B023
                 self.assertEqual({(i.file, i.head[:8]) for i in items}, expected)
                 self.assertTrue(all(i.latest for i in items))
 

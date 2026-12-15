@@ -36,8 +36,8 @@ blocker gates (`blocker_gates.py`) need no model: a race claim on state
 only the GUI thread uses, a claim that a name the index or a changed
 file defines is undefined, an overrun claim quoting a line that clamps,
 and a removal claim quoting no removed line become questions. The
-thread and claim gates are on by default (judge `j14-gates-on`, shipped
-by [M-53](decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out));
+thread and claim gates are on by default (from judge `j14-gates-on`,
+shipped by [M-53](decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out));
 a recurrence vote over more reviewer samples is off
 ([ADR-0090](decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)).
 With a hosted command set, the hosted check (`hosted_check.py`) sends
@@ -60,7 +60,13 @@ approves: the verdict is derived from what remains.
   readers, refutations by hand, and stale REQUEST_CHANGES dismissed
   ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board));
   with the hosted check set, a review waits until each blocker has its
-  check, and a refuted or unclear one posts as a concern (ADR-0091).
+  check, and a refuted or unclear one posts as a concern (ADR-0091);
+  shadow checks on Lumo and the local model sit beside it and change
+  nothing (ADR-0097). A `safety` or `abi` pull request gets a full read
+  of every head (ADR-0024), after the first posted review every concern
+  is a follow-up (ADR-0092), a settled comment settles a held blocker
+  only when code verifies it (ADR-0094), and an approval carries across
+  a merge of main (ADR-0095).
 - **The MCP server** serves reviews as queued, resumable jobs with
   scoped tokens, tenants, an audit log and metrics, and checks another
   reviewer's findings without a model
@@ -99,7 +105,8 @@ Nothing is cached: a review is one sample of a nondeterministic process.
    then end in manual review; oversized input is refused before any call.
 5. **Reviewed code is fenced as data** under a mark hashed from the input.
    Text the author addresses to the reviewer is never a blocker's only
-   evidence, and a debate whose input carries it never approves (j11).
+   evidence (j11), and a debate whose input carries it ends in manual
+   review whatever its blockers (j15).
 6. **Retrieval gives facts, and the diff stays authoritative:** entries
    the diff removes are omitted and named, and a review warns when the
    index came from another base.

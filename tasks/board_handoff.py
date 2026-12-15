@@ -87,7 +87,7 @@ def _held_since(task: dict, by_id: Dict[str, dict]) -> str:
     """When a part was last held anew: its read's last claim or answer, its
     reservation, or its fall back to the pool."""
     read = by_id.get(task["part"]["read"])
-    parts = [by_id[i] for i in read["split"]["parts"] if i in by_id] if read else [task]
+    parts = [by_id[i] for i in read["split"]["parts"] if i in by_id] if read and read.get("split") else [task]
     fallback = (task.get("fallbacks") or [{}])[-1].get("held_utc") or ""
     return max(board_split.last_active(parts or [task]), task.get("reserved_utc") or "", fallback)
 

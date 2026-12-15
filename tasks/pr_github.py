@@ -59,6 +59,7 @@ def _pull(data: dict) -> dict:
             "head": data["head"]["sha"], "branch": data["head"].get("ref"),
             "head_repo": ((data["head"].get("repo") or {}).get("full_name") or ""), "base": data["base"]["sha"],
             "labels": [label["name"] for label in data.get("labels") or []],
+            "auto_merge": bool(data.get("auto_merge")),
             "author": (data.get("user") or {}).get("login")}
 
 
@@ -198,6 +199,10 @@ class GitHub:
             raise TaskError(f"gh api GET {path} failed: {detail}")
         return (out.stdout or b"").decode("utf-8", "replace")
 
+    def rerun_failed(self, run_id: int) -> None:
+        """Reruns the run's failed jobs (the one write the CI watchers make)."""
+        self._api(f"actions/runs/{int(run_id)}/rerun-failed-jobs", "POST")
+
     def commit_pulls(self, sha: str) -> List[dict]:
         """The pull requests GitHub associates with the commit, as it lists them."""
         return self._api(f"commits/{sha}/pulls?per_page=100") or []
@@ -213,6 +218,12 @@ class GitHub:
     def replies(self, number: int, author: str) -> List[dict]:
         """The author's comments, review comments and review bodies on the
         pull request, each {id, author, created_utc, text}, oldest first."""
+        return self.comments(number, (author,))
+
+    def comments(self, number: int, logins: Iterable[str]) -> List[dict]:
+        """The comments, review comments and review bodies on the pull request
+        by any of the logins, each {id, author, created_utc, text}, oldest first."""
+        wanted = {x.lower(): x for x in logins}
         out = []
         for prefix, path, stamp in (("c", f"issues/{number}/comments", "created_at"),
                                     ("rc", f"pulls/{number}/comments", "created_at"),
@@ -220,10 +231,10 @@ class GitHub:
             page = 1
             while True:
                 got = self._api(f"{path}?per_page=100&page={page}") or []
-                out += [{"id": f"{prefix}{c['id']}", "author": author,
+                out += [{"id": f"{prefix}{c['id']}", "author": c["user"]["login"],
                          "created_utc": c[stamp], "text": c["body"]} for c in got
-                        if (c.get("user") or {}).get("login") == author and c.get(stamp)
-                        and (c.get("body") or "").strip()]
+                        if ((c.get("user") or {}).get("login") or "").lower() in wanted
+                        and c.get(stamp) and (c.get("body") or "").strip()]
                 if len(got) < 100:
                     break
                 page += 1
@@ -336,6 +347,19 @@ class GitHub:
         while True:
             got = self._api(f"pulls/{number}/reviews?per_page=100&page={page}") or []
             out += got
+            if len(got) < 100:
+                return out
+            page += 1
+
+    def dismissals(self, number: int) -> Dict[int, dict]:
+        """Each review dismissal on the pull request's timeline, by review id:
+        the review's state, the message and dismissal_commit_id, the push
+        that made it stale (None when a person dismissed it)."""
+        out, page = {}, 1
+        while True:
+            got = self._api(f"issues/{number}/timeline?per_page=100&page={page}") or []
+            out.update({int(e["dismissed_review"]["review_id"]): e["dismissed_review"]
+                        for e in got if e.get("event") == "review_dismissed"})
             if len(got) < 100:
                 return out
             page += 1

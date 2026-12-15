@@ -18,7 +18,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import ci, flake_history as fh, usage_log  # noqa: E402
+from agent_tools import ci, usage_log  # noqa: E402
+from agent_tools import flake_history as fh  # noqa: E402
 
 FIXTURES = REPO_ROOT / "docs" / "fixtures" / "agent_flakes"
 CI_FLOW = 371630906

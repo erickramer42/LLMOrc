@@ -7,8 +7,7 @@ from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Set, T
 
 import index_symbols
 import thread_roles
-from adjudication import (HEDGE_PATTERNS, claim_identifiers, demote_unverified_blockers,
-                          evidence_sources, quote_location)
+from adjudication import HEDGE_PATTERNS, claim_identifiers, demote_unverified_blockers, evidence_sources, quote_location
 from diff_reader import DEV_NULL, IDENT, base_blobs, hunks, post_image, read_diff
 from pack_facts import git_reader
 

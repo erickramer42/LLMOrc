@@ -116,6 +116,8 @@ class AdrCheckTests(unittest.TestCase):
             ("superseded by two, one link missing",
              adr("Superseded by ADR-0003 in part and ADR-0002 in part"), adr(supersedes="ADR-0001"),
              ["give ADR-0003 a `Supersedes: ADR-0001` line"]),
+            ("a see-also aside is not a superseder", adr("Superseded by ADR-0002; see ADR-0013"),
+             adr(supersedes="ADR-0001"), []),
             ("no such ADR", None, adr(supersedes="ADR-0001"), ["ADR-0001, which doesn't exist"]),
             ("prose mention is not a link", adr(), adr() + "Supersedes the triage of ADR-0001.\n", []),
         ]
@@ -133,6 +135,13 @@ class AdrCheckTests(unittest.TestCase):
             ("entry old, entry new", {AREA: area(entry("0001", "Superseded by ADR-0002"), entry("0002", supersedes="ADR-0001"))}, []),
             ("entry old, other area new",
              {AREA: area(entry("0001", "Superseded by ADR-0002")), OTHER: area(entry("0002", supersedes="ADR-0001"))}, []),
+            ("two superseders joined by and", {AREA: area(entry("0001", "Superseded by ADR-0002 and ADR-0003"),
+                                                         entry("0002", supersedes="ADR-0001"),
+                                                         entry("0003", supersedes="ADR-0001"))}, []),
+            ("superseders joined by commas, each with a clause",
+             {AREA: area(entry("0001", "Superseded by ADR-0002 in a, ADR-0003 in b and ADR-0004 in c; see ADR-0013"),
+                         entry("0002", supersedes="ADR-0001"), entry("0003", supersedes="ADR-0001"),
+                         entry("0004", supersedes="ADR-0001"))}, []),
             ("numbered old status not set", {OLD: adr(), AREA: area(entry("0002", supersedes="ADR-0001"))},
              ["set ADR-0001's Status to `Superseded by ADR-0002`"]),
             ("entry old status not set", {AREA: area(entry("0001"), entry("0002", supersedes="ADR-0001"))},
@@ -148,7 +157,7 @@ class AdrCheckTests(unittest.TestCase):
             with self.subTest(name):
                 self.check(adr_check.supersede_problems, files, want)
 
-    def test_a_measurement_registers_a_sha_that_is_an_ancestor_of_head(self):
+    def test_a_measurement_registers_a_sha_that_is_an_ancestor_of_head_or_is_pending_staged(self):
         root = self.tree({})
         git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
                                          *a], capture_output=True, text=True, check=True).stdout.strip()
@@ -161,22 +170,42 @@ class AdrCheckTests(unittest.TestCase):
         git("commit", "-q", "--allow-empty", "-m", "side")
         side = git("rev-parse", "HEAD")
         git("checkout", "-q", "-")
+        fill = "fill in the registration commit's full sha before pushing"
+        short = "has no `Registered: <full sha>` line"
         cases = [
-            ("the first commit", first, []),
-            ("head itself", head, []),
-            ("not a commit", SHA, ["registers aaaaaaaaaaaa, which isn't a commit here"]),
-            ("a commit off this branch", side, [f"registers {side[:12]}, which isn't an ancestor of HEAD"]),
-            ("a short sha", first[:12], ["has no `Registered: <full sha>` line"]),
-            ("no line", None, ["has no `Registered: <full sha>` line"]),
+            ("the first commit", first, False, []),
+            ("head itself", head, False, []),
+            ("not a commit", SHA, False, ["registers aaaaaaaaaaaa, which isn't a commit here"]),
+            ("a commit off this branch", side, False, [f"registers {side[:12]}, which isn't an ancestor of HEAD"]),
+            ("a short sha", first[:12], False, [short]),
+            ("no line", None, False, [short]),
+            ("pending in CI", "pending", False, [f"M-01 in measurements.md is `Registered: pending`: {fill}"]),
+            ("pending staged", "pending", True, []),
+            ("a sha staged", first, True, []),
+            ("a short sha staged", first[:12], True, [short]),
+            ("pending with a suffix staged", "pending soon", True, [short]),
+            ("capitalized pending staged", "Pending", True, [short]),
+            ("not a commit staged", SHA, True, ["registers aaaaaaaaaaaa, which isn't a commit here"]),
+            ("a commit off this branch staged", side, True,
+             [f"registers {side[:12]}, which isn't an ancestor of HEAD"]),
         ]
-        for name, registered, want in cases:
+        for name, registered, staged, want in cases:
             with self.subTest(name):
                 (root / MEAS).parent.mkdir(parents=True, exist_ok=True)
                 (root / MEAS).write_text(area(measurement("01", registered=registered)), encoding="utf-8")
-                got = adr_check.measurement_problems(root)
+                got = adr_check.measurement_problems(root, staged)
                 self.assertEqual(len(got), len(want), got)
                 for part in want:
                     self.assertTrue(any(part in line for line in got), (part, got))
+
+    def test_main_passes_staged_only_to_the_measurement_check(self):
+        pending = {MEAS: area(measurement("01", registered="pending")), INDEX: section("measurements", "Title (M-01)")}
+        no_status = {MEAS: area("## M-01: T\n\nRegistered: pending\n"), INDEX: section("measurements", "T (M-01)")}
+        cases = [("pending in CI", pending, [], 1), ("pending staged", pending, ["--staged"], 0),
+                 ("another problem staged", no_status, ["--staged"], 1)]
+        for name, files, flags, want in cases:
+            with self.subTest(name), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(adr_check.main([str(self.tree(files)), *flags]), want)
 
     def test_index_matches_the_numbered_files(self):
         cases = [

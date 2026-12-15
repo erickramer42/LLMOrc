@@ -11,8 +11,7 @@ from pathlib import Path
 
 from eval_harness.raw_call import review
 from gpu_run import live_run
-from reviewer_prompt import (REVIEWER_SYSTEM, HEADER_SCOPE_CLAUSE,
-                             PROMPT_VERSION)
+from reviewer_prompt import HEADER_SCOPE_CLAUSE, PROMPT_VERSION, REVIEWER_SYSTEM
 
 MODEL_DEFAULT = "laguna-xs-2.1"
 RUNS_DEFAULT = 5

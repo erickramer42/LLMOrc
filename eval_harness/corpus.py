@@ -10,11 +10,20 @@ from typing import Dict, List, Optional, Tuple
 import debate
 from debate import run_round1_engineer, run_round1_review, text_sha256
 from diff_reader import diff_paths
-from eval_harness.common import (agent_model, call_costs, collect, demoted_tail,
-                                 load_records, m1_hits, parse_blocker, read_input,
-                                 reviewer_status)
+from eval_harness.common import (
+    agent_model,
+    call_costs,
+    collect,
+    demoted_tail,
+    load_records,
+    m1_hits,
+    parse_blocker,
+    read_input,
+    reviewer_status,
+)
 from gpu_run import live_run
-from profiles import Profile, ProfileError, load as load_profile
+from profiles import Profile, ProfileError
+from profiles import load as load_profile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = REPO_ROOT / "docs" / "fixtures" / "corpus.json"
@@ -183,7 +192,7 @@ def score_records(records: List[tuple], manifest: dict, role: str = "reviewer") 
         def tag(text: str) -> dict:
             claim = parse_blocker(text)["hedge_text"]  # claim and file, not the quote
             return {"text": text,
-                    "bugs": [b["id"] for b in bugs if m1_hits(claim, b["symbols"])]}
+                    "bugs": [b["id"] for b in bugs if m1_hits(claim, b["symbols"])]}  # noqa: B023
         out = rounds[0][role]
         row = {"id": record_id, "path": str(path), "status": status,
                "fingerprint": rec["metadata"].get("prompt_fingerprint"),

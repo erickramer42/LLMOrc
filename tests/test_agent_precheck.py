@@ -78,6 +78,15 @@ class FakeRun:
         return 0, ""
 
 
+class WithWorktrees(FakeRun):
+    """FakeRun, except `git worktree list` asks the real git."""
+
+    def __call__(self, argv, cwd, env):
+        if argv[0] == "git" and argv[4:6] == ["worktree", "list"]:
+            return precheck.run_process(argv, cwd, env)
+        return super().__call__(argv, cwd, env)
+
+
 class Repo:
     def __init__(self, tidy=True, database=("core/src/a.cpp", "core/src/b.cpp", "app/c.cpp"),
                  sources=None):
@@ -234,20 +243,105 @@ class Tidy(unittest.TestCase):
         self.assertEqual([d for d in result.detail if "warning" in d], [warn.strip()])
         self.assertIn("size checks not judged here (1 lines)", result.detail[-1])
 
-    def test_a_newer_clang_tidy_judges_only_the_files_the_range_changes(self):
+    def test_a_newer_clang_tidy_judges_only_the_lines_the_range_changes(self):
         own = "E:/x/core/src/a.cpp:3:1: warning: bad [bugprone-x]"
+        kept = "E:/x/core/src/a.cpp:40:1: warning: newer rule [portability-y]"
         other = "E:/x/core/src/h.h:173:1: warning: newer rule [portability-y]"
-        cases = [("CI's version judges every file", "22.1.8", [own, other], False),
-                 ("a newer one only the changed files", "23.1.4", [own], True)]
+        patch = "\n".join(["diff --git a/core/src/a.cpp b/core/src/a.cpp", "--- a/core/src/a.cpp",
+                           "+++ b/core/src/a.cpp", "@@ -2,0 +3,2 @@", "+int x;", "+int y;", ""])
+        cases = [("CI's version judges every line", "22.1.8", [own, kept, other], False),
+                 ("a newer one only the changed lines", "23.1.4", [own], True)]
         for name, version, failing, noted in cases:
             with self.subTest(name):
-                fake = FakeRun(changed=["core/src/a.cpp"], tidy_version=version,
-                               tidy_out={"core/src/a.cpp": (1, f"{own}\n{other}\n")})
+                fake = FakeRun(changed=["core/src/a.cpp"], tidy_version=version, patch=patch,
+                               tidy_out={"core/src/a.cpp": (1, f"{own}\n{kept}\n{other}\n")})
                 result = self.tidy(self.repo(), fake)
                 self.assertEqual(result.status, "fail")
                 self.assertEqual(sorted(d for d in result.detail if ": warning: " in d), sorted(failing))
-                self.assertEqual(any("1 lines in files the range does not change" in d for d in result.detail),
+                self.assertEqual(any("2 diagnostics on lines the range does not change" in d for d in result.detail),
                                  noted)
+
+    def test_a_linked_worktree_without_a_database_uses_the_main_worktrees_and_says_so(self):
+        entry = "core/src/a.cpp"
+        cases = [("the database only in main", True, False, "pass", True),
+                 ("the worktree's own wins", True, True, "pass", False),
+                 ("none anywhere", False, False, "skipped", False)]
+        for name, in_main, in_lane, status, borrowed in cases:
+            with self.subTest(name):
+                tmp = Path(tempfile.mkdtemp()).resolve()
+                self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+                main, lane = tmp / "main", tmp / "lane"
+                main.mkdir()
+                git(main, "init", "-q", "-b", "main")
+                for rel, text in (("scripts/tidy.sh", fixture("tidy_filter.sh")), (".github/clang-tidy-requirements.txt", PIN),
+                                  (entry, "\n")):
+                    (main / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (main / rel).write_text(text, encoding="utf-8")
+                git(main, "add", "-A")
+                git(main, "commit", "-q", "-m", "base")
+                git(main, "worktree", "add", "-q", "-b", "lane", str(lane))
+                for flag, root in ((in_main, main), (in_lane, lane)):
+                    if flag:
+                        db = root / "build-tidy-qt" / "compile_commands.json"
+                        db.parent.mkdir()
+                        db.write_text(json.dumps([{"directory": str(root), "file": f"{root.as_posix()}/{entry}"}]),
+                                      encoding="utf-8")
+                fake = WithWorktrees(changed=[entry])
+                result = precheck.tidy_check(str(lane), BASE, HEAD, fake, {"CLANG_TIDY": str(tmp / "clang-tidy")})
+                self.assertEqual(result.status, status)
+                ran = [a for a in fake.calls if a[0].endswith("clang-tidy") and a[1] == "-p"]
+                if not (in_main or in_lane):
+                    self.assertEqual(ran, [])
+                    self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", result.detail[0])
+                    continue
+                tree = (main if borrowed else lane) / "build-tidy-qt"
+                self.assertEqual([(Path(a[2]), a[3:]) for a in ran], [(tree if borrowed else Path("build-tidy-qt"),
+                                                                         ["--quiet", entry])])
+                said = [d for d in result.detail if "main worktree" in d]
+                self.assertEqual(len(said), 1 if borrowed else 0)
+                if borrowed:
+                    self.assertIn(tree.as_posix(), said[0])
+                    self.assertIn("a header changed only in this worktree is read from main's copy", said[0])
+
+    def test_a_borrowed_database_that_errors_skips_the_file_and_an_own_one_fails(self):
+        real = "core/src/b.cpp:3:1: warning: bad [bugprone-x]"
+        shapes = {"compile error": (1, "core/src/a.h:9:1: error: unknown type name 'x' [clang-diagnostic-error]\n"),
+                  "file not found": (1, "core/src/a.cpp:1:10: fatal error: 'gtest/gtest.h' file not found\n"),
+                  "exit without a diagnostic": (1, "boom")}
+        for shape, answer in shapes.items():
+            for borrowed, status in ((True, "skipped"), (False, "fail")):
+                with self.subTest(shape, borrowed=borrowed):
+                    fake = FakeRun(tidy_out={"core/src/a.cpp": answer})
+                    result = precheck._run_tidy("repo", "clang-tidy", {"core/src/a.cpp": "t"}, ["core/src/a.cpp"], [],
+                                                ["compile database is the main worktree's"], fake, None, borrowed)
+                    self.assertEqual(result.status, status)
+                    if borrowed:
+                        self.assertIn("core/src/a.cpp: skipped, the main worktree's compile database cannot build it",
+                                      result.detail[0])
+                        self.assertIn("compile database is the main worktree's", result.detail)
+        mixed = FakeRun(tidy_out={"core/src/a.cpp": shapes["compile error"], "core/src/b.cpp": (1, real + "\n")})
+        result = precheck._run_tidy("repo", "clang-tidy", {"core/src/a.cpp": "t", "core/src/b.cpp": "t"},
+                                    ["core/src/a.cpp", "core/src/b.cpp"], [], [], mixed, None, True)
+        self.assertEqual(result.status, "fail")
+        self.assertEqual([d for d in result.detail if "warning" in d], [real])
+        self.assertTrue(any(d.startswith("core/src/a.cpp: skipped") for d in result.detail))
+        self.assertIn("1 files;", result.detail[-1])
+
+    def test_a_linked_worktree_without_the_venv_uses_the_main_worktrees(self):
+        tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        main, lane = tmp / "main", tmp / "lane"
+        main.mkdir()
+        git(main, "init", "-q", "-b", "main")
+        git(main, "commit", "-q", "--allow-empty", "-m", "base")
+        git(main, "worktree", "add", "-q", "-b", "lane", str(lane))
+        venv = main / precheck.VENV_TIDY[1]
+        venv.parent.mkdir(parents=True)
+        venv.write_text("", encoding="utf-8")
+        found = precheck._tidy_binary(str(lane), {"PATH": ""}, precheck.run_process)
+        self.assertEqual(Path(found or "").resolve(), venv.resolve())
+        pinned = {"PATH": "", "CLANG_TIDY": "pinned"}
+        self.assertEqual(precheck._tidy_binary(str(lane), pinned, precheck.run_process), "pinned")
 
     def test_a_crash_without_a_diagnostic_fails(self):
         fake = FakeRun(changed=["core/src/a.cpp"], tidy_out={"core/src/a.cpp": (3, "boom")})
@@ -287,9 +381,9 @@ class Tidy(unittest.TestCase):
         env = {"CLANG_TIDY": str(repo.tidy), "CLANG_TIDY_ANY": "1"}
         self.assertEqual(self.tidy(repo, fake, env).status, "pass")
 
-    def test_no_compile_database_fails_and_says_which(self):
+    def test_no_compile_database_is_skipped_with_the_hint_never_a_failure(self):
         result = self.tidy(self.repo(database=None), FakeRun(changed=["core/src/a.cpp"]))
-        self.assertEqual(result.status, "fail")
+        self.assertEqual(result.status, "skipped")
         self.assertIn("no compile_commands.json under", result.detail[0])
         self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", result.detail[0])
 

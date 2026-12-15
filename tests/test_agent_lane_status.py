@@ -1,4 +1,4 @@
-"""agent_tools lane-status on temp git repos, a temp coordination file and recorded verify-turn and precheck state files: no network."""
+"""agent_tools lane-status and lanes on temp git repos, a temp coordination file and recorded verify-turn and precheck state files: no network."""
 
 import contextlib
 import io
@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -17,18 +17,22 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import lane_status, owner, precheck_hook  # noqa: E402
+from agent_tools import lane_status, lanes, owner, precheck_hook  # noqa: E402
 
 DATE = "2026-12-13T10:00:00+00:00"
 STAMP = int(datetime.fromisoformat(DATE).timestamp())
 LOCK_LINE = "/e/src/app/.trees/dump-close-clear "
 ENV = dict(os.environ, GIT_AUTHOR_DATE=DATE, GIT_COMMITTER_DATE=DATE)
+LATER = dict(ENV, GIT_COMMITTER_DATE="2026-12-13T10:30:00+00:00")
+NOW = STAMP + 3700
+FAILED_PENDING_PASSED = [{"status": "COMPLETED", "conclusion": "FAILURE"}, {"status": "IN_PROGRESS", "conclusion": ""},
+                         {"state": "SUCCESS"}]
 
 
-def git(root, *args: str) -> str:
+def git(root, *args: str, env=ENV) -> str:
     return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                            "-c", "init.defaultBranch=main", *args],
-                          capture_output=True, check=True, env=ENV).stdout.decode().strip()
+                          capture_output=True, check=True, env=env).stdout.decode().strip()
 
 
 def msys(path: Path) -> str:
@@ -62,6 +66,9 @@ class Repo:
         self.add("wt-no-upstream", "feat/no-upstream")
         git(self.root, "worktree", "add", "-q", "--detach", str(self.trees / "wt-detached"), "main")
         self.detached = git(self.trees / "wt-detached", "rev-parse", "HEAD")
+        self.add("wt-base", "fix/base", push="-u")
+        git(self.root, "worktree", "add", "-q", "-b", "feat/stacked", str(self.trees / "wt-stack"), "fix/base")
+        git(self.trees / "wt-stack", "commit", "-q", "--allow-empty", "-m", "stacked", env=LATER)
 
     def add(self, folder: str, branch: str, push: str = "", after: int = 0) -> None:
         path = self.trees / folder
@@ -104,6 +111,7 @@ class Case(unittest.TestCase):
             "| havne6 | Opus medium | owner-assigned ecu-private work (12-13) |",
             "| havne7 | Opus | fix/origin-only |",
             "| havne8 | Opus | fix/behind |",
+            "| havne9 | Opus | fix/base review |",
             "| laptop-claude [5f44d4] | Opus | waits on #12 |",
         ]
         self.write_board()
@@ -115,6 +123,8 @@ class Case(unittest.TestCase):
         self.addCleanup(self.clear_markers)
 
     def lanes(self, status: dict | None):
+        if status is not None and "verify_dir" in status:
+            status = status | {"log_dir": str(self.state / "logs" / "{tree}")}
         config = {"template": ["{lane} {task}"],
                   "board": {"file": "state.md", "section": "## Sessions", "max_lines": 40, "max_line_chars": 400}}
         if status is not None:
@@ -127,16 +137,21 @@ class Case(unittest.TestCase):
     def clear_markers(self):
         for path in self.repo.trees.iterdir():
             where = lane_status.git_dir(path)
-            if where is not None and (where / lane_status.MARKER).exists():
-                (where / lane_status.MARKER).unlink()
+            for name in (lane_status.MARKER, lane_status.LANE_FILE):
+                if where is not None and (where / name).exists():
+                    (where / name).unlink()
 
     def project(self):
         return cli.review.project("havne")
 
     def find(self, lane: str, branch_of=None, is_alive=lane_status.alive):
         status = lane_status.find(self.project(), lane, branch_of=branch_of or {77: "feat/no-upstream"}.get,
-                                  now=STAMP + 3700, is_alive=is_alive)
-        return status, lane_status.describe(status, STAMP + 3700)
+                                  now=NOW, is_alive=is_alive)
+        return status, lane_status.describe(status, NOW)
+
+    def slot(self, folder: str, n: str = "1"):
+        (self.verify / "verify.build" / n).mkdir(parents=True)
+        (self.verify / "verify.build" / n / "tree").write_text(f"{msys(self.repo.trees / folder)}\n", encoding="utf-8")
 
     def call(self, *argv: str, pull=None) -> tuple:
         out, err = io.StringIO(), io.StringIO()
@@ -145,6 +160,9 @@ class Case(unittest.TestCase):
                 contextlib.redirect_stderr(err):
             status = cli.main(["lane-status", *argv, "--project", "havne"])
         return status, out.getvalue(), err.getvalue()
+
+    def mark(self, folder: str, lane: str):
+        (lane_status.git_dir(self.repo.trees / folder) / lane_status.LANE_FILE).write_text(f"{lane}\n", encoding="utf-8")
 
     def marker(self, folder: str, pid: int, kind: str = "push", started: str = DATE, text: str | None = None):
         where = lane_status.git_dir(self.repo.trees / folder)
@@ -207,9 +225,7 @@ class StateTest(Case):
         (self.verify / "verify.lock").mkdir(parents=True)
         (self.verify / "verify.lock" / "tree").write_text(f"{msys(self.repo.trees / 'wt-pushed')} (run)\n",
                                                           encoding="utf-8")
-        (self.verify / "verify.build" / "1").mkdir(parents=True)
-        (self.verify / "verify.build" / "1" / "tree").write_text(f"{msys(self.repo.trees / 'wt-ahead')}\n",
-                                                                 encoding="utf-8")
+        self.slot("wt-ahead")
         (self.verify / "verify.queue").mkdir()
         self.assertIn("| verify: test lock ", self.find("havne2")[1])
         self.assertIn("| verify: build slot 1 ", self.find("havne3")[1])
@@ -290,6 +306,196 @@ class MarkerTest(Case):
         self.assertEqual(list(self.state.glob("**/" + lane_status.MARKER)), [])
 
 
+class StackTest(Case):
+    def test_a_worktree_stacked_on_the_lanes_own_is_the_lanes_too_newest_commit_first(self):
+        self.slot("wt-stack")
+        status, text = self.find("havne9")
+        first, second = text.splitlines()
+        self.assertTrue(first.startswith("havne9: feat/stacked in "), first)
+        self.assertIn("(stacked on fix/base) | last commit 31m ago | no upstream | verify: build slot 1 ", first)
+        self.assertTrue(second.startswith("havne9: fix/base in "), second)
+        self.assertIn("(by branch) | last commit 1h01m ago | pushed (origin/fix/base) | verify: none |", second)
+        self.assertEqual(lane_status.as_json(status, NOW)["stacked"][0]["branch"], "feat/stacked")
+
+    def test_no_stack_on_a_head_the_trunk_holds_on_a_lone_branch_or_onto_another_rows_worktree(self):
+        for lane in ("havne4", "havne2"):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.find(lane)[0].stacked, [])
+        self.rows.append("| havne10 | Opus | feat/stacked |")
+        self.write_board()
+        self.assertEqual(self.find("havne9")[0].stacked, [])
+
+
+class LanesTest(Case):
+    def read(self, pulls=()):
+        return lanes.read(self.project(), pulls=lambda: list(pulls), now=NOW)
+
+    def line(self, answer, folder: str) -> str:
+        return next(lanes.line(r, NOW) for r in answer.rows
+                    if r.status.tree and Path(r.status.tree.path).name == folder)
+
+    def test_each_row_then_its_stacked_worktrees_then_the_worktrees_no_row_names(self):
+        answer = self.read()
+        got = [(r.status.lane, r.status.tree and Path(r.status.tree.path).name) for r in answer.rows]
+        self.assertEqual(got, [("havne1", None), ("havne2", "wt-pushed"), ("havne3", "wt-ahead"),
+                               ("havne4", "wt-detached"), ("havne5", None), ("havne6", None),
+                               ("havne7", "wt-origin-only"), ("havne8", "wt-behind"), ("havne9", "wt-stack"),
+                               ("havne9", "wt-base"), ("laptop-claude [5f44d4]", None),
+                               ("(no row)", "wt-no-upstream")])
+        self.assertTrue(lanes.header(answer).startswith("lanes of havne: 10 rows, 1 worktrees no lane holds, "))
+        self.assertEqual(lanes.line(answer.rows[0], NOW), "havne1: no worktree | no pull request | task: Opus | "
+                                                          "coordinator; restarted 12-13 18:20")
+
+    def test_uncommitted_changes_are_counted(self):
+        added = self.repo.trees / "wt-ahead" / "new.txt"
+        added.write_text("x", encoding="utf-8")
+        self.addCleanup(added.unlink)
+        answer = self.read()
+        self.assertIn("| ahead 1 of origin/fix/ahead | 1 uncommitted | verify: none", self.line(answer, "wt-ahead"))
+        self.assertIn("| pushed (origin/fix/pushed) | clean | verify: none", self.line(answer, "wt-pushed"))
+
+    def test_a_queued_ticket_names_its_place_and_an_empty_ticket_still_counts(self):
+        queue = self.verify / "verify.queue"
+        queue.mkdir(parents=True)
+        (queue / "1000-11").write_text("", encoding="utf-8")
+        (queue / "2000-22").write_text(f"{msys(self.repo.trees / 'wt-ahead')}\n", encoding="utf-8")
+        answer = self.read()
+        self.assertIn("| verify: queued 2 of 2 |", self.line(answer, "wt-ahead"))
+        self.assertIn("; verify queue 2 (1 naming no tree); ", lanes.header(answer))
+        self.assertEqual(next(r.queued for r in answer.rows if r.status.lane == "havne3"), 2)
+        self.assertIn("| verify: queued 2 of 2 |", self.find("havne3")[1])
+
+    def test_an_open_pull_request_by_branch_or_by_the_rows_number_with_its_checks(self):
+        self.rows[5] = "| havne6 | Opus medium | waits on #90 |"
+        self.rows[8] = "| havne9 | Opus | fix/base review, #90 |"
+        self.write_board()
+        answer = self.read([{"number": 12, "headRefName": "fix/pushed", "statusCheckRollup": FAILED_PENDING_PASSED},
+                            {"number": 77, "headRefName": "feat/no-upstream", "statusCheckRollup": []},
+                            {"number": 90, "headRefName": "fix/elsewhere", "statusCheckRollup": [{"state": "SUCCESS"}]}])
+        lines = lanes.describe(answer, NOW)
+        self.assertTrue(self.line(answer, "wt-pushed").endswith("| #12 CI 1 failing, 1 pending of 3"))
+        self.assertTrue(self.line(answer, "wt-no-upstream").startswith("havne5: feat/no-upstream@"))
+        self.assertTrue(self.line(answer, "wt-no-upstream").endswith("| #77 CI no checks"))
+        self.assertTrue(self.line(answer, "wt-stack").endswith("| no pull request"))
+        self.assertIn("havne6: no worktree | #90 CI 1 passed | task: Opus medium | waits on #90", lines)
+        self.assertEqual(answer.unnamed, 0)
+
+    def test_checks(self):
+        table = [([], "no checks"), (FAILED_PENDING_PASSED, "1 failing, 1 pending of 3"),
+                 ([{"status": "COMPLETED", "conclusion": "SKIPPED"}, {"state": "SUCCESS"}], "2 passed"),
+                 ([{"status": "COMPLETED", "conclusion": "STALE"}], "1 pending of 1"),
+                 ([{"state": "ERROR"}, {"status": "COMPLETED", "conclusion": "CANCELLED"}], "2 failing of 2")]
+        for checks, expected in table:
+            with self.subTest(expected=expected):
+                self.assertEqual(lanes.ci({"statusCheckRollup": checks}), expected)
+
+    def test_logs_written_lately_newest_first_else_the_newest_one(self):
+        folder = Path(next(r.log_dir for r in self.read().rows if r.status.lane == "havne2"))
+        for name, ago in (("verify/ctest.log", 60), ("scratch/skynet.log", 120), ("verify/old.log", 7200),
+                          ("land/build.log", 180), ("land/b2.log", 240)):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text("x", encoding="utf-8")
+            os.utime(folder / name, (NOW - ago, NOW - ago))
+        self.assertIn(f"| logs in {folder.as_posix()}: verify/ctest.log 1m ago, scratch/skynet.log 2m ago, "
+                      "land/build.log 3m ago +1 more | precheck", self.line(self.read(), "wt-pushed"))
+        for name in ("verify/ctest.log", "scratch/skynet.log", "land/build.log", "land/b2.log"):
+            (folder / name).unlink()
+        self.assertIn(": verify/old.log 2h00m ago | precheck", self.line(self.read(), "wt-pushed"))
+        self.assertIn("| no log | precheck", self.line(self.read(), "wt-ahead"))
+
+    def test_the_one_ref_read_gives_each_worktrees_own_push_state(self):
+        refs = lane_status.read_refs(self.repo.root)
+        trees = owner.parse_trees(git(self.repo.root, "worktree", "list", "--porcelain"))
+        for tree in trees[1:]:
+            with self.subTest(tree=Path(tree.path).name):
+                alone = lane_status.fill(self.project(), lane_status.Status("x", "", tree=tree), now=NOW)
+                batch = lane_status.fill(self.project(), lane_status.Status("x", "", tree=tree), now=NOW, refs=refs)
+                self.assertEqual((batch.upstream, batch.ahead, batch.behind, batch.committed),
+                                 (alone.upstream, alone.ahead, alone.behind, alone.committed))
+
+
+class LaneFileTest(Case):
+    def test_a_lane_file_gives_the_lane_its_worktrees_before_any_row_match(self):
+        self.mark("wt-stack", "havne6")
+        self.mark("wt-pushed", "havne6")
+        status, text = self.find("havne6")
+        self.assertEqual([line.split(" in ")[0] for line in text.splitlines()],
+                         ["havne6: feat/stacked", "havne6: fix/pushed"])
+        self.assertIn("(by lane file) | last commit 31m ago", text)
+        self.assertIsNone(self.find("havne2")[0].tree)
+        self.assertEqual(self.find("havne9")[0].stacked, [])
+        self.assertEqual(self.find("havne3")[0].stacked, [])
+
+    def test_a_lane_file_names_the_lane_by_its_key_before_the_ref_in_lanes_too(self):
+        self.mark("wt-no-upstream", "laptop-claude")
+        answer = lanes.read(self.project(), pulls=lambda: [], now=NOW)
+        row = next(r for r in answer.rows if r.status.lane == "laptop-claude [5f44d4]")
+        self.assertEqual((Path(row.status.tree.path).name, row.status.how), ("wt-no-upstream", "lane file"))
+        self.assertIn("in " + row.status.shown_path + " (lane file) |", lanes.line(row, NOW))
+        self.assertEqual(answer.unnamed, 0)
+
+
+class QuietTest(Case):
+    def setUp(self):
+        super().setUp()
+        self.rows = [r for r in self.rows if not r.startswith(("| havne3 ", "| havne5 "))]
+        self.write_board()
+
+    def unnamed(self, show_all=False, now=STAMP + 5 * 3600):
+        answer = lanes.read(self.project(), pulls=lambda: [], now=now, show_all=show_all)
+        return [Path(r.status.tree.path).name for r in answer.rows if r.status.lane == lanes.NO_ROW], answer
+
+    def test_a_quiet_worktree_is_hidden_and_counted_unless_all(self):
+        shown, answer = self.unnamed()
+        self.assertEqual(shown, ["wt-ahead"])
+        self.assertEqual(lanes.describe(answer)[-1], "1 quiet worktrees hidden (--all)")
+        shown, answer = self.unnamed(show_all=True)
+        self.assertEqual(sorted(shown), ["wt-ahead", "wt-no-upstream"])
+        self.assertNotIn("hidden", lanes.describe(answer)[-1])
+        self.assertEqual(self.unnamed(now=NOW)[0], ["wt-ahead", "wt-no-upstream"])
+
+    def test_commits_ahead_of_the_trunk_alone_do_not_keep_it_shown(self):
+        git(self.repo.trees / "wt-no-upstream", "branch", "-q", "--set-upstream-to=origin/main")
+        self.addCleanup(git, self.repo.trees / "wt-no-upstream", "branch", "-q", "--unset-upstream")
+        shown, answer = self.unnamed(show_all=True)
+        self.assertIn("| ahead 1 of origin/main |", next(lanes.line(r) for r in answer.rows if r.status.tree
+                                                        and r.status.tree.path.endswith("wt-no-upstream")))
+        self.assertEqual(self.unnamed()[0], ["wt-ahead"])
+
+    def test_changes_a_fresh_log_or_a_longer_quiet_window_keep_it_shown(self):
+        added = self.repo.trees / "wt-no-upstream" / "new.txt"
+        added.write_text("x", encoding="utf-8")
+        self.assertIn("wt-no-upstream", self.unnamed()[0])
+        added.unlink()
+        folder = Path(next(r.log_dir for r in self.unnamed(show_all=True)[1].rows
+                           if r.status.tree and r.status.tree.path.endswith("wt-no-upstream")))
+        (folder / "verify").mkdir(parents=True)
+        (folder / "verify" / "build.log").write_text("x", encoding="utf-8")
+        os.utime(folder / "verify" / "build.log", (STAMP + 5 * 3600 - 60,) * 2)
+        self.assertIn("wt-no-upstream", self.unnamed()[0])
+        (folder / "verify" / "build.log").unlink()
+        self.lanes({"verify_dir": str(self.verify), "quiet_hours": 6})
+        self.assertIn("wt-no-upstream", self.unnamed()[0])
+        self.lanes({"verify_dir": str(self.verify), "quiet_hours": True})
+        with self.assertRaises(cli.lane_config.LaneConfigError):
+            self.unnamed()
+
+
+class LockOnceTest(Case):
+    def test_the_test_lock_holder_is_named_in_the_header_and_on_its_own_row_only(self):
+        (self.verify / "verify.lock").mkdir(parents=True)
+        held = self.verify / "verify.lock" / "tree"
+        held.write_text(f"{msys(self.repo.trees / 'wt-pushed')}\n", encoding="utf-8")
+        os.utime(held, (NOW - 60, NOW - 60))
+        lines = lanes.describe(lanes.read(self.project(), pulls=lambda: [], now=NOW), NOW)
+        self.assertIn("; test lock: wt-pushed 1m; ", lines[0])
+        self.assertEqual([line.split(":")[0] for line in lines[1:] if "test lock" in line], ["havne2"])
+        self.assertIn("| verify: test lock 1m |", next(line for line in lines if line.startswith("havne2:")))
+        self.assertIn("| verify: none |", next(line for line in lines if line.startswith("havne3:")))
+        held.unlink()
+        self.assertIn("; test lock free; ", lanes.describe(lanes.read(self.project(), pulls=lambda: [], now=NOW))[0])
+
+
 class CommandTest(Case):
     def test_one_line_exit_0_and_the_json_form(self):
         status, out, err = self.call("havne2")
@@ -308,6 +514,29 @@ class CommandTest(Case):
         pull.assert_called_once_with("o/p", 77, None)
         status, out, err = self.call("havne5")
         self.assertEqual((status, out.strip(), err), (1, f"havne5: {lane_status.NOT_FOUND}", ""))
+
+
+    def test_lanes_makes_one_gh_pr_list_and_no_lookup_per_lane_and_says_a_gh_failure(self):
+        listed = mock.Mock(return_value=[{"number": 77, "headRefName": "feat/no-upstream"}])
+        status, out, err = self.lanes_call(listed)
+        listed.assert_called_once_with("o/p", None)
+        self.assertEqual((status, err), (0, ""))
+        self.assertIn("havne5: feat/no-upstream@", out)
+        self.assertEqual(self.lanes_call(listed, "--all")[0], 0)
+        status, out, _ = self.lanes_call(listed, "--json")
+        self.assertEqual([r["lane"] for r in json.loads(out)["lanes"]][:3], ["havne1", "havne2", "havne3"])
+        failing = mock.Mock(side_effect=owner.OwnerError("gh pr list failed: HTTP 502"))
+        status, out, _ = self.lanes_call(failing)
+        self.assertEqual(status, 0)
+        self.assertIn("; pull requests not read (gh pr list failed: HTTP 502); ", out.splitlines()[0])
+
+    def lanes_call(self, listed, *argv: str) -> tuple:
+        out, err = io.StringIO(), io.StringIO()
+        lookup = mock.Mock(side_effect=AssertionError("lanes looked a pull request up by itself"))
+        with mock.patch.object(lanes, "open_pulls", listed), mock.patch.object(owner, "pull", lookup), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = cli.main(["lanes", *argv, "--project", "havne"])
+        return status, out.getvalue(), err.getvalue()
 
 
 if __name__ == "__main__":

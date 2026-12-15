@@ -11,8 +11,13 @@ from typing import Callable, List, Optional, Tuple
 
 import debate
 import profiles
-from adjudication import (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS, MAX_ROUNDS_VERDICT,
-                          evidence_sources, quote_location)
+from adjudication import (
+    APPROVED_FOR_MERGE,
+    APPROVED_WITH_OPEN_QUESTIONS,
+    MAX_ROUNDS_VERDICT,
+    evidence_sources,
+    quote_location,
+)
 from config import MODELS
 from diff_reader import diff_paths
 from tasks.board import OPEN, Board, TaskError

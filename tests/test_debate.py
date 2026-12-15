@@ -25,9 +25,17 @@ import retrieval  # noqa: E402
 from adjudication import JUDGE_VERSION  # noqa: E402
 from eval_harness import bakeoff, common, corpus, round1, round2  # noqa: E402
 from file_metadata import get_layer_constraints  # noqa: E402
-from support import (ENGINEER_CLEAN, FakeResp, NoSleep, QUOTE, QUOTED_DIFF,  # noqa: E402
-                     REVIEWER_CLEAN, fake_ollama, quoted, transcripts)
-
+from support import (  # noqa: E402
+    ENGINEER_CLEAN,
+    QUOTE,
+    QUOTED_DIFF,
+    REVIEWER_CLEAN,
+    FakeResp,
+    NoSleep,
+    fake_ollama,
+    quoted,
+    transcripts,
+)
 
 # Debate
 

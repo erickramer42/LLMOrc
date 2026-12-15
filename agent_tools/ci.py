@@ -32,14 +32,17 @@ _STEP_START = re.compile(r"^##\[group\]Run ")
 _ENDGROUP = re.compile(r"^##\[endgroup\]")
 _MARKER = re.compile(r"^##\[[a-z]+\]")
 _ERROR_WORD = re.compile(r"\b(?:FAIL|FAILED|ERROR|[Ee]rror|fatal)\b")
-_INFRA_CONCLUSIONS = {"cancelled", "timed_out", "startup_failure"}
+INFRA_CONCLUSIONS = {"cancelled", "timed_out", "startup_failure"}
 _INFRA_STEP = re.compile(r"(?i)checkout|^set up job$|^set up runner$")
 _INFRA_TEXT = re.compile(
     r"(?i)\b5\d\d (?:internal server error|bad gateway|service unavailable|gateway time-?out)"
     r"|\bHTTP (?:error )?5\d\d\b|returned error: 5\d\d|internal server error|bad gateway"
     r"|service unavailable|could not resolve host|connection (?:timed out|reset|refused)"
     r"|ETIMEDOUT|ECONNRESET|lost communication with the server|received a shutdown signal"
-    r"|the operation was canceled|RPC failed|unable to access 'https?://")
+    r"|the operation was canceled|RPC failed|unable to access 'https?://"
+    r"|could not resolve all (?:artifacts|files|dependencies) for configuration"
+    r"|could not (?:resolve|find) [\w.-]+:[\w.-]+:[\w.+-]+"
+    r"|could not (?:get|head) '?https?://|could not transfer artifact|failed to read artifact descriptor")
 _REFUSAL_STEP = re.compile(r"^(?:Refuse|Fail on|Reject)\b")
 _REFUSAL_TEXT = re.compile(r"(?i)attribution|grows the test suite|test (?:cases|lines) over"
                            r"|past [\d,]+ lines|file length")
@@ -304,7 +307,7 @@ def first_found(lines: list[str]) -> tuple[str, str, list[str]]:
 
 def classify(job: dict, step: str | None, lines: list[str], line: str, source: str,
              other_failing: list[str]) -> str:
-    if job.get("conclusion") in _INFRA_CONCLUSIONS or not lines:
+    if job.get("conclusion") in INFRA_CONCLUSIONS or not lines:
         return INFRA
     if step and _INFRA_STEP.search(step):
         return INFRA
@@ -319,6 +322,16 @@ def classify(job: dict, step: str | None, lines: list[str], line: str, source: s
     if step and _REAL_STEP.search(step):
         return REAL
     return OTHER
+
+
+def read_kind(job: dict, text: str | None, other_failing: list[str]) -> str:
+    """The job's kind, where a missing or empty log is OTHER, not infra, unless
+    the job's own conclusion is an infra one."""
+    if job.get("conclusion") in INFRA_CONCLUSIONS:
+        return INFRA
+    if not (text and clean_lines(text, markers=True)):
+        return OTHER
+    return digest_job(job, text, other_failing).kind
 
 
 def digest_job(job: dict, text: str | None, other_failing: list[str]) -> Job:

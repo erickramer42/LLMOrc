@@ -16,11 +16,12 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from test_main_ci import MainCiTestCase, run  # noqa: E402
-from tasks import gh_webhook_service as svc, pr_ci, pr_notify, pr_service  # noqa: E402
-from tasks.pr_github import GitHub  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
+from tasks import gh_webhook_service as svc  # noqa: E402
+from tasks import pr_ci, pr_notify, pr_service  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
+from tasks.pr_github import GitHub  # noqa: E402
+from test_main_ci import MainCiTestCase, run  # noqa: E402
 
 T0 = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
 
@@ -155,6 +156,20 @@ class SuperviseTests(ServiceCase):
         self.assertEqual(len(self.fakes.procs[svc.FORWARDER]), 2)
         self.assertEqual(len(self.fakes.procs[svc.LISTENER]), 1)
 
+    def test_an_exit_logs_every_line_before_the_usage_text_and_names_the_fix_for_a_stale_hook(self):
+        self.fakes.said[svc.FORWARDER] = (
+            "Error: error creating webhook: HTTP 422: Validation Failed (https://api.github.com/repos/o/demo/hooks)\n"
+            "Hook already exists on this repository\nUsage:\n  forward --events=<types> [--url=<url>] [flags]\n\n"
+            "Flags:\n  -U, --url string           Address of the local server to receive events.\n\n")
+        self.tick()
+        self.fakes.last(svc.FORWARDER).code = 1
+        self.tick(1)
+        self.assertIn("restart in 5s: Error: error creating webhook: HTTP 422: Validation Failed "
+                      "(https://api.github.com/repos/o/demo/hooks) | Hook already exists on this repository (a stale cli hook",
+                      self.log()[-1])
+        self.assertIn("gh api -X DELETE repos/o/demo/hooks/<id>", self.log()[-1])
+        self.assertNotIn("--url string", self.log()[-1])
+
     def test_the_delay_doubles_to_a_cap_and_a_steady_run_resets_it(self):
         delays = []
         self.tick()
@@ -190,6 +205,29 @@ class SuperviseTests(ServiceCase):
         self.sup.run(sleep=mock.Mock(side_effect=KeyboardInterrupt))
         self.assertEqual([self.fakes.last(n).ended for n in (svc.LISTENER, svc.FORWARDER)], [["terminate"]] * 2)
         self.assertFalse(svc.state_path(self.board, "demo").exists())
+
+    def test_each_started_child_is_assigned_to_the_job_including_a_restart(self):
+        seen = []
+        self.sup.job = seen.append
+        self.tick()
+        self.fakes.last(svc.FORWARDER).code = 1
+        self.tick(1)
+        self.tick(5)
+        self.assertEqual(seen, [self.fakes.procs[svc.LISTENER][0], self.fakes.procs[svc.FORWARDER][0],
+                                self.fakes.procs[svc.FORWARDER][1]])
+
+    def test_a_failed_assign_is_logged_and_the_child_still_runs(self):
+        self.sup.job = mock.Mock(side_effect=OSError(5, "access denied"))
+        self.tick()
+        self.assertEqual({k: v["state"] for k, v in self.state()["children"].items()}, {"listener": "up", "forwarder": "up"})
+        self.assertIn("job assign listener failed, it outlives a killed service", "\n".join(self.log()))
+        self.assertIsNone(self.fakes.last(svc.LISTENER).poll())
+
+    def test_the_job_is_made_only_on_windows_and_a_failure_to_make_it_leaves_none(self):
+        with mock.patch.object(svc, "WINDOWS", False):
+            self.assertIsNone(svc._job())
+        with mock.patch.object(svc, "WINDOWS", True), mock.patch("tasks.job_object.KillOnClose", side_effect=OSError(5, "no")):
+            self.assertIsNone(svc._job())
 
 
 class HealthTests(ServiceCase):

@@ -12,7 +12,7 @@ A decision is an entry in an area file under this folder. A new ADR is an entry 
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown, pulls main when green, guards the main checkout's refs, and describes another codebase as a profile.
+How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, and describes another codebase as a profile.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
@@ -22,6 +22,7 @@ How this repository records decisions, checks its comments and Markdown, pulls m
 - Main Pull When Green (0043)
 - Project Profiles (0016)
 - A Drafted Profile in One Command (0051)
+- Ruff Lints the Python in CI (0099)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -53,16 +54,20 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - A Review Lists Only What Is New (0036)
 - A Full Read by Hand Lifts the COMMENT on Files a Note Left Unnamed (0054)
 - A Project That Forbids Comments Never Gets a Read That Asks for One (0087)
+- After the First Posted Review, Every Concern Is a Follow-Up (0092)
+- Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts (0093)
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
-How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, and how a red main is told apart from the author's red.
+How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, how a red main is told apart from the author's red, how a settled comment settles a held blocker, and when an approval carries across a merge of main.
 
 - Approve at Green After a Hand Check (0044)
 - Approve at Green Watches Until the Checks Settle (0048)
 - Approve at Green Only Under a Signed Standing Rule (0063)
 - A Red Main Is Announced Once and Told Apart From the Author's Red (0082)
 - GitHub Webhook Events Run the Standalone Hooks, the Poll Is the Fallback (0085)
+- A Settled Comment Settles a Blocker With No Session Online, Only When Code Verifies It (0094)
+- An Approval Carries Across a Merge of Main (0095)
 
 ## [MCP Server](mcp-server.md)
 
@@ -102,6 +107,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - Claim Classes, with Aging as the Starvation Bound (0050)
 - A Claim Makes the Worktree a Moved Checkout Left Behind (0075)
 - A Deterministic Keeper Keeps the Lumo Desktop App Working the Board (0089)
+- The Reader Queue Moves With No Session Online (0096)
 
 ## [Task Board Split Reads](task-board-splits.md)
 
@@ -139,6 +145,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - One Digest of a Coordinator Round (0081)
 - A Fuzz Crash From CI's Artifact in About One Kilobyte (0083)
 - A Pull Request That Starts Conflicting With Main Gets Its Markdown Merged (0084)
+- Which Roadmap Follow-ups Probably Landed Already (0098)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
@@ -173,13 +180,14 @@ The two local agents, their models, and the deterministic adjudication over thei
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
-The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker.
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker with its shadows on cheap routes.
 
 - Checking Other Reviewers' Findings (0005)
 - Prompt-Injection Cases Against the Deterministic Layer (0011)
 - A Blocker Quotes Its Cause (0019)
 - Deterministic Gates on Stored Blockers (0090)
 - A Hosted Check of Each Stored Blocker, Off by Default (0091)
+- Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0097)
 
 ## [Measurements 1 to 12](measurements-01-12.md)
 
@@ -264,3 +272,5 @@ The review pipeline's measurements M-48 to M-54: each prediction as registered, 
 The review pipeline's measurements from M-55: each prediction as registered, the result and the decision.
 
 - A Python Reviewer Profile on This Repository's Own Bugs, Pilot (M-55)
+- Cheap Blocker Checkers in Shadow Beside the Hosted Check (M-56)
+- Addressed Text Never Lets a Blocker Decide (M-57)

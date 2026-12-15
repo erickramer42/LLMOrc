@@ -28,11 +28,11 @@ import secrets
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import adjudication
 from debate import text_sha256
-from diff_reader import read_diff, diff_paths
+from diff_reader import diff_paths, read_diff
 from eval_harness import raw_call
 from eval_harness.common import load_records
 from eval_harness.corpus import LABELS_PATH as CORPUS_LABELS_PATH
@@ -320,8 +320,8 @@ def measures(rows: List[dict], records: List[tuple], reviewer: str, arm: str) ->
         for bug in fixture.get("known_bugs", []):
             if not runs:
                 continue
-            hit = lambda pool: sum(any(bug["id"] in x["bugs"] for x in pool
-                                       if x["record"] == run) for run in runs) / len(runs)
+            hit = lambda pool: sum(any(bug["id"] in x["bugs"] for x in pool  # noqa: B023
+                                       if x["record"] == run) for run in runs) / len(runs)  # noqa: B023
             recall_all.append(hit(mine))
             recall_kept.append(hit(kept))
     clean = {f["id"] for f in manifest["fixtures"] if f["kind"] == "clean"}
@@ -382,7 +382,7 @@ def score(records: List[tuple], labels: dict) -> dict:
 # Commands
 
 def _listing(records: List[tuple]) -> None:
-    for path, rec in records:
+    for _path, rec in records:
         meta, out = rec["metadata"], rec["outputs"]
         print(f"== {meta['id']} {meta['reviewer']} {meta['arm']} {meta['fixture']}"
               + ("" if out["usable"] else f" UNUSABLE: {out['unusable_reason']}"))

@@ -4,8 +4,8 @@ import json
 import os
 import subprocess
 import sys
-import types
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,8 +21,8 @@ import thread_roles  # noqa: E402
 from adjudication import normalize_agent_output  # noqa: E402
 from diff_reader import hunks, post_image  # noqa: E402
 from eval_harness.common import demoted_tail  # noqa: E402
+from support import REVIEWER_CLEAN, NoSleep, fake_ollama, quoted  # noqa: E402
 from tasks.tribunal_worker import profile_of  # noqa: E402
-from support import NoSleep, REVIEWER_CLEAN, fake_ollama, quoted  # noqa: E402
 
 BRIDGE = """#include <QObject>
 class Bridge : public QObject {
@@ -184,12 +184,20 @@ class SettingTests(unittest.TestCase):
         self.assertEqual(post_image("a\nb\nc", hunks(diff)), "a\nB\nc")
         self.assertIsNone(post_image("a\nc", hunks(diff)))
 
-    def test_demoted_tail_leaves_gate_demotions_out(self):
-        entry = {"reviewer": {"questions": ["q", "unquoted", "gated", "hedged"]},
-                 "evidence_demotions": {"reviewer_demoted": 1},
-                 "gate_demotions": {"reviewer_demoted": 1},
-                 "hedge_demotions": {"reviewer_demoted": 1}}
-        self.assertEqual(demoted_tail(entry), (["unquoted"], ["hedged"]))
+    def test_demoted_tail_leaves_gate_and_hosted_demotions_out(self):
+        counts = {"evidence_demotions": {"reviewer_demoted": 1},
+                  "gate_demotions": {"reviewer_demoted": 1},
+                  "hedge_demotions": {"reviewer_demoted": 1}}
+        hosted = {"rows": [{"blocker": "kept", "demoted": False},
+                           {"blocker": "refuted", "demoted": True},
+                           {"blocker": "unclear", "demoted": True}]}
+        for name, tail, extra in (
+                ("gates only", [], {}),
+                ("a hosted-check tail", ["refuted", "unclear"], {"hosted_check": hosted})):
+            with self.subTest(name):
+                entry = {"reviewer": {"questions": ["q", "unquoted", "gated", "hedged"] + tail},
+                         **counts, **extra}
+                self.assertEqual(demoted_tail(entry), (["unquoted"], ["hedged"]))
 
 
 class DebateGateTests(NoSleep):

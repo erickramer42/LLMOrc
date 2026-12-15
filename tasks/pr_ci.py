@@ -1,4 +1,4 @@
-"""CI results pushed to the agent sessions waiting on them (ADR-0013); GitHub only through pr_github's client, sessions only through pr_notify's pipe."""
+"""CI results pushed to the agent sessions waiting on them, a run that failed only on infrastructure rerun once first (ADR-0013); GitHub only through pr_github's client, sessions only through pr_notify's pipe."""
 
 import json
 import os
@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import pr_notify, pr_service
+from tasks import infra_rerun, pr_notify, pr_service
 from tasks.board import STAMP, Board, TaskError
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
 from tasks.projects import ProjectError
@@ -148,7 +148,7 @@ def _name(w: dict) -> str:
     return f"{w['branch']}@{w['sha'][:12]}"
 
 
-def text(w: dict, verdict: str, runs: List[dict], failed: Dict[int, List[str]]) -> str:
+def text(w: dict, verdict: str, runs: List[dict], failed: Dict[int, List[str]], rerun: bool = False) -> str:
     ids = ",".join(str(r["id"]) for r in runs) or "none"
     if verdict == GREEN:
         return f"CI {ids} {_name(w)}: green"
@@ -156,7 +156,7 @@ def text(w: dict, verdict: str, runs: List[dict], failed: Dict[int, List[str]]) 
         return f"CI {ids} {_name(w)}: no finished run in {WAIT_HOURS} h; no longer waited on"
     jobs = [j for r in runs if r["id"] in failed
             for j in (failed[r["id"]] or [f"run {r['id']} {r['conclusion']}"])]
-    return f"CI {ids} {_name(w)}: red: {', '.join(jobs)}"
+    return f"CI {ids} {_name(w)}: red{' ' + infra_rerun.NOTE if rerun else ''}: {', '.join(jobs)}"
 
 
 def _runs(gh: GitHub, branch: str, cache: dict) -> List[dict]:
@@ -167,6 +167,14 @@ def _runs(gh: GitHub, branch: str, cache: dict) -> List[dict]:
         return old.get("runs") or []
     cache[branch] = {"etag": etag, "runs": [{k: r.get(k) for k in KEPT} for r in runs]}
     return cache[branch]["runs"]
+
+
+def lane_waiters(board: Board, project: str, branch: str) -> List[dict]:
+    """The waiters registered on the branch: the sessions of its pull request's lane."""
+    where = waiters_path(board, project)
+    raw = where.read_text(encoding="utf-8") if where.is_file() else ""
+    waiters, _ = _parse(raw)
+    return [w for w in waiters if w.get("branch") == branch]
 
 
 def read_json(where: Path) -> dict:
@@ -244,8 +252,8 @@ def send_copies(fallback: Optional[Path], copies: List[str]) -> Tuple[List[str],
     return copies[-COPIES_KEPT:], f"ci: {len(copies)} copies unsent, {why}"
 
 
-def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]],
-            now: datetime) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
+def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], now: datetime,
+            reran: Dict[str, int], save: Callable[[], None]) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
     keep, outbox, lines = [], [], []
     for w in waiters:
         runs = branches.get(w["branch"])
@@ -256,6 +264,10 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]],
         if verdict == WAITING:
             keep.append(w)
             continue
+        if verdict == RED and (infra_rerun.waiting(reran, chosen)
+                               or infra_rerun.try_rerun(gh, reran, chosen, save)):
+            keep.append(w)
+            continue
         try:
             failed = {r["id"]: gh.failed_jobs(r["id"]) for r in chosen
                       if verdict == RED and r.get("conclusion") not in PASSED_CHECKS}
@@ -263,7 +275,7 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]],
             keep.append(w)
             lines.append(f"error: ci: jobs of {_name(w)}: {exc}")
             continue
-        outbox.append((w, text(w, verdict, chosen, failed)))
+        outbox.append((w, text(w, verdict, chosen, failed, infra_rerun.after(reran, chosen))))
     return keep, outbox, lines
 
 
@@ -303,7 +315,9 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
                 branches[branch] = _runs(gh, branch, cache)
             except TaskError as exc:
                 lines.append(f"error: ci: runs of {branch}: {exc}")
-        keep, outbox, settled = _settle(gh, waiters, branches, now())
+        reran = {str(k): int(v) for k, v in (state.get("reran") or {}).items()}
+        keep, outbox, settled = _settle(gh, waiters, branches, now(), reran, lambda: write_file(
+            state_file, json.dumps({**state, "reran": reran}, indent=2)))
         made: List[str] = []
         sent, unsent, why = deliver(outbox, fallback, made)
         copies, copy_why = send_copies(fallback, pending + made)
@@ -315,5 +329,5 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
         write_file(where, "".join(json.dumps(w, separators=(",", ":")) + "\n"
                               for w in kept) + tail)
         write_file(state_file, json.dumps({"branches": cache, "unsent": why or None,
-                                           "copies": copies}, indent=2))
+                                           "copies": copies, "reran": reran}, indent=2))
     return lines

@@ -9,14 +9,22 @@ import sys
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
-from adjudication import (_ANY_FILE_SOURCES, _HUNK_BREAK, HEDGE_PATTERNS,
-                          MIN_QUOTE_CHARS, _fragment_positions, _match_file,
-                          _quote_fragments, before_sources, evidence_sources,
-                          hunk_identifiers, index_symbols)
+from adjudication import (
+    _ANY_FILE_SOURCES,
+    _HUNK_BREAK,
+    HEDGE_PATTERNS,
+    MIN_QUOTE_CHARS,
+    _fragment_positions,
+    _match_file,
+    _quote_fragments,
+    before_sources,
+    evidence_sources,
+    hunk_identifiers,
+    index_symbols,
+)
 from adjudication import claim_identifiers as _judge_claim_identifiers
 from debate import text_sha256
-from eval_harness.common import (demoted_tail, load_records, parse_blocker,
-                                 read_input, reviewer_status)
+from eval_harness.common import demoted_tail, gated_count, load_records, parse_blocker, read_input, reviewer_status
 from eval_harness.corpus import MANIFEST, load_manifest, other_manifest
 
 LABELS_PATH = Path(__file__).with_name("labels.json")
@@ -177,10 +185,11 @@ def stored_reason(key: str) -> Optional[str]:
 
 def current_judge(record: dict) -> str:
     """The variant that reproduces a record's stored split: flinked for
-    records stamped j8 or j9 (linkage; j9 changed only the board's), j7
-    for earlier ones."""
+    records stamped j8 or later (linkage; the later judges add checks
+    replay does not model), j7 for earlier ones."""
     version = str(record.get("metadata", {}).get("judge_version") or "")
-    return "flinked" if version.startswith(("j8", "j9")) else "j7"
+    number = re.match(r"j(\d+)", version)
+    return "flinked" if number and int(number.group(1)) >= 8 else "j7"
 
 
 def as_stored(reason: Optional[str]) -> Optional[str]:
@@ -248,8 +257,8 @@ def replay(records: List[tuple], code_diff: str, label_doc: dict,
     diff = load_diff(code_diff, symbols)
     diff_hash = text_sha256(code_diff)
     samples: Dict[str, List[List[Item]]] = {}
-    excluded, mismatches, unlabeled = [], [], []
-    for path, rec in records:
+    excluded, mismatches, unlabeled, gated = [], [], [], {}
+    for _record_path, rec in records:
         sample = rec["metadata"]["debate_id"]
         entry = label_doc["records"].get(sample)
         if rec.get("inputs", {}).get("diff_sha256") != diff_hash:
@@ -262,6 +271,7 @@ def replay(records: List[tuple], code_diff: str, label_doc: dict,
             excluded.append((sample, "no labels"))
         else:
             items = raw_items(rec, entry["labels"])
+            gated[sample] = gated_count(rec["outputs"]["round_history"][0])
             unlabeled += [(sample, i.key) for i in items if i.label is None]
             for i in items:
                 reason, _ = judge(i, diff, current_judge(rec))
@@ -294,6 +304,7 @@ def replay(records: List[tuple], code_diff: str, label_doc: dict,
             results[name]["pooled"] = summarize([x for r in by_set.values() for x in r])
     return {"results": results, "changes": changes, "excluded": excluded,
             "mismatches": mismatches, "unlabeled": unlabeled,
+            "gated": gated, "gated_total": sum(gated.values()),
             "samples": {s: len(v) for s, v in samples.items()}}
 
 
@@ -343,8 +354,8 @@ def replay_corpus(records: List[tuple], manifest: dict, label_doc: dict,
                for f in manifest["fixtures"]}
     valid_classes = set(label_doc.get("valid", []))
     slots: Dict[str, dict] = {}
-    excluded, mismatches, unlabeled = [], [], []
-    for path, rec in records:
+    excluded, mismatches, unlabeled, gated = [], [], [], {}
+    for _record_path, rec in records:
         sample = rec["metadata"]["debate_id"]
         entry = label_doc["records"].get(sample)
         fixture = by_hash.get(rec.get("inputs", {}).get("diff_sha256"))
@@ -365,6 +376,7 @@ def replay_corpus(records: List[tuple], manifest: dict, label_doc: dict,
                     json.loads(Path(fixture["index_path"]).read_text(encoding="utf-8"))
                     if fixture.get("index_path") else {}))})
             items = raw_items(rec, entry["labels"])
+            gated[sample] = gated_count(rec["outputs"]["round_history"][0])
             unlabeled += [(sample, i.key) for i in items if i.label is None]
             for i in items:
                 reason, _ = judge(i, slot["diff"], current_judge(rec))
@@ -404,7 +416,16 @@ def replay_corpus(records: List[tuple], manifest: dict, label_doc: dict,
                 {f: r for f, r in results[name].items() if f != "pooled"}, kinds)
     return {"results": results, "changes": changes, "excluded": excluded,
             "mismatches": mismatches, "unlabeled": unlabeled,
+            "gated": gated, "gated_total": sum(gated.values()),
             "samples": {f: len(s["samples"]) for f, s in slots.items()}}
+
+
+def _print_gated(out: dict) -> None:
+    print(f"\n{out['gated_total']} gated blockers (j12/j14 gates) left out of every "
+          f"variant: not re-judged")
+    for sample, n in out["gated"].items():
+        if n:
+            print(f"  {sample}: {n}")
 
 
 def print_corpus_report(out: dict) -> None:
@@ -417,6 +438,7 @@ def print_corpus_report(out: dict) -> None:
           f"{'yes' if not out['mismatches'] else 'NO'}")
     for sample, key, stored, now in out["mismatches"]:
         print(f"  {sample} {key}: stored {stored or 'kept'}, replayed {now or 'kept'}")
+    _print_gated(out)
 
     print("\n== pooled")
     print(f"{'variant':<28} {'reviews':>7} {'valid%':>7} {'FP/rev':>7} "
@@ -458,6 +480,7 @@ def print_report(out: dict) -> None:
           f"{'yes' if not out['mismatches'] else 'NO'}")
     for sample, key, stored, now in out["mismatches"]:
         print(f"  {sample} {key}: stored {stored or 'kept'}, replayed {now or 'kept'}")
+    _print_gated(out)
 
     sets = list(out["samples"]) + ["pooled"]
     for s in sets:

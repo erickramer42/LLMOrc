@@ -5,7 +5,7 @@ watch service and the rules that classify a read's findings.
 
 ## ADR-0013: Reviews of Pull Requests from the Board
 
-Status: Superseded by ADR-0024 in its full-read cadence, ADR-0026 in how far a refutation reaches, ADR-0028 in the delta rule for the gate full read's blockers, ADR-0034 in a delta read's inputs, a third REQUEST_CHANGES and dismissals, ADR-0035 in the labeled concern hold, ADR-0036 in the checks an approval names and the follow-up rows a review lists, ADR-0054 in a full read by hand lifting the unnamed-files COMMENT, and ADR-0062 in what a pass withdraws; the rest stands
+Status: Superseded by ADR-0024 in its full-read cadence, ADR-0026 in how far a refutation reaches, ADR-0028 in the delta rule for the gate full read's blockers, ADR-0034 in a delta read's inputs, a third REQUEST_CHANGES and dismissals, ADR-0035 in the labeled concern hold, ADR-0036 in the checks an approval names and the follow-up rows a review lists, ADR-0054 in a full read by hand lifting the unnamed-files COMMENT, ADR-0062 in what a pass withdraws, and ADR-0095 in a re-approval across a merge of main and of a labeled pull request; the rest stands
 Date: 2026-12-02
 
 Havne's agents open topic pull requests to main, and main's ruleset can require one approving review of the last push. A
@@ -125,7 +125,7 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
   record keeps the first approval as `review`, later ones in `attribution_reviews`, and the open match as
   `attribution_hold`.
 
-**Classifying a read's findings** (`pr_rules`, `review_rules` `r12`). The verdict still comes from checked items and these rules.
+**Classifying a read's findings** (`pr_rules`, `review_rules` `r14`). The verdict still comes from checked items and these rules.
 
 - *Full and delta reads.* A first read is full; a later one is full or delta by ADR-0024. A delta read is the diff from
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
@@ -139,7 +139,7 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
   `test/**`). On a `safety` or `abi` pull request a concern quoting code in a test file (`test_paths`, default
   `tests/**`, `test/**`) still holds. Rows post under their own heading (ADR-0036), never hold the review or carry into
   the next read, and go to `<records>/pr_reviews/<repo>.followups.jsonl` for hand labels (ADR-0002). Blockers are not
-  reclassified.
+  reclassified. After a pull request's first posted review every concern is a row too (ADR-0092).
 - *Frozen code.* A record keeps `frozen_from`, the head of the first full read that was done and reviewed, with
   `frozen_files` (changed and marked read in full) and `frozen_partial`. A failed or withdrawn read, an over-cap change
   and a result predating the full/part marks (`large_diff_read` before `ld3`) freeze nothing. For a read with
@@ -247,11 +247,12 @@ credentials (a public repository; a private one fails each pass), then runs `pr-
 **The action list.** Each pass rewrites `<name>.actions.json`: one item per open pull request (head, whose move, what it
 needs, the pass's line, since when), then one per open pull request read (ADR-0021). Moves: `author` (answer a COMMENT
 or REQUEST_CHANGES, fix failed checks, remove refused text, mark a draft ready), `worker` (claim and answer a read),
-`reviewer` (a hold, a failed read, an unfetched head, an unknown line), `owner` (merge an approved head, or decide an
-escalation or labeled concerns, ADR-0034 and ADR-0035), `checks`. Since is when the head and move were first seen
+`reviewer` (a hold, a failed read, an unfetched head, an unknown line), `owner` (merge an approved head with no auto-merge
+set, ADR-0034, or decide labeled concerns, ADR-0035), `checks` (also an approved head with auto-merge set). Since is when the head and move were first seen
 together or the answered review was posted; a pass that reaches no pull request, or errors for one, keeps the earlier
 item. An item turns red at an author's move 60 minutes old (a draft's included), a reviewer's move 60 minutes old while
-no read of that pull request is open (a hold older than an hour shows red), or a read unclaimed 10 minutes; the pass
+no read of that pull request is open (a hold older than an hour shows red), or a read unclaimed 10 minutes (a split part's red_after is
+the lease its read may idle before the pool takes it, ADR-0096: no part claimed or answered); the pass
 that sees it turn logs one `red: ` line (`last_pass.turned_red`), once per item and since. `python -m tasks pr-actions
 --project <name> [--move author ...] [--red]` prints the list with no network call and says when it is over 20 minutes
 old.
@@ -280,7 +281,8 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
   with `If-None-Match` set to the last ETag, kept with its runs in `<name>.ci_runs.json` (a 304 reuses them). A waiter's
   runs are the newest of each workflow at its commit, or its `run_id` alone. Once each has completed it sends `CI <run
   ids> <branch>@<sha12>: green` or `: red: <failed jobs>` (`run <id> <conclusion>` for a failed run with no failed job),
-  and the waiter leaves, so each result goes once.
+  and the waiter leaves, so each result goes once. A red whose failed jobs are all infra is first rerun as ADR-0082
+  says (`reran` in `<name>.ci_runs.json`); the waiter stays, and a red result reads `: red after one infra rerun: <jobs>`.
 - A later line for the same branch at another commit drops the earlier, and so does a run at another commit created
   after every run at the waiter's commit and after it registered; neither sends. A commit with no run yet is not dropped
   by GitHub's runs. After 12 hours with no finished run the session gets `CI <run ids> <branch>@<sha12>: no finished run
@@ -291,9 +293,8 @@ head green) is also sent once as `#<n> <head8> | merge-ready: approved and green
   `ci: N unsent, <why>` line is logged per change of reason. `<name>.ci.log` takes `sent: `, `dropped: ` and `error: ci:
   ` (a `gh` failure keeps the waiter and exits 1). Each result its own session took is also copied to the project's
   inbox, and a copy no pipe takes is retried (ADR-0082).
-- The poller is its own command: the service pass runs every five minutes and asks about every open pull request, so a
-  one-minute cadence there would multiply calls and hold its lock longer.
+- The poller is its own command: the five-minute service pass asks about every pull request, so one a minute there multiplies calls.
 
-**Versions.** `review_rules` `r12`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld10` (the board keeps
+**Versions.** `review_rules` `r14`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld11` (the board keeps
 earlier instructions for reads in flight); the pool's prompt `wp6`. No rule here changes the board's checks or
 `JUDGE_VERSION`.

@@ -13,9 +13,8 @@ for p in (TESTS.parent / "scripts", TESTS.parent):
 
 import unittest  # noqa: E402
 
-import requests  # noqa: E402
-
 import openai_chat_cli  # noqa: E402
+import requests  # noqa: E402
 
 KEY = "sk-secret-0123"
 URL = "https://api.example.test/v1"

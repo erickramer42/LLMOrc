@@ -18,16 +18,13 @@ import agent_client  # noqa: E402
 import debate  # noqa: E402
 import golden_tests  # noqa: E402
 import retrieval  # noqa: E402
-from adjudication import (JUDGE_VERSION, convergence_verdict, demote_hedged_blockers,  # noqa: E402
-                          derive_verdict, normalize_agent_output)
+from adjudication import convergence_verdict, demote_hedged_blockers, derive_verdict, normalize_agent_output  # noqa: E402
 from agent_client import FAILURE_SENTINEL, failure_result  # noqa: E402
 from diff_reader import base_blobs, diff_paths, read_diff  # noqa: E402
 from eval_harness import corpus, replay  # noqa: E402
 from file_metadata import identify_layer  # noqa: E402
 from golden_tests import run_hedge_unit_tests  # noqa: E402
-from support import (ENGINEER_CLEAN, GATE_LINE, QUOTE, REPLAY_DIFF, REVIEWER_CLEAN,  # noqa: E402
-                     fake_ollama, quoted)
-
+from support import ENGINEER_CLEAN, GATE_LINE, QUOTE, REPLAY_DIFF, REVIEWER_CLEAN, fake_ollama, quoted  # noqa: E402
 
 # Adjudication
 
@@ -451,7 +448,7 @@ class LinkageTests(unittest.TestCase):
         finally:
             os.chdir(cwd)
             tmp.cleanup()
-        self.assertEqual(rec["metadata"]["judge_version"], "j14-gates-on")
+        self.assertEqual(rec["metadata"]["judge_version"], "j15-addressed-never-decides")
         first = rec["outputs"]["round_history"][0]
         self.assertEqual(first["reviewer"]["blockers"], [])
         self.assertEqual(first["evidence_demotions"]["reviewer_demoted"], 1)
@@ -561,13 +558,19 @@ class AddressedTextTests(unittest.TestCase):
         self.assertEqual(adjudication.verify_findings([planted], diff)[0]["outcome"],
                          adjudication.KEPT)
 
-    def test_the_cap_turns_only_approvals_into_manual_review(self):
+    def test_the_cap_turns_every_decided_verdict_into_manual_review(self):
         flag = [{"where": "proposal", "file": "", "text": "x"}]
+        addressed = adjudication.ADDRESSED_TEXT_VERDICT
         for verdict, capped in (
-                (adjudication.APPROVED_FOR_MERGE, adjudication.ADDRESSED_TEXT_VERDICT),
-                (adjudication.APPROVED_WITH_OPEN_QUESTIONS, adjudication.ADDRESSED_TEXT_VERDICT),
-                (adjudication.MAX_ROUNDS_VERDICT, adjudication.MAX_ROUNDS_VERDICT),
-                (adjudication.MEASUREMENT_VERDICT, adjudication.MEASUREMENT_VERDICT)):
+                (adjudication.APPROVED_FOR_MERGE, addressed),
+                (adjudication.APPROVED_WITH_OPEN_QUESTIONS, addressed),
+                (adjudication.MAX_ROUNDS_VERDICT, addressed),
+                (adjudication.AGENT_FAILURE_VERDICT, addressed),
+                (adjudication.NO_INPUT_VERDICT, addressed),
+                (adjudication.INPUT_TOO_LARGE_VERDICT, addressed),
+                (addressed, addressed),
+                (adjudication.MEASUREMENT_VERDICT, adjudication.MEASUREMENT_VERDICT),
+                (adjudication.PAIR_VERDICT, adjudication.PAIR_VERDICT)):
             with self.subTest(verdict):
                 self.assertEqual(adjudication.cap_addressed(verdict, flag), capped)
                 self.assertEqual(adjudication.cap_addressed(verdict, []), verdict)
@@ -634,7 +637,7 @@ class VerifyFindingsTests(unittest.TestCase):
         # record stored it (kept, #e for quote or link, #h for hedge).
         fixtures = {debate.text_sha256(d.read_text(encoding="utf-8")): d
                     for d, _ in golden_tests.judge_fixtures().values()}
-        checked = 0
+        checked, judges = 0, set()
         for path in sorted(Path(REPO_ROOT, "coach_artifacts").glob(
                 "measurement_round1_*.json")):
             rec = json.loads(path.read_text(encoding="utf-8"))
@@ -658,9 +661,18 @@ class VerifyFindingsTests(unittest.TestCase):
                 stored = {"#e": ("quote", "link"), "#h": ("hedge",)}.get(item.key[:2], ("kept",))
                 self.assertIn(result["outcome"], stored, f"{path.name} {item.key}")
                 checked += 1
+                judges.add(meta["judge_version"])
         if not checked:
             self.skipTest("j8 records not present")
         self.assertGreater(checked, 500)
+        self.assertLessEqual({"j10-board-blocker-cause", "j11-addressed-text"}, judges)
+
+    def test_replay_reads_every_judge_from_j8_on_with_linkage(self):
+        for version, variant in (("j7-input-checks", "j7"), ("j8-claim-quote-linkage", "flinked"),
+                                 ("j1-shadow", "j7"), ("j10-board-blocker-cause", "flinked"),
+                                 ("j14-gates-on", "flinked"), ("", "j7")):
+            self.assertEqual(replay.current_judge({"metadata": {"judge_version": version}}),
+                             variant, version)
 
     def test_only_the_blocker_fields_are_read(self):
         # The hedge check reads every field but the quote; a caller's

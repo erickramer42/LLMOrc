@@ -261,9 +261,40 @@ Lumo desktop, a Tauri app on WebView2, takes a board claim and then stalls: the 
 
 - **Launch.** `lumo-keeper launch` starts `lumo-desktop.exe` with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<random>`. The debug endpoint binds 127.0.0.1 only and the port is kept in the keeper's state file. A running app without a port is never closed: the keeper reports it and waits for a restart through `launch`.
 - **Reads.** The keeper reads Lumo's own log (`invoke_tool` lines, failed calls, the reply-done notification, app starts), the board's claimed tasks and, over the debug port, the last reply's text and whether a reply is still streaming. A claim is Lumo's when its worker matches `worker_pattern` and a `claim_task` call is in the log within `attribution_seconds` of the claim, so another stdio client's claim is not nudged. The log's stamps are UTC (a claim at 21:55:05Z shows `claim_task` at `[21:55:04]`), so they are read as UTC; `log_timezone` (`utc` or `local`) covers a build that writes local time.
-- **Rules (`tasks/keeper_policy.py`, one pure function).** Kill switch file, hourly cap and a minimum gap between actions hold first. App gone: relaunch. No claim, reply finished and quiet for `idle_minutes`: type `/task-board-worker`. A claim held, reply finished, no tool call for `stall_minutes`: type a fixed continue line; the reply's last 600 characters pick the line by the first matching class pattern, never by a model. A tool call after a nudge is progress and resets the count. After `max_nudges` with none, the claim is released with a reason, a new chat opens and the next pass types the start line. A page that cannot say whether it is streaming falls back to the log's notification. The page's flag flickers false between tool calls of one turn (a live 20-minute sampler read it true 597 times and false 3, and a continue line landed mid-turn), so a start or continue acts only on a not-generating read that holds: the first of an unbroken run of false reads is kept in the state file, any true or unreadable read clears it, and a false read less than `settle_seconds` after that first one holds with `not-settled`. An action clears it, so the next one needs a fresh run.
-- **Bounds.** At most `max_per_hour` actions, a kill-switch file (`keeper/STOP` beside the board's records, or `kill_switch`), `--dry-run`, and every decision that acts or changes the hold reason is a line in `keeper/actions.jsonl`. Paths, thresholds, selectors and every line are config (`lumo_keeper.json`, shape in `lumo_keeper.example.json`).
+- **Rules (`tasks/keeper_policy.py`, one pure function).** Kill switch file, hourly cap and a minimum gap between actions hold first. App gone: relaunch. No claim, reply finished and quiet for `idle_minutes`: type `/task-board-worker`, unless the board has no open task the worker pattern's client may claim (the `tasks list --claimable-by` filter, read for a client named by the pattern with `*` as `-`), which holds with `board-empty`; a board that cannot be read counts as claimable. The start line's own board call would otherwise reset the idle count and keep the keeper at the hourly cap on an empty board. A claim held, reply finished, no tool call for `stall_minutes`: type a fixed continue line; the reply's last 600 characters pick the line by the first matching class pattern, never by a model. A tool call after a nudge is progress and resets the count. After `max_nudges` with none, the claim is released with a reason, a new chat opens and the next pass types the start line. A page that cannot say whether it is streaming falls back to the log's notification. The page's flag flickers false between tool calls of one turn (a live 20-minute sampler read it true 597 times and false 3, and a continue line landed mid-turn), so a start or continue acts only on a not-generating read that holds: the first of an unbroken run of false reads is kept in the state file, any true or unreadable read clears it, and a false read less than `settle_seconds` after that first one holds with `not-settled`. An action clears it, so the next one needs a fresh run.
+- **Bounds.** At most `max_per_hour` actions, a kill-switch file (`keeper/STOP` beside the board's records, or `kill_switch`), `--dry-run`, and every decision that acts or changes the hold reason is a line in `keeper/actions.jsonl`. A pass that raises acts on nothing: `watch` logs one `hold` row with reason `pass-error` and the error text (again only after another reason) and runs the next pass. Paths, thresholds, selectors and every line are config (`lumo_keeper.json`, shape in `lumo_keeper.example.json`).
 - **No dependency.** The debug protocol runs over a websocket the keeper speaks itself (`tasks/keeper_cdp.py`: handshake, masked text frames, pings, fragments), loopback only. This module and `tasks/keeper.py` (process and page I/O) are the loopback exceptions to the network boundary.
 - **Unverified until a live session.** The page selectors default to guesses. `lumo-keeper status` prints how many nodes each selector matches on the live page, and the first live use runs `watch --dry-run` before any action is allowed.
 
 Tests run on a recorded log excerpt, the websocket frames and handshake over a socket pair, and a pass with a fake page, app and board.
+
+## ADR-0096: The Reader Queue Moves With No Session Online
+
+Status: Accepted
+Date: 2026-12-14
+
+A pull request read must not wait on a session that is not running. This adds
+no state or reader; it extends the claim order (ADR-0050) and the pool fallback
+(ADR-0022, ADR-0023).
+
+- **Delta reads go first.** `pr_review.submit` posts every delta read `ahead`,
+  as the resolution read of a carried approval (ADR-0095) is. `_claim_order`
+  puts it before the other first-class reads in every worker's list.
+- **One setting, `pool.stale_minutes` (default 15).** An open pull request read
+  unclaimed that long goes to the pool (ADR-0050). A claim by a worker outside
+  the pool with no answer sent ends after that long, or its lease when shorter
+  (`Project.read_lease`), and the read falls back as at any lease end. A worker
+  a `worker_claim_minutes` pattern names, and a pool worker, keep their leases.
+- **Parts fall back per part.** An open part held for the splitting worker goes
+  to the pool once no part of its read was claimed or answered within that time
+  (`board_split.idle`); a part claimed and lapsed falls back on its own.
+- **Fail closed.** A fallback holds the read for the pool, or returns it to
+  every worker when the pool is out of budget (ADR-0023); it never withdraws a
+  read, and a read with no answer posts no review.
+- **The lane hears the blockers.** `pr_lane.step` sends one line per posted
+  review and per set of held blockers: `#<n> <head8> | <event or held for a hand
+  check> | blockers: <file:line> <claim> (posted|held); ...`. The blockers are
+  those the posted review carries (`standing`), else those held and not refuted.
+  It goes to the first session `pr-ci` registered on the pull request's branch,
+  else the project's `notify.inbox_file`; an unsent line is tried next pass. The
+  verdict line of `pr_notify` stays.

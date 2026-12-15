@@ -9,8 +9,8 @@ from agent_tools import review
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
 from tasks import pr_escalate, pr_pair, pr_watch
-from tasks.pr_actions import AUTHOR, CHECKS, OWNER, REVIEWER
 from tasks.board import FAILED, Board, TaskError, records_dir
+from tasks.pr_actions import AUTHOR, CHECKS, OWNER, REVIEWER
 from tasks.pr_github import Checks, GitHub
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES
 from tasks.projects import ProjectError, load_project, projects_path
@@ -45,7 +45,8 @@ class Gh(GitHub):
         """The open pull requests, lowest number first, each with its head,
         draft flag and mergeStateStatus."""
         args = ["gh", "pr", "list", "--repo", self.repo, "--state", "open", "--limit",
-                str(MAX_PULLS), "--json", "number,headRefOid,headRefName,isDraft,mergeStateStatus"]
+                str(MAX_PULLS), "--json",
+                "number,headRefOid,headRefName,isDraft,mergeStateStatus,autoMergeRequest"]
         try:
             out = self._run(args, capture_output=True, check=False)
         except OSError as exc:
@@ -67,6 +68,7 @@ class Pull:
     record: dict | None
     hold: str | None
     failed_read: bool = False
+    auto_merge: bool = False
     move: str = ""
 
     @property
@@ -111,9 +113,10 @@ def resolve(repo: str | None, name: str | None):
 def whose(pull: Pull) -> str:
     """Red, a draft or changes requested at the head is the author's move; a
     hold is the owner's when it is for the owner, else the reviewer's; an approval
-    at the head is the owner's; a COMMENT at the head is the owner's when it
-    gives the owner concerns, the reviewer's when its read failed or read in part,
-    else the author's; then checks still running or none, then the reviewer."""
+    at the head is the owner's, or the checks' when auto-merge is set; a COMMENT
+    at the head is the owner's when it gives the owner concerns, the reviewer's
+    when its read failed or read in part, else the author's; then checks still
+    running or none, then the reviewer."""
     if pull.draft or pull.checks.failed:
         return AUTHOR
     if pull.hold is not None:
@@ -121,7 +124,7 @@ def whose(pull: Pull) -> str:
     if pull.at_head:
         review_ = pull.record["review"]
         if pull.event == APPROVE:
-            return OWNER
+            return CHECKS if pull.auto_merge else OWNER
         if pull.event == COMMENT and review_.get("for_owner"):
             return OWNER
         if pull.event == COMMENT and (review_.get("read_in_part") or pull.failed_read):
@@ -154,6 +157,7 @@ def report(gh: Gh, proj, records: Path | None = None) -> Report:
         pull = Pull(number, head, bool(row.get("isDraft")), row.get("mergeStateStatus") or "UNKNOWN",
                     gh.checks(head, cancels), record, holds.get(number))
         pull.failed_read = pull.at_head and _failed_read(board, record)
+        pull.auto_merge = bool(row.get("autoMergeRequest"))
         pull.move = whose(pull)
         pulls.append(pull)
     return Report(gh.repo, proj.name if proj else None, pulls)

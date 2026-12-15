@@ -32,11 +32,32 @@ import debate
 from config import MAX_DEBATE_ROUNDS
 from mcp_server import __version__
 from mcp_server.board_code import BoardCode
-from mcp_server.guard import (AuditLog, Guard, RateLimiter, current_admin, current_caller,
-                              current_request, current_tenant, note_audit)
-from mcp_server.jobs import (CANCELED, DONE, FAILED, FINISHED, LEASE_SECONDS, LOST, QUEUED,
-                             RUNNING, QueueFull, ReviewQueue, job_tenant, marker_path,
-                             record_path, tenant_dir)
+from mcp_server.guard import (
+    AuditLog,
+    Guard,
+    RateLimiter,
+    current_admin,
+    current_caller,
+    current_request,
+    current_tenant,
+    note_audit,
+)
+from mcp_server.jobs import (
+    CANCELED,
+    DONE,
+    FAILED,
+    FINISHED,
+    LEASE_SECONDS,
+    LOST,
+    QUEUED,
+    RUNNING,
+    QueueFull,
+    ReviewQueue,
+    job_tenant,
+    marker_path,
+    record_path,
+    tenant_dir,
+)
 from mcp_server.metrics import Metrics
 from mcp_server.task_tools import register as register_task_tools
 from mcp_server.tokens import LOCAL_TENANT, StaticTokenVerifier, TokenStore

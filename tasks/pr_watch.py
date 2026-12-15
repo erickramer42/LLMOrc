@@ -2,19 +2,34 @@
 
 import json
 import re
+import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
-from tasks import (pr_dismiss, pr_escalate, pr_full_read, pr_hand_check, pr_notify, pr_pair,
-                   pr_reapprove, pr_reread, pr_review, pr_settle, pr_verify)
-from tasks.board import (CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError,
-                         _now)
+import config
+from tasks import (
+    pr_actions,
+    pr_dismiss,
+    pr_full_read,
+    pr_hand_check,
+    pr_lane,
+    pr_notify,
+    pr_pair,
+    pr_reapprove,
+    pr_reread,
+    pr_review,
+    pr_settle,
+    pr_verify,
+)
+from tasks.board import CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError
+from tasks.pr_carry import NoCarry
 from tasks.pr_github import GitHub, NotGreen
-from tasks.pr_reapprove import NotEligible
+from tasks.pr_reapprove import NotEligible, Resolution
 from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
 
 SHADOW_BY_PR = re.compile(r"shadow-pr-(\d+)")
+READY = "; " + pr_actions.READY
 
 
 def holds_path(board: Board) -> Path:
@@ -66,7 +81,38 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
     lines += _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
+    shadows(board, proj, pulls)
     return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
+
+
+def _shadow_saver(path: Path, record: dict) -> Callable[[], None]:
+    """Writes the record's shadow entry into the record as it is on disk now,
+    so a shadow never undoes what another pass wrote meanwhile."""
+    def save() -> None:
+        fresh = json.loads(path.read_text(encoding="utf-8"))
+        pr_review._save(path, {**fresh, "shadow": record["shadow"]})
+    return save
+
+
+def shadows(board: Board, proj: Project, pulls: List[dict],
+            clock: Callable[[], float] = time.monotonic) -> None:
+    """After every pull request's step of a pass, the shadow checks of each
+    open head whose review has posted (ADR-0097), within one shadow budget
+    for the pass; off unless LLMORCH_SHADOW_CHECKERS names a route."""
+    if not config.SHADOW_CHECKERS:
+        return
+    started = clock()
+    for pull in pulls:
+        left = config.SHADOW_STEP_BUDGET_S - (clock() - started)
+        if left <= 0:
+            return
+        path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+        try:
+            record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError):
+            continue
+        if record.get("review") and (record.get("hosted") or {}).get("items"):
+            pr_verify.shadows_after(board, proj, record, _shadow_saver(path, record), left)
 
 
 def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
@@ -99,24 +145,26 @@ def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, s
     if pull["draft"] and not drafts:
         return f"skipped: a draft{after}"
     try:
-        line = _next(board, proj, gh, number, head) + after
+        line = _next(board, proj, gh, number, head)
     except Attributed as exc:
-        line = _attributed(board, proj, gh, number, head, exc.matches) + after
-    return _escalation_hold(board, proj, number, head, line)
+        line = _attributed(board, proj, gh, number, head, exc.matches)
+    return line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
 
 
-def _escalation_hold(board: Board, proj: Project, number: int, head: str, line: str) -> str:
-    """Holds the pull request once per head for an escalated review there
-    (pr_escalate), naming the hold first on the pass's line."""
-    path = pr_review.record_path(board, proj.github, number, head)
+def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
+    """The pass's suffix for a head with the reviewer account's APPROVE, every check passed and
+    no auto-merge set: the owner merges it by hand (pr_actions gives the move)."""
+    if pull.get("auto_merge"):
+        return ""
+    path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
     record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    reason = pr_escalate.reason(record)
-    if reason is None:
-        return line
-    hold(board, proj.name, number, reason)
-    record["review"]["escalated"]["held_utc"] = _now()
-    pr_review._save(path, record)
-    return f"held: {reason}; {line}"
+    if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get(
+            "attribution_hold"):
+        return ""
+    try:
+        return READY if gh.checks(pull["head"], proj.unrun_cancels).green else ""
+    except TaskError:
+        return ""
 
 
 def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
@@ -145,11 +193,14 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return _submitted(out, head) + f", replacing {record['task_id']} ({view['state']})"
     if view["state"] == WITHDRAWN:
         return f"stopped: the read at {head[:12]} was withdrawn; nothing to post"
+    followed = pr_full_read.before(board, proj, number, path, record, view)
+    if followed:
+        return followed
     checking = pr_verify.step(board, proj, record, view, pr_verify.pool(board, proj),
                               lambda: pr_review._save(path, record))
     if checking:
         return checking
-    if (len(record.get("earlier_reads") or []) < pr_review.FRESH_READS
+    if (len(record.get("earlier_reads") or []) < pr_review.FRESH_READS and not record.get("full_read")
             and pr_review.unanswered(board, proj, record)):
         out = pr_review.submit(board, proj.name, number, gh, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} (done, not approvable)"
@@ -158,6 +209,11 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                                hand_gate=proj.hand_check_blockers)
     except NotGreen as exc:
         return _not_green("the approval", exc)
+    except NoCarry as exc:
+        record["carry"]["refused"] = str(exc)
+        pr_review._save(path, record)
+        out = pr_review.submit(board, proj.name, number, gh, fresh=True)
+        return _submitted(out, head) + f", replacing {record['task_id']} ({exc})"
     if out.get("hand_waiting"):
         return pr_hand_check.waiting_line(out["hand_waiting"], head)
     return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
@@ -188,7 +244,7 @@ def _reviewed(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
 def _blocked(board: Board, proj: Project, number: int, head: str, record: dict) -> str:
     """The pass's suffix naming the one inbox line sent when a COMMENT stands at
     the head while an earlier REQUEST_CHANGES of this account still blocks
-    the merge; an escalated COMMENT is the owner's hold already."""
+    the merge; an escalated COMMENT lists the owner's items already."""
     review = record["review"]
     if review["event"] != pr_review.COMMENT or review.get("escalated"):
         return ""
@@ -226,6 +282,13 @@ def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -
                 + _noted(out) + note)
     except NotGreen as exc:
         return _not_green("a re-approval", exc) + note
+    except Resolution as found:
+        try:
+            out = pr_reapprove.submit_resolution(board, proj.name, number, gh, found)
+            return (f"submitted: resolution read {out['task_id']} at {head[:12]}, carrying the "
+                    f"approval at {found.prior['head'][:12]}" + note)
+        except (TaskError, ProjectError) as exc:
+            note += f" (no resolution read: {exc})"
     except NotEligible:
         pass
     settling = pr_settle.wait(board, proj, gh, number, head, first_seen)

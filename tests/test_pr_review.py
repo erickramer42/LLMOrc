@@ -51,7 +51,8 @@ class FakeGh:
 
     def __init__(self, head, base, state="open"):
         self.pull = {"number": 5, "state": state, "draft": False, "head": {"sha": head},
-                     "base": {"sha": base}, "labels": [], "title": "Count ticks",
+                     "base": {"sha": base}, "labels": [], "auto_merge": {"merge_method": "merge"},
+                     "title": "Count ticks",
                      "body": "Counts ticks up to ten."}
         self.commits = [{"sha": head, "commit": {"message": "Count ticks"}}]
         self.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
@@ -62,7 +63,8 @@ class FakeGh:
                      "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
                      "squash_merge_commit_message": "COMMIT_MESSAGES"}
         self.posted, self.envs, self.dismissed, self.paths = [], [], [], []
-        self.threads = {"issues/5/comments": [], "pulls/5/comments": [], "pulls/5/reviews": []}
+        self.threads = {"issues/5/comments": [], "pulls/5/comments": [], "pulls/5/reviews": [],
+                        "issues/5/timeline": []}
         self.dismiss_error = None
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
@@ -76,7 +78,8 @@ class FakeGh:
             review_id = 6 + len(self.posted)
             self.threads["pulls/5/reviews"].append(
                 {"id": review_id, "user": {"login": "reviewer-bot"}, "body": body["body"],
-                 "state": REVIEW_STATES[body["event"]], "submitted_at": "2099-02-01T00:00:00Z"})
+                 "state": REVIEW_STATES[body["event"]], "submitted_at": "2099-02-01T00:00:00Z",
+                 "commit_id": body["commit_id"]})
             return SimpleNamespace(returncode=0, stdout=json.dumps({"id": review_id}).encode(),
                                    stderr=b"")
         path = args[-1]
@@ -707,7 +710,8 @@ class FlowTests(PullTestCase):
                        "-m", "merge main and change more")
         self.fake.pull["base"]["sha"] = main2
         self.fake.pull["head"]["sha"] = changed
-        with self.assertRaisesRegex(TaskError, "differs from the approved one"):
+        with self.assertRaisesRegex(pr_reapprove.Resolution, "resolved conflicts in README.md, "
+                                    "core/a.cpp: pr-watch posts the read of its resolution"):
             pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
         self.fake.pull["head"]["sha"] = merged
         out = pr_reapprove.reapprove(self.board, "demo", 5, self.gh)

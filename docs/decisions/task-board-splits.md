@@ -36,7 +36,9 @@ change alone, and it lists them, the always files (ADR-0037) and their rules.
 Part 1 also has `deleted`, the files the change deletes. Parts are posted as
 the read's poster and held (ADR-0033); each keeps `part` (read, number, count,
 worker, the read's post time). The read's state becomes `split` and keeps
-`split` (worker, when, parts, rule). When the board refuses a part, the parts
+`split` (worker, when, parts, rule), written after the parts, so a reader can see a
+part before its read is marked split; a part whose read has no `split` yet is
+not idle and waits for the mark. When the board refuses a part, the parts
 made are withdrawn and the read is claimed whole, keeping `split_refused`. A
 renamed file's part shows it as added.
 

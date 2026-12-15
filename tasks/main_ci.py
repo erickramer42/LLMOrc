@@ -1,11 +1,11 @@
-"""Main's push runs watched (ADR-0082): one inbox line for each decided push, the red streak's start and end named; GitHub only through pr_github's client, read-only."""
+"""Main's push runs watched (ADR-0082): one inbox line for each decided push, the red streak's start and end named, one rerun of a run that failed only on infrastructure; GitHub only through pr_github's client."""
 
 import json
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools.ci import digest_job
-from tasks import main_conflicts, main_precheck, pr_ci, pr_notify, pr_service
+from tasks import infra_rerun, main_conflicts, main_precheck, pr_ci, pr_notify, pr_service
 from tasks.board import Board, TaskError
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
 from tasks.projects import ProjectError
@@ -115,7 +115,7 @@ def signature(jobs: List[dict], lines: List[str]) -> list:
     return [sorted(j.get("name") or "?" for j in jobs), lines]
 
 
-def red_text(gh: GitHub, sha: str, newest: List[dict]) -> Tuple[str, bool, list]:
+def red_text(gh: GitHub, sha: str, newest: List[dict], rerun: bool = False) -> Tuple[str, bool, list]:
     pull = merged_by(gh, sha)
     if pull:
         source = f"#{pull.get('number')} {pull.get('title') or ''}".rstrip()
@@ -124,7 +124,8 @@ def red_text(gh: GitHub, sha: str, newest: List[dict]) -> Tuple[str, bool, list]
         source = "a push with no pull request" + (f" ({title})" if title else "")
     jobs = red_jobs(gh, newest)
     lines, unread = excerpts(gh, jobs)
-    return (f"main red from {sha[:12]}, merged in {source}: " + "; ".join(lines), unread,
+    note = f", {infra_rerun.NOTE}" if rerun else ""
+    return (f"main red from {sha[:12]}, merged in {source}{note}: " + "; ".join(lines), unread,
             signature(jobs, lines))
 
 
@@ -169,7 +170,8 @@ def _red(gh: GitHub, state: dict, decided: list, i: int, runs: List[dict],
     if not was["announced"]:
         if not was.get("text"):
             runs_of = dict(commits(runs)).get(was["first"]) or newest
-            text, unread, sig = red_text(gh, was["first"], runs_of)
+            text, unread, sig = red_text(gh, was["first"], runs_of,
+                                         infra_rerun.after(state.get("reran") or {}, runs_of))
             was["tries"] = int(was.get("tries") or 0) + 1
             if unread and was["tries"] < LOG_TRIES:
                 return [], False
@@ -231,20 +233,47 @@ def unreported(decided: list, state: dict) -> List[int]:
     return list(range(min(1 if at is None else at, CATCH_UP) - 1, -1, -1))
 
 
-def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path]) -> List[str]:
+def _rerun(gh: GitHub, state: dict, decided: list, i: int, where: Path) -> bool:
+    """Reruns the failed jobs of decided[i] once when it is red on infrastructure alone and
+    counts it told, its result to come; whether it did."""
+    sha, said, newest = decided[i]
+
+    def save() -> None:
+        pr_ci.write_file(where, json.dumps(state, indent=2, ensure_ascii=False))
+
+    if said != RED or not infra_rerun.try_rerun(gh, state.setdefault("reran", {}), newest, save):
+        return False
+    state.setdefault("rerun_wait", []).append(sha)
+    state["reported"], state["told"] = sha, RED
+    return True
+
+
+def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path], where: Path) -> List[str]:
     """Updates the state from main's runs and sends a line for each push
-    decided since the last told, stopping at the first one unsent."""
+    decided since the last told, stopping at the first one unsent. A red push
+    that failed on infrastructure alone is rerun once instead; its result is told
+    when it ends, whatever was told since."""
     decided = decide(runs)
     if not decided:
         return []
-    _latest(gh, state, decided[0][0], decided[0][1], decided[0][2])
+    reran, wait = state.setdefault("reran", {}), state.setdefault("rerun_wait", [])
+    todo = unreported(decided, state)
+    held = [i for i, (sha, _, _) in enumerate(decided) if sha in wait and i not in todo]
     lines = []
-    for i in unreported(decided, state):
+    for i in sorted(set(todo + held), reverse=True):
+        sha, said, newest = decided[i]
+        if infra_rerun.waiting(reran, newest) or (i in todo and _rerun(gh, state, decided, i, where)):
+            continue
         got, done = _commit(gh, state, decided, i, runs, inbox)
         lines += got
         if not done:
             break
-        state["reported"], state["told"] = decided[i][0], decided[i][1]
+        state["rerun_wait"] = wait = [s for s in wait if s != sha]
+        if i in todo:
+            state["reported"], state["told"] = sha, said
+    state["rerun_wait"] = [s for s in wait if s in dict(commits(runs))][-CATCH_UP:]
+    if not infra_rerun.waiting(reran, decided[0][2]):
+        _latest(gh, state, decided[0][0], decided[0][1], decided[0][2])
     return lines
 
 
@@ -281,12 +310,12 @@ def poll(board: Board, project: str, github: Callable[[], GitHub]) -> List[str]:
         where = state_path(board, project)
         state = pr_ci.read_json(where)
         try:
-            gh, inbox = github(), pr_notify.inbox_file(board, project)
+            gh, inbox = infra_rerun.Cached(github()), pr_notify.inbox_file(board, project)
         except (TaskError, ProjectError) as exc:
             return [f"error: main: {exc}"]
         try:
             runs = _runs(gh, state)
-            lines = step(gh, state, runs, inbox)
+            lines = step(gh, state, runs, inbox, where)
             lines += _precheck(board, project, github, state, runs, inbox)
         except TaskError as exc:
             lines = [f"error: main: {exc}"]

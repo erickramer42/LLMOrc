@@ -18,8 +18,7 @@ import adjudication  # noqa: E402
 import debate  # noqa: E402
 from adjudication import normalize_agent_output  # noqa: E402
 from eval_harness import repair  # noqa: E402
-from support import NoSleep, REPAIR_NONE, REVIEWER_CLEAN, fake_ollama  # noqa: E402
-
+from support import REPAIR_NONE, REVIEWER_CLEAN, NoSleep, fake_ollama  # noqa: E402
 
 REPAIR_DIFF = ("--- a/app/x.cpp\n+++ b/app/x.cpp\n"
                "@@ -1,4 +1,4 @@ void onFrame()\n"

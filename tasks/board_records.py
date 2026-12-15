@@ -66,12 +66,13 @@ def _patterns(workers) -> Optional[List[str]]:
 
 def _claim_order(task: dict, now: datetime) -> tuple:
     """Pull request reads first, with every other task posted AGING_MINUTES
-    or more before now; then by age, a split read's parts at its own age
-    and in order (ADR-0050)."""
+    or more before now, and among them a task posted ahead (a carried
+    approval's resolution read, ADR-0095); then by age, a split read's parts
+    at its own age and in order (ADR-0050)."""
     part = task.get("part") or {}
     posted = part.get("posted_utc") or task["created_utc"]
     first = POSTED_BY_PR.fullmatch(task["caller"]) is not None or _aged(posted, now)
-    return (not first, posted, part.get("number", 0), task["task_id"])
+    return (not first, not task.get("ahead"), posted, part.get("number", 0), task["task_id"])
 
 
 def _aged(posted: str, now: datetime, minutes: int = AGING_MINUTES) -> bool:

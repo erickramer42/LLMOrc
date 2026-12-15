@@ -14,6 +14,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from mcp.client import Client  # noqa: E402
+
 from mcp_server.jobs import ReviewQueue  # noqa: E402
 from mcp_server.tokens import StaticTokenVerifier, TokenStore, tenant_of  # noqa: E402
 from test_server import DIFF, ServerTestCase, run  # noqa: E402

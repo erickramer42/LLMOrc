@@ -2,6 +2,7 @@
 
 import json
 import sys
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -10,12 +11,11 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import (board_split, kinds, pr_review, pr_verify, pr_watch,  # noqa: E402
-                   worker_pool)
+from tasks import board_handoff, board_split, kinds, pr_actions, pr_review, pr_verify, pr_watch, worker_pool  # noqa: E402
 from tasks.board import Board, TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402
-from test_tasks import BoardTestCase, _git, at, stamp  # noqa: E402
+from test_tasks import T0, BoardTestCase, _git, at, stamp  # noqa: E402
 from test_tasks_large_diff import finding  # noqa: E402
 from test_worker_pool import POOL  # noqa: E402
 
@@ -112,8 +112,8 @@ class SplitTests(SplitTestCase):
         seen = [([f["path"] for f in b["files"]], [f["path"] for f in b.get("shared", [])],
                  b["kind_version"]) for b in bundles]
         self.assertEqual(seen, [
-            (["core/a.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld10"),
-            (["core/b.cpp", "rules/core.md"], ["README.md"], "ld10"),
+            (["core/a.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld11"),
+            (["core/b.cpp", "rules/core.md"], ["README.md"], "ld11"),
             (["core/c.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld8")])
         self.assertEqual(bundles[2]["instructions"], kinds.LD8_INSTRUCTIONS)
         self.assertIn("=== FILE README.md ===\nA counter.", worker_pool.prompt(bundles[1], ""))
@@ -285,26 +285,57 @@ class SplitTests(SplitTestCase):
         self.configure(pool={"workers": "pool-"})
         with at(0):
             read, _, parts = self.split()
-        with at(59):
+        with at(14):
             self.assertEqual(self.board.peek(parts[1])["workers"], ["stdio"])
-        with at(60):
+        with at(15):
             views = [self.board.peek(p) for p in parts]
         self.assertEqual([(v["state"], v["workers"]) for v in views],
                          [("open", ["pool-*"]), ("open", ["pool-*"])])
         self.assertEqual(views[1]["fallbacks"],
-                         [{"worker": "stdio", "pool": "pool-*", "held_utc": stamp(60)}])
+                         [{"worker": "stdio", "pool": "pool-*", "held_utc": stamp(15)}])
         with at(0):
             read, _, parts = self.split()
-        with at(30):
+        with at(5):
             self.board.submit_result(parts[0], "stdio", [], "Read core/a.cpp (full), "
                                                             "core/b.cpp (full).")
-        with at(89):
+        with at(19):
             self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")],
                              [parts[1]])
-        with at(90):
+        with at(20):
             self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")],
                              [])
             self.assertEqual(self.board.claim(read, "pool-1")["task_id"], parts[1])
+
+    def test_a_part_turns_red_only_when_no_part_of_its_read_was_active_within_the_lease(self):
+        self.configure(pool={"workers": "pool-"})
+        cases = ((None, 14, False), (None, 15, True), (10, 20, False), (10, 24, False),
+                 (10, 25, True))
+        for k, (answered, minutes, red) in enumerate(cases):
+            with self.subTest(answered=answered, minutes=minutes):
+                worker = f"stdio-{k}"
+                with at(0):
+                    _, _, parts = self.split(worker)
+                if answered is not None:
+                    with at(answered):
+                        self.board.submit_result(parts[0], worker, [], "Read core/a.cpp (full), "
+                                                                       "core/b.cpp (full).")
+                row = {"task_id": parts[1], "pr": 5, "head": self.head, "poster": "pr-5",
+                       "side": None, "created_utc": self.record(parts[1])["created_utc"]}
+                now = T0 + timedelta(minutes=minutes)
+                with at(minutes):
+                    item = pr_actions.build(self.board, "demo", None, [row], None, now)["items"][0]
+                self.assertEqual(pr_actions.is_red(item, now), red)
+
+    def test_a_part_whose_read_is_not_yet_marked_split_is_not_idle_and_does_not_crash_a_reader(self):
+        with at(0):
+            read, _, parts = self.split()
+        task = self.record(read)
+        task.pop("split")
+        task["state"] = "open"
+        self.board._write(task)
+        with at(120):
+            self.assertEqual([r["task_id"] for r in self.board.list("open", worker="stdio")], [read, *parts])
+            self.assertEqual(board_handoff.stranded(self.board)["parts"][0]["held_utc"], stamp(0))
 
 
 class SplitReviewTests(PullTestCase):

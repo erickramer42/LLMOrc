@@ -56,9 +56,17 @@ from pathlib import Path
 from typing import Dict, FrozenSet, List, NamedTuple, Optional, Set, Tuple
 
 import debate
-from adjudication import (_HUNK_BREAK, HEDGE_PATTERNS, JUDGE_VERSION, _coerce_item,
-                          _quote_linked, _quote_verified, before_sources,
-                          claim_identifiers, quote_location)
+from adjudication import (
+    _HUNK_BREAK,
+    HEDGE_PATTERNS,
+    JUDGE_VERSION,
+    _coerce_item,
+    _quote_linked,
+    _quote_verified,
+    before_sources,
+    claim_identifiers,
+    quote_location,
+)
 from agent_client import call_agent
 from config import CHARS_PER_TOKEN_FLOOR, MODELS, NUM_CTX, NUM_PREDICT, TEMPERATURE_RETRY
 from diff_reader import IDENT

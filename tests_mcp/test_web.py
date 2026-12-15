@@ -17,6 +17,7 @@ for p in (TESTS.parent, TESTS):
 
 try:
     from fastapi.testclient import TestClient
+
     from mcp_server.web import build_web_app
 except ImportError:
     TestClient = None

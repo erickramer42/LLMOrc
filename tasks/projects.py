@@ -25,6 +25,7 @@ PART_FILES = 4
 PART_LINES = 600
 FOLLOW_UP_PATHS = ("docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**")
 TEST_PATHS = ("tests/**", "test/**")
+CARRY_PATHS = ("docs/**", "changelog.d/**")
 
 
 class ProjectError(ValueError):
@@ -99,11 +100,13 @@ class Project:
     refuse_pr_headings: Tuple[str, ...] = ()
     follow_up_paths: Tuple[str, ...] = FOLLOW_UP_PATHS
     test_paths: Tuple[str, ...] = TEST_PATHS
+    carry_paths: Tuple[str, ...] = CARRY_PATHS
     index_reads: bool = False
     tribunal_shadow: bool = False
     shadow_readers: Tuple[str, ...] = ()
     approval_rule: Optional[str] = None
     hand_check_blockers: bool = True
+    owner: Optional[str] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -111,6 +114,16 @@ class Project:
         worker_claim_minutes pattern it matches, else claim_minutes."""
         return next((m for p, m in self.worker_claim_minutes if worker_matches(worker, p)),
                     self.claim_minutes)
+
+    def read_lease(self, worker: str) -> int:
+        """The minutes a claim by the worker on a pull request read lasts with
+        no answer (ADR-0096): lease, but for a worker outside the pool that no
+        worker_claim_minutes pattern names, at most pool.stale_minutes, so the
+        pool takes the read next."""
+        named = any(worker_matches(worker, p) for p, _ in self.worker_claim_minutes)
+        if named or not self.pool_workers or fnmatch.fnmatchcase(worker, self.pool_workers + "*"):
+            return self.lease(worker)
+        return min(self.claim_minutes, self.pool_stale_minutes)
 
     def comments_forbidden(self) -> bool:
         """Whether the profile's profile.json sets comments to forbidden; false when it is unreadable."""
@@ -122,15 +135,20 @@ class Project:
             return False
         return isinstance(spec, dict) and spec.get("comments") == "forbidden"
 
-    def git(self, *args: str, cwd: Optional[Path] = None) -> str:
+    def git(self, *args: str, cwd: Optional[Path] = None, ok: Tuple[int, ...] = (0,)) -> str:
+        """git's output; an exit status other than 0 and ok's is a ProjectError."""
         try:
             # --no-optional-locks: status never rewrites the index of a tree others build in
             out = subprocess.run(["git", "--no-optional-locks", "-C", str(cwd or self.root), *args],
                                  capture_output=True, check=True)
-        except (OSError, subprocess.CalledProcessError) as exc:
-            detail = getattr(exc, "stderr", b"") or b""
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode in ok:
+                return exc.stdout.decode("utf-8", "replace")
+            detail = exc.stderr or b""
             raise ProjectError(f"git {' '.join(args[:2])} failed: "
                                f"{detail.decode('utf-8', 'replace').strip() or exc}") from None
+        except OSError as exc:
+            raise ProjectError(f"git {' '.join(args[:2])} failed: {exc}") from None
         return out.stdout.decode("utf-8", "replace")
 
     def resolve(self, commit: str) -> str:
@@ -342,13 +360,16 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                                           "follow_up_paths", name),
                    test_paths=_texts(entry.get("test_paths", list(TEST_PATHS)), "test_paths",
                                      name),
+                   carry_paths=_texts(entry.get("carry_paths", list(CARRY_PATHS)), "carry_paths",
+                                      name),
                    index_reads=_flag(entry.get("index_reads", False), "index_reads", name),
                    tribunal_shadow=_flag(entry.get("tribunal_shadow", False), "tribunal_shadow",
                                          name),
                    shadow_readers=_shadow_readers(entry, name),
                    approval_rule=_approval_rule(entry.get("approval_rule"), name),
                    hand_check_blockers=_flag(entry.get("hand_check_blockers", True),
-                                             "hand_check_blockers", name))
+                                             "hand_check_blockers", name),
+                   owner=_login(entry.get("owner"), name))
 
 
 def _approval_rule(value, name: str) -> Optional[str]:
@@ -358,6 +379,15 @@ def _approval_rule(value, name: str) -> Optional[str]:
     if not isinstance(value, str):
         raise ProjectError(f"project {name!r}: approval_rule takes a path in this repository")
     return relative_path(value)
+
+
+def _login(value, name: str) -> Optional[str]:
+    """The GitHub login whose `settled ...: accepted` comments settle a blocker (ADR-0094)."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", value):
+        raise ProjectError(f"project {name!r}: owner takes a GitHub login")
+    return value
 
 
 def _flag(value, key: str, name: str) -> bool:

@@ -17,11 +17,11 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from test_main_ci import A, B, C, MainCiTestCase, run  # noqa: E402
-from tasks import gh_webhook, main_ci, main_conflicts, main_precheck, pr_ci, pr_notify, pr_review, pr_service, pr_watch  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
+from tasks import gh_webhook, main_ci, main_conflicts, main_precheck, pr_ci, pr_notify, pr_review, pr_service, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
+from test_main_ci import A, B, C, MainCiTestCase, run  # noqa: E402
 
 FIXTURES = TESTS.parent / "docs" / "fixtures" / "webhook"
 EVENT_OF = {"workflow_run": "workflow_run", "check_suite": "check_suite",

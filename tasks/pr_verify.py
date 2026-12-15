@@ -1,5 +1,6 @@
-"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, and a blocker the check does not support kept as a concern, then the hosted check (ADR-0091) beside it; the board and files only, no network but the hosted call in hosted_check."""
+"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, and a blocker the check does not support kept as a concern, then the hosted check (ADR-0091) and its shadow checks (ADR-0097) beside it; the board and files only, no network but the hosted call in hosted_check and the shadows' local call in agent_client."""
 
+import functools
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -8,7 +9,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import config
 from diff_reader import diff_paths
 from tasks import board as boards
-from tasks import kinds, pool_budget, pr_hand_check, pr_hosted, pr_rules
+from tasks import kinds, pool_budget, pr_hand_check, pr_hosted, pr_rules, pr_shadow
 from tasks.board import CLAIMED, DONE, OPEN, STAMP, Board, TaskError, _now
 from tasks.projects import PAIR_WAIT_MINUTES, Project, ProjectError, load_project
 
@@ -73,6 +74,11 @@ def _named(board: Board, task: dict, item: dict) -> List[str]:
     return [p for p in changed if p not in unnamed and p != item["file"]][:kinds.MAX_FILES]
 
 
+def _payload(board: Board, task: dict, item: dict) -> dict:
+    return {"findings": [{k: item[k] for k in ("claim", "file", "quote")}],
+            "files": _named(board, task, item), "question": QUESTION}
+
+
 def post(board: Board, project: str, spec: pool_budget.PoolSpec, task_id: str, finding: int,
          item: dict, caller: str) -> dict:
     """Posts the check of one blocker, held for the pool's workers, and
@@ -80,10 +86,8 @@ def post(board: Board, project: str, spec: pool_budget.PoolSpec, task_id: str, f
     task = _task(board, task_id)
     raised, number = board.source(task_id, finding)
     worker, model = finder(_task(board, raised), number)
-    payload = {"findings": [{k: item[k] for k in ("claim", "file", "quote")}],
-               "files": _named(board, task, item), "question": QUESTION}
-    out = board.submit(kinds.SECOND_READ, project, task["commit"], payload, caller=caller,
-                       workers=[spec.prefix + "*"])
+    out = board.submit(kinds.SECOND_READ, project, task["commit"], _payload(board, task, item),
+                       caller=caller, workers=[spec.prefix + "*"])
     row = {"task_id": out["task_id"], "of": task_id, "finding": finding,
            "model": verifier(spec, model), "finder": {"worker": worker, "model": model},
            "caller": caller, "check_version": CHECK_VERSION, "posted_utc": _now()}
@@ -106,6 +110,34 @@ def due(board: Board, proj: Project, record: dict, view: dict) -> List[dict]:
 
 def _hosted_source(board: Board, proj: Project, record: dict, blocker: dict) -> Tuple[str, str]:
     return pr_hosted.material(board, proj, _task(board, _source(record, blocker["finding"])[0]))
+
+
+def shadow_post(board: Board, proj: Project, record: dict, blocker: dict) -> str:
+    """Posts one blocker's check held for stdio workers, outside the pool's
+    ledger and under a caller no pull request rule matches (ADR-0097)."""
+    task = _task(board, _source(record, blocker["finding"])[0])
+    return board.submit(kinds.SECOND_READ, proj.name, task["commit"],
+                        _payload(board, task, blocker), caller=f"pr-{record['pr']}-shadow",
+                        workers=[pr_shadow.LUMO_WORKERS])["task_id"]
+
+
+def shadow_answer(board: Board, task_id: str) -> dict:
+    task = _task(board, task_id)
+    return {**answer(board, {"task_id": task_id}), "created_utc": task.get("created_utc"),
+            "claimed_utc": (task.get("claim") or {}).get("claimed_utc"),
+            "finished_utc": task.get("finished_utc")}
+
+
+def lumo(board: Board, proj: Project, record: dict) -> pr_shadow.Lumo:
+    return pr_shadow.Lumo(post=lambda b: shadow_post(board, proj, record, b),
+                          answer=lambda t: shadow_answer(board, t))
+
+
+def shadows_after(board: Board, proj: Project, record: dict, save: Callable[[], None],
+                  budget_s: float) -> None:
+    """A reviewed head's shadow work (pr_shadow.after_post), within budget_s."""
+    pr_shadow.after_post(record, functools.partial(_hosted_source, board, proj, record), save,
+                         lumo(board, proj, record), budget_s=budget_s)
 
 
 def _late(until_utc: str) -> bool:
@@ -152,8 +184,10 @@ def step(board: Board, proj: Project, record: dict, view: dict,
     review may post."""
     left = []
     if view["state"] == DONE and config.HOSTED_CHECK:
-        left = pr_hosted.step(record, due(board, proj, record, view),
-                              lambda b: _hosted_source(board, proj, record, b), save)
+        blockers = due(board, proj, record, view)
+        left = pr_hosted.step(record, blockers,
+                              functools.partial(_hosted_source, board, proj, record), save)
+        pr_shadow.step(record, blockers, save, lumo(board, proj, record))
     return _checks_step(board, proj, record, view, spec, save) or (
         f"waiting: hosted check of {len(left)} blockers at {record['head'][:12]}" if left else None)
 

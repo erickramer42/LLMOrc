@@ -167,7 +167,7 @@ class MainPullTests(unittest.TestCase):
                 out = io.StringIO()
                 with mock.patch.dict(os.environ, {"LLMORC_MAIN_PULL": gate or "1"}),                         contextlib.redirect_stdout(out):
                     code = main_pull.main(["--when-green", "--session", "inbox.json"], run,
-                                          FakeHold(run), lambda where, text: sent.append(text) or "")
+                                          FakeHold(run), lambda where, text: sent.append(text) or "")  # noqa: B023
                 self.assertEqual(sent, [out.getvalue().strip()])
                 self.assertTrue(sent[0].startswith(expected), sent[0])
                 self.assertEqual(len(run.ran("gh", "run", "watch")), watches)

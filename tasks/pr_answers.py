@@ -45,7 +45,7 @@ def for_delta(proj: Project, record: dict, replies: List[dict]) -> Tuple[List[di
     return sent[::-1], len(new) - len(sent)
 
 
-def _paths(proj: Project, head: str, cache: Dict[str, List[str]]) -> List[str]:
+def tree_paths(proj: Project, head: str, cache: Dict[str, List[str]]) -> List[str]:
     if head not in cache:
         try:
             cache[head] = proj.git("ls-tree", "-r", "--name-only", head).splitlines()
@@ -54,7 +54,7 @@ def _paths(proj: Project, head: str, cache: Dict[str, List[str]]) -> List[str]:
     return cache[head]
 
 
-def _resolve(name: str, paths: List[str]) -> Optional[str]:
+def resolve_path(name: str, paths: List[str]) -> Optional[str]:
     if name in paths:
         return name
     found = [p for p in paths if p.endswith("/" + name)]
@@ -67,7 +67,7 @@ def refs(proj: Project, head: str, block: str, cache: Dict[str, List[str]]
     head holds, as (path, lines, their text)."""
     out = []
     for m in REF.finditer(block):
-        path = _resolve(m[1], _paths(proj, head, cache))
+        path = resolve_path(m[1], tree_paths(proj, head, cache))
         start, end = int(m[2]), int(m[3] or m[2])
         if not path or not 1 <= start <= end or end - start >= MAX_CITED_LINES:
             continue

@@ -4,6 +4,7 @@ import itertools
 import json
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -297,7 +298,8 @@ class DismissTests(PullTestCase):
     def requested_then_pushed(self):
         """Review 7, a REQUEST_CHANGES at the first head, then a push."""
         self.read([blocker()])
-        self.assertEqual(self.watch(), [f"#5 posted: REQUEST_CHANGES at {self.head[:12]}"])
+        line, = self.watch()
+        self.assertRegex(line, rf"^#5 posted: REQUEST_CHANGES at {self.head[:12]}(; lane: .*)?$")
         fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
         self.fake.pull["head"]["sha"] = fix
         return fix
@@ -319,6 +321,12 @@ class DismissTests(PullTestCase):
     def answer_unnamed(self, task_id):
         self.answer(task_id, [self.FIXED], "Read the change.")
         self.board.submit_result(task_id, "lumo", [self.FIXED], "Read the change.")
+
+    def told(self, sent):
+        """The texts sent, but for the lane's blocker lines (ADR-0096)."""
+        texts = [json.loads(x)["message"]["content"] for d in sent
+                 for x in d.decode("utf-8").splitlines()[1:]]
+        return [t for t in texts if "| blockers: " not in t]
 
     def sent_lines(self):
         inbox = self.tmp / "havne.inbox.json"
@@ -355,9 +363,9 @@ class DismissTests(PullTestCase):
         wanted = (f"#5 {fix[:8]} | a COMMENT stands at this head and the REQUEST_CHANGES at "
                   f"{self.head[:8]} still blocks the merge")
         self.assertEqual(line, f"#5 reviewed: COMMENT at {fix[:12]}; noted: {wanted}")
-        self.assertIn(wanted, sent[0].decode("utf-8"))
+        self.assertEqual(self.told(sent), [wanted])
         self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {fix[:12]}"])
-        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(self.told(sent)), 1)
 
     def test_an_unsent_inbox_line_is_tried_again_next_pass(self):
         inbox = self.tmp / "havne.inbox.json"
@@ -372,7 +380,7 @@ class DismissTests(PullTestCase):
         sent = self.sent_lines()
         line, = self.watch()
         self.assertIn("; noted: #5 ", line)
-        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(self.told(sent)), 1)
 
     def test_a_dismissed_request_changes_no_longer_blocks_so_no_line_is_sent(self):
         sent = self.sent_lines()
@@ -385,12 +393,14 @@ class DismissTests(PullTestCase):
         record["review"]["dismissed"] = [{"id": 7, "head": self.head}]
         pr_review._save(path, record)
         self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {fix[:12]}"])
-        self.assertEqual(sent, [])
+        self.assertEqual(self.told(sent), [])
 
     def test_no_inbox_line_without_a_standing_request_changes_or_for_an_approval(self):
         sent = self.sent_lines()
         self.read_unnamed()
-        self.reread_unanswered(2)
+        line, = self.watch()
+        self.assertRegex(line, rf"^#5 submitted: full read {TASK} at \w+ of \d+ files left unread or in part$")
+        self.answer_unnamed(line.split()[4])
         self.assertEqual(self.watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
         self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {self.head[:12]}"])
         self.assertEqual(sent, [])
@@ -492,7 +502,7 @@ class DismissTests(PullTestCase):
 
 class EscalateTests(PullTestCase):
     """After two REQUEST_CHANGES rounds the next requesting review is a COMMENT
-    for the owner, and pr-watch holds the pull request until it is released."""
+    for the owner, and pr-watch goes on reading every head."""
 
     def watch(self):
         return pr_watch.watch_once(self.board, "demo", self.gh)
@@ -507,28 +517,88 @@ class EscalateTests(PullTestCase):
         self.answer(read.split()[3], [blocker()])
         return self.watch()[0]
 
-    def test_a_third_request_for_changes_goes_to_the_owner_and_holds_until_released(self):
+    def test_a_third_request_for_changes_goes_to_the_owner_and_holds_nothing(self):
         self.assertRegex(self.round(), "^#5 posted: REQUEST_CHANGES at ")
         self.assertRegex(self.round("int alpha = 1;\n"), "^#5 posted: REQUEST_CHANGES at ")
         line = self.round("int beta = 2;\n")
         head = self.fake.pull["head"]["sha"][:12]
-        reason = (f"for the owner: changes were requested at 2 earlier heads; review 9 at "
-                  f"{head} lists the items")
-        self.assertEqual(line, f"#5 held: {reason}; posted: COMMENT at {head}")
+        self.assertEqual(line, f"#5 posted: COMMENT at {head}")
         self.assertIn("Changes were requested at 2 earlier heads of this pull request",
                       self.fake.posted[-1]["body"])
+        self.assertIn("the items below go to the owner.", self.fake.posted[-1]["body"])
         self.assertIn("Blockers:", self.fake.posted[-1]["body"])
-        self.assertEqual(self.watch(), [f"#5 held: {reason}"])
-        move, need = pr_actions.classify(line[3:])
-        self.assertEqual(move, pr_actions.OWNER)
-        self.assertNotIn(pr_notify.MERGE_READY, pr_notify.message(
-            {"pr": 5, "head": head, "move": move, "need": need, "state": line[3:]}))
-        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertEqual(pr_watch.holds(self.board, "demo"), {})
         self.assertEqual(self.watch(), [f"#5 reviewed: COMMENT at {head}"])
+        self.assertEqual(pr_actions.classify(line[3:])[0], pr_actions.AUTHOR)
         self.assertEqual(self.fake.dismissed, [])
         self.assertRegex(self.round("int gamma = 3;\n"), "^#5 posted: REQUEST_CHANGES at ")
         self.assertEqual([p["event"] for p in self.fake.posted],
                          ["REQUEST_CHANGES", "REQUEST_CHANGES", "COMMENT", "REQUEST_CHANGES"])
+
+
+class ManualMergeTests(PullTestCase):
+    """An approved head with every check passed and no auto-merge set is the
+    owner's to merge, said on the pass's line and sent once per head."""
+
+    READY = "; ready: manual merge (auto-merge not set)"
+
+    def setUp(self):
+        super().setUp()
+        self.fake.pull["auto_merge"] = None
+        inbox = self.tmp / "havne.inbox.json"
+        inbox.write_text(json.dumps({"socket": "pipe", "token": "tok"}), encoding="utf-8")
+        self.configure(notify={"inbox_file": str(inbox)})
+        pr_notify.sent_path(self.board, "demo").parent.mkdir(parents=True)
+        self.sent = []
+        self.enterContext(mock.patch.object(pr_notify, "send",
+                                            side_effect=lambda a, d: self.sent.append(d)))
+
+    def approve(self):
+        read, = pr_watch.watch_once(self.board, "demo", self.gh)
+        self.answer(read.split()[3], [blocker(severity="concern")])
+
+    def pass_(self):
+        """The pass's line, then the action list's item and the notices sent for it."""
+        steps = {}
+        line, = pr_watch.watch_once(self.board, "demo", self.gh, steps=steps)
+        actions = pr_actions.build(self.board, "demo", steps, [], None,
+                                   datetime.now(timezone.utc))
+        pr_notify.notify(self.board, "demo", actions)
+        return line, actions["items"][0]
+
+    def test_an_approved_green_head_with_no_auto_merge_is_the_owner_s_and_sent_once(self):
+        self.approve()
+        head = self.head[:12]
+        line, item = self.pass_()
+        self.assertEqual(line, f"#5 posted: APPROVE at {head}{self.READY}")
+        self.assertEqual((item["move"], item["need"]), (pr_actions.OWNER, pr_actions.MERGE_IT))
+        again, _ = self.pass_()
+        self.assertEqual(again, f"#5 reviewed: APPROVE at {head}{self.READY}")
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn(pr_notify.MERGE_READY, self.sent[0].decode("utf-8"))
+        fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
+        self.fake.pull["head"]["sha"] = fix
+        line, item = self.pass_()
+        self.assertEqual(line, f"#5 reapproved: {fix[:12]} from the approval at {head}{self.READY}")
+        self.assertEqual(item["move"], pr_actions.OWNER)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_nothing_is_said_or_sent_when_auto_merge_is_set(self):
+        self.fake.pull["auto_merge"] = {"merge_method": "merge"}
+        self.approve()
+        for step in ("posted", "reviewed"):
+            line, item = self.pass_()
+            self.assertEqual(line, f"#5 {step}: APPROVE at {self.head[:12]}")
+            self.assertEqual(item["move"], pr_actions.CHECKS)
+        self.assertEqual(self.sent, [])
+
+    def test_a_check_not_passed_leaves_the_approval_unmarked(self):
+        self.approve()
+        self.pass_()
+        with mock.patch.dict(self.fake.status, statuses=PENDING):
+            line, item = self.pass_()
+        self.assertEqual(line, f"#5 reviewed: APPROVE at {self.head[:12]}")
+        self.assertEqual(item["move"], pr_actions.CHECKS)
 
 
 class EndedPullTests(PullTestCase):

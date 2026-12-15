@@ -8,19 +8,23 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from agent_tools import board_rows, lane_config, owner
 
 MARKER = "agent_tools-precheck.json"
+LANE_FILE = "agent_tools-lane"
+BY_FILE = "lane file"
 SHA_REF = re.compile(r"@([0-9a-f]{7,40})(?![0-9a-zA-Z])")
 PR_REF = re.compile(r"(?<![\w#/.-])#(\d+)(?!\d)")
 MSYS = re.compile(r"^/([a-zA-Z])(?=/|$)")
 LABEL = re.compile(r"\s+\([^()]*\)\s*$")
 MAX_LOOKUPS = 3
 STILL_ACTIVE = 259
+TRUNKS = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master")
+TRACK = re.compile(r"(ahead|behind) (\d+)")
 NOT_FOUND = "no worktree: its row names no branch, worktree folder, @sha or pull request a worktree holds"
 
 
@@ -42,6 +46,16 @@ class Status:
     verify: str = ""
     precheck: str = ""
     shown_path: str = ""
+    stacked: list = field(default_factory=list)
+
+
+@dataclass
+class Refs:
+    """Every local branch's tip, commit time, upstream and its ahead and behind counts, from one for-each-ref."""
+    tips: dict = field(default_factory=dict)
+    upstream: dict = field(default_factory=dict)
+    track: dict = field(default_factory=dict)
+    remotes: set = field(default_factory=set)
 
 
 def alive(pid: int) -> bool:
@@ -122,18 +136,25 @@ def _unmark(path: Path | None) -> None:
         pass
 
 
-def lane_row(proj, lane: str) -> tuple[str, str]:
-    """The Sessions row's key and its text after the key; an unknown lane is refused with the keys."""
+def table(proj) -> tuple[str, list[tuple[str, str]]]:
+    """The Sessions heading and each row's key and its text after the key, in table order."""
     config = lane_config.board(lane_config.load(proj))
     try:
         lines = (proj.root / config["file"]).read_text(encoding="utf-8").splitlines()
     except OSError:
         raise lane_config.LaneConfigError(f"no such file: {config['file']}: set board.file in lanes.json") from None
     rows = board_rows.table_rows(lines, config["section"])
-    key = lane if lane in rows else next((k for k in rows if k.split(" [")[0] == lane), None)
+    return config["section"], [(key, " | ".join(board_rows.cells(lines[at[0] - 1])[1:])) for key, at in rows.items()]
+
+
+def lane_row(proj, lane: str) -> tuple[str, str]:
+    """The Sessions row's key and its text after the key; an unknown lane is refused with the keys."""
+    section, rows = table(proj)
+    texts = dict(rows)
+    key = lane if lane in texts else next((k for k in texts if k.split(" [")[0] == lane), None)
     if key is None:
-        raise LaneStatusError(f"no lane {lane!r} under {config['section']}: the lanes are {', '.join(rows) or 'none'}")
-    return key, " | ".join(board_rows.cells(lines[rows[key][0] - 1])[1:])
+        raise LaneStatusError(f"no lane {lane!r} under {section}: the lanes are {', '.join(texts) or 'none'}")
+    return key, texts[key]
 
 
 def _token(name: str) -> re.Pattern:
@@ -199,8 +220,33 @@ def _holder(path: Path) -> tuple[str, float] | None:
         return None
 
 
-def verify_line(verify_dir: Path | None, tree_path: str, now: float) -> str:
-    """Which verify-turn slot the worktree holds, from the lock's and the build slots' tree files."""
+def waiting(verify_dir: Path | None) -> list[str]:
+    """The queue's tickets in turn order, each as the tree it names, empty for a ticket that names none."""
+    try:
+        names = sorted(p.name for p in (verify_dir / "verify.queue").iterdir() if p.is_file())
+    except (OSError, TypeError):
+        return []
+    found = [_holder(verify_dir / "verify.queue" / name) for name in names]
+    return [native(f[0]) if f and f[0] else "" for f in found]
+
+
+def place(verify_dir: Path | None, tree_path: str) -> int | None:
+    """The worktree's 1-based place in the verify queue, None when no ticket names it."""
+    line = waiting(verify_dir)
+    mine = native(tree_path)
+    return line.index(mine) + 1 if mine in line else None
+
+
+def lock_line(verify_dir: Path | None, now: float) -> str:
+    """The test lock's holder once, for a view of every worktree."""
+    if verify_dir is None:
+        return "test lock not configured"
+    lock = _holder(verify_dir / "verify.lock" / "tree")
+    return f"test lock: {Path(lock[0]).name} {age(now - lock[1])}" if lock and lock[0] else "test lock free"
+
+
+def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: bool = True) -> str:
+    """Which verify-turn slot the worktree holds or waits for, from the lock's, the build slots' and the queue's files."""
     if verify_dir is None:
         return "verify: not configured (lanes.json status.verify_dir)"
     mine = native(tree_path)
@@ -212,9 +258,12 @@ def verify_line(verify_dir: Path | None, tree_path: str, now: float) -> str:
         found = _holder(slot)
         if found and native(found[0]) == mine:
             held.append(f"build slot {slot.parent.name} {age(now - found[1])}")
+    queued = place(verify_dir, tree_path)
+    if queued is not None:
+        held.append(f"queued {queued} of {len(waiting(verify_dir))}")
     if held:
         return "verify: " + ", ".join(held)
-    if lock and lock[0]:
+    if lock and lock[0] and name_lock:
         return f"verify: none (test lock: {Path(lock[0]).name})"
     return "verify: none"
 
@@ -237,48 +286,197 @@ def precheck_line(where: Path | None, now: float, is_alive=alive) -> str:
     return f"precheck: running {what} {age(now - started)}"
 
 
-def _push_state(status: Status, path: str, run) -> None:
+def read_refs(root, run=None) -> Refs | None:
+    code, out = _git(root, ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(committerdate:unix)%09"
+                            "%(upstream:short)%09%(upstream:track,nobracket)", "refs/heads", "refs/remotes/origin"], run)
+    if code != 0:
+        return None
+    refs = Refs()
+    for row in out.splitlines():
+        name, sha, when, upstream, track = (row.split("\t") + [""] * 5)[:5]
+        if name.startswith("refs/remotes/"):
+            refs.remotes.add(name.removeprefix("refs/remotes/"))
+            continue
+        branch = name.removeprefix("refs/heads/")
+        refs.tips[branch] = (sha, int(when) if when.isdigit() else None)
+        if upstream and track != "gone":
+            counts = dict(TRACK.findall(track))
+            refs.upstream[branch] = upstream
+            refs.track[branch] = (int(counts.get("ahead", 0)), int(counts.get("behind", 0)))
+    return refs
+
+
+def _upstream(tree: owner.Tree, path: str, run, refs: Refs | None) -> str:
+    if refs is not None:
+        if tree.branch in refs.upstream:
+            return refs.upstream[tree.branch]
+        return f"origin/{tree.branch}" if f"origin/{tree.branch}" in refs.remotes else ""
+    code, out = _git(path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], run)
+    if code != 0 or not out:
+        code, _ = _git(path, ["rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{tree.branch}"], run)
+        out = f"origin/{tree.branch}" if code == 0 else ""
+    return out
+
+
+def _push_state(status: Status, path: str, run, refs: Refs | None = None) -> None:
     tree = status.tree
     if tree.branch is None:
         return
-    code, out = _git(path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], run)
-    if code != 0 or not out:
-        ref = f"refs/remotes/origin/{tree.branch}"
-        code, _ = _git(path, ["rev-parse", "--verify", "--quiet", ref], run)
-        out = f"origin/{tree.branch}" if code == 0 else ""
-    if not out:
+    status.upstream = _upstream(tree, path, run, refs)
+    if not status.upstream:
         return
-    status.upstream = out
-    code, counts = _git(path, ["rev-list", "--left-right", "--count", f"{out}...HEAD"], run)
+    if refs is not None and refs.upstream.get(tree.branch) == status.upstream \
+            and refs.tips.get(tree.branch, ("",))[0] == tree.head:
+        status.ahead, status.behind = refs.track[tree.branch]
+        return
+    code, counts = _git(path, ["rev-list", "--left-right", "--count", f"{status.upstream}...HEAD"], run)
     parts = counts.split()
     if code == 0 and len(parts) == 2 and all(p.isdigit() for p in parts):
         status.behind, status.ahead = int(parts[0]), int(parts[1])
 
 
-def verify_dir(proj) -> Path | None:
-    raw = lane_config.status(proj).get("verify_dir")
+def dot_git(path: str) -> Path | None:
+    """The worktree's git directory, read from its .git folder or file without running git."""
+    where = Path(path) / ".git"
+    if where.is_dir():
+        return where
+    try:
+        text = where.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    found = Path(text.removeprefix("gitdir:").strip())
+    return found if found.is_absolute() else Path(path) / found
+
+
+def trunk(root, run=None) -> str | None:
+    for ref in TRUNKS:
+        if _git(root, ["rev-parse", "--verify", "--quiet", ref], run)[0] == 0:
+            return ref
+    return None
+
+
+def trunk_name(root, run=None) -> str:
+    """The trunk as an upstream reads, origin/HEAD resolved to the branch it points at."""
+    top = trunk(root, run)
+    if top is None:
+        return ""
+    code, out = _git(root, ["rev-parse", "--abbrev-ref", top], run)
+    return out if code == 0 else ""
+
+
+def stacked(root, base: owner.Tree, spare: list, run=None, top: str | None = None) -> list:
+    """The spare worktrees on a branch stacked on the base's head or under it, none merged into the trunk."""
+    top = top or trunk(root, run)
+    if top is None or _git(root, ["merge-base", "--is-ancestor", base.head, top], run)[0] == 0:
+        return []
+    names = set()
+    for relation in (f"--contains={base.head}", f"--merged={base.head}"):
+        code, out = _git(root, ["for-each-ref", "--format=%(refname)", relation, f"--no-merged={top}",
+                                "refs/heads"], run)
+        if code == 0:
+            names |= {line.removeprefix("refs/heads/") for line in out.splitlines()}
+    return [t for t in spare if t.branch in names and t.path != base.path]
+
+
+def configured_dir(proj, key: str, tree: str = "") -> Path | None:
+    """A status folder from lanes.json: {tmp} the temp folder, {tree} the given name, relative from the project's root."""
+    raw = lane_config.status(proj).get(key)
     if not raw:
         return None
-    path = Path(raw.replace("{tmp}", tempfile.gettempdir())).expanduser()
+    path = Path(raw.replace("{tmp}", tempfile.gettempdir()).replace("{tree}", tree)).expanduser()
     return path if path.is_absolute() else proj.root / path
 
 
-def find(proj, lane: str, run=None, branch_of=None, now: float | None = None, is_alive=alive) -> Status:
-    now = time.time() if now is None else now
-    key, text = lane_row(proj, lane)
+def verify_dir(proj) -> Path | None:
+    return configured_dir(proj, "verify_dir")
+
+
+def lane_marks(trees: list) -> dict:
+    """Each worktree's lane, from the agent_tools-lane file a lane writes in the worktree's git directory."""
+    marks = {}
+    for tree in trees[1:]:
+        where = dot_git(tree.path)
+        try:
+            name = (where / LANE_FILE).read_text(encoding="utf-8").strip() if where else ""
+        except OSError:
+            continue
+        if name:
+            marks[tree.path] = name.splitlines()[0].strip()
+    return marks
+
+
+def names(key: str, lane: str) -> bool:
+    return lane in (key, key.split(" [")[0])
+
+
+def holdings(rows: list, trees: list, marks: dict, branch_of=None, only: str | None = None) -> dict:
+    """Each row's worktrees: those whose lane file names it, then its row's match among the worktrees no lane
+    file names; branch_of looks pull requests up for every row, or for the row `only` names."""
+    held = {}
+    for key, text in rows:
+        own = [t for t in trees[1:] if not t.prunable and names(key, marks.get(t.path, ""))]
+        free = trees[:1] + [t for t in trees[1:] if t.path not in marks]
+        lookup = branch_of if only in (None, key) else None
+        tree, how, more = choose(free, text, lookup)
+        held[key] = [(t, BY_FILE, 0) for t in own] + ([(tree, how, more)] if tree else [])
+    return held
+
+
+def holding(key: str, text: str, held: list) -> Status:
+    """The row's match as the lane's worktree, else its first lane file's; the others listed with it."""
     status = Status(key, text)
+    if not held:
+        return status
+    first = next((h for h in held if h[1] != BY_FILE), held[0])
+    status.tree, status.how, status.more = first
+    status.stacked = [Status(key, text, tree=t, how=h, more=m) for t, h, m in held if t is not first[0]]
+    return status
+
+
+def find(proj, lane: str, run=None, branch_of=None, now: float | None = None, is_alive=alive) -> Status:
+    """The lane's worktrees by lane file and by its row, then those stacked on its own that no lane holds."""
+    key, text = lane_row(proj, lane)
     trees = owner.parse_trees(owner.git_read(proj.root, ("worktree", "list", "--porcelain"), run))
-    status.tree, status.how, status.more = choose(trees, text, branch_of)
+    marks = lane_marks(trees)
+    held = holdings(table(proj)[1], trees, marks, branch_of, only=key)
+    status = holding(key, text, held[key])
     if status.tree is None:
         return status
-    path = status.tree.path
-    status.shown_path = _shown(proj.root, path)
-    code, out = _git(path, ["log", "-1", "--format=%ct"], run)
-    status.committed = int(out) if code == 0 and out.isdigit() else None
-    _push_state(status, path, run)
-    status.verify = verify_line(verify_dir(proj), path, now)
-    status.precheck = precheck_line(git_dir(path, run), now, is_alive)
+    taken = {t.path for got in held.values() for t, _, _ in got} | set(marks)
+    spare = [t for t in trees[1:] if not t.prunable and t.path not in taken]
+    status.stacked += [Status(key, text, tree=t, how=on(status.tree))
+                       for t in stacked(proj.root, status.tree, spare, run)]
+    for one in [status, *status.stacked]:
+        fill(proj, one, run, now, is_alive)
     return status
+
+
+def on(base: owner.Tree) -> str:
+    return f"stacked on {base.branch or base.head[:8]}"
+
+
+def fill(proj, status: Status, run=None, now: float | None = None, is_alive=alive, refs: Refs | None = None,
+         name_lock: bool = True) -> Status:
+    """The worktree's last commit, push state, verify slot and precheck, read into the status."""
+    now = time.time() if now is None else now
+    tree = status.tree
+    status.shown_path = _shown(proj.root, tree.path)
+    tip = refs.tips.get(tree.branch) if refs is not None and tree.branch else None
+    if tip and tip[0] == tree.head:
+        status.committed = tip[1]
+    else:
+        code, out = _git(tree.path, ["log", "-1", "--format=%ct"], run)
+        status.committed = int(out) if code == 0 and out.isdigit() else None
+    _push_state(status, tree.path, run, refs)
+    status.verify = verify_line(verify_dir(proj), tree.path, now, name_lock)
+    status.precheck = precheck_line(dot_git(tree.path), now, is_alive)
+    return status
+
+
+def newest_first(statuses: list) -> list:
+    return sorted(statuses, key=lambda s: -(s.committed or 0))
 
 
 def _shown(root: Path, path: str) -> str:
@@ -301,16 +499,22 @@ def pushed(status: Status) -> str:
     return f"{', '.join(parts)} of {status.upstream}"
 
 
-def describe(status: Status, now: float | None = None) -> str:
-    if status.tree is None:
-        return f"{status.lane}: {NOT_FOUND}"
-    now = time.time() if now is None else now
+def _line(status: Status, now: float) -> str:
     tree = status.tree
     branch = tree.branch or f"detached at {tree.head[:8]}"
     more = f", +{status.more} more" if status.more else ""
+    how = status.how if status.how.startswith("stacked") else f"by {status.how}{more}"
     committed = f"last commit {age(now - status.committed)} ago" if status.committed is not None else "last commit unread"
-    return (f"{status.lane}: {branch} in {status.shown_path} (by {status.how}{more}) | {committed} | "
+    return (f"{status.lane}: {branch} in {status.shown_path} ({how}) | {committed} | "
             f"{pushed(status)} | {status.verify} | {status.precheck}")
+
+
+def describe(status: Status, now: float | None = None) -> str:
+    """One line per worktree the lane holds, newest commit first."""
+    if status.tree is None:
+        return f"{status.lane}: {NOT_FOUND}"
+    now = time.time() if now is None else now
+    return "\n".join(_line(s, now) for s in newest_first([status, *status.stacked]))
 
 
 def as_json(status: Status, now: float | None = None) -> dict:
@@ -320,4 +524,5 @@ def as_json(status: Status, now: float | None = None) -> dict:
             "matched_by": status.how or None, "more_matches": status.more,
             "last_commit_unix": status.committed, "upstream": status.upstream or None,
             "ahead": status.ahead, "behind": status.behind, "verify": status.verify or None,
-            "precheck": status.precheck or None, "line": describe(status, now)}
+            "precheck": status.precheck or None, "stacked": [as_json(s, now) for s in status.stacked],
+            "line": describe(status, now)}

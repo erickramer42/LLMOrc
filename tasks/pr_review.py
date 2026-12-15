@@ -8,9 +8,10 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from tasks import kinds, pr_answers, pr_escalate, pr_hand_check, pr_pair, pr_rules, pr_verify
+from tasks import kinds, pr_answers, pr_carry, pr_escalate, pr_hand_check, pr_pair, pr_rules, pr_settled, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
+from tasks.pr_rules import pr_records
 from tasks.projects import STDIO, Project, ProjectError, load_project, worker_matches
 
 log = logging.getLogger(__name__)
@@ -348,10 +349,12 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
               **pr_rules.plan(proj, records, head,
-                              lambda r: pr_pair.state(board, r), lines)}
+                              lambda r: pr_pair.state(board, r), lines,
+                              bool(FULL_READ_LABELS.intersection(pull["labels"])))}
     record.update(pr_rules.frozen(board, proj, records, head,
                                   lambda r: pr_pair.view(board, proj, r)))
     record.update(pr_rules.carried(records, head))
+    record.update(pr_settled.carried(board, proj.github, number, head))
     replies = _author_replies(gh, number, pull, records, head)
     record.update(pr_answers.answered(proj, records, replies, head))
     sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
@@ -363,17 +366,19 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     else:
         made = _checkout(proj, number, head)
         try:
-            payload = {"base": record.get("delta_from", base), "files": [],
+            payload = {"base": record.get("delta_from", base),
+                       "files": pr_settled.rule_files(proj, record),
                        "question": QUESTION.format(n=number),
                        "earlier": record.get("earlier_findings") or [],
-                       **_delta_replies(proj, records, record, replies)}
+                       **_delta_replies(proj, records, record, replies),
+                       **_unread_first(board, proj, records, record, changed)}
             if sides:
                 out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
                                         sides, caller=f"pr-{number}")
                 out, record["pair_task"] = out["tasks"][0], out["tasks"][1]["task_id"]
             else:
                 out = board.submit(kinds.LARGE_DIFF_READ, project, head, payload,
-                                   caller=f"pr-{number}")
+                                   caller=f"pr-{number}", ahead=record["read"] == "delta")
         except TaskError:
             if made:
                 proj.remove_worktree(made, head)
@@ -387,6 +392,18 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _unread_first(board: Board, proj: Project, records: List[dict], record: dict,
+                  changed: List[str]) -> dict:
+    """A full read's first files: those no earlier read of the pull request read
+    in full, so each push's read covers what the last ones left (ADR-0093)."""
+    if record["read"] != "full":
+        return {}
+    seen = pr_rules.covered(board, proj, records, record["head"],
+                            lambda r: pr_pair.view(board, proj, r))
+    first = [p for p in changed if p not in seen]
+    return {"first": first} if first and len(first) < len(changed) else {}
 
 
 def _tribunal_shadow(board: Board, proj: Project, number: int, record: dict,
@@ -478,13 +495,13 @@ def unanswered(board: Board, proj: Project, record: dict) -> Optional[str]:
 
 def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
     """The record's earlier reads with its own added, when its read failed or
-    was withdrawn before any review, or is done but unanswered, and the head
-    has fresh reads left."""
+    was withdrawn before any review, or is done but unanswered or its carry
+    refused (ADR-0095), and the head has fresh reads left."""
     at = f"#{record['pr']} at {record['head'][:12]}"
     if record.get("review") or not record.get("task_id"):
         raise TaskError(f"{at} already has a review")
     view = {**board.peek(record["task_id"]), "state": pr_pair.state(board, record)}
-    cannot = unanswered(board, proj, record)
+    cannot = unanswered(board, proj, record) or (record.get("carry") or {}).get("refused")
     if view["state"] not in (FAILED, WITHDRAWN) and not cannot:
         raise TaskError(f"{at}: read {record['task_id']} is {view['state']}; only a failed, "
                         "withdrawn or unanswered read is replaced")
@@ -629,7 +646,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     safety or abi read in part; one by hand also lifts that of files the note left unnamed
     (ADR-0054). A comment reason turns an APPROVE into a COMMENT that states it, and never
     raises an event. With require_checks, an APPROVE waits within `wait` for every check to
-    pass, raising NotGreen instead when one fails, is pending or none ran."""
+    pass, raising NotGreen instead when one fails, is pending or none ran. An approval a
+    resolution read carries (pr_carry.approval) skips the label holds."""
     if comment is not None and not comment.strip():
         raise TaskError("--comment needs the reason this is not an approval")
     until = time.monotonic() + wait
@@ -649,17 +667,20 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     view, rows = pr_verify.apply(board, proj, record, raw, bool(labels), set(confirmed))
     view, gone, kept = pr_rules.refutations(board, view, record, refuted, confirmed)
+    pr_settled.settle(board, proj, gh, pull, record, view)
     view, rows, waits = pr_hand_check.gate(board, proj.github, record, view, rows, hand_gate)
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
     view, unnamed = pr_rules.lift_unnamed(view, hand)
+    view, rows = pr_rules.after_first(board, record, view, rows)
     dropped = pr_rules.dropped(kept, reread)
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
     if event is None or waits:
         return {**record, "state": view["state"], **({"hand_waiting": waits} if waits else {})}
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
-    event, why, in_part, owner = _label_holds(view, labels, event, why,
+    carried = pr_carry.approval(board, gh, number, record) if event == APPROVE else []
+    event, why, in_part, owner = _label_holds(view, [] if carried else labels, event, why,
                                               [i["finding"] for i, _ in checked],
                                               gone + dropped, bool(hand) and not missing,
                                               record.get("read") == "delta")
@@ -678,7 +699,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     record["worker"] = view.get("worker")
     rows["seen"] = pr_rules.last_followups(proj.github,
                                            [r for _, r in pr_records(board, proj.github, number)])
-    extra = pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
+    extra = (pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
+             + pr_rules.unread_lines(view, why) + carried)
     record["review"] = _post(gh, proj, number, head, event,
                              render(view, event, why, show, checked, gone, extra, reread, kept))
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
@@ -756,12 +778,3 @@ def _green(gh: GitHub, head: str, until: float, unrun_cancels: Tuple[str, ...]) 
         if checks.failed or time.monotonic() >= until:
             raise NotGreen(head, checks)
         time.sleep(min(CHECKS_POLL_S, max(0.0, until - time.monotonic())))
-
-
-def pr_records(board: Board, repo: str, number: Optional[int] = None) -> List[Tuple[Path, dict]]:
-    """The records of one pull request, or of every one, with their paths."""
-    folder = board.dir.parent / "pr_reviews"
-    pr = str(number) if number is not None else r"\d+"
-    name = re.compile(rf"{re.escape(repo.replace('/', '__'))}_pr{pr}_[0-9a-f]{{12}}[.]json")
-    paths = sorted(folder.iterdir()) if folder.is_dir() else []
-    return [(p, json.loads(p.read_text(encoding="utf-8"))) for p in paths if name.fullmatch(p.name)]

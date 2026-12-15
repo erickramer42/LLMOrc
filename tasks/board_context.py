@@ -81,6 +81,18 @@ def file_diffs(diff_text: str) -> List[FileDiff]:
     return [f for f in out if f.path]
 
 
+def order_first(diff_text: str, first: List[str]) -> str:
+    """The diff with the files first names ahead of the rest, each group in diff order."""
+    files = file_diffs(diff_text)
+    named = set(first)
+    out = []
+    for f in [f for f in files if f.path in named] + [f for f in files if f.path not in named]:
+        out += f.header
+        for _, body in f.hunks:
+            out += body
+    return "".join(out)
+
+
 def keep_hunks(diff_text: str, keep: Dict[str, List[str]]) -> str:
     """The diff with only the kept hunks of each file keep names, every
     other file whole; ProjectError when a kept hunk is not in the diff."""

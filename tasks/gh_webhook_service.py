@@ -20,7 +20,8 @@ BACKOFF_FIRST = 5
 BACKOFF_MAX = 300
 STEADY = 120
 BEAT = 30
-TAIL = 300
+TAIL = 1200
+STALE_HOOK = "Hook already exists on this repository"
 DOWN_MINUTES = 15
 REPEAT_MINUTES = 10
 FALLBACK_MINUTES = 15
@@ -88,9 +89,10 @@ class Supervisor:
 
     def __init__(self, children: List[Child], state: Path, log: Path, redact: List[str],
                  popen: Callable = subprocess.Popen,
-                 now: Callable[[], datetime] = lambda: datetime.now().astimezone()):
+                 now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+                 job: Optional[Callable[[object], None]] = None):
         self.children, self.state, self.log, self.redact = children, state, log, redact
-        self.popen, self.now = popen, now
+        self.popen, self.now, self.job = popen, now, job
         self.beat: Optional[datetime] = None
 
     def _say(self, now: datetime, line: str) -> None:
@@ -99,11 +101,19 @@ class Supervisor:
         pr_service.append_log(self.log, [f"{_stamp(now)} {pr_service.redact(line, '')}"])
 
     def _tail(self, child: Child) -> str:
+        """The child's last output lines before any usage text, joined on one line, with the fix for a known error."""
         try:
-            lines = child.out.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+            lines = child.out.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             return ""
-        return lines[-1][-TAIL:] if lines else ""
+        if "Usage:" in lines:
+            lines = lines[:len(lines) - lines[::-1].index("Usage:") - 1]
+        tail = " | ".join(x.strip() for x in lines if x.strip())[-TAIL:]
+        repo = next((a.split("=", 1)[1] for a in child.argv if a.startswith("--repo=")), "")
+        if repo and STALE_HOOK in tail:
+            tail += (f" (a stale cli hook from an earlier forwarder holds {repo}: find its id with gh api repos/{repo}/hooks"
+                     f" and delete it with gh api -X DELETE repos/{repo}/hooks/<id>)")
+        return tail
 
     def _start(self, child: Child, now: datetime) -> None:
         try:
@@ -118,6 +128,11 @@ class Supervisor:
             return
         child.started, child.since = now, now
         self._say(now, f"start {child.name} pid {getattr(child.proc, 'pid', 0)}")
+        if self.job is not None:
+            try:
+                self.job(child.proc)
+            except OSError as exc:
+                self._say(now, f"job assign {child.name} failed, it outlives a killed service: {exc}")
         self._write(now)
 
     def _down(self, child: Child, now: datetime, code: Optional[int], line: str) -> None:
@@ -191,6 +206,17 @@ def children(board: Board, project: str, github: str, port: int, key: str, gh: s
             Child(FORWARDER, forward, base, _file(board, project, "webhook_forwarder.out"))]
 
 
+def _job() -> Optional[Callable[[object], None]]:
+    """The assign hook of one kill-on-close job on Windows; None elsewhere, or when the job cannot be made (the children then end only by stop)."""
+    if not WINDOWS:
+        return None
+    try:
+        from tasks import job_object
+        return job_object.KillOnClose().assign
+    except (OSError, ImportError):
+        return None
+
+
 def serve(board: Board, project: str, port: int) -> int:
     """Supervises until interrupted; a second copy finds the lock held and exits at once."""
     try:
@@ -205,7 +231,7 @@ def serve(board: Board, project: str, port: int) -> int:
             print(json.dumps({"supervising": proj.github, "port": port, "log": str(log_path(board, project))}),
                   flush=True)
             Supervisor(children(board, project, proj.github, port, key, gh), state_path(board, project),
-                       log_path(board, project), [key, token] if token else [key]).run()
+                       log_path(board, project), [key, token] if token else [key], job=_job()).run()
     except pr_service.Busy as exc:
         print(json.dumps({"skipped": str(exc)}))
     return 0

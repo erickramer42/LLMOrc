@@ -20,7 +20,8 @@ import debate  # noqa: E402
 import gpu_guard  # noqa: E402
 import indexer  # noqa: E402
 from support import ENGINEER_CLEAN, REVIEWER_CLEAN, NoSleep, fake_ollama  # noqa: E402
-from tasks import __main__ as cli, kinds, tribunal_worker  # noqa: E402
+from tasks import __main__ as cli  # noqa: E402
+from tasks import kinds, tribunal_worker  # noqa: E402
 from test_pr_review import NEW_LINE  # noqa: E402
 from test_tasks import BoardTestCase, _git  # noqa: E402
 

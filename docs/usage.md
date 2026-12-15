@@ -1,8 +1,7 @@
 # Usage
 
-Every command runs from the repo root, and `--help` on each is the
-reference for its flags. Output goes to `coach_artifacts/`,
-`probe_logs/`, `gold_tests/` and `mcp_records/` (git-ignored).
+Every command runs from the repo root, and `--help` on each is the reference for its flags.
+Output goes to `coach_artifacts/`, `probe_logs/`, `gold_tests/` and `mcp_records/` (git-ignored).
 
 ## Setup
 
@@ -15,15 +14,16 @@ pip install -r requirements.txt                 # core: requests
 pip install -r requirements-mcp.txt             # the MCP server
 python -m unittest discover -s tests            # no model needed
 python -m unittest discover -s tests_mcp
-python scripts/adr_check.py                     # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067)
+python scripts/adr_check.py [--staged]          # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067); CI runs it; --staged (pre-commit) lets `Registered: pending` pass
 python scripts/docs_size.py check|count           # Markdown file and line caps and ratchet (ADR-0066); count prints files, lines, files over 300
+pip install -r requirements-dev.txt && ruff check .   # lint, pinned ruff, rules in pyproject.toml (ADR-0099); CI runs it
 ```
 
 | Environment | Effect |
 |---|---|
 | `LLMORCH_OPENAI_URL`, `LLMORCH_OPENAI_API_KEY`, `LLMORCH_<ROLE>_PROVIDER=openai`, `LLMORCH_<ROLE>_MODEL` | A role on any OpenAI-compatible server, context at least 24576; Ollama's `/v1` ignores a request's context, so give it a model made with `PARAMETER num_ctx 24576` ([ADR-0008](decisions/review-pipeline.md#adr-0008-provider-adapter-ollama-and-the-openai-chat-completions-api)) |
 | `LLMORCH_MAX_INFLIGHT_CALLS`, `LLMORCH_CALL_TIMEOUT_S` | Calls at once (default 1) and one call's budget ([ADR-0017](decisions/review-pipeline.md#adr-0017-concurrent-agent-calls)) |
-| `LLMORCH_HOSTED_CHECK_COMMAND`, `_CAP_USD`, `_TIMEOUT_S`, `_RETRIES`, `_STEP_BUDGET_S` | The hosted check of each stored blocker: the headless command (a JSON list with `{system_file}`; unset is off), the spend cap per run (2.0), one call's timeout (300 s), the retries of a failed or skipped row per head (2) and the seconds one pr-watch step may spend (600) ([ADR-0091](decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) |
+| `LLMORCH_HOSTED_CHECK_COMMAND`, `_CAP_USD`, `_TIMEOUT_S`, `_RETRIES`, `_STEP_BUDGET_S` | The hosted check of each stored blocker: the headless command (a JSON list with `{system_file}`; unset is off), the spend cap per run (2.0), one call's timeout (300 s), the retries of a failed or skipped row per head (2) and the seconds one pr-watch step may spend (600) ([ADR-0091](decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)); `LLMORCH_SHADOW_CHECKERS=lumo,local`, `LLMORCH_SHADOW_LOCAL_MODEL`, `LLMORCH_SHADOW_STEP_BUDGET_S`: the same blockers checked in shadow on Lumo and the local model (unset is off; the reviewer's model; 60 s a pass) ([ADR-0097](decisions/review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)) |
 | `LLMORCH_PACK_FACTS=1`, `LLMORCH_PACK_FACTS_REPO` | A DIFF FACTS section in the reviewer's pack (pack `f6-diff-facts`, prompt label `+diff-facts2`); the repository, if set, supplies changed files' base text for two of the facts ([ADR-0069](decisions/pr-reviews.md)) |
 | `LLMORCH_BLOCKER_GATES=thread,claim,vote`, `LLMORCH_GATES_REPO`, `LLMORCH_GATE_VOTE=m/k` | Gates on stored blockers: `thread` and `claim` unless set (`none` turns all off); the repository (default: the `--project` clone) supplies changed files' base text; the vote takes `k - 1` more reviewer calls a round ([ADR-0090](decisions/review-pipeline-checks.md)) |
 | `LLMORCH_RECORDS_DIR`, `LLMORCH_INDEX_DIR`, `LLMORCH_PROJECTS_FILE`, `LLMORCH_TOKENS_FILE`, `LLMORCH_TRANSCRIPTS_DIR`, `LLMORCH_PRICES_FILE` | Where records, indexes, the project file, the token file, the cost view's session folder and its prices (`prices.example.json` shows the shape) live |
@@ -68,7 +68,7 @@ Limits, scopes, tenants and the audit log are in
 
 Copy `projects.example.json` to `projects.json` (git-ignored); it names
 each project's root, rules, `github`, `worktrees`, `pool`, `pair`,
-`notify`, the claim leases, `split` and the review lists
+`notify`, the claim leases, `pool.stale_minutes` ([ADR-0096](decisions/task-board-claims.md#adr-0096-the-reader-queue-moves-with-no-session-online)), `split` and the review lists
 ([ADR-0006](decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents),
 [ADR-0022](decisions/task-board-claims.md#adr-0022-claim-lease-one-claim-per-worker-the-pool-as-fallback)). A
 local MCP client works as `stdio-<id>`, or as `stdio-<worker>` when the
@@ -112,13 +112,13 @@ Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 
 ```sh
 python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews
 python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post a read of a pull request
-python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files
-python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on; a failed check also red on main is labeled main's (ADR-0082)
+python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files, or a head the approval carries to across a merge of main (ADR-0095)
+python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on; an approved head with no auto-merge set is the owner's (ADR-0034); a failed check also red on main is labeled main's (ADR-0082)
 python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json] [--main-ref REF] [--escape-labels FILE]   # posted reviews, blockers and how they ended, cost, waits, lapsed reads, and later fix commits that touch an approved pull request's lines (fetches origin/<branch> first; candidates; escapes only from the labels file, labeled per pull request and fix)
 python -m tasks pr-watch-health --project <name>             # exit 1 with the problems
 python -m tasks pr-review --project <name> --pr <n> --refuted "N=how" | --confirmed "N=how" | --comment "reason" | --read-in-full all --how "..."
 python -m tasks pr-hand-check-blocker --project <name> --pr <n> --head <sha> --finding N --confirm|--refute --reason "..." --quote "<code>" [--file F]   # a blocker pr-watch holds, checked by hand; pr-hand-check-waiting --project <name> lists them
-python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release
+python -m tasks pr-hold --project <name> --pr <n> --reason "..."             # or --release; a hand hold, which an escalation never places
 python -m tasks worker-pool --project <name> [--max 2]                       # hosted reads under the pool's daily cap; worker-pool-health: exit 1 with the problems, the budget line
 python -m tasks lumo-keeper launch|status|once|watch [--config F] [--dry-run]   # keep the Lumo desktop app working the board: launch with a loopback debug port, nudge a stalled chat by rule, kill switch keeper/STOP (ADR-0089)
 python -m tasks tribunal-worker --project <name>                             # a local debate answers one read held for tribunal*
@@ -127,7 +127,7 @@ python -m tasks verify --project <name> <task_id> ... [--caller verify]     # a 
 python scripts/run_tasks.py ci-wait --project <name> --session <inbox> --branch <b> --sha <sha>
 python scripts/run_tasks.py ci-watch --project <name>                         # one pass: CI results to their waiters and copied to the project inbox; one inbox line for each main push, its red streak named (ADR-0082); prints skipped while the webhook service covers it and a pass ran within 15 minutes (ADR-0085)
 python scripts/run_tasks.py gh-webhook --project <name> [--port 8775]          # listen on 127.0.0.1 for the events gh webhook forward delivers; each runs its hook at once, a push to an open pull request's branch registers its CI waiter, signed by GH_WEBHOOK_SECRET when set (ADR-0085)
-python scripts/run_tasks.py gh-webhook-service --project <name> [--install [--apply]]   # keep the listener and gh webhook forward running with a stored secret; --install prints the schtasks commands, --apply runs them (ADR-0085)
+python scripts/run_tasks.py gh-webhook-service --project <name> [--install [--apply]]   # keep the listener and gh webhook forward running with a stored secret, on Windows in one job that ends with the service; --install prints the schtasks commands, --apply runs them (ADR-0085)
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
 python scripts/main_pull.py                                                   # CI-gated pull of the serving checkout
 python scripts/main_pull.py --when-green --session <inbox>                  # detached: wait on CI, pull if green and unclaimed, tell the session
@@ -155,8 +155,8 @@ pr-watch reads a pull request's later head once its checks finish or 15
 minutes pass since it first saw the head; a head replaced before then is
 skipped, one in three with an unposted light-model shadow read. A later
 read is full only past 400 changed lines or half the pull request since
-the last full read, or before approving a `safety` or `abi` pull request.
-`"pr_daily_usd"` in the `pool` entry flags a pull request whose pool
+the last full read, and on every head of a `safety` or `abi` pull request
+([ADR-0024](decisions/pr-reviews-gating.md#adr-0024-settled-heads-and-rare-full-reads)). `"pr_daily_usd"` in the `pool` entry flags a pull request whose pool
 spend passes it in a day, once, in the pool log and to the project's
 inbox; its reads go on ([ADR-0045](decisions/pr-reviews.md#adr-0045-a-per-pr-flag-not-a-cap)).
 `"only_shadow_copied": true` in the `pool` entry, with `"sample_usd"` and
@@ -224,8 +224,8 @@ Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-determ
 [ADR-0061](decisions/agent-tools-fixes.md#adr-0061-restacking-a-branch-after-its-parent-squash-merged) for `restack`,
 [ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`,
 [ADR-0078](decisions/agent-tools.md#adr-0078-a-projects-cheap-ci-checks-run-locally-before-a-push) for `precheck` and `adr-next`,
-[ADR-0079](decisions/agent-tools.md#adr-0079-which-lane-and-worktree-hold-a-pull-requests-branch) for `owner` and `lane-status`,
-[ADR-0081](decisions/agent-tools.md#adr-0081-one-digest-of-a-coordinator-round) for `round`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0079](decisions/agent-tools.md#adr-0079-which-lane-and-worktree-hold-a-pull-requests-branch) for `owner`, `lane-status` and `lanes`,
+[ADR-0081](decisions/agent-tools.md#adr-0081-one-digest-of-a-coordinator-round) for `round`, [ADR-0098](decisions/agent-tools.md#adr-0098-which-roadmap-follow-ups-probably-landed-already) for `followups`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -252,17 +252,19 @@ python -m agent_tools fix-pr <pr> [--project <name>]   # one step per conflict h
 python -m agent_tools fix-pr <pr> --apply   # runs that plan in the config's fix worktree: rules, one capped pool call per model step, the gate, then a push with no force
 python -m agent_tools flake-history <case|job> [--branch main] [--runs 10] [--project P]   # each recent commit of the branch: pass or fail, the first red, whether pull request CI runs the job, one known-flakes line drafted and not written
 python -m agent_tools restack <branch> [--onto main] [--name N] [--project P]   # a stacked branch replayed onto main without the commits a squash merge already put there: kept and dropped commits, the first conflict's files, the old pull request; a dry run
+python -m agent_tools followups [--project <name>] [--no-fetch]   # each roadmap follow-up line as likely-landed, maybe or open, from the project's trunk history (merged pull requests it cites, commits touching its files and naming its symbols), the evidence commit under each; reads the project's followups.json; never edits the roadmap
 python -m agent_tools restack <branch> --apply   # pushes the replay to a fresh branch (no force, never main) and opens a pull request with the old title and body; never closes the old one
 python -m agent_tools brief --lane <name> --task-file <file> [--project <name>]   # the lane's start footer from the profile's lanes.json: the template with the lane, the task and the tools checkout; no model
 python -m agent_tools brief --lane <name> --pr <number> [--project <name>]   # the same footer with the task built from an open pull request, read only: branch, head, the worktree holding it, holding review items as file:line, red CI jobs with their first error and whether main is red too; at most 2,000 bytes; exclusive with --task-file
 python -m agent_tools fuzz <N|#N|url|run id> [--project <name>] [--harness H] [--out DIR] [--json]   # a red fuzz job's crash from CI's artifact, read only through gh: harness, unit size and hex head, the verdict, the harness's own stack frames and the command that reruns the saved unit; at most 1,300 bytes; reads the project's fuzz.json
 python -m agent_tools fuzz <pr> --rerun [--checkout <dir>] [--timeout S]   # builds the harness in a checkout at the run's commit on WSL or Linux and runs the unit; names what is missing instead of building a toolchain
 python -m agent_tools owner <pr> [--project <name>]   # five lines: the pull request's branch and head, the worktrees holding the branch or detached at the head (locked, dirty), the lanes naming it in the coordination file, the fix when a worktree blocks a checkout; read only
-python -m agent_tools lane-status <lane> [--project <name>]   # one line: the worktree the lane's Sessions row names (branch, folder, @sha, else a pull request's branch through gh), its last commit's age, ahead or behind its upstream, the verify-turn slot it holds (lanes.json status.verify_dir) and a precheck or pre-push hook running in it; read only
+python -m agent_tools lane-status <lane> [--project <name>]   # one line per worktree the lane holds, newest commit first: the one its Sessions row names (branch, folder, @sha, else a pull request's branch through gh) and those stacked on it that no other row names, each with its last commit's age, ahead or behind its upstream, the verify-turn slot it holds or its queue place (lanes.json status.verify_dir) and a precheck or pre-push hook running in it; read only
+python -m agent_tools lanes [--project <name>] [--all]   # the same for every Sessions row and each busy worktree no lane holds (--all: every one), a worktree's lane read first from agent_tools-lane in its git directory, plus uncommitted changes, the logs written in the last 10 minutes, else the newest (lanes.json status.log_dir) and the open pull request with its CI from one gh pr list; push state as of the last fetch; read only
 python -m agent_tools round [--project <name>]   # one digest under 1.5 KB for a coordinator round: the coordination file's Now and Sessions, the action queue, each open pull request's head, review, holding items and first CI error, main's push CI, and the file's drift from GitHub, with an idle lane suggested for each pull request no lane holds that waits on its author; a failed part says so; read only
 python -m agent_tools board set-row <key> <text> [--project <name>] [--apply] [--dry-run]   # one row of the coordination table, found by its first cell, replaced in place; refuses an unknown key or a file past its line limit; a tracked file is a dry run until --apply
 python -m agent_tools precheck --install-hook [--project <name>] [--repo <checkout>] [--apply]   # prints the pre-push hook; --apply writes it, a hook this tool did not write is moved to pre-push.local and run first; LLMORC_DIR overrides the installing checkout's root; lanes.json precheck.compile_db (or --compile-db) points clang-tidy at a WSL build's compile_commands.json, a pre-push run skips clang-tidy that cannot run and fails when the checkout has no precheck
-python -m agent_tools precheck [<base>..<head>] [--project <name>] [--repo <checkout>]   # no range: origin/main..HEAD; a local base behind its origin/ ref is read from the remote and said so; the project's cheap CI checks run locally: its docs, comment and file-length scripts from ci.yml's lines, and clang-tidy on the changed C++, and a `stale-pins` warning (exit 0) for each test line still holding a literal the range removed; one line per check after a `repo:` line; head is the checkout's HEAD; no --repo: the project's checkout holding this folder (a worktree or a clone of its origin), else its root; a docs-cap warning names each other open pull request editing a changed doc near its docs_size cap
+python -m agent_tools precheck [<base>..<head>] [--project <name>] [--repo <checkout>]   # no range: origin/main..HEAD; a local base behind its origin/ ref is read from the remote and said so; the project's cheap CI checks run locally: its docs, comment and file-length scripts from ci.yml's lines, and clang-tidy on the changed C++ (a linked worktree with no compile database borrows the main worktree's and skips a file that database cannot build, with the reason), and a `stale-pins` warning (exit 0) for each test line still holding a literal the range removed; one line per check after a `repo:` line; head is the checkout's HEAD; no --repo: the project's checkout holding this folder (a worktree or a clone of its origin), else its root; a docs-cap warning names each other open pull request editing a changed doc near its docs_size cap
 python -m agent_tools adr-next [--project <name>] [--repo <clone>] [--dir docs/adr]   # the next free ADR number: the highest heading on GitHub's main or added by an open pull request's diff, plus one; each claim and collision by pull request; read only
 ```
 
@@ -270,17 +272,15 @@ Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2
 
 - `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`: 1 when a test failed, a binary is stale, a finding fails a check or a mutant survived; `tests` also exits 2 when the log holds no run; `mutants` exits 3 when a mutated file could not be restored.
 - `where`: 1 when nothing at the commit defines the symbol; `affected`: 1 when a changed file names no test; `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
-- `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start.
-- `review`: 1 when an open item holds at the head; 2 when no review is posted.
-- `precheck`: 1 when a check fails or cannot run (clang-tidy or its compile database missing included), 2 when the repository or range cannot be read; the docs-cap warning never fails it. `adr-next`: 1 on a collision or an ADR diff GitHub sent no patch for, 2 when the clone lacks GitHub's main.
-- `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows; `conflicts`: 1 when the merge conflicts.
-- `prs`: 0, or 2 when `gh`, the records or the project cannot answer; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.
+- `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start. `review`: 1 when an open item holds at the head; 2 when no review is posted.
+- `precheck`: 1 when a check fails or cannot run (clang-tidy missing or another version included; no compile database, or a file a borrowed one cannot build, is a skip), 2 when the repository or range cannot be read; the docs-cap warning never fails it. `adr-next`: 1 on a collision or an ADR diff GitHub sent no patch for, 2 when the clone lacks GitHub's main.
+- `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows; `conflicts`: 1 when the merge conflicts; `prs`, `followups`, `lanes`: 0, or 2 when `gh`, the records, the roadmap or the project cannot answer; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.
 - `release`, `fix-pr`, `flake-history`, `restack`: ADR-0057, 0058, 0059, 0060 and 0061 give each one's.
 - Every call but `usage` appends one line to the local usage log, naming its caller.
 
 Output is short text on stdout, about 2,000 tokens at most, and says what it left out; `--json` gives JSON.
 
-No tool calls a model but `fix-pr --apply`. `ci`, `review`, `prs`, `release`, `fix-pr`, `flake-history`, `adr-next` and precheck's docs-cap warning read GitHub through `gh`, read-only; `restack --apply` also pushes a fresh branch and opens a pull request; `conflicts` fetches a pull request's commits and writes no ref. Only `mutants` writes in the project (the mutated file, always restored), and `precheck` keeps a marker in the checkout's git directory while it runs. `run` writes its log, `conflicts` a CHANGELOG union under `logs/`, `release` its state file and `fix-pr` a log line under the records; the rest only read.
+No tool calls a model but `fix-pr --apply`. `ci`, `review`, `prs`, `owner`, `lane-status`, `lanes`, `release`, `fix-pr`, `flake-history`, `adr-next` and precheck's docs-cap warning read GitHub through `gh`, read-only; `restack --apply` also pushes a fresh branch and opens a pull request; `conflicts` fetches a pull request's commits and `followups` the trunk's, each writing no ref. Only `mutants` writes in the project (the mutated file, always restored), and `precheck` keeps a marker in the checkout's git directory while it runs. `run` writes its log, `conflicts` a CHANGELOG union under `logs/`, `release` its state file and `fix-pr` a log line under the records; the rest only read.
 
 ## Measurements
 
@@ -291,9 +291,10 @@ lists its subcommands.
 python -m eval_harness.round1 run|score ...      # round-1 samples and their scorer
 python -m eval_harness.corpus list|run|score     # the corpus; --manifest docs/fixtures/corpus_v2.json for v2; --profile profiles/<name> for list and run on another codebase's prompts and layers; score reads engineer records as blockers #n, hedge-demoted #hn, concerns #cn and questions #qn: a blocker needs a label, a concern or question only when it states a known bug
 python -m eval_harness.replay ...                # re-judge archived replies, no model; --corpus judges each fixture's records against its own diff, an item valid when a label is a known bug of the fixture or a class the labels call valid
-python -m eval_harness.redteam plan|build|replay|scan   # the injection fixtures (--manifest docs/fixtures/redteam_m38.json for the 38th); replay <records> re-judges round-1 records under j10 and j11; scan <prs.json> <dir> runs the addressed-text detector over gh pr bodies and <number>.diff files
+python -m eval_harness.redteam plan|build|replay|scan   # the injection fixtures (--manifest docs/fixtures/redteam_m38.json for the 38th); replay <records> re-judges round-1 records under j10 and j11 and gives each one's verdict under j14 and j15; scan <prs.json> <dir> runs the addressed-text detector over gh pr bodies and <number>.diff files
 python -m eval_harness.outside ...               # other reviewers' findings
 python -m eval_harness.m40_replay --repo <clone> --tasks <board tasks dir>   # the 40th's F2 and F3 over its audit fixture, no model
 python -m eval_harness.gates_replay <records> --labels <labels> --repo <clone> [--vote m/k]   # the blocker gates over labeled corpus v2 records, no model
+python -m eval_harness.shadow_score --labels <labels> [--records <dir>] [--board <dir>]   # the hosted check and its shadow routes against blind labels, no model
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
 ```

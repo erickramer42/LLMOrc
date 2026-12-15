@@ -1,6 +1,6 @@
 # Pull Request Approval at Green
 
-How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, and how a red main is told apart from the author's red.
+How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, how a red main is told apart from the author's red, how a settled comment settles a held blocker, and when an approval carries across a merge of main.
 
 ## ADR-0044: Approve at Green After a Hand Check
 
@@ -124,28 +124,28 @@ main is also told to the project's session, so a green or red there never waits 
   streak's signature in `<name>.main_ci.json`, and stops at the first line unsent, so a closed pipe delays the rest and
   loses none. A log read that fails is read again on the next two passes, as for the streak's first line.
 - **Delivery.** A closed pipe keeps the line for the next pass and logs one `main: unsent, <why>` per change of reason; a
-  `gh` failure logs `error: main: ` and exits 1. Lines go to `<name>.ci.log`. Nothing is written to GitHub.
-  A log gh cannot read yet (a 404, or an error) is read again on the next two passes before the line goes with
-  `no logs`; gh 2.103 refuses a log with escape sequences without `--allow-escape-sequences`, so the read passes it, as
-  `ci` does, and asks again without it for an older gh. `pr-watch-health` exits 1 while a main line is unsent, naming
-  `python -m tasks pr-notify-inbox --project <name>` as the fix.
+  `gh` failure logs `error: main: ` and exits 1. Lines go to `<name>.ci.log`. A log gh cannot read yet (a 404, or an
+  error) is read again on the next two passes before the line goes with `no logs`; the read passes
+  `--allow-escape-sequences` (gh 2.103 refuses a log with escapes without it) and asks again without it for an older gh.
+  `pr-watch-health` exits 1 while a main line is unsent, naming `python -m tasks pr-notify-inbox --project <name>`.
+- **One infra rerun** (2026-12-14). A red commit whose failed jobs are all infra by agent_tools `ci`'s classifier (a log
+  read; a real, refusal or other job or a canceled run is not) has them rerun once for each run id: `rerun --failed`,
+  the one GitHub write the watchers make. The id and attempt are saved in `reran` of `<name>.main_ci.json` first, so a
+  restart never reruns twice. No line goes for it; its result goes when it ends, red with `, after one infra rerun`.
 - **Lane results are copied.** Each waiter's `CI <run ids> <branch>@<sha12>: ...` result (ADR-0013) that its own session
   took is also sent to the project's inbox as `for <inbox file name>: <result>`, unless that session is the project's
-  inbox. A copy no pipe takes stays in `<name>.ci_runs.json` (the newest 50) and is retried on every pass, with or
-  without a waiter, logging one `ci: N copies unsent, <why>` per change of reason.
-- **Callable on its own.** `main_ci.poll` and `pr_ci.poll` each take the board, project and a GitHub factory and hold
-  their own locks, so a push webhook can call either without `ci-watch`; both are deterministic, with no model call and
-  no poller of their own.
+  inbox. A copy no pipe takes stays in `<name>.ci_runs.json` (the newest 50) and is retried on every pass, logging one
+  `ci: N copies unsent, <why>` per change of reason.
+- **Callable on its own.** `main_ci.poll` and `pr_ci.poll` take the board, project and a GitHub factory and hold their
+  own locks, so a push webhook can call either without `ci-watch`; both are deterministic, with no model call.
 - **`pr-actions` labels** a pull request whose `checks failed` line names a job that failed on main's latest decided
   commit: `; main's red, not the author's: <jobs> also red on main at <sha12>`. The item keeps its move, need and red
   state; the label only names what main shares.
 
-A red main reaches the project's session within a minute of its run finishing, with the merge that caused it, instead
-of through a later pull request's red and the flake history, and a second failure stacked on a red main is told when
-it lands. The tests drive the pass with a fake `gh`, and each of the streak's two named lines, the per-push line, the
-changed-or-same signature, the catch-up order, the retry of an unsent push line, the lane copy and its retry, the log
-read and its retry, the unsent problem, the canceled-run rule, the first-red walk, the unsent-reason rule, the label and
-the `ci-watch` wiring is seen to fail with its code removed.
+A red main reaches the project's session within a minute of its run finishing, with the merge that caused it. The tests
+drive the pass with a fake `gh`; each line, the signature, the catch-up order, the retries, the lane copy, the
+canceled-run rule, the first-red walk, the label, the wiring and the rerun (once, held while its old attempt shows) is
+seen to fail without its code.
 
 ## ADR-0085: GitHub Webhook Events Run the Standalone Hooks, the Poll Is the Fallback
 
@@ -202,8 +202,8 @@ settling lines), `pull_request` closed with the merge (each merge of the day, wi
   It runs the listener and `gh webhook forward --events=workflow_run,check_suite,pull_request,pull_request_review,push
   --repo=<github> --url=http://127.0.0.1:<port>/ --secret=<secret>` as child processes and restarts either when it exits,
   after 5 seconds, doubling to 300 while the child keeps exiting within 2 minutes of its start and back to 5 after a longer
-  run. `<name>.webhook_service.log` takes a line for each start (pid) and each exit (code, run time, delay, the child's last
-  output line), the secret and token redacted; each child's output goes to `<name>.webhook_<child>.out`, rewritten at each
+  run. `<name>.webhook_service.log` takes a line for each start (pid) and each exit (code, run time, delay, the child's
+  output before gh's usage text, joined, at most 1,200 characters, with the fix for a stale cli hook), the secret and token redacted; each child's output goes to `<name>.webhook_<child>.out`, rewritten at each
   start. Killing the supervisor hard leaves its children running, so the next listener exits with the port message until the
   old one is ended.
 - **The secret** is 32 random bytes in hex, written once to `<name>.webhook.secret` beside the other `pr_watch` files in the
@@ -231,3 +231,70 @@ The service's tests run fake processes and a fake clock: the single instance, th
 start and exit line, the doubling and cap of the delay and its reset, the child that cannot start, the secret kept out of
 the log, the clean stop, the three install commands and their failure and refusal cases, and the health problem for a
 forwarder down 16 minutes and not 14 are each seen to fail with their code removed.
+
+## ADR-0094: A Settled Comment Settles a Blocker With No Session Online, Only When Code Verifies It
+
+Status: Accepted
+Date: 2026-12-14
+
+A blocker `pr-watch` holds for a hand check waited for a session even when the author had already fixed the line, shown a
+test, pointed at a rule or been told by the project's owner to accept it. This adds to ADR-0013's hand check and ADR-0034's
+answered concerns and replaces neither: a model's label and an author's prose still settle nothing alone.
+
+- **The comment.** A line of a comment by the pull request's author or the project's owner (`projects.json` `owner`, a
+  GitHub login, never named in code) of the form `settled <file:line>: fixed <sha>`, `test <file:line>`,
+  `rule <path#anchor>` or `accepted`, with `file:line` inside the blocker's quoted lines at the head (for `fixed`, at the
+  parent of the fix).
+- **What verifies each form.** `fixed`: the commit is one commit of the pull request and its quote is gone or changed
+  there. `test`: the file is under the project's `test_paths` and the line is one the pull request adds or changes between its base and the head. `rule`: the file exists in the project (tracked at the
+  head, else in the working tree), the anchor is one of its headings, and the file names the blocker's file or its own directory
+  (not one above it), or its `paths:` globs match it. `accepted`: the comment's author is the configured owner login; with none
+  configured, nothing is accepted. A line that fails is kept as unverified with why and settles nothing.
+- **Where.** `tasks/pr_settled.py` runs in `pr_review.review` on a done read that holds a blocker, before the hand check
+  gate. It keeps `<repo>_pr<n>_<head12>.settled.json` and writes the settled blocker's row into the head's hand check
+  (`pr_hand_check.settle`), so the gate keeps it as a concern, the review lists it as "settled by comment" and
+  `review.hand_checks` records it. A hand check's own row for the finding stands over a settled comment. A read that is
+  not done, or holds no blocker, settles nothing, so a failed or empty read never becomes an approval.
+- **Later heads.** A comment that settled a blocker is not read again at another head. The next read's record takes
+  `settled_before`: each settled blocker as a refutation by hand, with the lines it cites. A new finding on the same
+  lines, unchanged since that head and its cited lines too, is a follow-up row with why `settled at <sha12>, unchanged:
+  <how>` (ADR-0026's rule), a blocker included, so the read neither raises it as a hold nor holds on it. A `rule` line's
+  file, when tracked at the next head, is added to the read's files, beside the rule files its paths and the project's
+  `always` list already put in the task, so the reader sees what the rule settles.
+
+Each form's pass and fail, the owner and author check, the comment settled once, the carry and its end when the lines
+change, the rule file in the next read's files and the not-done read are seen to fail with their code removed. The
+reader's prompt is unchanged; `review_rules` `r15`.
+
+## ADR-0095: An Approval Carries Across a Merge of Main
+
+Status: Accepted
+Date: 2026-12-14
+Supersedes: ADR-0013
+
+Main's ruleset dismisses an approval at every push, so a merge of main cost #292 13 hours. At a new head, `pr-reapprove`
+(and `pr-watch` before it posts a read) carries the APPROVE at the nearest earlier head the new head descends from
+(ADR-0013), on a `safety` or `abi` pull request too, when the commits since only bring the base branch in.
+`tasks/pr_carry.py` decides, through the project's clone and pr_github's client.
+
+- **At once.** Every commit since the approved head that the base branch lacks is a merge whose `git show
+  --remerge-diff` is empty or names only `carry_paths` files (`projects.json`, by default `docs/**` and `changelog.d/**`),
+  or a commit changing only such files. The review names the approved head, the merges and files, and the checks.
+- **After a read of the resolution.** When one merge's remerge-diff names other files and that merge is the head,
+  `pr-watch` posts a delta `large_diff_read` from a commit of git's own merge of its parents (`git merge-tree
+  --write-tree`, conflict markers and all) to the head, with the findings that stood at the approval, posted `ahead` so
+  a worker claims it before the other pull request reads. A review of it that decides APPROVE posts as the carried
+  approval, naming the approved head and the files resolved, without the label holds of ADR-0024 and ADR-0035; a
+  blocker, or a failed, empty or unnamed-files read, takes the normal path.
+- **Anything else takes the normal read:** a commit changing another file, a resolution before the head, a merge of
+  more than two parents, no commit the base branch lacks. ADR-0013's fix commit route needs commits with no merge, so a
+  conflicted merge of concern files alone gets its resolution read.
+
+**Fail closed.** No carry, and the normal read, when git fails or a commit does not resolve, or when a review GitHub
+lists at the approved head requests changes or was dismissed, except an approval a push made stale (its
+`review_dismissed` event names the push as `dismissal_commit_id`; a dismissal by hand has none) and a REQUEST_CHANGES
+this account dismissed (`pr_dismiss`). The reviews are read again before a resolution read's carried approval posts; a
+refusal then replaces the read with a fresh full one. A red or pending check holds every re-approval.
+
+Tests on a scratch clone and a fake gh cover each route, refusal and check above, and the `pr-watch` lines; each is seen
+to fail with its code removed.

@@ -40,6 +40,7 @@ class FakeRuns:
 
     def __init__(self):
         self.runs, self.jobs, self.calls, self.status = [], {}, [], None
+        self.logs, self.reruns = {}, []
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
         self.calls.append(list(args))
@@ -48,6 +49,14 @@ class FakeRuns:
             jobs = self.jobs[int(path.split("/runs/")[1].split("/")[0])]
             out = json.dumps({"total_count": len(jobs), "jobs": jobs}).encode()
             return SimpleNamespace(returncode=0, stdout=out, stderr=b"")
+        if path.endswith("/rerun-failed-jobs"):
+            self.reruns.append(int(path.split("/runs/")[1].split("/")[0]))
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        if path.endswith("/logs"):
+            text = self.logs.get(int(path.split("/jobs/")[1].split("/")[0]))
+            if text is None:
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: HTTP 404")
+            return SimpleNamespace(returncode=0, stdout=text.encode(), stderr=b"")
         if self.status:
             return SimpleNamespace(returncode=1, stdout=f"HTTP/2.0 {self.status}\r\n\r\n".encode(),
                                    stderr=f"gh: HTTP {self.status}".encode())
@@ -176,6 +185,52 @@ class ResultTests(CiTestCase):
                 asked = len(self.gh.calls)
                 self.assertEqual(self.poll(2), [])
                 self.assertEqual((len(self.sent), len(self.gh.calls)), (2, asked))
+
+    def test_a_run_failing_only_infra_jobs_is_rerun_once_and_told_when_the_rerun_ends(self):
+        infra = "\n".join(["2026-12-14T01:00:00.0000000Z ##[group]Run ./gradlew build",
+                           "2026-12-14T01:00:00.0000000Z ##[endgroup]",
+                           "2026-12-14T01:00:01.0000000Z > Could not resolve all artifacts for configuration ':a'.",
+                           "2026-12-14T01:00:02.0000000Z ##[error]Process completed with exit code 1."])
+        crash = infra.replace("> Could not resolve all artifacts for configuration ':a'.", "tests failed: 3")
+        failed = [{"id": 501, "name": "android", "status": "completed", "conclusion": "failure",
+                   "steps": [{"name": "Build", "conclusion": "failure"}]}]
+        again = dict(run(11, 1, conclusion="failure"), run_attempt=2)
+        cases = [
+            ("infra, then green", failed, {501: infra}, dict(run(11, 1), run_attempt=2), "green"),
+            ("infra, then red", failed, {501: infra}, again, "red after one infra rerun: android"),
+        ]
+        for name, jobs, logs, ended, said in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.gh.runs, self.gh.jobs, self.gh.logs = [run(11, 1, conclusion="failure")], {11: jobs}, logs
+                self.wait()
+                self.assertEqual((self.poll(1), self.gh.reruns, self.sent), ([], [11], []))
+                self.assertEqual((self.poll(2), self.gh.reruns, self.sent, len(self.waiting())), ([], [11], [], 1))
+                self.gh.runs = [dict(run(11, 1, status="in_progress"), run_attempt=2)]
+                self.assertEqual((self.poll(3), self.gh.reruns, self.sent), ([], [11], []))
+                self.gh.runs = [ended]
+                self.assertEqual(self.poll(4), [f"sent: CI 11 dev@{SHA[:12]}: {said}"])
+                self.assertEqual((self.poll(5), self.gh.reruns, self.waiting()), ([], [11], []))
+        with self.subTest("a restart keeps the record"):
+            self.setUp()
+            self.gh.runs, self.gh.jobs, self.gh.logs = [run(11, 1, conclusion="failure")], {11: failed}, {501: infra}
+            self.wait()
+            self.poll(1)
+            self.gh.runs = [dict(run(11, 1, conclusion="failure"), run_attempt=2)]
+            self.assertEqual(self.poll(2), [f"sent: CI 11 dev@{SHA[:12]}: red after one infra rerun: android"])
+            self.assertEqual(self.gh.reruns, [11])
+        mixed = failed + [{"id": 502, "name": "tests", "status": "completed", "conclusion": "failure",
+                           "steps": [{"name": "Run tests", "conclusion": "failure"}]}]
+        for name, jobs, logs in [("infra and real", mixed, {501: infra, 502: crash}),
+                                 ("real alone", mixed[1:], {502: crash}),
+                                 ("a log gh cannot read", failed, {})]:
+            with self.subTest(name):
+                self.setUp()
+                self.gh.runs, self.gh.jobs, self.gh.logs = [run(11, 1, conclusion="failure")], {11: jobs}, logs
+                self.wait()
+                got = self.poll(1)
+                self.assertEqual(self.gh.reruns, [])
+                self.assertEqual(got, [f"sent: CI 11 dev@{SHA[:12]}: red: {', '.join(j['name'] for j in jobs)}"])
 
     def test_an_unfinished_commit_waits_and_asks_again_with_its_etag(self):
         self.gh.runs = [run(11, 1, status="in_progress"), run(12, 2)]

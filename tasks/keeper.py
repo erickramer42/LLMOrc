@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from tasks import keeper_cdp, keeper_log, keeper_policy
 from tasks.board import STAMP, Board, TaskError
@@ -155,6 +155,15 @@ def lumo_claim(board: Board, events: List[keeper_log.Event], cfg: Config) -> Opt
     return max(found, key=lambda c: c.claimed, default=None)
 
 
+def board_claimable(board: Board, cfg: Config) -> Optional[bool]:
+    """Whether the board has an open task the worker pattern's client may claim; None when the board cannot be read."""
+    probe = cfg.worker_pattern.replace("*", "-")
+    try:
+        return bool(board.list(state="open", limit=1, worker=probe))
+    except (TaskError, OSError, ValueError):
+        return None
+
+
 class Driver:
     """The page operations the keeper needs; the real one runs over CDP."""
 
@@ -230,7 +239,8 @@ class Keeper:
             actions=[datetime.fromisoformat(a) for a in state.get("actions", [])],
             nudges={k: (v["count"], datetime.fromisoformat(v["at"])) for k, v in state.get("nudges", {}).items()},
             abandoned=set(state.get("abandoned", [])), last_action=state.get("last_action", ""),
-            quiet_since=datetime.fromisoformat(state["quiet_since"]) if state.get("quiet_since") else None)
+            quiet_since=datetime.fromisoformat(state["quiet_since"]) if state.get("quiet_since") else None,
+            claimable=board_claimable(self.board, self.cfg))
 
     def _act(self, d: Decision, state: dict) -> Optional[str]:
         """Runs the decision; returns an error text, or None when it worked."""
@@ -303,10 +313,25 @@ class Keeper:
                 state.setdefault("abandoned", []).append(d.release)
                 state["abandoned"] = state["abandoned"][-KEEP_ACTIONS:]
 
+    def _pass_error(self, err: Exception) -> None:
+        """A pass that raised acted on nothing; the first error of a run is a hold row with its text."""
+        try:
+            state = self.store.load()
+            if state.get("last_reason") != "pass-error":
+                self.store.log({"utc": self.deps.now().strftime(STAMP), "action": "hold", "reason": "pass-error",
+                                "error": f"{type(err).__name__}: {err}"})
+                state["last_reason"] = "pass-error"
+                self.store.save(state)
+        except (OSError, ValueError):
+            pass
+
     def watch(self, passes: Optional[int] = None) -> None:
         n = 0
         while passes is None or n < passes:
-            self.run_once()
+            try:
+                self.run_once()
+            except Exception as err:
+                self._pass_error(err)
             n += 1
             if passes is None or n < passes:
                 self.deps.sleep(self.cfg.poll_seconds)

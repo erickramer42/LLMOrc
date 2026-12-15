@@ -61,7 +61,7 @@ and refute it only with code that shows it is wrong.
 """
 
 LARGE_DIFF_READ = "large_diff_read"
-LARGE_DIFF_READ_VERSION = "ld10"
+LARGE_DIFF_READ_VERSION = "ld11"
 NO_COMMENTS = (
     "\nThis project forbids code comments. Never ask for a comment to be added: evidence\n"
     "goes in the pull request body or an ADR, never a code comment.\n")
@@ -423,9 +423,9 @@ def second_read_result(passed: dict, unverified: list, payload: dict, note: str)
 # large_diff_read
 
 def large_diff_payload(payload) -> dict:
-    """{base, files?, question?, earlier?, replies?, whole?, deleted?}, normalized; the
+    """{base, files?, question?, earlier?, replies?, whole?, deleted?, first?}, normalized; the
     board resolves base and reads the diff, to the whole files (and the
-    deleted ones) alone when given."""
+    deleted ones) alone when given, with the first files ahead of the rest."""
     if not isinstance(payload, dict):
         raise PayloadError("the payload must be an object")
     out = {"base": _text(payload.get("base"), "base").strip(), "files": _files(payload),
@@ -443,6 +443,8 @@ def large_diff_payload(payload) -> dict:
         out["deleted"] = _whole(payload["deleted"], "deleted")
     if payload.get("hunks") is not None:
         out["hunks"] = _hunks(payload["hunks"], out.get("whole") or [])
+    if payload.get("first") is not None:
+        out["first"] = _whole(payload["first"], "first")
     return out
 
 
@@ -584,7 +586,8 @@ KINDS = {SECOND_READ: {"version": SECOND_READ_VERSION,
                            "result": large_diff_result,
                            "row": lambda task: {"changed_lines": task["diff"]["changed_lines"]},
                            "diff": True, "note": True,
-                           "kept": {"ld9": {"instructions": LARGE_DIFF_READ_INSTRUCTIONS},
+                           "kept": {"ld10": {"instructions": LARGE_DIFF_READ_INSTRUCTIONS},
+                                    "ld9": {"instructions": LARGE_DIFF_READ_INSTRUCTIONS},
                                     "ld5": {"instructions": LD5_INSTRUCTIONS,
                                             "item": ld5_item, "checked": ld5_checked},
                                     "ld6": {"instructions": LD6_INSTRUCTIONS},

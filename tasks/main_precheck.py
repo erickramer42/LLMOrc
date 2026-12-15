@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import precheck
 from tasks import pr_ci, pr_review
-from tasks.board import Board, TaskError
+from tasks.board import Board
 from tasks.pr_github import GitHub
 from tasks.projects import Project, ProjectError
 
@@ -91,13 +91,6 @@ def new_failures(before: Optional[dict], now: Dict[str, str]) -> List[str]:
     return [text for key, text in now.items() if key not in known]
 
 
-def lane_waiters(board: Board, project: str, branch: str) -> List[dict]:
-    where = pr_ci.waiters_path(board, project)
-    raw = where.read_text(encoding="utf-8") if where.is_file() else ""
-    waiters, _ = pr_ci._parse(raw)
-    return [w for w in waiters if w.get("branch") == branch]
-
-
 def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inbox: Optional[Path],
         check: Checker = cheap, conflict: Optional[Callable] = None) -> List[str]:
     """Checks every open pull request merged with main, once per (main, head); messages the lane
@@ -145,7 +138,7 @@ def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inb
 def send(board: Board, project: str, pull: dict, main: str, fresh: List[str], inbox: Optional[Path],
          lines: List[str]) -> bool:
     text = f"#{pull['number']} {pull['head'][:8]} merged with main {main[:8]}: " + "; ".join(fresh)
-    waiters = lane_waiters(board, project, pull.get("branch") or "")
+    waiters = pr_ci.lane_waiters(board, project, pull.get("branch") or "")
     if waiters:
         sent, unsent, why = pr_ci.deliver([(w, text) for w in waiters[:1]], inbox)
         lines += sent + ([why] if why else [])

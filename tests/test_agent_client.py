@@ -17,9 +17,8 @@ if str(REPO_ROOT) not in sys.path:
 import agent_client  # noqa: E402
 from adjudication import normalize_agent_output  # noqa: E402
 from agent_client import FAILURE_SENTINEL, call_agent, failure_result  # noqa: E402
-from eval_harness import bakeoff, probe, raw_call, runaway  # noqa: E402
-from support import FakeResp, HttpErrorResp, NoSleep, REVIEWER_CLEAN, fake_ollama  # noqa: E402
-
+from eval_harness import bakeoff, probe, raw_call  # noqa: E402
+from support import REVIEWER_CLEAN, FakeResp, HttpErrorResp, NoSleep, fake_ollama  # noqa: E402
 
 # agent_client
 

@@ -90,6 +90,26 @@ def _hold(board: Board, repo: str, record: dict, check: Optional[dict],
         _write(board, out)
 
 
+def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict) -> None:
+    """Records a blocker as refuted at the record's head by a settled comment
+    code verified (pr_settled), holding it there and replacing an earlier
+    settled row; a hand check's own row for it stays."""
+    check = read(board, repo, record["pr"], record["head"]) or {
+        "repo": repo, "pr": record["pr"], "head": record["head"]}
+    mine = {k: blocker[k] for k in HELD_KEYS}
+    held = {b["finding"]: b for b in check.get("held") or []}
+    prior = rows(check).get(blocker["finding"])
+    if held.get(blocker["finding"]) == mine and prior and "settled" not in prior:
+        return
+    held[blocker["finding"]] = mine
+    check["held"] = sorted(held.values(), key=lambda b: b["finding"])
+    check["findings"] = [r for r in check.get("findings") or []
+                         if r["finding"] != blocker["finding"]] + [
+        {"finding": blocker["finding"], "verdict": REFUTED, "recorded_utc": _now(), **row}]
+    check.setdefault("held_utc", _now())
+    _write(board, check)
+
+
 def gate(board: Board, repo: str, record: dict, view: dict, checks: dict,
          on: bool) -> Tuple[dict, dict, List[dict]]:
     """The view with each blocker a hand check at the record's head refuted
@@ -108,7 +128,9 @@ def gate(board: Board, repo: str, record: dict, view: dict, checks: dict,
         _hold(board, repo, record, check, waiting)
     hand = [{"finding": b["finding"], "file": b["file"], "quote": b["quote"],
              **{k: done[b["finding"]][k] for k in ("verdict", "reason")},
-             "by_file": done[b["finding"]]["file"], "by_quote": done[b["finding"]]["quote"]}
+             "by_file": done[b["finding"]]["file"], "by_quote": done[b["finding"]]["quote"],
+             **({"settled": done[b["finding"]]["settled"]} if "settled" in done[b["finding"]]
+                else {})}
             for b in result["blockers"] if b["finding"] in done]
     if not hand:
         return view, checks, waiting
@@ -175,5 +197,7 @@ def _fenced(text: str) -> str:
 
 def line(check: dict) -> str:
     said = ("holds: confirmed by hand" if check["verdict"] == CONFIRMED
+            else "kept as a concern: settled by comment" if "settled" in check
             else "kept as a concern: refuted by hand")
-    return f"{said} from `{check['by_file']}`: {check['reason']}\n\n{_fenced(check['by_quote'])}"
+    out = f"{said} from `{check['by_file']}`: {check['reason']}"
+    return f"{out}\n\n{_fenced(check['by_quote'])}" if check["by_quote"].strip() else out

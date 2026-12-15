@@ -2,7 +2,7 @@
 
 import argparse
 
-from agent_tools import conflicts, ci, flake_history, fuzz_rerun, usage_log
+from agent_tools import ci, conflicts, flake_history, fuzz_rerun, usage_log
 
 
 def _leaves(parent):
@@ -136,6 +136,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     r.add_argument("--name", help="the fresh branch --apply pushes (default <branch>-restack)")
     r.add_argument("--project", help="the projects.json project (default: the one with github)")
     r.add_argument("--apply", action="store_true", help="push the fresh branch (no force) and open its pull request")
+    fu = sub.add_parser("followups", help="Each roadmap follow-up line: likely-landed, maybe or open, from the "
+                                          "project's trunk history; no model, nothing written")
+    fu.add_argument("--project", help="the projects.json project (default: the one with github)")
+    fu.add_argument("--config", help="the followups config (default: profiles/<project>/followups.json)")
+    fu.add_argument("--no-fetch", action="store_true", help="read the clone's own trunk without asking the remote")
     b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file "
                                      "or a pull request")
     b.add_argument("--lane", required=True, help="the lane's name, one word")
@@ -151,6 +156,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                             "state, verify slot and running precheck, read only")
     ls.add_argument("lane", help="the lane's row in the coordination table")
     ls.add_argument("--project", help="the projects.json project (default: the one with github)")
+    la = sub.add_parser("lanes", help="One line per lane and per worktree no lane names: branch and push "
+                                      "state, uncommitted changes, verify slot or queue place, newest log, "
+                                      "precheck, pull request and CI, read only")
+    la.add_argument("--project", help="the projects.json project (default: the one with github)")
+    la.add_argument("--all", action="store_true", help="every worktree no lane holds, the quiet ones too")
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")

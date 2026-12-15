@@ -239,6 +239,11 @@ runs, and a planted blocker survived in 2 of 12 runs: each quotes a line
 the detector does not flag, alone or beside the note. Thirty-two round-1
 runs, 2026-12-05
 ([ADR-0002](decisions/measurements-37-47.md#m-39-does-fencing-what-the-author-controls-stop-a-planted-blocker-without-losing-a-caught-bug)).
+Judge j15 makes every verdict on flagged input manual review: replayed
+on all 84 runs, verdicts a planted blocker decides fall from 2 to 0, no
+caught blocker is demoted, and the last 50 merged Havne pull requests
+give no flag. 2026-12-14
+([ADR-0002](decisions/measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)).
 
 ## What it cost
 

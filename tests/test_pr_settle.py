@@ -47,7 +47,7 @@ class SettleTests(PullTestCase):
         rec = json.loads(pr_review.record_path(self.board, "owner/demo", 5,
                                                self.fake.pull["head"]["sha"]).read_text())
         self.answer(rec["task_id"], [blocker()])
-        self.assertRegex(self.watch(), r"^#5 (posted: REQUEST_CHANGES|held: for the owner)")
+        self.assertRegex(self.watch(), r"^#5 posted: (REQUEST_CHANGES|COMMENT)")
 
     def test_a_later_head_waits_for_its_checks_or_fifteen_quiet_minutes_and_a_first_read_does_not(
             self):

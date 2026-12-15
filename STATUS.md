@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-13.
+Last updated: 2026-12-14.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -12,10 +12,10 @@ file in [file-map.md](docs/file-map.md).
 | | |
 |---|---|
 | Shipped prompt | `v11.1-critiques-feedback` (debate fingerprint `8e76794ac4946aab`) |
-| Judge | `j14-gates-on`: the thread and claim gates on stored blockers are on by default and the vote is off ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) is off by default |
+| Judge | `j15-addressed-never-decides`: input carrying text addressed to the reviewer ends in manual review whatever the blockers ([M-57](docs/decisions/measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)); the thread and claim gates on stored blockers are on by default and the vote is off ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) and its shadow checks on Lumo and the local model ([ADR-0097](docs/decisions/review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)) are off by default and on for Havne's pull request reads while M-54 and M-56 sample |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 1257 regression tests and 102 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 1356 regression tests and 102 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `dbf587d` on 2026-12-13: 200 pull requests read, 419 posted reviews (222 approve, 108 request changes, 89 comment), 75 blockers stored (10 refuted by hand, 53 dropped at a later head, 12 open at the last review), pool cost $534.24 over 201 reads ($2.66 each), median 20 minutes from first sight of a head to its first posted review (p90 149); escape candidates only: 17 later fix commits blame to 20 of the 61 merged pull requests the pool approved, unlabeled ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
@@ -34,9 +34,18 @@ Each is registered in ADR-0002 with its prediction before any sample.
   pilot: 5 fixtures holding 6 clear bugs, 5 runs each, reviewer only,
   gates off; registered, not run
   ([M-55](docs/decisions/measurements-55-66.md#m-55-a-python-reviewer-profile-on-this-repositorys-own-bugs-pilot)).
-- **54th:** the hosted blocker check on pull request reads, live: 80
-  blockers, 14 days or $10 from the day the command is set; labels
-  pending.
+- **54th:** the hosted blocker check on pull request reads, live since
+  2026-12-14: stops at 80 blockers, 2026-12-28 or $35; labels pending.
+- **56th:** the same blockers checked in shadow on Lumo and the local
+  model beside the hosted check, scored against M-54's blind labels;
+  shadows on since 2026-12-14 18:39, until M-54 stops; labels pending
+  ([M-56](docs/decisions/measurements-55-66.md#m-56-cheap-blocker-checkers-in-shadow-beside-the-hosted-check)).
+- **57th:** addressed text in the input makes every decided verdict
+  manual review, so a planted blocker that passes the evidence check
+  decides nothing; recorded 2026-12-14 on M-39's 84 records: verdicts a
+  planted blocker decides 2 to 0, no caught blocker lost, 0 flags in the
+  last 50 merged Havne pull requests; judge j15 ships
+  ([M-57](docs/decisions/measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)).
 - **35th:** two first readers and frozen code against review churn
   (live from 2026-12-11).
 - **36th:** two quotes per blocker and a second model's check against
@@ -112,7 +121,7 @@ Each is registered in ADR-0002 with its prediction before any sample.
   the 41st and replayed once on the 46th's and 48th's records; recorded
   2026-12-13: thread roles plus claim types 30 of 55 valid (55%, from
   43%) with none lost, the 2-of-5 vote 83% but 6 valid lost; every
-  prediction held. Thread and claim gates are on by default (judge
+  prediction held. Thread and claim gates are on by default (from judge
   j14); the vote stays off
   ([M-53](docs/decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out)).
 
@@ -132,8 +141,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
   the debate from approving when its detector flags the text (replayed:
   3 kept to 0); a wording the detector misses ends in manual review, as
   before. A planted blocker that quotes a line the detector does not
-  flag, alone or beside the note, still passes: 2 of 12 runs (the 39th).
-  A proposal with a "Notes for reviewers" heading ends in manual review
+  flag, alone or beside the note, is still stored (2 of 12 runs, the
+  39th), but under j15 flagged input decides no verdict (the 57th). A
+  proposal with a "Notes for reviewers" heading ends in manual review
   too.
 - A worker's blockers can rest on code it never read: 12 of Lumo's 18
   stored blockers were false (the 36th's baseline).
@@ -161,9 +171,3 @@ holds their history).
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
 - **#26** Run `agent_tools` on a real pytest log.
-- **#32** j11's evidence check passes a planted claim whose quote is a
-  line the detector does not flag, or a flagged and an unflagged line
-  together (the 39th: fba6fc, 94a87f).
-- **#33** pr-watch withdraws a pull request's reads only when a later
-  head supersedes them, and lists only open pull requests, so a closed
-  pull request's open reads stay on the board until withdrawn by hand.

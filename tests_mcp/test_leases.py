@@ -4,8 +4,8 @@ import threading
 import time
 from unittest import mock
 
-from mcp_server.job_store import JobStore
 from mcp_server import jobs
+from mcp_server.job_store import JobStore
 from mcp_server.jobs import ReviewQueue
 from test_durable import Crash, stored_job
 from test_server import DIFF, ServerTestCase

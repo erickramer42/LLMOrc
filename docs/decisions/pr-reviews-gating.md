@@ -25,16 +25,18 @@ request must not approve it. The Thirty-Seventh Measurement (ADR-0002) registers
 - **Full reads.** A later read is full when no earlier reviewed read left a standing list; when the last reviewed head
   is not an ancestor of the new head, a merge follows it, or nothing changed since it; or when the changed lines from
   the last reviewed full read's head to the new head pass `FULL_LINES` (400) or half the pull request's changed lines.
-  With no reviewed full read, the read is full. There is no fixed cadence of full reads.
-- **The approval gate.** A delta read whose review would approve a `safety` or `abi` pull request posts a COMMENT
-  instead ("so a read of the change since the last review does not approve it; a full read of the change follows"),
-  unless a full read by hand covers the head. The gate's full read (`pr_full_read`) reads the whole change from its base
+  With no reviewed full read, the read is full. There is no fixed cadence of full reads. A pull request with the
+  `safety` or `abi` label gets a full read of every new head, never a delta read, so one push costs one read rather
+  than a delta read and a queued second one.
+- **The approval gate.** A delta read (one posted before the label was added) whose review would approve a `safety` or
+  `abi` pull request posts a COMMENT instead ("so a read of the change since the last review does not approve it; a
+  full read of the change follows"), unless a full read by hand covers the head. The gate's full read (`pr_full_read`) reads the whole change from its base
   with the first read's question and no earlier findings, and its answer merges into the review as a scoped full read's
   does (ADR-0013). A delta read held for files read in part takes the same full read of the whole change.
 
 No prompt, kind, board or judge version changes: the shadow read and the gate's full read use the first read's question.
-A labeled pull request approved through delta reads pays one full read before its approval, and a later read starts up
-to 15 minutes after its push or when the checks finish. The shadow rows carry the labels the Thirty-Seventh Measurement
+A labeled pull request pays one full read per head, and a later read starts up to 15 minutes after its push or when the
+checks finish. The shadow rows carry the labels the Thirty-Seventh Measurement
 needs.
 
 ## ADR-0026: A Refutation Carries to Later Heads
@@ -87,7 +89,7 @@ A labeled pull request whose gate full read finds a blocker anywhere in its chan
 approval. A false blocker in code the delta did not touch holds the review until a hand check refutes it. `review_rules`
 `r7`.
 
-## ADR-0034: Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Is Held
+## ADR-0034: Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Goes to the Owner
 
 Status: Accepted
 Date: 2026-12-05
@@ -117,17 +119,18 @@ dismiss an earlier REQUEST_CHANGES.
   <path:N-M>`. A cited line not found at the new head, or git that cannot diff, carries nothing. The other follow-up
   rules come first. Blockers are left out: a reply is the author's text, and a blocker drops only by a fix or a hand
   check.
-- **A third round is held.** A pull request's REQUEST_CHANGES rounds are its other heads whose latest review is a
+- **A third round goes to the owner.** A pull request's REQUEST_CHANGES rounds are its other heads whose latest review is a
   REQUEST_CHANGES, posted after its latest APPROVE and its latest escalation. When a review would request changes and
   the pull request has two such rounds (`MAX_ROUNDS`), or its head already had an escalation, the review is a COMMENT
-  instead: its first lines name the heads where changes were requested, say the items go to the owner and that pr-watch
-  holds the pull request until released, and then list the blockers and concerns as a REQUEST_CHANGES would. The review
-  keeps `escalated` with those heads. The pass holds the pull request in `pr-hold`'s file, once per head, with the
-  reason `for the owner: changes were requested at <n> earlier heads; review <id> at <sha12> lists the items`; its line
-  starts `held: for the owner`. The action list gives that move to `owner` (decide the items, then `pr-hold --release`),
-  and the notify push sends that need, not `merge-ready`. After a release rounds count afresh from the escalation. An
-  escalated COMMENT dismisses no earlier REQUEST_CHANGES, since its blockers may stand; only a review that finds none
-  standing dismisses.
+  instead: its first lines name the heads where changes were requested and say the items go to the owner, and then list
+  the blockers and concerns as a REQUEST_CHANGES would. The review keeps `escalated` with those heads. pr-watch places
+  no hold: it reads and reviews every new head as it does any other, and rounds count afresh from the escalation, so a
+  pull request gets at most two rounds of requested changes before each COMMENT. An escalated COMMENT dismisses no
+  earlier REQUEST_CHANGES, since its blockers may stand; only a review that finds none standing dismisses.
+- **The owner's one stop is the merge.** When the head has the reviewer account's APPROVE, every check passed and
+  GitHub's `auto_merge` on the pull request is empty, the pass's line ends `; ready: manual merge (auto-merge not
+  set)`. The action list gives that item to `owner` (merge it) and the notify push sends it once per head as
+  `merge-ready`. An approved head with auto-merge set, or with a check not passed, is on `checks` and sends nothing.
 
 A delta read costs its replies' text, at most 20,000 characters. A concern answered with a wrong citation rests until
 its lines or the cited lines change; the row names the reply, so a reviewer can reopen it. The match is textual: a reply
@@ -156,7 +159,7 @@ shown. This supersedes ADR-0013's concern hold for labeled pull requests and its
   full read merged in, or a changed file read in part gets its own COMMENT and full read before any concern reaches the
   owner. A full read by hand that leaves concerns standing is still refused. Re-reads stay: an author's reply to the
   owner's COMMENT gets a re-read of its concerns, and a re-read that refutes them all approves. Refutations by hand and
-  the strong model for these reads are unchanged, as is the third-round hold (ADR-0034).
+  the strong model for these reads are unchanged, as is the third-round escalation (ADR-0034).
 
 A labeled pull request with no standing blocker never gets REQUEST_CHANGES; its concerns wait on the owner, and a
 COMMENT does not approve, so the merge still waits for an approval. An owner's COMMENT dismisses earlier REQUEST_CHANGES
@@ -232,3 +235,50 @@ trap. A finding like that cannot be acted on and costs the author a round.
   `sr3` and `ld9` for reads in flight.
 
 `review_rules` `r12`; `second_read` `sr4`; `large_diff_read` `ld10`.
+
+## ADR-0092: After the First Posted Review, Every Concern Is a Follow-Up
+
+Status: Accepted
+Date: 2026-12-14
+
+Each push to a pull request got a fresh read, and a read finds concerns in code the author already answered or the
+first review already raised. Held concerns made a later review a COMMENT, or on a `safety` or `abi` pull request a hold
+for the owner, round after round, with no blocker behind them.
+
+- **The rule.** Once a pull request has a posted review at any head, every concern at a later head, new or repeated
+  (a stood earlier finding included), is a follow-up row with the reason "a concern after the first posted review does
+  not hold this one". It posts under "Follow-ups (these do not hold this review):" (ADR-0036), and a row the last review
+  already kept is counted, not listed again. A concern the other follow-up rules already name keeps its own reason. A blocker a check, a hosted check or a hand
+  check kept as a concern is one too, so a later head's review holds only blockers.
+- **What stays.** The first review keeps its concerns as before. A blocker holds as before, and so does an unverified
+  finding. A read with no blocker then takes the no-concern path: it approves, and on a `safety` or `abi` pull request
+  no concern is left to go to the owner (ADR-0035), so the read approves when every changed file was read in full. A
+  concern confirmed by hand still goes to the owner.
+- **Where.** `pr_rules.apply` decides it from the pull request's other records, so the posting, the re-read and the
+  unanswered check all see the same view. `pr_records` lives in `pr_rules` and `pr_review` re-exports it.
+
+`review_rules` `r13`.
+
+## ADR-0093: Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts
+
+Status: Accepted
+Date: 2026-12-14
+
+On a 74-file pull request, four full reads over four pushes each left 13 to 17 of the same files (the last in path
+order, a verification folder) unnamed or in part, and no posted review said so: a blocker's REQUEST_CHANGES and an
+escalated COMMENT replace the reason that names unread files, and the full-read rule of ADR-0013 runs only for a COMMENT
+held for files in part. A finding in those files surfaced only at the fifth head.
+
+- **Order.** A full read's payload carries `first`: the changed files no earlier read of the pull request read in full,
+  or that a push changed since, in diff order. The board writes the diff with those files ahead of the rest (a part
+  split follows that order too), so each push's read covers what the last ones left. A read whose files all count as
+  covered, or none, has no `first`.
+- **Follow-up read.** A done full read that left files unread (and on a `safety` or `abi` pull request in part) gets one
+  read limited to those files before its review posts, reusing the full-read machinery (`whole`, merged by
+  `pr_pair.view`); pr-watch waits for it. A file read in full by either counts as read. A failed or refused follow-up
+  read posts nothing more: the review posts from the first read.
+- **The body.** A review whose read still has changed files not named as read says so, listing them (at most 20), unless
+  its reason already does; a read with a blocker or an escalated COMMENT included. With no blocker such a read is a
+  COMMENT, as before.
+
+The kind moves to `ld11` (the board keeps `ld10`); `review_rules` `r14`.

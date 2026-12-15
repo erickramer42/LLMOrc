@@ -36,10 +36,32 @@ import diff_reader
 from diff_reader import diff_paths
 from tasks import board_split, board_worktrees, kinds
 from tasks.board_files import _deny, _index_context, _read_diff, _Sources
-from tasks.board_records import (CLAIM_WORKTREE, CLAIMED, DONE, FAILED, FINISHED, OPEN, POSTED_BY_PR, RETRY,
-                                 STAMP, WITHDRAWN, TaskError, _bundle, _claim_order, _claims_row,
-                                 _diff_stats, _finished_utc, _holds_row, _may_claim, _notes,
-                                 _patterns, _since, _spec, _stale_read, _view)
+from tasks.board_records import (
+    CLAIM_WORKTREE,
+    CLAIMED,
+    DONE,
+    FAILED,
+    FINISHED,
+    OPEN,
+    POSTED_BY_PR,
+    RETRY,
+    STAMP,
+    WITHDRAWN,
+    TaskError,
+    _bundle,
+    _claim_order,
+    _claims_row,
+    _diff_stats,
+    _finished_utc,
+    _holds_row,
+    _may_claim,
+    _notes,
+    _patterns,
+    _since,
+    _spec,
+    _stale_read,
+    _view,
+)
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
@@ -140,7 +162,10 @@ class Board:
         claim = task["claim"]
         last = task["attempts"][-1]["submitted_utc"] if task["attempts"] else claim["claimed_utc"]
         try:
-            lease = self._project(task["project"]).lease(claim["worker"])
+            proj = self._project(task["project"])
+            read = POSTED_BY_PR.fullmatch(task["caller"]) and not task.get("pair")
+            lease = (proj.read_lease(claim["worker"]) if read and not task["attempts"]
+                     else proj.lease(claim["worker"]))
         except ProjectError:
             lease = CLAIM_MINUTES
         return datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc) + timedelta(
@@ -226,11 +251,13 @@ class Board:
     # Submitters
 
     def submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli",
-               workers: Optional[List[str]] = None) -> dict:
-        return self._submit(kind, project, commit, payload, caller, workers)
+               workers: Optional[List[str]] = None, ahead: bool = False) -> dict:
+        """Posts a task; one posted ahead is claimed before the reads beside it (_claim_order)."""
+        return self._submit(kind, project, commit, payload, caller, workers, ahead=ahead)
 
     def _submit(self, kind: str, project: str, commit: str, payload, caller: str = "cli",
-                workers: Optional[List[str]] = None, part: Optional[dict] = None) -> dict:
+                workers: Optional[List[str]] = None, part: Optional[dict] = None,
+                ahead: bool = False) -> dict:
         workers = _patterns(workers)
         if kind not in kinds.KINDS:
             raise TaskError(f"no task kind {kind!r}; kinds: {', '.join(kinds.KINDS)}")
@@ -245,7 +272,7 @@ class Board:
             if spec["diff"]:
                 diff, text, changed = _read_diff(proj, payload["base"], full,
                                                  payload.get("whole"), payload.get("deleted"),
-                                                 payload.get("hunks"))
+                                                 payload.get("hunks"), payload.get("first"))
                 cited = list(dict.fromkeys(changed + cited))
             named = proj.matching_rules(cited)
             files = list(dict.fromkeys(cited + list(proj.always) + named))
@@ -265,6 +292,8 @@ class Board:
                          "caller_tokens": None, "claim_chars": 0, "worker_chars": 0}}
         if context:
             task["context"] = context
+        if ahead:
+            task["ahead"] = True
         if proj.comments_forbidden():
             task["comments"] = "forbidden"
         if part:
@@ -318,6 +347,12 @@ class Board:
     def peek(self, task_id: str) -> dict:
         """The task's view, not counted as a fetch of its result."""
         return self._split_view(self._current(task_id))
+
+    def part_activity(self, task_id: str) -> Optional[Tuple[str, int]]:
+        """(when a part of the task's read was last posted, claimed or
+        answered, the lease it is idle for), or None when the task is no
+        part of a split read."""
+        return board_split.activity(self, self._current(task_id))
 
     def sent_item(self, task_id: str, finding: int) -> Optional[dict]:
         """The last item a worker sent for a finding, as sent, checked or not;

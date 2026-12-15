@@ -17,8 +17,17 @@ from typing import Callable, List, Optional, Tuple
 import requests
 
 import gpu_guard
-from config import (CALL_TIMEOUT_S, MAX_INFLIGHT_CALLS, MODELS, NUM_CTX, NUM_PREDICT,
-                    PROVIDERS, REQUEST_TIMEOUT_S, ROLE_PROVIDERS, TEMPERATURE_RETRY)
+from config import (
+    CALL_TIMEOUT_S,
+    MAX_INFLIGHT_CALLS,
+    MODELS,
+    NUM_CTX,
+    NUM_PREDICT,
+    PROVIDERS,
+    REQUEST_TIMEOUT_S,
+    ROLE_PROVIDERS,
+    TEMPERATURE_RETRY,
+)
 
 log = logging.getLogger(__name__)
 

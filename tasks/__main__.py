@@ -8,14 +8,33 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from tasks import (board_handoff, gh_webhook, gh_webhook_service, keeper, main_ci, merge_review, pool_budget, pr_actions, pr_ci, pr_hand_check,
-                   pr_notify, pr_reapprove, pr_review, pr_scorecard, pr_verify, pr_service, pr_watch, profile_init, worker_pool)
+from profiles import ProfileError
+from tasks import (
+    board_handoff,
+    gh_webhook,
+    gh_webhook_service,
+    keeper,
+    main_ci,
+    merge_review,
+    pool_budget,
+    pr_actions,
+    pr_ci,
+    pr_hand_check,
+    pr_notify,
+    pr_reapprove,
+    pr_review,
+    pr_scorecard,
+    pr_service,
+    pr_verify,
+    pr_watch,
+    profile_init,
+    worker_pool,
+)
 from tasks.board import Board, TaskError
 from tasks.board_records import AGING_MINUTES
-from tasks.pr_github import GitHub
 from tasks.kinds import SECOND_READ
+from tasks.pr_github import GitHub
 from tasks.projects import ProjectError, rules_for_paths
-from profiles import ProfileError
 
 
 def _load(path: str):
@@ -102,7 +121,8 @@ def _board_parsers(sub) -> None:
 def _pr_parsers(sub) -> None:
     ps = sub.add_parser("pr-submit", help="Post a read of a pull request's change")
     pv = sub.add_parser("pr-review", help="Post a pull request's checked read as a review")
-    pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files")
+    pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files, "
+                        "or a head the approval carries to across a merge of main")
     for p in (ps, pv, pa):
         p.add_argument("--project", required=True)
         p.add_argument("--pr", type=int, required=True)
@@ -490,6 +510,62 @@ def _hand_check(board: Board, args) -> dict:
                                 args.body_file.read_text(encoding="utf-8"), args.blocker)
 
 
+def _board_command(board: Board, args) -> dict:
+    if args.command == "submit":
+        payload = {"files": args.files, "question": args.question}
+        if args.findings:
+            payload["findings"] = _load(args.findings)
+        if args.base:
+            payload["base"] = args.base
+        if args.pair and args.workers:
+            raise TaskError("--pair names each side's workers; leave out --workers")
+        if args.pair:
+            out = board.submit_pair(args.kind, args.project, args.commit, payload,
+                                    [[w] for w in args.pair], caller=args.caller)
+        else:
+            out = board.submit(args.kind, args.project, args.commit, payload,
+                               caller=args.caller, workers=args.workers)
+    elif args.command == "list":
+        out = {"tasks": board.list(args.state, max(1, args.limit), args.claimable_by,
+                                   args.finished_since, args.poster)}
+    elif args.command == "get":
+        if args.wait:
+            board.wait(args.task_id, args.wait)
+        out = board.get(args.task_id, args.caller_tokens)
+    elif args.command == "reserve":
+        out = {"reserved": [board.reserve(t, args.workers) for t in args.task_ids]}
+    elif args.command == "withdraw":
+        out = _withdraw(board, args.task_ids, args.reason)
+    elif args.command == "claim":
+        out = board.claim(args.task_id, args.worker)
+    elif args.command == "pr-submit":
+        out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None,
+                               fresh=args.fresh)
+    elif args.command.startswith("pr-hand-check"):
+        out = _hand_check(board, args)
+    elif args.command == "pr-reapprove":
+        out = pr_reapprove.reapprove(board, args.project, args.pr)
+    elif args.command == "pr-review":
+        out = pr_review.review(board, args.project, args.pr, wait=args.wait,
+                               confirmed=_confirmed(args.confirmed), comment=args.comment,
+                               require_checks=args.require_checks,
+                               refuted=_confirmed(args.refuted, "--refuted"),
+                               read_by_hand=_read_in_full(args.read_in_full, args.how))
+        out = {**out, "worktrees": pr_review.prune_worktrees(
+            board, pr_review.github_project(board, args.project))}
+    elif args.command == "verify":
+        out = pr_verify.replay(board, args.project, args.task_ids, args.caller)
+    elif args.command == "rules":
+        out = rules_for_paths(args.project, args.paths, board.projects_file)
+    elif args.command == "pr-hold":
+        held = pr_watch.hold(board, args.project, args.pr,
+                             None if args.release else args.reason)
+        out = {"held": {str(n): why for n, why in held.items()}}
+    else:
+        out = board.submit_result(args.task_id, args.worker, _load(args.items), args.note)
+    return out
+
+
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "profile-init":
@@ -546,58 +622,7 @@ def main(argv=None) -> int:
                         + ([pool_budget.describe(pool)] if pool else [])))
         return 0 if actions else 1
     try:
-        if args.command == "submit":
-            payload = {"files": args.files, "question": args.question}
-            if args.findings:
-                payload["findings"] = _load(args.findings)
-            if args.base:
-                payload["base"] = args.base
-            if args.pair and args.workers:
-                raise TaskError("--pair names each side's workers; leave out --workers")
-            if args.pair:
-                out = board.submit_pair(args.kind, args.project, args.commit, payload,
-                                        [[w] for w in args.pair], caller=args.caller)
-            else:
-                out = board.submit(args.kind, args.project, args.commit, payload,
-                                   caller=args.caller, workers=args.workers)
-        elif args.command == "list":
-            out = {"tasks": board.list(args.state, max(1, args.limit), args.claimable_by,
-                                       args.finished_since, args.poster)}
-        elif args.command == "get":
-            if args.wait:
-                board.wait(args.task_id, args.wait)
-            out = board.get(args.task_id, args.caller_tokens)
-        elif args.command == "reserve":
-            out = {"reserved": [board.reserve(t, args.workers) for t in args.task_ids]}
-        elif args.command == "withdraw":
-            out = _withdraw(board, args.task_ids, args.reason)
-        elif args.command == "claim":
-            out = board.claim(args.task_id, args.worker)
-        elif args.command == "pr-submit":
-            out = pr_review.submit(board, args.project, args.pr, pair=args.pair or None,
-                                   fresh=args.fresh)
-        elif args.command.startswith("pr-hand-check"):
-            out = _hand_check(board, args)
-        elif args.command == "pr-reapprove":
-            out = pr_reapprove.reapprove(board, args.project, args.pr)
-        elif args.command == "pr-review":
-            out = pr_review.review(board, args.project, args.pr, wait=args.wait,
-                                   confirmed=_confirmed(args.confirmed), comment=args.comment,
-                                   require_checks=args.require_checks,
-                                   refuted=_confirmed(args.refuted, "--refuted"),
-                                   read_by_hand=_read_in_full(args.read_in_full, args.how))
-            out = {**out, "worktrees": pr_review.prune_worktrees(
-                board, pr_review.github_project(board, args.project))}
-        elif args.command == "verify":
-            out = pr_verify.replay(board, args.project, args.task_ids, args.caller)
-        elif args.command == "rules":
-            out = rules_for_paths(args.project, args.paths, board.projects_file)
-        elif args.command == "pr-hold":
-            held = pr_watch.hold(board, args.project, args.pr,
-                                 None if args.release else args.reason)
-            out = {"held": {str(n): why for n, why in held.items()}}
-        else:
-            out = board.submit_result(args.task_id, args.worker, _load(args.items), args.note)
+        out = _board_command(board, args)
     except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1

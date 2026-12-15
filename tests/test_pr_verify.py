@@ -12,8 +12,8 @@ for p in (TESTS.parent, TESTS):
 from tasks import pool_budget, pr_review, pr_rules, pr_verify, pr_watch, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
-from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
 from test_pr_reread import reply  # noqa: E402
+from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
 from test_worker_pool import LIGHT, NOTE, POOL, STRONG, FakeCli  # noqa: E402
 
 REASON = "tick() stops counting at 10 and drops each later tick."
@@ -75,7 +75,7 @@ class CheckTests(PullTestCase):
         self.assertIn(f"`: holds: check {check} supported it: {REASON}", body)
         review = self.record()["review"]
         self.assertEqual((review["review_rules"], review["checks"][0]["verdict"],
-                          review["checks"][0]["by_quote"]), ("r12", "supported", NEW_LINE))
+                          review["checks"][0]["by_quote"]), ("r15", "supported", NEW_LINE))
 
     def test_a_refuted_or_unclear_blocker_is_kept_as_a_concern_and_never_dropped(self):
         for name in ("refuted", "unclear"):
@@ -201,7 +201,6 @@ class FullReadCheckTests(PullTestCase):
     def full_read_blocker(self):
         read = self.watch().split()[3]
         self.answer(read, [], "Read core/a.cpp (part).")
-        self.assertEqual(self.watch(), f"#5 posted: {COMMENT} at {self.head[:12]}")
         full = self.watch().split()[4]
         self.answer(full, [blocker()])
         line = self.watch()
@@ -215,8 +214,7 @@ class FullReadCheckTests(PullTestCase):
         self.assertEqual(self.watch(), f"#5 waiting: checks {check['task_id']} until "
                                        f"{self.checks()['until_utc']}")
         worker_pool.run_pass(self.board, "demo", run=FakeCli(verdict("refuted")))
-        self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]} "
-                                       f"after full read {full}")
+        self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]}")
         body = self.fake.posted[-1]["body"]
         self.assertNotIn("Blockers:", body)
         self.assertIn(f"kept as a concern: check {check['task_id']} answered refuted", body)

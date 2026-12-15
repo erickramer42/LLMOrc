@@ -9,8 +9,7 @@ import debate
 from mcp_server.jobs import MAX_STARTS, ReviewQueue, versions
 from mcp_server.metrics import Metrics, MetricsEndpoint, attempt_class
 from mcp_server.tokens import TokenStore
-from test_server import (DIFF, ENGINEER_CLEAN, QUOTE, REVIEWER_CLEAN, ServerTestCase,
-                         fake_ollama)
+from test_server import DIFF, ENGINEER_CLEAN, QUOTE, REVIEWER_CLEAN, ServerTestCase, fake_ollama
 
 BLOCKER = {"verdict": "reject", "questions": [], "nits": [], "blockers": [
     {"claim": "memcpy copies msg->len bytes into buf with no bound on its size",
@@ -80,7 +79,7 @@ class DurableJobTests(ServerTestCase):
                 seen = []
 
                 def run(*a, **k):
-                    seen.append(k["resume_rounds"])
+                    seen.append(k["resume_rounds"])  # noqa: B023
                     return {}
                 q = self.queue(run)
                 job = stored_job(**fields)

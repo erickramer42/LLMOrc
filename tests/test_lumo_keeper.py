@@ -14,7 +14,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import keeper, keeper_cdp, keeper_log, keeper_policy as pol  # noqa: E402
+from tasks import keeper, keeper_cdp, keeper_log  # noqa: E402
+from tasks import keeper_policy as pol  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 
 LOG = """\
@@ -83,6 +84,10 @@ class PolicyTest(unittest.TestCase):
             ("no notification after the last tool call holds when the page cannot say",
              snap(events=[ev(1, keeper_log.NOTIFY, ""), ev(2)]), pol.HOLD, "reply-not-finished"),
             ("idle and quiet types the start line", snap(), pol.START_WORKER, "idle"),
+            ("no claim and nothing claimable holds", snap(claimable=False), pol.HOLD, "board-empty"),
+            ("no claim and a claimable task starts the worker", snap(claimable=True), pol.START_WORKER, "idle"),
+            ("no claim and an unreadable board starts the worker", snap(claimable=None), pol.START_WORKER, "idle"),
+            ("a claim stalled past the wait continues on an empty board", snap(claim=claim, claimable=False), pol.CONTINUE, "stalled"),
             ("idle but inside the wait holds", snap(now=T0 + timedelta(minutes=2)), pol.HOLD, "waiting"),
             ("a claim stalled past the wait continues", snap(claim=claim, reply_text="I read two files."), pol.CONTINUE, "stalled"),
             ("a claim inside the stall wait holds", snap(claim=claim, now=T0 + timedelta(minutes=8)), pol.HOLD, "waiting"),
@@ -233,7 +238,8 @@ class FakeDriver:
 
 
 class FakeBoard:
-    def __init__(self, folder, claimed_at=None, worker="stdio-ab12"):
+    def __init__(self, folder, claimed_at=None, worker="stdio-ab12", open_tasks=1):
+        self.open_tasks = open_tasks
         self.dir = Path(folder) / "tasks"
         self.dir.mkdir(exist_ok=True)
         self.released = []
@@ -243,7 +249,12 @@ class FakeBoard:
             (self.dir / "task_20261213_000000_aaaaaa.json").write_text(
                 json.dumps({"claim": {"claimed_utc": claimed_at.strftime("%Y-%m-%dT%H:%M:%SZ")}}), encoding="utf-8")
 
-    def list(self, state=None, limit=20):
+    def list(self, state=None, limit=20, worker=None):
+        if state == "open":
+            self.probed = worker
+            if self.open_tasks is None:
+                raise TaskError("unreadable")
+            return [{"task_id": f"task_open_{i}"} for i in range(min(self.open_tasks, limit))]
         return self.rows
 
     def release(self, task_id, reason):
@@ -303,6 +314,20 @@ class KeeperPassTest(unittest.TestCase):
         self.assertEqual(k.run_once().reason, "min-gap")
         self.assertEqual(len(self.actions(store)), 2)
         self.assertEqual(len(self.calls), 1)
+
+    def test_an_empty_board_holds_the_start_line_and_an_unreadable_one_does_not(self):
+        rows = [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")]
+        for name, open_tasks, action in (("empty", 0, pol.HOLD), ("claimable", 1, pol.START_WORKER),
+                                         ("unreadable", None, pol.START_WORKER)):
+            with self.subTest(name):
+                board = FakeBoard(self.folder, open_tasks=open_tasks)
+                k, store = self.make(board, rows)
+                d = k.run_once()
+                self.assertEqual(d.action, action)
+                self.assertEqual(board.probed, "stdio-")
+                if action == pol.HOLD:
+                    self.assertEqual(d.reason, "board-empty")
+                    self.assertEqual(self.calls, [])
 
     def test_a_stalled_claim_gets_the_line_of_the_replys_class(self):
         claimed = self.now - timedelta(minutes=40)
@@ -389,6 +414,20 @@ class KeeperPassTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertTrue(self.actions(store2)[-1]["dry_run"])
         self.assertEqual(store2.load().get("actions", []), [])
+
+    def test_a_pass_that_raises_logs_one_hold_row_acts_on_nothing_and_the_watch_goes_on(self):
+        class Broken(FakeBoard):
+            def list(self, state=None, limit=20, worker=None):
+                raise KeyError("split")
+
+        k, store = self.make(Broken(self.folder), [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")])
+        k.watch(passes=3)
+        self.assertEqual(self.calls, [])
+        rows = self.actions(store)
+        self.assertEqual([(r["action"], r["reason"]) for r in rows], [("hold", "pass-error")])
+        self.assertIn("KeyError", rows[0]["error"])
+        k.board = FakeBoard(self.folder)
+        self.assertEqual(k.run_once().action, pol.START_WORKER)
 
     def test_a_page_error_is_logged_and_still_counts_toward_the_cap(self):
         k, store = self.make(FakeBoard(self.folder), [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")])

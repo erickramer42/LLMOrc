@@ -13,8 +13,7 @@ for p in (TESTS.parent, TESTS):
 
 import debate  # noqa: E402
 import indexer  # noqa: E402
-from tasks import (pool_budget, pr_actions, pr_github, pr_review, pr_service, pr_watch,  # noqa: E402
-                   tribunal_worker, worker_pool)
+from tasks import pool_budget, pr_actions, pr_github, pr_review, pr_service, pr_watch, tribunal_worker, worker_pool  # noqa: E402
 from tasks.board import OPEN, TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
