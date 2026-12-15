@@ -12,7 +12,7 @@ A decision is an entry in an area file under this folder. A new ADR is an entry 
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, and describes another codebase as a profile.
+How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, and describes another codebase as a profile.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
@@ -23,6 +23,7 @@ How this repository records decisions, checks its comments and Markdown, lints i
 - Project Profiles (0016)
 - A Drafted Profile in One Command (0051)
 - Ruff Lints the Python in CI (0099)
+- One Switch Stops Every Outward Write (0103)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

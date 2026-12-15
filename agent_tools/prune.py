@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_tools import lane_config, lane_status, owner
+from tasks import stop_writes
 from tasks.board import records_dir
 
 MAX_PULLS = 1000
@@ -242,6 +243,7 @@ def describe(answer: Plan, apply: bool = False) -> list[str]:
 
 def apply(answer: Plan, run=None) -> tuple[list[str], int]:
     """Tags, removes each tree and deletes each branch plan() marked, the tree read clean again first and git's own checks on (no force); the result lines and the number that failed."""
+    stop_writes.check("prune apply", answer.project)
     run = run or subprocess.run
     done, failed = [], 0
     for item in (i for i in answer.items if i.act):

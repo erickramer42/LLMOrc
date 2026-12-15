@@ -1,6 +1,6 @@
 # Repo Process
 
-How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, and describes another codebase as a profile.
+How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, and describes another codebase as a profile.
 
 ## ADR-0067: ADRs Are Entries in Area Files, and One Check Accepts Both Forms
 
@@ -160,3 +160,19 @@ Date: 2026-12-14
 - **Hits.** A closure over a loop variable that runs inside its own iteration carries `# noqa: B023`; every other hit is fixed. Import sorting moves imports only within a block, never across code; the one import-time side effect, `tests/support.py` turning the GPU guard off, is read at call time, so the order does not matter.
 - **Model-facing text.** A fix never changes a prompt, template, layer note, fixture snippet, MCP tool docstring or a test input copied from a record. A rule that would is ignored for that file in `per-file-ignores`. The debate fingerprint and the pinned prompt tests show the output unchanged.
 - **Adding a rule.** Add it to `select` or drop it from `ignore`, run `ruff check .`, fix the behavior-neutral hits in their own mechanical commit and ignore the rest per file. A ruff upgrade is a pin change in `requirements-dev.txt` with its new hits handled the same way.
+
+## ADR-0103: One Switch Stops Every Outward Write
+
+Status: Accepted
+Date: 2026-12-15
+
+A file `STOP_WRITES` in the records directory stops every outward write at once; `STOP_WRITES.<project>` stops one project's. Reads, board work and local files keep running. `python -m tasks stop-writes on|off|status [--project P] [--reason TEXT]` and the `stop_writes` MCP tool (`off` needs an admin token over HTTP) set and clear it; a file is also set by hand.
+
+- **One function at each write site.** `tasks/stop_writes.check(site, project, repo)` is the first line of the function that makes the write, never a caller's: `GitHub._api` for every method but GET (reviews, dismissals, reruns, comments), `GitHub.remove_label`, `pr_notify.send` (session messages, the CI and conflict notices), the fix-pr and main-conflict and restack pushes, restack's pull request, prune's apply (worktree removals, branch deletes and tags) and the keeper's click, type and new-chat. The keeper also reads the switch as its own kill file, so it holds instead of failing a pass.
+- **A refusal sends nothing and marks nothing failed.** `WritesStopped` is an `OSError`, so every send path already treats it as unsent and tries again next pass. pr-watch turns it into the pull request's step line `writes stopped: <why>` and goes on reading; infra rerun drops the rerun so it is tried again after the switch is off; approve_at_green returns a callback, never an approval. A refusal is logged once per site and reason change, to the log and to `stop_writes.log` in the records directory.
+- **Scope.** A write that names a repository is stopped by the global file or its project's file; a repository no project names is stopped by any project's file. A write with neither (a session message, the keeper) answers to the global file alone.
+- **Fail closed.** A records directory or a switch file that exists but cannot be read counts as stopped. A records directory that does not exist has no switch set.
+- **Coverage.** A test greps the code for pushes, REST methods other than GET, `gh` writes, branch deletes, keyboard and click calls and pipe writes, and fails on a function that makes one and holds no `stop_writes.check`; another table calls each site with the switch on and expects no `gh`, `git push` or CDP call.
+- **What it does not stop.** Model calls, which read; the scratch checkouts a read makes and removes; pr-watch's own board and record files.
+
+A write added later takes its guard in the same function, or the coverage test fails with the line to fix.

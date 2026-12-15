@@ -17,10 +17,19 @@ from pydantic import BaseModel, Field
 
 from adjudication import MAX_REPRO_COMMAND, MAX_REPRO_CWD
 from mcp_server.board_code import BoardCode
-from mcp_server.guard import STDIO_CALLER, STDIO_WORKER, current_caller, current_transport, note_audit
+from mcp_server.guard import (
+    STDIO_CALLER,
+    STDIO_WORKER,
+    current_admin,
+    current_caller,
+    current_transport,
+    note_audit,
+)
+from tasks import stop_writes as switch
 from tasks.kinds import EARLIER_VERDICTS, MAX_FINDINGS, MAX_NOTE, MAX_TEXT, SEVERITIES, VERDICTS
 
 MAX_PATHS = 500
+NAMED = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
 WORKER_NAME = re.compile(rf"(?:{STDIO_CALLER}-)?([A-Za-z0-9][A-Za-z0-9._-]{{0,39}})")
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False,
@@ -184,6 +193,26 @@ def register(server: MCPServer, code: BoardCode) -> None:
         caller, sent = _worker(worker), [_fields(i) for i in items]
         return await _run(code, lambda b: b.board.submit_result(task_id, caller, sent, note))
 
+    @server.tool(annotations=WRITES)
+    async def stop_writes(mode: Literal["on", "off", "status"] = "status", project: str = "",
+                          reason: str = "") -> dict[str, Any]:
+        """Stop every outward write of this server's tools (reviews posted to GitHub,
+        pushes, labels, the keeper's typing, session messages) or allow them again;
+        reads keep running. mode on stops all writes, or one project's when project
+        is given; off allows them again and needs an admin token; status lists the
+        switches set. reason is kept with the switch."""
+        if mode == "off" and not current_admin.get():
+            raise ToolError("stop_writes off needs an admin token")
+        project = project.strip() or None
+        if project is not None and not NAMED.fullmatch(project):
+            raise ToolError("project is a project name")
+
+        def step(b):
+            root = b.board.dir.parent
+            if mode == "status":
+                return {"switches": switch.status(root)}
+            return {"result": switch.set_switch(mode == "on", project, reason.strip()[:200], root)}
+        return await _run(code, step)
 
     @server.tool(annotations=NAMES)
     async def new_worker_name() -> dict[str, str]:

@@ -3,6 +3,7 @@
 from typing import Callable, Dict, List, Optional
 
 from agent_tools import ci
+from tasks import stop_writes
 from tasks.board import TaskError
 from tasks.pr_github import PASSED_CHECKS, GitHub
 
@@ -90,7 +91,7 @@ def try_rerun(gh: GitHub, reran: Dict[str, int], newest: List[dict], save: Calla
         try:
             gh.rerun_failed(r["id"])
             started.append(r)
-        except TaskError:
+        except (TaskError, stop_writes.WritesStopped):
             del reran[str(r["id"])]
     if len(started) < len(runs):
         save()

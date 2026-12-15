@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tasks import pr_hand_check, pr_notify  # noqa: E402
+from tasks import pr_hand_check, pr_notify, stop_writes  # noqa: E402
 from tasks.board import Board, _now  # noqa: E402
 from tasks.pr_github import TOKEN_VAR, Checks, GitHub  # noqa: E402
 from tasks.pr_review import (  # noqa: E402
@@ -210,6 +210,8 @@ def run(board: Board, project: str, number: int, checked: str, body_file: Path,
         return approve(board, project, number, checked, body, gh, wait, errors)
     except CallBack as exc:
         return Outcome("callback", f"#{number}: {exc}")
+    except stop_writes.WritesStopped as exc:
+        return Outcome("callback", f"#{number}: not approved, {exc}")
     except Exception as exc:
         return Outcome("callback", f"#{number}: {type(exc).__name__}: {exc}")
 

@@ -12,7 +12,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import keeper_cdp, keeper_log, keeper_policy, keeper_shortcut
+from tasks import keeper_cdp, keeper_log, keeper_policy, keeper_shortcut, stop_writes
 from tasks.board import STAMP, Board, TaskError
 from tasks.keeper_policy import Claim, Decision, Policy, Snapshot
 
@@ -217,6 +217,7 @@ class Driver:
             page.close()
 
     def click(self, selector: str) -> bool:
+        stop_writes.check("keeper click")
         page = self._page()
         try:
             return bool(selector and page.evaluate(keeper_cdp.click_script(selector)))
@@ -224,6 +225,7 @@ class Driver:
             page.close()
 
     def type(self, line: str, presses: int) -> None:
+        stop_writes.check("keeper type")
         page = self._page()
         try:
             keeper_cdp.type_line(page, self.cfg.input_selector, line, presses)
@@ -231,6 +233,7 @@ class Driver:
             page.close()
 
     def new_chat(self) -> None:
+        stop_writes.check("keeper new-chat")
         page = self._page()
         try:
             keeper_cdp.new_chat(page, self.cfg.new_chat_selector, self.cfg.new_chat_url)
@@ -263,7 +266,8 @@ class Keeper:
         return keeper_policy.NO_PORT if self.deps.process_running(self.cfg.process_name) else keeper_policy.GONE
 
     def _killed(self) -> bool:
-        return _path(self.cfg.kill_switch).is_file() if self.cfg.kill_switch else (self.store.dir / "STOP").is_file()
+        stop = _path(self.cfg.kill_switch).is_file() if self.cfg.kill_switch else (self.store.dir / "STOP").is_file()
+        return stop or stop_writes.reason(records=self.board.dir.parent) is not None
 
     def snapshot(self, state: dict, now: datetime) -> Snapshot:
         events = keeper_log.parse(keeper_log.tail_text(_path(self.cfg.log)), self.cfg.notify_module, self.cfg.log_timezone)
@@ -330,7 +334,7 @@ class Keeper:
         self.store.log({"utc": now.strftime(STAMP), "action": d.action, "reason": d.reason, "key": d.key,
                         "line": d.line, "class": d.reply_class, "release": d.release,
                         "dry_run": self.dry_run, **({"error": error} if error else {})})
-        if not self.dry_run:
+        if not self.dry_run and not (error or "").startswith("WritesStopped"):
             self._record(state, d, now)
         state["last_reason"] = d.reason
         self.store.save(state)

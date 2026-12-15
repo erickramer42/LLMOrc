@@ -30,6 +30,7 @@ from tasks import (
     pr_watch,
     profile_init,
     services_install,
+    stop_writes,
     worker_pool,
 )
 from tasks.board import Board, TaskError
@@ -273,7 +274,23 @@ def _hand_off(board: Board, args) -> int:
     return 0
 
 
+def _stop_writes(args) -> int:
+    try:
+        if args.mode == "status":
+            print(chr(10).join(stop_writes.status()))
+        else:
+            print(stop_writes.set_switch(args.mode == "on", args.project, args.reason or ""))
+    except OSError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    return 0
+
+
 def _session_parsers(sub) -> None:
+    sw = sub.add_parser("stop-writes", help="Stop or allow every outward write at once (ADR-0103)")
+    sw.add_argument("mode", choices=["on", "off", "status"])
+    sw.add_argument("--project", help="stop or allow this project alone; without it, every project")
+    sw.add_argument("--reason", help="text kept in the switch file and shown with each refused write")
     ni = sub.add_parser("pr-notify-inbox",
                         help="Save this agent session's messaging socket for pr-watch")
     ni.add_argument("--project", required=True)
@@ -585,6 +602,9 @@ def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "profile-init":
         return _profile_init(args)
+
+    if args.command == "stop-writes":
+        return _stop_writes(args)
 
     board = Board()
     if args.command == "pr-watch":

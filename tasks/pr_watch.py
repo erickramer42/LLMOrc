@@ -22,6 +22,7 @@ from tasks import (
     pr_review,
     pr_settle,
     pr_verify,
+    stop_writes,
 )
 from tasks.board import CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError
 from tasks.pr_carry import NoCarry
@@ -79,6 +80,8 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
             step = _step(board, proj, gh, pull, held, drafts)
         except (TaskError, ProjectError) as exc:
             step = f"error: {exc}"
+        except stop_writes.WritesStopped as exc:
+            step = f"writes stopped: {exc}"
         lines.append(f"#{pull['number']} {step}")
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
@@ -157,6 +160,8 @@ def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = N
             step = _step(board, proj, gh, pull, held, drafts)
         except (TaskError, ProjectError) as exc:
             step = f"error: {exc}"
+        except stop_writes.WritesStopped as exc:
+            step = f"writes stopped: {exc}"
         lines.append(f"#{number} {step}")
     return lines + _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
 
@@ -166,6 +171,8 @@ def _closed_labels(board: Board, proj: Project, gh: GitHub) -> List[str]:
         return pr_labels.closed(board, proj, gh)
     except TaskError as exc:
         return [f"error: labels on closed pull requests: {exc}"]
+    except stop_writes.WritesStopped as exc:
+        return [f"writes stopped: {exc}"]
 
 
 def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],

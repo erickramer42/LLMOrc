@@ -7,6 +7,7 @@ from collections import Counter
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 from urllib.parse import quote
 
+from tasks import stop_writes
 from tasks.board import TaskError
 
 TOKEN_VAR = "LLMORC_GH_TOKEN"
@@ -136,6 +137,8 @@ class GitHub:
         return out.stdout or b""
 
     def _api(self, path: str, method: str = "GET", body: Optional[dict] = None):
+        if method != "GET":
+            stop_writes.check(f"github {method}", repo=self.repo)
         args = ["-X", method, f"repos/{self.repo}/{path}"]
         data = None
         if body is not None:
@@ -228,6 +231,7 @@ class GitHub:
 
     def remove_label(self, number: int, label: str) -> None:
         """Takes the label off the pull request; one already gone is no error."""
+        stop_writes.check("github DELETE label", repo=self.repo)
         out = self._call(["-X", "DELETE",
                           f"repos/{self.repo}/issues/{number}/labels/{quote(label, safe='')}"])
         detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]

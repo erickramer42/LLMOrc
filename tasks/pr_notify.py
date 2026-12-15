@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from tasks import pr_actions
+from tasks import pr_actions, stop_writes
 from tasks.board import STAMP, Board
 from tasks.projects import ProjectError, projects_path
 
@@ -68,7 +68,8 @@ def texts(token: str, contents: List[str]) -> bytes:
 
 
 def send(address: str, data: bytes) -> None:
-    """Writes the bytes over one connection and closes it; raises OSError."""
+    """Writes the bytes over one connection and closes it; raises OSError (WritesStopped while the switch is on)."""
+    stop_writes.check("notify send")
     if os.name == "nt":
         with open(address, "r+b") as pipe:
             pipe.write(data)

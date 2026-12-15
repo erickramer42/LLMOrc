@@ -640,7 +640,7 @@ def restack_command(args) -> int:
         gh = ci.Gh(proj.github)
         plan = restack.build(str(proj.root), gh, proj.github, args.branch, args.onto, args.name, "origin")
         if args.apply and plan.tip:
-            plan.pushed = restack.push(str(proj.root), plan, "origin")
+            plan.pushed = restack.push(str(proj.root), plan, "origin", proj.github)
             try:
                 plan.opened = restack.open_pull(proj.github, plan) if plan.old else ""
             except restack.RestackError as exc:
