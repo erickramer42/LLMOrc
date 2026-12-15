@@ -29,7 +29,12 @@ git holds the old text. Measurements live in `measurements*.md` as
 - **Registration.** A measurement's `Registered:` sha is not a full sha, is not
   a commit, or is not an ancestor of HEAD (`git merge-base --is-ancestor`).
   That commit is the proof the prediction came before the first sample, so the
-  CI jobs that run the tests fetch full history.
+  CI jobs that run the tests fetch full history. A registration is two commits:
+  the prediction with `Registered: pending`, then the commit that fills in the
+  first commit's full sha. The pre-commit hook runs `adr_check.py --staged`,
+  where a line reading exactly `Registered: pending` passes and every other
+  check is unchanged; without `--staged` (CI), pending fails and the message
+  says to fill in the registration commit's full sha before pushing.
 - **Index.** A numbered file lacks its table row, an area file lacks its
   section, an entry lacks its bullet, or an index row, section or bullet names
   something that does not exist. A row's Status matches the file's.

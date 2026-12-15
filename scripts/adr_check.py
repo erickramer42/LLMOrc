@@ -13,6 +13,7 @@ SUPERSEDED = re.compile(r"^Status: Superseded by (ADR-\d{4}\b.*)$", re.MULTILINE
 STATUS = re.compile(r"^Status: (.+?)\s*$", re.MULTILINE)
 REGISTERED = re.compile(r"^Registered: (\S+)\s*$", re.MULTILINE)
 SHA = re.compile(r"[0-9a-f]{40}")
+PENDING = "pending"
 ENTRY = re.compile(r"^## (ADR-\d{4}|M-\d{2,}): .+$", re.MULTILINE)
 ROW = re.compile(r"^\| \[(\d{4})\]\(([^)]*)\) \|.*\| ([^|]*?) \|$", re.MULTILINE)
 SECTION = re.compile(r"^## \[[^\]]+\]\(([^)]*)\)\s*$")
@@ -114,12 +115,16 @@ def git_status(root: Path, *args) -> int:
         return 128
 
 
-def measurement_problems(root: Path) -> list:
+def measurement_problems(root: Path, staged: bool = False) -> list:
     out = []
     for ident, name, text in measurements(root):
         found = REGISTERED.search(text)
         sha = found.group(1) if found else ""
-        if not SHA.fullmatch(sha):
+        if sha == PENDING:
+            if not staged:
+                out.append(f"{ident} in {name} is `Registered: {PENDING}`: fill in the registration "
+                           f"commit's full sha before pushing")
+        elif not SHA.fullmatch(sha):
             out.append(f"{ident} in {name} has no `Registered: <full sha>` line: add the 40-character "
                        f"sha of the commit that put its prediction in before the first sample")
         elif git_status(root, "cat-file", "-e", f"{sha}^{{commit}}") != 0:
@@ -200,13 +205,15 @@ def index_problems(root: Path) -> list:
     return numbered_index_problems(root, rows) + area_index_problems(root, sections)
 
 
-CHECKS = (number_problems, status_problems, supersede_problems, measurement_problems, index_problems)
+CHECKS = (number_problems, status_problems, supersede_problems, index_problems)
 
 
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    staged = "--staged" in args
+    args = [a for a in args if a != "--staged"]
     root = Path(args[0]) if args else Path(__file__).resolve().parent.parent
-    problems = [p for check in CHECKS for p in check(root)]
+    problems = [p for check in CHECKS for p in check(root)] + measurement_problems(root, staged)
     for problem in problems:
         print(problem)
     if problems:
