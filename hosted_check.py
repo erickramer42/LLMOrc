@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 import config
+import step_journal
 from adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS
 
 HOSTED_CHECK_VERSION = "hc1"
@@ -110,6 +111,13 @@ def run_cli(system: str, user: str) -> dict:
         Path(t.name).unlink(missing_ok=True)
 
 
+def decided(row: object, text: str) -> bool:
+    """A row of this version for this finding that holds an answer, the only kind a journal replays."""
+    return (isinstance(row, dict) and row.get("version") == HOSTED_CHECK_VERSION
+            and row.get("blocker") == text and row.get("verdict") in ANSWERS
+            and isinstance(row.get("demoted"), bool) and not row.get("error"))
+
+
 def settings() -> dict:
     return {"version": HOSTED_CHECK_VERSION, "command": config.HOSTED_CHECK_COMMAND,
             "cap_usd": config.HOSTED_CHECK_CAP_USD, "timeout_s": config.HOSTED_CHECK_TIMEOUT_S}
@@ -120,11 +128,12 @@ class Checker:
     blocker's row, so a blocker raised again costs nothing."""
 
     def __init__(self, cap_usd: Optional[float] = None, runner: Optional[Runner] = None,
-                 spent_usd: float = 0.0):
+                 spent_usd: float = 0.0, journal: Optional[step_journal.Journal] = None):
         self.cap = config.HOSTED_CHECK_CAP_USD if cap_usd is None else cap_usd
         self.runner = runner or run_cli
         self.spent = spent_usd
         self.rows: Dict[Tuple[str, str], dict] = {}
+        self.journal = journal
 
     def _call(self, system: str, user: str) -> dict:
         if self.spent >= self.cap:
@@ -149,9 +158,25 @@ class Checker:
     def check(self, text: str, diff: str, pack: str) -> dict:
         key = (text, hashlib.sha256((diff + "\0" + pack).encode("utf-8")).hexdigest())
         if key not in self.rows:
-            self.rows[key] = self._check(text, diff, pack)
+            self.rows[key] = self._journaled(text, diff, pack)
             return self.rows[key]
         return {**self.rows[key], "cached": True, "calls": 0, "cost_usd": 0.0, "secs": 0.0}
+
+    def _journaled(self, text: str, diff: str, pack: str) -> dict:
+        """The row kept for this finding under the same check version, command, prompt and
+        input when it holds a verdict, replayed with no call; else the check, kept when it
+        holds a verdict (ADR-0110)."""
+        if self.journal is None:
+            return self._check(text, diff, pack)
+        step = step_journal.digest(HOSTED_CHECK_VERSION, config.HOSTED_CHECK_COMMAND,
+                                   system_prompt(diff, pack), finding_msg(text))
+        kept = self.journal.get("hosted_check", step, lambda r: decided(r, text))
+        if kept is not None:
+            return {**kept, "replayed": True, "calls": 0, "cost_usd": 0.0, "secs": 0.0}
+        row = self._check(text, diff, pack)
+        if decided(row, text):
+            self.journal.put("hosted_check", step, row)
+        return row
 
     def _check(self, text: str, diff: str, pack: str) -> dict:
         system, mat, user = system_prompt(diff, pack), material(diff, pack), finding_msg(text)

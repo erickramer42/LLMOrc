@@ -198,6 +198,7 @@ The guardrails applied to findings that did not come from a debate (other review
 - A Hosted Check of Each Stored Blocker, Off by Default (0091)
 - Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0097)
 - A Blocker May Carry a Repro the Board Runs at the Head, in Shadow (0105)
+- A Paid Multi-Step Job Keeps a Step Journal and Replays the Steps That Match (0110)
 
 ## [Measurements 1 to 12](measurements-01-12.md)
 
