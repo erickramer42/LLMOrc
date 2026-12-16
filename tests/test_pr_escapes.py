@@ -70,6 +70,11 @@ class EscapeTests(unittest.TestCase):
         self.assertEqual(got[1], [self.fix_a, self.fix_c])
         self.assertEqual(got[2], [])
 
+    def test_each_candidate_names_the_paths_whose_lines_blame_to_the_pull_request(self):
+        got = pr_escapes.candidate_paths(self.proj, "main", [1, 3])
+        self.assertEqual(got[1], {self.fix_a: {"a"}, self.fix_c: {"a"}})
+        self.assertEqual(got[3], {self.fix_c: {"c"}, self.fix_rm: {"c"}})
+
     def test_a_merge_commit_pull_request_owns_its_branch_commits(self):
         self.assertEqual(self.found([3])[3], [self.fix_c, self.fix_rm])
 

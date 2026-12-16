@@ -191,6 +191,17 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     hl = sub.add_parser("health", help="Is the review loop working: each service's last pass, the reads waiting, "
                                        "the keeper STOP, the pool budget and the holds; exit 0 OK, 1 WARN, 2 FAIL")
     hl.add_argument("--project", help="the projects.json project (default: the one with github)")
+    gr = sub.add_parser("grades", help="One quality grade per area from the stored records and git, fixed "
+                                       "thresholds, no model: blockers refuted or dropped, escape candidates, "
+                                       "churn and reverts; --explain AREA lists the records and commits")
+    gr.add_argument("--project", help="the projects.json project (default: the one with github)")
+    gr.add_argument("--since", metavar="YYYY-MM-DD", help="local date the window starts (default: window_days ago)")
+    gr.add_argument("--ref", default="origin/main", help="the branch whose log is graded (default: origin/main)")
+    gr.add_argument("--config", metavar="FILE", help="thresholds, areas and window (default: agent_tools/grades.json)")
+    gr.add_argument("--explain", metavar="AREA", help="list the records and commits behind one area's numbers")
+    gr.add_argument("--write", nargs="?", const="", metavar="FILE",
+                    help="also write the rows as JSON (default: grades/<project>.json beside the records)")
+    gr.add_argument("--no-fetch", action="store_true", help="skip git fetch of the ref (offline)")
     rm = sub.add_parser("rules-map", help="Every rule in the project's agent doc and rules folder and what enforces it: "
                                           "list shows each rule's enforcer, check exits 1 on a rule with no entry or a "
                                           "prose entry with no reason")
