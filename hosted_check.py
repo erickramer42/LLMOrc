@@ -1,4 +1,4 @@
-"""The hosted check of a stored blocker (ADR-0091): one headless CLI call per blocker, tools off; the debate and the board's pull request step share it, and no other module here starts a hosted model."""
+"""The hosted check of a stored blocker (ADR-0091): one headless CLI call per blocker, tools off; the debate and the board's pull request step share it; besides the worker pool, only the verifier of ADR-0111 starts another."""
 
 import hashlib
 import json

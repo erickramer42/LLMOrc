@@ -29,6 +29,10 @@ SCRIPTS = {
                "'CUDA_VISIBLE_DEVICES', 'KEPT']\n"
                "print(json.dumps({k: os.environ.get(k) for k in keys}))\n"),
     "where.py": "import os\nprint(os.getcwd())\n",
+    "loop.py": ("import http.server, threading, urllib.request\n"
+                "srv = http.server.HTTPServer(('127.0.0.1', 0), http.server.SimpleHTTPRequestHandler)\n"
+                "threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
+                "print(urllib.request.urlopen(f'http://127.0.0.1:{srv.server_port}/', timeout=10).status)\n"),
     "sub/inner.py": "import os\nprint(os.path.basename(os.getcwd()))\n",
 }
 RULE = ReproRule(allow=(("python",),), build=(("python", "ok.py"),), timeout_s=30)
@@ -188,6 +192,10 @@ class EnvironmentTests(RunnerCase):
         self.assertEqual(seen, {"GH_TOKEN": None, "LLMORCH_X": None, "LLMORC_GH_TOKEN": None,
                                 "PYTHONPATH": None, "HTTP_PROXY": "http://127.0.0.1:9",
                                 "CUDA_VISIBLE_DEVICES": "-1", "KEPT": "yes"})
+
+    def test_a_test_s_own_loopback_server_is_reached_past_the_dead_proxy(self):
+        got = self.run_it("python loop.py")
+        self.assertEqual((got["status"], got["log_tail"].split()[-1]), (repro_runner.PASSES, "200"), got)
 
 
 class BuildTests(RunnerCase):

@@ -1,0 +1,220 @@
+{
+ "measurement": "M-58",
+ "ref": "39a2d18b2d030bec6eed1c3dedc711f96e029d27",
+ "after": "2026-11-21T00:00:00",
+ "rule": "Non-merge commits reachable from ref with a committer date after 2026-11-20 (local) that change a .py file under tasks/, agent_tools/ or mcp_server/, are no commit the corpus names (a fixture's commit or base, or a known bug's fix), and own no line that a later non-merge commit with a fix subject removes or changes (git blame at the fix's parent); the 10 with the fewest changed lines (added plus removed, all files) over 20, ties by committer date then sha.",
+ "buggy": [
+  {
+   "head": "0ddc342",
+   "fixture": "checks_rerun_0ddc342",
+   "subject": "feat(tasks): re-approve fix commits that touch only concern files",
+   "known_bugs": [
+    {
+     "id": "check_runs_stale_counted",
+     "file": "tasks/pr_review.py",
+     "summary": "GitHub.checks reads only the first 100 check runs and counts every run of a name, so an older failed run that a rerun superseded still blocks the re-approval, and runs past the first page are never seen.",
+     "fixed_by": "3567775"
+    },
+    {
+     "id": "fix_base_latest_posted",
+     "file": "tasks/pr_review.py",
+     "summary": "_fix_base takes the first approval, latest posted first, that the new head descends from, not the nearest earlier head by commits, so the concern files are read from the wrong approval.",
+     "fixed_by": "f31c1fa"
+    }
+   ]
+  },
+  {
+   "head": "3567775",
+   "fixture": "check_name_key_3567775",
+   "subject": "fix(pr-review): count only the newest check run of each name and read every page of check runs",
+   "known_bugs": [
+    {
+     "id": "check_runs_name_collision",
+     "file": "tasks/pr_review.py",
+     "summary": "_check_runs keeps the newest run per (app slug, name), so a same-named job in another workflow supersedes a failing run and hides its failure.",
+     "fixed_by": "1eb3a10"
+    }
+   ]
+  },
+  {
+   "head": "f0ffa5a",
+   "fixture": "job_finish_race_f0ffa5a",
+   "subject": "feat(mcp): resume review jobs after a restart and serve metrics",
+   "known_bugs": [
+    {
+     "id": "finish_visible_before_metrics",
+     "file": "mcp_server/jobs.py",
+     "summary": "_finish marks the job finished and wakes waiters before on_finish records its metrics, so a caller that saw the job finish can read metrics that do not hold it yet.",
+     "fixed_by": "a2c2a40"
+    }
+   ]
+  },
+  {
+   "head": "b137430",
+   "fixture": "audit_after_response_b137430",
+   "subject": "feat(mcp): serve over HTTP with scoped tokens, limits and an audit log",
+   "known_bugs": [
+    {
+     "id": "refusal_logged_after_response",
+     "file": "mcp_server/guard.py",
+     "summary": "HttpRefusals writes the audit line only after the wrapped app returns, so a client holds the 401, 403 or 421 before the refusal is in the audit log, and an error or disconnect in between loses the line.",
+     "fixed_by": "47fb730"
+    }
+   ]
+  },
+  {
+   "head": "a7b04a3",
+   "fixture": "escape_window_a7b04a3",
+   "subject": "feat(tasks): list later fix commits that touch an approved pull request lines as escape candidates (ADR-0068)",
+   "known_bugs": [
+    {
+     "id": "window_start_by_commit_time",
+     "file": "tasks/pr_escapes.py",
+     "summary": "candidates starts the window at the merge with the smallest commit time, which is not the oldest on the first-parent line when commits are rebased or clocks skew, so fixes before or after the true start are listed or missed.",
+     "fixed_by": "711adce"
+    }
+   ]
+  },
+  {
+   "head": "f839c50",
+   "fixture": "watch_withdraw_f839c50",
+   "subject": "feat(tasks): watch open pull requests and take each one's next safe step",
+   "known_bugs": [
+    {
+     "id": "held_prs_keep_old_reads",
+     "file": "tasks/pr_watch.py",
+     "summary": "_step returns for a held or draft pull request before _withdraw_superseded runs, so the reads posted at its older heads stay open.",
+     "fixed_by": "2132906"
+    }
+   ]
+  },
+  {
+   "head": "c95a5e5",
+   "fixture": "delta_plan_c95a5e5",
+   "subject": "feat(pr-review): end review churn with delta re-reads and follow-up rows",
+   "known_bugs": [
+    {
+     "id": "delta_of_nothing",
+     "file": "tasks/pr_rules.py",
+     "summary": "plan chooses a delta read when the new head changes nothing since the last read's head, so the worker is handed an empty diff instead of a full read.",
+     "fixed_by": "dd10eec"
+    },
+    {
+     "id": "last_read_tie",
+     "file": "tasks/pr_rules.py",
+     "summary": "plan picks the last reviewed read by posted_utc alone, a one-second stamp, so two reviews posted in the same second choose either as the delta's base.",
+     "fixed_by": "6e80220"
+    }
+   ]
+  },
+  {
+   "head": "206b1ff",
+   "fixture": "import_lock_206b1ff",
+   "subject": "feat(board): reload changed board code in the server, board b10",
+   "known_bugs": [
+    {
+     "id": "swap_without_import_lock",
+     "file": "mcp_server/board_code.py",
+     "summary": "load_fresh pops the board modules from sys.modules, imports a copy and restores the old ones without holding the import lock, so another thread importing in that window binds the fresh or a half-built copy.",
+     "fixed_by": "1e2f37c"
+    }
+   ]
+  },
+  {
+   "head": "d27ac60",
+   "fixture": "settle_watch_d27ac60",
+   "subject": "feat(scripts): approve_at_green approves a hand-checked head once its checks pass (ADR-0044)",
+   "known_bugs": [
+    {
+     "id": "settle_watches_once",
+     "file": "scripts/approve_at_green.py",
+     "summary": "settle takes one gh pr checks --watch --fail-fast, and one more only for a merged head, so a head whose checks are still queued or running after it, or that returned at the first failure, is read as not settled.",
+     "fixed_by": "db48f57"
+    }
+   ]
+  },
+  {
+   "head": "a5a39c4",
+   "fixture": "local_hook_a5a39c4",
+   "subject": "feat(agent_tools): chain a foreign pre-push hook as pre-push.local and default the hook to the installing checkout (ADR-0078)",
+   "known_bugs": [
+    {
+     "id": "local_hook_skipped_unless_executable",
+     "file": "agent_tools/precheck_hook.py",
+     "summary": "The generated hook runs pre-push.local only when it passes [ -x ], so a file that cannot execute is skipped silently and the push goes through without the foreign hook's checks.",
+     "fixed_by": "41818fe"
+    }
+   ]
+  }
+ ],
+ "clean_counts": {
+  "commits": 491,
+  "python": 265,
+  "corpus": 25,
+  "fixed": 104,
+  "small": 10
+ },
+ "clean_eligible": 126,
+ "clean": [
+  {
+   "head": "7a3c4de3c9569e2e9e06a7080218de543367e561",
+   "subject": "fix(tasks): count pending checks and name only the failed ones",
+   "changed_lines": 23,
+   "time": 1796313355
+  },
+  {
+   "head": "d1c3ca11cee88406b55d48c0026ada8eb444ff38",
+   "subject": "fix(tracing): export the newest reviewed head of a pull request (ADR-0010)",
+   "changed_lines": 24,
+   "time": 1797200000
+  },
+  {
+   "head": "d71d09854ad541181b68014ce91ee9735923df4f",
+   "subject": "fix(tasks): refuse a submission with no checkout at its commit",
+   "changed_lines": 26,
+   "time": 1796093417
+  },
+  {
+   "head": "fb16e0a856e3edc3cce70db26c4b44fd1013bda3",
+   "subject": "fix(fix-pr): read the four-column known-flakes form (ADR-0060)",
+   "changed_lines": 29,
+   "time": 1797112770
+  },
+  {
+   "head": "9b39009e42a221749b3b14758e31a0f97ad6e9a5",
+   "subject": "fix(agent-tools): prune tags a detached leftover's unpushed tip before removing it",
+   "changed_lines": 30,
+   "time": 1797322486
+  },
+  {
+   "head": "2a83fb95141066b64f68aea9eba3b8217aa02fad",
+   "subject": "fix(gh-webhook): log the forwarder output before the usage text, with the fix for a stale hook",
+   "changed_lines": 33,
+   "time": 1797295472
+  },
+  {
+   "head": "dd83cebd57471255d3dcda45853f8853204f39a3",
+   "subject": "fix(restack): keep new work when the branch merged a squashed head",
+   "changed_lines": 33,
+   "time": 1797299398
+  },
+  {
+   "head": "e54bc23299775148049bc2e6d5129727b6c6b799",
+   "subject": "fix(tasks): read every attempt's note for the files it names",
+   "changed_lines": 34,
+   "time": 1796271048
+  },
+  {
+   "head": "bed341fc9ba3dc0c1ae2d8fb0923fc2cb039dfe8",
+   "subject": "fix(gh_webhook): default to port 8775, the MCP server holds 8765, and name --port when the port is taken (ADR-0085)",
+   "changed_lines": 37,
+   "time": 1797138894
+  },
+  {
+   "head": "aa602e8e3769bb0f15d5bb028f72b74f09ce9587",
+   "subject": "fix(tasks): read a claim's own worktree when the checkout at its commit has changes to its files (ADR-0075)",
+   "changed_lines": 39,
+   "time": 1797046106
+  }
+ ]
+}

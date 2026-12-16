@@ -1,6 +1,6 @@
 # Review Pipeline Checks
 
-The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker with its shadows on cheap routes. The models and the adjudication rules are in [review-pipeline.md](review-pipeline.md).
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker with its shadows on cheap routes, and the commands run at a head: a blocker's repro and the executable verifier of a change. The models and the adjudication rules are in [review-pipeline.md](review-pipeline.md).
 
 ## ADR-0005: Checking Other Reviewers' Findings
 
@@ -152,7 +152,7 @@ A blocker is demonstrable when one command fails at the head because of its defe
 
 - **Shape.** `repro` is `{command, cwd?}`: a one-line command and a folder relative to the repository root. It is optional on a blocker of `large_diff_read` (`ld12`; the board keeps `ld11`) and of the tribunal reviewer (prompt `v11.2-blocker-repro`, kept beside the blockers as `blocker_repros`; the pool's prompt is `wp7`). A malformed repro is dropped and the blocker stands as before. No check reads it, and the judge reads a blocker as if it had none, so `JUDGE_VERSION` stays; the tribunal worker sends it on with the blocker it reads back.
 - **Rule.** A project's `repro` in projects.json gives `allow` (command prefixes, matched by tokens), `build` (prefixes that also need a quiet GPU), `timeout_s` (120), `pass_s` (300, the runs one pr-watch pass starts) and `per_head` (5). A command that does not start with an allowed prefix, has shell syntax, or names a folder outside the repository is `refused` and never started. The allowlist bounds the entry points only: an allowed test command runs the pull request's own code, so it names what the project runs on any head.
-- **Runner.** `repro_runner.run(project, rule, head, command, cwd)` makes a worktree at the head, runs the argument list with no shell and removes the worktree, and gives `fails` (nonzero exit), `passes`, `timeout`, `refused` or `error`, with the exit, the last 4,000 characters of output, the wall time and `network`. It never raises. The environment drops secrets and the Python path, points proxies nowhere and hides the GPU; a Linux host with `unshare` also gives it no network (`netns`, else `env`). A build command runs inside the GPU guard of ADR-0088 without waiting, and a busy GPU is a `refused` with `retry`. M-58's verifier reuses it.
+- **Runner.** `repro_runner.run(project, rule, head, command, cwd)` makes a worktree at the head, runs the argument list with no shell and removes the worktree, and gives `fails` (nonzero exit), `passes`, `timeout`, `refused` or `error`, with the exit, the last 4,000 characters of output, the wall time and `network`. It never raises. The environment drops secrets and the Python path, points proxies nowhere (loopback bypasses them, so a test's own local server answers) and hides the GPU; a Linux host with `unshare` also gives it no network (`netns`, else `env`). A build command runs inside the GPU guard of ADR-0088 without waiting, and a busy GPU is a `refused` with `retry`. M-58's verifier reuses it.
 - **pr-watch.** After a pass's steps, each open head's done reads give their blockers' repros, run once each under `per_head` and `pass_s`; an `error` or a busy refusal is tried at most three times. The rows are kept in the head's record under `repro` and appended to `worker_pool/<project>.repros.jsonl` beside the board; a failure in either is the entry's `error`.
 
 ## ADR-0110: A Paid Multi-Step Job Keeps a Step Journal and Replays the Steps That Match
@@ -171,3 +171,18 @@ A corpus run is hundreds of samples and a debate with the hosted check is a call
 - **Versions.** No prompt, template or judge changes, so `PROMPT_VERSION` and `JUDGE_VERSION` stay.
 
 **Costs.** A journal file grows by one line a step and is deleted by hand. The hosted command's model is whatever the command names: a model chosen outside the command is not in the hash.
+
+## ADR-0111: An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears
+
+Status: Accepted
+Date: 2026-12-15
+
+A reading of a change can be wrong where running it is not. The verifier (kind `verify_run`, `tasks/verify_run.py`) runs a head and answers `PASS` or `FAIL` from exit codes alone. Nothing reads its answer yet: it becomes an approval gate only if M-58 clears its registered bar.
+
+**Decision.**
+
+- **Stages.** Through the runner of ADR-0105, the verifier runs `python -m unittest discover` for each test file or folder `agent_tools affected` names for the head's own commit. When all of them pass, one headless worker gets the change's subject line and diff in a worktree made at the head and writes one unittest test of the behavior the subject states, at `tests/test_verify_probe.py`. The runner then runs that file alone in a fresh worktree at the head, so no other edit of the worker's counts. A failing test ends the run before the worker.
+- **Verdict.** `PASS` only when every stage ran and every run exits 0. A failed run is `FAIL`; a timeout, a runner error, a refusal, a worker error or no probe is a `FAIL` listed in the row's `infra`. The worker's own words are kept as `result` and never read for the verdict.
+- **Worker.** `LLMORCH_VERIFY_COMMAND` names the worker's headless command (a JSON list, one element holding `{system_file}`, where the command reads its instructions from); it takes the subject and the diff on stdin, runs with tools in the worktree and prints the CLI's JSON result. Unset, no call is made and the run is a `FAIL` in `infra`. M-58's is a headless `--model sonnet` call with the tools Read, Grep, Glob, Write, Edit and Bash, Bash allowed only for `python -m unittest`, no MCP server or setting source, and a spend cap per call. The call has 20 minutes. Its environment is the runner's (no secrets, no Python path, no GPU, proxies pointing nowhere) with the hosts in `LLMORCH_VERIFY_PASS_HOSTS` let past the proxy, so the call reaches the model and a test it runs reaches nothing else; no variable of a parent session passes. Its instructions are versioned (`vr1`). It is the one module besides `hosted_check.py` and the worker pool that starts a hosted model.
+- **Runner.** The runner of ADR-0105 gives a worktree context (`repro_runner.worktree`, removed with whatever was written in it) and writes given files into its worktree before the command (`files`); a path outside the tree is an error.
+- **Measurement.** `eval_harness/m58_heads.py` picks M-58's clean heads by its registered rule and writes them with the corpus's buggy heads to `docs/fixtures/m58_heads.json`; `eval_harness/m58_verify.py` runs the verifier once at each head with no row yet, starting no run once the rows' spend reaches a cap ($40 by default), and scores the rows against the registered ship rule.
