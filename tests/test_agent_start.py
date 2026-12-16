@@ -30,7 +30,11 @@ def commit(cwd, name: str) -> str:
     Path(cwd, name).write_text(name, encoding="utf-8")
     git(cwd, "add", name)
     git(cwd, "commit", "-qm", name)
-    return git(cwd, "rev-parse", "--short=8", "HEAD")
+    sha = git(cwd, "rev-parse", "--short=8", "HEAD")
+    while not start_notes.SHA.fullmatch(sha):
+        git(cwd, "commit", "-q", "--amend", "-m", f"{name} {sha}")
+        sha = git(cwd, "rev-parse", "--short=8", "HEAD")
+    return sha
 
 
 def gh_says(states: dict, code: int = 0):
