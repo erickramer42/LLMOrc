@@ -282,7 +282,7 @@ once as `#<n> <head8> | merge-ready: approved and green | <pass line>`.
   with `If-None-Match` set to the last ETag, kept with its runs in `<name>.ci_runs.json` (a 304 reuses them). A waiter's
   runs are the newest of each workflow at its commit, or its `run_id` alone. Once each has completed it sends `CI <run
   ids> <branch>@<sha12>: green` or `: red: <failed jobs>` (`run <id> <conclusion>` for a failed run with no failed job),
-  and the waiter leaves, so each result goes once; a failed run whose jobs were all canceled sends nothing and waits on (stale after 12 hours). A red whose failed jobs are all infra is first rerun as ADR-0082
+  and the waiter leaves, so each result goes once; a failed run whose jobs were all canceled is told once as not judged and waited on (stale after 12 hours), red as `jobs canceled twice` when a rerun's attempt does the same. A red whose failed jobs are all infra is first rerun as ADR-0082
   says (`reran` in `<name>.ci_runs.json`); the waiter stays, and a red result reads `: red after one infra rerun: <jobs>`.
 - A later line for the same branch at another commit drops the earlier, and so does a run at another commit created
   after every run at the waiter's commit and after it registered; neither sends. A commit with no run yet is not dropped

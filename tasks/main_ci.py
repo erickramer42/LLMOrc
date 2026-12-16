@@ -17,6 +17,7 @@ LOG_TRIES = 3
 CATCH_UP = 5
 UNDECIDED = {"cancelled"}
 JOBS_CANCELLED = "jobs_cancelled"
+CANCELED_TWICE = "jobs_cancelled_twice"
 MARKS_KEPT = 200
 GREEN, RED = pr_ci.GREEN, pr_ci.RED
 
@@ -78,7 +79,9 @@ def streak(runs: List[dict]) -> Tuple[Optional[Tuple[str, str, List[dict]]], Opt
 
 def mark(gh: GitHub, state: dict, runs: List[dict]) -> List[dict]:
     """The runs with each failed run whose jobs were all canceled concluded
-    JOBS_CANCELLED; a run whose jobs cannot be read stays failed."""
+    JOBS_CANCELLED, or CANCELED_TWICE on a rerun's attempt (a job that hit its
+    timeout reads the same, so a repeat is red); a run whose jobs cannot be
+    read stays failed."""
     seen = state.setdefault("jobs_cancelled", {})
     out = []
     for r in runs:
@@ -90,7 +93,8 @@ def mark(gh: GitHub, state: dict, runs: List[dict]) -> List[dict]:
                 except TaskError:
                     seen[key] = None
             if seen[key]:
-                r = {**r, "conclusion": JOBS_CANCELLED}
+                twice = pr_ci.repeated([r])
+                r = {**r, "conclusion": CANCELED_TWICE if twice else JOBS_CANCELLED}
         out.append(r)
     for key in [k for k, v in seen.items() if v is None]:
         del seen[key]
@@ -152,7 +156,8 @@ def red_text(gh: GitHub, sha: str, newest: List[dict], rerun: bool = False) -> T
         source = "a push with no pull request" + (f" ({title})" if title else "")
     jobs = red_jobs(gh, newest)
     lines, unread = excerpts(gh, jobs)
-    note = f", {infra_rerun.NOTE}" if rerun else ""
+    note = (f", {infra_rerun.NOTE}" if rerun else "") + (
+        ", jobs canceled twice" if any(r.get("conclusion") == CANCELED_TWICE for r in newest) else "")
     return (f"main red from {sha[:12]}, merged in {source}{note}: " + "; ".join(lines), unread,
             signature(jobs, lines))
 

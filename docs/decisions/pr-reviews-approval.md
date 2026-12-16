@@ -105,7 +105,7 @@ main is also told to the project's session, so a green or red there never waits 
   `<name>.main_ci.lock`. It asks for `actions/runs?branch=main&event=push&per_page=100` with the last ETag, kept with
   the runs in `<name>.main_ci.json`; a 304 asks nothing more. Each commit's runs are the newest of each workflow there,
   and commits are ordered by their earliest run. A commit is decided once every run has finished and none was canceled
-  (a later push cancels an earlier one's run, which says nothing of the code); it is red when any run did not pass, but a failed run whose jobs were all canceled is no red and decides nothing.
+  (a later push cancels an earlier one's run, which says nothing of the code); it is red when any run did not pass, but a failed run whose jobs were all canceled is no red and decides nothing until a rerun's attempt does the same, then it is red naming the jobs (a job that hits its timeout reads so).
 - **A red streak** starts when the latest decided commit is red and the last one seen was green, or none was seen. Its
   first red commit is the oldest red one after the last green one the runs reach. One line goes to the project's
   `notify.inbox_file`: `main red from <sha12>, merged in #<n> <title>: <job>: <first line>; ...`, naming the pull

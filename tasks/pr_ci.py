@@ -174,7 +174,14 @@ def _name(w: dict) -> str:
     return f"{w['branch']}@{w['sha'][:12]}"
 
 
-def text(w: dict, verdict: str, runs: List[dict], failed: Dict[int, List[str]], rerun: bool = False) -> str:
+def repeated(runs: List[dict]) -> bool:
+    """True when a run that did not pass is a rerun's attempt."""
+    return any(r.get("conclusion") not in PASSED_CHECKS and int(r.get("run_attempt") or 1) >= 2
+               for r in runs)
+
+
+def text(w: dict, verdict: str, runs: List[dict], failed: Dict[int, List[str]], rerun: bool = False,
+         twice: bool = False) -> str:
     ids = ",".join(str(r["id"]) for r in runs) or "none"
     if verdict == GREEN:
         return f"CI {ids} {_name(w)}: green"
@@ -182,7 +189,8 @@ def text(w: dict, verdict: str, runs: List[dict], failed: Dict[int, List[str]], 
         return f"CI {ids} {_name(w)}: no finished run in {WAIT_HOURS} h; no longer waited on"
     jobs = [j for r in runs if r["id"] in failed
             for j in (failed[r["id"]] or [f"run {r['id']} {r['conclusion']}"])]
-    return f"CI {ids} {_name(w)}: red{' ' + infra_rerun.NOTE if rerun else ''}: {', '.join(jobs)}"
+    note = (" " + infra_rerun.NOTE if rerun else "") + (", jobs canceled twice" if twice else "")
+    return f"CI {ids} {_name(w)}: red{note}: {', '.join(jobs)}"
 
 
 def _runs(gh: GitHub, branch: str, cache: dict) -> List[dict]:
@@ -279,7 +287,14 @@ def send_copies(fallback: Optional[Path], copies: List[str]) -> Tuple[List[str],
 
 
 def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], now: datetime,
-            reran: Dict[str, int], save: Callable[[], None]) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
+            reran: Dict[str, int], save: Callable[[], None], told: Optional[Dict[str, int]] = None,
+            pending: Optional[Dict[int, str]] = None) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
+    """Each waiter kept, each (waiter, text) to send and each line to log. A
+    failed run whose jobs were all canceled is told once as not judged and
+    waited on; as an attempt of a rerun it is red. A told key is added to told
+    and to pending under its waiter's id, for the caller to undo when unsent."""
+    told = {} if told is None else told
+    pending = {} if pending is None else pending
     keep, outbox, lines = [], [], []
     for w in waiters:
         runs = branches.get(w["branch"])
@@ -301,13 +316,21 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             keep.append(w)
             lines.append(f"error: ci: jobs of {_name(w)}: {exc}")
             continue
-        if verdict == RED and undecided(chosen, jobs):
+        failed = {rid: [j["name"] for j in js] for rid, js in jobs.items()}
+        twice = verdict == RED and undecided(chosen, jobs) and repeated(chosen)
+        if verdict == RED and undecided(chosen, jobs) and not twice:
+            ids = ",".join(str(r["id"]) for r in chosen)
+            key = f"{_name(w)}:{ids}"
+            if key not in told:
+                told[key] = 1
+                pending[id(w)] = key
+                names = ", ".join(n for rid in failed for n in failed[rid])
+                outbox.append((w, f"CI {ids} {_name(w)}: jobs canceled, not judged: {names}"))
             if now - _registered(w) < timedelta(hours=WAIT_HOURS):
                 keep.append(w)
                 continue
             verdict = STALE
-        failed = {rid: [j["name"] for j in js] for rid, js in jobs.items()}
-        outbox.append((w, text(w, verdict, chosen, failed, infra_rerun.after(reran, chosen))))
+        outbox.append((w, text(w, verdict, chosen, failed, infra_rerun.after(reran, chosen), twice)))
     return keep, outbox, lines
 
 
@@ -348,18 +371,23 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
             except TaskError as exc:
                 lines.append(f"error: ci: runs of {branch}: {exc}")
         reran = {str(k): int(v) for k, v in (state.get("reran") or {}).items()}
+        told = {str(k): 1 for k in (state.get("told") or [])}
+        told_now: Dict[int, str] = {}
         keep, outbox, settled = _settle(gh, waiters, branches, now(), reran, lambda: write_file(
-            state_file, json.dumps({**state, "reran": reran}, indent=2)))
+            state_file, json.dumps({**state, "reran": reran}, indent=2)), told, told_now)
         made: List[str] = []
         sent, unsent, why = deliver(outbox, fallback, made)
         copies, copy_why = send_copies(fallback, pending + made)
         why = why or copy_why
         lines += settled + sent + ([why] if why and why != state.get("unsent") else [])
+        for w in unsent:
+            told.pop(told_now.get(id(w), ""), None)
         left = {id(w) for w in keep + unsent}
         kept = [w for w in waiters if id(w) in left]
         tail = where.read_text(encoding="utf-8")[len(raw):] if where.is_file() else ""
         write_file(where, "".join(json.dumps(w, separators=(",", ":")) + "\n"
                               for w in kept) + tail)
         write_file(state_file, json.dumps({"branches": cache, "unsent": why or None,
-                                           "copies": copies, "reran": reran}, indent=2))
+                                           "copies": copies, "reran": reran,
+                                           "told": list(told)[-COPIES_KEPT:]}, indent=2))
     return lines

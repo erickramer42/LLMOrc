@@ -354,15 +354,18 @@ class CanceledJobsTests(MainCiTestCase):
         self.gh.jobs[12], self.gh.logs = jobs, {501: LOG, 503: LOG, 504: LOG}
         self.gh.rerun_refused = True
 
-    def test_a_failed_run_whose_jobs_were_all_canceled_is_no_red_until_the_rerun_decides(self):
+    def test_a_failed_run_whose_jobs_were_all_canceled_is_no_red_until_it_repeats(self):
         self.red([job(501, "macos-smoke", "cancelled")])
         self.assertEqual(self.poll(), [f"sent: main green at {A[:12]}"])
         self.assertEqual((self.sent, main_ci.red_on_main(self.board, "demo")), ([f"main green at {A[:12]}"], None))
-        for attempt in (2, 3):
-            self.gh.runs[1] = dict(run(12, B, 2, "failure"), run_attempt=attempt)
-            self.assertEqual((self.poll(), main_ci.red_on_main(self.board, "demo")), ([], None))
-        self.gh.runs[1] = dict(run(12, B, 2), run_attempt=4)
-        self.assertEqual(self.poll(), [f"sent: main green at {B[:12]}"])
+        self.assertEqual((self.poll(), main_ci.red_on_main(self.board, "demo")), ([], None))
+        self.gh.runs[1] = dict(run(12, B, 2, "failure"), run_attempt=2)
+        got = self.poll()
+        self.assertTrue(got[0].startswith(f"sent: main red from {B[:12]}"), got)
+        self.assertIn(", jobs canceled twice: macos-smoke", got[0])
+        self.assertEqual(main_ci.red_on_main(self.board, "demo")["sha"], B)
+        self.gh.runs[1] = dict(run(12, B, 2), run_attempt=3)
+        self.assertEqual(self.poll(), [f"sent: main green again at {B[:12]} (red from {B[:12]})"])
 
     def test_a_failed_job_or_a_timeout_beside_canceled_jobs_is_red(self):
         sibling = dict(run(14, B, 3, "failure", flow=2), run_attempt=1)
