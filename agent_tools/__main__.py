@@ -41,6 +41,7 @@ from agent_tools import (  # noqa: E402
     owner,
     precheck,
     precheck_hook,
+    preland,
     prs,
     prune,
     prune_install,
@@ -923,7 +924,7 @@ def dispatch(args) -> int:
             "flake-history": flake_history_command, "restack": restack_command,
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
-            "precheck": precheck_command, "owner": owner_command, "adr-next": adr_next_command,
+            "precheck": precheck_command, "pre-land": lambda a: preland.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
             "round": round_command, "turn": turn_command}[args.command](args)
 

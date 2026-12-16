@@ -18,6 +18,20 @@ A pull request that falls behind main is brought up to date by a merge of main. 
 
 Replayed on 27 Havne merges that conflicted in `CHANGELOG.md` (2026-12-06), the union equals the committed resolution byte for byte in 22; in one it differs only in where a new bullet sits; two put a pair in markers; one is refused (both sides changed the text above Unreleased); in one it keeps a head bullet's edit where the committed merge kept the base text. The similarity threshold is a guess checked only on that replay: a pair it misses lands as two bullets, a pair it invents lands in markers, which a person sees. Havne's changelog fragments (one file per pull request) stop new changelog conflicts; the union serves branches that still edit `CHANGELOG.md`.
 
+## ADR-0113: Pre-Land: Precheck Against the Trunk, Then the Merge's Conflicts Rebuilt
+
+Status: Accepted
+Date: 2026-12-15
+
+A lane that merges the trunk into its branch before landing resolves conflicts by hand, and a resolution that compiles on one side only is found by CI a cycle later. `python -m agent_tools pre-land [--base origin/main] [--project P] [--repo R] [--compile-db F]` runs before the project's land script and does what the lane would otherwise run by hand; it never pushes, polls, waits or merges (the land script owns the push and the CI callback).
+
+- **Precheck first.** `precheck` of `<base>..HEAD` with the open-claims note (ADR-0078). Its selection takes the cited-tests job's docs map steps too (its selftest, lint and `gaps --baseline`, the docs gaps check). A failed precheck skips the rest: fix it first.
+- **The merge.** The newest first-parent merge in the range whose merged side the base holds is the branch's last merge of the trunk; a merge of another branch, or one reached only through it, is not. Its conflicted files are recomputed with `git merge-tree --write-tree --name-only` on its two parents (no ref, no index). No merge, or a clean one, rebuilds nothing.
+- **The rebuild.** Files the `skip` globs name (default `*.md`, `docs/*`) need no build. The rest run the `preland` section of the profile's `lanes.json`: `build`, then `test` with `{ctest}`, the `affected` regex of the cases the conflicted files name at HEAD (pytest ids are listed, not run). With `target_args`, each file's CMake target is read from the compile database (`--compile-db`, else `precheck.compile_db`; a header through the sources including it) and `target_args` repeat per target; one file with no target builds everything. `{main}`, `{tree}` and `{tmp}` expand in commands and `env`; `timeout_s` caps each step (3,600). A project with conflicted build inputs and no `preland` section fails, naming the fix.
+- **Exit.** 0 when every check passes, 1 when one fails (a failed build skips the cases), 2 when the checkout or config cannot be read. A failure shows the step's exit and last 12 lines.
+
+Havne's profile builds and tests the app through the linux skill's script from the main checkout, the worktree synced to its own WSL folder. Tests build real repositories with a conflicted merge of the trunk: the merge found and a side merge ignored, the conflicted files, a clean merge, placeholders and env, targets from a compile database (an `output` field and a `-o` in a command), the whole-build fallback, a failed build or case, skip-only conflicts, no config, a failed precheck and each refused config; each was seen to fail with its code removed.
+
 ## ADR-0058: A Pull Request's Fix Plan, Dry Run First
 
 Status: Superseded by ADR-0059 in its read-only rule, for --apply; the rest stands

@@ -59,6 +59,14 @@ jobs:
       - name: Refuse a doc link to a missing file or heading
         run: python3 -P scripts/docs_only.py lint
 
+      - name: Refuse a docs map entry that points nowhere or a surface no entry maps
+        run: |
+          python3 -P scripts/docs_map.py selftest
+          python3 -P scripts/docs_map.py lint
+
+      - name: Refuse a new ADR, address scheme, command, ABI function or fragment no doc covers
+        run: python3 -P scripts/docs_map.py gaps --baseline
+
 
   workflow-check:
     needs: scope

@@ -174,6 +174,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch and plan a release.
 
 - A Merge's Conflicts, Dry-Run (0047)
+- Pre-Land: Precheck Against the Trunk, Then the Merge's Conflicts Rebuilt (0113)
 - A Pull Request's Fix Plan, Dry Run First (0058)
 - A Pull Request's Fix, Applied (0059)
 - Restacking a Branch After Its Parent Squash-Merged (0061)

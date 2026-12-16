@@ -232,6 +232,14 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     tu.add_argument("--result", help="write sha, tree, dirty, mode, status, rc and steps here, key=value a line")
     tu.add_argument("extra", nargs=argparse.REMAINDER, help="-- then arguments added to each command, or "
                                                             "--run's command")
+    pl = sub.add_parser("pre-land", help="Before a land: precheck against the trunk, then the branch's last merge "
+                                          "of it rebuilt (its conflicted files' targets, through the project's "
+                                          "build command) and the cases those files name run; never pushes")
+    pl.add_argument("--base", default="origin/main", help="the trunk ref (default origin/main)")
+    pl.add_argument("--project", help="the projects.json project (default: the one with github)")
+    pl.add_argument("--repo", help="the checkout to land (default: the one here, else the project's root)")
+    pl.add_argument("--compile-db", help="a compile_commands.json naming each source's target (default: the "
+                                         "project's lanes.json precheck.compile_db)")
     an = sub.add_parser("adr-next", help="The next free ADR number: the highest on main or claimed by an open "
                                          "pull request's diff, plus one, and who claims which")
     an.add_argument("--project", help="the projects.json project (default: the one with github)")

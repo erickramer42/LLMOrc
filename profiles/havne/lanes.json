@@ -79,5 +79,25 @@
         }
       }
     }
+  },
+  "preland": {
+    "build": [
+      "bash",
+      "{main}/.claude/skills/linux/linux.sh",
+      "build",
+      "app"
+    ],
+    "test": [
+      "bash",
+      "{main}/.claude/skills/linux/linux.sh",
+      "test",
+      "app",
+      "-R",
+      "'{ctest}'"
+    ],
+    "env": {
+      "HAVNE_WSL_SRC": "$HOME/src/{tree}"
+    },
+    "timeout_s": 3600
   }
 }

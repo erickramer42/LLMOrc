@@ -19,7 +19,7 @@ TREES = ("build-tidy-qt", "build-tidy")
 DATABASE = "compile_commands.json"
 VENV_TIDY = ("build-tidy-venv/Scripts/clang-tidy.exe", "build-tidy-venv/bin/clang-tidy")
 SELECT = (("scope", "docs_size.py"), ("scope", "filelength_check.py"), ("cited-tests", "docs_lint.py"),
-          ("cited-tests", "docs_only.py"), ("workflow-check", "comment_check.py"))
+          ("cited-tests", "docs_only.py"), ("cited-tests", "docs_map.py"), ("workflow-check", "comment_check.py"))
 SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx")
 HEADER_EXT = (".h", ".hh", ".hpp", ".hxx")
 MAX_PER_HEADER = 12
