@@ -197,3 +197,43 @@ another file (README.md) or one whose check failed. It passed." Workers end in 5
 
 Decision: under 0.2, so no approval gate and no Havne pilot. The verifier stays built and off; a rerun waits for a design that
 reaches the cases a subject leaves unstated, registered on its own.
+
+## M-59: Unslop's Code Patterns on Merged Commits, False-Hit Rate
+
+Status: Registered 2026-12-16; not yet sampled.
+Registered: pending
+
+Question: which of `agent_tools unslop`'s code patterns (ADR-0121) hit lines a reviewer would leave alone less than one time in ten, so
+that they may run by default? Ten patterns: five rules, each in Python and in C and C++. The code under test is `6f86bc3`; no pattern is
+tuned during the measurement, and a pattern that fails is rewritten and measured again under its own registration.
+
+Sample: for each of Havne and this repository, the newest 50 non-merge commits reachable from `origin/main` (Havne at
+`92241c6c3055d8e435bb9f26869e580f6c57d5f0`, this repository at `f0287409ed661859b7e160b5adae6e86c80c27fb`) that are not a root commit and
+add a line to a `.py`, `.c`, `.cc`, `.cpp`, `.cxx`, `.h`, `.hh`, `.hpp` or `.hxx` file, among the newest 600 (`eval_harness/m59_unslop.py sample`).
+Each commit is read against its first parent with every rule on (`--rules all`). The hits are written to `docs/fixtures/m59_hits.json`
+with their source lines. For each rule, language and project, the hits are sorted by the SHA-1 of their ids and the first 40 are
+labeled `true` (a reviewer would ask for a change) or `false` (would leave it), by one reader from the hit and its lines alone, in
+`eval_harness/m59_labels.json`, written before `eval_harness/m59_unslop.py score` runs. A hit is false when:
+- `restating-comment`: the comment gives a reason, a unit, a source or a warning the next line does not state.
+- `swallowed-exception`: the silence is deliberate and visible: the handler returns or sets a value its caller treats as a failure, or
+  the try body is a best-effort cleanup (closing, removing, flushing), or a name or a note says why ignoring is safe. It is true when
+  the error vanishes and the code goes on as if the call had worked.
+- `debug-print`: the output is the program's intended output, or the project's own log call.
+- `todo-without-issue`: the text is not a to-do (a string, a format, a name), or the work is cited by an ADR or roadmap item.
+- `forwarding-wrapper`: the wrapper gives a name a reader needs (a public surface, an adapter between libraries, an override a base
+  contract requires, a seam a test patches). It is true when the caller could call the wrapped function with no loss.
+
+Measures: per pattern, hits in the 100 commits, hits labeled, labeled false, and the false rate. The sampling is the cap, so a pattern
+with more than 40 hits in a project is estimated from 40.
+
+Prediction (2026-12-16, before any sample): this repository's rule against comments leaves `restating-comment` and `todo-without-issue`
+in Python with fewer than 10 hits (unmeasured), and its fail-closed handlers make Python `swallowed-exception` 10 or more hits with at
+least 40% false. Python `debug-print` has fewer than 5 hits. Python `forwarding-wrapper` has 5 to 25 hits with 20% to 50% false.
+C and C++: `restating-comment` 10 to 40 hits with 15% to 35% false; `swallowed-exception` and `todo-without-issue` fewer than 10 hits;
+`debug-print` 10 or more hits and at least 50% false, since `qDebug` is a project's logging call; `forwarding-wrapper` 5 to 30 hits with
+20% to 40% false. At most 1 of the 10 patterns is kept.
+
+Ship rule: a pattern is kept (listed in `SHIPPED`, so it runs by default) when at least 10 of its hits are labeled and its false rate is
+under 10%. A pattern with fewer than 10 labeled hits is unmeasured and stays off until a wider sample is registered. A pattern at or over
+10% is off and its rewrite is measured on its own registration. The ADR records every pattern's numbers, kept or not. Labeled by one
+reader, so rates resolve in steps of 2.5% at 40 labels: the measurement screens and does not rank.
