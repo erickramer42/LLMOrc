@@ -8,6 +8,8 @@ from agent_tools import (
     board_cli,
     board_rows,
     brief,
+    health,
+    health_report,
     lane_cleanup,
     lane_config,
     lane_status,
@@ -20,6 +22,7 @@ from agent_tools import (
     turn,
 )
 from tasks.board import records_dir
+from tasks.projects import ProjectError
 
 
 def _lane_project(name):
@@ -148,6 +151,18 @@ def round_command(args) -> int:
         return _json(round_digest.as_json(digest), 0)
     print("\n".join(digest.lines()))
     return 0
+
+
+def health_command(args) -> int:
+    try:
+        report = health_report.analyze(health.build(review.project(args.project).name, records_dir()))
+    except (review.ReviewError, ProjectError, OSError, ValueError, KeyError) as exc:
+        print(f"cannot read the health: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(health_report.as_json(report), report.code)
+    print("\n".join(health_report.describe(report)))
+    return report.code
 
 
 def _json(payload: dict, status: int) -> int:

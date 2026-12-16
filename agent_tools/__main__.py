@@ -54,6 +54,7 @@ from agent_tools.cli_lanes import (  # noqa: E402
     _lane_project,
     board_command,
     brief_command,
+    health_command,
     lane_status_command,
     lanes_command,
     owner_command,
@@ -797,7 +798,7 @@ def dispatch(args) -> int:
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
-            "round": round_command, "turn": turn_command}[args.command](args)
+            "round": round_command, "turn": turn_command, "health": health_command}[args.command](args)
 
 
 def main(argv=None) -> int:

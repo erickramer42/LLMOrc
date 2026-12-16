@@ -182,6 +182,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - Restacking a Branch After Its Parent Squash-Merged (0061)
 - A Release's Trigger and Steps, Dry Run First (0057)
 - A Per-Machine Test Lock Runs a Project's Verify Commands (0116)
+- One Read-Only Health Digest of the Review Loop (0120)
 
 ## [Review Pipeline](review-pipeline.md)
 

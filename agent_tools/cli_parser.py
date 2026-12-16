@@ -184,6 +184,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")
+    hl = sub.add_parser("health", help="Is the review loop working: each service's last pass, the reads waiting, "
+                                       "the keeper STOP, the pool budget and the holds; exit 0 OK, 1 WARN, 2 FAIL")
+    hl.add_argument("--project", help="the projects.json project (default: the one with github)")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "

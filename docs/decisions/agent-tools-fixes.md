@@ -121,3 +121,19 @@ Lanes on one machine share its cores and its devices, so their test runs take tu
 - **Exit.** The failing command's status, or the last one's; a failed build skips the tests. 2 for a config or checkout that cannot be used, 130 when interrupted (the ticket, lock and slot are released). Waiting notices go to stderr. `--result` writes `sha`, `tree`, `dirty`, `mode`, `status`, `rc` and each `step` as key=value lines, the file a pre-push hook reads.
 
 Havne's profile names `verify` (its verify script split in two halves, `--no-devices` and `--dry-run` passed to the build) and `linux` (the WSL build and ctest through the linux skill's script in the main checkout). Tests drive the queue with fake pids and a fake process: whose holder counts as alive, a wait until release, a dead lock taken, ticket order with priority and a dead ticket dropped, the hold file, the slots, each mode's commands and order, a failed build or seed, the result file, an interrupt while waiting, and a real run's placeholders, env and working folder; each was seen to fail with its code removed.
+
+## ADR-0120: One Read-Only Health Digest of the Review Loop
+
+Status: Accepted
+Date: 2026-12-16
+
+The review loop is several services (pr-watch, the worker pool, the tribunal worker, ci-watch, the webhook supervisor, the Lumo keeper, the MCP HTTP server), each with its own health or log file. Whether the loop works is one question, asked by the coordinator, the dashboard and the agents with no session running. `python -m agent_tools health [--project P] [--json]` answers it from those files with no model and no write.
+
+- **Services.** Each row shows the last pass, its result, its age and its period. pr-watch and the pool read their health files through `pr_service.read_health`; ci-watch and the webhook supervisor through `gh_webhook_service`; the tribunal worker by its newest record; the keeper by its newest action; mcp-http by a loopback `GET /healthz`. A pass older than its period is stale.
+- **Demand-driven services.** The tribunal worker and the keeper log only when they answer, so a quiet log is idle, not stale. They go stale when a read held for their route has waited past the period with no answer since it was posted.
+- **Reads.** The open reads with their age, flagged past `read_minutes` (45), and each read held for a route whose service is stale or stopped. A worker pattern maps to a service by prefix: `tribunal*`, `stdio*` (the keeper) and the pool's worker prefix; `health.routes` adds more.
+- **Stops.** The keeper's STOP file (its text, and the route it takes out, Lumo's `stdio*`) and the `STOP_WRITES` switch are each a WARN. The pool's budget line shows spent and left today; a warning or light-only stage is a WARN and a reached cap a FAIL. Open pull request holds are listed and never a problem.
+- **Verdict.** A stale pr-watch or pool, or a reached cap, is a FAIL; every other problem is a WARN. Each problem line names the file to read and the fix. The last line is `OK`, or `WARN`/`FAIL` with the count. Exit status 0, 1 or 2 to match.
+- **Config.** A project's optional `health` block: `service_minutes` (by service; defaults 20, 20, 60, 20, 5, 30), `read_minutes`, `skip` (services not run here), `routes` and `mcp_http_url`. An unknown key or a bad value is refused.
+
+Tests build fixture record directories and break one file at a time: each service past its period, a failed pass and three in a row, a missing record, reads past the limit and held for a down route, the keeper STOP and its route, each budget stage, the holds, the config's overrides and refusals, and the exit codes; each was seen to fail with its code changed.
