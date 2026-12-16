@@ -77,6 +77,18 @@ approves: the verdict is derived from what remains.
   a range only moves lines, a merge's conflicts dry-run, and one line
   per open pull request
   ([ADR-0007](decisions/agent-tools.md#adr-0007-deterministic-tools-for-hosted-agents), ADR-0038 to ADR-0041, ADR-0046, ADR-0047, ADR-0049).
+  A session starts with `start` (the checkout, the notes' claims, a smoke
+  run and the loop's health, ADR-0122); `health` digests the review loop
+  from its records (ADR-0120); `rules-map` names what enforces each rule
+  of a project's agent docs and fails on one with nothing (ADR-0123);
+  `roadmap` keeps the open-work list as data lanes take and finish but
+  cannot reword (ADR-0124); `grades` gives each area a fixed-threshold
+  grade from blockers, escape candidates, churn and reverts (ADR-0126);
+  `unslop` flags generated-text tells in added lines (ADR-0121).
+- **The plugin** installs the tribunal's skills, its projects.json entry
+  and the MCP entry into another repository in one command, for each
+  client's own config file
+  ([ADR-0119](decisions/repo-process.md#adr-0119-one-command-installs-llm-orchestrator-into-another-repository)).
 
 ## The layers
 
