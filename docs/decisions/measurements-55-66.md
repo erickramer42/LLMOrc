@@ -201,7 +201,7 @@ reaches the cases a subject leaves unstated, registered on its own.
 ## M-59: Unslop's Code Patterns on Merged Commits, False-Hit Rate
 
 Status: Registered 2026-12-16; not yet sampled.
-Registered: pending
+Registered: 8b79e091772966f026d1420d1b0e37d1b56fa2e2
 
 Question: which of `agent_tools unslop`'s code patterns (ADR-0121) hit lines a reviewer would leave alone less than one time in ten, so
 that they may run by default? Ten patterns: five rules, each in Python and in C and C++. The code under test is `6f86bc3`; no pattern is
