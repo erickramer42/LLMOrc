@@ -183,6 +183,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - The Open-Work List Is Data That Lanes Take and Finish and Cannot Reword (0124)
 - Quality Grades per Area From Data Alone (0126)
 - A Doc Check Finds Claims the Code and Records No Longer Back (0125)
+- Prose Rules Get Deterministic Checks Where Their Text Allows (0127)
 
 ## [Review Pipeline](review-pipeline.md)
 

@@ -169,6 +169,22 @@ class CommandTests(MapCase):
         self.assertIn("note: AGENTS.md:00000000 matches no rule: remove it from map.json", out)
         self.assertIn("scripts/gone.py is gone: update the entry", out)
 
+    def test_prose_entries_count_by_class_and_a_bad_class_is_noted(self):
+        ids = self.ids()
+        mapping = {i: {"enforcer": "prose", "reason": "judgment"} for i in ids.values()}
+        mapping[ids["Run the chec"]] |= {"class": "deterministic"}
+        mapping[ids["A nested rul"]] |= {"class": "cheap-reader"}
+        mapping[ids["| File lengt"]] |= {"class": "bogus"}
+        self.save(mapping)
+        status, out, _ = self.run_map("list")
+        self.assertEqual(status, 0)
+        self.assertIn("prose by class: 1 deterministic, 1 cheap-reader, 0 full-read, 3 unclassed", out)
+        data = json.loads(self.run_map("list", "--json")[1])
+        self.assertEqual(data["counts"]["classes"]["deterministic"], 1)
+        self.assertEqual(sorted(r["class"] for r in data["rules"])[-1], "deterministic")
+        self.assertIn("class 'bogus' is none of deterministic, cheap-reader, full-read: fix the entry",
+                      self.run_map("check")[1])
+
     def test_json_and_the_default_action(self):
         status, out, _ = call("rules-map", "--project", "p", "--json")
         data = json.loads(out)

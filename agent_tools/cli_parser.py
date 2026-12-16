@@ -207,6 +207,15 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                           "prose entry with no reason")
     rm.add_argument("action", nargs="?", choices=("list", "check"), default="list")
     rm.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rc = sub.add_parser("rule-check", help="A deterministic check for a rule the agent docs only state in prose, run "
+                                           "on a checkout with no model: list names them, all runs each, exit 1 "
+                                           "on a finding (each line names the fix)")
+    rc.add_argument("name", nargs="?", default="list", help="a check name, list or all (default: list)")
+    rc.add_argument("--project", help="the projects.json project whose rule_checks module sets the checks "
+                                      "(default: the one whose root is --root or the current folder)")
+    rc.add_argument("--root", help="the checkout to read (default: the project's root with --project, else the "
+                                   "current folder)")
+    rc.add_argument("--commits", help="commit-subject: the git range to read (default: origin/main..HEAD)")
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
                                         "(a commit on the trunk), check (exit 1 on a vanished item, a reworded one "
                                         "or a duplicate id or rank); add, rank and snapshot are the coordinator's")
