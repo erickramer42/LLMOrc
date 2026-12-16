@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from tasks import kinds, pool_budget, pr_review
+from tasks import kinds, pool_budget, pr_intent, pr_review
 from tasks.board import CLAIMED, OPEN, Board, TaskError
 from tasks.pr_github import GitHub
 from tasks.projects import Project, ProjectError
@@ -80,8 +80,9 @@ def shadow(board: Board, proj: Project, number: int, head: str) -> Tuple[str, Op
     if not records:
         raise TaskError("no earlier read names the pull request's base")
     base = proj.git("merge-base", records[-1]["base"], head).strip()
-    payload = {"base": base, "files": [], "question": pr_review.QUESTION.format(n=number),
-               "earlier": []}
+    intent = next((r["design_intent"] for r in reversed(records) if r.get("design_intent")), None)
+    payload = {"base": base, "files": [], "earlier": [],
+               "question": pr_intent.question(pr_review.QUESTION, number, intent)}
     made = pr_review._checkout(proj, number, head)
     try:
         out = board.submit(kinds.LARGE_DIFF_READ, proj.name, head, payload,

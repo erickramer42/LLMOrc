@@ -7,7 +7,7 @@ from collections import Counter
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 from urllib.parse import quote
 
-from tasks import stop_writes
+from tasks import pr_intent, stop_writes
 from tasks.board import TaskError
 
 TOKEN_VAR = "LLMORC_GH_TOKEN"
@@ -61,7 +61,8 @@ def _pull(data: dict) -> dict:
             "head_repo": ((data["head"].get("repo") or {}).get("full_name") or ""), "base": data["base"]["sha"],
             "labels": [label["name"] for label in data.get("labels") or []],
             "auto_merge": bool(data.get("auto_merge")),
-            "author": (data.get("user") or {}).get("login")}
+            "author": (data.get("user") or {}).get("login"),
+            "intent": pr_intent.design_intent(data.get("body"))}
 
 
 def _started(run: dict) -> Tuple[bool, str, int]:

@@ -2,7 +2,17 @@
 
 from typing import Callable, List, Optional, Tuple
 
-from tasks import kinds, pr_carry, pr_moves, pr_pair, pr_patch_id, pr_route, pr_rules, pr_settled
+from tasks import (
+    kinds,
+    pr_carry,
+    pr_intent,
+    pr_moves,
+    pr_pair,
+    pr_patch_id,
+    pr_route,
+    pr_rules,
+    pr_settled,
+)
 from tasks.board import Board, TaskError, _now
 from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_review import (
@@ -259,6 +269,7 @@ def submit_resolution(board: Board, project: str, number: int, gh: GitHub,
     record = {"repo": proj.github, "pr": number, "head": head,
               "base": proj.git("merge-base", proj.resolve(pull["base"]), head).strip(),
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
+              **({"design_intent": pull["intent"]} if pull.get("intent") else {}),
               "read": "delta", "round": len([r for r in records if r.get("task_id")]) + 1,
               "delta_from": auto, "earlier_findings": earlier,
               "carry": {"from": prior["head"], "merges": found.carry.merges,
@@ -271,7 +282,8 @@ def submit_resolution(board: Board, project: str, number: int, gh: GitHub,
     try:
         out = board.submit(kinds.LARGE_DIFF_READ, proj.name, head,
                            {"base": auto, "files": pr_settled.rule_files(proj, record),
-                            "question": QUESTION.format(n=number), "earlier": earlier,
+                            "question": pr_intent.question(QUESTION, number, record.get("design_intent")),
+                            "earlier": earlier,
                             **({"moves": cut["payload"]} if cut else {})},
                            caller=f"pr-{number}", ahead=True)
     except TaskError:
