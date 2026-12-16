@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from datetime import timedelta
 from pathlib import Path
 from unittest import mock
@@ -201,7 +202,7 @@ class SplitTests(SplitTestCase):
                           "cause_file": "core/c.cpp", "cause": "int c_limit = 3;"}
         self.board.submit_result(read, "stdio", [readme_blocker, C_CONCERN],
                                  "Read core/c.cpp (full).")
-        with mock.patch("tasks.board.time.sleep", side_effect=AssertionError("waited")):
+        with mock.patch("tasks.board.time", wraps=time, **{"sleep.side_effect": AssertionError("waited")}):
             self.board.wait(read, 5)
         view = self.board.peek(read)
         result = view["result"]

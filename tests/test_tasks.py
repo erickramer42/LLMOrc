@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -435,7 +436,7 @@ class AnswerTests(BoardTestCase):
                      lambda: self.board.withdraw(task_id, "again")):
             with self.assertRaisesRegex(TaskError, "is withdrawn"):
                 call()
-        with mock.patch("tasks.board.time.sleep", side_effect=AssertionError("waited")):
+        with mock.patch("tasks.board.time", wraps=time, **{"sleep.side_effect": AssertionError("waited")}):
             self.board.wait(task_id, 60)
         self.assertEqual(self.board.list("open"), [])
 
