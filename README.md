@@ -23,12 +23,13 @@ my C++/Qt OBD-II scan tool, on one 12 GB GPU.
 - In production: Havne's required reviewer since 2026-12-03, 272 pull
   requests and 524 posted reviews by 2026-12-16, $2.30 a worker-pool read
   ([ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
-- Review is harder than it looks: on nine real Havne bugs, Opus's mean
-  recall is 0.58 and the local reviewer's 0.16
+- Review is harder than it looks: on nine real Havne diffs with 11 known
+  bugs, Opus's mean recall per bug is 0.58 (27 runs) and the local
+  reviewer's 0.16
   ([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
 - 59 measurements, each with its prediction and ship rule written
   before the first sample ([measurements](docs/decisions/README.md)).
-- No-model tools run the agents' loop: session start, loop health, a
+- No-model tools for coding agents: session start, loop health, a
   rule-to-enforcer map, a work list lanes cannot reword, quality grades
   ([usage](docs/usage.md)).
 
