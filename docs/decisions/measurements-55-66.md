@@ -201,10 +201,10 @@ reaches the cases a subject leaves unstated, registered on its own.
 ## M-59: Unslop's Code Patterns on Merged Commits, False-Hit Rate
 
 Status: Run 2026-12-16; no pattern has 10 labeled hits, so none is kept and the code patterns stay off by default.
-Registered: 8b79e091772966f026d1420d1b0e37d1b56fa2e2
+Registered: ffed5d166cf0a830fd16919ff25540709032a7c7
 
 Question: which of `agent_tools unslop`'s code patterns (ADR-0121) hit lines a reviewer would leave alone less than one time in ten, so
-that they may run by default? Ten patterns: five rules, each in Python and in C and C++. The code under test is `6f86bc3`; no pattern is
+that they may run by default? Ten patterns: five rules, each in Python and in C and C++. The code under test is `2d14b52`; no pattern is
 tuned during the measurement, and a pattern that fails is rewritten and measured again under its own registration.
 
 Sample: for each of Havne and this repository, the newest 50 non-merge commits reachable from `origin/main` (Havne at
