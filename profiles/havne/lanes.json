@@ -7,8 +7,32 @@
   "board": {
     "file": "../havne-state/coordination.md",
     "section": "## Sessions",
-    "max_lines": 40,
-    "max_line_chars": 400
+    "max_lines": 60,
+    "max_line_chars": 400,
+    "max_bytes": 6000,
+    "headings": [
+      "# Coordination (local)",
+      "## Now",
+      "## Branches waiting",
+      "## Sessions",
+      "## Owner",
+      "## Open"
+    ],
+    "heading_patterns": [
+      "## v\\d+\\.\\d+\\.\\d+ left$"
+    ],
+    "dated": "## Now",
+    "max_age_days": 1,
+    "branch_pattern": "`((?:feat|fix|test|docs|refactor|chore|ci|hotfix|integ)/[\\w./-]+?)(?:@[0-9a-f]+)?`",
+    "columns": [
+      "Session",
+      "Model",
+      "Task"
+    ],
+    "trim": "## Now",
+    "trim_keep": [
+      "owner"
+    ]
   },
   "status": {
     "verify_dir": "{tmp}/verify-turn",

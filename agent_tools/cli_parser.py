@@ -189,6 +189,21 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     sr.add_argument("--project", help="the projects.json project (default: the one with github)")
     sr.add_argument("--apply", action="store_true", help="write a tracked file too")
     sr.add_argument("--dry-run", action="store_true", help="show the diff and write nothing")
+    bc = d.nested.add_parser("check", help="The board against its lanes.json limits: lines, bytes, line length, "
+                                           "headings, the dated section's age, the table's columns and each named "
+                                           "branch; exit 2 with each problem")
+    bc.add_argument("--hook", action="store_true", help="read an edit hook's JSON on stdin and check only "
+                                                        "when it edited the board")
+    bs = d.nested.add_parser("session", help="Set a row's last cell, adding the row when it is missing; trims the "
+                                             "trim section to fit, refuses an edit that breaks a limit")
+    bs.add_argument("key", help="the row's first cell")
+    bs.add_argument("text", help="the last cell's new text")
+    bs.add_argument("--cell", action="append", help="COLUMN=TEXT for a middle column, repeatable")
+    br = d.nested.add_parser("replace", help="Replace a text found exactly once; trims and refuses as session does")
+    br.add_argument("old")
+    br.add_argument("new")
+    for p in (bc, bs, br):
+        p.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
                                          "and clang-tidy on its changed C++")
     pc.add_argument("range", nargs="?", default="origin/main..HEAD",

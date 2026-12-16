@@ -16,6 +16,7 @@ sys.path.insert(0, str(_PACKAGE.parent))
 from agent_tools import (  # noqa: E402
     VERSION,
     affected,
+    board_cli,
     board_rows,
     brief,
     build_log,
@@ -721,16 +722,19 @@ def brief_command(args) -> int:
 
 
 def board_command(args) -> int:
-    if args.board_command != "set-row":
-        print("board takes a subcommand: set-row <key> <text>", file=sys.stderr)
+    if args.board_command not in ("set-row", "check", "session", "replace"):
+        print("board takes a subcommand: set-row, check, session or replace", file=sys.stderr)
         return 2
     try:
         proj = _lane_project(args.project)
+        if args.board_command != "set-row":
+            return (board_cli.check if args.board_command == "check" else board_cli.edit)(args, proj)
         edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text)
         if args.apply or not (args.dry_run or edit.tracked):
             board_rows.write(edit)
     except (lane_config.LaneConfigError, OSError, UnicodeDecodeError) as exc:
-        print(f"cannot set the row: {exc}", file=sys.stderr)
+        what = "set the row" if args.board_command == "set-row" else f"{args.board_command} the board"
+        print(f"cannot {what}: {exc}", file=sys.stderr)
         return 2
     held = "" if edit.written else (
         "dry run: nothing written" + ("" if args.dry_run else "; the file is tracked, pass --apply to write it"))
