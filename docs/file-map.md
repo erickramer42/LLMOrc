@@ -26,7 +26,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `agent_tools/` | No-model tools for coding agents: log digests, stale binaries, findings checks, mutants, `where`, `why`, `legibility`, `ci`, `run`, `review`, `affected`, `moves`, `conflicts`, `prs`, `release`, `fix-pr`, `flake-history`, `fuzz`, `restack`, `followups`, `prune`, `brief`, `board`, `precheck`, `pre-land`, `owner`, `round`, `rules-map`, `turn` (the per-machine test lock) |
 | `plugin/` | The installable plugin: its manifest, skill templates, the install into another repository and its no-model check ([ADR-0119](decisions/repo-process.md)) |
 | `eval_harness/` | The measurement runners, scorers and hand labels behind ADR-0002 |
-| `scripts/` | `run_tasks.py`, `main_pull.py`, `main_ref_guard.sh` (the main checkout's ref-guard hook and its installer), `approve_at_green.py` and its launcher `aag_launch.ps1`, `sign_approval.py` (the signed approval comment), `route_backfill.py` (the route record on recorded heads), `openai_chat_cli.py` (a pool command for an OpenAI-compatible endpoint), `token_burn.py`, `comment_check.py`, `adr_check.py`, `docs_size.py`, the pr-watch alert |
+| `scripts/` | `run_tasks.py`, `main_pull.py`, `main_ref_guard.sh` (the main checkout's ref-guard hook and its installer), `approve_at_green.py` and its launcher `aag_launch.ps1`, `sign_approval.py` (the signed approval comment), `route_backfill.py` (the route record on recorded heads), `openai_chat_cli.py` (a pool command for an OpenAI-compatible endpoint), `token_burn.py`, `smoke.py` (the start check's compile and test set, ADR-0122), `comment_check.py`, `adr_check.py`, `docs_size.py`, the pr-watch alert |
 | `tests/`, `tests_mcp/` | The regression suite (a fake model at the HTTP layer) and the server's tests |
 | `docs/decisions/` | The ADRs, as area files, and their README index; `repo-process.md` holds how the repository records decisions; the `measurements-*.md` files hold the measurements, M-01 on |
 | `docs/approval-rules/` | Each project's standing approval rule, in a commit signed by the pinned key (ADR-0063) |
@@ -35,6 +35,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `examples/toy/` | A small Python repo for the toy profile |
 | `web/` | The dashboard (React, TypeScript, Vite) |
 | `deploy/`, `Dockerfile`, `compose.yaml` | The image, Compose and a Kubernetes example |
+| `.agent_tools/` | `start.example.json`, the template of the git-ignored local config for `agent_tools start`: notes file, trunk, smoke command and health project ([ADR-0122](decisions/agent-tools-fixes.md#adr-0122-one-session-start-check-before-new-work)) |
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no model |
 | `projects.example.json`, `prices.example.json`, `lumo_keeper.example.json` | The shapes of the git-ignored `projects.json`, `prices.json` and `lumo_keeper.json` |
 | `requirements*.txt` | The core's one dependency, then the MCP, web and tracing extras, pinned |

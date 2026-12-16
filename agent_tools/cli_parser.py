@@ -196,6 +196,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                           "prose entry with no reason")
     rm.add_argument("action", nargs="?", choices=("list", "check"), default="list")
     rm.add_argument("--project", help="the projects.json project (default: the one with github)")
+    st = sub.add_parser("start", help="The first command of a session: where this checkout stands, stale claims in the "
+                                      "project's notes (shas, branches, pull requests, paths), a smoke run and the "
+                                      "health verdict; exit 0 OK, 1 WARN, 2 FAIL")
+    st.add_argument("--project", help="the projects.json project (default: the one whose root is this repository)")
+    st.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (offline)")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "

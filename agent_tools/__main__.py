@@ -62,6 +62,7 @@ from agent_tools.cli_lanes import (  # noqa: E402
     owner_command,
     prune_command,
     round_command,
+    start_command,
     turn_command,
 )
 from agent_tools.cli_parser import build_parser  # noqa: E402
@@ -817,7 +818,8 @@ def dispatch(args) -> int:
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
             "round": round_command, "turn": turn_command, "health": health_command,
-            "rules-map": rules_map.main}[args.command](args)
+            "rules-map": rules_map.main,
+            "start": start_command}[args.command](args)
 
 
 def main(argv=None) -> int:

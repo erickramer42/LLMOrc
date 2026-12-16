@@ -1,0 +1,241 @@
+"""agent_tools start on temp git repositories: the checkout's place, each kind of stale claim, the smoke run, the health verdict and the exit codes (ADR-0122)."""
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import __main__ as cli  # noqa: E402
+from agent_tools import start, start_notes  # noqa: E402
+
+
+def git(cwd, *args) -> str:
+    done = subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+def commit(cwd, name: str) -> str:
+    Path(cwd, name).write_text(name, encoding="utf-8")
+    git(cwd, "add", name)
+    git(cwd, "commit", "-qm", name)
+    return git(cwd, "rev-parse", "--short=8", "HEAD")
+
+
+def gh_says(states: dict, code: int = 0):
+    def run(argv, **_):
+        body = json.dumps([{"number": n, "state": s} for n, s in states.items()]).encode()
+        return SimpleNamespace(returncode=code, stdout=body if not code else b"", stderr=b"not logged in" if code else b"")
+    return run
+
+
+class Repo(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve() / "repo"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "main")
+        self.landed = commit(self.root, "a.txt")
+        env = mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(self.root.parent / "none.json")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def config(self, **block):
+        folder = self.root / ".agent_tools"
+        folder.mkdir(exist_ok=True)
+        (folder / "start.json").write_text(json.dumps({"trunk": "main", **block}), encoding="utf-8")
+
+    def notes(self, text: str, heading: str = "## Current state"):
+        (self.root / "notes.md").write_text(f"intro\n\n{heading}\n{text}\n\n## Older\nold\n", encoding="utf-8")
+        self.config(notes="notes.md", section="Current state")
+
+    def build(self, states=None, **kw):
+        return start.build(self.root, fetch=False, gh=gh_says({} if states is None else states), **kw)
+
+
+class WhereTest(Repo):
+    def test_the_branch_trunk_counts_and_a_linked_worktree_are_read_from_git(self):
+        git(self.root, "checkout", "-qb", "feat/x")
+        commit(self.root, "b.txt")
+        commit(self.root, "c.txt")
+        (self.root / "a.txt").write_text("edited", encoding="utf-8")
+        (self.root / "loose.txt").write_text("x", encoding="utf-8")
+        self.config()
+        place = self.build().where
+        self.assertEqual((place.branch, place.ahead, place.behind, place.linked), ("feat/x", 2, 0, False))
+        self.assertEqual((place.changed, place.untracked), (1, 2))
+        self.assertTrue(place.trunk_sha.startswith(self.landed))
+        linked = self.root.parent / "linked"
+        git(self.root, "worktree", "add", "-q", "--detach", str(linked), "main")
+        moved = start.where(linked, {"trunk": "main"})
+        self.assertEqual((moved.linked, moved.branch, Path(moved.main_checkout).resolve()), (True, "(detached)", self.root))
+
+    def test_a_directory_outside_a_repository_is_refused_and_the_cli_exits_two(self):
+        outside = Path(self.tmp.name) / "plain"
+        outside.mkdir()
+        with self.assertRaisesRegex(start.StartError, "not in a git repository"):
+            start.build(outside, fetch=False)
+        old, err = os.getcwd(), io.StringIO()
+        os.chdir(outside)
+        self.addCleanup(os.chdir, old)
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["start", "--no-fetch"]), 2)
+        self.assertIn("cannot start", err.getvalue())
+
+    def test_a_missing_trunk_and_a_failed_fetch_each_warn(self):
+        self.config(trunk="origin/none")
+        report = start.build(self.root, fetch=True)
+        self.assertEqual({p.where for p in report.problems}, {"fetch", "trunk"})
+        self.assertEqual((report.verdict, report.code), ("WARN", 1))
+
+
+class ConfigFileTest(Repo):
+    def test_no_config_warns_naming_the_example_and_a_worktree_reads_the_main_checkouts(self):
+        report = self.build()
+        found = {p.where: p for p in report.problems}
+        self.assertEqual(found["config"].level, "WARN")
+        self.assertIn("start.example.json", found["config"].fix)
+        self.config(smoke=["python", "-c", "pass"])
+        linked = self.root.parent / "linked"
+        git(self.root, "worktree", "add", "-q", "--detach", str(linked), "main")
+        self.assertFalse((linked / ".agent_tools").exists())
+        again = start.build(linked, fetch=False, gh=gh_says({}))
+        self.assertEqual((again.smoke.code, again.problems), (0, []))
+
+
+class SectionTest(unittest.TestCase):
+    def test_a_section_runs_from_its_heading_to_the_next_one_of_the_same_level_or_higher(self):
+        text = "# Top\nx\n## Current state (12-16)\nkeep\n### Sub\nalso\n## Next\ngone\n"
+        cases = [("Current state", "keep\n### Sub\nalso"), ("current", "keep\n### Sub\nalso"), ("Sub", "also\n"[:-1]),
+                 ("Missing", None)]
+        for name, want in cases:
+            with self.subTest(name):
+                self.assertEqual(start_notes.section(text, name), want)
+
+
+class ClaimTest(Repo):
+    def test_each_kind_of_stale_claim_is_named_and_a_live_one_is_not(self):
+        git(self.root, "checkout", "-qb", "feat/live")
+        side = commit(self.root, "b.txt")
+        git(self.root, "checkout", "-q", "main")
+        (self.root / "docs" / "decisions").mkdir(parents=True)
+        self.notes(
+            f"Landed {self.landed}; {side} not landed; ffffff1 gone. Branch feat/live and feat/gone, "
+            "docs/decisions and docs/decisions/x.md are no branches. Dirs ../nowhere and ../repo are checked. "
+            "PR #5 open; #6 merged; #7 open; since #8 open work; #9 merged; #99 open; date 20261216.")
+        report = self.build({5: "MERGED", 6: "OPEN", 7: "OPEN", 8: "MERGED", 9: "MERGED"})
+        got = {(s.kind, s.claim) for s in report.stale}
+        self.assertEqual(got, {("sha", side), ("sha", "ffffff1"), ("branch", "feat/gone"), ("path", "../nowhere"),
+                               ("pr", "#5"), ("pr", "#6")})
+        self.assertEqual((report.checked.shas, report.checked.branches, report.checked.pulls, report.checked.unchecked),
+                         (3, 2, 5, 1))
+        self.assertTrue(all(p.fix and p.file == "notes.md" for p in report.problems))
+        self.assertEqual(report.verdict, "WARN")
+
+    def test_a_clean_section_is_ok_and_a_section_or_file_that_is_missing_warns(self):
+        self.notes(f"Landed {self.landed}. PR #5 merged.")
+        self.assertEqual(self.build({5: "MERGED"}).verdict, "OK")
+        self.config(notes="notes.md", section="Absent")
+        self.assertIn("no section", self.build().problems[0].text)
+        self.config(notes="gone.md", section="x")
+        self.assertIn("cannot be read", self.build().problems[0].text)
+
+    def test_a_failed_gh_leaves_the_pull_requests_unchecked_and_warns_without_blocking_the_other_claims(self):
+        self.notes(f"{self.landed} and ffffff1 and PR #5 open.")
+        report = start.build(self.root, fetch=False, gh=gh_says({}, code=1))
+        self.assertEqual({(p.where) for p in report.problems}, {"pulls", "notes sha"})
+
+    def test_a_worktree_without_the_local_notes_file_reads_the_main_checkouts(self):
+        self.notes(f"Landed {self.landed} and ffffff1.")
+        git(self.root, "add", ".agent_tools")
+        git(self.root, "commit", "-qm", "config")
+        linked = self.root.parent / "linked"
+        git(self.root, "worktree", "add", "-q", "--detach", str(linked), "main")
+        self.assertFalse((linked / "notes.md").exists())
+        report = start.build(linked, fetch=False, gh=gh_says({}))
+        self.assertEqual([s.claim for s in report.stale], ["ffffff1"])
+
+
+class ConfigTest(unittest.TestCase):
+    def test_each_bad_block_names_the_key_to_fix(self):
+        bad = [({"smoke": "python x"}, "start.smoke is a list"), ({"smoke": []}, "start.smoke is a list"),
+               ({"smoke_seconds": 0}, "start.smoke_seconds is a number above 0"),
+               ({"smoke_seconds": True}, "start.smoke_seconds"), ({"notes": "n.md"}, "start.notes needs start.section"),
+               ({"trunk": ""}, "start.trunk is a non-empty string"), ({"colour": "red"}, "start has colour"),
+               ({"branch_prefixes": [1]}, "start.branch_prefixes is a list of non-empty strings"), ([], "start is an object")]
+        for block, message in bad:
+            with self.subTest(block):
+                with self.assertRaisesRegex(start.StartError, message):
+                    start.validate(block, "x.json")
+        self.assertEqual(start.validate({"notes": "n", "section": "s", "smoke": ["python"]}, "x"), {"notes": "n", "section": "s", "smoke": ["python"]})
+
+
+class SmokeTest(Repo):
+    def test_the_smokes_exit_code_decides_fail_and_a_timeout_does_too(self):
+        cases = [(["python", "-c", "print('fine')"], 5, 0, "OK"), (["python", "-c", "import sys; print('boom'); sys.exit(3)"], 5, 3, "FAIL"),
+                 (["python", "-c", "import time; time.sleep(5)"], 0.5, None, "FAIL")]
+        for argv, seconds, code, verdict in cases:
+            with self.subTest(argv[-1]):
+                self.config(smoke=argv, smoke_seconds=seconds)
+                report = self.build()
+                self.assertEqual((report.smoke.code, report.verdict, report.code), (code, verdict, 2 if verdict == "FAIL" else 0))
+        self.assertIn("boom", start.smoke(self.root, cases[1][0], 5).tail)
+
+
+class HealthTest(Repo):
+    def test_a_failing_health_verdict_is_a_warn_here_and_an_unreadable_one_warns(self):
+        self.config(health_project="demo")
+        bad = SimpleNamespace(problems=[1, 2], verdict="FAIL")
+        with mock.patch.object(start.health_report, "analyze", lambda r: r):
+            report = self.build(run_health=lambda name, records: bad)
+            self.assertEqual((report.health["verdict"], report.health["problems"], report.verdict), ("FAIL", 2, "WARN"))
+            ok = self.build(run_health=lambda name, records: SimpleNamespace(problems=[], verdict="OK"))
+            self.assertEqual((ok.health["verdict"], ok.verdict), ("OK", "OK"))
+
+            def broken(name, records):
+                raise OSError("no records")
+            self.assertIn("could not be read", self.build(run_health=broken).problems[0].text)
+
+
+class OutputTest(Repo):
+    def run_cli(self, *args):
+        out, old = io.StringIO(), os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, old)
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["start", "--no-fetch", *args])
+        return code, out.getvalue()
+
+    def test_the_text_and_the_json_carry_the_same_verdict_and_exit_code(self):
+        for argv, verdict, code in [(["python", "-c", "pass"], "OK", 0), (["python", "-c", "raise SystemExit(1)"], "FAIL", 2)]:
+            with self.subTest(verdict):
+                self.config(smoke=argv)
+                got, text = self.run_cli()
+                got_json, raw = self.run_cli("--json")
+                self.assertEqual((got, got_json), (code, code))
+                self.assertTrue(text.splitlines()[-1].startswith(verdict))
+                self.assertEqual(json.loads(raw)["verdict"], verdict)
+
+    def test_the_text_names_the_stale_claim_with_its_fix(self):
+        self.notes("ffffff1 here")
+        with mock.patch.object(start_notes, "pulls", return_value={}):
+            code, text = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertRegex(text, r"WARN notes sha: ffffff1: .*\| fix: ")
+        self.assertTrue(text.splitlines()[-1].startswith("WARN: 1 problem"))
+
+
+if __name__ == "__main__":
+    unittest.main()

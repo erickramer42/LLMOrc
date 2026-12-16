@@ -2,6 +2,7 @@
 
 import json
 import sys
+from pathlib import Path
 
 from agent_tools import (
     VERSION,
@@ -19,6 +20,7 @@ from agent_tools import (
     prune_install,
     review,
     round_digest,
+    start,
     turn,
 )
 from tasks.board import records_dir
@@ -162,6 +164,18 @@ def health_command(args) -> int:
     if args.json:
         return _json(health_report.as_json(report), report.code)
     print("\n".join(health_report.describe(report)))
+    return report.code
+
+
+def start_command(args) -> int:
+    try:
+        report = start.build(Path.cwd(), args.project, fetch=not args.no_fetch)
+    except (start.StartError, OSError) as exc:
+        print(f"cannot start: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(start.as_json(report), report.code)
+    print("\n".join(start.describe(report)))
     return report.code
 
 

@@ -1,0 +1,297 @@
+"""The session-start check: where this checkout stands, stale claims in the project's notes, a smoke run and the health verdict, no model (ADR-0122)."""
+
+import json
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Optional
+
+from agent_tools import health, health_report, review, start_notes
+from agent_tools.health import FAIL, OK, WARN, Problem
+from tasks.board import records_dir
+from tasks.projects import ProjectError, load_project, projects_path
+
+CONFIG_FILE = ".agent_tools/start.json"
+KEYS = {"notes": str, "section": str, "smoke": list, "smoke_seconds": (int, float), "trunk": str,
+        "branch_prefixes": list, "health_project": str, "github": str}
+SMOKE_SECONDS = 60
+FETCH_SECONDS = 30
+TAIL_LINES = 15
+
+
+class StartError(Exception):
+    """The repository or the config cannot be used; the message names the fix."""
+
+
+@dataclass
+class Where:
+    cwd: str
+    root: str
+    main_checkout: str
+    linked: bool
+    branch: str
+    head: str
+    trunk: str
+    trunk_sha: str
+    ahead: int
+    behind: int
+    changed: int
+    untracked: int
+
+
+@dataclass
+class Smoke:
+    command: list
+    code: Optional[int]
+    seconds: float
+    tail: str
+
+
+@dataclass
+class Report:
+    project: str
+    now: datetime
+    where: Where
+    notes: str = ""
+    checked: Optional[start_notes.Checked] = None
+    stale: list = field(default_factory=list)
+    smoke: Optional[Smoke] = None
+    health: Optional[dict] = None
+    problems: list = field(default_factory=list)
+
+    @property
+    def verdict(self) -> str:
+        levels = {p.level for p in self.problems}
+        return FAIL if FAIL in levels else WARN if WARN in levels else OK
+
+    @property
+    def code(self) -> int:
+        return {OK: 0, WARN: 1, FAIL: 2}[self.verdict]
+
+
+def _git(cwd: Path, *args: str, timeout: Optional[float] = None) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["git", "--no-optional-locks", "-C", str(cwd), *args], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", check=False, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return subprocess.CompletedProcess(args, 1, "", str(exc))
+
+
+def _out(cwd: Path, *args: str) -> str:
+    done = _git(cwd, *args)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def validate(block, name: str) -> dict:
+    """The start block checked; raises StartError naming the key to fix."""
+    if not isinstance(block, dict):
+        raise StartError(f"{name}: start is an object ({', '.join(KEYS)})")
+    for key, value in block.items():
+        if key not in KEYS:
+            raise StartError(f"{name}: start has {key}; it takes {', '.join(KEYS)}")
+        number = KEYS[key] == (int, float)
+        good = isinstance(value, KEYS[key]) and not isinstance(value, bool)
+        if good and number:
+            good = value > 0
+        elif good:
+            good = bool(value) and (all(isinstance(v, str) and v for v in value) if isinstance(value, list) else True)
+        if not good:
+            what = "a number above 0" if number else "a list of non-empty strings" if KEYS[key] is list else "a non-empty string"
+            raise StartError(f"{name}: start.{key} is {what}")
+    if "notes" in block and "section" not in block:
+        raise StartError(f"{name}: start.notes needs start.section, the heading to read")
+    return block
+
+
+def _project(root: Path, name: Optional[str]):
+    """The named project, else the projects.json entry whose root is this repository, else None."""
+    if name:
+        try:
+            return review.project(name)
+        except review.ReviewError as exc:
+            raise StartError(str(exc)) from None
+    path = projects_path()
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8")).get("projects", {}) if path.is_file() else {}
+        for entry_name, entry in entries.items():
+            if isinstance(entry, dict) and entry.get("root") and Path(entry["root"]).resolve() == root.resolve():
+                return load_project(entry_name)
+    except (OSError, ValueError, ProjectError):
+        return None
+    return None
+
+
+def config(root: Path, proj) -> dict:
+    """The start block: the project's lanes.json start section, else .agent_tools/start.json in the worktree or else the main checkout (it is git-ignored)."""
+    if proj is not None and proj.profile is not None and (proj.profile / "lanes.json").is_file():
+        path = proj.profile / "lanes.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise StartError(f"{path.name}: {exc}") from None
+        if isinstance(data, dict) and "start" in data:
+            return validate(data["start"], path.name)
+    path = next((r / CONFIG_FILE for r in (root, _main_checkout(root)) if (r / CONFIG_FILE).is_file()), None)
+    if path is None:
+        return {}
+    try:
+        return validate(json.loads(path.read_text(encoding="utf-8")), CONFIG_FILE)
+    except (OSError, ValueError) as exc:
+        raise StartError(f"{CONFIG_FILE}: {exc}") from None
+
+
+def _main_checkout(root: Path) -> Path:
+    listed = _out(root, "worktree", "list", "--porcelain").splitlines()
+    return Path(listed[0].removeprefix("worktree ")) if listed else root
+
+
+def _trunk(root: Path, cfg: dict) -> str:
+    if cfg.get("trunk"):
+        return cfg["trunk"]
+    head = _out(root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+    return head or "origin/main"
+
+
+def where(cwd: Path, cfg: Optional[dict] = None) -> Where:
+    """The checkout's place and state; raises StartError outside a git repository."""
+    top = _out(cwd, "rev-parse", "--show-toplevel")
+    if not top:
+        raise StartError(f"{cwd} is not in a git repository: cd into the repository or its worktree")
+    root = Path(top)
+    trunk = _trunk(root, cfg or {})
+    first = str(_main_checkout(root))
+    branch = _out(root, "symbolic-ref", "--short", "-q", "HEAD") or "(detached)"
+    trunk_sha = _out(root, "rev-parse", "--short=12", "--verify", "-q", f"{trunk}^{{commit}}")
+    counts = _out(root, "rev-list", "--left-right", "--count", f"{trunk}...HEAD").split() if trunk_sha else []
+    status = _out(root, "status", "--porcelain").splitlines()
+    untracked = sum(1 for line in status if line.startswith("??"))
+    return Where(str(cwd), top, first, Path(first).resolve() != root.resolve(), branch,
+                 _out(root, "rev-parse", "--short=12", "HEAD"), trunk, trunk_sha,
+                 int(counts[1]) if counts else 0, int(counts[0]) if counts else 0, len(status) - untracked, untracked)
+
+
+def smoke(root: Path, command: list, seconds: float) -> Smoke:
+    """The smoke command run in the root; code None when it outlasted its seconds."""
+    argv = [sys.executable if command[0] in ("python", "python3") else command[0], *command[1:]]
+    began = time.monotonic()
+    try:
+        done = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              check=False, timeout=seconds)
+        text, code = (done.stdout or "") + (done.stderr or ""), done.returncode
+    except subprocess.TimeoutExpired as exc:
+        text, code = "".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else (x or "") for x in (exc.stdout, exc.stderr)), None
+    except OSError as exc:
+        text, code = str(exc), 127
+    tail = "\n".join(text.strip().splitlines()[-TAIL_LINES:])
+    return Smoke(command, code, round(time.monotonic() - began, 1), tail)
+
+
+def _health(name: str, run: Callable) -> tuple:
+    try:
+        report = health_report.analyze(run(name, records_dir()))
+    except (ProjectError, OSError, ValueError, KeyError) as exc:
+        return {"project": name, "verdict": None, "problems": 0, "error": str(exc)}, [
+            Problem(WARN, "health", f"health of {name} could not be read: {exc}", "python -m agent_tools health", "fix the project's entry or its records")]
+    n = len(report.problems)
+    row = {"project": name, "verdict": report.verdict, "problems": n}
+    found = [Problem(WARN, "health", f"{report.verdict}: {n} problem{'' if n == 1 else 's'} in the review loop", "python -m agent_tools health",
+                     "run it for each problem's file and fix")] if report.verdict != OK else []
+    return row, found
+
+
+def build(cwd: Path, name: Optional[str] = None, fetch: bool = True, now: Optional[datetime] = None,
+          gh: Callable = subprocess.run, run_health: Callable = health.build) -> Report:
+    """The start report; raises StartError for no repository, a bad config or an unknown project."""
+    root_guess = _out(cwd, "rev-parse", "--show-toplevel")
+    if not root_guess:
+        raise StartError(f"{cwd} is not in a git repository: cd into the repository or its worktree")
+    root = Path(root_guess)
+    proj = _project(root, name)
+    cfg = config(root, proj)
+    problems = []
+    if not cfg:
+        problems.append(Problem(WARN, "config", f"no start config for {root.name}", CONFIG_FILE,
+                                "copy .agent_tools/start.example.json to .agent_tools/start.json and edit it"))
+    if fetch:
+        fetched = _git(root, "fetch", "--quiet", "origin", timeout=FETCH_SECONDS)
+        if fetched.returncode != 0:
+            problems.append(Problem(WARN, "fetch", "git fetch origin failed; the trunk and the claims may be stale", "git fetch origin",
+                                    "check the network and the remote, or pass --no-fetch"))
+    place = where(cwd, cfg=cfg)
+    report = Report(proj.name if proj else root.name, (now or datetime.now()).astimezone(), place, problems=problems)
+    if not place.trunk_sha:
+        problems.append(Problem(WARN, "trunk", f"no ref {place.trunk}", "git branch -r", "git fetch origin, or set start.trunk in the config"))
+    _notes(report, (root, Path(place.main_checkout)), cfg, proj, place.trunk if place.trunk_sha else "HEAD", gh)
+    if cfg.get("smoke"):
+        report.smoke = smoke(root, cfg["smoke"], cfg.get("smoke_seconds", SMOKE_SECONDS))
+        if report.smoke.code != 0:
+            why = f"over {cfg.get('smoke_seconds', SMOKE_SECONDS):g} s" if report.smoke.code is None else f"exit {report.smoke.code}"
+            problems.append(Problem(FAIL, "smoke", f"{' '.join(cfg['smoke'])}: {why}", " ".join(cfg["smoke"]), "run it and fix the failure before new work"))
+    target = (proj.name if proj else None) or cfg.get("health_project")
+    if target:
+        report.health, found = _health(target, run_health)
+        problems += found
+    return report
+
+
+def _notes(report: Report, roots: tuple, cfg: dict, proj, trunk: str, gh: Callable) -> None:
+    """Check the notes file, read from the worktree or else the main checkout: a local notes file lives only there."""
+    root = roots[0]
+    if "notes" not in cfg:
+        return
+    report.notes = f"{cfg['notes']} \"{cfg['section']}\""
+    path = next((r / cfg["notes"] for r in roots if (r / cfg["notes"]).is_file()), root / cfg["notes"])
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        report.problems.append(Problem(WARN, "notes", f"{cfg['notes']} cannot be read: {exc.strerror or exc}", cfg["notes"], "create it, or fix start.notes"))
+        return
+    body = start_notes.section(text, cfg["section"])
+    if body is None:
+        report.problems.append(Problem(WARN, "notes", f"{cfg['notes']} has no section starting {cfg['section']!r}", cfg["notes"],
+                                       "add the section, or fix start.section"))
+        return
+    states = None
+    try:
+        states = start_notes.pulls(cfg.get("github") or (proj.github if proj else None), root, gh)
+    except (OSError, ValueError) as exc:
+        report.problems.append(Problem(WARN, "pulls", f"pull request claims not checked: {exc}", "gh auth status", "log in to gh, or ignore"))
+    prefixes = tuple(cfg.get("branch_prefixes", start_notes.PREFIXES))
+    report.stale, report.checked = start_notes.check(body, root, trunk, states, prefixes)
+    report.problems += [Problem(WARN, f"notes {s.kind}", f"{s.claim}: {s.why}", cfg["notes"], s.fix) for s in report.stale]
+
+
+def describe(report: Report) -> list:
+    w = report.where
+    kind = f"linked worktree of {w.main_checkout}" if w.linked else "main checkout"
+    trunk = f"{w.trunk} {w.trunk_sha}, {w.ahead} ahead {w.behind} behind" if w.trunk_sha else f"{w.trunk} missing"
+    lines = [f"start {report.project} {report.now.strftime('%Y-%m-%d %H:%M %z')}",
+             f"where: {w.cwd} | repo {w.root} ({kind}) | {w.branch} at {w.head} | {trunk} | {w.changed} changed, {w.untracked} untracked"]
+    c = report.checked
+    if report.notes and c is not None:
+        extra = f"; {c.unchecked} PR numbers not in the last {start_notes.PULLS}" if c.unchecked else ""
+        lines.append(f"notes {report.notes}: checked {c.shas} shas, {c.branches} branches, {c.pulls} PRs, {c.paths} paths; "
+                     f"{len(report.stale)} stale{extra}" + (f"; {c.note}" if c.note else ""))
+    s = report.smoke
+    if s:
+        result = "ok" if s.code == 0 else "timed out" if s.code is None else f"FAIL exit {s.code}"
+        lines.append(f"smoke: {result} in {s.seconds:g} s ({' '.join(s.command)})")
+        lines += [f"  {t}" for t in s.tail.splitlines()] if s.code != 0 else []
+    h = report.health
+    if h:
+        lines.append(f"health {h['project']}: " + (f"{h['verdict']}, {h['problems']} problems" if h.get("verdict") else f"not read ({h['error']})"))
+    lines += [f"{p.level} {p.where}: {p.text} | look: {p.file} | fix: {p.fix}" for p in report.problems]
+    n = len(report.problems)
+    lines.append(OK if not n else f"{report.verdict}: {n} problem{'' if n == 1 else 's'}")
+    return lines
+
+
+def as_json(report: Report) -> dict:
+    return {"project": report.project, "time": report.now.isoformat(), "verdict": report.verdict, "where": report.where.__dict__,
+            "notes": {"file": report.notes, **(report.checked.__dict__ if report.checked else {}), "stale": [s.__dict__ for s in report.stale]}
+            if report.notes else None,
+            "smoke": report.smoke.__dict__ if report.smoke else None, "health": report.health,
+            "problems": [p.__dict__ for p in report.problems]}

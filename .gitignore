@@ -59,3 +59,6 @@ prices.json
 # The dashboard's build and packages (web/)
 web/node_modules/
 web/dist/
+
+# Local start-check config (copy .agent_tools/start.example.json)
+.agent_tools/start.json

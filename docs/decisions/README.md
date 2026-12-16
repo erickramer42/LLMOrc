@@ -183,6 +183,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - One Read-Only Health Digest of the Review Loop (0120)
 - Unslop Checks a Range's Added Lines for Generated-Text Tells (0121)
 - A Rule-to-Enforcer Map Shows Which Rules Only Prose Holds (0123)
+- One Session-Start Check Before New Work (0122)
 
 ## [Review Pipeline](review-pipeline.md)
 
