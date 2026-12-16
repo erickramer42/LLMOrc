@@ -166,11 +166,37 @@ class BuildTests(RepoCase):
         self.assertEqual([(r.name, r.status) for r in results][1:], [("build", "fail"), ("affected", "skipped")])
         self.assertEqual(results[1].detail, ["exit 2", "one", "error: two"])
         self.assertEqual(len(step.calls), 1)
+        hidden = {"build": ["b"], "test": ["t"], "fail_patterns": ["^FAILED: "]}
+        results, step = self.run_check(hidden, step=Step({"b": (0, "FAILED: a.o\nstopped\n")}))
+        self.assertEqual([(r.name, r.status) for r in results][1:], [("build", "fail"), ("affected", "skipped")])
+        self.assertEqual(len(step.calls), 1)
+
+    def test_a_zero_exit_whose_output_shows_a_failure_fails_by_the_profiles_patterns(self):
+        cfg = preland.read_config(REPO_ROOT / "profiles" / "havne")
+        cases = [("ninja's failed target", "[3/9] x\nFAILED: core/CMakeFiles/a.o\nninja: build stopped\n", 1),
+                 ("a compiler error", "src/a.cpp:3:5: error: no member named 'x'\n", 1),
+                 ("failed tests", "90% tests passed, 2 tests failed out of 20\n", 1),
+                 ("no test matched", "No tests were found!!!\n", 1),
+                 ("ninja stopped, the error above the tail", "ninja: build stopped: subcommand failed.\n", 1),
+                 ("a host lock notice", "linux: waiting for skynet's lock to apply the sync\n", 0),
+                 ("a clean build", "[9/9] Linking CXX executable havne\n", 0),
+                 ("passing tests", "100% tests passed, 0 tests failed out of 12\n", 0)]
+        for name, out, want in cases:
+            with self.subTest(name):
+                code, why = preland.judge(0, out, cfg)
+                self.assertEqual(code, want)
+                self.assertEqual(bool(why), bool(want))
+        self.assertEqual(preland.judge(3, "x\n", cfg), (3, ["exit 3", "x"]))
+        self.assertEqual(preland.judge(0, "FAILED: a\n", preland.config({"build": ["b"]})), (0, []))
 
     def test_a_failed_case_fails_the_pre_land(self):
         self.conflict()
         results, _ = self.run_check({"build": ["b"], "test": ["t", "{ctest}"]}, step=Step({"t": (8, "FAILED\n")}))
         self.assertEqual((results[2].status, results[2].detail[-2:]), ("fail", ["exit 8", "FAILED"]))
+        hidden = {"build": ["b"], "test": ["t"], "fail_patterns": ["tests failed out of"]}
+        results, _ = self.run_check(hidden, step=Step({"t": (0, "1 tests failed out of 2\n")}))
+        self.assertEqual(results[2].status, "fail")
+        self.assertTrue(results[2].detail[1].startswith("exit 0, but the output matches a fail pattern: 1 tests"))
         self.assertTrue(precheck.failed(results))
 
     def test_only_skipped_files_conflicting_build_nothing_and_no_config_fails_with_the_fix(self):
@@ -197,6 +223,8 @@ class CheckTests(unittest.TestCase):
                               ({"build": ["b"], "test": []}, "preland.test is a non-empty list"),
                               ({"build": ["b"], "env": {"A": 1}}, "preland.env is an object"),
                               ({"build": ["b"], "timeout_s": 0}, "timeout_s is a whole number"),
+                              ({"build": ["b"], "fail_patterns": ["("]}, "fail_patterns has a bad regex"),
+                              ({"build": ["b"], "fail_patterns": "x"}, "fail_patterns is a list"),
                               ({"build": ["{lane}"]}, r"names \{lane\}")):
             with self.subTest(says), self.assertRaisesRegex(precheck.PrecheckError, says):
                 preland.config(section)

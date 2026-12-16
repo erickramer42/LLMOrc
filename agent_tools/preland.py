@@ -28,6 +28,7 @@ class Config(NamedTuple):
     env: Dict[str, str]
     timeout: int
     skip: Tuple[str, ...]
+    fail_patterns: Tuple[re.Pattern, ...] = ()
 
 
 def config(section) -> Optional[Config]:
@@ -48,13 +49,20 @@ def config(section) -> Optional[Config]:
     timeout = section.get("timeout_s", TIMEOUT)
     if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
         raise PrecheckError("lanes.json preland.timeout_s is a whole number of seconds")
+    fails = section.get("fail_patterns", [])
+    if not isinstance(fails, list) or not all(isinstance(f, str) and f for f in fails):
+        raise PrecheckError("lanes.json preland.fail_patterns is a list of regexes")
+    try:
+        patterns = tuple(re.compile(f, re.M) for f in fails)
+    except re.error as exc:
+        raise PrecheckError(f"lanes.json preland.fail_patterns has a bad regex: {exc}") from None
     words = [w for k in ("build", "target_args", "test") for w in section.get(k, [])] + list(env.values())
     unknown = [p for w in words for p in PLACE.findall(w) if p not in KNOWN]
     if unknown:
         raise PrecheckError(f"lanes.json preland names {{{unknown[0]}}}; the placeholders are "
                             f"{', '.join('{' + k + '}' for k in KNOWN)}")
     return Config(list(section["build"]), list(section.get("target_args", [])), list(section.get("test", [])),
-                  dict(env), timeout, tuple(skip))
+                  dict(env), timeout, tuple(skip), patterns)
 
 
 def _argv(value) -> bool:
@@ -168,6 +176,18 @@ def run_step(argv: List[str], cwd: str, env: Dict[str, str], timeout: int) -> Tu
     return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
 
 
+def judge(code: int, out: str, cfg: Config) -> Tuple[int, List[str]]:
+    """The step's exit, made 1 when it is 0 but a fail pattern matches the output (a command that hides a failure
+    behind a pipe), and the lines saying why."""
+    if code != 0:
+        return code, [f"exit {code}"] + _tail(out)
+    hit = next((m for p in cfg.fail_patterns for m in [p.search(out)] if m), None)
+    if hit is None:
+        return 0, []
+    line = out[out.rfind("\n", 0, hit.start()) + 1:].splitlines()[0].strip()[:precheck.LINE_CHARS]
+    return 1, [f"exit 0, but the output matches a fail pattern: {line}"] + _tail(out)
+
+
 def _tail(out: str) -> List[str]:
     lines = [ln.rstrip()[:precheck.LINE_CHARS] for ln in out.splitlines() if ln.strip()]
     return lines[-TAIL:]
@@ -209,9 +229,8 @@ def _build_and_test(repo, head, files, cfg: Config, compile_db: str, step) -> Li
             notes.append(f"targets {', '.join(names)}")
         else:
             notes.append(f"whole build: no compile database target for {', '.join(lost[:4]) or 'any file'}")
-    code, out = step(argv, repo, env, cfg.timeout)
-    results = [Result("build", "pass" if code == 0 else "fail", notes + ([] if code == 0 else
-                                                                        [f"exit {code}"] + _tail(out)))]
+    code, why = judge(*step(argv, repo, env, cfg.timeout), cfg)
+    results = [Result("build", "pass" if code == 0 else "fail", notes + why)]
     ctest, pytest = cases(repo, head, files)
     regex = affected.ctest_regex(ctest)
     extra = [f"pytest ids not run here: {' '.join(pytest[:6])}"] if pytest else []
@@ -220,8 +239,8 @@ def _build_and_test(repo, head, files, cfg: Config, compile_db: str, step) -> Li
     if not regex or not cfg.test:
         why = "no ctest case named by a conflicted file" if not regex else "no preland.test command"
         return results + [Result("affected", "skipped", [why] + extra)]
-    code, out = step(expand(cfg.test, where | {"ctest": regex}), repo, env, cfg.timeout)
-    detail = [f"ctest -R '{regex}'"] + extra + ([] if code == 0 else [f"exit {code}"] + _tail(out))
+    code, why = judge(*step(expand(cfg.test, where | {"ctest": regex}), repo, env, cfg.timeout), cfg)
+    detail = [f"ctest -R '{regex}'"] + extra + why
     return results + [Result("affected", "pass" if code == 0 else "fail", detail)]
 
 
