@@ -230,7 +230,7 @@ def build(cwd: Path, name: Optional[str] = None, fetch: bool = True, now: Option
         if report.smoke.code != 0:
             why = f"over {cfg.get('smoke_seconds', SMOKE_SECONDS):g} s" if report.smoke.code is None else f"exit {report.smoke.code}"
             problems.append(Problem(FAIL, "smoke", f"{' '.join(cfg['smoke'])}: {why}", " ".join(cfg["smoke"]), "run it and fix the failure before new work"))
-    target = (proj.name if proj else None) or cfg.get("health_project")
+    target = (name and proj and proj.name) or cfg.get("health_project") or (proj.name if proj else None)
     if target:
         report.health, found = _health(target, run_health)
         problems += found

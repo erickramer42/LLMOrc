@@ -208,6 +208,15 @@ class HealthTest(Repo):
                 raise OSError("no records")
             self.assertIn("could not be read", self.build(run_health=broken).problems[0].text)
 
+    def test_the_configured_health_project_wins_over_the_repository_entry_and_a_named_one_over_both(self):
+        self.config(health_project="demo")
+        asked = []
+        with mock.patch.object(start.health_report, "analyze", lambda r: r),                 mock.patch.object(start, "_project", lambda root, name: SimpleNamespace(name=name or "repo-entry", profile=None)):
+            for name, want in ((None, "demo"), ("named", "named")):
+                start.build(self.root, name, fetch=False, gh=gh_says({}),
+                            run_health=lambda n, r: asked.append(n) or SimpleNamespace(problems=[], verdict="OK"))
+                self.assertEqual(asked[-1], want)
+
 
 class OutputTest(Repo):
     def run_cli(self, *args):
