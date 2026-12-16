@@ -85,6 +85,11 @@ def size_problems(text: str, r: Rules) -> list[str]:
     return out
 
 
+def same_heading(line: str, heading: str) -> bool:
+    """The line is the heading, a trailing "(...)" aside."""
+    return SUFFIX.sub("", line).rstrip() == heading
+
+
 def heading_ok(line: str, r: Rules) -> bool:
     head = SUFFIX.sub("", line) if line.startswith("## ") else line
     return head in r.headings or any(re.match(p, head) for p in r.heading_patterns)
@@ -106,9 +111,15 @@ def shape_problems(text: str, r: Rules, today: date) -> list[str]:
 
 def _age(lines: list[str], r: Rules, today: date) -> list[str]:
     for line in lines:
-        if line.startswith(r.dated):
+        if same_heading(line, r.dated):
             found = DATE.search(line[len(r.dated):])
-            if found and (today - date.fromisoformat(found.group(1))).days > r.max_age_days:
+            if not found:
+                continue
+            try:
+                dated = date.fromisoformat(found.group(1))
+            except ValueError:
+                return [f"'{r.dated}' is dated {found.group(1)}, not a date: write it as YYYY-MM-DD"]
+            if (today - dated).days > r.max_age_days:
                 return [f"'{r.dated}' is dated {found.group(1)}: rewrite it for today"]
     return []
 

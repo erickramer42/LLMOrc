@@ -21,7 +21,7 @@ class Outcome:
 
 
 def _bounds(lines: list[str], heading: str) -> tuple[int, int] | None:
-    start = next((i for i, line in enumerate(lines) if line.startswith(heading)), None)
+    start = next((i for i, line in enumerate(lines) if board_check.same_heading(line, heading)), None)
     if start is None:
         return None
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))

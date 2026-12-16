@@ -53,6 +53,15 @@ class ShapeTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(got, want)
 
+    def test_a_date_that_is_not_one_is_a_problem_not_a_crash(self):
+        self.assertEqual(board_check.shape_problems(GOOD.replace("2026-12-04", "2026-13-40"), rules(), TODAY),
+                         ["'## Now' is dated 2026-13-40, not a date: write it as YYYY-MM-DD"])
+
+    def test_a_heading_that_only_starts_like_the_dated_one_is_not_read(self):
+        board = GOOD.replace("## Now (2026-12-04, 14:00)", "## Nowhere (2020-01-01)\n## Now (2026-12-04)")
+        known = rules(headings=["## Nowhere", "## Now", "# Coordination (local)", "## Sessions"])
+        self.assertEqual(board_check.shape_problems(board, known, TODAY), [])
+
     def test_the_table_header_and_each_rows_cell_count_follow_the_columns(self):
         r = rules()
         board = GOOD.replace("## Sessions\n", "## Sessions\n| Session | Task |\n|---|---|\n| s1 | a | b | c |\n")
@@ -100,6 +109,8 @@ class EditTests(unittest.TestCase):
         t, cut = board_edit.fit(BOARD, small)
         self.assertEqual((len(t.encode()) <= small.max_bytes, cut), (True, ["; c"]))
         self.assertIsNone(board_edit.trim_once(BOARD.replace("a; b; c", "owner a; b"), r))
+        nowhere = BOARD.replace("## Now (2026-12-04)", "## Nowhere\n- x; y\n## Now (2026-12-04)")
+        self.assertEqual(board_edit.trim_once(nowhere, r)[1], "; c")
 
     def test_each_refused_edit(self):
         r = rules()
