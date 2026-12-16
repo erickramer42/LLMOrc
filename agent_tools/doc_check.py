@@ -19,6 +19,18 @@ class DocCheckError(Exception):
     """The project's config or checkout cannot be read; the message names the fix."""
 
 
+def _version_ok(entry) -> bool:
+    return isinstance(entry, dict) and isinstance(entry.get("name"), str) and isinstance(entry.get("file"), str)
+
+
+def _count_ok(entry) -> bool:
+    if not (isinstance(entry, dict) and isinstance(entry.get("label"), str)):
+        return False
+    if entry.get("count") == "files":
+        return isinstance(entry.get("paths"), list)
+    return isinstance(entry.get("dir"), str)
+
+
 def config(name: str) -> dict:
     try:
         entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][name]
@@ -29,16 +41,17 @@ def config(name: str) -> dict:
     if bad or not isinstance(block, dict):
         raise DocCheckError(f"{name}'s doc_check block takes only {', '.join(sorted(KEYS))}")
     for key in ("docs", "records", "adrs"):
-        if not all(isinstance(g, str) for g in block.get(key, [])):
+        globs = block.get(key, [])
+        if not (isinstance(globs, list) and all(isinstance(g, str) for g in globs)):
             raise DocCheckError(f"{name}'s doc_check.{key} is a list of globs")
-    for entry_ in block.get("versions", []):
-        if not (isinstance(entry_, dict) and isinstance(entry_.get("name"), str) and isinstance(entry_.get("file"), str)):
-            raise DocCheckError(f"{name}'s doc_check.versions entries are {{\"name\", \"file\", optional \"pattern\"}}")
-    for entry_ in block.get("counts", []):
-        files = entry_.get("count") == "files" and isinstance(entry_.get("paths"), list)
-        if not (isinstance(entry_, dict) and isinstance(entry_.get("label"), str) and (files or isinstance(entry_.get("dir"), str))):
-            raise DocCheckError(f"{name}'s doc_check.counts entries are {{\"label\", \"dir\"}} (tests unittest discovers) "
-                                f"or {{\"label\", \"count\": \"files\", \"paths\"}}")
+    if not isinstance(block.get("constants", False), bool):
+        raise DocCheckError(f"{name}'s doc_check.constants is true or false")
+    versions, counts = block.get("versions", []), block.get("counts", [])
+    if not (isinstance(versions, list) and all(_version_ok(v) for v in versions)):
+        raise DocCheckError(f"{name}'s doc_check.versions entries are {{\"name\", \"file\", optional \"pattern\"}}")
+    if not (isinstance(counts, list) and all(_count_ok(c) for c in counts)):
+        raise DocCheckError(f"{name}'s doc_check.counts entries are {{\"label\", \"dir\"}} (tests unittest discovers) "
+                            f"or {{\"label\", \"count\": \"files\", \"paths\"}}")
     return block
 
 

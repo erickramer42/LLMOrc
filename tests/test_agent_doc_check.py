@@ -301,10 +301,22 @@ class MainTests(Project):
             self.assertEqual(self.run_cli()[0], 1)
 
     def test_a_bad_config_or_checkout_exits_2_naming_the_fix(self):
-        entry = {"root": "proj", "doc_check": {"docz": []}}
-        (self.dir / "projects.json").write_text(json.dumps({"projects": {"p": entry}}), encoding="utf-8")
-        code, _, err = self.run_cli("--project", "p")
-        self.assertEqual((code, "takes only" in err), (2, True))
+        cases = [("an unknown key", {"docz": []}, "takes only"),
+                 ("a block that is not an object", ["x"], "takes only"),
+                 ("globs that are a string", {"docs": "*.md"}, "doc_check.docs is a list of globs"),
+                 ("a glob that is not a string", {"records": [1]}, "doc_check.records is a list of globs"),
+                 ("a version that is not an object", {"versions": ["x"]}, "doc_check.versions entries are"),
+                 ("versions that are not a list", {"versions": {"name": "a"}}, "doc_check.versions entries are"),
+                 ("a count that is not an object", {"counts": ["x"]}, "doc_check.counts entries are"),
+                 ("counts that are not a list", {"counts": 5}, "doc_check.counts entries are"),
+                 ("a count with no source", {"counts": [{"label": "tests"}]}, "doc_check.counts entries are"),
+                 ("constants that are not a flag", {"constants": "yes"}, "doc_check.constants is true or false")]
+        for name, block, want in cases:
+            with self.subTest(name):
+                entry = {"root": "proj", "doc_check": block}
+                (self.dir / "projects.json").write_text(json.dumps({"projects": {"p": entry}}), encoding="utf-8")
+                code, _, err = self.run_cli("--project", "p")
+                self.assertEqual((code, want in err), (2, True), err)
         code, _, err = self.run_cli("--project", "p", "--root", str(self.dir))
         self.assertEqual((code, "not a git checkout" in err), (2, True))
 
