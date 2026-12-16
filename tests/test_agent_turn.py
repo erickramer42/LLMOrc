@@ -1,0 +1,302 @@
+"""agent_tools turn: the per-machine queue, test lock and build slots, and a project's verify commands run through them."""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import test_lock, turn  # noqa: E402
+from tests.test_agent_lanes import LANES, ProjectCase, call, git  # noqa: E402
+
+DEAD, LIVE = 999001, 999002
+
+
+def alive(pid: int) -> bool:
+    return pid != DEAD
+
+
+class Child:
+    def __init__(self, rc: int, marks: list, lock: Path):
+        self.pid, self.rc, self.marks, self.lock = 4242, rc, marks, lock
+
+    def wait(self):
+        winpid = self.lock / "winpid"
+        self.marks.append(winpid.read_text(encoding="utf-8").strip() if winpid.exists() else "")
+        return self.rc
+
+
+class LockCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.said = []
+
+    def queue(self, windows=False, sleep=None, tree="/w/a") -> test_lock.Queue:
+        me = test_lock.Who(LIVE, LIVE, tree, 3600.0)
+        return test_lock.Queue(self.root, "verify", me, is_alive=alive, sleep=sleep or self.fail_sleep,
+                               windows=windows)
+
+    def fail_sleep(self, _):
+        raise AssertionError("waited")
+
+    def holder(self, name="verify.lock", pid=None, winpid=None, age=0.0):
+        folder = self.root / name
+        folder.mkdir(parents=True)
+        for key, value in (("pid", pid), ("winpid", winpid)):
+            if value is not None:
+                (folder / key).write_text(f"{value}\n", encoding="utf-8")
+        (folder / "tree").write_text("/w/other\n", encoding="utf-8")
+        stamp = time.time() - age
+        os.utime(folder, (stamp, stamp))
+        return folder
+
+
+class LockTests(LockCase):
+    def test_a_free_lock_is_taken_with_the_pid_the_shell_scripts_check_and_the_tree(self):
+        q = self.queue()
+        q.take_lock(False, " (run)", self.said.append)
+        self.assertEqual((self.root / "verify.lock" / "pid").read_text(encoding="utf-8"), f"{LIVE}\n")
+        self.assertEqual((self.root / "verify.lock" / "tree").read_text(encoding="utf-8"), "/w/a (run)\n")
+        self.assertEqual(list((self.root / "verify.queue").iterdir()), [])
+        q.release()
+        self.assertFalse((self.root / "verify.lock").exists())
+
+    def test_whose_holder_counts_as_alive(self):
+        cases = [("this tool's dead winpid", dict(winpid=DEAD, pid=LIVE), False, True),
+                 ("this tool's live winpid", dict(winpid=LIVE), True, True),
+                 ("a shell holder off Windows, dead", dict(pid=DEAD), False, False),
+                 ("a shell holder on Windows, young", dict(pid=DEAD), True, True),
+                 ("a shell holder on Windows, past stale", dict(pid=DEAD, age=7200.0), False, True)]
+        for name, files, want, windows in cases:
+            with self.subTest(name):
+                folder = self.holder(f"{name}.lock", **files)
+                me = test_lock.Who(LIVE, LIVE, "/w/a", 3600.0)
+                self.assertEqual(test_lock.holder_alive(folder, me, time.time(), alive, windows), want)
+
+    def test_a_live_holder_makes_a_run_wait_and_it_takes_the_lock_once_released(self):
+        held = self.holder(winpid=LIVE)
+        waits = []
+
+        def sleep(_):
+            waits.append(1)
+            shutil.rmtree(held)
+
+        q = self.queue(sleep=sleep)
+        q.take_lock(False, "", self.said.append)
+        self.assertEqual(len(waits), 1)
+        self.assertEqual(self.said, ["turn: waiting for the test lock (1 in line, held by /w/other)"])
+        self.assertTrue((self.root / "verify.lock" / "winpid").is_file())
+
+    def test_a_dead_holders_lock_is_taken_at_once(self):
+        self.holder(winpid=DEAD)
+        self.queue().take_lock(False, "", self.said.append)
+        self.assertEqual((self.root / "verify.lock" / "tree").read_text(encoding="utf-8"), "/w/a\n")
+
+    def test_the_oldest_live_ticket_goes_first_a_priority_one_ahead_and_a_dead_one_is_dropped(self):
+        queue = self.root / "verify.queue"
+        queue.mkdir()
+        for name in (f"100-w{DEAD}-{LIVE}", f"150-{DEAD}", f"200-w{LIVE}-{DEAD}"):
+            (queue / name).write_text("/w/x\n", encoding="utf-8")
+        q = self.queue()
+        self.assertEqual(q.first_ticket().name, f"200-w{LIVE}-{DEAD}")
+        self.assertEqual(sorted(p.name for p in queue.iterdir()), [f"200-w{LIVE}-{DEAD}"])
+        (queue / f"0300-{LIVE}").write_text("/w/x\n", encoding="utf-8")
+        self.assertEqual(q.first_ticket().name, f"0300-{LIVE}")
+
+    def test_a_ticket_ends_in_the_shell_pid_so_the_shell_scripts_see_it_alive(self):
+        me = test_lock.who("/w/a", env={"AGENT_TOOLS_TURN_SHELL_PID": "77"})
+        self.assertEqual((me.pid, me.winpid), (77, os.getpid()))
+        q = test_lock.Queue(self.root, "verify", me, is_alive=alive, sleep=self.fail_sleep)
+        q.take_lock(False, "", self.said.append)
+        self.assertEqual((self.root / "verify.lock" / "pid").read_text(encoding="utf-8"), "77\n")
+
+    def test_a_hold_file_stops_a_plain_run_and_not_a_priority_one(self):
+        (self.root / "verify.hold").write_text("release\n", encoding="utf-8")
+        first = self.queue()
+        first.take_lock(True, "", self.said.append)
+        first.release()
+        with self.assertRaises(AssertionError):
+            self.queue().take_lock(False, "", self.said.append)
+        self.assertEqual(self.said, ["turn: held for a priority run (release)"])
+
+    def test_a_priority_run_goes_ahead_of_a_waiting_plain_ticket(self):
+        queue = self.root / "verify.queue"
+        queue.mkdir()
+        (queue / f"{time.time_ns()}-w{LIVE}-{LIVE}").write_text("/w/x\n", encoding="utf-8")
+        self.queue().take_lock(True, "", self.said.append)
+        self.assertTrue((self.root / "verify.lock").is_dir())
+
+    def test_a_plain_run_takes_slot_1_and_a_priority_run_slot_0_first(self):
+        q = self.queue()
+        q.take_slot(False, self.said.append)
+        self.assertEqual(q.slot.name, "1")
+        p = self.queue()
+        p.take_slot(True, self.said.append)
+        self.assertEqual(p.slot.name, "0")
+
+
+class TurnTests(LockCase):
+    def plan(self, **commands) -> turn.Plan:
+        return turn.Plan("verify", commands or {"build": ["b"], "test": ["t"], "before_test": ["seed"]})
+
+    def run_turn(self, mode, plan, extra=(), rcs=None, branch="feat/x", env=None):
+        seen, marks = [], []
+        rcs = dict(rcs or {})
+
+        def popen(argv, cwd, env):
+            seen.append((argv, (self.root / "verify.lock").exists(), sorted(
+                p.name for p in (self.root / "verify.build").glob("*"))))
+            return Child(rcs.get(argv[0], 0), marks, self.root / "verify.lock")
+
+        q = self.queue()
+        done = turn.turn(q, plan, mode, list(extra), ".", branch, env or {}, popen, self.said.append)
+        q.release()
+        self.marks = marks
+        return done, seen
+
+    def test_split_builds_in_a_slot_unlocked_then_seeds_and_tests_under_the_lock(self):
+        done, seen = self.run_turn("split", self.plan(), ["--no-devices", "--suite", "x"])
+        self.assertEqual(done.rc, 0)
+        self.assertEqual(seen, [(["b", "--no-devices", "--suite", "x"], False, ["1"]),
+                                (["seed"], True, []),
+                                (["t", "--no-devices", "--suite", "x"], True, [])])
+        self.assertEqual(self.marks, ["", "4242", "4242"])
+        self.assertEqual(done.steps, ["b --no-devices --suite x rc=0", "seed rc=0", "t --no-devices --suite x rc=0"])
+
+    def test_build_passes_keep_only_the_named_arguments_for_the_build(self):
+        plan = self.plan()
+        plan.build_passes = ("--no-devices",)
+        _, seen = self.run_turn("split", plan, ["--no-devices", "--suite", "x"])
+        self.assertEqual(seen[0][0], ["b", "--no-devices"])
+
+    def test_a_failed_build_skips_the_tests_and_its_exit_is_the_turns(self):
+        done, seen = self.run_turn("split", self.plan(), rcs={"b": 3})
+        self.assertEqual((done.rc, [s[0] for s in seen]), (3, [["b"]]))
+
+    def test_a_failed_seed_skips_the_test_command(self):
+        done, seen = self.run_turn("tests", self.plan(), rcs={"seed": 4})
+        self.assertEqual((done.rc, [s[0] for s in seen]), (4, [["seed"]]))
+
+    def test_each_mode_runs_its_commands(self):
+        cases = [("whole", self.plan(test=["t"], whole=["w"]), [], [["w"]]),
+                 ("whole", self.plan(test=["t"]), ["-R", "x"], [["t", "-R", "x"]]),
+                 ("build", self.plan(build=["b"], test=["t"]), [], [["b"]]),
+                 ("tests", self.plan(build=["b"], test=["t"]), [], [["t"]]),
+                 ("run", self.plan(test=["t"], before_test=["seed"]), ["python", "m.py"], [["python", "m.py"]]),
+                 ("split", self.plan(test=["t"]), [], [["t"]])]
+        for mode, plan, extra, want in cases:
+            with self.subTest(mode=mode, commands=plan.commands):
+                done, seen = self.run_turn(mode, plan, extra)
+                self.assertEqual(([s[0] for s in seen], done.rc), (want, 0))
+
+    def test_build_only_with_no_build_command_fails_and_says_so(self):
+        done, seen = self.run_turn("build", self.plan(test=["t"]))
+        self.assertEqual((done.rc, seen, done.steps), (2, [], ["no build command in the queue"]))
+
+    def test_a_branch_matching_the_priority_rule_queues_first(self):
+        (self.root / "verify.priority").write_text("^release/\n", encoding="utf-8")
+        q = self.queue()
+        self.assertTrue(turn._priority(q, "release/v1", {}))
+        self.assertFalse(turn._priority(q, "feat/x", {}))
+        self.assertFalse(turn._priority(q, "release/v1", {"AGENT_TOOLS_TURN_PRIORITY": "0"}))
+
+
+class ConfigTests(ProjectCase):
+    def setUp(self):
+        super().setUp()
+        self.state = self.dir / "state-dir"
+
+    def lanes(self, turn_section, status=True):
+        self.write_lanes(LANES | {"turn": turn_section} | (
+            {"status": {"verify_dir": str(self.state)}} if status else {}))
+
+    def test_each_bad_config_is_refused_with_the_fix(self):
+        good = {"queues": {"verify": {"test": ["t"]}}}
+        cases = [({}, "has no turn.queues"),
+                 ({"queues": {"verify": {"build": ["b"]}}}, "test is a non-empty list"),
+                 ({"queues": {"verify": {"test": ["t"], "whole": []}}}, "whole is a non-empty list"),
+                 ({"queues": {"verify": {"test": ["{lane}"]}}}, r"names \{lane\}"),
+                 ({"queues": {"verify": {"test": ["t"], "env": {"A": 1}}}}, "env is an object of strings"),
+                 (good | {"stale_hours": 0}, "stale_hours is a number above 0")]
+        for section, says in cases:
+            with self.subTest(says):
+                self.lanes(section)
+                status, _, err = call("turn")
+                self.assertEqual(status, 2)
+                self.assertRegex(err, says)
+        self.lanes(good, status=False)
+        self.assertIn("no status.verify_dir", call("turn")[2])
+        self.lanes(good)
+        self.assertIn("no queue 'linux'", call("turn", "--queue", "linux")[2])
+
+
+class CommandTests(ConfigTests):
+    def test_a_turn_runs_the_commands_in_the_checkout_with_placeholders_and_env_and_writes_the_result(self):
+        self.track()
+        probe = ("import json,os,sys,pathlib; pathlib.Path(sys.argv[1]).write_text(json.dumps("
+                 "[sys.argv[2:], os.getcwd(), os.environ.get('SRC'), "
+                 "os.path.isdir(sys.argv[3])]), encoding='utf-8')")
+        out = self.dir / "seen.json"
+        self.lanes({"queues": {"verify": {"test": [sys.executable, "-c", probe, str(out), "{tree}",
+                                                    str(self.state / "verify.lock")],
+                                           "env": {"SRC": "$HOME/src/{tree}"}}}})
+        result = self.dir / "r" / "verify-result"
+        with mock.patch("os.getcwd", return_value=str(self.root)):
+            status, printed, _ = call("turn", "--repo", str(self.root), "--result", str(result), "--", "-R", "x")
+        self.assertEqual((status, printed.strip()), (0, "turn: verify split, exit 0"))
+        args, cwd, src, locked = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual((args, Path(cwd), src, locked), (["proj", str(self.state / "verify.lock"), "-R", "x"],
+                                                          self.root.resolve(), "$HOME/src/proj", True))
+        lines = result.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[0], f"sha={git(self.root, 'rev-parse', 'HEAD')}")
+        self.assertEqual(lines[2:6], ["dirty=0", "mode=split", "status=ok", "rc=0"])
+        self.assertTrue(lines[6].startswith("step="))
+        self.assertFalse((self.state / "verify.lock").exists())
+
+    def test_an_interrupt_while_waiting_drops_the_ticket_and_exits_130(self):
+        self.track()
+        self.lanes({"queues": {"verify": {"test": ["t"]}}})
+        (self.state / "verify.lock").mkdir(parents=True)
+        (self.state / "verify.lock" / "winpid").write_text(f"{os.getpid()}\n", encoding="utf-8")
+        with mock.patch.object(test_lock.time, "sleep", side_effect=KeyboardInterrupt):
+            status, printed, _ = call("turn", "--repo", str(self.root))
+        self.assertEqual((status, printed.strip()), (130, "turn: verify split, exit 130"))
+        self.assertEqual(list((self.state / "verify.queue").iterdir()), [])
+
+    def test_run_needs_a_command_and_a_failing_one_writes_a_failed_result(self):
+        self.track()
+        self.lanes({"queues": {"verify": {"test": ["t"]}}})
+        self.assertIn("--run needs a command", call("turn", "--repo", str(self.root), "--run")[2])
+        result = self.dir / "result"
+        status, _, _ = call("turn", "--repo", str(self.root), "--run", "--result", str(result), "--",
+                            sys.executable, "-c", "raise SystemExit(5)")
+        self.assertEqual(status, 5)
+        self.assertIn("status=fail", result.read_text(encoding="utf-8"))
+
+    def test_havnes_lanes_json_turn_section_loads(self):
+        config = json.loads((REPO_ROOT / "profiles" / "havne" / "lanes.json").read_text(encoding="utf-8"))
+        self.write_lanes(config)
+        root, plan = turn.load(_Proj(self.dir), "linux")
+        self.assertEqual(plan.queue, "linux")
+        self.assertTrue(str(root).endswith("verify-turn"))
+
+
+class _Proj:
+    def __init__(self, folder: Path):
+        self.profile = folder / "profile"
+        self.root = folder / "proj"
+        self.name = "havne"
+
+
+if __name__ == "__main__":
+    unittest.main()

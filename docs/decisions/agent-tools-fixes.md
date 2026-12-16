@@ -93,3 +93,17 @@ A Havne release is a fixed sequence: a release pull request (the version bump, t
 - **Exit status.** 0 when a step is ready or every step is done or skipped, 1 when the next step waits or is red, 2 when the config, the roadmap, gh or the records cannot answer.
 
 Verify stays the project's script, named by the config; the next slice, after a dry run on the next release, runs the steps: tags, pushes, deletes, and verify's result recorded.
+
+## ADR-0116: A Per-Machine Test Lock Runs a Project's Verify Commands
+
+Status: Accepted
+Date: 2026-12-15
+
+Lanes on one machine share its cores and its devices, so their test runs take turns: builds outside the lock, one test run at a time, first come first served. A project's shell scripts did this; `python -m agent_tools turn [--queue Q] [--whole | --build-only | --tests-only | --run] [--result FILE] [-- args]` does it for any project, its commands named by the `turn` section of the profile's `lanes.json`, and the project keeps thin wrappers under its old script names.
+
+- **Config.** `turn.queues` maps a queue's name to its `test` command (locked) and optionally `build` (run first in a build slot, unlocked), `whole` (`--whole` runs it locked, else `test`), `before_test` (run under the lock before the test command), `build_passes` (the only arguments the build gets; absent, all of them) and `env`. `{main}` (the main worktree), `{tree}` (this worktree's folder name) and `{tmp}` expand in commands and env values. The state folder is `status.verify_dir`; the first queue is the default. Arguments after `--` go to each command; `--run` runs them alone under the lock.
+- **The files.** A queue `Q` uses `Q.lock`, `Q.queue`, `Q.build/0` and `Q.build/1`, `Q.priority` (a branch regex whose runs queue first and may take slot 0) and `Q.hold` (plain runs wait while it exists), the layout the shell scripts and `lanes` read, so the tool and the scripts share one queue. A holder writes `pid`, `winpid` and `tree`; the running command's pid replaces `winpid` while it runs. A ticket is `<ns>-w<winpid>-<pid>`, `0` first for priority, holding the tree.
+- **Alive.** `pid` is the wrapper's shell pid (`AGENT_TOOLS_TURN_SHELL_PID`), else this process's: the shell scripts check it with `kill -0`. This tool checks `winpid` when present; off Windows, `pid`. On Windows a shell script's MSYS pid cannot be checked natively, so its lock, slot or ticket counts as alive until `turn.stale_hours` (6) old. A dead holder's lock or slot is taken; a dead ticket is dropped.
+- **Exit.** The failing command's status, or the last one's; a failed build skips the tests. 2 for a config or checkout that cannot be used, 130 when interrupted (the ticket, lock and slot are released). Waiting notices go to stderr. `--result` writes `sha`, `tree`, `dirty`, `mode`, `status`, `rc` and each `step` as key=value lines, the file a pre-push hook reads.
+
+Havne's profile names `verify` (its verify script split in two halves, `--no-devices` and `--dry-run` passed to the build) and `linux` (the WSL build and ctest through the linux skill's script in the main checkout). Tests drive the queue with fake pids and a fake process: whose holder counts as alive, a wait until release, a dead lock taken, ticket order with priority and a dead ticket dropped, the hold file, the slots, each mode's commands and order, a failed build or seed, the result file, an interrupt while waiting, and a real run's placeholders, env and working folder; each was seen to fail with its code removed.

@@ -37,5 +37,47 @@
   "status": {
     "verify_dir": "{tmp}/verify-turn",
     "log_dir": "{tmp}/havne-logs/{tree}"
+  },
+  "turn": {
+    "queues": {
+      "verify": {
+        "build": [
+          "bash",
+          "scripts/verify.sh",
+          "--build-only"
+        ],
+        "build_passes": [
+          "--no-devices",
+          "--dry-run"
+        ],
+        "test": [
+          "bash",
+          "scripts/verify.sh",
+          "--tests-only"
+        ],
+        "whole": [
+          "bash",
+          "scripts/verify.sh"
+        ]
+      },
+      "linux": {
+        "build": [
+          "bash",
+          "{main}/.claude/skills/linux/linux.sh",
+          "build",
+          "app"
+        ],
+        "build_passes": [],
+        "test": [
+          "bash",
+          "{main}/.claude/skills/linux/linux.sh",
+          "test",
+          "app"
+        ],
+        "env": {
+          "HAVNE_WSL_SRC": "$HOME/src/{tree}"
+        }
+      }
+    }
   }
 }

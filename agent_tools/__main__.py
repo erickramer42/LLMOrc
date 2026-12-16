@@ -51,6 +51,7 @@ from agent_tools import (  # noqa: E402
     review,
     round_digest,
     runlog,
+    turn,
     unittest_log,
     usage_log,
     where,
@@ -870,6 +871,14 @@ def prune_command(args) -> int:
     return 1 if failed else 0
 
 
+def turn_command(args) -> int:
+    try:
+        return turn.command(args, _lane_project(args.project))
+    except (turn.TurnError, lane_config.LaneConfigError, OSError) as exc:
+        print(f"cannot take a turn: {exc}", file=sys.stderr)
+        return 2
+
+
 def round_command(args) -> int:
     try:
         proj = review.project(args.project)
@@ -916,7 +925,7 @@ def dispatch(args) -> int:
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
-            "round": round_command}[args.command](args)
+            "round": round_command, "turn": turn_command}[args.command](args)
 
 
 def main(argv=None) -> int:
