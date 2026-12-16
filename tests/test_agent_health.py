@@ -113,6 +113,13 @@ class VerdictTests(HealthCase):
                 self.assertIn(fix, one.fix)
                 self.assertEqual(health_report.describe(report)[-1], f"{level}: 1 problem")
 
+    def test_a_webhook_child_that_is_down_is_a_warn_naming_it(self):
+        put(self.records / "pr_watch" / "demo.webhook_service.json", {"supervisor": ago(0.5), "children": {
+            "listener": {"state": "up"}, "forwarder": {"state": "down", "since": ago(1), "restarts": 9, "last_exit": 1}}})
+        [one] = self.report().problems
+        self.assertEqual((one.level, one.where), ("WARN", "webhook"))
+        self.assertIn("forwarder down, 9 restarts, last exit 1", one.text)
+
     def test_a_pass_that_failed_warns_and_three_failures_in_a_row_fail(self):
         pr = self.records / "pr_watch"
         for failed, level in ((1, "WARN"), (3, "FAIL")):

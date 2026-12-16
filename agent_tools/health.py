@@ -185,7 +185,9 @@ def _webhook_row(board: Board, project: str, now: datetime, period: float) -> Ro
     problem = gh_webhook_service.forwarder_problem(board, project, now, period)
     stale = beat is None or (_age(now, beat) or 0) > period
     result = "down: " + ", ".join(down) if down else "up"
-    return Row(WEBHOOK, STATE_STALE if stale or problem else STATE_OK, beat, result, period, problem or "")
+    kids = state.get("children") or {}
+    named = "; ".join(f"{k} down, {kids[k].get('restarts', 0)} restarts, last exit {kids[k].get('last_exit')}" for k in down)
+    return Row(WEBHOOK, STATE_STALE if stale or problem or down else STATE_OK, beat, result, period, problem or named)
 
 
 def _tribunal_row(board: Board, project: str, now: datetime, period: float) -> Row:
