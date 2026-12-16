@@ -49,6 +49,8 @@ class RoadmapCase(unittest.TestCase):
         self.save(ITEMS)
         (self.dir / "projects.json").write_text(json.dumps({"projects": {
             "p": {"root": "proj", "roadmap": {"file": "state/roadmap.json"}},
+            "dev": {"root": "proj", "roadmap": {"file": "state/roadmap.json", "trunk": "origin/dev"}},
+            "badtrunk": {"root": "proj", "roadmap": {"file": "state/roadmap.json", "trunk": ""}},
             "bare": {"root": "proj"}}}), encoding="utf-8")
         patch = mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(self.dir / "projects.json")})
         patch.start()
@@ -141,6 +143,16 @@ class TakeDoneTests(RoadmapCase):
         self.assertEqual((status, done["state"], done["sha"], done["lane"]), (0, "done", self.landed, "L1"))
         self.assertRegex(done["done_utc"], r"Z$")
         self.assertIn(self.landed[:12], out)
+
+    def test_the_configured_trunk_replaces_the_default(self):
+        self.run_cmd("take", "one", "--lane", "L1")
+        argv = ["done", "one", "--sha", self.unlanded, "--project", "dev"]
+        status, _, err = call("roadmap", *argv)
+        self.assertEqual(status, 1)
+        self.assertIn("no trunk ref origin/dev", err)
+        self.git("update-ref", "refs/remotes/origin/dev", "HEAD")
+        status, _, _ = call("roadmap", *argv)
+        self.assertEqual((status, self.by_id()["one"]["sha"]), (0, self.unlanded))
 
     def test_done_refuses_an_item_not_taken_and_a_done_one(self):
         for key in ("two", "old"):
@@ -326,6 +338,11 @@ class ConfigTests(RoadmapCase):
         status, _, err = call("roadmap", "list", "--project", "bare")
         self.assertEqual(status, 2)
         self.assertIn('needs a roadmap block in projects.json: {"file"', err)
+
+    def test_an_empty_trunk_is_refused(self):
+        status, _, err = call("roadmap", "list", "--project", "badtrunk")
+        self.assertEqual(status, 2)
+        self.assertIn('"trunk": "<optional ref', err)
 
     def test_a_missing_or_broken_file(self):
         cases = [("missing", None, "no roadmap.json"), ("not json", "{", "is not JSON"),

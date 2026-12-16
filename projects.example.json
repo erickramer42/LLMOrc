@@ -5,7 +5,7 @@
       "github": "owner/example-project",
       "rules": "docs/rules",
       "rules_map": {"agent_doc": "AGENTS.md", "map": "docs/rules/rules-map.json"},
-      "roadmap": {"file": "docs/roadmap.json"},
+      "roadmap": {"file": "docs/roadmap.json", "trunk": "origin/main"},
       "always": ["README.md", "docs/architecture.md"],
       "denylist": "local/denylist.txt",
       "never": ["local/", "private/"],

@@ -32,20 +32,23 @@ class Config:
     file: Path
     snapshot: Path
     relative: str
+    trunk: str = ""
 
 
 def config(proj) -> Config:
-    """The project's roadmap block in projects.json: file, a path inside the root."""
+    """The project's roadmap block in projects.json: file, a path inside the root, and trunk, the ref a done sha must be on."""
     try:
         entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
     except (OSError, ValueError, KeyError):
         raise RoadmapError(f"cannot read {proj.name}'s entry in projects.json") from None
     block = entry.get("roadmap")
-    if not isinstance(block, dict) or set(block) - {"file"} or not (
-            isinstance(block.get("file"), str) and block["file"].strip()):
-        raise RoadmapError(f'{proj.name} needs a roadmap block in projects.json: {{"file": "<json path under the root>"}}')
+    if not isinstance(block, dict) or set(block) - {"file", "trunk"} or not (
+            isinstance(block.get("file"), str) and block["file"].strip()) or not (
+            isinstance(block.get("trunk", "x"), str) and block.get("trunk", "x").strip()):
+        raise RoadmapError(f'{proj.name} needs a roadmap block in projects.json: {{"file": "<json path under the root>", '
+                           f'"trunk": "<optional ref, such as origin/dev>"}}')
     path = (proj.root / block["file"]).resolve()
-    return Config(proj.root, path, path.with_name(f"{path.stem}.snapshot.json"), block["file"])
+    return Config(proj.root, path, path.with_name(f"{path.stem}.snapshot.json"), block["file"], block.get("trunk", ""))
 
 
 def now_utc() -> str:
@@ -234,9 +237,9 @@ def on_trunk(cfg: Config, sha: str, run=None) -> str:
     code, full = lane_status._git(cfg.root, ["rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}"], run)
     if code != 0 or not full:
         raise RoadmapError(f"{sha} is not a commit here: fetch, or pass the sha of the landed commit")
-    top = lane_status.trunk(cfg.root, run)
-    if top is None:
-        raise RoadmapError("no trunk (origin/HEAD, origin/main): fetch first")
+    top = cfg.trunk or lane_status.trunk(cfg.root, run)
+    if top is None or lane_status._git(cfg.root, ["rev-parse", "--verify", "--quiet", top], run)[0] != 0:
+        raise RoadmapError(f"no trunk ref {top or '(origin/HEAD, origin/main)'}: fetch first, or set the roadmap block's trunk")
     if lane_status._git(cfg.root, ["merge-base", "--is-ancestor", full, top], run)[0] != 0:
         raise RoadmapError(f"{sha} is not on {top.removeprefix('refs/remotes/')}: land it first, then mark it done")
     return full
