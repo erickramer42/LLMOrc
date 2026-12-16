@@ -1,36 +1,37 @@
 # LLM Orchestrator
 
-Reliable results from unreliable LLMs. LLM Orchestrator takes checkable
-work off hosted coding agents. It reviews pull requests, shares large
-reads across models on a task board, and gives sessions no-model tools
-for logs, CI and merges, over a CLI or an MCP server. Models only draft:
-deterministic Python checks every answer against the code it cites and
-decides, and a failure ends in manual review, never approval. Every
-result is measured on [Havne](https://github.com/erickramer42/havne), my C++/Qt
-OBD-II scan tool, on one 12 GB GPU.
+Reliable results from unreliable LLMs. LLM Orchestrator is a harness
+for running language models unattended on a real repository. Models
+only draft: deterministic Python checks every answer against the code it
+cites and decides, and a failure ends in manual review, never approval.
+It routes work by rule across local, free cloud and paid hosted models
+under a budget, records every run, and gives coding agents no-model
+tools. Its first workload
+is pull request review for [Havne](https://github.com/erickramer42/havne),
+my C++/Qt OBD-II scan tool, on one 12 GB GPU.
 
 ## Highlights
 
-- It is Havne's required reviewer: 272 pull requests and 524 posted
-  reviews by 2026-12-16, approving only by fixed rules after green CI
-  ([ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board),
-  `pr-scorecard`).
-- Readers are treated as faulty parts: the board checks every quote, a
-  safety approval needs every file read in full, and hosted reads run
-  under a budget cap ([ADR-0006](docs/decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents)).
-- The model never decides. In the review tribunal two local models
-  review a diff, and a blocker stands only with a verbatim quote and no hedge
-  ([adjudication.py](adjudication.py)).
-- On the first real diff, valid blockers rose from 2 of 12 (17%) to 30
-  of 32 (94%, 19 samples), and the reviewer found two bugs Havne had
-  shipped ([results](docs/results.md#two-real-bugs-found-from-a-diff-alone)).
-- Prompt injection is measured: nine paths pinned without a model, 84
-  live runs of planted instructions, and a judge rule that demotes
-  blockers quoting text aimed at the reviewer
-  ([ADR-0011](docs/decisions/review-pipeline-checks.md#adr-0011-prompt-injection-cases-against-the-deterministic-layer)).
-- 59 measurements registered so far, each with its prediction and ship
-  rule written before the first sample, misses published with wins
-  ([measurements](docs/decisions/README.md)).
+- Any model, chosen by rule: Ollama or an OpenAI-compatible server, a
+  free cloud model (Lumo), or hosted workers under a daily budget
+  ([ADR-0008](docs/decisions/review-pipeline.md#adr-0008-provider-adapter-ollama-and-the-openai-chat-completions-api),
+  [layers](docs/design.md#the-layers)).
+- Models are faulty parts that never decide: the board checks every
+  quote, and a blocker stands only with a verbatim quote and no hedge
+  ([ADR-0006](docs/decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents),
+  [adjudication.py](adjudication.py)).
+- In production: Havne's required reviewer since 2026-12-03, 272 pull
+  requests and 524 posted reviews by 2026-12-16, $2.30 a worker-pool read
+  ([ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
+- Review is harder than it looks: on nine real Havne diffs with 11 known
+  bugs, Opus's mean recall per bug is 0.58 (27 runs) and the local
+  reviewer's 0.16
+  ([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
+- 59 measurements, each with its prediction and ship rule written
+  before the first sample ([measurements](docs/decisions/README.md)).
+- No-model tools for coding agents: session start, loop health, a
+  rule-to-enforcer map, a work list lanes cannot reword, quality grades
+  ([usage](docs/usage.md)).
 
 ## How it works
 
@@ -98,8 +99,7 @@ false-positive class has resisted every lever tried. Details:
 | Testing an LLM system without a model | [tests/](tests/) |
 | Measuring the system: replay, corpus, scorers | [eval_harness/](eval_harness/) |
 | Work handed between models, pull request reviews, and no-model tools for coding agents | [tasks/](tasks/), [agent_tools/](agent_tools/) |
-| Reviews and checks served to MCP clients | [mcp_server/](mcp_server/) |
-| One command that installs it into another repository | [plugin/](plugin/) |
+| Reviews served to MCP clients, and the install into another repository | [mcp_server/](mcp_server/), [plugin/](plugin/) |
 | The layers around the models: built and measured | [docs/design.md](docs/design.md#the-layers) |
 | What was measured and shipped, and the decisions with their predictions | [docs/results.md](docs/results.md), [docs/decisions/](docs/decisions/) |
 | Current state, every file, the backlog | [STATUS.md](STATUS.md), [docs/file-map.md](docs/file-map.md) |
