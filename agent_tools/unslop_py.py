@@ -71,9 +71,16 @@ def _debug_print(call: ast.Call) -> bool:
         parts = first.values
         if parts and isinstance(parts[0], ast.Constant) and DEBUG_TEXT.match(str(parts[0].value)):
             return True
-        return any(isinstance(a, ast.Constant) and str(a.value).endswith("=") and isinstance(b, ast.FormattedValue)
+        return any(isinstance(a, ast.Constant) and isinstance(b, ast.FormattedValue) and _self_documenting(a, b)
                    for a, b in zip(parts, parts[1:]))
     return False
+
+
+def _self_documenting(text: ast.Constant, field: ast.FormattedValue) -> bool:
+    if field.conversion == -1 and field.format_spec is None:
+        return False
+    label = "".join(str(text.value).split())
+    return label.endswith(ast.unparse(field.value).replace(" ", "") + "=")
 
 
 def _forwards(fn: ast.AST) -> bool:
