@@ -22,6 +22,13 @@ from agent_tools import precheck  # noqa: E402
 
 FIXTURES = REPO_ROOT / "docs" / "fixtures" / "agent_precheck"
 HAVNE_CI = REPO_ROOT.parent / "qttune" / ".github" / "workflows" / "ci.yml"
+
+
+def havne_main_ci() -> str:
+    """Havne's ci.yml on its origin/main, read from the clone beside this one; empty without one."""
+    done = subprocess.run(["git", "-C", str(HAVNE_CI.parents[2]), "show", "origin/main:.github/workflows/ci.yml"],
+                          capture_output=True, check=False) if HAVNE_CI.parents[2].is_dir() else None
+    return done.stdout.decode("utf-8") if done is not None and done.returncode == 0 else ""
 BASE, HEAD, FRESH = "b" * 40, "a" * 40, "d" * 40
 SURROGATE = "docs/surrogate.md"
 PIN = "clang-tidy==22.1.8 \\\n    --hash=sha256:00\n"
@@ -128,6 +135,9 @@ class CiLines(unittest.TestCase):
             ("filelength_check", ["-I", "scripts/filelength_check.py"]),
             ("docs_lint lint", ["-P", "scripts/docs_lint.py", "lint"]),
             ("docs_only lint", ["-P", "scripts/docs_only.py", "lint"]),
+            ("docs_map selftest", ["-P", "scripts/docs_map.py", "selftest"]),
+            ("docs_map lint", ["-P", "scripts/docs_map.py", "lint"]),
+            ("docs_map gaps", ["-P", "scripts/docs_map.py", "gaps", "--baseline"]),
             ("comment_check check", ["-P", "scripts/comment_check.py", "check", BASE, HEAD])])
 
     def test_a_line_ci_dropped_fails_the_check_and_names_the_table(self):
@@ -142,9 +152,9 @@ class CiLines(unittest.TestCase):
         with self.assertRaisesRegex(precheck.PrecheckError, r"\$other"):
             precheck.ci_commands(text, BASE, HEAD)
 
-    @unittest.skipUnless(HAVNE_CI.is_file(), "no Havne checkout beside this one")
+    @unittest.skipUnless(havne_main_ci(), "no Havne clone beside this one")
     def test_every_selected_script_is_still_in_havne_ci(self):
-        found, lost = precheck.ci_commands(HAVNE_CI.read_text(encoding="utf-8"), BASE, HEAD)
+        found, lost = precheck.ci_commands(havne_main_ci(), BASE, HEAD)
         self.assertEqual(lost, [])
         self.assertGreaterEqual(len(found), len(precheck.SELECT))
 
@@ -156,7 +166,7 @@ class Scripts(unittest.TestCase):
 
     def test_all_pass_and_nothing_to_tidy_is_skipped(self):
         results = self.repo.check(FakeRun(changed=["docs/x.md"]))
-        self.assertEqual([r.status for r in results], ["pass"] * 6 + ["skipped"])
+        self.assertEqual([r.status for r in results], ["pass"] * 9 + ["skipped"])
         self.assertFalse(precheck.failed(results))
         self.assertIn("clang-tidy: skipped (no changed C or C++ under core/, surrogate/, cli/, app/)",
                       precheck.describe(results))

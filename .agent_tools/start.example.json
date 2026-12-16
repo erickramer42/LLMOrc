@@ -1,0 +1,8 @@
+{
+  "notes": "NOTES.md",
+  "section": "Current state",
+  "trunk": "origin/main",
+  "smoke": ["python", "scripts/smoke.py"],
+  "smoke_seconds": 60,
+  "branch_prefixes": ["feat", "fix", "docs", "chore"]
+}

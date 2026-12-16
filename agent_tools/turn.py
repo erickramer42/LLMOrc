@@ -1,0 +1,236 @@
+"""A project's verify commands run through its per-machine test lock, as lanes.json's turn section names them; no model."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from agent_tools import VERSION, lane_status, test_lock
+
+KEYS = ("build", "test", "whole", "before_test")
+PLACE = re.compile(r"\{(\w+)\}")
+KNOWN = ("main", "tree", "tmp")
+STEP_CHARS = 100
+
+
+class TurnError(Exception):
+    """The turn section is missing or cannot be used; the message names the fix."""
+
+
+@dataclass
+class Plan:
+    queue: str
+    commands: dict
+    build_passes: tuple | None = None
+    env: dict = field(default_factory=dict)
+    stale_hours: float = 6.0
+
+
+def load(proj, queue: str | None) -> tuple[Path, Plan]:
+    """The state folder and the named queue's commands (the first queue when none is named), checked."""
+    path = None if proj.profile is None else proj.profile / "lanes.json"
+    try:
+        section = json.loads(path.read_text(encoding="utf-8")).get("turn") if path else None
+    except (OSError, ValueError) as exc:
+        raise TurnError(f"cannot read lanes.json: {exc}") from None
+    if not isinstance(section, dict) or not isinstance(section.get("queues"), dict) or not section["queues"]:
+        raise TurnError("lanes.json has no turn.queues: add one queue with a test command (and build, whole, "
+                        "before_test as needed)")
+    queues = section["queues"]
+    name = queue or next(iter(queues))
+    if name not in queues:
+        raise TurnError(f"no queue {name!r} in turn.queues: the queues are {', '.join(queues)}")
+    entry = queues[name]
+    if not isinstance(entry, dict) or not _argv(entry.get("test")):
+        raise TurnError(f"turn.queues.{name}.test is a non-empty list of strings: the locked command")
+    commands = {}
+    for key in KEYS:
+        if key in entry:
+            if not _argv(entry[key]):
+                raise TurnError(f"turn.queues.{name}.{key} is a non-empty list of strings")
+            commands[key] = list(entry[key])
+    passes = entry.get("build_passes")
+    if passes is not None and not (isinstance(passes, list) and all(isinstance(p, str) for p in passes)):
+        raise TurnError(f"turn.queues.{name}.build_passes is a list of strings")
+    env = entry.get("env", {})
+    if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
+        raise TurnError(f"turn.queues.{name}.env is an object of strings")
+    for text in [w for argv in commands.values() for w in argv] + list(env.values()):
+        unknown = [p for p in PLACE.findall(text) if p not in KNOWN]
+        if unknown:
+            raise TurnError(f"turn.queues.{name} names {{{unknown[0]}}}; the placeholders are "
+                            f"{', '.join('{' + k + '}' for k in KNOWN)}")
+    stale = section.get("stale_hours", 6)
+    if isinstance(stale, bool) or not isinstance(stale, (int, float)) or stale <= 0:
+        raise TurnError("turn.stale_hours is a number above 0")
+    root = lane_status.configured_dir(proj, "verify_dir")
+    if root is None:
+        raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
+    return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale))
+
+
+def _argv(value) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(w, str) and w for w in value)
+
+
+def expand(text: str, places: dict) -> str:
+    return PLACE.sub(lambda m: places.get(m.group(1), m.group(0)), text)
+
+
+def places(tree: str, main: str, tmp: str) -> dict:
+    return {"main": main, "tree": Path(tree).name, "tmp": tmp}
+
+
+@dataclass
+class Run:
+    """One turn's steps, each command's line and exit, for the result file."""
+    mode: str
+    steps: list = field(default_factory=list)
+    rc: int = 0
+
+
+def build_args(extra: list[str], passes: tuple | None) -> list[str]:
+    return list(extra) if passes is None else [a for a in extra if a in passes]
+
+
+def _priority(q: test_lock.Queue, branch: str, env: dict) -> bool:
+    forced = env.get("AGENT_TOOLS_TURN_PRIORITY", "")
+    if forced in ("0", "1"):
+        return forced == "1"
+    rule = q.priority_rule()
+    try:
+        return bool(rule and branch and re.search(rule, branch))
+    except re.error:
+        return False
+
+
+def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, popen=subprocess.Popen) -> int:
+    """The command run with the lock or slot marked as its pid, its line and exit added to the run's steps."""
+    try:
+        child = popen(argv, cwd=cwd, env=env)
+    except OSError as exc:
+        print(f"turn: {argv[0]} could not start: {exc}", file=sys.stderr)
+        run.steps.append(f"{' '.join(argv)[:STEP_CHARS]} rc=127")
+        return 127
+    q.mark(child.pid)
+    try:
+        rc = child.wait()
+    except KeyboardInterrupt:
+        child.kill()
+        child.wait()
+        raise
+    finally:
+        q.mark(None)
+    run.steps.append(f"{' '.join(argv)[:STEP_CHARS]} rc={rc}")
+    return rc
+
+
+def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
+         popen=subprocess.Popen, say=print) -> Run:
+    """The mode's steps: split (build in a slot, then the test command locked), whole, build, tests or run."""
+    cmd = plan.commands
+    run = Run(mode)
+    prio = _priority(q, branch, env)
+    if prio:
+        say(f"turn: priority ({branch})")
+
+    def locked(argv: list[str], label: str = "") -> int:
+        q.take_lock(prio, label, say)
+        try:
+            for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
+                rc = execute(q, before, cwd, env, run, popen)
+                if rc:
+                    return rc
+            return execute(q, argv, cwd, env, run, popen)
+        finally:
+            q.drop_lock()
+
+    def slotted() -> int:
+        q.take_slot(prio, say)
+        try:
+            return execute(q, cmd["build"] + build_args(extra, plan.build_passes), cwd, env, run, popen)
+        finally:
+            q.drop_slot()
+
+    if mode == "run":
+        run.rc = locked(extra, " (run)")
+    elif mode == "whole":
+        run.rc = locked(cmd.get("whole", cmd["test"]) + extra, " (whole)")
+    elif mode == "build":
+        run.rc = slotted() if "build" in cmd else _none("build", run)
+    elif mode == "tests":
+        run.rc = locked(cmd["test"] + extra)
+    else:
+        run.rc = (slotted() if "build" in cmd else 0) or locked(cmd["test"] + extra)
+    return run
+
+
+def _none(key: str, run: Run) -> int:
+    run.steps.append(f"no {key} command in the queue")
+    return 2
+
+
+def _git(cwd: str, *args: str) -> str:
+    done = subprocess.run(["git", "--no-optional-locks", "-C", cwd, *args], capture_output=True, check=False)
+    return done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else ""
+
+
+def write_result(path: str, cwd: str, run: Run) -> None:
+    """sha, tree, dirty, mode, status, rc and each step, one key=value a line, written whole or not at all."""
+    dirty = "1" if _git(cwd, "status", "--porcelain", "-uno") else "0"
+    lines = [f"sha={_git(cwd, 'rev-parse', 'HEAD')}", f"tree={_git(cwd, 'write-tree')}", f"dirty={dirty}",
+             f"mode={run.mode}", f"status={'ok' if run.rc == 0 else 'fail'}", f"rc={run.rc}"]
+    lines += [f"step={s}" for s in run.steps]
+    target = Path(path)
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError as exc:
+        print(f"turn: the result file {path} could not be written: {exc}", file=sys.stderr)
+
+
+def _main_tree(cwd: str) -> str:
+    listed = _git(cwd, "worktree", "list", "--porcelain")
+    return next((ln[len("worktree "):] for ln in listed.splitlines() if ln.startswith("worktree ")), cwd)
+
+
+def command(args, proj) -> int:
+    """Exit: the last command's status; 2 when the config or the checkout cannot be used; 130 when interrupted."""
+    root, plan = load(proj, args.queue)
+    cwd = str(Path(args.repo or ".").resolve())
+    top = _git(cwd, "rev-parse", "--show-toplevel")
+    if not top:
+        raise TurnError(f"{cwd} is not a git checkout: run turn from the tree to verify, or pass --repo")
+    mode = args.mode or "split"
+    extra = list(args.extra or [])
+    extra = extra[1:] if extra[:1] == ["--"] else extra
+    if mode == "run" and not extra:
+        raise TurnError("--run needs a command after --")
+    where = places(top, _main_tree(top), tempfile.gettempdir())
+    plan.commands = {k: [expand(w, where) for w in v] for k, v in plan.commands.items()}
+    env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
+    branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
+    q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours))
+    if args.result:
+        Path(args.result).unlink(missing_ok=True)
+    run = Run(mode)
+    try:
+        run = turn(q, plan, mode, extra, top, branch, env, say=lambda text: print(text, file=sys.stderr))
+    except KeyboardInterrupt:
+        run.rc = 130
+    finally:
+        q.release()
+        if args.result:
+            write_result(args.result, top, run)
+    if args.json:
+        print(json.dumps({"queue": plan.queue, "mode": run.mode, "rc": run.rc, "steps": run.steps,
+                          "version": VERSION}, indent=1))
+    else:
+        print(f"turn: {plan.queue} {run.mode}, exit {run.rc}")
+    return run.rc

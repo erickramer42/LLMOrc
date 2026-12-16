@@ -1,0 +1,56 @@
+"""The plugin's command line: install into a target repository, or check an install."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+_PACKAGE = Path(__file__).resolve().parent
+sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
+sys.path.insert(0, str(_PACKAGE.parent))
+
+from plugin import install  # noqa: E402
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="plugin", description="Install LLM Orchestrator into a git repository, or check an install")
+    sub = p.add_subparsers(dest="command", required=True)
+    i = sub.add_parser("install", help="Name the repository in projects.json (drafting its profile), then write "
+                                       "its skills and MCP entry; keeps every entry and file that exists")
+    i.add_argument("repo", help="the target git repository")
+    i.add_argument("--name", help="the project name (default: the repository folder's name)")
+    i.add_argument("--client", action="append", help="a client whose MCP config gets the llmorch entry; repeat or "
+                   "separate with commas (default: mcp-json); see the manifest's clients table")
+    i.add_argument("--projects-file", type=Path, help="the projects.json to write (default: this checkout's)")
+    c = sub.add_parser("check", help="Run the installed skills' commands and the installed MCP entry on a "
+                                     "fixture, no model")
+    c.add_argument("repo", help="the target git repository")
+    c.add_argument("--project", help="the project name (default: the entry whose root is the repository)")
+    return p
+
+
+def main(argv=None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "install":
+            answer = install.install(args.repo, args.name, args.projects_file,
+                                    client_names=[c for a in args.client or [] for c in a.split(",") if c])
+        else:
+            from plugin import check
+            try:
+                answer = check.check(args.repo, args.project)
+            except check.CheckFailed as exc:
+                print(f"check failed: {exc}", file=sys.stderr)
+                return 1
+    except install.UsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except install.InstallError as exc:
+        print(f"cannot install: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(answer, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

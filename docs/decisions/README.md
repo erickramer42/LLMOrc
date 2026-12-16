@@ -4,15 +4,11 @@ A decision is an entry in an area file under this folder. A new ADR is an entry 
 
 **Area file** `<area>.md`: `# <Area>`, one scope line, then entries `## ADR-NNNN: <title>`. Each entry has a `Status: Accepted` or `Status: Superseded by ADR-NNNN` line and a `Date: YYYY-MM-DD` line (the decision's first date), then the decision and why, in present tense. A superseding entry has a `Supersedes: ADR-NNNN` line under its Date.
 
-**Measurements** live in `measurements*.md` as `## M-NN: <title>` with a Status line, a `Registered: <full sha>` line (the commit that put the prediction in before the first sample), the prediction, the result and the decision.
-
-**This index** lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement).
-
-`python scripts/adr_check.py` checks the numbers, Status lines, supersede links, measurement shas and this index (ADR-0067).
+**Measurements** live in `measurements*.md` as `## M-NN: <title>` with a Status line, a `Registered: <full sha>` line (the commit that put the prediction in before the first sample), the prediction, the result and the decision. **This index** lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement). `python scripts/adr_check.py` checks the numbers, Status lines, supersede links, measurement shas and this index (ADR-0067).
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile and scores a codebase's legibility to agents.
+How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository and scores a codebase's legibility to agents.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
@@ -25,6 +21,7 @@ How this repository records decisions, checks its comments and Markdown, lints i
 - Ruff Lints the Python in CI (0099)
 - One Switch Stops Every Outward Write (0103)
 - A Codebase's Legibility to Agents in Seven Pass or Fail Metrics (0109)
+- One Command Installs LLM Orchestrator Into Another Repository (0119)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -94,12 +91,13 @@ How the MCP server is packaged and probed, the web API and dashboard it serves b
 
 ## [Task Board](task-board.md)
 
-The board between agents: its store, projects, task kinds and checks, holds, pairs and reload rule, and the rules that keep a claim's inputs honest.
+The board between agents: its store, projects, task kinds and checks, holds, pairs and reload rule, the rules that keep a claim's inputs honest, and the route record of a pull request's class, reader and model.
 
 - A Task Board for Work Between Agents (0006)
 - Rule Files Pinned at Post (0020)
 - A Re-Claim Carries the Rejected Items (0031)
 - A Wrong-Worker Refusal That Names the Fix (0052)
+- Every Pull Request Record Carries Its Diff Class, Reader and Model (0112)
 
 ## [Task Board Claims](task-board-claims.md)
 
@@ -146,6 +144,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - The Tests a Change Names (0041)
 - Whether a Change Only Moves Lines (0046)
 - A Lane's Start Footer and One Coordination Row, Without a Model (0070)
+- A Coordination Board's Check and Edits From Its Config (0115)
 - A Project's Cheap CI Checks Run Locally Before a Push (0078)
 - Which Lane and Worktree Hold a Pull Request's Branch (0079)
 - One Digest of a Coordinator Round (0081)
@@ -153,6 +152,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - A Pull Request That Starts Conflicting With Main Gets Its Markdown Merged (0084)
 - Which Roadmap Follow-ups Probably Landed Already (0098)
 - Prune Removes Finished Worktrees and Branches by Their Pull Request (0104)
+- Lane Worktree Cleanup Never Removes Unpushed Work (0114)
 - One Line's History: Its Commit, Pull Request, Review, Cited ADRs and Later Commits (0107)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
@@ -169,13 +169,21 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
-The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch and plan a release.
+The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run and check a range's added lines for generated-text tells.
 
 - A Merge's Conflicts, Dry-Run (0047)
+- Pre-Land: Precheck Against the Trunk, Then the Merge's Conflicts Rebuilt (0113)
 - A Pull Request's Fix Plan, Dry Run First (0058)
 - A Pull Request's Fix, Applied (0059)
 - Restacking a Branch After Its Parent Squash-Merged (0061)
 - A Release's Trigger and Steps, Dry Run First (0057)
+- A Per-Machine Test Lock Runs a Project's Verify Commands (0116)
+- One Read-Only Health Digest of the Review Loop (0120)
+- Unslop Checks a Range's Added Lines for Generated-Text Tells (0121)
+- A Rule-to-Enforcer Map Shows Which Rules Only Prose Holds (0123)
+- One Session-Start Check Before New Work (0122)
+- The Open-Work List Is Data That Lanes Take and Finish and Cannot Reword (0124)
+- Quality Grades per Area From Data Alone (0126)
 
 ## [Review Pipeline](review-pipeline.md)
 
@@ -189,7 +197,7 @@ The two local agents, their models, and the deterministic adjudication over thei
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
-The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker with its shadows on cheap routes.
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker with its shadows on cheap routes, and the commands run at a head: a blocker's repro and the executable verifier of a change.
 
 - Checking Other Reviewers' Findings (0005)
 - Prompt-Injection Cases Against the Deterministic Layer (0011)
@@ -199,6 +207,9 @@ The guardrails applied to findings that did not come from a debate (other review
 - Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0097)
 - A Blocker May Carry a Repro the Board Runs at the Head, in Shadow (0105)
 - A Paid Multi-Step Job Keeps a Step Journal and Replays the Steps That Match (0110)
+- An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears (0111)
+- A Pull Request's Design Intent Line Goes to the Readers as Data (0117)
+- Only a Pull Request's Own Workflow Runs Decide Its Head (0118)
 
 ## [Measurements 1 to 12](measurements-01-12.md)
 
@@ -286,3 +297,4 @@ The review pipeline's measurements from M-55: each prediction as registered, the
 - Cheap Blocker Checkers in Shadow Beside the Hosted Check (M-56)
 - Addressed Text Never Lets a Blocker Decide (M-57)
 - An Executable Verifier on This Repository's Own Bugs, Pilot (M-58)
+- Unslop's Code Patterns on Merged Commits, False-Hit Rate (M-59)

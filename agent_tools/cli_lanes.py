@@ -1,0 +1,185 @@
+"""The lane commands' handlers: brief, board, owner, lane-status, lanes, prune, turn and round."""
+
+import json
+import sys
+from pathlib import Path
+
+from agent_tools import (
+    VERSION,
+    board_cli,
+    board_rows,
+    brief,
+    health,
+    health_report,
+    lane_cleanup,
+    lane_config,
+    lane_status,
+    lanes,
+    owner,
+    prune,
+    prune_install,
+    review,
+    round_digest,
+    start,
+    turn,
+)
+from tasks.board import records_dir
+from tasks.projects import ProjectError
+
+
+def _lane_project(name):
+    try:
+        return review.project(name)
+    except review.ReviewError as exc:
+        raise lane_config.LaneConfigError(str(exc)) from None
+
+
+def brief_command(args) -> int:
+    try:
+        footer = brief.build(_lane_project(args.project), args.lane, args.task_file, args.pr)
+    except lane_config.LaneConfigError as exc:
+        print(f"cannot brief: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json({"lane": args.lane, "footer": footer} | ({"pr": args.pr} if args.pr else {}), 0)
+    print(footer)
+    return 0
+
+
+def board_command(args) -> int:
+    if args.board_command not in ("set-row", "check", "session", "replace"):
+        print("board takes a subcommand: set-row, check, session or replace", file=sys.stderr)
+        return 2
+    try:
+        proj = _lane_project(args.project)
+        if args.board_command != "set-row":
+            return (board_cli.check if args.board_command == "check" else board_cli.edit)(args, proj)
+        edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text)
+        if args.apply or not (args.dry_run or edit.tracked):
+            board_rows.write(edit)
+    except (lane_config.LaneConfigError, OSError, UnicodeDecodeError) as exc:
+        what = "set the row" if args.board_command == "set-row" else f"{args.board_command} the board"
+        print(f"cannot {what}: {exc}", file=sys.stderr)
+        return 2
+    held = "" if edit.written else (
+        "dry run: nothing written" + ("" if args.dry_run else "; the file is tracked, pass --apply to write it"))
+    if args.json:
+        return _json({"key": edit.key, "line": edit.line_no, "old": edit.old, "new": edit.new,
+                      "written": edit.written, "diff": board_rows.diff(edit), "note": held}, 0)
+    print("\n".join(board_rows.diff(edit) + ([held] if held else [])))
+    return 0
+
+
+def owner_command(args) -> int:
+    try:
+        answer = owner.find(review.project(args.project), args.pr)
+    except (owner.OwnerError, review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"cannot find the owner: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(owner.as_json(answer) | {"digest": owner.describe(answer)}, 0)
+    print("\n".join(owner.describe(answer)))
+    return 0
+
+
+def lane_status_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        status = lane_status.find(proj, args.lane, branch_of=lane_status.gh_branch(proj.github))
+    except (lane_status.LaneStatusError, lane_config.LaneConfigError, owner.OwnerError, review.ReviewError,
+            OSError, UnicodeDecodeError) as exc:
+        print(f"cannot read the lane: {exc}", file=sys.stderr)
+        return 2
+    code = 0 if status.tree else 1
+    if args.json:
+        return _json(lane_status.as_json(status), code)
+    print(lane_status.describe(status))
+    return code
+
+
+def lanes_command(args) -> int:
+    if args.cleanup or args.apply:
+        return lane_cleanup.main(args, review.project)
+    try:
+        answer = lanes.read(review.project(args.project), show_all=args.all)
+    except (lane_status.LaneStatusError, lane_config.LaneConfigError, owner.OwnerError, review.ReviewError,
+            OSError, UnicodeDecodeError) as exc:
+        print(f"cannot read the lanes: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(lanes.as_json(answer), 0)
+    print("\n".join(lanes.describe(answer)))
+    return 0
+
+
+def prune_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        if args.install:
+            print("\n".join(prune_install.describe(proj.name)))
+            return 0
+        answer = prune.plan(proj, only=args.branch)
+        lines = prune.describe(answer, args.apply)
+        failed = 0
+        if args.apply:
+            done, failed = prune.apply(answer)
+            lines += done
+            prune.log(proj.name, done)
+    except (prune.PruneError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
+        print(f"cannot prune: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
+    print("\n".join(lines))
+    return 1 if failed else 0
+
+
+def turn_command(args) -> int:
+    try:
+        return turn.command(args, _lane_project(args.project))
+    except (turn.TurnError, lane_config.LaneConfigError, OSError) as exc:
+        print(f"cannot take a turn: {exc}", file=sys.stderr)
+        return 2
+
+
+def round_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        digest = round_digest.build(proj, records_dir())
+    except (review.ReviewError, OSError) as exc:
+        print(f"cannot start the round: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(round_digest.as_json(digest), 0)
+    print("\n".join(digest.lines()))
+    return 0
+
+
+def health_command(args) -> int:
+    try:
+        report = health_report.analyze(health.build(review.project(args.project).name, records_dir()))
+    except (review.ReviewError, ProjectError, OSError, ValueError, KeyError) as exc:
+        print(f"cannot read the health: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(health_report.as_json(report), report.code)
+    print("\n".join(health_report.describe(report)))
+    return report.code
+
+
+def start_command(args) -> int:
+    try:
+        report = start.build(Path.cwd(), args.project, fetch=not args.no_fetch)
+    except (start.StartError, OSError) as exc:
+        print(f"cannot start: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(start.as_json(report), report.code)
+    print("\n".join(start.describe(report)))
+    return report.code
+
+
+def _json(payload: dict, status: int) -> int:
+    payload["version"] = VERSION
+    print(json.dumps(payload, indent=1, default=str))
+    return status

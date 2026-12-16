@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import List, Optional
 
-from tasks import kinds, pr_github, pr_moves, pr_notify, pr_pair, pr_review, pr_verify
+from tasks import kinds, pr_github, pr_intent, pr_moves, pr_notify, pr_pair, pr_review, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.projects import Project
 
@@ -66,12 +66,12 @@ def before(board: Board, proj: Project, number: int, path: Path, record: dict,
 
 def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
           files: List[str], before: bool = False) -> str:
-    head = record["head"]
+    head, intent = record["head"], record.get("design_intent")
     payload = {"base": record.get("delta_from", record["base"]), "files": [], "whole": files,
-               "question": QUESTION.format(n=number)}
+               "question": pr_intent.question(QUESTION, number, intent)}
     if record.get("read") == "delta":
-        payload = {"base": record["base"], "files": [],
-                   "question": pr_review.QUESTION.format(n=number), "earlier": []}
+        payload = {"base": record["base"], "files": [], "earlier": [],
+                   "question": pr_intent.question(pr_review.QUESTION, number, intent)}
     cut = pr_moves.over_cap(proj, payload["base"], head, payload.get("whole"))
     if cut:
         payload["moves"] = cut["payload"]

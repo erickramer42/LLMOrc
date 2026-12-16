@@ -1,6 +1,6 @@
 # Repo Process
 
-How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile and scores a codebase's legibility to agents.
+How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository and scores a codebase's legibility to agents.
 
 ## ADR-0067: ADRs Are Entries in Area Files, and One Check Accepts Both Forms
 
@@ -57,7 +57,7 @@ Date: 2026-12-11
 
 Docs grow by addition, so `scripts/docs_size.py check` runs in CI and fails when:
 
-- **Count.** More than `FILES` tracked `.md` files are counted. The fixtures under `docs/fixtures/` and any `third_party/` or `vendor/` path are exempt.
+- **Count.** More than `FILES` tracked `.md` files are counted. The fixtures under `docs/fixtures/`, the plugin's skill templates under `plugin/skills/` (ADR-0119) and any `third_party/` or `vendor/` path are exempt.
 - **Length.** A file is over `LINES` (300) and has no `RATCHET` entry.
 - **Ratchet.** A file in `RATCHET` grew past its number. A file that shrank below its number, or to `LINES` or fewer, fails with "lower the ratchet", so the numbers only move down.
 - **Stale entry.** A `RATCHET` entry names no tracked Markdown file.
@@ -190,3 +190,20 @@ An agent new to a codebase needs a setup command, a list of its commands, the te
 - **Output.** One line per metric: PASS or FAIL, the file and line, what was found, and for a fail the fix. Exit 0 when all pass, 1 on a fail, 2 when the checkout or a config cannot be read.
 
 A clean-clone run of the setup command is a CI job's work, not this tool's. Tests build scratch repositories that pass every metric, then break each one alone.
+
+## ADR-0119: One Command Installs LLM Orchestrator Into Another Repository
+
+Status: Accepted
+Date: 2026-12-16
+
+A profile (ADR-0016, ADR-0051) lets the tribunal read another codebase, but wiring it into that codebase's agents took hand edits: a `projects.json` entry, the MCP server registered with each client, and instructions naming the right commands. `plugin/` packages that wiring, and `python plugin install <repo> [--name N] [--projects-file F]` applies it.
+
+- **The manifest.** `plugin/plugin.json` names three skills (review a pull request, precheck, pre-land), the `llmorch` MCP server over stdio (`python {llmorch}/mcp_server`), `agent_tools` as the shell front end, and where an install puts them: each skill in every folder `skills_dirs` names (the shared `.agents/skills/`, plus the one folder a widely used client reads instead, since a skill it cannot find is never offered), and the server in each chosen client's own config file (below). Skill templates hold two placeholders, `{llmorch}` (the checkout, relative to the target's root, else absolute across drives) and `{project}`. They name no machine path and no client, and are model-facing data, so the Markdown cap (ADR-0066) leaves `plugin/skills/` out.
+- **The entry.** An install looks for a `projects.json` entry whose root is the target's git top level. Found, it keeps that entry and its name. Else it runs ADR-0051's `profile-init` with `--name` or the folder's name lowercased; a name or profile folder already taken exits 2 and writes nothing.
+- **Never overwrite.** Each skill file is written when absent, reported `unchanged` when byte-identical and `kept` when it differs. The `llmorch` server is added to `.mcp.json` beside any other server, `unchanged` when equal and `kept` when not. An unreadable `.mcp.json` is refused before the profile is drafted, so a refusal writes nothing and a rerun of a finished install changes no byte. A `--projects-file` other than the checkout's goes into the server entry's env as `LLMORCH_PROJECTS_FILE`.
+- **Clients.** The manifest's `clients` table maps a name to a config file (repo-relative) and a format, and `install --client a,b` (or repeated) writes the `llmorch` server into each named client's file; with no `--client` the install writes `mcp-json` only. `mcp-json` is `.mcp.json`, JSON `mcpServers` with `"type": "stdio"`; the editor extension that reads the workspace-root `.mcp.json` shares it. `gemini-settings` is `.gemini/settings.json`, JSON `mcpServers` merged into a general settings file (other keys stay) with no `type` key, which that format does not list. `codex-toml` is `.codex/config.toml`, a `[mcp_servers.llmorch]` table with `command`, `args` and an `env` sub-table; the format applies to trusted projects only. A TOML file is never parsed and rewritten: the install appends its own table after the file's text (line endings and comments stay), reparses the result and refuses unless the table reads back equal. A file that is not valid TOML, an `mcp_servers` that is not a table, or an existing `[mcp_servers.llmorch]` that differs is refused (JSON keeps a differing entry instead). Every client's file is planned before the profile is drafted, so one refusal writes nothing for any client. A client whose file path or schema the current vendor docs do not confirm stays out: the editor config `.cursor/mcp.json` (its docs did not load from the vendor's own host), `.vscode/mcp.json` (a different top-level key, `servers`, and marked deprecated for new setups), and `.devin/mcp_config.json` (the docs found describe a renamed product, not the IDE). A user-level file is used only when a client has no project file; none of the three needs one.
+- **Client docs read 2026-12-16.** Part of each page was read through an extracted summary rather than verbatim, so a client's table is the first thing to recheck when a client changes its format.
+- **The next step.** The JSON answer's `next` names the drafted profile's files holding the draft mark, which the loader refuses until a person edits them, then `python {llmorch}/plugin check`.
+- **The check.** `plugin check <repo>` runs through what the install wrote: each `agent_tools` command a skill names, with `--help`, from the target's root; then each client entry found in the table's files, run as a stdio MCP client, calling `verify_findings` on `plugin/check_fixture.json` (a toy diff with one demonstrable finding, one misquoted and one hedged, each outcome expected) and `rules_for_paths` for the project. No entry in any client file fails the check; any other failed step exits 1 and names it (an MCP step names its client). No model runs, so the check proves the wiring, not a review's quality.
+
+CI's `plugin` job does this from a clean checkout: it builds a git repository from `examples/toy`, installs into it for the three clients, installs again and fails unless nothing changed, then runs the check. Tests pin the rerun's unchanged bytes, kept files and entries, a merged server list, each refusal writing nothing (a TOML file it cannot extend included), the file and format each client gets, a TOML file's text kept around the appended table, the name a folder gives, and the check's command list and outcome comparison; each was seen to fail with its code removed.

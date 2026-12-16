@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime, time, timezone
 from pathlib import Path
 from statistics import median
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from tasks import pool_budget, pr_escapes
 from tasks.board import Board, TaskError
@@ -31,7 +31,7 @@ NOT_DERIVABLE = {
 }
 
 
-def _utc(stamp: str) -> datetime:
+def utc(stamp: str) -> datetime:
     return datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc)
 
 
@@ -52,7 +52,7 @@ def reader(worker: Optional[str], pool_prefix: Optional[str]) -> str:
     return POOL if pool_prefix and worker.startswith(pool_prefix) else OTHER
 
 
-def _tasks(board: Board, project: str) -> List[dict]:
+def board_tasks(board: Board, project: str) -> List[dict]:
     out = []
     for path in sorted(board.dir.glob("task_*.json")):
         try:
@@ -105,7 +105,7 @@ def _walk(recs: List[dict], findings: Dict[str, Dict[int, dict]], found: dict) -
             handed = {k for k, v in found.items() if v["state"] == "still_open"}
         for k in handed - set(standing):
             if k in found and found[k]["state"] == "still_open":
-                found[k]["state"] = "dropped_at_later_head"
+                found[k].update(state="dropped_at_later_head", task_id=rec["task_id"])
         refuted = {}
         for rv in _reviews(rec):
             for row in rv.get("refuted") or []:
@@ -115,31 +115,41 @@ def _walk(recs: List[dict], findings: Dict[str, Dict[int, dict]], found: dict) -
                 else:
                     unmatched += 1
         for k, item in refuted.items():
-            found.setdefault(k, {"severity": item["severity"], "first_utc": at})["state"] = \
-                "refuted_by_hand"
+            found.setdefault(k, {"severity": item["severity"], "first_utc": at}).update(
+                state="refuted_by_hand", task_id=rec["task_id"])
         for k, item in standing.items():
-            found.setdefault(k, {"first_utc": at}).update(severity=item["severity"],
-                                                          state="still_open")
+            found.setdefault(k, {"first_utc": at}).update(
+                severity=item["severity"], state="still_open", task_id=rec["task_id"])
     return unmatched
 
 
-def items(records: List[dict], tasks: List[dict], since: Optional[datetime]) -> dict:
-    """Blockers and concerns on posted reviews since a time, by how each ended."""
+def walked(records: List[dict], tasks: List[dict]) -> Tuple[List[dict], int]:
+    """Every blocker and concern on posted reviews, one dict each with its pull
+    request, file, severity, first time, state and the record that set the
+    state, and the refuted rows whose item no record kept."""
     findings = {t["task_id"]: _findings(t) for t in tasks}
     by_pr: Dict[int, List[dict]] = {}
     for rec in records:
         if (rec.get("review") or {}).get("event"):
             by_pr.setdefault(rec["pr"], []).append(rec)
-    out = {s: {"stored": 0, **{e: 0 for e in ENDINGS}} for s in ("blocker", "concern")}
+    out: List[dict] = []
     unmatched = 0
-    for recs in by_pr.values():
+    for pr, recs in by_pr.items():
         recs.sort(key=lambda r: (r["review"]["posted_utc"], r.get("round", 0)))
         found: dict = {}
         unmatched += _walk(recs, findings, found)
-        for item in found.values():
-            if item["severity"] in out and (since is None or _utc(item["first_utc"]) >= since):
-                out[item["severity"]]["stored"] += 1
-                out[item["severity"]][item["state"]] += 1
+        out += [{"pr": pr, "file": k[0], **v} for k, v in found.items()]
+    return out, unmatched
+
+
+def items(records: List[dict], tasks: List[dict], since: Optional[datetime]) -> dict:
+    """Blockers and concerns on posted reviews since a time, by how each ended."""
+    rows, unmatched = walked(records, tasks)
+    out = {s: {"stored": 0, **{e: 0 for e in ENDINGS}} for s in ("blocker", "concern")}
+    for item in rows:
+        if item["severity"] in out and (since is None or utc(item["first_utc"]) >= since):
+            out[item["severity"]]["stored"] += 1
+            out[item["severity"]][item["state"]] += 1
     out["refuted_rows_without_an_item"] = unmatched
     return out
 
@@ -158,16 +168,16 @@ def _heads(tasks: List[dict], reviews: List[dict], since: Optional[datetime]) ->
         if m.group(1):
             continue
         key = (int(m.group(2)), t["commit"])
-        made = _utc(t["created_utc"])
+        made = utc(t["created_utc"])
         start[key] = min(start.get(key, made), made)
         c = first_claim(t) if t.get("claim") or t.get("claims") or t.get("superseded_claims") \
             else None
         if c:
-            claim[key] = min(claim.get(key, _utc(c["claimed_utc"])), _utc(c["claimed_utc"]))
+            claim[key] = min(claim.get(key, utc(c["claimed_utc"])), utc(c["claimed_utc"]))
     review: Dict[tuple, datetime] = {}
     for r in reviews:
         key = (r["pr"], r["head"])
-        review[key] = min(review.get(key, _utc(r["posted_utc"])), _utc(r["posted_utc"]))
+        review[key] = min(review.get(key, utc(r["posted_utc"])), utc(r["posted_utc"]))
     keys = [k for k, s in start.items() if since is None or s >= since]
     return {"heads": len(keys), "heads_never_claimed": sum(k not in claim for k in keys),
             "heads_without_a_posted_review": sum(k not in review for k in keys),
@@ -179,7 +189,7 @@ def _lapsed(tasks: List[dict], since: Optional[datetime]) -> dict:
     states: Dict[str, int] = {}
     moved = 0
     for t in tasks:
-        if since is not None and _utc(t["created_utc"]) < since:
+        if since is not None and utc(t["created_utc"]) < since:
             continue
         states[t["state"]] = states.get(t["state"], 0) + 1
         why = (t.get("withdrawn") or {}).get("reason") or ""
@@ -221,17 +231,24 @@ def _skipped(board: Board, project: str, since: Optional[datetime]) -> int:
     if not path.is_file():
         return 0
     rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
-    return sum(r.get("project") == project and (since is None or _utc(r["seen_utc"]) >= since)
+    return sum(r.get("project") == project and (since is None or utc(r["seen_utc"]) >= since)
                for r in rows)
+
+
+def pool_approved(tasks: List[dict], records: List[dict], prefix: Optional[str],
+                  since: Optional[datetime]) -> Dict[int, str]:
+    """Pull requests whose last posted review is an approval from a pool read,
+    since a time, with that review's time."""
+    pool = {t["task_id"] for t in tasks
+            if reader((t.get("claim") or {}).get("worker"), prefix) == POOL}
+    return {pr: at for pr, at in pr_escapes.approved_by_pool(records, pool).items()
+            if since is None or utc(at) >= since}
 
 
 def _escapes(board: Board, project: str, records: List[dict], tasks: List[dict],
              prefix: Optional[str], since: Optional[datetime], ref: str,
              labels: Optional[Path]) -> dict:
-    pool = {t["task_id"] for t in tasks
-            if reader((t.get("claim") or {}).get("worker"), prefix) == POOL}
-    approved = {pr: at for pr, at in pr_escapes.approved_by_pool(records, pool).items()
-                if since is None or _utc(at) >= since}
+    approved = pool_approved(tasks, records, prefix, since)
     try:
         proj = load_project(project, board.projects_file)
         marks = pr_escapes.read_labels(labels) if labels else None
@@ -257,10 +274,10 @@ def scorecard(board: Board, project: str, since: Optional[date] = None, ref: str
     except ProjectError:
         prefix = None
     start = datetime.combine(since, time.min).astimezone(timezone.utc) if since else None
-    tasks = _tasks(board, project)
+    tasks = board_tasks(board, project)
     records = [rec for _, rec in pr_records(board, repo)]
-    reviews = [r for r in posted(records) if start is None or _utc(r["posted_utc"]) >= start]
-    live = [t for t in tasks if start is None or _utc(t["created_utc"]) >= start]
+    reviews = [r for r in posted(records) if start is None or utc(r["posted_utc"]) >= start]
+    live = [t for t in tasks if start is None or utc(t["created_utc"]) >= start]
     done = [t for t in live if t["state"] == "done" and not CALLER.fullmatch(t["caller"]).group(1)]
     shadow = [t for t in live if t["state"] == "done" and CALLER.fullmatch(t["caller"]).group(1)]
     by_reader = {k: 0 for k in READERS}

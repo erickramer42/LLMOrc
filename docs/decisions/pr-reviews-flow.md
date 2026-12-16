@@ -99,7 +99,7 @@ excused ones (ADR-0036).
   duplicate never holds an older green one and a newer failure holds a green one. Within those, the newest check run of
   each app, workflow and name decides; a suite no workflow run names is never merged. A newest run that is unfinished or
   failed with no check run showing it (queued with no jobs, `startup_failure`) is one check named `workflow <name> run
-  <id>`, pending or failed.
+  <id>`, pending or failed. Of a workflow with a `pull_request` or `pull_request_target` run, only those runs count (ADR-0118).
 - `unrun_cancels` in `projects.json` lists check name prefixes. A GitHub Actions check run so named, concluded
   `cancelled`, whose job has no runner name and no steps, is excused: it counts as neither passed nor failed, and at
   least one other check must have passed.
@@ -296,5 +296,5 @@ once as `#<n> <head8> | merge-ready: approved and green | <pass line>`.
   inbox, and a copy no pipe takes is retried (ADR-0082).
 - The poller is its own command: the five-minute service pass asks about every pull request, so one a minute there multiplies calls.
 
-**Versions.** `review_rules` `r14`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld12` (the board keeps
+**Versions.** `review_rules` `r14`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld13` (ADR-0117; the board keeps
 earlier instructions for reads in flight); the pool's prompt `wp7`. No rule here changes `JUDGE_VERSION`.

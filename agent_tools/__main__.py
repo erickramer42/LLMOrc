@@ -16,8 +16,6 @@ sys.path.insert(0, str(_PACKAGE.parent))
 from agent_tools import (  # noqa: E402
     VERSION,
     affected,
-    board_rows,
-    brief,
     build_log,
     ci,
     conflicts,
@@ -29,31 +27,45 @@ from agent_tools import (  # noqa: E402
     followups,
     fuzz,
     fuzz_rerun,
+    grades,
     lane_config,
     lane_status,
-    lanes,
     legibility,
     moves,
     mutants,
     ninja_state,
     open_claims,
-    owner,
     precheck,
     precheck_hook,
+    preland,
     prs,
-    prune,
-    prune_install,
     pytest_log,
     release,
     release_plan,
     restack,
     review,
-    round_digest,
+    roadmap,
+    rules_map,
     runlog,
     unittest_log,
+    unslop,
     usage_log,
     where,
     why,
+)
+from agent_tools.cli_lanes import (  # noqa: E402
+    _json,
+    _lane_project,
+    board_command,
+    brief_command,
+    health_command,
+    lane_status_command,
+    lanes_command,
+    owner_command,
+    prune_command,
+    round_command,
+    start_command,
+    turn_command,
 )
 from agent_tools.cli_parser import build_parser  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
@@ -565,6 +577,22 @@ def moves_command(args) -> int:
     return status
 
 
+def unslop_command(args) -> int:
+    try:
+        answer = unslop.find(args.repo, args.range, unslop.parse_rules(args.rules))
+    except unslop.UnslopError as exc:
+        print(f"cannot check unslop: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if answer.hits else 0
+    if args.json:
+        return _json(unslop.as_json(answer), status)
+    out, cut = runlog.fit(*unslop.describe(answer))
+    if cut:
+        out.append(f"... {cut} more lines (--json lists each)")
+    print("\n".join(out))
+    return status
+
+
 def conflicts_command(args) -> int:
     try:
         head, onto = conflicts.sides(args.repo, args.target, args.onto, args.remote)
@@ -701,46 +729,6 @@ def followups_command(args) -> int:
     return 0
 
 
-def _lane_project(name):
-    try:
-        return review.project(name)
-    except review.ReviewError as exc:
-        raise lane_config.LaneConfigError(str(exc)) from None
-
-
-def brief_command(args) -> int:
-    try:
-        footer = brief.build(_lane_project(args.project), args.lane, args.task_file, args.pr)
-    except lane_config.LaneConfigError as exc:
-        print(f"cannot brief: {exc}", file=sys.stderr)
-        return 2
-    if args.json:
-        return _json({"lane": args.lane, "footer": footer} | ({"pr": args.pr} if args.pr else {}), 0)
-    print(footer)
-    return 0
-
-
-def board_command(args) -> int:
-    if args.board_command != "set-row":
-        print("board takes a subcommand: set-row <key> <text>", file=sys.stderr)
-        return 2
-    try:
-        proj = _lane_project(args.project)
-        edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text)
-        if args.apply or not (args.dry_run or edit.tracked):
-            board_rows.write(edit)
-    except (lane_config.LaneConfigError, OSError, UnicodeDecodeError) as exc:
-        print(f"cannot set the row: {exc}", file=sys.stderr)
-        return 2
-    held = "" if edit.written else (
-        "dry run: nothing written" + ("" if args.dry_run else "; the file is tracked, pass --apply to write it"))
-    if args.json:
-        return _json({"key": edit.key, "line": edit.line_no, "old": edit.old, "new": edit.new,
-                      "written": edit.written, "diff": board_rows.diff(edit), "note": held}, 0)
-    print("\n".join(board_rows.diff(edit) + ([held] if held else [])))
-    return 0
-
-
 def precheck_command(args) -> int:
     try:
         proj = _precheck_project(args)
@@ -804,87 +792,6 @@ def adr_next_command(args) -> int:
     return status
 
 
-def owner_command(args) -> int:
-    try:
-        answer = owner.find(review.project(args.project), args.pr)
-    except (owner.OwnerError, review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
-        print(f"cannot find the owner: {exc}", file=sys.stderr)
-        return 2
-    if args.json:
-        return _json(owner.as_json(answer) | {"digest": owner.describe(answer)}, 0)
-    print("\n".join(owner.describe(answer)))
-    return 0
-
-
-def lane_status_command(args) -> int:
-    try:
-        proj = review.project(args.project)
-        status = lane_status.find(proj, args.lane, branch_of=lane_status.gh_branch(proj.github))
-    except (lane_status.LaneStatusError, lane_config.LaneConfigError, owner.OwnerError, review.ReviewError,
-            OSError, UnicodeDecodeError) as exc:
-        print(f"cannot read the lane: {exc}", file=sys.stderr)
-        return 2
-    code = 0 if status.tree else 1
-    if args.json:
-        return _json(lane_status.as_json(status), code)
-    print(lane_status.describe(status))
-    return code
-
-
-def lanes_command(args) -> int:
-    try:
-        answer = lanes.read(review.project(args.project), show_all=args.all)
-    except (lane_status.LaneStatusError, lane_config.LaneConfigError, owner.OwnerError, review.ReviewError,
-            OSError, UnicodeDecodeError) as exc:
-        print(f"cannot read the lanes: {exc}", file=sys.stderr)
-        return 2
-    if args.json:
-        return _json(lanes.as_json(answer), 0)
-    print("\n".join(lanes.describe(answer)))
-    return 0
-
-
-def prune_command(args) -> int:
-    try:
-        proj = review.project(args.project)
-        if args.install:
-            print("\n".join(prune_install.describe(proj.name)))
-            return 0
-        answer = prune.plan(proj, only=args.branch)
-        lines = prune.describe(answer, args.apply)
-        failed = 0
-        if args.apply:
-            done, failed = prune.apply(answer)
-            lines += done
-            prune.log(proj.name, done)
-    except (prune.PruneError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
-        print(f"cannot prune: {exc}", file=sys.stderr)
-        return 2
-    if args.json:
-        return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
-    print("\n".join(lines))
-    return 1 if failed else 0
-
-
-def round_command(args) -> int:
-    try:
-        proj = review.project(args.project)
-        digest = round_digest.build(proj, records_dir())
-    except (review.ReviewError, OSError) as exc:
-        print(f"cannot start the round: {exc}", file=sys.stderr)
-        return 2
-    if args.json:
-        return _json(round_digest.as_json(digest), 0)
-    print("\n".join(digest.lines()))
-    return 0
-
-
-def _json(payload: dict, status: int) -> int:
-    payload["version"] = VERSION
-    print(json.dumps(payload, indent=1, default=str))
-    return status
-
-
 def parse(argv=None) -> argparse.Namespace:
     return build_parser()[0].parse_args(argv)
 
@@ -904,15 +811,17 @@ def dispatch(args) -> int:
             "legibility": legibility_command,
             "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
             "review": review_command,
-            "affected": affected_command, "moves": moves_command,
+            "affected": affected_command, "moves": moves_command, "unslop": unslop_command,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command,
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
-            "precheck": precheck_command, "owner": owner_command, "adr-next": adr_next_command,
+            "precheck": precheck_command, "pre-land": lambda a: preland.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
-            "round": round_command}[args.command](args)
+            "round": round_command, "turn": turn_command, "health": health_command,
+            "rules-map": rules_map.main, "roadmap": roadmap.main, "grades": grades.main,
+            "start": start_command}[args.command](args)
 
 
 def main(argv=None) -> int:

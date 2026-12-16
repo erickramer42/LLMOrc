@@ -7,11 +7,106 @@
   "board": {
     "file": "../havne-state/coordination.md",
     "section": "## Sessions",
-    "max_lines": 40,
-    "max_line_chars": 400
+    "max_lines": 60,
+    "max_line_chars": 400,
+    "max_bytes": 6000,
+    "headings": [
+      "# Coordination (local)",
+      "## Now",
+      "## Branches waiting",
+      "## Sessions",
+      "## Owner",
+      "## Open"
+    ],
+    "heading_patterns": [
+      "## v\\d+\\.\\d+\\.\\d+ left$"
+    ],
+    "dated": "## Now",
+    "max_age_days": 1,
+    "branch_pattern": "`((?:feat|fix|test|docs|refactor|chore|ci|hotfix|integ)/[\\w./-]+?)(?:@[0-9a-f]+)?`",
+    "columns": [
+      "Session",
+      "Model",
+      "Task"
+    ],
+    "trim": "## Now",
+    "trim_keep": [
+      "owner"
+    ]
   },
   "status": {
     "verify_dir": "{tmp}/verify-turn",
     "log_dir": "{tmp}/havne-logs/{tree}"
+  },
+  "turn": {
+    "queues": {
+      "verify": {
+        "build": [
+          "bash",
+          "scripts/verify.sh",
+          "--build-only"
+        ],
+        "build_passes": [
+          "--no-devices",
+          "--dry-run"
+        ],
+        "test": [
+          "bash",
+          "scripts/verify.sh",
+          "--tests-only"
+        ],
+        "whole": [
+          "bash",
+          "scripts/verify.sh"
+        ]
+      },
+      "linux": {
+        "build": [
+          "bash",
+          "{main}/.claude/skills/linux/linux.sh",
+          "build",
+          "app"
+        ],
+        "build_passes": [],
+        "test": [
+          "bash",
+          "{main}/.claude/skills/linux/linux.sh",
+          "test",
+          "app"
+        ],
+        "env": {
+          "HAVNE_WSL_SRC": "$HOME/src/{tree}"
+        }
+      }
+    }
+  },
+  "preland": {
+    "build": [
+      "bash",
+      "{main}/.claude/skills/linux/linux.sh",
+      "build",
+      "app"
+    ],
+    "test": [
+      "bash",
+      "{main}/.claude/skills/linux/linux.sh",
+      "test",
+      "app",
+      "-R",
+      "'{ctest}'"
+    ],
+    "env": {
+      "HAVNE_WSL_SRC": "$HOME/src/{tree}"
+    },
+    "timeout_s": 3600,
+    "fail_patterns": [
+      "^FAILED: ",
+      "^ninja: build stopped",
+      ": (fatal )?error: ",
+      "\\b[1-9][0-9]* tests? failed out of",
+      "No tests were found",
+      "^Errors while running CTest",
+      "\\((Failed|Timeout|SEGFAULT|Not Run|Subprocess aborted)\\)$"
+    ]
   }
 }

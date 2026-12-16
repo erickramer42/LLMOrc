@@ -71,22 +71,29 @@ def removed_ranges(diff: str) -> Dict[str, List[Tuple[int, int]]]:
     return out
 
 
-def blamed(proj: Project, fix: str) -> Set[str]:
-    """Commits that last touched the lines a fix removed or changed."""
+def blamed_paths(proj: Project, fix: str) -> Dict[str, Set[str]]:
+    """Each commit that last touched the lines a fix removed or changed, with the paths of those lines."""
     try:
         diff = proj.git("diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff",
                         f"{fix}^", fix)
     except ProjectError:
-        return set()
-    out: Set[str] = set()
+        return {}
+    out: Dict[str, Set[str]] = {}
     for path, spans in removed_ranges(diff).items():
         args = [x for a, b in spans for x in ("-L", f"{a},{b}")]
         try:
             text = proj.git("blame", "--porcelain", *args, f"{fix}^", "--", path)
         except ProjectError:
             continue
-        out.update(m.group(1) for m in map(BLAME_LINE.match, text.splitlines()) if m)
+        for m in map(BLAME_LINE.match, text.splitlines()):
+            if m:
+                out.setdefault(m.group(1), set()).add(path)
     return out
+
+
+def blamed(proj: Project, fix: str) -> Set[str]:
+    """Commits that last touched the lines a fix removed or changed."""
+    return set(blamed_paths(proj, fix))
 
 
 def _is_ancestor(proj: Project, old: str, new: str) -> bool:
@@ -97,15 +104,15 @@ def _is_ancestor(proj: Project, old: str, new: str) -> bool:
         return False
 
 
-def candidates(proj: Project, ref: str, approved: Iterable[int]) -> Dict[int, List[str]]:
-    """For each approved, merged pull request, the later fix commits on the ref
-    whose removed lines blame to it, oldest fix first."""
+def candidate_paths(proj: Project, ref: str, approved: Iterable[int]) -> Dict[int, Dict[str, Set[str]]]:
+    """For each approved, merged pull request, its later fix commits on the ref,
+    oldest first, each with the paths whose removed lines blame to the pull request."""
     merged = {pr: m for pr, m in merges(proj, ref).items() if pr in set(approved)}
     owner: Dict[str, int] = {}
     for pr, merge in merged.items():
         for sha in pr_commits(proj, merge):
             owner[sha] = pr
-    out: Dict[int, List[str]] = {pr: [] for pr in merged}
+    out: Dict[int, Dict[str, Set[str]]] = {pr: {} for pr in merged}
     if not merged:
         return out
     oldest = list(merged.values())[-1]
@@ -115,10 +122,20 @@ def candidates(proj: Project, ref: str, approved: Iterable[int]) -> Dict[int, Li
         sha, _, subject = row.partition(SEP)
         if not FIX.match(subject):
             continue
-        for pr in sorted({owner[c] for c in blamed(proj, sha) if c in owner}):
+        hit: Dict[int, Set[str]] = {}
+        for commit, paths in blamed_paths(proj, sha).items():
+            if commit in owner:
+                hit.setdefault(owner[commit], set()).update(paths)
+        for pr in sorted(hit):
             if owner.get(sha) != pr and _is_ancestor(proj, merged[pr], sha):
-                out[pr].append(sha)
+                out[pr][sha] = hit[pr]
     return out
+
+
+def candidates(proj: Project, ref: str, approved: Iterable[int]) -> Dict[int, List[str]]:
+    """For each approved, merged pull request, the later fix commits on the ref
+    whose removed lines blame to it, oldest fix first."""
+    return {pr: list(fixes) for pr, fixes in candidate_paths(proj, ref, approved).items()}
 
 
 Pair = Tuple[int, str]

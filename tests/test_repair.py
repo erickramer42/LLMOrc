@@ -30,8 +30,8 @@ REPAIR_DIFF = ("--- a/app/x.cpp\n+++ b/app/x.cpp\n"
 
 
 class ShippedPromptTests(unittest.TestCase):
-    def test_debates_keep_the_v11_2_prompt_and_fingerprint(self):
-        self.assertEqual(debate.PROMPT_VERSION, "v11.2-blocker-repro")
+    def test_debates_keep_the_v11_3_prompt_and_fingerprint(self):
+        self.assertEqual(debate.PROMPT_VERSION, "v11.3-design-intent")
         # v14 (0e64900137072695), v15 (d0a576d5de90cb90, pack f4) and v16
         # (dbb1ed45156230be, per-file layer notes) were measured and not
         # shipped (ADR-0002, nineteenth to twenty-first measurements).
@@ -40,7 +40,7 @@ class ShippedPromptTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             setup = debate._prepare(diff, "", False)
         self.assertEqual(debate._run_settings(setup, "debate", 3, {})["prompt_fingerprint"],
-                         "49a40f48e3fd0bb9")
+                         "1b471637a32f88eb")
 
 
 class RepairV13Tests(NoSleep):

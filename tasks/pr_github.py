@@ -7,11 +7,12 @@ from collections import Counter
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 from urllib.parse import quote
 
-from tasks import stop_writes
+from tasks import pr_intent, stop_writes
 from tasks.board import TaskError
 
 TOKEN_VAR = "LLMORC_GH_TOKEN"
 PASSED_CHECKS = {"success", "neutral", "skipped"}
+PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
 
 
 class Checks(NamedTuple):
@@ -61,7 +62,8 @@ def _pull(data: dict) -> dict:
             "head_repo": ((data["head"].get("repo") or {}).get("full_name") or ""), "base": data["base"]["sha"],
             "labels": [label["name"] for label in data.get("labels") or []],
             "auto_merge": bool(data.get("auto_merge")),
-            "author": (data.get("user") or {}).get("login")}
+            "author": (data.get("user") or {}).get("login"),
+            "intent": pr_intent.design_intent(data.get("body"))}
 
 
 def _started(run: dict) -> Tuple[bool, str, int]:
@@ -84,6 +86,16 @@ def _created(workflow_run: dict) -> Tuple[bool, str, int, int]:
     created = workflow_run.get("created_at")
     return (created is None, created or "", workflow_run.get("run_attempt") or 0,
             workflow_run.get("id") or 0)
+
+
+def pull_request_runs(workflow_runs: List[dict]) -> Tuple[List[dict], set]:
+    """The workflow runs that decide a pull request's head, and the suites left out: where a
+    workflow has a run of the pull request's own events, only those; a workflow with none
+    keeps every run it has."""
+    own = {wr.get("workflow_id") for wr in workflow_runs if wr.get("event") in PULL_REQUEST_EVENTS}
+    kept = [wr for wr in workflow_runs
+            if wr.get("workflow_id") not in own or wr.get("event") in PULL_REQUEST_EVENTS]
+    return kept, {wr.get("check_suite_id") for wr in workflow_runs if wr not in kept} - {None}
 
 
 def newest_workflow_runs(workflow_runs: List[dict]) -> Dict[object, dict]:
@@ -307,18 +319,21 @@ class GitHub:
         one. Within those, the newest check run of each app, origin and name
         counts. A run whose suite no workflow run names stands alone. A newest
         workflow run that is unfinished or did not pass, with no check run
-        showing it, adds one standing for it."""
+        showing it, adds one standing for it. Of a workflow with a run of the pull request's own
+        events, only those runs decide: a manual dispatch at the head, newer and red, does not
+        supersede the pull request's green run. A workflow with no such run counts every run."""
         runs = self._listed(f"commits/{commit}/check-runs?", "check_runs",
                             f"check runs at {commit[:12]}")
         workflow_runs = self._listed(f"actions/runs?head_sha={commit}&", "workflow_runs",
                                      f"workflow runs at {commit[:12]}")
+        workflow_runs, other_events = pull_request_runs(workflow_runs)
         workflows = {r.get("check_suite_id"): r.get("workflow_id") for r in workflow_runs}
         latest = newest_workflow_runs(workflow_runs)
         current = {wr.get("check_suite_id") for wr in latest.values()}
         newest = {}
         for run in runs:
             suite = (run.get("check_suite") or {}).get("id")
-            if workflows.get(suite) is not None and suite not in current:
+            if suite in other_events or (workflows.get(suite) is not None and suite not in current):
                 continue
             key = ((run.get("app") or {}).get("slug"), _origin(run, workflows), run["name"])
             if key not in newest or _started(run) > _started(newest[key]):

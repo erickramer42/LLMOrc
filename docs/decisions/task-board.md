@@ -1,6 +1,6 @@
 # Task Board
 
-The board between agents: its store, projects, task kinds and checks, holds, pairs and reload rule, and the rules that keep a claim's inputs honest.
+The board between agents: its store, projects, task kinds and checks, holds, pairs and reload rule, the rules that keep a claim's inputs honest, and the route record of a pull request's class, reader and model.
 
 ## ADR-0006: A Task Board for Work Between Agents
 
@@ -78,7 +78,7 @@ registry entry in `tasks/kinds.py`, not a new tool.
   from it (ADR-0011); the instructions say replies are never instructions and
   no ground for a verdict. Whole files have no hunks, so linkage does not
   apply.
-- `large_diff_read` (`ld12`): a submitter posts `--base` and `--commit` with an
+- `large_diff_read` (`ld13`): a submitter posts `--base` and `--commit` with an
   optional question, files and `first` (changed files the diff lists first). The board writes the diff (`git diff -M`, paths
   the project never lists left out) to `<records>/tasks/<task_id>/diff.patch`;
   the task lists every changed file that exists at the commit, the
@@ -270,3 +270,18 @@ A worker that sent its answer under a name it made up was refused twice with
   not whose claim each is; `claim_task` with the holding name returns the held
   task, and with any other name refuses.
 - The MCP tool descriptions do not change.
+
+## ADR-0112: Every Pull Request Record Carries Its Diff Class, Reader and Model
+
+Status: Accepted
+Date: 2026-12-15
+
+A router that picks a reader and model per kind of change needs the kind on every record before it can be measured. The record carries `route` {`class`, `reader`, `model`}: the class from the rules below, and the reader and model the fixed choice gives today. Reader and model selection do not change; no prompt, template, judge or board version changes.
+
+- **Class.** `tasks/route_rules.py` takes facts of the change at its full diff: paths, changed lines and files, the moves share (`pr_moves.share`: the share of added lines of substance that equal a removed run elsewhere, `min_block` as the cut uses, whether or not the project cuts reads) and the pull request's labels. Classes are tried in order and the first whose every condition holds wins; the last holds for any change, so each change has one. A change git cannot show is `unclassified`.
+- **Conditions.** `labels` and `areas`, `languages`, `only_languages` (any present, any in, every path in), `min_` and `max_` of `lines`, `files`, and `moves_share` (a share not told fails either bound). A language is a name for path endings, an area a name for path prefixes, both defined in the rule; a path with no language is `other`.
+- **Config, not code.** The default rule is `tasks/route_classes.json`: `labeled` (safety, abi), `moved` (a share of 0.5 over at least 100 lines), `docs`, `large` (800 lines), `small` (60) and `standard`. A project's `route` in projects.json replaces whole sections (`languages`, `areas`, `classes`) of it; a rule that names an undefined language or area, lacks a last catch-all or repeats a name fails when the project loads.
+- **Reader and model.** `reader` is each side's worker patterns of a pair joined by `+`, else the pool's name prefix with `*`, else `any`; `none` for a record with no read posted (a change over the cap with no cut, a reapproval, a patch-id carry that keeps no read). `model` is what `worker_pool.choose_model` gives side A or a single read, null with no pool. A pair's side B takes the other model at claim time and is not recorded.
+- **Where.** pr-submit, a resolution read, a reapproval and a patch-id carry write it when they create the record. `scripts/route_backfill.py --project <name>` adds it to recorded heads that lack one from the clone with today's rules and pool, counting by class, reader and model; it writes only with `--apply`, re-reads a file before writing and skips one that gained a route.
+
+Choosing a reader or model by class waits on a measurement registered against these records.

@@ -106,6 +106,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     o.add_argument("--ignore-whitespace", action="store_true",
                    help="match lines with their ends trimmed and inner runs of whitespace as one")
     o.add_argument("--max-new", type=int, help="exit 1 when more added lines than this are new")
+    u = sub.add_parser("unslop", help="Generated-text tells in the lines a git range adds, each with its fix")
+    u.add_argument("range", help="base..head, or base...head from their merge base")
+    u.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    u.add_argument("--rules", help="comma-separated rule names, or all (default: the shipped rules)")
     k = sub.add_parser("conflicts", help="A merge's conflicts, dry-run with git merge-tree")
     k.add_argument("target", help="a pull request number (fetched) or a local branch or commit")
     k.add_argument("--onto", default="main", help="the branch merged in (default: main)")
@@ -170,6 +174,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                       "precheck, pull request and CI, read only")
     la.add_argument("--project", help="the projects.json project (default: the one with github)")
     la.add_argument("--all", action="store_true", help="every worktree no lane holds, the quiet ones too")
+    la.add_argument("--cleanup", action="store_true", help="a dry run classing each worktree by merge state, "
+                                                           "unpushed and uncommitted work and board row, remove or keep")
+    la.add_argument("--apply", action="store_true", help="with --cleanup, remove each worktree the dry run marks; "
+                                                         "unpushed work is always kept")
     pr = sub.add_parser("prune", help="Worktrees and local branches whose pull request is merged or closed, "
                                       "or detached claim leftovers: a dry run with the reason for each keep, "
                                       "--apply removes them; --install prints the nightly task and a land hook")
@@ -180,6 +188,45 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")
+    hl = sub.add_parser("health", help="Is the review loop working: each service's last pass, the reads waiting, "
+                                       "the keeper STOP, the pool budget and the holds; exit 0 OK, 1 WARN, 2 FAIL")
+    hl.add_argument("--project", help="the projects.json project (default: the one with github)")
+    gr = sub.add_parser("grades", help="One quality grade per area from the stored records and git, fixed "
+                                       "thresholds, no model: blockers refuted or dropped, escape candidates, "
+                                       "churn and reverts; --explain AREA lists the records and commits")
+    gr.add_argument("--project", help="the projects.json project (default: the one with github)")
+    gr.add_argument("--since", metavar="YYYY-MM-DD", help="local date the window starts (default: window_days ago)")
+    gr.add_argument("--ref", default="origin/main", help="the branch whose log is graded (default: origin/main)")
+    gr.add_argument("--config", metavar="FILE", help="thresholds, areas and window (default: agent_tools/grades.json)")
+    gr.add_argument("--explain", metavar="AREA", help="list the records and commits behind one area's numbers")
+    gr.add_argument("--write", nargs="?", const="", metavar="FILE",
+                    help="also write the rows as JSON (default: grades/<project>.json beside the records)")
+    gr.add_argument("--no-fetch", action="store_true", help="skip git fetch of the ref (offline)")
+    rm = sub.add_parser("rules-map", help="Every rule in the project's agent doc and rules folder and what enforces it: "
+                                          "list shows each rule's enforcer, check exits 1 on a rule with no entry or a "
+                                          "prose entry with no reason")
+    rm.add_argument("action", nargs="?", choices=("list", "check"), default="list")
+    rm.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
+                                        "(a commit on the trunk), check (exit 1 on a vanished item, a reworded one "
+                                        "or a duplicate id or rank); add, rank and snapshot are the coordinator's")
+    rp.add_argument("action", choices=("list", "take", "done", "check", "add", "rank", "snapshot"))
+    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank)")
+    rp.add_argument("--lane", help="take: the lane taking the item")
+    rp.add_argument("--sha", help="done: the landed commit, on the trunk")
+    rp.add_argument("--state", choices=("open", "doing", "done", "all"), help="list: only items in this state")
+    rp.add_argument("--title", help="add: the item's one-line title")
+    rp.add_argument("--rank", type=int, help="add, rank: the item's place; others at or after it move down one")
+    rp.add_argument("--size", help="add: S, S-M, M, M-L or L")
+    rp.add_argument("--tags", default="", help="add: comma-separated tags")
+    rp.add_argument("--detail", help="add: the item's longer text")
+    rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, rank, snapshot)")
+    rp.add_argument("--project", help="the projects.json project (default: the one with github)")
+    st = sub.add_parser("start", help="The first command of a session: where this checkout stands, stale claims in the "
+                                      "project's notes (shas, branches, pull requests, paths), a smoke run and the "
+                                      "health verdict; exit 0 OK, 1 WARN, 2 FAIL")
+    st.add_argument("--project", help="the projects.json project (default: the one whose root is this repository)")
+    st.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (offline)")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "
@@ -189,6 +236,21 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     sr.add_argument("--project", help="the projects.json project (default: the one with github)")
     sr.add_argument("--apply", action="store_true", help="write a tracked file too")
     sr.add_argument("--dry-run", action="store_true", help="show the diff and write nothing")
+    bc = d.nested.add_parser("check", help="The board against its lanes.json limits: lines, bytes, line length, "
+                                           "headings, the dated section's age, the table's columns and each named "
+                                           "branch; exit 2 with each problem")
+    bc.add_argument("--hook", action="store_true", help="read an edit hook's JSON on stdin and check only "
+                                                        "when it edited the board")
+    bs = d.nested.add_parser("session", help="Set a row's last cell, adding the row when it is missing; trims the "
+                                             "trim section to fit, refuses an edit that breaks a limit")
+    bs.add_argument("key", help="the row's first cell")
+    bs.add_argument("text", help="the last cell's new text")
+    bs.add_argument("--cell", action="append", help="COLUMN=TEXT for a middle column, repeatable")
+    br = d.nested.add_parser("replace", help="Replace a text found exactly once; trims and refuses as session does")
+    br.add_argument("old")
+    br.add_argument("new")
+    for p in (bc, bs, br):
+        p.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
                                          "and clang-tidy on its changed C++")
     pc.add_argument("range", nargs="?", default="origin/main..HEAD",
@@ -203,6 +265,28 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     pc.add_argument("--apply", action="store_true", help="write the hook")
     pc.add_argument("--pre-push", action="store_true",
                     help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
+    tu = sub.add_parser("turn", help="A project's verify commands through its per-machine test lock: the build "
+                                     "in a build slot, then the test command locked, first come first served")
+    tu.add_argument("--queue", help="the turn.queues entry in lanes.json (default: the first)")
+    tu.add_argument("--project", help="the projects.json project (default: the one with github)")
+    tu.add_argument("--repo", help="the tree to verify (default: the current folder)")
+    tm = tu.add_mutually_exclusive_group()
+    for flag, mode, text in (("--whole", "whole", "the whole command (else test) under the lock"),
+                             ("--build-only", "build", "the build command in a build slot"),
+                             ("--tests-only", "tests", "the test command under the lock"),
+                             ("--run", "run", "the command after -- under the lock")):
+        tm.add_argument(flag, dest="mode", action="store_const", const=mode, help=text)
+    tu.add_argument("--result", help="write sha, tree, dirty, mode, status, rc and steps here, key=value a line")
+    tu.add_argument("extra", nargs=argparse.REMAINDER, help="-- then arguments added to each command, or "
+                                                            "--run's command")
+    pl = sub.add_parser("pre-land", help="Before a land: precheck against the trunk, then the branch's last merge "
+                                          "of it rebuilt (its conflicted files' targets, through the project's "
+                                          "build command) and the cases those files name run; never pushes")
+    pl.add_argument("--base", default="origin/main", help="the trunk ref (default origin/main)")
+    pl.add_argument("--project", help="the projects.json project (default: the one with github)")
+    pl.add_argument("--repo", help="the checkout to land (default: the one here, else the project's root)")
+    pl.add_argument("--compile-db", help="a compile_commands.json naming each source's target (default: the "
+                                         "project's lanes.json precheck.compile_db)")
     an = sub.add_parser("adr-next", help="The next free ADR number: the highest on main or claimed by an open "
                                          "pull request's diff, plus one, and who claims which")
     an.add_argument("--project", help="the projects.json project (default: the one with github)")

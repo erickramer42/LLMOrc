@@ -1,0 +1,155 @@
+"""The health digest's problems, one OK/WARN/FAIL verdict, and its text and JSON, each problem naming the file to read and the fix (ADR-0120)."""
+
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from agent_tools import health
+from agent_tools.health import FAIL, OK, WARN, Problem, Report, Row
+
+FILES = {
+    health.PR_WATCH: ("pr_watch/{p}.health.json", "python -m tasks pr-watch-health --project {p}"),
+    health.POOL: ("worker_pool/{p}.health.json", "python -m tasks worker-pool-health --project {p}"),
+    health.TRIBUNAL: ("tribunal", "run the project's tribunal_task, or python -m tasks tribunal-worker --project {p}"),
+    health.CI_WATCH: ("pr_watch/{p}.ci_watch.json", "python scripts/run_tasks.py ci-watch --project {p}"),
+    health.WEBHOOK: ("pr_watch/{p}.webhook_service.log", "python -m tasks gh-webhook-service --project {p}"),
+    health.KEEPER: ("keeper/actions.jsonl", "python -m tasks lumo-keeper status, then launch or watch"),
+    health.MCP: ("mcp_http-*.err", "python -m mcp_server --http"),
+}
+PASSES = (health.PR_WATCH, health.POOL)
+RESULTS_OK = ("ok", "ran", "up", "answers /healthz", "answered", "none")
+
+
+def _n(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def _rel(report: Report, path: str) -> str:
+    try:
+        return "mcp_records/" + Path(path).relative_to(report.records).as_posix()
+    except ValueError:
+        return path
+
+
+def _where(report: Report, service: str) -> tuple:
+    name, fix = FILES[service]
+    return f"mcp_records/{name.format(p=report.project)}", fix.format(p=report.project)
+
+
+def _level(service: str) -> str:
+    return FAIL if service in health.CRITICAL else WARN
+
+
+def _row_problems(report: Report, row: Row) -> list:
+    where, fix = _where(report, row.service)
+    age = health._age(report.now, row.last)
+    if row.state == health.STATE_STOPPED:
+        return []
+    if row.state == health.STATE_ABSENT:
+        return [Problem(_level(row.service), row.service, f"no record yet: {row.detail}", where, fix)]
+    if row.state == health.STATE_STALE:
+        gone = f"last pass {age} min ago" if age is not None else "no pass recorded"
+        text = row.detail if row.service in (health.WEBHOOK, health.KEEPER) and row.detail else (
+            f"{gone}, past its {row.period:g} min period" if row.period else "does not answer")
+        return [Problem(_level(row.service), row.service, text, where, fix)]
+    out = []
+    if row.service in PASSES and row.result not in RESULTS_OK:
+        out.append(Problem(WARN, row.service, f"last pass result {row.result}", where, fix))
+    if row.service in PASSES and row.detail:
+        out.append(Problem(FAIL, row.service, row.detail, where, fix))
+    return out
+
+
+def _read_problems(report: Report, down: set) -> list:
+    old = [r for r in report.reads if (r["age_minutes"] or 0) > report.cfg.read_minutes]
+    out = []
+    if old:
+        first = max(old, key=lambda r: r["age_minutes"] or 0)
+        out.append(Problem(WARN, "reads", f"{len(old)} of {_n(len(report.reads), 'read')} wait past {report.cfg.read_minutes:g} min; "
+                           f"oldest {first['task_id']} {first['age_minutes']} min", f"mcp_records/tasks/{first['task_id']}.json",
+                           "start the worker it is held for, or let the pool take it after pool.stale_minutes"))
+    for service in sorted(down):
+        held = [r for r in report.reads if service in r["services"]]
+        if held:
+            where, fix = _where(report, service)
+            out.append(Problem(WARN, "reads", f"{_n(len(held), 'read')} held for {service}, which is down", where, fix))
+    return out
+
+
+def _budget_problem(report: Report) -> Optional[Problem]:
+    stage = (report.budget or {}).get("stage")
+    if stage in (None, "open"):
+        return None
+    where = f"mcp_records/worker_pool/{report.project}.costs.jsonl"
+    fix = "raise pool.daily_usd in projects.json, or wait for the local day to roll"
+    return Problem(FAIL if stage == "budget reached" else WARN, "pool-budget", report.budget["line"], where, fix)
+
+
+def problems(report: Report) -> list:
+    """Every WARN and FAIL, FAIL first."""
+    out = [p for row in report.rows for p in _row_problems(report, row)]
+    down = {r.service for r in report.rows if r.state in (health.STATE_STALE, health.STATE_STOPPED)}
+    out += _read_problems(report, down)
+    stop = report.keeper_stop
+    if stop:
+        out.append(Problem(WARN, "lumo-keeper", f"STOP file takes out reader route {stop['route']} (Lumo)"
+                           + (f": {stop['text']}" if stop["text"] else ""), _rel(report, stop["file"]),
+                           "delete the file when Lumo is back; while it is off, drop the route from split.workers and "
+                           "shadow_readers in projects.json"))
+    if report.stop_writes:
+        out.append(Problem(WARN, "stop-writes", report.stop_writes, "mcp_records/STOP_WRITES", "python -m tasks stop-writes off"))
+    out += [p for p in [_budget_problem(report)] if p]
+    return sorted(out, key=lambda p: p.level != FAIL)
+
+
+def analyze(report: Report) -> Report:
+    report.problems = problems(report)
+    return report
+
+
+def _clock(when: Optional[datetime], now: datetime) -> str:
+    if when is None:
+        return "never"
+    return when.astimezone(now.tzinfo).strftime("%m-%d %H:%M" if when.date() != now.date() else "%H:%M")
+
+
+def _row_line(report: Report, row: Row) -> str:
+    age = health._age(report.now, row.last)
+    period = f"{row.period:g}m" if row.period else "-"
+    return (f"  {row.service:<16}{row.state:<8}{_clock(row.last, report.now):<12}"
+            f"{(str(age) + 'm') if age is not None else '-':<8}{period:<8}{row.result}")
+
+
+def _read_line(r: dict) -> str:
+    who = f"#{r['pr']}" if r["pr"] is not None else r["poster"]
+    held = ",".join(r["workers"]) or "any"
+    return f"  {r['task_id']} {who} at {r['head']} {r['age_minutes']}m, held for {held}"
+
+
+def describe(report: Report) -> list:
+    lines = [f"health {report.project} {report.now.strftime('%Y-%m-%d %H:%M %z')}",
+             f"  {'service':<16}{'state':<8}{'last pass':<12}{'age':<8}{'period':<8}result"]
+    lines += [_row_line(report, row) for row in report.rows]
+    held = [r for r in report.reads if (r["age_minutes"] or 0) > report.cfg.read_minutes]
+    lines.append(f"reads waiting: {len(report.reads)}, {len(held)} past {report.cfg.read_minutes:g} min")
+    lines += [_read_line(r) for r in report.reads[:5]]
+    lines += [f"  ... {len(report.reads) - 5} more" for _ in report.reads[5:6]]
+    stop = report.keeper_stop
+    lines.append("keeper STOP: " + (f"set, takes out {stop['route']}" + (f" ({stop['text']})" if stop["text"] else "") if stop else "none"))
+    b = report.budget
+    lines.append(b["line"] if b else "pool budget: no pool")
+    lines.append("holds: " + ("; ".join(f"#{n} {why[:80]}" for n, why in sorted(report.holds.items())) or "none"))
+    lines += [f"{p.level} {p.where}: {p.text} | look: {p.file} | fix: {p.fix}" for p in report.problems]
+    n = len(report.problems)
+    lines.append(OK if not n else f"{report.verdict}: {_n(n, 'problem')}")
+    return lines
+
+
+def as_json(report: Report) -> dict:
+    return {"project": report.project, "time": report.now.isoformat(), "verdict": report.verdict,
+            "services": [{"service": r.service, "state": r.state, "last": r.last.isoformat() if r.last else None,
+                          "age_minutes": health._age(report.now, r.last), "period_minutes": r.period,
+                          "result": r.result, "detail": r.detail} for r in report.rows],
+            "reads": report.reads, "keeper_stop": report.keeper_stop, "stop_writes": report.stop_writes,
+            "budget": report.budget, "holds": {str(n): why for n, why in report.holds.items()},
+            "problems": [p.__dict__ for p in report.problems]}

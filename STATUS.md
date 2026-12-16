@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-14.
+Last updated: 2026-12-16.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -11,13 +11,13 @@ file in [file-map.md](docs/file-map.md).
 
 | | |
 |---|---|
-| Shipped prompt | `v11.2-blocker-repro` (debate fingerprint `49a40f48e3fd0bb9`) |
+| Shipped prompt | `v11.3-design-intent` (debate fingerprint `1b471637a32f88eb`) |
 | Judge | `j15-addressed-never-decides`: input carrying text addressed to the reviewer ends in manual review whatever the blockers ([M-57](docs/decisions/measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)); the thread and claim gates on stored blockers are on by default and the vote is off ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) and its shadow checks on Lumo and the local model ([ADR-0097](docs/decisions/review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)) are off by default and on for Havne's pull request reads while M-54 and M-56 sample |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 1496 regression tests and 102 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 1771 regression tests and 106 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
-| Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `dbf587d` on 2026-12-13: 200 pull requests read, 419 posted reviews (222 approve, 108 request changes, 89 comment), 75 blockers stored (10 refuted by hand, 53 dropped at a later head, 12 open at the last review), pool cost $534.24 over 201 reads ($2.66 each), median 20 minutes from first sight of a head to its first posted review (p90 149); escape candidates only: 17 later fix commits blame to 20 of the 61 merged pull requests the pool approved, unlabeled ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
+| Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `e7f6517` on 2026-12-16: 272 pull requests read, 987 reads (pool 316, Lumo 516, tribunal 39), 524 posted reviews (295 approve, 119 request changes, 110 comment), 86 blockers stored (10 refuted by hand, 63 dropped at a later head, 13 open at the last review), pool cost $755.31 over 329 reads ($2.30 each: Opus $3.18, Sonnet $0.87, Lumo $0.90), median 20 minutes from first sight of a head to its first posted review (p90 120); escape candidates only: 29 later fix commits blame to 33 of the 113 merged pull requests the pool approved, unlabeled ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
 **Headline numbers (round-1 samples, hand-labeled):** on the bridge
 fixture (judge j8, 19 runs), 30 of 32 stored blockers valid (94%), 0.11
@@ -30,10 +30,18 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **59th:** `agent_tools unslop`'s five code patterns in Python and in
+  C and C++ on the newest 50 merged commits of Havne and of this
+  repository; kept at under 10% false hits with 10 or more hits labeled;
+  recorded 2026-12-16 (ADR-0121): 9 hits, no pattern has 10, none kept,
+  the code patterns run with `--rules all`
+  ([M-59](docs/decisions/measurements-55-66.md#m-59-unslops-code-patterns-on-merged-commits-false-hit-rate)).
 - **58th:** an executable verifier (build, affected tests, one probe
   test by a worker) on this repository's 10 buggy heads and 10 clean
   ones; ships as an approval gate at a catch rate of 0.4 with at most 1
-  false FAIL in 10; registered, verifier not built
+  false FAIL in 10; recorded 2026-12-15 (ADR-0111): catch rate 0.0,
+  0 false FAIL, $0.10 and 1.1 minutes a run; every probe tests the
+  stated behavior and passes; stays off, design rethought
   ([M-58](docs/decisions/measurements-55-66.md#m-58-an-executable-verifier-on-this-repositorys-own-bugs-pilot)).
 - **55th:** a Python reviewer profile on this repository's own bugs,
   pilot: 5 fixtures holding 6 clear bugs, 5 runs each, reviewer only,
@@ -178,3 +186,5 @@ holds their history).
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
 - **#26** Run `agent_tools` on a real pytest log.
+- **#36** `tests.test_pr_repro` RealRunnerTests hangs on a Windows host
+  (at the refused-command case); CI on Linux passes.

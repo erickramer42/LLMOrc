@@ -8,14 +8,17 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from agent_tools import prose_tells
 from tasks import (
     kinds,
     pr_answers,
     pr_carry,
     pr_escalate,
     pr_hand_check,
+    pr_intent,
     pr_moves,
     pr_pair,
+    pr_route,
     pr_rules,
     pr_settled,
     pr_verify,
@@ -296,7 +299,11 @@ def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: s
     if any(p.search(body) for p in proj.deny_patterns()):
         raise TaskError(f"the review matches {proj.name}'s denylist; nothing was posted")
     review_id = gh.post_review(number, head, event, body)
-    return {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
+    posted = {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
+    slop = [{"line": n, "text": word} for n, word, _ in prose_tells.prose_hits(body)]
+    if slop:
+        posted["slop"] = slop
+    return posted
 
 
 def _open_pull(gh: GitHub, number: int) -> dict:
@@ -358,12 +365,13 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     try:
         head = proj.resolve(pull["head"])
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
-        _, changed, lines, files = proj.diff(base, head)
+        text, changed, lines, files = proj.diff(base, head)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head and base into the clone") from None
     records = [r for _, r in pr_records(board, proj.github, number)]
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
+              **({"design_intent": pull["intent"]} if pull.get("intent") else {}),
               **pr_rules.plan(proj, records, head,
                               lambda r: pr_pair.state(board, r), lines,
                               full or bool(FULL_READ_LABELS.intersection(pull["labels"])))}
@@ -376,6 +384,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
     over = lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES
     cut = pr_moves.plan(proj, record.get("delta_from", base), head) if over else None
+    record["route"] = pr_route.route(board, proj, text, changed, lines, files, pull["labels"],
+                                     sides, read=not over or bool(cut))
     if over and not cut:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "
@@ -386,7 +396,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         try:
             payload = {"base": record.get("delta_from", base),
                        "files": pr_settled.rule_files(proj, record),
-                       "question": QUESTION.format(n=number),
+                       "question": pr_intent.question(QUESTION, number, record.get("design_intent")),
                        "earlier": record.get("earlier_findings") or [],
                        **_delta_replies(proj, records, record, replies),
                        **_unread_first(board, proj, records, record, changed),

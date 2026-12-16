@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path, PurePosixPath
-from typing import Callable, ContextManager, List, Optional, Tuple
+from typing import Callable, ContextManager, Dict, Iterator, List, Optional, Tuple
 
 import gpu_guard
 import gpu_run
@@ -25,14 +25,17 @@ LOG_TAIL_CHARS = 4_000
 KILL_WAIT_S = 10
 SHELL_SYNTAX = re.compile(r"[&|<>^;`$\r\n\x00]")
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|API_?KEY|PRIVATE_?KEY|^LLMORCH", re.IGNORECASE)
+LOOPBACK = "localhost,127.0.0.1,::1"
 NO_NETWORK = {"HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9",
               "ALL_PROXY": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9",
               "https_proxy": "http://127.0.0.1:9", "all_proxy": "http://127.0.0.1:9",
-              "NO_PROXY": "", "no_proxy": "", "PIP_NO_INDEX": "1", "NPM_CONFIG_OFFLINE": "true",
+              "NO_PROXY": LOOPBACK, "no_proxy": LOOPBACK, "PIP_NO_INDEX": "1", "NPM_CONFIG_OFFLINE": "true",
               "CARGO_NET_OFFLINE": "true", "HF_HUB_OFFLINE": "1", "GIT_TERMINAL_PROMPT": "0"}
 CPU_ONLY = {"CUDA_VISIBLE_DEVICES": "-1", "HIP_VISIBLE_DEVICES": "-1",
             "NVIDIA_VISIBLE_DEVICES": "void", "OLLAMA_HOST": "http://127.0.0.1:9"}
 DROPPED = ("PYTHONPATH", "PYTHONHOME")
+NET_GUARD = Path(__file__).resolve().parent / "net_guard"
+NET_GUARD_ALLOW = "NET_GUARD_ALLOW"
 
 
 def refusal(rule: ReproRule, command: str, cwd: str = "") -> Tuple[Optional[List[str]], Optional[str]]:
@@ -65,18 +68,20 @@ def _unshare() -> Optional[str]:
     return found if ok else None
 
 
-def environment() -> dict:
+def environment(allow: str = "") -> dict:
     """The command's environment: the host's, without secrets, this program's own
-    settings or a Python path, and with the network and the GPU turned off."""
+    settings or the host's Python path, with the network and the GPU turned off, and
+    the socket guard on the Python path, letting Python reach loopback and allow's hosts."""
     env = {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k) and k not in DROPPED}
-    return {**env, **NO_NETWORK, **CPU_ONLY, "PYTHONDONTWRITEBYTECODE": "1"}
+    return {**env, **NO_NETWORK, **CPU_ONLY, "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": str(NET_GUARD), NET_GUARD_ALLOW: allow}
 
 
 def _guarded() -> ContextManager:
     return gpu_run.live_run(patient=False, quiet_exit=False)
 
 
-def _kill(proc: subprocess.Popen) -> None:
+def kill(proc: subprocess.Popen) -> None:
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
     else:
@@ -115,7 +120,7 @@ def _execute(argv: List[str], tree: Path, cwd: str, timeout_s: int) -> dict:
         try:
             code = proc.wait(timeout_s)
         except subprocess.TimeoutExpired:
-            _kill(proc)
+            kill(proc)
             return {"status": TIMEOUT, "exit": None, "log_tail": _tail(log),
                     "reason": f"over {timeout_s} seconds"}
         return {"status": PASSES if code == 0 else FAILS, "exit": code, "log_tail": _tail(log)}
@@ -130,14 +135,37 @@ def _discard(proj: Project, tree: Path) -> None:
         proj.git("worktree", "remove", "--force", str(tree))
 
 
+@contextlib.contextmanager
+def worktree(proj: Project, head: str) -> Iterator[Tuple[str, Path]]:
+    """(the head's full sha, a worktree made at it), removed on exit with whatever was written in it."""
+    sha = proj.resolve(head)
+    tree = _throwaway(proj, sha)
+    try:
+        yield sha, tree
+    finally:
+        _discard(proj, tree)
+
+
+def place(tree: Path, files: Dict[str, str]) -> None:
+    """Writes each file at its path inside the tree; a path outside it is a ProjectError."""
+    for rel, text in files.items():
+        path = PurePosixPath(rel)
+        if not rel or "\\" in rel or ":" in rel or path.is_absolute() or ".." in path.parts:
+            raise ProjectError(f"no file {rel!r} inside the tree")
+        target = tree.joinpath(*path.parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+
+
 def run(proj: Project, rule: ReproRule, head: str, command: str, cwd: str = "", *,
         timeout_s: Optional[int] = None, guarded: Optional[Callable[[], ContextManager]] = None,
-        clock: Callable[[], float] = time.monotonic) -> dict:
+        clock: Callable[[], float] = time.monotonic, files: Optional[Dict[str, str]] = None) -> dict:
     """{status, exit, log_tail, wall_s, network, build, head, reason?, retry?}: the
     command run at head in a worktree made for it and removed after. refused:
     not allowed by the rule, or a build command with the GPU not quiet (retry
     true); error: the runner could not run it; timeout: killed at timeout_s; fails:
-    it exited nonzero; passes: it exited 0. Never raises."""
+    it exited nonzero; passes: it exited 0. files are written into the worktree
+    first, each at its path. Never raises."""
     started = clock()
     out = {"status": ERROR, "exit": None, "log_tail": "", "head": head, "build": False,
            "network": "netns" if _unshare() else "env"}
@@ -148,22 +176,18 @@ def run(proj: Project, rule: ReproRule, head: str, command: str, cwd: str = "", 
         else:
             out["build"] = rule.builds(argv)
             out.update(_in_tree(proj, head, argv, cwd, timeout_s or rule.timeout_s,
-                                guarded or _guarded, out["build"]))
+                                guarded or _guarded, out["build"], files or {}))
     except Exception as exc:  # noqa: BLE001
         out.update(status=ERROR, reason=f"{type(exc).__name__}: {exc}"[:300])
     return {**out, "wall_s": round(clock() - started, 3)}
 
 
 def _in_tree(proj: Project, head: str, argv: List[str], cwd: str, timeout_s: int,
-             guarded: Callable[[], ContextManager], build: bool) -> dict:
+             guarded: Callable[[], ContextManager], build: bool, files: Dict[str, str]) -> dict:
     try:
-        with guarded() if build else contextlib.nullcontext():
-            sha = proj.resolve(head)
-            tree = _throwaway(proj, sha)
-            try:
-                return {"head": sha, **_execute(argv, tree, cwd, timeout_s)}
-            finally:
-                _discard(proj, tree)
+        with guarded() if build else contextlib.nullcontext(), worktree(proj, head) as (sha, tree):
+            place(tree, files)
+            return {"head": sha, **_execute(argv, tree, cwd, timeout_s)}
     except gpu_guard.NotQuiet as exc:
         return {"status": REFUSED, "reason": f"GPU not quiet: {exc}", "retry": True}
     except ProjectError as exc:

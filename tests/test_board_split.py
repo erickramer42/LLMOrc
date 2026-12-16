@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from datetime import timedelta
 from pathlib import Path
 from unittest import mock
@@ -112,8 +113,8 @@ class SplitTests(SplitTestCase):
         seen = [([f["path"] for f in b["files"]], [f["path"] for f in b.get("shared", [])],
                  b["kind_version"]) for b in bundles]
         self.assertEqual(seen, [
-            (["core/a.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld12"),
-            (["core/b.cpp", "rules/core.md"], ["README.md"], "ld12"),
+            (["core/a.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld13"),
+            (["core/b.cpp", "rules/core.md"], ["README.md"], "ld13"),
             (["core/c.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld8")])
         self.assertEqual(bundles[2]["instructions"], kinds.LD8_INSTRUCTIONS)
         self.assertIn("=== FILE README.md ===\nA counter.", worker_pool.prompt(bundles[1], ""))
@@ -201,7 +202,7 @@ class SplitTests(SplitTestCase):
                           "cause_file": "core/c.cpp", "cause": "int c_limit = 3;"}
         self.board.submit_result(read, "stdio", [readme_blocker, C_CONCERN],
                                  "Read core/c.cpp (full).")
-        with mock.patch("tasks.board.time.sleep", side_effect=AssertionError("waited")):
+        with mock.patch("tasks.board.time", wraps=time, **{"sleep.side_effect": AssertionError("waited")}):
             self.board.wait(read, 5)
         view = self.board.peek(read)
         result = view["result"]

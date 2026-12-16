@@ -11,8 +11,8 @@ OBD-II scan tool, on one 12 GB GPU.
 
 ## Highlights
 
-- It is Havne's required reviewer: 200 pull requests and 419 posted
-  reviews by 2026-12-13, approving only by fixed rules after green CI
+- It is Havne's required reviewer: 272 pull requests and 524 posted
+  reviews by 2026-12-16, approving only by fixed rules after green CI
   ([ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board),
   `pr-scorecard`).
 - Readers are treated as faulty parts: the board checks every quote, a
@@ -28,7 +28,7 @@ OBD-II scan tool, on one 12 GB GPU.
   live runs of planted instructions, and a judge rule that demotes
   blockers quoting text aimed at the reviewer
   ([ADR-0011](docs/decisions/review-pipeline-checks.md#adr-0011-prompt-injection-cases-against-the-deterministic-layer)).
-- 56 measurements registered so far, each with its prediction and ship
+- 59 measurements registered so far, each with its prediction and ship
   rule written before the first sample, misses published with wins
   ([measurements](docs/decisions/README.md)).
 
@@ -54,7 +54,8 @@ Four parts; pull request reviews run on the task board:
 
 4. Agent tools (no model)
    test logs, stale build files, findings, mutants --> short answers for a session;
-   ci-watch tells a waiting session its CI result
+   ci-watch tells a waiting session its CI result;
+   start, health, rules-map, roadmap, grades --> session-start, loop and rule checks
 ```
 
 - A malformed reply, a timeout or oversized input ends in manual
@@ -98,6 +99,7 @@ false-positive class has resisted every lever tried. Details:
 | Measuring the system: replay, corpus, scorers | [eval_harness/](eval_harness/) |
 | Work handed between models, pull request reviews, and no-model tools for coding agents | [tasks/](tasks/), [agent_tools/](agent_tools/) |
 | Reviews and checks served to MCP clients | [mcp_server/](mcp_server/) |
+| One command that installs it into another repository | [plugin/](plugin/) |
 | The layers around the models: built and measured | [docs/design.md](docs/design.md#the-layers) |
 | What was measured and shipped, and the decisions with their predictions | [docs/results.md](docs/results.md), [docs/decisions/](docs/decisions/) |
 | Current state, every file, the backlog | [STATUS.md](STATUS.md), [docs/file-map.md](docs/file-map.md) |
@@ -108,6 +110,7 @@ false-positive class has resisted every lever tried. Details:
 pip install -r requirements.txt
 python -m unittest discover -s tests      # no model needed
 python -m agent_tools ctest path/to/ctest.log
+python plugin install path/to/repo         # skills and MCP entry into another repository
 
 # with Ollama running and the models from config.py pulled:
 python orchestrator.py --proposal "Describe the change" --diff path/to/change.diff

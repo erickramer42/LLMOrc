@@ -148,11 +148,11 @@ ending in manual review.
 
 ## M-58: An Executable Verifier on This Repository's Own Bugs, Pilot
 
-Status: Registered, not run.
+Status: Run 2026-12-15; catch rate 0.0, so the verifier stays off and its design is rethought before any rerun.
 Registered: 0574fae51be902b42821463e629a8c96150f5764
 
 Question: does a verifier that runs the change catch known bugs often enough, and fail clean changes rarely enough, to gate an
-approval? The verifier, a board kind not yet built, checks out a head, runs the tests `agent_tools affected` names for the change,
+approval? The verifier (`verify_run`, ADR-0111) checks out a head, runs the tests `agent_tools affected` names for the change,
 then has one worker write and run one test of the behavior the change's subject states, and answers `PASS` or `FAIL` with the logs
 as evidence. A failed build, a timeout, an empty answer or a worker error is never `PASS`; it is recorded and scored as `FAIL`.
 Sample: the 10 bug fixtures of `docs/fixtures/corpus_llmorc.json` at their `post_rev` (buggy heads: each carries a known bug a later
@@ -170,3 +170,87 @@ Ship rule: the verifier becomes an approval gate (a `FAIL` holds the approval un
 least 0.4, false `FAIL` is at most 1 of 10, and the mean cost is under $2.00 per run. Short of that it stays off; a catch rate of
 at least 0.2 with false `FAIL` at most 1 of 10 goes to a Havne pilot with its own registration, and under 0.2 the design is
 rethought before any rerun. 20 runs resolve rates in steps of 0.1: the pilot screens and does not rank.
+
+Heads: `docs/fixtures/m58_heads.json`, from `eval_harness/m58_heads.py` at 39a2d18. "In the corpus" covers every commit the corpus
+names: a fixture's commit or base, and a known bug's fix. Of 265 commits after the date that change that Python, 25 are named by
+the corpus, 104 own a line a later fix touches and 10 change 20 lines or fewer; 126 are eligible. The verifier is ADR-0111.
+Network check (2026-12-15, before any sample): one worker call runs a test in a worktree at 3a59def under the sample's command and
+environment, with the socket guard of ADR-0105 on its Python path. The test's own record, verbatim: `"urllib https://example.com/":
+"blocked: URLError: <urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>"`
+(the same for `http://example.com/` and `https://pypi.org/simple/`), `"socket example.com:443": "blocked: PermissionError: [Errno
+13] network blocked by the run's guard: example.com"` (the same for `pypi.org`), `"child python": "PermissionError: [Errno 13]
+network blocked by the run's guard: ` followed by example.com's address, `"child python -I": "reached"`. A test's Python, and the Python it starts,
+reach only loopback and the API hosts. The limit: a child process the guard does not load (Python with `-I`, `-E` or `-S`, or a
+program that is not Python and ignores the proxy settings) reaches the network. An earlier call without the guard reached
+`example.com:443` and `pypi.org:443` from the test's own socket.
+
+Result (2026-12-15, 20 runs at 8d6b15e, records `docs/fixtures/m58_runs.jsonl`, scored by `eval_harness.m58_verify score`):
+(1) catch rate 0.0, no buggy head `FAIL`s; (2) false `FAIL` 0 of 10; (3) no catch to label (`eval_harness/m58_labels.json`, written
+before scoring, is empty); (4) mean cost $0.10 per run ($0.14 on buggy heads, $0.06 on clean ones, $1.94 for all 20), median wall
+1.1 minutes, longest 3.1; (5) no infrastructure failure. Every named test passes at its head and every probe passes, so each
+verdict rests on a passing probe. Against the prediction: the catch rate, the cost and the wall time fall below their ranges;
+false `FAIL` and infrastructure failures are inside theirs. Why the catches miss: the worker tests the behavior the subject
+states, and each known bug sits in a case the subject leaves unstated. At 0ddc342, whose known bugs are the first page of check
+runs and the approval taken by posting time, the worker's answer is, verbatim: "`tests/test_verify_probe.py` checks that
+`reapprove` approves a fix commit that changes only a file the earlier approval's concerns name, and refuses one that changes
+another file (README.md) or one whose check failed. It passed." Workers end in 5 to 10 turns with 1 to 3 test methods.
+
+Decision: under 0.2, so no approval gate and no Havne pilot. The verifier stays built and off; a rerun waits for a design that
+reaches the cases a subject leaves unstated, registered on its own.
+
+## M-59: Unslop's Code Patterns on Merged Commits, False-Hit Rate
+
+Status: Run 2026-12-16; no pattern has 10 labeled hits, so none is kept and the code patterns stay off by default.
+Registered: ffed5d166cf0a830fd16919ff25540709032a7c7
+
+Question: which of `agent_tools unslop`'s code patterns (ADR-0121) hit lines a reviewer would leave alone less than one time in ten, so
+that they may run by default? Ten patterns: five rules, each in Python and in C and C++. The code under test is `2d14b52`; no pattern is
+tuned during the measurement, and a pattern that fails is rewritten and measured again under its own registration.
+
+Sample: for each of Havne and this repository, the newest 50 non-merge commits reachable from `origin/main` (Havne at
+`92241c6c3055d8e435bb9f26869e580f6c57d5f0`, this repository at `f0287409ed661859b7e160b5adae6e86c80c27fb`) that are not a root commit and
+add a line to a `.py`, `.c`, `.cc`, `.cpp`, `.cxx`, `.h`, `.hh`, `.hpp` or `.hxx` file, among the newest 600 (`eval_harness/m59_unslop.py sample`).
+Each commit is read against its first parent with every rule on (`--rules all`). The hits are written to `docs/fixtures/m59_hits.json`
+with their source lines. For each rule, language and project, the hits are sorted by the SHA-1 of their ids and the first 40 are
+labeled `true` (a reviewer would ask for a change) or `false` (would leave it), by one reader from the hit and its lines alone, in
+`eval_harness/m59_labels.json`, written before `eval_harness/m59_unslop.py score` runs. A hit is false when:
+- `restating-comment`: the comment gives a reason, a unit, a source or a warning the next line does not state.
+- `swallowed-exception`: the silence is deliberate and visible: the handler returns or sets a value its caller treats as a failure, or
+  the try body is a best-effort cleanup (closing, removing, flushing), or a name or a note says why ignoring is safe. It is true when
+  the error vanishes and the code goes on as if the call had worked.
+- `debug-print`: the output is the program's intended output, or the project's own log call.
+- `todo-without-issue`: the text is not a to-do (a string, a format, a name), or the work is cited by an ADR or roadmap item.
+- `forwarding-wrapper`: the wrapper gives a name a reader needs (a public surface, an adapter between libraries, an override a base
+  contract requires, a seam a test patches). It is true when the caller could call the wrapped function with no loss.
+
+Measures: per pattern, hits in the 100 commits, hits labeled, labeled false, and the false rate. The sampling is the cap, so a pattern
+with more than 40 hits in a project is estimated from 40.
+
+Prediction (2026-12-16, before any sample): this repository's rule against comments leaves `restating-comment` and `todo-without-issue`
+in Python with fewer than 10 hits (unmeasured), and its fail-closed handlers make Python `swallowed-exception` 10 or more hits with at
+least 40% false. Python `debug-print` has fewer than 5 hits. Python `forwarding-wrapper` has 5 to 25 hits with 20% to 50% false.
+C and C++: `restating-comment` 10 to 40 hits with 15% to 35% false; `swallowed-exception` and `todo-without-issue` fewer than 10 hits;
+`debug-print` 10 or more hits and at least 50% false, since `qDebug` is a project's logging call; `forwarding-wrapper` 5 to 30 hits with
+20% to 40% false. At most 1 of the 10 patterns is kept.
+
+Ship rule: a pattern is kept (listed in `SHIPPED`, so it runs by default) when at least 10 of its hits are labeled and its false rate is
+under 10%. A pattern with fewer than 10 labeled hits is unmeasured and stays off until a wider sample is registered. A pattern at or over
+10% is off and its rewrite is measured on its own registration. The ADR records every pattern's numbers, kept or not. Labeled by one
+reader, so rates resolve in steps of 2.5% at 40 labels: the measurement screens and does not rank.
+
+Result (2026-12-16, 50 commits per project, `docs/fixtures/m59_commits.json`, hits in `docs/fixtures/m59_hits.json`, labels in
+`eval_harness/m59_labels.json`, scored by `eval_harness/m59_unslop.py score`): 9 hits in 100 commits, all labeled. Hits, labeled false:
+Python `debug-print` 4, 4; Python `swallowed-exception` 1, 1; Python `forwarding-wrapper` 1, 1; C and C++ `swallowed-exception` 2, 2;
+C and C++ `forwarding-wrapper` 1, 0. `restating-comment` and `todo-without-issue` have no hit in either language; C and C++ `debug-print` has
+none. The four Python `debug-print` hits are one defect: a message such as `::warning file={path},line=...` has text ending in `=`
+before a field, and the pattern reads that as the `{x=}` debugging form. Each of the three false `swallowed-exception` hits returns a value its
+caller treats as a failure (`return false`, `out_of_memory`, `None`). Against the prediction: the hit counts fall below every range that
+named one (Python `swallowed-exception` 1 against 10 or more, Python `forwarding-wrapper` 1 against 5 to 25, C and C++ `restating-comment` 0
+against 10 to 40, C and C++ `debug-print` 0 against 10 or more); the false rates, where a pattern has hits, are at or above the predicted
+bands, and "at most 1 of 10 kept" holds with 0 kept.
+
+Decision: every pattern is unmeasured (fewer than 10 labeled hits), so `SHIPPED` is empty and `unslop` runs only its prose words by default;
+`--rules all` runs the code patterns. Two follow-ups, each on its own registration: a wider sample (the newest 300 commits per project, or
+every commit since a date) so that a pattern can reach 10 hits, and a rewrite of the Python `debug-print` check so that a field label
+before a value is not the `{x=}` form. The hit counts say that the 100 newest commits of both repositories, written under a no-comment
+rule, rarely carry these tells.
