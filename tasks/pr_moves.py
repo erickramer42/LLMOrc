@@ -199,16 +199,39 @@ def over_cap(proj: Project, base: str, head: str, only: Optional[List[str]] = No
     return plan(proj, base, head, only)
 
 
-def _payload(proj: Project, rule: MovesRule, answer: moves.Answer, text: str,
-             only: Optional[List[str]] = None) -> Optional[dict]:
-    blobs, unmatched = _unmatched(answer, proj, only)
-    diffs = board_context.file_diffs(text)
-    parsed: List[Parsed] = []
+def _parsed(diffs: List[board_context.FileDiff]) -> Optional[List[Parsed]]:
+    out: List[Parsed] = []
     for f in diffs:
         old = _old_path(f)
         if old is None or any('"' in line for line in f.header[:1]):
             return None
-        parsed.append(_parse(f, old))
+        out.append(_parse(f, old))
+    return out
+
+
+def share(proj: Project, text: str) -> Optional[float]:
+    """The share of a diff's added lines of substance that equal, line for line, a run
+    removed elsewhere (the lines a moves cut would drop), 0 to 1; None when it cannot
+    be parsed or has no such line. Independent of whether the project cuts reads."""
+    parsed = _parsed(board_context.file_diffs(text))
+    if parsed is None or sum(len(r.rows) for p in parsed for r in p.removed + p.added) > MAX_ENTRIES:
+        return None
+    added = [r for p in parsed for r in p.added]
+    total = sum(len(r.lines()) for r in added)
+    if not total:
+        return None
+    rule = proj.moves or MovesRule()
+    _, covered, _ = match_runs([r for p in parsed for r in p.removed], added, rule.min_block)
+    return len(covered) / total
+
+
+def _payload(proj: Project, rule: MovesRule, answer: moves.Answer, text: str,
+             only: Optional[List[str]] = None) -> Optional[dict]:
+    blobs, unmatched = _unmatched(answer, proj, only)
+    diffs = board_context.file_diffs(text)
+    parsed = _parsed(diffs)
+    if parsed is None:
+        return None
     if (unmatched > kinds.MAX_DIFF_LINES
             or sum(len(r.rows) for p in parsed for r in p.removed + p.added) > MAX_ENTRIES):
         return None

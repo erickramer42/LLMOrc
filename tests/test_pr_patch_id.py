@@ -55,6 +55,7 @@ class RebaseTests(PullTestCase):
         self.assertEqual((record["review"]["event"], record["reapproved_from"],
                           record["carried"]["rule"], record["carried"]["from"]),
                          (APPROVE, self.head, pr_patch_id.PATCH_ID, self.head))
+        self.assertEqual(record["route"], {"class": "small", "reader": "none", "model": None})
         self.assertIn("git patch-id --stable over the change against main is the same",
                       self.fake.posted[-1]["body"])
         self.assertEqual(self.fake.posted[-1]["commit_id"], head)
@@ -97,6 +98,7 @@ class RebaseTests(PullTestCase):
                             .read_text(encoding="utf-8"))
         self.assertEqual((record["review"]["id"], record["task_id"], record["head"]),
                          (review["id"], self.read["task_id"], head))
+        self.assertEqual(record["route"], {"class": "small", "reader": "any", "model": None})
         self.assertEqual(len(self.fake.posted), 1)
         self.assertEqual([r["task_id"] for r in self.board.list(state=OPEN)], [])
 

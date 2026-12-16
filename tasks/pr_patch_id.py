@@ -3,6 +3,7 @@
 import copy
 from typing import Optional, Tuple
 
+from tasks import pr_route
 from tasks.board import Board, _now
 from tasks.pr_github import GitHub
 from tasks.pr_review import (
@@ -56,6 +57,8 @@ def keep(board: Board, proj: Project, gh: GitHub, number: int, head: str, base: 
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "created_utc": _now(),
               **{k: copy.deepcopy(prior[k]) for k in KEPT if k in prior},
+              "route": pr_route.of_head(board, proj, base, head, prior.get("labels") or [],
+                                        read=bool(prior.get("task_id"))),
               "carried": {"rule": PATCH_ID, "from": prior["head"], "patch_id": patch_id}}
     _save(record_path(board, proj.github, number, head), record)
     return record

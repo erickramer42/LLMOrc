@@ -16,6 +16,7 @@ from tasks import (
     pr_hand_check,
     pr_moves,
     pr_pair,
+    pr_route,
     pr_rules,
     pr_settled,
     pr_verify,
@@ -358,7 +359,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     try:
         head = proj.resolve(pull["head"])
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
-        _, changed, lines, files = proj.diff(base, head)
+        text, changed, lines, files = proj.diff(base, head)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head and base into the clone") from None
     records = [r for _, r in pr_records(board, proj.github, number)]
@@ -376,6 +377,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
     over = lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES
     cut = pr_moves.plan(proj, record.get("delta_from", base), head) if over else None
+    record["route"] = pr_route.route(board, proj, text, changed, lines, files, pull["labels"],
+                                     sides, read=not over or bool(cut))
     if over and not cut:
         body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "

@@ -104,6 +104,7 @@ class CarryTests(PullTestCase):
                 self.assertEqual((out["review"]["event"], out["reapproved_from"]),
                                  (APPROVE, self.head))
                 self.assertEqual(out["carried"]["rule"], pr_carry.CLEAN)
+                self.assertEqual(out["route"]["reader"], "none")
                 body = self.fake.posted[-1]["body"]
                 self.assertIn(f"Re-approved {head[:12]}: the approval at {self.head[:12]} "
                               "carries, as the commits since it that main lacks " + why, body)
@@ -170,6 +171,7 @@ class CarryTests(PullTestCase):
         head, rec = self.resolution(SAFETY)
         self.assertEqual((rec["read"], rec["carry"]["from"], rec["carry"]["resolved"]),
                          ("delta", self.head, ["core/a.cpp"]))
+        self.assertEqual(rec["route"], {"class": "labeled", "reader": "any", "model": None})
         diff = self.record(rec["task_id"])["diff"]
         text = (self.board.dir / diff["path"]).read_text(encoding="utf-8")
         self.assertIn(f"+{RESOLVED}", text)

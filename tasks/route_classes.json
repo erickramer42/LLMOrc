@@ -1,0 +1,20 @@
+{
+  "languages": {
+    "build": ["cmakelists.txt", ".cmake", ".pro", ".pri", "pyproject.toml", "setup.py", "setup.cfg", "package.json", "vcpkg.json", "requirements.txt"],
+    "docs": [".md", ".rst", ".txt", ".adoc"],
+    "data": [".json", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".xml", ".qrc", ".svg"],
+    "native": [".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".mm", ".m", ".rs", ".go", ".swift"],
+    "managed": [".java", ".kt", ".kts", ".scala", ".cs"],
+    "script": [".py", ".sh", ".bash", ".ps1", ".rb", ".pl", ".js", ".jsx", ".tsx", ".lua"],
+    "ui": [".qml", ".ui", ".glsl", ".frag", ".vert", ".html", ".css"]
+  },
+  "areas": {},
+  "classes": [
+    {"name": "labeled", "labels": ["safety", "abi"]},
+    {"name": "moved", "min_moves_share": 0.5, "min_lines": 100},
+    {"name": "docs", "only_languages": ["docs"]},
+    {"name": "large", "min_lines": 800},
+    {"name": "small", "max_lines": 60},
+    {"name": "standard"}
+  ]
+}
