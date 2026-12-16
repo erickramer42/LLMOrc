@@ -1,0 +1,365 @@
+"""A project's open-work list as data: lanes take and finish items, only the coordinator adds or ranks them."""
+
+import contextlib
+import json
+import os
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from agent_tools import VERSION, lane_status, review
+from tasks.projects import ProjectError, load_project, projects_path
+
+STATES = ("open", "doing", "done")
+FIXED = ("id", "rank", "title", "tags", "size", "detail")
+LANE_FIELDS = ("state", "lane", "sha", "taken_utc", "done_utc")
+SIZES = ("S", "S-M", "M", "M-L", "L")
+LOCK_WAIT_S = 15.0
+LOCK_STALE_S = 120.0
+ASK = "ask the coordinator"
+
+
+class RoadmapError(Exception):
+    """The config, the file, the lock or the request cannot be used; the message names the fix."""
+
+
+@dataclass(frozen=True)
+class Config:
+    root: Path
+    file: Path
+    snapshot: Path
+    relative: str
+
+
+def config(proj) -> Config:
+    """The project's roadmap block in projects.json: file, a path inside the root."""
+    try:
+        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+    except (OSError, ValueError, KeyError):
+        raise RoadmapError(f"cannot read {proj.name}'s entry in projects.json") from None
+    block = entry.get("roadmap")
+    if not isinstance(block, dict) or set(block) - {"file"} or not (
+            isinstance(block.get("file"), str) and block["file"].strip()):
+        raise RoadmapError(f'{proj.name} needs a roadmap block in projects.json: {{"file": "<json path under the root>"}}')
+    path = (proj.root / block["file"]).resolve()
+    return Config(proj.root, path, path.with_name(f"{path.stem}.snapshot.json"), block["file"])
+
+
+def now_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse(text: str, name: str) -> list[dict]:
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise RoadmapError(f"{name} is not JSON: {exc}") from None
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise RoadmapError(f'{name} is {{"version": 1, "items": [...]}}')
+    return data["items"]
+
+
+def read(path: Path) -> list[dict]:
+    try:
+        return parse(path.read_text(encoding="utf-8"), path.name)
+    except OSError:
+        raise RoadmapError(f"no {path.name}: ask the coordinator to create it") from None
+
+
+def dump(items: list[dict]) -> str:
+    return json.dumps({"version": 1, "items": items}, indent=1, ensure_ascii=False) + "\n"
+
+
+def write(path: Path, items: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=path.parent, delete=False,
+                                     prefix=f".{path.name}.") as handle:
+        handle.write(dump(items))
+    os.replace(handle.name, path)
+
+
+@contextlib.contextmanager
+def locked(path: Path):
+    """The file's lock, taken by creating a sibling file; a lock older than LOCK_STALE_S is a dead holder's."""
+    lock = path.with_name(f"{path.name}.lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            with contextlib.suppress(OSError):
+                if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
+                    lock.unlink()
+                    continue
+            if time.monotonic() > deadline:
+                raise RoadmapError(f"{lock.name} is held by another lane: retry, or delete it if no lane runs "
+                                   f"roadmap") from None
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            lock.unlink()
+
+
+def refusal(head: str, found: list) -> str:
+    return head + ":" + "".join(f"{chr(10)}  {p}" for p in found)
+
+
+def _text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def item_problems(item, at: int) -> list[str]:
+    if not isinstance(item, dict):
+        return [f"item {at} is not an object: {ASK}"]
+    name = item.get("id") if _text(item.get("id")) else f"item {at}"
+    out = []
+    if not _text(item.get("id")):
+        out.append(f"{name}: id is a non-empty string")
+    if isinstance(item.get("rank"), bool) or not isinstance(item.get("rank"), int) or item["rank"] < 1:
+        out.append(f"{name}: rank is a whole number, 1 or more")
+    if not _text(item.get("title")):
+        out.append(f"{name}: title is a non-empty string")
+    if not (isinstance(item.get("tags"), list) and all(_text(t) for t in item["tags"])):
+        out.append(f"{name}: tags is a list of non-empty strings")
+    if item.get("size") not in SIZES:
+        out.append(f"{name}: size is one of {', '.join(SIZES)}")
+    if item.get("state") not in STATES:
+        return out + [f"{name}: state is one of {', '.join(STATES)}: {ASK}"]
+    state = item["state"]
+    for field in LANE_FIELDS[1:]:
+        if field not in item or not (item[field] is None or _text(item[field])):
+            out.append(f"{name}: {field} is a string or null")
+    needs = {"open": (), "doing": ("lane",), "done": ("sha",)}[state]
+    out += [f"{name}: a {state} item has a {f}: {ASK}" for f in needs if not item.get(f)]
+    if state == "open":
+        out += [f"{name}: an open item has {f}: {ASK}" for f in LANE_FIELDS[1:] if item.get(f)]
+    return out
+
+
+def shape_problems(items: list) -> list[str]:
+    """Each item's fields and states, and the ids and ranks no two items share."""
+    out = [p for at, item in enumerate(items, 1) for p in item_problems(item, at)]
+    rows = [i for i in items if isinstance(i, dict)]
+    for key in ("id", "rank"):
+        seen: dict = {}
+        for i in rows:
+            if key in i:
+                seen.setdefault(i[key] if not isinstance(i[key], list) else None, []).append(i.get("id"))
+        out += [f"{key} {value!r} is on {len(ids)} items ({', '.join(map(str, ids))}): {ASK} to renumber"
+                for value, ids in seen.items() if len(ids) > 1 and value is not None]
+    return out
+
+
+def drift_problems(items: list, reference: list, source: str) -> list[str]:
+    """What changed against the reference beyond a lane's own fields: a vanished item, a reworded or re-ranked
+    one, an item added, a done item reopened."""
+    now = {i["id"]: i for i in items if isinstance(i, dict) and _text(i.get("id"))}
+    out = []
+    for old in (r for r in reference if isinstance(r, dict) and _text(r.get("id"))):
+        cur = now.get(old["id"])
+        if cur is None:
+            if old.get("state") != "done":
+                out.append(f"{old['id']} vanished without done ({source}): restore it, or {ASK} to drop it")
+            continue
+        out += [f"{old['id']}: {f} changed from {old.get(f)!r} to {cur.get(f)!r} ({source}): restore it, or {ASK}"
+                for f in FIXED if cur.get(f) != old.get(f)]
+        if old.get("state") == "done" and any(cur.get(f) != old.get(f) for f in LANE_FIELDS):
+            out.append(f"{old['id']}: a done item changed ({source}): restore it, or {ASK}")
+    known = {r.get("id") for r in reference if isinstance(r, dict)}
+    return out + [f"{i}: not in {source}: {ASK} to add it, then snapshot it" for i in now if i not in known]
+
+
+def reference(cfg: Config, run=None) -> tuple[list | None, str]:
+    """The items to compare with: the file at HEAD when git tracks it, else the saved snapshot."""
+    code, out = lane_status._git(cfg.root, ["show", f"HEAD:./{cfg.relative}"], run)
+    if code == 0:
+        return parse(out, f"{cfg.relative} at HEAD"), f"{cfg.relative} at HEAD"
+    if cfg.snapshot.is_file():
+        return read(cfg.snapshot), cfg.snapshot.name
+    return None, ""
+
+
+def check(cfg: Config, items: list, run=None) -> list[str]:
+    out = shape_problems(items)
+    ref, source = reference(cfg, run)
+    if ref is None:
+        return out + [f"no snapshot or committed copy to compare with: {ASK} to run roadmap snapshot --coordinator"]
+    return out + drift_problems(items, ref, source)
+
+
+def _item(items: list, key: str) -> dict:
+    for item in items:
+        if item["id"] == key:
+            return item
+    raise RoadmapError(f"no item {key!r}: run roadmap list for the ids")
+
+
+def _mutate(cfg: Config, change, coordinator: bool = False, run=None) -> dict:
+    """Run change(items) under the lock on a file with no problems, write it and refresh the snapshot."""
+    with locked(cfg.file):
+        items = read(cfg.file)
+        found = shape_problems(items) if coordinator else check(cfg, items, run)
+        if found:
+            raise RoadmapError(refusal("the file has problems, so nothing was changed", found))
+        result = change(items)
+        found = shape_problems(items)
+        if found:
+            raise RoadmapError(refusal("the change would break the file, so nothing was changed", found))
+        write(cfg.file, items)
+        if reference(cfg, run)[1] != f"{cfg.relative} at HEAD":
+            write(cfg.snapshot, items)
+        return result
+
+
+def take(cfg: Config, key: str, lane: str, clock=now_utc, run=None) -> dict:
+    def change(items):
+        item = _item(items, key)
+        if item["state"] != "open":
+            who = f" by {item['lane']}" if item.get("lane") else ""
+            raise RoadmapError(f"{key} is {item['state']}{who}: take an open item, or {ASK}")
+        item.update(state="doing", lane=lane, taken_utc=clock())
+        return dict(item)
+    return _mutate(cfg, change, run=run)
+
+
+def on_trunk(cfg: Config, sha: str, run=None) -> str:
+    """The full sha of a commit the trunk holds, else a RoadmapError naming the fix."""
+    code, full = lane_status._git(cfg.root, ["rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}"], run)
+    if code != 0 or not full:
+        raise RoadmapError(f"{sha} is not a commit here: fetch, or pass the sha of the landed commit")
+    top = lane_status.trunk(cfg.root, run)
+    if top is None:
+        raise RoadmapError("no trunk (origin/HEAD, origin/main): fetch first")
+    if lane_status._git(cfg.root, ["merge-base", "--is-ancestor", full, top], run)[0] != 0:
+        raise RoadmapError(f"{sha} is not on {top.removeprefix('refs/remotes/')}: land it first, then mark it done")
+    return full
+
+
+def done(cfg: Config, key: str, sha: str, clock=now_utc, run=None) -> dict:
+    def change(items):
+        item = _item(items, key)
+        if item["state"] != "doing":
+            raise RoadmapError(f"{key} is {item['state']}: only a doing item is finished; run take first")
+        item.update(state="done", sha=on_trunk(cfg, sha, run), done_utc=clock())
+        return dict(item)
+    return _mutate(cfg, change, run=run)
+
+
+def add(cfg: Config, key: str, title: str, rank: int, tags: list, size: str, detail: str = "") -> dict:
+    def change(items):
+        if any(i["id"] == key for i in items):
+            raise RoadmapError(f"{key} exists: pick a new id")
+        fresh = {"id": key, "rank": rank, "title": title, "tags": tags, "size": size, "state": "open",
+                 "lane": None, "sha": None, "taken_utc": None, "done_utc": None}
+        if detail:
+            fresh["detail"] = detail
+        _place(items, fresh, rank)
+        items.append(fresh)
+        return dict(fresh)
+    return _mutate(cfg, change, coordinator=True)
+
+
+def _place(items: list, moved: dict, rank: int) -> None:
+    for item in items:
+        if item is not moved and item["rank"] >= rank:
+            item["rank"] += 1
+    moved["rank"] = rank
+
+
+def move(cfg: Config, key: str, rank: int) -> dict:
+    def change(items):
+        item = _item(items, key)
+        for other in items:
+            if other["rank"] > item["rank"]:
+                other["rank"] -= 1
+        _place(items, item, rank)
+        return dict(item)
+    return _mutate(cfg, change, coordinator=True)
+
+
+def snapshot(cfg: Config) -> int:
+    with locked(cfg.file):
+        items = read(cfg.file)
+        found = shape_problems(items)
+        if found:
+            raise RoadmapError(refusal("the file has problems, so no snapshot was saved", found))
+        write(cfg.snapshot, items)
+    return len(items)
+
+
+def line(item: dict) -> str:
+    who = f" {item['lane']}" if item.get("lane") else ""
+    sha = f" {item['sha'][:10]}" if item.get("sha") else ""
+    return (f"{item['rank']:>3} {item['id']}  [{item['state']}{who}{sha}]  {item['title']} "
+            f"({item['size']}; {', '.join(item['tags'])})")
+
+
+def listing(items: list, state: str | None) -> list[dict]:
+    keep = [i for i in items if state in (None, "all") or i["state"] == state]
+    return sorted(keep, key=lambda i: i["rank"])
+
+
+def _need_coordinator(args) -> None:
+    if not args.coordinator:
+        raise RoadmapError(f"roadmap {args.action} is the coordinator's: {ASK}, who passes --coordinator")
+
+
+def _run(args, cfg: Config) -> tuple[object, list[str]]:
+    action = args.action
+    if action == "list":
+        found = listing(read(cfg.file), args.state)
+        return [dict(i) for i in found], [line(i) for i in found]
+    if action == "check":
+        problems = check(cfg, read(cfg.file))
+        return problems, problems or ["OK"]
+    if action == "take":
+        item = take(cfg, args.id, args.lane)
+        return item, [f"{item['id']}: doing by {item['lane']} since {item['taken_utc']}"]
+    if action == "done":
+        item = done(cfg, args.id, args.sha)
+        return item, [f"{item['id']}: done at {item['sha'][:12]} {item['done_utc']}"]
+    _need_coordinator(args)
+    if action == "add":
+        item = add(cfg, args.id, args.title, args.rank, [t for t in args.tags.split(",") if t], args.size,
+                   args.detail or "")
+        return item, [f"added {line(item)}"]
+    if action == "rank":
+        item = move(cfg, args.id, args.rank)
+        return item, [f"{item['id']} is now rank {item['rank']}"]
+    count = snapshot(cfg)
+    return count, [f"snapshot saved: {count} items"]
+
+
+NEEDS = {"take": ("id", "lane"), "done": ("id", "sha"), "add": ("id", "title", "rank", "size"),
+         "rank": ("id", "rank")}
+
+
+def main(args) -> int:
+    try:
+        proj = load_project(args.project) if args.project else review.project(None)
+        cfg = config(proj)
+    except (RoadmapError, review.ReviewError, ProjectError) as exc:
+        print(f"cannot read the roadmap config: {exc}", file=sys.stderr)
+        return 2
+    try:
+        missing = [f"--{n}" if n != "id" else "an id" for n in NEEDS.get(args.action, ())
+                   if getattr(args, n, None) in (None, "")]
+        if missing:
+            raise RoadmapError(f"roadmap {args.action} needs {', '.join(missing)}")
+        payload, lines = _run(args, cfg)
+    except RoadmapError as exc:
+        print(f"cannot {args.action} the roadmap: {exc}", file=sys.stderr)
+        return 1 if args.action in ("take", "done", "add", "rank") else 2
+    if args.json:
+        print(json.dumps({"version": VERSION, "project": proj.name, "action": args.action, "result": payload},
+                         indent=1))
+    else:
+        print(chr(10).join(lines))
+    return 1 if args.action == "check" and payload else 0

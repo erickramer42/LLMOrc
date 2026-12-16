@@ -196,6 +196,21 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                           "prose entry with no reason")
     rm.add_argument("action", nargs="?", choices=("list", "check"), default="list")
     rm.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
+                                        "(a commit on the trunk), check (exit 1 on a vanished item, a reworded one "
+                                        "or a duplicate id or rank); add, rank and snapshot are the coordinator's")
+    rp.add_argument("action", choices=("list", "take", "done", "check", "add", "rank", "snapshot"))
+    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank)")
+    rp.add_argument("--lane", help="take: the lane taking the item")
+    rp.add_argument("--sha", help="done: the landed commit, on the trunk")
+    rp.add_argument("--state", choices=("open", "doing", "done", "all"), help="list: only items in this state")
+    rp.add_argument("--title", help="add: the item's one-line title")
+    rp.add_argument("--rank", type=int, help="add, rank: the item's place; others at or after it move down one")
+    rp.add_argument("--size", help="add: S, S-M, M, M-L or L")
+    rp.add_argument("--tags", default="", help="add: comma-separated tags")
+    rp.add_argument("--detail", help="add: the item's longer text")
+    rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, rank, snapshot)")
+    rp.add_argument("--project", help="the projects.json project (default: the one with github)")
     st = sub.add_parser("start", help="The first command of a session: where this checkout stands, stale claims in the "
                                       "project's notes (shas, branches, pull requests, paths), a smoke run and the "
                                       "health verdict; exit 0 OK, 1 WARN, 2 FAIL")
