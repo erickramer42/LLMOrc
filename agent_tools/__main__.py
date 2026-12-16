@@ -20,6 +20,7 @@ from agent_tools import (  # noqa: E402
     ci,
     conflicts,
     ctest_log,
+    doc_check,
     findings,
     fix_pr,
     fix_pr_plan,
@@ -820,7 +821,7 @@ def dispatch(args) -> int:
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
             "round": round_command, "turn": turn_command, "health": health_command,
-            "rules-map": rules_map.main, "roadmap": roadmap.main, "grades": grades.main,
+            "rules-map": rules_map.main, "roadmap": roadmap.main, "grades": grades.main, "doc-check": doc_check.main,
             "start": start_command}[args.command](args)
 
 

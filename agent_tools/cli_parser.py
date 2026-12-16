@@ -227,6 +227,12 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                       "health verdict; exit 0 OK, 1 WARN, 2 FAIL")
     st.add_argument("--project", help="the projects.json project (default: the one whose root is this repository)")
     st.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (offline)")
+    dc = sub.add_parser("doc-check", help="Claims in a project's committed docs that no longer match its code or records: "
+                                           "links, cited paths, commands and flags, cited ADRs, symbols, versions and counts; "
+                                           "each finding gives file:line, the claim, what is true now and the fix; exit 1 on any")
+    dc.add_argument("paths", nargs="*", help="only these docs or folders, relative to the project root")
+    dc.add_argument("--project", help="the projects.json project (default: the one whose root is this directory)")
+    dc.add_argument("--root", help="check this checkout (a worktree) instead of the project's root")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "
