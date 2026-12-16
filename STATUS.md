@@ -33,8 +33,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
 - **58th:** an executable verifier (build, affected tests, one probe
   test by a worker) on this repository's 10 buggy heads and 10 clean
   ones; ships as an approval gate at a catch rate of 0.4 with at most 1
-  false FAIL in 10; registered, verifier built (ADR-0111), heads
-  picked, not run
+  false FAIL in 10; recorded 2026-12-15 (ADR-0111): catch rate 0.0,
+  0 false FAIL, $0.10 and 1.1 minutes a run; every probe tests the
+  stated behavior and passes; stays off, design rethought
   ([M-58](docs/decisions/measurements-55-66.md#m-58-an-executable-verifier-on-this-repositorys-own-bugs-pilot)).
 - **55th:** a Python reviewer profile on this repository's own bugs,
   pilot: 5 fixtures holding 6 clear bugs, 5 runs each, reviewer only,

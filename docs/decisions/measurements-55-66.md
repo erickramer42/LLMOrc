@@ -148,11 +148,11 @@ ending in manual review.
 
 ## M-58: An Executable Verifier on This Repository's Own Bugs, Pilot
 
-Status: Registered, not run.
+Status: Run 2026-12-15; catch rate 0.0, so the verifier stays off and its design is rethought before any rerun.
 Registered: 0574fae51be902b42821463e629a8c96150f5764
 
 Question: does a verifier that runs the change catch known bugs often enough, and fail clean changes rarely enough, to gate an
-approval? The verifier, a board kind not yet built, checks out a head, runs the tests `agent_tools affected` names for the change,
+approval? The verifier (`verify_run`, ADR-0111) checks out a head, runs the tests `agent_tools affected` names for the change,
 then has one worker write and run one test of the behavior the change's subject states, and answers `PASS` or `FAIL` with the logs
 as evidence. A failed build, a timeout, an empty answer or a worker error is never `PASS`; it is recorded and scored as `FAIL`.
 Sample: the 10 bug fixtures of `docs/fixtures/corpus_llmorc.json` at their `post_rev` (buggy heads: each carries a known bug a later
@@ -183,3 +183,17 @@ network blocked by the run's guard: ` followed by example.com's address, `"child
 reach only loopback and the API hosts. The limit: a child process the guard does not load (Python with `-I`, `-E` or `-S`, or a
 program that is not Python and ignores the proxy settings) reaches the network. An earlier call without the guard reached
 `example.com:443` and `pypi.org:443` from the test's own socket.
+
+Result (2026-12-15, 20 runs at 8d6b15e, records `docs/fixtures/m58_runs.jsonl`, scored by `eval_harness.m58_verify score`):
+(1) catch rate 0.0, no buggy head `FAIL`s; (2) false `FAIL` 0 of 10; (3) no catch to label (`eval_harness/m58_labels.json`, written
+before scoring, is empty); (4) mean cost $0.10 per run ($0.14 on buggy heads, $0.06 on clean ones, $1.94 for all 20), median wall
+1.1 minutes, longest 3.1; (5) no infrastructure failure. Every named test passes at its head and every probe passes, so each
+verdict rests on a passing probe. Against the prediction: the catch rate, the cost and the wall time fall below their ranges;
+false `FAIL` and infrastructure failures are inside theirs. Why the catches miss: the worker tests the behavior the subject
+states, and each known bug sits in a case the subject leaves unstated. At 0ddc342, whose known bugs are the first page of check
+runs and the approval taken by posting time, the worker's answer is, verbatim: "`tests/test_verify_probe.py` checks that
+`reapprove` approves a fix commit that changes only a file the earlier approval's concerns name, and refuses one that changes
+another file (README.md) or one whose check failed. It passed." Workers end in 5 to 10 turns with 1 to 3 test methods.
+
+Decision: under 0.2, so no approval gate and no Havne pilot. The verifier stays built and off; a rerun waits for a design that
+reaches the cases a subject leaves unstated, registered on its own.
