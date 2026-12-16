@@ -179,6 +179,11 @@ class BuildTests(RepoCase):
                  ("no test matched", "No tests were found!!!\n", 1),
                  ("ninja stopped, the error above the tail", "ninja: build stopped: subcommand failed.\n", 1),
                  ("a host lock notice", "linux: waiting for skynet's lock to apply the sync\n", 0),
+                 ("a tail of only the FAILED list and ctest's last line",
+                  "\t130 - QmlTest.a (Failed)\n\t131 - QmlTest.b (Timeout)\nErrors while running CTest\n", 1),
+                 ("one listed case, a crash", "\t7 - CoreTest.x (SEGFAULT)\n", 1),
+                 ("one listed case not run", "\t8 - CoreTest.y (Not Run)\n", 1),
+                 ("a passing case's line", "1/2 Test #1: CoreTest.x ....   Passed    0.01 sec\n", 0),
                  ("a clean build", "[9/9] Linking CXX executable havne\n", 0),
                  ("passing tests", "100% tests passed, 0 tests failed out of 12\n", 0)]
         for name, out, want in cases:

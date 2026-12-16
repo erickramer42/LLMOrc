@@ -104,7 +104,9 @@
       "^ninja: build stopped",
       ": (fatal )?error: ",
       "\\b[1-9][0-9]* tests? failed out of",
-      "No tests were found"
+      "No tests were found",
+      "^Errors while running CTest",
+      "\\((Failed|Timeout|SEGFAULT|Not Run|Subprocess aborted)\\)$"
     ]
   }
 }
