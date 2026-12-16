@@ -1,6 +1,6 @@
 # Repo Process
 
-How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, and describes another codebase as a profile.
+How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile and scores a codebase's legibility to agents.
 
 ## ADR-0067: ADRs Are Entries in Area Files, and One Check Accepts Both Forms
 
@@ -176,3 +176,17 @@ A file `STOP_WRITES` in the records directory stops every outward write at once;
 - **What it does not stop.** Model calls, which read; the scratch checkouts a read makes and removes; pr-watch's own board and record files.
 
 A write added later takes its guard in the same function, or the coverage test fails with the line to fix.
+
+## ADR-0109: A Codebase's Legibility to Agents in Seven Pass or Fail Metrics
+
+Status: Accepted
+Date: 2026-12-15
+
+An agent new to a codebase needs a setup command, a list of its commands, the test command, linters that CI enforces, a map of its folders, a short guide that points into the docs and an index of its decisions. `python -m agent_tools legibility [--repo R] [--config FILE] [--json]` scores those seven from files alone: no model, no network, nothing written.
+
+- **What is read.** The files git tracks in the checkout, read from disk, so build output and scratch files never count. The agent doc is the one exception: a local, untracked one is read too, marked "untracked: a clone lacks it".
+- **Layout in config.** `agent_tools/legibility.json` holds the default layout: candidate files for each doc, the setup heading pattern, the entry-point rules (a `__main__` guard, a `__main__.py` folder, a script folder, a CMake `add_executable`), the test command patterns, each linter's config file and the hook and CI globs, the ADR layouts and their id patterns. A checkout's `.legibility.json`, then `--config`, replace keys one by one; an unknown key is an error naming the keys.
+- **The metrics.** Bootstrap: a setup heading in a setup doc has a fenced command. Task entry points: the first usage doc names every entry point. Validation harness: a line of the agent doc matches a test command. Lint and format: each configured linter is named in a CI workflow or tracked hook, or run (a command line or a quoted argument) by a tracked file one names. Codebase map: the file map names every top folder as `name/` or in backticks. Doc structure: the agent doc is under 150 lines and every `docs/` path it names exists, at least one. Decision records: the ADR index lists exactly the entry headings.
+- **Output.** One line per metric: PASS or FAIL, the file and line, what was found, and for a fail the fix. Exit 0 when all pass, 1 on a fail, 2 when the checkout or a config cannot be read.
+
+A clean-clone run of the setup command is a CI job's work, not this tool's. Tests build scratch repositories that pass every metric, then break each one alone.

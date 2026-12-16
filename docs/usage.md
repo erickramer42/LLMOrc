@@ -224,7 +224,7 @@ Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-determ
 [ADR-0070](decisions/agent-tools.md#adr-0070-a-lanes-start-footer-and-one-coordination-row-without-a-model) for `brief` and `board`,
 [ADR-0078](decisions/agent-tools.md#adr-0078-a-projects-cheap-ci-checks-run-locally-before-a-push) for `precheck` and `adr-next`,
 [ADR-0079](decisions/agent-tools.md#adr-0079-which-lane-and-worktree-hold-a-pull-requests-branch) for `owner`, `lane-status` and `lanes`,
-[ADR-0081](decisions/agent-tools.md#adr-0081-one-digest-of-a-coordinator-round) for `round`, [ADR-0098](decisions/agent-tools.md#adr-0098-which-roadmap-follow-ups-probably-landed-already) for `followups`, [ADR-0104](decisions/agent-tools.md#adr-0104-prune-removes-finished-worktrees-and-branches-by-their-pull-request) for `prune`, [ADR-0107](decisions/agent-tools.md#adr-0107-one-lines-history-its-commit-pull-request-review-cited-adrs-and-later-commits) for `why`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
+[ADR-0081](decisions/agent-tools.md#adr-0081-one-digest-of-a-coordinator-round) for `round`, [ADR-0098](decisions/agent-tools.md#adr-0098-which-roadmap-follow-ups-probably-landed-already) for `followups`, [ADR-0104](decisions/agent-tools.md#adr-0104-prune-removes-finished-worktrees-and-branches-by-their-pull-request) for `prune`, [ADR-0107](decisions/agent-tools.md#adr-0107-one-lines-history-its-commit-pull-request-review-cited-adrs-and-later-commits) for `why`, [ADR-0109](decisions/repo-process.md#adr-0109-a-codebases-legibility-to-agents-in-seven-pass-or-fail-metrics) for `legibility`); each takes `--json` and runs as `python <repo>/agent_tools` from anywhere.
 
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
@@ -235,6 +235,7 @@ python -m agent_tools findings <file> --repo <clone> [--commit <sha>]
 python -m agent_tools mutants <plan.json> --worktree <dir>   # --recover after a run that died
 python -m agent_tools where <symbol> [--repo <clone>] [--commit <sha>]
 python -m agent_tools why <file:line> [--repo <clone>] [--at <rev>]   # one line's history, read only: its blame commit, that commit's pull request through gh, the recorded review and its blockers, the ADRs cited and the later commits that rewrote the line
+python -m agent_tools legibility [--repo <clone>] [--config <file>]   # 7 agent-legibility metrics from the tracked files, each PASS or FAIL with its file and fix; layout in agent_tools/legibility.json, then the checkout's .legibility.json
 python -m agent_tools ci <pr> [--repo .] [--superseded]   # failing jobs of each workflow's newest run, via gh
 python -m agent_tools ci <N|#N|url|run id|sha> [--repo OWNER/NAME | --project P]   # a run id or URL reads its pull request, or the run alone when it has none (a push to main); a sha (7 to 40 hex digits) or commit URL reads that commit's runs; from another checkout, the default project's
 python -m agent_tools ci <pr>   # under each failed job, the lines naming its failure when the log is a flake gate, docs size, clang-tidy size baseline or gtest failure: case and stderr, FAIL line, baseline line, file:line with Expected and Which is
@@ -272,7 +273,7 @@ python -m agent_tools adr-next [--project <name>] [--repo <clone>] [--dir docs/a
 Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2 for each):
 
 - `ctest`, `build`, `tests`, `stale`, `findings`, `mutants`: 1 when a test failed, a binary is stale, a finding fails a check or a mutant survived; `tests` also exits 2 when the log holds no run; `mutants` exits 3 when a mutated file could not be restored.
-- `where`: 1 when nothing at the commit defines the symbol; `why`: 1 when no pull request lists the line's commit; `affected`: 1 when a changed file names no test; `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
+- `where`: 1 when nothing at the commit defines the symbol; `why`: 1 when no pull request lists the line's commit; `legibility`: 1 when a metric fails; `affected`: 1 when a changed file names no test; `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
 - `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start. `review`: 1 when an open item holds at the head; 2 when no review is posted.
 - `precheck`: 1 when a check fails or cannot run (clang-tidy missing or another version included; no compile database, or a file a borrowed one cannot build, is a skip), 2 when the repository or range cannot be read; the docs-cap warning never fails it. `adr-next`: 1 on a collision or an ADR diff GitHub sent no patch for, 2 when the clone lacks GitHub's main.
 - `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows; `conflicts`: 1 when the merge conflicts; `prs`, `followups`, `lanes`: 0, or 2 when `gh`, the records, the roadmap or the project cannot answer; `prune`: the same, and 1 when an action failed; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.

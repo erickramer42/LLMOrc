@@ -32,6 +32,7 @@ from agent_tools import (  # noqa: E402
     lane_config,
     lane_status,
     lanes,
+    legibility,
     moves,
     mutants,
     ninja_state,
@@ -326,6 +327,19 @@ def why_command(args) -> int:
     if args.json:
         return _json(why.as_json(answer) | {"digest": why.describe(answer)}, status)
     print("\n".join(why.describe(answer)))
+    return status
+
+
+def legibility_command(args) -> int:
+    try:
+        report = legibility.score(args.repo, args.config)
+    except legibility.LegibilityError as exc:
+        print(f"cannot score legibility: {exc}", file=sys.stderr)
+        return 2
+    status = 0 if report.passed == len(report.metrics) else 1
+    if args.json:
+        return _json(legibility.as_json(report) | {"digest": legibility.describe(report)}, status)
+    print("\n".join(legibility.describe(report)))
     return status
 
 
@@ -887,6 +901,7 @@ def dispatch(args) -> int:
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
             "where": where_command, "why": why_command, "ci": ci_command,
+            "legibility": legibility_command,
             "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
             "review": review_command,
             "affected": affected_command, "moves": moves_command,

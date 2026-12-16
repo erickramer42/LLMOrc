@@ -58,6 +58,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     y.add_argument("target", help="file:line, the file relative to the checkout")
     y.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
     y.add_argument("--at", default="HEAD", help="the revision the line is read at (default HEAD)")
+    lg = sub.add_parser("legibility", help="Seven agent-legibility metrics of a checkout, pass or fail from its "
+                                           "tracked files, each with the file and the fix")
+    lg.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    lg.add_argument("--config", help="a layout config over the default and the checkout's .legibility.json")
     g = sub.add_parser("ci", help="A pull request's failing CI jobs, through gh, read-only")
     g.add_argument("pr", help=ci.FORMS)
     named = g.add_mutually_exclusive_group()
