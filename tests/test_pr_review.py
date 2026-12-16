@@ -744,6 +744,14 @@ class FlowTests(PullTestCase):
             pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(self.fake.posted, [])
 
+    def test_a_posted_review_records_the_slop_words_in_its_prose(self):
+        proj = pr_review.github_project(self.board, "demo")
+        plain = pr_review._post(self.gh, proj, 5, self.head, COMMENT, "Checked the diff.\n")
+        wordy = pr_review._post(self.gh, proj, 5, self.head, COMMENT, "A robust fix.\n```\nrobust()\n```\n")
+        self.assertNotIn("slop", plain)
+        self.assertEqual(wordy["slop"], [{"line": 1, "text": "robust"}])
+        self.assertEqual(len(self.fake.posted), 2)
+
     def test_the_token_goes_to_gh_alone_and_is_required(self):
         with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "other"}):
             rec = pr_review.submit(self.board, "demo", 5, self.gh)

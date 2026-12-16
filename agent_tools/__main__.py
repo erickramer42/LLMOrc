@@ -45,6 +45,7 @@ from agent_tools import (  # noqa: E402
     review,
     runlog,
     unittest_log,
+    unslop,
     usage_log,
     where,
     why,
@@ -572,6 +573,22 @@ def moves_command(args) -> int:
     return status
 
 
+def unslop_command(args) -> int:
+    try:
+        answer = unslop.find(args.repo, args.range, unslop.parse_rules(args.rules))
+    except unslop.UnslopError as exc:
+        print(f"cannot check unslop: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if answer.hits else 0
+    if args.json:
+        return _json(unslop.as_json(answer), status)
+    out, cut = runlog.fit(*unslop.describe(answer))
+    if cut:
+        out.append(f"... {cut} more lines (--json lists each)")
+    print("\n".join(out))
+    return status
+
+
 def conflicts_command(args) -> int:
     try:
         head, onto = conflicts.sides(args.repo, args.target, args.onto, args.remote)
@@ -790,7 +807,7 @@ def dispatch(args) -> int:
             "legibility": legibility_command,
             "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
             "review": review_command,
-            "affected": affected_command, "moves": moves_command,
+            "affected": affected_command, "moves": moves_command, "unslop": unslop_command,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command,

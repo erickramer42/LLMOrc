@@ -106,6 +106,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     o.add_argument("--ignore-whitespace", action="store_true",
                    help="match lines with their ends trimmed and inner runs of whitespace as one")
     o.add_argument("--max-new", type=int, help="exit 1 when more added lines than this are new")
+    u = sub.add_parser("unslop", help="Generated-text tells in the lines a git range adds, each with its fix")
+    u.add_argument("range", help="base..head, or base...head from their merge base")
+    u.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    u.add_argument("--rules", help="comma-separated rule names, or all (default: the shipped rules)")
     k = sub.add_parser("conflicts", help="A merge's conflicts, dry-run with git merge-tree")
     k.add_argument("target", help="a pull request number (fetched) or a local branch or commit")
     k.add_argument("--onto", default="main", help="the branch merged in (default: main)")

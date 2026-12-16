@@ -1,6 +1,6 @@
 # Agent Tools: Merges, Fixes and Releases
 
-The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch and plan a release.
+The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run and check a range's added lines for generated-text tells.
 
 ## ADR-0047: A Merge's Conflicts, Dry-Run
 
@@ -137,3 +137,20 @@ The review loop is several services (pr-watch, the worker pool, the tribunal wor
 - **Config.** A project's optional `health` block: `service_minutes` (by service; defaults 20, 20, 60, 20, 5, 30), `read_minutes`, `skip` (services not run here), `routes` and `mcp_http_url`. An unknown key or a bad value is refused.
 
 Tests build fixture record directories and break one file at a time: each service past its period, a failed pass and three in a row, a missing record, reads past the limit and held for a down route, the keeper STOP and its route, each budget stage, the holds, the config's overrides and refusals, and the exit codes; each was seen to fail with its code changed.
+
+## ADR-0121: Unslop Checks a Range's Added Lines for Generated-Text Tells
+
+Status: Accepted
+Date: 2026-12-16
+
+`python -m agent_tools unslop <base>..<head> [--repo R] [--rules all|a,b] [--json]` reads only the lines a range adds, with no model, and prints each hit as `file:line: rule: fix` and the line. It exits 0 with no hits, 1 with hits and 2 when the range cannot be read. It is report only: no precheck, pre-land or land step runs it.
+
+- **Prose.** The words of generated prose and marketing copy are one list in `agent_tools/prose_tells.py`. The docs lint reads it (its output is unchanged), unslop reads it over the added lines of Markdown files and the range's commit messages (fenced blocks, code spans and quoted lines are skipped), and pr-watch reads it over each review body it posts: the hits go under `slop` in the review record, and the post is never refused, because a body quotes code.
+- **Code.** Five patterns, chosen by extension: Python through its tokens and syntax tree, C and C++ (`.c .cc .cpp .cxx .h .hh .hpp .hxx`) by regular expressions. A hit counts when any line of its span is added; a language without patterns gives none.
+  - `restating-comment`: a comment alone on its line, with no comment line beside it, whose content words (three letters or more, minus a short stop list) are two or more and all appear in the next line or are what its symbol says (`increment` and `+=`, `return` and `return`). A directive, a `trap:` line and a note with extra words are not hits.
+  - `swallowed-exception`: a bare `except`, `except Exception` or `BaseException` (also in a tuple) in Python, or `catch (...)` or `catch (std::exception)` in C++, whose body neither raises, nor logs or prints, nor uses the bound name.
+  - `debug-print`: `breakpoint()`, `pdb.set_trace()`, a `print` whose text opens with debug, here, hello, a bare number or similar, or holds an f-string `{x=}`; in C++, `qDebug`, `OutputDebugString` and `cout`, `cerr` or `printf` of such a text.
+  - `todo-without-issue`: a TODO, FIXME, XXX or HACK note with no `#N`, issue or pull request URL, ticket key (`ABC-12`) or measurement number.
+  - `forwarding-wrapper`: an undecorated function whose body, after a docstring, is one call that passes its parameters unchanged and in order (`*args` and `**kwargs` included; at least one parameter); in C++, a one-call body with the same parameter names.
+- **The gate.** A pattern runs by default only when M-59 measured its false-hit rate on 50 merged Havne and 50 merged commits of this repository under 10%, with at least 10 hits labeled. `SHIPPED` in `agent_tools/unslop.py` lists those patterns by rule and language; `--rules` runs any rule in every language, `all` runs them all, and the prose words always run. A pattern that fails or has too few hits is rewritten and measured again under its own registration, never tuned on the sample that failed it.
+- **Tests.** One table gives each pattern's hits and its near misses by language, a temporary repository checks that a line the range does not add is never read (a multi-line hit counts when any of its lines is added), commit messages, deleted files, the default against `--rules`, and the exit codes, and a review post's `slop` record is pinned; each was seen to fail with its code removed.

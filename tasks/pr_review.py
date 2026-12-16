@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from agent_tools import prose_tells
 from tasks import (
     kinds,
     pr_answers,
@@ -298,7 +299,11 @@ def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: s
     if any(p.search(body) for p in proj.deny_patterns()):
         raise TaskError(f"the review matches {proj.name}'s denylist; nothing was posted")
     review_id = gh.post_review(number, head, event, body)
-    return {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
+    posted = {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
+    slop = [{"line": n, "text": word} for n, word, _ in prose_tells.prose_hits(body)]
+    if slop:
+        posted["slop"] = slop
+    return posted
 
 
 def _open_pull(gh: GitHub, number: int) -> dict:

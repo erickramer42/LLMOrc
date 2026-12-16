@@ -173,7 +173,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
-The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch and plan a release.
+The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run and check a range's added lines for generated-text tells.
 
 - A Merge's Conflicts, Dry-Run (0047)
 - Pre-Land: Precheck Against the Trunk, Then the Merge's Conflicts Rebuilt (0113)
@@ -183,6 +183,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - A Release's Trigger and Steps, Dry Run First (0057)
 - A Per-Machine Test Lock Runs a Project's Verify Commands (0116)
 - One Read-Only Health Digest of the Review Loop (0120)
+- Unslop Checks a Range's Added Lines for Generated-Text Tells (0121)
 
 ## [Review Pipeline](review-pipeline.md)
 
