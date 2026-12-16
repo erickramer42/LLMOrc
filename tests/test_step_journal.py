@@ -17,8 +17,8 @@ import config  # noqa: E402
 import hosted_check  # noqa: E402
 import step_journal  # noqa: E402
 from eval_harness import common  # noqa: E402
-from test_hosted_check import BLOCKER, QUOTE, REASON, Runner, cli  # noqa: E402
 from support import QUOTED_DIFF  # noqa: E402
+from test_hosted_check import BLOCKER, Runner, cli  # noqa: E402
 
 
 class FakeMeasure:
