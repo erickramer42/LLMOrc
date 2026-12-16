@@ -141,7 +141,7 @@ def judge(w: dict, runs: List[dict], now: datetime) -> Tuple[str, List[dict]]:
                     and (r.get("created_at") or "") > max(ours + [w["registered_utc"]])
                     for r in runs):
         return SUPERSEDED, []
-    since = datetime.strptime(w["registered_utc"], STAMP).replace(tzinfo=timezone.utc)
+    since = _registered(w)
     floor = _stamp(since - timedelta(seconds=DISPATCH_LEAD_S))
     mine = [r for r in runs if r.get("head_sha") == w["sha"]
             and ("run_id" not in w or r.get("id") == w["run_id"])
@@ -154,6 +154,20 @@ def judge(w: dict, runs: List[dict], now: datetime) -> Tuple[str, List[dict]]:
     if now - since >= timedelta(hours=WAIT_HOURS):
         return STALE, newest
     return WAITING, newest
+
+
+def _registered(w: dict) -> datetime:
+    return datetime.strptime(w["registered_utc"], STAMP).replace(tzinfo=timezone.utc)
+
+
+def undecided(runs: List[dict], jobs: Dict[int, List[dict]]) -> bool:
+    """True when every run that did not pass failed with jobs canceled and no
+    job failed or timed out (GitHub canceling a matrix job on infrastructure
+    is no red); False when a run's jobs could not be read."""
+    bad = [r for r in runs if r.get("conclusion") not in PASSED_CHECKS]
+    return bool(bad) and all(r.get("conclusion") == "failure" and r["id"] in jobs and jobs[r["id"]]
+                             and all(j.get("conclusion") == "cancelled" for j in jobs[r["id"]])
+                             for r in bad)
 
 
 def _name(w: dict) -> str:
@@ -281,12 +295,18 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             keep.append(w)
             continue
         try:
-            failed = {r["id"]: gh.failed_jobs(r["id"]) for r in chosen
-                      if verdict == RED and r.get("conclusion") not in PASSED_CHECKS}
+            jobs = {r["id"]: gh.red_jobs(r["id"]) for r in chosen
+                    if verdict == RED and r.get("conclusion") not in PASSED_CHECKS}
         except TaskError as exc:
             keep.append(w)
             lines.append(f"error: ci: jobs of {_name(w)}: {exc}")
             continue
+        if verdict == RED and undecided(chosen, jobs):
+            if now - _registered(w) < timedelta(hours=WAIT_HOURS):
+                keep.append(w)
+                continue
+            verdict = STALE
+        failed = {rid: [j["name"] for j in js] for rid, js in jobs.items()}
         outbox.append((w, text(w, verdict, chosen, failed, infra_rerun.after(reran, chosen))))
     return keep, outbox, lines
 

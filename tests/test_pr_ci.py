@@ -233,6 +233,41 @@ class ResultTests(CiTestCase):
                 self.assertEqual(self.gh.reruns, [])
                 self.assertEqual(got, [f"sent: CI 11 dev@{SHA[:12]}: red: {', '.join(j['name'] for j in jobs)}"])
 
+    def test_a_failed_run_whose_jobs_were_all_canceled_is_no_red_and_waits_to_be_stale(self):
+        def job(jid, name, conclusion):
+            return {"id": jid, "name": name, "status": "completed", "conclusion": conclusion,
+                    "steps": [{"name": "Build", "conclusion": conclusion}]}
+        cases = [
+            ("canceled only", [job(501, "macos", "cancelled")], []),
+            ("two canceled", [job(501, "macos", "cancelled"), job(502, "macos (2/2)", "cancelled")], []),
+            ("failed beside canceled", [job(501, "android", "failure"), job(502, "macos", "cancelled")],
+             [f"sent: CI 11 dev@{SHA[:12]}: red: android, macos"]),
+            ("timed out beside canceled", [job(501, "android", "timed_out"), job(502, "macos", "cancelled")],
+             [f"sent: CI 11 dev@{SHA[:12]}: red after one infra rerun: android, macos"]),
+        ]
+        for name, jobs, want in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.gh.runs, self.gh.jobs = [run(11, 1, conclusion="failure")], {11: jobs}
+                self.wait()
+                got = self.poll(1)
+                if self.gh.reruns:
+                    self.gh.runs = [dict(run(11, 1, conclusion="failure"), run_attempt=2)]
+                    got = self.poll(2)
+                self.assertEqual((got, len(self.waiting())), (want, 0 if want else 1))
+                if not want:
+                    self.assertEqual((self.poll(13 * 60), self.sent), (
+                        [f"sent: CI 11 dev@{SHA[:12]}: no finished run in 12 h; no longer waited on"],
+                        self.sent))
+                    self.assertEqual(self.waiting(), [])
+        with self.subTest("canceled only, then the rerun passes"):
+            self.setUp()
+            self.gh.runs, self.gh.jobs = [run(11, 1, conclusion="failure")], {11: [job(501, "macos", "cancelled")]}
+            self.wait()
+            self.poll(1)
+            self.gh.runs = [dict(run(11, 1), run_attempt=2)]
+            self.assertEqual(self.poll(2), [f"sent: CI 11 dev@{SHA[:12]}: green"])
+
     def test_an_unfinished_commit_waits_and_asks_again_with_its_etag(self):
         self.gh.runs = [run(11, 1, status="in_progress"), run(12, 2)]
         self.wait()
