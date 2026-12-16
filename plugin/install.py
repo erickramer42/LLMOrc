@@ -93,8 +93,9 @@ def planned_files(spec: dict, root: Path, llmorch: str, project: str) -> Dict[Pa
     """Each skill file's target path and rendered text."""
     out = {}
     for skill in spec["skills"]:
-        text = (PLUGIN_DIR / skill["source"]).read_text(encoding="utf-8")
-        out[root / spec["install"]["skills_dir"] / skill["name"] / "SKILL.md"] = render(text, llmorch, project)
+        text = render((PLUGIN_DIR / skill["source"]).read_text(encoding="utf-8"), llmorch, project)
+        for folder in spec["install"]["skills_dirs"]:
+            out[root / folder / skill["name"] / "SKILL.md"] = text
     return out
 
 

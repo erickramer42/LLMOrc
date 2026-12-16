@@ -41,8 +41,9 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((first["project"], first["entry"], first["mcp"]["llmorch"]), ("toy-repo", "created", "created"))
         self.assertEqual(json.loads(self.projects.read_text(encoding="utf-8"))["projects"]["toy-repo"]["root"],
                          "Toy Repo")
-        skills = sorted(p.relative_to(self.repo).as_posix() for p in (self.repo / ".agents").rglob("SKILL.md"))
-        self.assertEqual(skills, [f".agents/skills/llmorch-{s}/SKILL.md" for s in ("pre-land", "precheck", "review-pr")])
+        skills = sorted(p.relative_to(self.repo).as_posix() for p in self.repo.rglob("SKILL.md"))
+        self.assertEqual(skills, [f"{d}/skills/llmorch-{s}/SKILL.md" for d in (".agents", ".claude")
+                                  for s in ("pre-land", "precheck", "review-pr")])
         texts = [(self.repo / s).read_text(encoding="utf-8") for s in skills]
         self.assertFalse(any("{llmorch}" in t or "{project}" in t for t in texts))
         self.assertTrue(all("--project toy-repo" in t for t in texts))
@@ -52,7 +53,7 @@ class InstallTests(unittest.TestCase):
         before = self.snapshot()
         again = self.install(name="other")
         self.assertEqual((again["project"], again["entry"], again["mcp"]["llmorch"]), ("toy-repo", "unchanged", "unchanged"))
-        self.assertEqual(len(again["skills"]["unchanged"]), 3)
+        self.assertEqual(len(again["skills"]["unchanged"]), 6)
         self.assertEqual(self.snapshot(), before)
 
     def test_existing_files_and_entries_are_kept_and_other_servers_merged(self):

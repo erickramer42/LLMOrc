@@ -26,7 +26,7 @@ def _python(word: str) -> str:
 
 
 def installed_skills(root: Path, spec: dict) -> List[Path]:
-    paths = [root / spec["install"]["skills_dir"] / s["name"] / "SKILL.md" for s in spec["skills"]]
+    paths = [root / folder / s["name"] / "SKILL.md" for folder in spec["install"]["skills_dirs"] for s in spec["skills"]]
     missing = [p.relative_to(root).as_posix() for p in paths if not p.is_file()]
     if missing:
         raise CheckFailed(f"skills not installed: {', '.join(missing)}; run the install")
