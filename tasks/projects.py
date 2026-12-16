@@ -17,8 +17,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import route_rules
+from tasks import route_rules, router
 from tasks.route_rules import RouteRule
+from tasks.router import Rule as RouterRule
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
@@ -159,6 +160,7 @@ class Project:
     pr_labels: Tuple[Tuple[str, str], ...] = ()
     repro: Optional[ReproRule] = None
     route: Optional[RouteRule] = None
+    router: Optional[RouterRule] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -445,7 +447,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    owner=_login(entry.get("owner"), name),
                    pr_labels=_pr_labels(entry.get("pr_labels"), name),
                    repro=_repro_rule(entry.get("repro"), name),
-                   route=_route_rule(entry.get("route"), name))
+                   route=_route_rule(entry.get("route"), name),
+                   router=_router_rule(entry.get("router"), name))
 
 
 def _route_rule(value, name: str) -> Optional[RouteRule]:
@@ -457,6 +460,16 @@ def _route_rule(value, name: str) -> Optional[RouteRule]:
         return route_rules.merged(value)
     except ValueError as exc:
         raise ProjectError(f"project {name!r}: route: {exc}") from None
+
+
+def _router_rule(value, name: str) -> Optional[RouterRule]:
+    """The reader router's mode and margins (ADR-0128); None leaves it off."""
+    if value is None:
+        return None
+    try:
+        return router.merged(value)
+    except ValueError as exc:
+        raise ProjectError(f"project {name!r}: router: {exc}") from None
 
 
 PR_LABEL_ACTIONS = ("release", "hold", "reread", "reread_full")

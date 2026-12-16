@@ -26,6 +26,7 @@
       "owner": "owner-login",
       "pr_labels": {"reread": "llmorc:reread", "reread_full": "llmorc:reread-full", "hold": "llmorc:hold", "release": "llmorc:release"},
       "route": {"areas": {"core": ["core/"]}, "classes": [{"name": "core", "areas": ["core"]}, {"name": "other"}]},
+      "router": {"mode": "off"},
       "repro": {"allow": ["python -m unittest"], "build": [], "timeout_s": 120, "pass_s": 300, "per_head": 5},
       "refuse_pr_text": ["Generated with", "Co-Authored-By", "claude.ai/code", "Claude-Session", "\ud83e\udd16"],
       "refuse_pr_headings": ["owner"],

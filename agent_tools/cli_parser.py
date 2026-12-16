@@ -202,6 +202,17 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     gr.add_argument("--write", nargs="?", const="", metavar="FILE",
                     help="also write the rows as JSON (default: grades/<project>.json beside the records)")
     gr.add_argument("--no-fetch", action="store_true", help="skip git fetch of the ref (offline)")
+    ro = sub.add_parser("router", help="Which reader each diff class would get from measured data: per class and "
+                                       "reader the reads, valid blockers, escape candidates and cost, and the "
+                                       "pick for each today's reader; --explain CLASS lists the records behind it")
+    ro.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ro.add_argument("--since", metavar="YYYY-MM-DD", help="local date the window starts (default: every record)")
+    ro.add_argument("--ref", default="origin/main", help="the branch whose log shows the fixes (default: origin/main)")
+    ro.add_argument("--grades", metavar="FILE", help="the grades file for the area guard (default: grades/<project>.json)")
+    ro.add_argument("--explain", metavar="CLASS", help="list the records, blockers and fixes behind one class's cells")
+    ro.add_argument("--write", nargs="?", const="", metavar="FILE",
+                    help="also write the table as JSON (default: router/<project>.json beside the records)")
+    ro.add_argument("--no-fetch", action="store_true", help="skip git fetch of the ref (offline)")
     rm = sub.add_parser("rules-map", help="Every rule in the project's agent doc and rules folder and what enforces it: "
                                           "list shows each rule's enforcer, check exits 1 on a rule with no entry or a "
                                           "prose entry with no reason")

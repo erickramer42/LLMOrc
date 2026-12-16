@@ -2,7 +2,7 @@
 
 from typing import List, Optional, Tuple
 
-from tasks import pr_moves, route_rules
+from tasks import pr_moves, route_rules, router
 from tasks.board import Board
 from tasks.projects import Project, ProjectError
 
@@ -39,12 +39,27 @@ def route(board: Board, proj: Project, text: str, changed: List[str], lines: int
           labels: List[str], sides: Optional[Tuple[Tuple[str, ...], ...]] = None,
           read: bool = True) -> dict:
     """{class, reader, model} of a change from its diff text: what the router will choose
-    from, and what the fixed choice is now; reader none and no model when no read is posted."""
+    from, and what the fixed choice is now; reader none and no model when no read is posted;
+    router, the shadow pick beside it, only for a project that sets the router to shadow."""
     facts = route_rules.Facts(tuple(changed), lines, files, pr_moves.share(proj, text),
                               tuple(labels))
-    return {"class": route_rules.classify(proj.route or route_rules.default(), facts),
-            "reader": reader_of(proj, sides, read),
-            "model": model_of(board, proj, changed, labels, read)}
+    out = {"class": route_rules.classify(proj.route or route_rules.default(), facts),
+           "reader": reader_of(proj, sides, read),
+           "model": model_of(board, proj, changed, labels, read)}
+    if proj.router and proj.router.mode == "shadow":
+        out["router"] = _shadow(board, proj, out, changed)
+    return out
+
+
+def _shadow(board: Board, proj: Project, now: dict, changed: List[str]) -> dict:
+    """The router's pick beside the fixed choice in shadow mode; nothing it finds reaches the choice."""
+    pool = f"{proj.pool_workers}*" if proj.pool_workers else None
+    today = router.label_of(now["reader"], pool, now["model"])
+    table = router.load_table(router.table_path(board.dir.parent, proj.name))
+    try:
+        return router.shadow(table, proj.router, now["class"], today, changed)
+    except (KeyError, TypeError, ValueError):
+        return {"mode": proj.router.mode, "reader": today, "today": today, "why": "table unreadable"}
 
 
 def of_head(board: Board, proj: Project, base_ref: str, head: str, labels: List[str],
