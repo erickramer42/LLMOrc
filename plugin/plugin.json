@@ -1,0 +1,20 @@
+{
+  "name": "llmorch",
+  "version": "1.0.0",
+  "description": "A local code review tribunal: two agents critique a diff, deterministic checks decide; model-free tools for coding agents.",
+  "license": "MIT",
+  "placeholders": {
+    "{llmorch}": "the LLM Orchestrator checkout, relative to the target repository's root",
+    "{project}": "the target's name in projects.json"
+  },
+  "skills": [
+    {"name": "llmorch-review-pr", "source": "skills/review-pr/SKILL.md"},
+    {"name": "llmorch-precheck", "source": "skills/precheck/SKILL.md"},
+    {"name": "llmorch-pre-land", "source": "skills/pre-land/SKILL.md"}
+  ],
+  "mcpServers": {
+    "llmorch": {"type": "stdio", "command": "python", "args": ["{llmorch}/mcp_server"]}
+  },
+  "shell": ["python", "{llmorch}/agent_tools"],
+  "install": {"skills_dir": ".agents/skills", "mcp_file": ".mcp.json"}
+}

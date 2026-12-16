@@ -23,7 +23,7 @@ jobs:
       - name: Install deps
         run: pip install -r requirements.txt
       - name: Syntax check
-        run: python -m py_compile $(ls *.py) $(ls eval_harness/*.py) $(ls tests/*.py) $(ls tasks/*.py)
+        run: python -m py_compile $(ls *.py) $(ls eval_harness/*.py) $(ls tests/*.py) $(ls tasks/*.py) $(ls plugin/*.py)
       - name: Regression tests
         run: python -m unittest discover -s tests -v
 
@@ -80,6 +80,30 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: MCP server tests
         run: python -m unittest discover -s tests_mcp -v
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install deps
+        run: pip install -r requirements-mcp.txt
+      - name: A git repository from the toy fixture
+        run: |
+          cp -r examples/toy "$RUNNER_TEMP/toy"
+          git -C "$RUNNER_TEMP/toy" init -q
+          git -C "$RUNNER_TEMP/toy" add -A
+          git -C "$RUNNER_TEMP/toy" -c user.email=ci@example.invalid -c user.name=ci commit -qm fixture
+      - name: Install, then install again and change nothing
+        run: |
+          python plugin install "$RUNNER_TEMP/toy" --name toyci
+          python plugin install "$RUNNER_TEMP/toy" > "$RUNNER_TEMP/again.json"
+          cat "$RUNNER_TEMP/again.json"
+          python -c "import json, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if (d['entry'], d['mcp']['llmorch'], d['skills']['created'], d['skills']['kept']) == ('unchanged', 'unchanged', [], []) else 'a rerun changed the install: fix plugin/install.py (ADR-0119)')" "$RUNNER_TEMP/again.json"
+      - name: Check the install through its entry points, no model
+        working-directory: ${{ runner.temp }}/toy
+        run: python "$GITHUB_WORKSPACE/plugin" check .
   image:
     runs-on: ubuntu-latest
     steps:

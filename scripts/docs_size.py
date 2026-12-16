@@ -6,7 +6,7 @@ from pathlib import Path
 
 FILES = 32
 LINES = 300
-EXEMPT = ("docs/fixtures/", "third_party/", "vendor/")
+EXEMPT = ("docs/fixtures/", "plugin/skills/", "third_party/", "vendor/")
 RATCHET = {}
 ADVICE = "split by purpose, trim, or fold it into the owning doc"
 

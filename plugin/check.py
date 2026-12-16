@@ -1,0 +1,124 @@
+"""Checks an install through its installed entry points: each skill's shell commands and the MCP entry, no model."""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+from plugin import install
+
+FIXTURE = install.PLUGIN_DIR / "check_fixture.json"
+SHELL_COMMAND = re.compile(r"^\s*python (\S+/agent_tools) ([a-z][a-z-]*)", re.MULTILINE)
+PYTHONS = ("python", "python3")
+STEP_TIMEOUT_S = 120
+
+
+class CheckFailed(RuntimeError):
+    """A step of the check failed; the message names the step."""
+
+
+def _python(word: str) -> str:
+    return sys.executable if word in PYTHONS else word
+
+
+def installed_skills(root: Path, spec: dict) -> List[Path]:
+    paths = [root / spec["install"]["skills_dir"] / s["name"] / "SKILL.md" for s in spec["skills"]]
+    missing = [p.relative_to(root).as_posix() for p in paths if not p.is_file()]
+    if missing:
+        raise CheckFailed(f"skills not installed: {', '.join(missing)}; run the install")
+    return paths
+
+
+def shell_commands(texts: List[str]) -> List[List[str]]:
+    """Each distinct agent_tools command the skills name, as the argv of its --help."""
+    seen = sorted({(m.group(1), m.group(2)) for t in texts for m in SHELL_COMMAND.finditer(t)})
+    if not seen:
+        raise CheckFailed("the installed skills name no agent_tools command")
+    return [[sys.executable, tool, cmd, "--help"] for tool, cmd in seen]
+
+
+def run_shell(root: Path, argv: List[str]) -> str:
+    try:
+        out = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=STEP_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CheckFailed(f"{shlex.join(argv[1:])}: {exc}") from None
+    if out.returncode != 0:
+        raise CheckFailed(f"{shlex.join(argv[1:])} exited {out.returncode}: {out.stderr.strip()[-400:]}")
+    return argv[2]
+
+
+def mcp_entry(root: Path, spec: dict) -> dict:
+    path = root / spec["install"]["mcp_file"]
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["llmorch"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise CheckFailed(f"no llmorch entry in {path.name}: {exc!r}; run the install") from None
+    if entry.get("type", "stdio") != "stdio" or not entry.get("command"):
+        raise CheckFailed(f"the llmorch entry in {path.name} is not a stdio command")
+    return entry
+
+
+def expect(fixture: dict, answer: dict) -> List[str]:
+    """Each finding whose outcome differs from the fixture's, as a line; empty when all match."""
+    got = [r["outcome"] for r in answer.get("results", [])]
+    want = [f["expect"] for f in fixture["findings"]]
+    if len(got) != len(want):
+        return [f"{len(got)} outcomes for {len(want)} findings"]
+    return [f"finding {i}: {g}, expected {w}" for i, (g, w) in enumerate(zip(got, want)) if g != w]
+
+
+async def _session(entry: dict, root: Path, project: str, fixture: dict) -> dict:
+    import anyio
+    from mcp import Client, StdioServerParameters
+
+    params = StdioServerParameters(command=_python(entry["command"]), args=list(entry.get("args", [])),
+                                   cwd=str(root), env={**os.environ, **entry.get("env", {})})
+    findings = [{k: f[k] for k in ("claim", "file", "quote")} for f in fixture["findings"]]
+    with anyio.fail_after(STEP_TIMEOUT_S):
+        async with Client(params) as client:
+            tools = {t.name for t in (await client.list_tools()).tools}
+            verified = await client.call_tool("verify_findings", {"diff": fixture["diff"], "findings": findings})
+            rules = await client.call_tool("rules_for_paths", {"project": project, "paths": fixture["paths"]})
+    for name, res in (("verify_findings", verified), ("rules_for_paths", rules)):
+        if res.is_error:
+            raise CheckFailed(f"{name}: {res.content[0].text if res.content else 'error'}")
+    return {"tools": len(tools), "verify": verified.structured_content, "rules": rules.structured_content}
+
+
+def check(repo: str, project: Optional[str] = None, fixture_path: Path = FIXTURE) -> dict:
+    """Runs each skill's agent_tools command's --help and, through the installed MCP entry,
+    verify_findings on the fixture and rules_for_paths for the project; raises CheckFailed."""
+    import anyio
+
+    root = install.git_root(repo)
+    spec = install.manifest()
+    texts = [p.read_text(encoding="utf-8") for p in installed_skills(root, spec)]
+    entry = mcp_entry(root, spec)
+    project = project or _project(root, entry)
+    shell = [run_shell(root, argv) for argv in shell_commands(texts)]
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    try:
+        got = anyio.run(_session, entry, root, project, fixture)
+    except CheckFailed:
+        raise
+    except Exception as exc:
+        raise CheckFailed(f"the MCP entry: {type(exc).__name__}: {exc}") from None
+    wrong = expect(fixture, got["verify"])
+    if wrong:
+        raise CheckFailed("verify_findings on the fixture: " + "; ".join(wrong))
+    return {"repo": root.as_posix(), "project": project, "shell": shell, "mcp_tools": got["tools"],
+            "verify": got["verify"]["counts"], "unmatched": got["rules"].get("unmatched", [])}
+
+
+def _project(root: Path, entry: dict) -> str:
+    projects_file = Path(entry.get("env", {}).get("LLMORCH_PROJECTS_FILE") or install.projects_path())
+    name = install.existing_entry(install.read_projects(projects_file), root, projects_file)
+    if not name:
+        raise CheckFailed(f"no project in {projects_file.name} has its root at {root.as_posix()}; "
+                          "run the install or pass --project")
+    return name
