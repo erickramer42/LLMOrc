@@ -17,8 +17,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import roadmap  # noqa: E402
-from tests.test_agent_lanes import call  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
+from tests.test_agent_lanes import call  # noqa: E402
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
 
