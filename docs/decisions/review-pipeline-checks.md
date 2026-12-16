@@ -202,3 +202,19 @@ A reader that sees only the diff proposes a different design on each pass, and t
 - **No new check.** The "at most one" is the prompt's; no rule counts it, and no verdict reads the line. `JUDGE_VERSION` and `POOL_PROMPT_VERSION` stay.
 
 **Costs.** A line the author words badly steers the readers wrong: the data fence stops it being an instruction, not a bad premise. A live-model effect is not measured here.
+
+## ADR-0118: Only a Pull Request's Own Workflow Runs Decide Its Head
+
+Status: Accepted
+Date: 2026-12-16
+
+The checks gate lists every workflow run at the head, whatever started it, and keeps the newest of each workflow. A manual `workflow_dispatch` run of the same workflow at the same head (a measurement run with other inputs) is newer than the pull request's run, so a red dispatch replaced a green pull request run and held an approval with "checks failed".
+
+**Decision.**
+
+- **Own events first.** `pr_github.pull_request_runs` drops, from a workflow that has a run of `pull_request` or `pull_request_target`, every run of another event, and the check runs of those runs' suites. The newest-run rule then reads the remaining runs. The unsettled-run check reads them too, so a pending or failed dispatch adds no standing check.
+- **Fail closed.** A workflow with no run of those events keeps every run it has, as before: a dispatch-only or push-only workflow red at the head still holds, and a run that names no event keeps the rule it had. Nothing a pull request run would have excused is excused.
+- **Havne's workflows.** `ci.yml` runs on `push` to main only and on `pull_request`, so a head's own run is its `pull_request` run; `repro-windows.yml` runs on `push` to `build/**` and has no pull request run, so it still counts.
+- **Versions.** No prompt, template or judge changes.
+
+**Costs.** A dispatch run on a head no longer holds an approval when the pull request run passed: a manual measurement that must gate a head is read by hand.
