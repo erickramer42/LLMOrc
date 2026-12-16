@@ -43,6 +43,7 @@ from agent_tools import (  # noqa: E402
     release_plan,
     restack,
     review,
+    rules_map,
     runlog,
     unittest_log,
     unslop,
@@ -815,7 +816,8 @@ def dispatch(args) -> int:
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
-            "round": round_command, "turn": turn_command, "health": health_command}[args.command](args)
+            "round": round_command, "turn": turn_command, "health": health_command,
+            "rules-map": rules_map.main}[args.command](args)
 
 
 def main(argv=None) -> int:

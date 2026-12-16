@@ -4,6 +4,7 @@
       "root": "../example-project",
       "github": "owner/example-project",
       "rules": "docs/rules",
+      "rules_map": {"agent_doc": "AGENTS.md", "map": "docs/rules/rules-map.json"},
       "always": ["README.md", "docs/architecture.md"],
       "denylist": "local/denylist.txt",
       "never": ["local/", "private/"],

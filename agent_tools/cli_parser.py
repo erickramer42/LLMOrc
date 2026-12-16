@@ -191,6 +191,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     hl = sub.add_parser("health", help="Is the review loop working: each service's last pass, the reads waiting, "
                                        "the keeper STOP, the pool budget and the holds; exit 0 OK, 1 WARN, 2 FAIL")
     hl.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rm = sub.add_parser("rules-map", help="Every rule in the project's agent doc and rules folder and what enforces it: "
+                                          "list shows each rule's enforcer, check exits 1 on a rule with no entry or a "
+                                          "prose entry with no reason")
+    rm.add_argument("action", nargs="?", choices=("list", "check"), default="list")
+    rm.add_argument("--project", help="the projects.json project (default: the one with github)")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "

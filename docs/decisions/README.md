@@ -6,9 +6,7 @@ A decision is an entry in an area file under this folder. A new ADR is an entry 
 
 **Measurements** live in `measurements*.md` as `## M-NN: <title>` with a Status line, a `Registered: <full sha>` line (the commit that put the prediction in before the first sample), the prediction, the result and the decision.
 
-**This index** lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement).
-
-`python scripts/adr_check.py` checks the numbers, Status lines, supersede links, measurement shas and this index (ADR-0067).
+**This index** lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement). `python scripts/adr_check.py` checks the numbers, Status lines, supersede links, measurement shas and this index (ADR-0067).
 
 ## [Repo Process](repo-process.md)
 
@@ -184,6 +182,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - A Per-Machine Test Lock Runs a Project's Verify Commands (0116)
 - One Read-Only Health Digest of the Review Loop (0120)
 - Unslop Checks a Range's Added Lines for Generated-Text Tells (0121)
+- A Rule-to-Enforcer Map Shows Which Rules Only Prose Holds (0123)
 
 ## [Review Pipeline](review-pipeline.md)
 
