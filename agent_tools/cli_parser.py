@@ -170,6 +170,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                       "precheck, pull request and CI, read only")
     la.add_argument("--project", help="the projects.json project (default: the one with github)")
     la.add_argument("--all", action="store_true", help="every worktree no lane holds, the quiet ones too")
+    la.add_argument("--cleanup", action="store_true", help="a dry run classing each worktree by merge state, "
+                                                           "unpushed and uncommitted work and board row, remove or keep")
+    la.add_argument("--apply", action="store_true", help="with --cleanup, remove each worktree the dry run marks; "
+                                                         "unpushed work is always kept")
     pr = sub.add_parser("prune", help="Worktrees and local branches whose pull request is merged or closed, "
                                       "or detached claim leftovers: a dry run with the reason for each keep, "
                                       "--apply removes them; --install prints the nightly task and a land hook")

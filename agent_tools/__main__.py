@@ -30,6 +30,7 @@ from agent_tools import (  # noqa: E402
     followups,
     fuzz,
     fuzz_rerun,
+    lane_cleanup,
     lane_config,
     lane_status,
     lanes,
@@ -838,6 +839,8 @@ def lane_status_command(args) -> int:
 
 
 def lanes_command(args) -> int:
+    if args.cleanup or args.apply:
+        return lane_cleanup.main(args, review.project)
     try:
         answer = lanes.read(review.project(args.project), show_all=args.all)
     except (lane_status.LaneStatusError, lane_config.LaneConfigError, owner.OwnerError, review.ReviewError,

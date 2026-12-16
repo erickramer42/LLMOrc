@@ -275,6 +275,13 @@ A clone that many lanes work in collects worktrees and local branches: Havne's h
 
 Tests use real git repositories with a bare origin and a fake gh: a table of every keep and remove reason (merged, closed, an unpushed extra commit tagged, open, none, a fork's pull request, locked, dirty, ignored only, a row, a lane file, a base branch, a branch with no worktree), detached leftovers (one with an unpushed commit tagged first), the branch filter, a table that cannot be read, gh failing, a dry run that changes nothing, apply with its tag and log, a tree turning dirty after the plan, git refusing a removal, and the install text.
 
+## ADR-0114: Lane Worktree Cleanup Never Removes Unpushed Work
+
+Status: Accepted
+Date: 2026-12-15
+
+`python -m agent_tools lanes --cleanup [--apply] [--project P] [--json]` is prune's plan (ADR-0104) seen per worktree, as a lane round reads it: a dry run with one line per worktree but the main checkout, `remove` or `keep`, then its merge state (the branch's pull request number and state, none, or detached), its unpushed commits (at the head and on no remote ref; none when GitHub's pull request head is this head), its uncommitted paths (untracked counted, ignored not), the Sessions row or lane file holding it, and the reason. A worktree is removed only where prune would remove it and nothing is unpushed: where prune tags an unpushed tip and removes it, cleanup keeps it, naming the count and the fix (push or tag it first); an unreadable count keeps it too. `--apply` runs prune's removal of the `remove` rows alone (no tag is ever needed), logged as prune's are; `--apply` without `--cleanup` is refused. Exit 1 when a removal failed, 2 when git, gh or the lane config cannot answer. Tests reuse prune's real repositories and fake gh: each class (merged, an extra local commit, dirty, a row, open, a pushed branch with no pull request, a local-only branch's two commits), apply removing only the marked rows with no tag made, and the command's dry run, JSON and refusal; each was seen to fail with its code removed.
+
 ## ADR-0107: One Line's History: Its Commit, Pull Request, Review, Cited ADRs and Later Commits
 
 Status: Accepted
