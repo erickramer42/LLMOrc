@@ -77,8 +77,8 @@ def test_commands(repo: Path, head: str) -> List[str]:
 
 def worker_env(pass_hosts: str) -> dict:
     """The runner's environment with the hosts the worker's command reaches let past the dead
-    proxy, and no variable of the session that started this one."""
-    env = {k: v for k, v in repro_runner.environment().items()
+    proxy and the socket guard, and no variable of the session that started this one."""
+    env = {k: v for k, v in repro_runner.environment(pass_hosts).items()
            if not (k == "CLAUDECODE" or k.startswith("CLAUDE_")) or k in KEPT_CLAUDE_VARS}
     hosts = ",".join(h for h in (repro_runner.LOOPBACK, pass_hosts) if h)
     return {**env, "NO_PROXY": hosts, "no_proxy": hosts}

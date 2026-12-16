@@ -174,8 +174,12 @@ rethought before any rerun. 20 runs resolve rates in steps of 0.1: the pilot scr
 Heads: `docs/fixtures/m58_heads.json`, from `eval_harness/m58_heads.py` at 39a2d18. "In the corpus" covers every commit the corpus
 names: a fixture's commit or base, and a known bug's fix. Of 265 commits after the date that change that Python, 25 are named by
 the corpus, 104 own a line a later fix touches and 10 change 20 lines or fewer; 126 are eligible. The verifier is ADR-0111.
-Network check (2026-12-15, before any sample): one worker call ran a test in a worktree at 3a59def under the sample's command and
-environment. The test's own record, verbatim: `"urllib https://example.com/": "blocked: URLError: <urlopen error [WinError 10061]
-No connection could be made because the target machine actively refused it>"` (the same for `http://example.com/` and
-`https://pypi.org/simple/`), `"socket example.com:443": "reached"`, `"socket pypi.org:443": "reached"`. The block stops clients
-that honor the proxy settings and not a raw socket.
+Network check (2026-12-15, before any sample): one worker call runs a test in a worktree at 3a59def under the sample's command and
+environment, with the socket guard of ADR-0105 on its Python path. The test's own record, verbatim: `"urllib https://example.com/":
+"blocked: URLError: <urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>"`
+(the same for `http://example.com/` and `https://pypi.org/simple/`), `"socket example.com:443": "blocked: PermissionError: [Errno
+13] network blocked by the run's guard: example.com"` (the same for `pypi.org`), `"child python": "PermissionError: [Errno 13]
+network blocked by the run's guard: ` followed by example.com's address, `"child python -I": "reached"`. A test's Python, and the Python it starts,
+reach only loopback and the API hosts. The limit: a child process the guard does not load (Python with `-I`, `-E` or `-S`, or a
+program that is not Python and ignores the proxy settings) reaches the network. An earlier call without the guard reached
+`example.com:443` and `pypi.org:443` from the test's own socket.

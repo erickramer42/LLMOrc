@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -177,6 +178,23 @@ class CliWorkerTests(unittest.TestCase):
                 self.assertTrue(got["error"].startswith(start), got)
                 self.assertIsNone(got["probe"])
         self.assertEqual(self.trees(), 1)
+
+
+class WorkerGuardTests(unittest.TestCase):
+
+    def test_the_worker_s_python_resolves_only_the_pass_hosts_and_their_subdomains(self):
+        code = ("import socket\n"
+                "for host in ('api.example', 'x.api.example', 'example.com'):\n"
+                "    try:\n"
+                "        socket.getaddrinfo(host, 443)\n"
+                "        print(host, 'resolved')\n"
+                "    except PermissionError:\n"
+                "        print(host, 'guard')\n"
+                "    except OSError:\n"
+                "        print(host, 'lookup failed')\n")
+        out = subprocess.run([sys.executable, "-c", code], env=verify_run.worker_env("api.example"),
+                             capture_output=True, text=True, timeout=60).stdout.splitlines()
+        self.assertEqual([line.rsplit(" ", 1)[-1] != "guard" for line in out], [True, True, False], out)
 
 
 class RunnerFilesTests(unittest.TestCase):

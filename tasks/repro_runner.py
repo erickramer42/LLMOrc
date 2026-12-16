@@ -34,6 +34,8 @@ NO_NETWORK = {"HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0
 CPU_ONLY = {"CUDA_VISIBLE_DEVICES": "-1", "HIP_VISIBLE_DEVICES": "-1",
             "NVIDIA_VISIBLE_DEVICES": "void", "OLLAMA_HOST": "http://127.0.0.1:9"}
 DROPPED = ("PYTHONPATH", "PYTHONHOME")
+NET_GUARD = Path(__file__).resolve().parent / "net_guard"
+NET_GUARD_ALLOW = "NET_GUARD_ALLOW"
 
 
 def refusal(rule: ReproRule, command: str, cwd: str = "") -> Tuple[Optional[List[str]], Optional[str]]:
@@ -66,11 +68,13 @@ def _unshare() -> Optional[str]:
     return found if ok else None
 
 
-def environment() -> dict:
+def environment(allow: str = "") -> dict:
     """The command's environment: the host's, without secrets, this program's own
-    settings or a Python path, and with the network and the GPU turned off."""
+    settings or the host's Python path, with the network and the GPU turned off, and
+    the socket guard on the Python path, letting Python reach loopback and allow's hosts."""
     env = {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k) and k not in DROPPED}
-    return {**env, **NO_NETWORK, **CPU_ONLY, "PYTHONDONTWRITEBYTECODE": "1"}
+    return {**env, **NO_NETWORK, **CPU_ONLY, "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": str(NET_GUARD), NET_GUARD_ALLOW: allow}
 
 
 def _guarded() -> ContextManager:
