@@ -18,9 +18,11 @@ from agent_tools.precheck import Result  # noqa: E402
 CORE = "// Testing: FooTest\nint foo();\n"
 
 
+IDENTITY = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false")
+
+
 def git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                           "-c", "commit.gpgsign=false", *args], capture_output=True, check=True
+    return subprocess.run(["git", "-C", str(root), *IDENTITY, *args], capture_output=True, check=True
                           ).stdout.decode().strip()
 
 
@@ -64,7 +66,8 @@ class RepoCase(unittest.TestCase):
         git(self.root, "checkout", "-q", "main")
         self.commit(files_main, "main")
         git(self.root, "checkout", "-q", "feat/x")
-        done = subprocess.run(["git", "-C", str(self.root), "merge", "-q", "--no-edit", "main"], capture_output=True)
+        done = subprocess.run(["git", "-C", str(self.root), *IDENTITY, "merge", "-q", "--no-edit", "main"],
+                              capture_output=True)
         if done.returncode:
             git(self.root, "checkout", "--theirs", "--", ".")
             git(self.root, "add", "-A")
