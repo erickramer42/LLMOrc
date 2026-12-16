@@ -83,7 +83,8 @@ def checks_of(path: Path) -> dict:
         spec.loader.exec_module(module)
         return {name: Check(name, rule, fn) for name, rule, fn in module.CHECKS}
     except (OSError, ImportError, AttributeError, TypeError, ValueError, SyntaxError) as exc:
-        raise RuleChecksError(f"{path} has no usable CHECKS tuple of (name, rule, function): fix it ({exc})")             from None
+        raise RuleChecksError(f"{path} has no usable CHECKS tuple of (name, rule, function): fix it ({exc})") \
+            from None
 
 
 def project_checks(args, root: Path) -> dict:
