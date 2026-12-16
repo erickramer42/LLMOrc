@@ -152,6 +152,25 @@ class FullReadTests(PullTestCase):
                                     .read_text(encoding="utf-8"))
                 self.assertEqual((record["read"], "full_read" in record), (kind, False))
 
+    def test_a_labeled_delta_whose_full_read_is_over_the_cap_stays_a_comment_and_names_the_cap(self):
+        first = self.watch().split()[3]
+        self.answer(first, [], "Read core/a.cpp (full), README.md (full).")
+        self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
+        self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
+        self.fake.pull["labels"] = []
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 1):
+            delta = self.watch().split()[3]
+            self.fake.pull["labels"] = [{"name": "safety"}]
+            self.answer(delta, [], "Read README.md (full).")
+            self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]}")
+            for _ in range(2):
+                self.assertRegex(self.watch(), r"^#5 error: full read not posted: .*over the cap")
+        self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE", "COMMENT"])
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual((record["read"], record["review"]["event"], "full_read" in record),
+                         ("delta", "COMMENT", False))
+
     def base_of(self, task_id):
         return self.record(task_id)["payload"]["base"]
 
