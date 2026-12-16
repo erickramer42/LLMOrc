@@ -16,6 +16,13 @@ import time
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
+import blocker_gates
+import config
+import profiles
+import retrieval
+import reviewer_prompt
+import step_journal
+from adjudication import JUDGE_VERSION
 from diff_reader import IDENT, code_like
 from gpu_run import live_run
 
@@ -172,17 +179,56 @@ def post_state_lacks(repo: str, rev: str) -> Callable[[str], bool]:
 
 # Run
 
+def sample_key(measure: Callable[..., dict], proposal: str, code_diff: str, code_context: str,
+               header: bool, index_path: Optional[str], corpus_manifest: Optional[str],
+               profile: Optional[object], sample: int) -> str:
+    """The input hash of one measurement sample: every version, setting, model,
+    prompt and input its record would stamp, and the sample's number, so a
+    change to any of them is a different step and nothing is replayed across it."""
+    prof = profile or profiles.load()
+    index = (index_path or prof.index_file) if prof.index else None
+    return step_journal.digest(
+        getattr(measure, "__module__", ""), getattr(measure, "__name__", repr(measure)),
+        reviewer_prompt.PROMPT_VERSION, prof.prompt_version, JUDGE_VERSION,
+        retrieval.PACK_FORMAT_VERSION, dict(config.MODELS), config.NUM_CTX, config.NUM_PREDICT,
+        config.TEMPERATURE_EXPLORATION, config.TEMPERATURE_RETRY,
+        list(blocker_gates.enabled_gates()), prof.name, prof.reviewer_prompt(header),
+        prof.engineer, prof.transcript_header, [layer.note for layer in prof.layers],
+        prof.fallback.note, step_journal.file_sha256(str(index)) if index else None,
+        proposal, code_diff, code_context, header, corpus_manifest, sample)
+
+
+def _intact(entry: object) -> bool:
+    """A kept sample whose record is still on disk, byte for byte as it was kept."""
+    res = entry.get("res") if isinstance(entry, dict) else None
+    path = res.get("record_path") if isinstance(res, dict) else None
+    return (isinstance(path, str) and isinstance(entry.get("sha256"), str)
+            and step_journal.file_sha256(path) == entry["sha256"])
+
+
+def _keepable(res: dict) -> bool:
+    """A sample worth replaying: a record written, the input accepted, no agent failed."""
+    return (isinstance(res.get("record_path"), str) and "input_refused" not in res
+            and not res.get("agent_failures"))
+
+
 def collect(measure: Callable[..., dict], summary: Callable[[dict], str],
             models: str, proposal: str, code_diff: str, code_context: str,
             header: bool, runs: int, index_path: Optional[str] = None,
             corpus_manifest: Optional[str] = None,
-            profile: Optional[object] = None) -> None:
+            profile: Optional[object] = None,
+            journal: Optional[step_journal.Journal] = None) -> None:
     """Take runs samples with measure (debate.run_round1_review or
     run_round2_pair), printing each record's path, summary(result) and
     any agent failures; corpus_manifest goes to measure only when given. Stops when the input is refused, since every run
     would be, or when a request failed, since an unreachable server would
     only fill coach_artifacts/ with failure records. A runaway that
-    exhausts its retries is a result worth keeping."""
+    exhausts its retries is a result worth keeping.
+
+    With a journal, each clean sample is kept under sample_key once it ends,
+    and a sample whose key and record are already kept is replayed: no model
+    call, the kept result printed. A failed or refused sample is never kept
+    and reruns (ADR-0110)."""
     # index_path is passed only when given, so measures without the
     # parameter (and the tests' fakes) keep working.
     kwargs = {"index_path": index_path} if index_path else {}
@@ -192,10 +238,15 @@ def collect(measure: Callable[..., dict], summary: Callable[[dict], str],
         kwargs["profile"] = profile
     for i in range(1, runs + 1):
         started = time.monotonic()
-        res = measure(proposal, code_diff, code_context, header_artifact=header,
-                      **kwargs)
+        key = (sample_key(measure, proposal, code_diff, code_context, header, index_path,
+                          corpus_manifest, profile, i) if journal is not None else "")
+        kept = journal.get("sample", key, _intact) if journal is not None else None
+        res = kept["res"] if kept else measure(proposal, code_diff, code_context,
+                                               header_artifact=header, **kwargs)
+        if journal is not None and not kept and _keepable(res):
+            journal.put("sample", key, {"res": res, "sha256": step_journal.file_sha256(res["record_path"])})
         print(f"[{i}/{runs}] {res['record_path']}: {summary(res)}, "
-              f"{(time.monotonic() - started) / 60:.1f} min")
+              + ("replayed" if kept else f"{(time.monotonic() - started) / 60:.1f} min"))
         failures = res.get("agent_failures", [])
         for failure in failures:
             print(f"    {failure}")
@@ -247,6 +298,9 @@ def main(name: str, measure: Callable[..., dict], summary: Callable[[dict], str]
     run_p.add_argument("--reviewer-model", metavar="NAME",
                        help="An Ollama model to review with instead of "
                             "config.MODELS['code_reviewer']")
+    run_p.add_argument("--journal", metavar="PATH",
+                       help="Keep each finished sample here and, on a rerun with the same "
+                            "inputs and versions, replay it instead of sampling again")
 
     score_p = sub.add_parser("score", help=score_help)
     score_p.add_argument("records", nargs="+", metavar="RECORD", help=records_help)
@@ -265,7 +319,8 @@ def main(name: str, measure: Callable[..., dict], summary: Callable[[dict], str]
             collect(measure, summary, model if args.reviewer_model else models,
                     args.proposal, read_input(args.diff) if args.diff else "",
                     read_input(args.context) if args.context else "",
-                    args.header, args.runs, args.index_file)
+                    args.header, args.runs, args.index_file,
+                    journal=step_journal.Journal(args.journal) if args.journal else None)
         return
     if bool(args.repo) != bool(args.rev):
         parser.error("--repo and --rev go together")

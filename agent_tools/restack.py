@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from agent_tools import ci, conflicts
 from agent_tools.logtext import shorten
+from tasks import stop_writes
 
 MAX_COMMITS = 100
 MAX_TARGET = 500
@@ -265,8 +266,9 @@ def pr_text(plan: Plan) -> tuple:
     return old.get("title", ""), (old.get("body", "").rstrip() + "\n\n" + note).lstrip()
 
 
-def push(repo: str, plan: Plan, remote: str) -> str:
+def push(repo: str, plan: Plan, remote: str, github: str | None = None) -> str:
     """Pushes the replayed tip to the fresh name, no force; the sha read back from the remote."""
+    stop_writes.check("restack push", repo=github)
     if _remote_ref(repo, remote, f"refs/heads/{plan.name}"):
         raise RestackError(f"{remote} gained {plan.name} meanwhile: pass --name <a fresh name>")
     _git(repo, ["push", "-q", remote, f"{plan.tip}:refs/heads/{plan.name}"])
@@ -276,6 +278,7 @@ def push(repo: str, plan: Plan, remote: str) -> str:
 
 
 def open_pull(github: str, plan: Plan, run=None) -> str:
+    stop_writes.check("restack open-pull", repo=github)
     title, body = pr_text(plan)
     out = (run or subprocess.run)(["gh", "pr", "create", "--repo", github, "--head", plan.name, "--base", plan.onto,
                "--title", title, "--body-file", "-"], input=body.encode("utf-8"), capture_output=True, check=False)

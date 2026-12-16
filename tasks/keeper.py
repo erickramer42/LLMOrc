@@ -12,7 +12,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import keeper_cdp, keeper_log, keeper_policy, keeper_shortcut
+from tasks import keeper_cdp, keeper_log, keeper_policy, keeper_shortcut, stop_writes
 from tasks.board import STAMP, Board, TaskError
 from tasks.keeper_policy import Claim, Decision, Policy, Snapshot
 
@@ -37,6 +37,11 @@ class Config:
     input_selector: str = "textarea, [contenteditable='true']"
     reply_selector: str = "[data-role='assistant'], [class*='assistant']"
     generating_selector: str = ""
+    notice_selector: str = ""
+    message_selector: str = "[data-message-role]"
+    user_selector: str = "[data-message-role='user']"
+    retry_selector: str = ""
+    dismiss_selector: str = ""
     new_chat_selector: str = ""
     new_chat_url: str = ""
     start_presses: int = 1
@@ -47,6 +52,10 @@ class Config:
     min_gap_seconds: float = Policy.min_gap_seconds
     max_per_hour: int = Policy.max_per_hour
     start_line: str = Policy.start_line
+    limit_pattern: str = Policy.limit_pattern
+    backoff_start_minutes: float = Policy.backoff_start_minutes
+    backoff_cap_minutes: float = Policy.backoff_cap_minutes
+    backoff_starts: int = Policy.backoff_starts
     default_line: str = Policy.default_line
     classes: List[List[str]] = field(default_factory=lambda: [list(c) for c in Policy.classes])
 
@@ -54,7 +63,9 @@ class Config:
         return Policy(idle_minutes=self.idle_minutes, stall_minutes=self.stall_minutes,
                       max_nudges=self.max_nudges, min_gap_seconds=self.min_gap_seconds,
                       settle_seconds=self.settle_seconds, max_per_hour=self.max_per_hour, start_line=self.start_line,
-                      default_line=self.default_line, classes=tuple(tuple(c) for c in self.classes))
+                      default_line=self.default_line, classes=tuple(tuple(c) for c in self.classes),
+                      limit_pattern=self.limit_pattern, backoff_start_minutes=self.backoff_start_minutes,
+                      backoff_cap_minutes=self.backoff_cap_minutes, backoff_starts=self.backoff_starts)
 
 
 def load_config(path: Optional[Path] = None) -> Config:
@@ -139,6 +150,20 @@ def _parse(stamp: str) -> datetime:
     return datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc)
 
 
+def _load_limit(state: dict) -> Optional[keeper_policy.Backoff]:
+    b = state.get("limit")
+    if not b:
+        return None
+    retried = b.get("retried")
+    return keeper_policy.Backoff(b["level"], datetime.fromisoformat(b["at"]),
+                                 datetime.fromisoformat(retried) if isinstance(retried, str) else None)
+
+
+def _load_starts(state: dict) -> Optional[Tuple[int, datetime]]:
+    s = state.get("starts")
+    return (s["count"], datetime.fromisoformat(s["at"])) if s else None
+
+
 def lumo_claim(board: Board, events: List[keeper_log.Event], cfg: Config) -> Optional[Claim]:
     """The newest claimed task whose worker matches the pattern and whose claim_task call is in Lumo's log within the slack of the claim."""
     claims = [e.ts for e in events if e.kind == keeper_log.TOOL and e.tool == "claim_task"]
@@ -174,16 +199,33 @@ class Driver:
     def _page(self) -> keeper_cdp.Page:
         return keeper_cdp.connect(self.port, self.cfg.page_url_part)
 
-    def read(self) -> Tuple[Optional[bool], str]:
+    def read(self) -> Tuple[Optional[bool], str, str, Optional[str], bool]:
+        """Streaming, the last reply, the page's tail, the limit notice (None when no notice selector is set; empty when it is not on the newest request), whether its retry control is up."""
         page = self._page()
         try:
-            gen = (page.evaluate(keeper_cdp.present_script(self.cfg.generating_selector))
-                   if self.cfg.generating_selector else None)
-            return gen, page.evaluate(keeper_cdp.last_text_script(self.cfg.reply_selector)) or ""
+            cfg = self.cfg
+            gen = page.evaluate(keeper_cdp.present_script(cfg.generating_selector)) if cfg.generating_selector else None
+            reply = page.evaluate(keeper_cdp.last_text_script(cfg.reply_selector)) or ""
+            tail = page.evaluate(keeper_cdp.PAGE_TAIL_SCRIPT) or ""
+            notice = None
+            if cfg.notice_selector:
+                notice = page.evaluate(keeper_cdp.notice_script(cfg.notice_selector, cfg.message_selector,
+                                                                cfg.user_selector)) or ""
+            retry = bool(notice and cfg.retry_selector and page.evaluate(keeper_cdp.present_script(cfg.retry_selector)))
+            return gen, reply, tail, notice, retry
+        finally:
+            page.close()
+
+    def click(self, selector: str) -> bool:
+        stop_writes.check("keeper click")
+        page = self._page()
+        try:
+            return bool(selector and page.evaluate(keeper_cdp.click_script(selector)))
         finally:
             page.close()
 
     def type(self, line: str, presses: int) -> None:
+        stop_writes.check("keeper type")
         page = self._page()
         try:
             keeper_cdp.type_line(page, self.cfg.input_selector, line, presses)
@@ -191,6 +233,7 @@ class Driver:
             page.close()
 
     def new_chat(self) -> None:
+        stop_writes.check("keeper new-chat")
         page = self._page()
         try:
             keeper_cdp.new_chat(page, self.cfg.new_chat_selector, self.cfg.new_chat_url)
@@ -223,15 +266,16 @@ class Keeper:
         return keeper_policy.NO_PORT if self.deps.process_running(self.cfg.process_name) else keeper_policy.GONE
 
     def _killed(self) -> bool:
-        return _path(self.cfg.kill_switch).is_file() if self.cfg.kill_switch else (self.store.dir / "STOP").is_file()
+        stop = _path(self.cfg.kill_switch).is_file() if self.cfg.kill_switch else (self.store.dir / "STOP").is_file()
+        return stop or stop_writes.reason(records=self.board.dir.parent) is not None
 
     def snapshot(self, state: dict, now: datetime) -> Snapshot:
         events = keeper_log.parse(keeper_log.tail_text(_path(self.cfg.log)), self.cfg.notify_module, self.cfg.log_timezone)
         app = self._app(state)
-        generating, text = None, ""
+        generating, text, page_text, notice, retry = None, "", "", None, False
         if app == keeper_policy.RUNNING and not self._killed():
             try:
-                generating, text = self.deps.driver(self.cfg, state["port"]).read()
+                generating, text, page_text, notice, retry = self.deps.driver(self.cfg, state["port"]).read()
             except keeper_cdp.CdpError as err:
                 state["read_error"] = str(err)
         return Snapshot(
@@ -241,7 +285,8 @@ class Keeper:
             nudges={k: (v["count"], datetime.fromisoformat(v["at"])) for k, v in state.get("nudges", {}).items()},
             abandoned=set(state.get("abandoned", [])), last_action=state.get("last_action", ""),
             quiet_since=datetime.fromisoformat(state["quiet_since"]) if state.get("quiet_since") else None,
-            claimable=board_claimable(self.board, self.cfg))
+            claimable=board_claimable(self.board, self.cfg), page_text=page_text, limit=_load_limit(state),
+            starts=_load_starts(state), notice=notice, retry=retry)
 
     def _act(self, d: Decision, state: dict) -> Optional[str]:
         """Runs the decision; returns an error text, or None when it worked."""
@@ -258,9 +303,15 @@ class Keeper:
                     except TaskError as err:
                         state.setdefault("notes", []).append(str(err))
                 self.deps.driver(self.cfg, state["port"]).new_chat()
+            elif d.action == keeper_policy.RETRY:
+                if not self.deps.driver(self.cfg, state["port"]).click(self.cfg.retry_selector):
+                    raise keeper_cdp.CdpError(f"no retry control matches {self.cfg.retry_selector!r}")
             else:
+                driver = self.deps.driver(self.cfg, state["port"])
+                if self.cfg.dismiss_selector:
+                    driver.click(self.cfg.dismiss_selector)
                 presses = self.cfg.start_presses if d.action == keeper_policy.START_WORKER else 1
-                self.deps.driver(self.cfg, state["port"]).type(d.line, presses)
+                driver.type(d.line, presses)
         except (keeper_cdp.CdpError, OSError, ValueError) as err:
             return f"{type(err).__name__}: {err}"
         return None
@@ -270,7 +321,7 @@ class Keeper:
         now = self.deps.now()
         snap = self.snapshot(state, now)
         d = keeper_policy.decide(snap, self.cfg.policy())
-        changed = self._track_quiet(state, snap, now)
+        changed = self._track_quiet(state, snap, now) | self._track_limit(state, snap)
         if d.action == keeper_policy.HOLD:
             if state.get("last_reason") != d.reason:
                 self.store.log({"utc": now.strftime(STAMP), "action": "hold", "reason": d.reason})
@@ -283,7 +334,7 @@ class Keeper:
         self.store.log({"utc": now.strftime(STAMP), "action": d.action, "reason": d.reason, "key": d.key,
                         "line": d.line, "class": d.reply_class, "release": d.release,
                         "dry_run": self.dry_run, **({"error": error} if error else {})})
-        if not self.dry_run:
+        if not self.dry_run and not (error or "").startswith("WritesStopped"):
             self._record(state, d, now)
         state["last_reason"] = d.reason
         self.store.save(state)
@@ -299,6 +350,17 @@ class Keeper:
             state.pop("quiet_since", None)
         return state.get("quiet_since") != before
 
+    def _track_limit(self, state: dict, snap: Snapshot) -> bool:
+        """Keeps the rate-limit backoff in the state file. True when it changed."""
+        b = keeper_policy.limit_state(snap, self.cfg.policy())
+        new = {"level": b.level, "at": b.at.isoformat(), "retried": b.retried.isoformat() if b.retried else None} if b else None
+        if new == state.get("limit"):
+            return False
+        state.pop("limit", None)
+        if new:
+            state["limit"] = new
+        return True
+
     def _record(self, state: dict, d: Decision, now: datetime) -> None:
         state.pop("quiet_since", None)
         cutoff = now - timedelta(hours=1)
@@ -306,7 +368,11 @@ class Keeper:
         state["actions"].append(now.isoformat())
         state["last_action"] = d.action
         nudges = state.setdefault("nudges", {})
+        if d.action in (keeper_policy.START_WORKER, keeper_policy.CONTINUE, keeper_policy.RETRY) and state.get("limit"):
+            state["limit"]["retried"] = now.isoformat()
         if d.action in (keeper_policy.START_WORKER, keeper_policy.CONTINUE):
+            if d.action == keeper_policy.START_WORKER:
+                state["starts"] = {"count": d.starts, "at": now.isoformat()}
             nudges[d.key] = {"count": d.count, "at": now.isoformat()}
         elif d.action == keeper_policy.NEW_CHAT:
             nudges.pop(d.key, None)
@@ -343,7 +409,7 @@ class Keeper:
         snap = self.snapshot(state, now)
         out = {"app": snap.app, "port": state.get("port"), "killed": snap.killed,
                "claim": snap.claim.task_id if snap.claim else None, "generating": snap.generating,
-               "reply_class": keeper_policy.classify(snap.reply_text, self.cfg.policy())[0],
+               "reply_class": keeper_policy.classify(snap.page_text or snap.reply_text, self.cfg.policy())[0],
                "decision": keeper_policy.decide(snap, self.cfg.policy()).__dict__,
                "actions_last_hour": len([a for a in snap.actions if now - a < timedelta(hours=1)])}
         if snap.app == keeper_policy.RUNNING:
@@ -352,7 +418,9 @@ class Keeper:
                 try:
                     out["selectors"] = keeper_cdp.selectors_report(page, {
                         "input": self.cfg.input_selector, "reply": self.cfg.reply_selector,
-                        "generating": self.cfg.generating_selector, "new_chat": self.cfg.new_chat_selector})
+                        "generating": self.cfg.generating_selector, "new_chat": self.cfg.new_chat_selector,
+                        "notice": self.cfg.notice_selector, "retry": self.cfg.retry_selector,
+                        "dismiss": self.cfg.dismiss_selector})
                 finally:
                     page.close()
             except keeper_cdp.CdpError as err:

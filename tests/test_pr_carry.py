@@ -3,13 +3,14 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_carry, pr_reapprove, pr_review, pr_watch  # noqa: E402
+from tasks import kinds, pr_carry, pr_moves, pr_reapprove, pr_review, pr_watch  # noqa: E402
 from tasks.board import OPEN  # noqa: E402
 from tasks.pr_github import NotGreen  # noqa: E402
 from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
@@ -182,6 +183,18 @@ class CarryTests(PullTestCase):
         self.assertIn(f"Carried from the approval at {self.head[:12]}: the merge at {head[:12]} "
                       "resolved conflicts in core/a.cpp, and this read of only its resolution "
                       "hunks holds no blocker.", out["review"]["body"])
+
+    def test_a_resolution_read_over_the_cap_is_cut_by_moves_or_posted_as_before(self):
+        cut = {"payload": {"files": {}, "blocks": [], "context": 3, "unmatched": 1},
+               "record": {"unmatched": 1, "read_lines": 2, "read_files": 1, "blocks": []}}
+        for name, found in (("a plan brings it under the cap", cut), ("no plan does", None)):
+            with self.subTest(name), mock.patch.object(kinds, "MAX_DIFF_LINES", 0),                     mock.patch.object(pr_moves, "plan", return_value=found),                     mock.patch.object(type(self.board), "submit",
+                                      return_value={"task_id": "t"}) as submit:
+                _, rec = self.resolution()
+                sent = submit.call_args.args[3]
+                self.assertEqual(sent.get("moves"), found and found["payload"])
+                self.assertEqual(rec.get("moves"), found and found["record"])
+                pr_review.record_path(self.board, "owner/demo", 5, rec["head"]).unlink()
 
     def test_a_resolution_of_concern_files_alone_is_read_and_its_blocker_holds(self):
         head, rec = self.resolution(start=self.base)

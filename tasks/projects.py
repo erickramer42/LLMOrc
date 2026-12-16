@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,11 @@ PART_LINES = 600
 FOLLOW_UP_PATHS = ("docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**")
 TEST_PATHS = ("tests/**", "test/**")
 CARRY_PATHS = ("docs/**", "changelog.d/**")
+REPRO_TIMEOUT_S = 120
+REPRO_PASS_S = 300
+REPRO_PER_HEAD = 5
+MAX_REPRO_TIMEOUT_S = 1_800
+GIT_TIMEOUT_S = 300
 
 
 class ProjectError(ValueError):
@@ -45,6 +51,45 @@ class PairRule(NamedTuple):
     def covers(self, changed: List[str], labels: List[str]) -> bool:
         return (bool(set(labels) & set(self.labels))
                 or any(path.startswith(self.paths) for path in changed if self.paths))
+
+
+BUILD_FILES = ("CMakeLists.txt", "*.cmake", "*.pro", "*.pri", "pyproject.toml", "requirements*.txt",
+               "setup.py", "setup.cfg", "package.json", "vcpkg.json", "conanfile.*")
+MOVES_CONTEXT = 10
+MOVES_MIN_BLOCK = 4
+
+
+class MovesRule(NamedTuple):
+    """How a read of a change over the size cap is cut to what moves leave: the build
+    files it keeps whole (globs on the path or the file name), the lines of context kept
+    around where moved code landed, and the fewest substantial lines a moved block has."""
+    build_files: Tuple[str, ...] = BUILD_FILES
+    context: int = MOVES_CONTEXT
+    min_block: int = MOVES_MIN_BLOCK
+
+    def is_build(self, path: str) -> bool:
+        name = path.rsplit("/", 1)[-1]
+        return any(fnmatch.fnmatchcase(path, g) or fnmatch.fnmatchcase(name, g)
+                   for g in self.build_files)
+
+
+class ReproRule(NamedTuple):
+    """Which commands a blocker's repro may run (ADR-0105): allow and build are
+    token prefixes (a command runs when its tokens start with one of allow's;
+    one that also starts with one of build's needs the quiet GPU), timeout_s
+    bounds one run, pass_s the runs of one watch pass, per_head the runs of
+    one head."""
+    allow: Tuple[Tuple[str, ...], ...]
+    build: Tuple[Tuple[str, ...], ...] = ()
+    timeout_s: int = REPRO_TIMEOUT_S
+    pass_s: int = REPRO_PASS_S
+    per_head: int = REPRO_PER_HEAD
+
+    def allows(self, argv: List[str]) -> bool:
+        return any(argv[:len(p)] == list(p) for p in self.allow)
+
+    def builds(self, argv: List[str]) -> bool:
+        return any(argv[:len(p)] == list(p) for p in self.build)
 
 
 STDIO = "stdio"
@@ -91,6 +136,7 @@ class Project:
     unrun_cancels: Tuple[str, ...] = ()
     pair: Optional[PairRule] = None
     split: Optional[SplitRule] = None
+    moves: Optional[MovesRule] = MovesRule()
     profile: Optional[Path] = None
     claim_minutes: int = CLAIM_MINUTES
     worker_claim_minutes: Tuple[Tuple[str, int], ...] = ()
@@ -107,6 +153,8 @@ class Project:
     approval_rule: Optional[str] = None
     hand_check_blockers: bool = True
     owner: Optional[str] = None
+    pr_labels: Tuple[Tuple[str, str], ...] = ()
+    repro: Optional[ReproRule] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -135,12 +183,16 @@ class Project:
             return False
         return isinstance(spec, dict) and spec.get("comments") == "forbidden"
 
-    def git(self, *args: str, cwd: Optional[Path] = None, ok: Tuple[int, ...] = (0,)) -> str:
-        """git's output; an exit status other than 0 and ok's is a ProjectError."""
+    def git(self, *args: str, cwd: Optional[Path] = None, ok: Tuple[int, ...] = (0,),
+            timeout: float = GIT_TIMEOUT_S) -> str:
+        """git's output; an exit status other than 0 and ok's, or a run past
+        timeout seconds (the process is killed), is a ProjectError."""
         try:
             # --no-optional-locks: status never rewrites the index of a tree others build in
             out = subprocess.run(["git", "--no-optional-locks", "-C", str(cwd or self.root), *args],
-                                 capture_output=True, check=True)
+                                 capture_output=True, check=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise ProjectError(f"git {' '.join(args[:2])} timed out after {timeout:g} s") from None
         except subprocess.CalledProcessError as exc:
             if exc.returncode in ok:
                 return exc.stdout.decode("utf-8", "replace")
@@ -210,6 +262,22 @@ class Project:
         names = self.git("diff", "-M", "-z", "--name-only", "--diff-filter=d", base, head, *spec)
         text = self.git("diff", "-M", "--no-color", "--no-ext-diff", base, head, *spec)
         return text, [n for n in names.split("\0") if n], lines, files
+
+    def patch_id(self, base: str, head: str) -> Tuple[str, List[str]]:
+        """git patch-id --stable of the change from base to head, and its
+        changed paths; ProjectError when the change is empty or git fails."""
+        try:
+            diff = subprocess.run(["git", "--no-optional-locks", "-C", str(self.root), "diff",
+                                   "--no-color", "--no-ext-diff", base, head],
+                                  capture_output=True, check=True).stdout
+            out = subprocess.run(["git", "-C", str(self.root), "patch-id", "--stable"],
+                                 input=diff, capture_output=True, check=True).stdout.split()
+        except (subprocess.CalledProcessError, OSError) as exc:
+            raise ProjectError(f"git patch-id failed: {exc}") from None
+        if not diff.strip() or not out:
+            raise ProjectError(f"no change from {base[:12]} to {head[:12]}")
+        names = self.git("diff", "-z", "--name-only", base, head)
+        return out[0].decode("ascii", "replace"), sorted(n for n in names.split("\0") if n)
 
     def dirty(self, checkout: Path, paths: List[str]) -> List[str]:
         if not paths:
@@ -347,6 +415,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    unrun_cancels=tuple(entry.get("unrun_cancels", [])),
                    pair=_pair_rule(entry.get("pair"), name),
                    split=_split_rule(entry.get("split"), name),
+                   moves=_moves_rule(entry.get("moves", {}), name),
                    profile=(path.parent / entry["profile"]).resolve()
                    if entry.get("profile") else None,
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
@@ -369,7 +438,45 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    approval_rule=_approval_rule(entry.get("approval_rule"), name),
                    hand_check_blockers=_flag(entry.get("hand_check_blockers", True),
                                              "hand_check_blockers", name),
-                   owner=_login(entry.get("owner"), name))
+                   owner=_login(entry.get("owner"), name),
+                   pr_labels=_pr_labels(entry.get("pr_labels"), name),
+                   repro=_repro_rule(entry.get("repro"), name))
+
+
+PR_LABEL_ACTIONS = ("release", "hold", "reread", "reread_full")
+
+
+def _pr_labels(value, name: str) -> Tuple[Tuple[str, str], ...]:
+    """The pull request labels pr-watch acts on (ADR-0101): an action (release, hold,
+    reread, reread_full) to a label name, each name its own and none a full-read label."""
+    if value is None:
+        return ()
+    if not isinstance(value, dict) or set(value) - set(PR_LABEL_ACTIONS):
+        raise ProjectError(f"project {name!r}: pr_labels maps {', '.join(PR_LABEL_ACTIONS)} "
+                           "to label names")
+    names = list(value.values())
+    if (not all(isinstance(v, str) and v.strip() == v and v for v in names)
+            or len(set(names)) != len(names) or {"safety", "abi"} & set(names)):
+        raise ProjectError(f"project {name!r}: pr_labels names each action's label once, "
+                           "apart from safety and abi")
+    return tuple((a, value[a]) for a in PR_LABEL_ACTIONS if a in value)
+
+
+def _moves_rule(value, name: str) -> Optional[MovesRule]:
+    """The moves-aware cut of an over-cap read (ADR-0102): false turns it off, an object
+    sets build_files, context and min_block."""
+    if value is False:
+        return None
+    if not isinstance(value, dict) or set(value) - {"build_files", "context", "min_block"}:
+        raise ProjectError(f"project {name!r}: moves takes false or an object of build_files, "
+                           "context and min_block")
+    for key in ("context", "min_block"):
+        if key in value and (isinstance(value[key], bool) or not isinstance(value[key], int)
+                             or value[key] < (0 if key == "context" else 1)):
+            raise ProjectError(f"project {name!r}: moves {key} takes a whole number")
+    return MovesRule(_texts(value.get("build_files", list(BUILD_FILES)), "moves build_files",
+                            name), value.get("context", MOVES_CONTEXT),
+                     value.get("min_block", MOVES_MIN_BLOCK))
 
 
 def _approval_rule(value, name: str) -> Optional[str]:
@@ -459,6 +566,38 @@ def _pair_rule(entry, name: str) -> Optional[PairRule]:
     if isinstance(wait, bool) or not isinstance(wait, int) or wait < 1:
         raise ProjectError(f"project {name!r}: pair.wait_minutes takes a whole number, 1 or more")
     return rule._replace(first_read=first, wait_minutes=wait)
+
+
+def _prefixes(value, key: str, name: str) -> Tuple[Tuple[str, ...], ...]:
+    out = []
+    for text in _texts(value, f"repro.{key}", name):
+        try:
+            tokens = tuple(shlex.split(text))
+        except ValueError:
+            tokens = ()
+        if not tokens:
+            raise ProjectError(f"project {name!r}: repro.{key} entry {text!r} is no command prefix")
+        out.append(tokens)
+    return tuple(out)
+
+
+def _repro_rule(entry, name: str) -> Optional[ReproRule]:
+    if entry is None:
+        return None
+    why = (f"project {name!r}: repro takes allow (a non-empty list of command prefixes), "
+           "optional build (command prefixes that need a quiet GPU), timeout_s, pass_s and "
+           "per_head, each a whole number, 1 or more")
+    if not isinstance(entry, dict) or set(entry) - set(ReproRule._fields) or not entry.get("allow"):
+        raise ProjectError(why)
+    numbers = {k: entry.get(k, d) for k, d in (("timeout_s", REPRO_TIMEOUT_S),
+                                               ("pass_s", REPRO_PASS_S),
+                                               ("per_head", REPRO_PER_HEAD))}
+    if any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in numbers.values()):
+        raise ProjectError(why)
+    if numbers["timeout_s"] > MAX_REPRO_TIMEOUT_S:
+        raise ProjectError(f"project {name!r}: repro.timeout_s is at most {MAX_REPRO_TIMEOUT_S}")
+    return ReproRule(_prefixes(entry["allow"], "allow", name),
+                     _prefixes(entry.get("build", []), "build", name), **numbers)
 
 
 def _split_rule(entry, name: str) -> Optional[SplitRule]:

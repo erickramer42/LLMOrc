@@ -59,7 +59,7 @@ class Repo:
         return head, self.commit(main)
 
     def project(self):
-        return SimpleNamespace(root=self.root, github="o/r", git=lambda *a: git(self.root, *a))
+        return SimpleNamespace(name="demo", root=self.root, github="o/r", git=lambda *a: git(self.root, *a))
 
     def remote(self, branch="pr") -> str:
         return git(self.origin, "rev-parse", f"refs/heads/{branch}")

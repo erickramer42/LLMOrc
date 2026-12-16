@@ -7,9 +7,10 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from tasks import keeper_log
 
-HOLD, RELAUNCH, START_WORKER, CONTINUE, NEW_CHAT = "hold", "relaunch", "start_worker", "continue", "new_chat"
+HOLD, RELAUNCH, START_WORKER, CONTINUE, NEW_CHAT, RETRY = "hold", "relaunch", "start_worker", "continue", "new_chat", "retry"
 RUNNING, NO_PORT, GONE = "running", "no_debug_port", "gone"
 IDLE = "idle"
+LIMITED = "limited"
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,10 @@ class Policy:
     settle_seconds: float = 3
     max_per_hour: int = 12
     start_line: str = "/task-board-worker"
+    limit_pattern: str = r"(?i)too many requests"
+    backoff_start_minutes: float = 15
+    backoff_cap_minutes: float = 240
+    backoff_starts: int = 6
     default_line: str = "Continue the task. Read what you need with your tools and answer it with submit_result."
     classes: Tuple[Tuple[str, str, str], ...] = (
         ("ask", r"(?i)(shall i|should i|do you want|would you like|want me to|let me know)",
@@ -39,6 +44,13 @@ class Claim:
 
 
 @dataclass(frozen=True)
+class Backoff:
+    level: int
+    at: datetime
+    retried: Optional[datetime] = None
+
+
+@dataclass(frozen=True)
 class Snapshot:
     now: datetime
     app: str
@@ -53,6 +65,11 @@ class Snapshot:
     last_action: str = ""
     quiet_since: Optional[datetime] = None
     claimable: Optional[bool] = None
+    page_text: str = ""
+    limit: Optional[Backoff] = None
+    starts: Optional[Tuple[int, datetime]] = None
+    notice: Optional[str] = None
+    retry: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,11 +81,14 @@ class Decision:
     count: int = 0
     release: str = ""
     reply_class: str = ""
+    starts: int = 0
 
 
 def classify(text: str, policy: Policy) -> Tuple[str, str]:
     """The first class whose pattern matches the reply's last 600 characters, with its fixed line."""
     tail = text[-600:]
+    if re.search(policy.limit_pattern, tail):
+        return LIMITED, ""
     for name, pattern, line in policy.classes:
         if re.search(pattern, tail):
             return name, line
@@ -77,6 +97,47 @@ def classify(text: str, policy: Policy) -> Tuple[str, str]:
 
 def _hold(reason: str) -> Decision:
     return Decision(HOLD, reason)
+
+
+def _wait(p: Policy, level: int) -> timedelta:
+    return timedelta(minutes=min(p.backoff_cap_minutes, p.backoff_start_minutes * 2 ** max(level - 1, 0)))
+
+
+def fresh_notice(s: Snapshot, p: Policy) -> bool:
+    """A limit notice that belongs to the newest request: the notice is up, the newest message is an unanswered user message, and the page has been quiet for the settle time; a notice left over from an earlier request does not count."""
+    if not re.search(p.limit_pattern, s.notice or ""):
+        return False
+    return s.generating is None or (s.quiet_since is not None and s.now - s.quiet_since >= timedelta(seconds=p.settle_seconds))
+
+
+def _limited(s: Snapshot, p: Policy) -> bool:
+    return classify(s.page_text, p)[0] == LIMITED if s.notice is None else fresh_notice(s, p)
+
+
+def limit_state(s: Snapshot, p: Policy) -> Optional[Backoff]:
+    """The rate-limit backoff after this read: a fresh notice opens it, a fresh notice after a retry deepens it, a tool call or a reply finished after the retry ends it; a streaming read changes nothing."""
+    last_tool = keeper_log.latest(s.events, keeper_log.TOOL, keeper_log.TOOL_FAILED)
+    b = s.limit
+    if b and last_tool and last_tool > b.at:
+        b = None
+    if s.generating:
+        return b
+    if _limited(s, p):
+        if b is None:
+            return Backoff(1, s.now)
+        return Backoff(b.level + 1, s.now) if b.retried else b
+    if b and b.retried:
+        done = keeper_log.latest(s.events, keeper_log.NOTIFY)
+        return None if done and done > b.retried else b
+    return b
+
+
+def fruitless_starts(s: Snapshot) -> int:
+    """Start lines typed since the last tool call."""
+    if s.starts is None:
+        return 0
+    last_tool = keeper_log.latest(s.events, keeper_log.TOOL, keeper_log.TOOL_FAILED)
+    return 0 if last_tool and last_tool > s.starts[1] else s.starts[0]
 
 
 def _held_claim(s: Snapshot) -> Optional[Claim]:
@@ -97,6 +158,11 @@ def decide(s: Snapshot, p: Policy) -> Decision:
         return _hold("app-without-debug-port")
     if s.generating:
         return _hold("generating")
+    backoff = limit_state(s, p)
+    if backoff and s.now - backoff.at < _wait(p, backoff.level):
+        return _hold("rate-limited")
+    if backoff and s.retry and s.notice is not None and fresh_notice(s, p):
+        return Decision(RETRY, "rate-limit-over")
     if s.generating is False and (s.quiet_since is None or s.now - s.quiet_since < timedelta(seconds=p.settle_seconds)):
         return _hold("not-settled")
     last_tool = keeper_log.latest(s.events, keeper_log.TOOL, keeper_log.TOOL_FAILED)
@@ -113,11 +179,15 @@ def decide(s: Snapshot, p: Policy) -> Decision:
                          claim.claimed if claim else None) if t]
     if marks and s.now - max(marks) < timedelta(minutes=wait):
         return _hold("waiting")
+    fruitless = fruitless_starts(s)
+    if not claim and s.starts and fruitless >= p.backoff_starts:
+        if s.now - s.starts[1] < _wait(p, fruitless - p.backoff_starts + 1):
+            return _hold("start-backoff")
     if count >= p.max_nudges:
         return Decision(NEW_CHAT, "no-progress", key=key, release=claim.task_id if claim else "")
     if not claim:
         if s.claimable is False:
             return _hold("board-empty")
-        return Decision(START_WORKER, "idle", key=key, line=p.start_line, count=count + 1)
+        return Decision(START_WORKER, "idle", key=key, line=p.start_line, count=count + 1, starts=fruitless + 1)
     name, line = classify(s.reply_text, p)
     return Decision(CONTINUE, "stalled", key=key, line=line, count=count + 1, reply_class=name)

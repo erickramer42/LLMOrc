@@ -32,6 +32,7 @@ from agent_tools import (  # noqa: E402
     lane_config,
     lane_status,
     lanes,
+    legibility,
     moves,
     mutants,
     ninja_state,
@@ -52,6 +53,7 @@ from agent_tools import (  # noqa: E402
     unittest_log,
     usage_log,
     where,
+    why,
 )
 from agent_tools.cli_parser import build_parser  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
@@ -312,6 +314,32 @@ def where_command(args) -> int:
     if args.json:
         return _json(where.as_json(answer) | {"digest": where.describe(answer)}, status)
     print("\n".join(where.describe(answer)))
+    return status
+
+
+def why_command(args) -> int:
+    try:
+        answer = why.find(args.repo, args.target, args.at)
+    except (why.WhyError, review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"cannot answer why: {exc}", file=sys.stderr)
+        return 2
+    status = 2 if answer.failed else 0 if answer.pull else 1
+    if args.json:
+        return _json(why.as_json(answer) | {"digest": why.describe(answer)}, status)
+    print("\n".join(why.describe(answer)))
+    return status
+
+
+def legibility_command(args) -> int:
+    try:
+        report = legibility.score(args.repo, args.config)
+    except legibility.LegibilityError as exc:
+        print(f"cannot score legibility: {exc}", file=sys.stderr)
+        return 2
+    status = 0 if report.passed == len(report.metrics) else 1
+    if args.json:
+        return _json(legibility.as_json(report) | {"digest": legibility.describe(report)}, status)
+    print("\n".join(legibility.describe(report)))
     return status
 
 
@@ -640,7 +668,7 @@ def restack_command(args) -> int:
         gh = ci.Gh(proj.github)
         plan = restack.build(str(proj.root), gh, proj.github, args.branch, args.onto, args.name, "origin")
         if args.apply and plan.tip:
-            plan.pushed = restack.push(str(proj.root), plan, "origin")
+            plan.pushed = restack.push(str(proj.root), plan, "origin", proj.github)
             try:
                 plan.opened = restack.open_pull(proj.github, plan) if plan.old else ""
             except restack.RestackError as exc:
@@ -872,8 +900,10 @@ def dispatch(args) -> int:
         return 2
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
-            "where": where_command, "ci": ci_command, "fuzz": fuzz_command, "usage": usage_command,
-            "run": run_command, "review": review_command,
+            "where": where_command, "why": why_command, "ci": ci_command,
+            "legibility": legibility_command,
+            "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
+            "review": review_command,
             "affected": affected_command, "moves": moves_command,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,

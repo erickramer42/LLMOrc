@@ -1,4 +1,4 @@
-"""The nightly scheduled task that runs prune --apply and the one-line hook for a land script, printed for the owner to register (ADR-0101)."""
+"""The nightly scheduled task that runs prune --apply and the one-line hook for a land script, printed for the owner to register (ADR-0104)."""
 
 import subprocess
 import sys

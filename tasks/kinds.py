@@ -16,6 +16,8 @@ import hashlib
 import re
 from typing import Dict, List, Optional, Tuple
 
+from adjudication import normalize_repro
+
 MAX_FINDINGS = 100
 MAX_FILES = 50  # files a submitter adds beyond the findings' own
 MAX_TEXT = 20_000
@@ -61,7 +63,7 @@ and refute it only with code that shows it is wrong.
 """
 
 LARGE_DIFF_READ = "large_diff_read"
-LARGE_DIFF_READ_VERSION = "ld11"
+LARGE_DIFF_READ_VERSION = "ld12"
 NO_COMMENTS = (
     "\nThis project forbids code comments. Never ask for a comment to be added: evidence\n"
     "goes in the pull request body or an ADR, never a code comment.\n")
@@ -140,13 +142,26 @@ alone.
 """
 LD8_INSTRUCTIONS = LD7_INSTRUCTIONS + REPLIES_PARAGRAPH
 
-LARGE_DIFF_READ_INSTRUCTIONS = LD7_INSTRUCTIONS + """
+SHARED_PARAGRAPH = """
 If the task names a part after part 1, the files every read of this
 project lists are under shared, not under files: part 1 lists them under
 files. Read each at its read_from path unless you read it for part 1 of
 this read. A quote from one of them gives its path as listed under
 shared.
-""" + REPLIES_PARAGRAPH
+"""
+LD11_INSTRUCTIONS = LD7_INSTRUCTIONS + SHARED_PARAGRAPH + REPLIES_PARAGRAPH
+CAUSE_ROW = """\
+  cause       for a blocker, the code that makes the quoted line wrong, copied
+              exactly from that file as the quote is
+"""
+REPRO_ROW = """\
+  repro       for a blocker, optional: one command that fails at this task's
+              commit because of the defect, as {"command": "...", "cwd": "..."}
+              with cwd optional, relative to the repository root; the board
+              runs it. Leave it out when no one command shows the defect
+"""
+LARGE_DIFF_READ_INSTRUCTIONS = (LD7_INSTRUCTIONS.replace(CAUSE_ROW, CAUSE_ROW + REPRO_ROW, 1)
+                                + SHARED_PARAGRAPH + REPLIES_PARAGRAPH)
 
 LD6_INSTRUCTIONS = """\
 Large diff read. Review the change from this task's base commit to its
@@ -423,7 +438,7 @@ def second_read_result(passed: dict, unverified: list, payload: dict, note: str)
 # large_diff_read
 
 def large_diff_payload(payload) -> dict:
-    """{base, files?, question?, earlier?, replies?, whole?, deleted?, first?}, normalized; the
+    """{base, files?, question?, earlier?, replies?, whole?, deleted?, first?, moves?}, normalized; the
     board resolves base and reads the diff, to the whole files (and the
     deleted ones) alone when given, with the first files ahead of the rest."""
     if not isinstance(payload, dict):
@@ -445,7 +460,37 @@ def large_diff_payload(payload) -> dict:
         out["hunks"] = _hunks(payload["hunks"], out.get("whole") or [])
     if payload.get("first") is not None:
         out["first"] = _whole(payload["first"], "first")
+    if payload.get("moves") is not None:
+        if "hunks" in out:
+            raise PayloadError("moves and hunks name two ways to cut the diff; send one")
+        out["moves"] = _moves(payload["moves"])
     return out
+
+
+def _moves(value) -> dict:
+    """A moves plan (tasks.pr_moves): per file the line ranges dropped as moved on each side and
+    whether its header stays, the context lines around where moved code landed, the lines no move
+    matched and the moved blocks."""
+    def spans(found) -> bool:
+        return isinstance(found, list) and all(
+            isinstance(r, list) and len(r) == 2 and r[0] <= r[1] and all(
+                isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in r)
+            for r in found)
+    ok = (isinstance(value, dict) and isinstance(value.get("files"), dict) and value["files"]
+          and isinstance(value.get("blocks"), list) and isinstance(value.get("context"), int)
+          and not isinstance(value["context"], bool) and 0 <= value["context"] <= 100
+          and isinstance(value.get("unmatched"), int) and value["unmatched"] >= 0)
+    if ok:
+        ok = all(isinstance(path, str) and isinstance(spec, dict)
+                 and isinstance(spec.get("header"), bool) and spans(spec.get("old"))
+                 and spans(spec.get("new")) for path, spec in value["files"].items())
+        ok = ok and all(isinstance(b, dict) and all(isinstance(b.get(k), str)
+                                                    for k in ("from", "to"))
+                        and isinstance(b.get("lines"), int) for b in value["blocks"])
+    if not ok:
+        raise PayloadError("moves must be a plan from tasks.pr_moves: files, blocks, context "
+                           "and unmatched")
+    return {k: value[k] for k in ("files", "blocks", "context", "unmatched")}
 
 
 def _hunks(value, whole: List[str]) -> Dict[str, List[str]]:
@@ -491,7 +536,8 @@ def large_diff_item(item, payload: dict) -> Tuple[Optional[dict], Optional[str]]
     if not all(isinstance(v, str) and len(v) <= MAX_TEXT and v.strip() for v in cause.values()):
         return None, ("a blocker needs a cause_file and a cause, each text: the code that "
                       "makes the quoted line wrong, from a changed file")
-    return {**out, **cause}, None
+    repro = normalize_repro(item.get("repro"))
+    return {**out, **cause, **({"repro": repro} if repro else {})}, None
 
 
 def ld5_item(item, payload: dict) -> Tuple[Optional[dict], Optional[str]]:
@@ -586,8 +632,9 @@ KINDS = {SECOND_READ: {"version": SECOND_READ_VERSION,
                            "result": large_diff_result,
                            "row": lambda task: {"changed_lines": task["diff"]["changed_lines"]},
                            "diff": True, "note": True,
-                           "kept": {"ld10": {"instructions": LARGE_DIFF_READ_INSTRUCTIONS},
-                                    "ld9": {"instructions": LARGE_DIFF_READ_INSTRUCTIONS},
+                           "kept": {"ld11": {"instructions": LD11_INSTRUCTIONS},
+                                    "ld10": {"instructions": LD11_INSTRUCTIONS},
+                                    "ld9": {"instructions": LD11_INSTRUCTIONS},
                                     "ld5": {"instructions": LD5_INSTRUCTIONS,
                                             "item": ld5_item, "checked": ld5_checked},
                                     "ld6": {"instructions": LD6_INSTRUCTIONS},

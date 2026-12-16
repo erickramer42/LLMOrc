@@ -239,13 +239,13 @@ credentials (a public repository; a private one fails each pass), then runs `pr-
   good pass older than 20 minutes, three failed in a row, the token missing or rejected (HTTP 401, or 403 other than a
   rate limit), the token expiring within seven days, or a red action item. On Windows `scripts/pr_watch_alert.ps1` shows
   these as a desktop notification. Havne's merges need this machine and a valid token; break-glass covers an outage.
-- A pass writes `running` (process id, start) into the health file as it takes the lock; its final health drops it and
-  a crash leaves it. A scheduled task can show Running with no process and refuse every trigger, and the log gets a
-  pass's lines only at its end, so a slow pass looks like a dead one. `pr-watch-health` prints `pass` as ok; running
-  (the process lives: never ended, no stale-pass problem, a problem past `--running-minutes`, 90); or stalled (no live
-  process, no pass finished within `--stale-minutes`). A stalled service gets `schtasks /End`, then `/Run`, on the
-  project's `watch_task` (unset, or off Windows: reported only) once per stall, keyed by the last finished pass in
-  `<name>.stall.json`, with a `stall: ` log line and one to `notify.inbox_file`. The process id is read, never signaled.
+- A pass writes `running` (process id, start) into the health file as it takes the lock and `step_at` as each step's
+  lines reach the log (ADR-0106); its final health drops it and a crash leaves it. `pr-watch-health` prints `pass`
+  as ok; running (the process lives and logged a step, or started, within `--silent-minutes`, 20: no stale-pass
+  problem, a problem past `--running-minutes`, 90); silent (it lives and has not); or stalled (no live process, no
+  pass finished within `--stale-minutes`). A stall or a silent pass gets `schtasks /End`, then `/Run`, on the
+  project's `watch_task` (unset, or off Windows: reported only) once, keyed by the last finished pass or the silent
+  pass's start in `<name>.stall.json`, with a `stall: ` log line and one to `notify.inbox_file`. The process id is read, never signaled.
 
 **The action list.** Each pass rewrites `<name>.actions.json`: one item per open pull request (head, whose move, what it
 needs, the pass's line, since when), then one per open pull request read (ADR-0021). Moves: `author` (answer a COMMENT
@@ -282,7 +282,7 @@ once as `#<n> <head8> | merge-ready: approved and green | <pass line>`.
   with `If-None-Match` set to the last ETag, kept with its runs in `<name>.ci_runs.json` (a 304 reuses them). A waiter's
   runs are the newest of each workflow at its commit, or its `run_id` alone. Once each has completed it sends `CI <run
   ids> <branch>@<sha12>: green` or `: red: <failed jobs>` (`run <id> <conclusion>` for a failed run with no failed job),
-  and the waiter leaves, so each result goes once. A red whose failed jobs are all infra is first rerun as ADR-0082
+  and the waiter leaves, so each result goes once; a failed run whose jobs were all canceled is told once as not judged and waited on (stale after 12 hours), red as `jobs canceled twice` when a rerun's attempt does the same. A red whose failed jobs are all infra is first rerun as ADR-0082
   says (`reran` in `<name>.ci_runs.json`); the waiter stays, and a red result reads `: red after one infra rerun: <jobs>`.
 - A later line for the same branch at another commit drops the earlier, and so does a run at another commit created
   after every run at the waiter's commit and after it registered; neither sends. A commit with no run yet is not dropped
@@ -296,5 +296,5 @@ once as `#<n> <head8> | merge-ready: approved and green | <pass line>`.
   inbox, and a copy no pipe takes is retried (ADR-0082).
 - The poller is its own command: the five-minute service pass asks about every pull request, so one a minute there multiplies calls.
 
-**Versions.** `review_rules` `r14`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld11` (the board keeps
-earlier instructions for reads in flight); the pool's prompt `wp6`. No rule here changes `JUDGE_VERSION`.
+**Versions.** `review_rules` `r14`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld12` (the board keeps
+earlier instructions for reads in flight); the pool's prompt `wp7`. No rule here changes `JUDGE_VERSION`.

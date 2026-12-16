@@ -63,8 +63,9 @@ class ShadowTests(Helpers):
         with self.assertRaisesRegex(ProjectError, "tribunal_shadow takes true or false"):
             load_project("demo", self.projects)
 
-    def test_a_copy_of_the_read_is_held_for_tribunal_workers_with_its_eligibility(self):
-        line, real, copy = self.first_read()
+    def test_a_copy_of_the_read_is_held_for_tribunal_workers_unchecked_and_no_index_built(self):
+        with mock.patch.object(indexer, "build_index", side_effect=AssertionError("built")):
+            line, real, copy = self.first_read()
         self.assertRegex(line, rf"^#5 submitted: read {real} at {self.head[:12]}; "
                                rf"tribunal shadow {copy}$")
         a, b = self.record(real), self.record(copy)
@@ -74,25 +75,29 @@ class ShadowTests(Helpers):
         self.assertEqual((self.board.dir / b["diff"]["path"]).read_bytes(),
                          (self.board.dir / a["diff"]["path"]).read_bytes())
         entry = self.pr_record()["tribunal_shadow"]
-        self.assertEqual((entry["task_id"], entry["eligible"]), (copy, True))
-        self.assertIn("within the limit of", entry["why"])
+        self.assertEqual((entry["task_id"], entry["eligible"], entry["why"]),
+                         (copy, None, tribunal_worker.DEFERRED))
         self.assertEqual([r["task_id"] for r in tribunal_worker.held(self.board, "demo")], [copy])
+        self.assertFalse((tribunal_worker.folder(self.board) / "indexes").exists())
 
-    def test_a_diff_the_input_check_refuses_gets_no_copy_and_the_reason_is_kept(self):
+    def test_a_copy_the_worker_finds_ineligible_is_withdrawn_with_the_reason(self):
         cases = [("OSError: disk full",
                   mock.patch.object(indexer, "build_index", side_effect=OSError("disk full"))),
                  ("over the limit", mock.patch.object(debate, "NUM_PREDICT", debate.NUM_CTX))]
         for why, patch in cases:
             with self.subTest(why=why):
+                _, real, copy = self.first_read()
                 with patch:
-                    line, = self.watch()
-                entry = self.pr_record()["tribunal_shadow"]
-                self.assertEqual((entry["task_id"], entry["eligible"]), (None, False))
-                self.assertIn(why, entry["why"])
-                self.assertIn(f"; no tribunal shadow: {entry['why']}", line)
+                    out = tribunal_worker.run_once(self.board, "demo", self.tmp / "debates",
+                                                   run=mock.Mock(side_effect=AssertionError))
+                self.assertIsNone(out["read"])
+                [left] = out["left"]
+                self.assertEqual((left["task_id"], left["withdrawn"]), (copy, True))
+                self.assertIn(why, left["why"])
+                self.assertIn(why, self.board.peek(copy)["withdrawn"]["reason"])
                 self.assertEqual([t["poster"] for t in self.board.list(OPEN)], ["pr-5"])
                 pr_review.record_path(self.board, "owner/demo", 5, self.head).unlink()
-                self.board.withdraw(line.split()[3], "next case")
+                self.board.withdraw(real, "next case")
 
     def test_a_failure_to_post_the_copy_is_logged_and_the_read_still_posts(self):
         with mock.patch.object(tribunal_worker, "shadow", side_effect=RuntimeError("board down")), \
@@ -194,7 +199,9 @@ class ShadowReadersTests(Helpers):
             self.assertEqual(copy["payload"], self.record(real)["payload"])
         record = self.pr_record()
         self.assertNotIn("tribunal_shadow", record)
-        self.assertTrue(all(c["posted_utc"] and c["eligible"] for c in record["shadow_copies"]))
+        self.assertEqual([(c["pattern"], bool(c["posted_utc"]), c["eligible"])
+                          for c in record["shadow_copies"]],
+                         [("tribunal*", True, None), ("stdio*", True, True)])
         self.assertEqual([r["task_id"] for r in tribunal_worker.held(self.board, "demo")],
                          [copies["tribunal*"]])
 
@@ -212,19 +219,18 @@ class ShadowReadersTests(Helpers):
         self.assertEqual(self.board.peek(copies["stdio*"])["state"], "done")
 
     def test_a_pattern_that_cannot_copy_is_named_and_the_others_still_post(self):
-        with mock.patch.object(debate, "NUM_PREDICT", debate.NUM_CTX):
-            line, real, copies = self.first_read()
-        self.assertEqual(sorted(copies), sorted(self.READERS))
-        self.assertIsNone(copies["tribunal*"])
-        self.assertRegex(line, r"no shadow copy for tribunal\*: .*over the limit.*; "
-                               rf"shadow copy for stdio\* {copies['stdio*']}$")
-        with mock.patch.object(tribunal_worker, "copy", side_effect=RuntimeError("board down")), \
+        posts = tribunal_worker.copy
+
+        def copy(board, project, number, task_id, pattern):
+            if pattern == "tribunal*":
+                raise RuntimeError("board down")
+            return posts(board, project, number, task_id, pattern)
+        with mock.patch.object(tribunal_worker, "copy", copy), \
                 self.assertLogs("tasks.pr_review", "WARNING"):
-            pr_review.record_path(self.board, "owner/demo", 5, self.head).unlink()
-            self.board.withdraw(real, "next case")
-            line, = self.watch()
+            line, _, copies = self.first_read()
         self.assertEqual(sum(t["poster"] == "shadow-pr-5" for t in self.board.list()), 1)
-        self.assertIn("no shadow copy for stdio*: RuntimeError: board down", line)
+        self.assertRegex(line, r"no shadow copy for tribunal\*: RuntimeError: board down; "
+                               rf"shadow copy for stdio\* {copies['stdio*']}$")
 
     def test_a_fresh_read_at_the_same_head_keeps_the_copies_already_posted(self):
         _, real, copies = self.first_read()

@@ -10,7 +10,7 @@ from typing import List, Optional, Tuple
 from agent_tools import changelog, conflicts, fix_pr_plan, precheck
 from agent_tools.fix_pr import Hunk
 from tasks import fix_pr_resolve as resolve
-from tasks import main_precheck, pr_ci
+from tasks import main_precheck, pr_ci, stop_writes
 from tasks.board import Board
 from tasks.projects import Project, ProjectError
 
@@ -99,6 +99,7 @@ def _remote_head(where: Path, url: str, branch: str) -> str:
 
 
 def _push(proj: Project, where: Path, pull: dict, commit: str) -> None:
+    stop_writes.check("main-conflicts push", proj.name)
     url = proj.git("remote", "get-url", "origin").strip()
     if _remote_head(where, url, pull["branch"]) != pull["head"]:
         raise ProjectError(f"{pull['branch']} moved since {pull['head'][:8]}")

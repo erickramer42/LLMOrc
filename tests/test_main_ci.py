@@ -20,7 +20,7 @@ for p in (TESTS.parent, TESTS):
 
 from tasks import __main__ as cli  # noqa: E402
 from tasks import main_ci, main_precheck, pr_actions, pr_notify  # noqa: E402
-from tasks.board import Board  # noqa: E402
+from tasks.board import Board, TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
 
 A, B, C, D = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
@@ -273,7 +273,8 @@ class InfraRerunTests(MainCiTestCase):
         self.assertEqual((self.poll(), self.gh.reruns, self.sent), ([], [12], []))
         self.again()
         self.red_b([job(501, "macos", "cancelled")], {}, 99)
-        self.assertEqual((self.poll(), self.gh.reruns, self.sent), ([], [12], []))
+        self.assertEqual((self.poll(), self.gh.reruns, self.sent), (
+            [f"sent: main green at {A[:12]}"], [12], [f"main green at {A[:12]}"]))
 
     def test_a_roll_up_job_beside_infra_jobs_does_not_stop_the_rerun_but_alone_it_does(self):
         rollup = LOG.replace("fuzz_parser: crash on input 3", "android failed")
@@ -340,6 +341,58 @@ class InfraRerunTests(MainCiTestCase):
         self.gh.rerun_refused = True
         self.assertTrue(self.poll()[0].startswith(f"sent: main red from {B[:12]}"))
         self.assertEqual((self.poll(), self.gh.reruns), ([], []))
+
+
+class CanceledJobsTests(MainCiTestCase):
+
+    def again(self):
+        self.tearDown()
+        self.setUp()
+
+    def red(self, jobs, attempt=1, extra=()):
+        self.gh.runs = [run(11, A, 1), dict(run(12, B, 2, "failure"), run_attempt=attempt), *extra]
+        self.gh.jobs[12], self.gh.logs = jobs, {501: LOG, 503: LOG, 504: LOG}
+        self.gh.rerun_refused = True
+
+    def test_a_failed_run_whose_jobs_were_all_canceled_is_no_red_until_it_repeats(self):
+        self.red([job(501, "macos-smoke", "cancelled")])
+        self.assertEqual(self.poll(), [f"sent: main green at {A[:12]}"])
+        self.assertEqual((self.sent, main_ci.red_on_main(self.board, "demo")), ([f"main green at {A[:12]}"], None))
+        self.assertEqual((self.poll(), main_ci.red_on_main(self.board, "demo")), ([], None))
+        self.gh.runs[1] = dict(run(12, B, 2, "failure"), run_attempt=2)
+        got = self.poll()
+        self.assertTrue(got[0].startswith(f"sent: main red from {B[:12]}"), got)
+        self.assertIn(", jobs canceled twice: macos-smoke", got[0])
+        self.assertEqual(main_ci.red_on_main(self.board, "demo")["sha"], B)
+        self.gh.runs[1] = dict(run(12, B, 2), run_attempt=3)
+        self.assertEqual(self.poll(), [f"sent: main green again at {B[:12]} (red from {B[:12]})"])
+
+    def test_a_failed_job_or_a_timeout_beside_canceled_jobs_is_red(self):
+        sibling = dict(run(14, B, 3, "failure", flow=2), run_attempt=1)
+        cases = [
+            ("failed beside canceled", [job(503, "fuzz"), job(504, "macos", "cancelled")], ()),
+            ("timed out beside canceled", [job(503, "fuzz", "timed_out"), job(504, "macos", "cancelled")], ()),
+            ("a sibling run failed for real", [job(504, "macos", "cancelled")], (sibling,)),
+        ]
+        for name, jobs, extra in cases:
+            with self.subTest(name):
+                self.again()
+                self.gh.jobs[14] = [job(503, "fuzz")]
+                self.red(jobs, extra=extra)
+                got = self.poll()
+                self.assertTrue(got and got[0].startswith(f"sent: main red from {B[:12]}"), got)
+                self.assertEqual(main_ci.red_on_main(self.board, "demo")["sha"], B)
+                self.assertEqual("macos" in got[0], bool(not extra))
+
+    def test_jobs_that_cannot_be_read_leave_the_failed_run_red(self):
+        class Unread:
+            def red_jobs(self, run_id):
+                raise TaskError("gh api GET failed")
+
+        runs = [dict(run(12, B, 2, "failure"), run_attempt=1)]
+        state = {}
+        self.assertEqual(main_ci.mark(Unread(), state, runs)[0]["conclusion"], "failure")
+        self.assertEqual(state["jobs_cancelled"], {})
 
 
 class PushLineTests(MainCiTestCase):

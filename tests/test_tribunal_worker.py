@@ -101,6 +101,18 @@ class TribunalWorkerTests(BoardTestCase, NoSleep):
         self.assertEqual({k: sent[k] for k in ("claim", "file", "quote", "cause_file", "cause")},
                          {**BLOCKER, "cause_file": "core/a.cpp", "cause": NEW_LINE})
 
+    def test_a_blocker_s_repro_goes_to_the_board_and_changes_nothing_the_debate_decides(self):
+        repro = {"command": "python tick.py might", "cwd": "core"}
+        sent = {}
+        for name, blocker in (("with", dict(BLOCKER, repro=repro)), ("without", BLOCKER)):
+            task_id = self.post()
+            out, _ = self.run_once(*[reviewer(blocker), ENGINEER_CLEAN] * debate.MAX_DEBATE_ROUNDS)
+            self.assertEqual((out["read"]["outcome"], out["read"]["blockers"]), ("done", 1), out)
+            sent[name] = self.record(task_id)["result"]["blockers"][0]
+        self.assertEqual(sent["with"]["repro"], repro)
+        self.assertNotIn("repro", sent["without"])
+        self.assertEqual({k: v for k, v in sent["with"].items() if k != "repro"}, sent["without"])
+
     def test_a_debate_with_no_answer_sends_nothing_and_releases_the_claim(self):
         extra = dict(BLOCKER, line=2)
         engineer_blocks = {**ENGINEER_CLEAN, "blockers": ["count overflows past its limit"]}

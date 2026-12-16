@@ -30,6 +30,7 @@ from tasks import (
     pr_watch,
     profile_init,
     services_install,
+    stop_writes,
     worker_pool,
 )
 from tasks.board import Board, TaskError
@@ -195,6 +196,8 @@ def _watch_parsers(sub) -> None:
                     help="alert when the token expires within this many days")
     hc.add_argument("--running-minutes", type=float, default=pr_stall.RUNNING_MINUTES,
                     help="alert when one pass has run longer than this (it is never ended)")
+    hc.add_argument("--silent-minutes", type=float, default=pr_stall.SILENT_MINUTES,
+                    help="end and rerun a pass that has logged no step for this long")
     ac = sub.add_parser("pr-actions", help="Whose move each open pull request and read waits on")
     ac.add_argument("--project", required=True)
     ac.add_argument("--move", nargs="+", choices=pr_actions.MOVES, default=None,
@@ -273,7 +276,23 @@ def _hand_off(board: Board, args) -> int:
     return 0
 
 
+def _stop_writes(args) -> int:
+    try:
+        if args.mode == "status":
+            print(chr(10).join(stop_writes.status()))
+        else:
+            print(stop_writes.set_switch(args.mode == "on", args.project, args.reason or ""))
+    except OSError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    return 0
+
+
 def _session_parsers(sub) -> None:
+    sw = sub.add_parser("stop-writes", help="Stop or allow every outward write at once (ADR-0103)")
+    sw.add_argument("mode", choices=["on", "off", "status"])
+    sw.add_argument("--project", help="stop or allow this project alone; without it, every project")
+    sw.add_argument("--reason", help="text kept in the switch file and shown with each refused write")
     ni = sub.add_parser("pr-notify-inbox",
                         help="Save this agent session's messaging socket for pr-watch")
     ni.add_argument("--project", required=True)
@@ -378,7 +397,8 @@ def _health(board: Board, args) -> int:
     actions = None if pool else pr_actions.read(pr_actions.path(board, args.project))
     now = datetime.now().astimezone()
     stall = None if pool else pr_stall.check(board, args.project, health, now, args.stale_minutes,
-                                             args.running_minutes)
+                                             args.running_minutes,
+                                             silent_minutes=args.silent_minutes)
     found = pr_service.problems(health, now, args.stale_minutes, args.errors,
                                 getattr(args, "expiry_days", pr_service.EXPIRY_DAYS), actions,
                                 in_progress=bool(stall) and stall["state"] == pr_stall.RUNNING)
@@ -585,6 +605,9 @@ def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "profile-init":
         return _profile_init(args)
+
+    if args.command == "stop-writes":
+        return _stop_writes(args)
 
     board = Board()
     if args.command == "pr-watch":

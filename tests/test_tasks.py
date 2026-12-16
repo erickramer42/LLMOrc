@@ -150,6 +150,15 @@ class ProjectTests(BoardTestCase):
             self.board.submit("second_read", "nope", self.head, {"findings": [FINDING]})
         self.assertEqual(self.board.list(), [])
 
+    def test_a_git_run_past_its_timeout_is_a_project_error(self):
+        proj = load_project("demo", self.projects)
+
+        def hang(args, **kw):
+            raise subprocess.TimeoutExpired(args, kw["timeout"])
+        with mock.patch("tasks.projects.subprocess.run", hang), \
+                self.assertRaisesRegex(ProjectError, "git worktree add timed out after 300 s"):
+            proj.git("worktree", "add", "x")
+
     def test_a_missing_denylist_or_projects_file_is_named(self):
         with self.assertRaisesRegex(ProjectError, "no projects.json"):
             load_project("demo", self.tmp / "projects.json.absent")

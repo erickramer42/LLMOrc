@@ -4,7 +4,7 @@ The review pipeline's measurements from M-55: each prediction as registered, the
 
 ## M-55: A Python Reviewer Profile on This Repository's Own Bugs, Pilot
 
-Status: Registered, not run.
+Status: Recorded 2026-12-15. Stop: the labels credit no known bug, and option B is not run.
 Registered: 4fa65e8f52cf70d852c4b626a12360731b1bc25f
 
 Question: does the local reviewer under `profiles/llmorch` find the bugs this repository's own history shows, enough to justify
@@ -47,6 +47,30 @@ LLMORCH_BLOCKER_GATES=none python -m eval_harness.corpus --manifest docs/fixture
   --fixture checks_rerun_0ddc342 --fixture check_name_key_3567775 --fixture job_finish_race_f0ffa5a \
   --fixture audit_after_response_b137430 --fixture escape_window_a7b04a3 --runs 5
 ```
+
+Result (2026-12-15, 25 records of the run): 16 first-attempt runs scored (`checks_rerun_0ddc342` 2, `check_name_key_3567775` 5,
+`job_finish_race_f0ffa5a` 4, `audit_after_response_b137430` 3, `escape_window_a7b04a3` 2); excluded, 7 retried (921c82, 64e25f,
+01229e, bf6bfc, 386cef, ac3af5, 20d46e) and 2 failed at the token cap (e26ef8, 8065f3). Each of the 43 items of the 25 records was
+labeled by one headless Opus call, $5.29 in all, from the item text, the fixture's diff and the `post_rev` text of the changed files
+(`eval_harness/corpus_llmorc_labels.json`, committed in f4ac12a): 42 false, 1 real-defect, none a known bug. One score ran on the
+finished file before its commit; no label changed after it. The 11 items of the 9 excluded records are all false.
+(1) Recall, stored, per bug: `check_runs_stale_counted` 0/2, `fix_base_latest_posted` 0/2, `check_runs_name_collision` 0/5,
+`finish_visible_before_metrics` 0/4, `refusal_logged_after_response` 0/3, `window_start_by_commit_time` 0/2; mean 0.000, any item
+0.000. The no-model ceiling, a symbol match counted as found, is 0.383 over the six (3 bugs have a stored candidate), so the labels
+credit none of the symbol matches: the matched claims of `check_runs_stale_counted` are about neutral and skipped conclusions in
+`checks`, those of `check_runs_name_collision` about the tuple order `_started` returns, none about a run superseded across
+workflows. (2) Valid share of stored blockers 1 of 22 (5%): the one is `17bfc0` #1, `unlabeled_candidates` goes negative when a sha
+is in both label lists, a real-defect and not the known bug; false blockers 1.31 per run, `other-fp` 18, `invariant-elsewhere` 3;
+the 6 evidence-demoted and 4 hedge-demoted items are all false. (3) Stored blockers per run 1.38. (4) First attempts at the cap 9 of
+25 (36%); input refusals 0. (5) Median wall 114 s over the 16 accepted first attempts; the 25 records' reviewer wall sums to 2.5 h.
+Against the prediction: mean recall (0.10 to 0.40), `check_runs_name_collision` (0.2 to 0.8), 2 of the six stored in a run, the
+valid share (25 to 55%), the cap share (under 15%) and the time (0.7 to 1.7 h) miss; stored blockers per run (0.5 to 2.0) and
+refusals (0) hold.
+
+Decision: stop. Mean recall is under 0.10 and no bug is stored in any run, so the local reviewer does not find this repository's
+bugs from diffs alone and option B is not run. All six bugs are missed. The stop rests on the labels: counted by symbol match
+alone, recall is the 0.383 ceiling, above the 0.25 line; the claims behind that figure do not state the bugs. Each label is one
+call of a single labeler that was shown no known bug, so a defect is a known bug only when the stated defect is the bug's.
 
 ## M-56: Cheap Blocker Checkers in Shadow Beside the Hosted Check
 
@@ -121,3 +145,28 @@ input the reviewer's findings reach a person, not the pull request.
 
 Decision: all three rules hold; j15 ships. `tests/test_redteam.py` pins both kept shapes (the code line alone, the note and the code)
 ending in manual review.
+
+## M-58: An Executable Verifier on This Repository's Own Bugs, Pilot
+
+Status: Registered, not run.
+Registered: 0574fae51be902b42821463e629a8c96150f5764
+
+Question: does a verifier that runs the change catch known bugs often enough, and fail clean changes rarely enough, to gate an
+approval? The verifier, a board kind not yet built, checks out a head, runs the tests `agent_tools affected` names for the change,
+then has one worker write and run one test of the behavior the change's subject states, and answers `PASS` or `FAIL` with the logs
+as evidence. A failed build, a timeout, an empty answer or a worker error is never `PASS`; it is recorded and scored as `FAIL`.
+Sample: the 10 bug fixtures of `docs/fixtures/corpus_llmorc.json` at their `post_rev` (buggy heads: each carries a known bug a later
+commit fixes) and 10 clean heads, 1 run each. Clean heads are chosen by rule before any run and committed with their selection
+script: this repository's commits after 2026-11-20 that change Python under `tasks/`, `agent_tools/` or `mcp_server/`, are not
+in the corpus, and have no later commit whose `fix` subject touches a line they added (`git blame` at that fix's parent); the 10
+with the smallest diffs over 20 changed lines. Worker: a headless `--model sonnet` call with tools on, in a throwaway worktree with no network;
+the change's diff and subject are its input, never the known bug.
+Measures: (1) catch rate, `FAIL` on buggy heads; (2) false `FAIL` rate on clean heads; (3) of the catches, the share whose failing
+test or log names the known bug's file and behavior (labeled by hand from the logs, before scoring); (4) cost and wall time per
+run; (5) infrastructure failures (build, timeout, empty), counted in (1) and (2) and listed.
+Prediction (2026-12-15, before any sample): catch rate 0.2 to 0.5; false `FAIL` 0 to 2 of 10; catches naming the bug, half or more;
+cost $0.50 to $2.00 per run; median wall 3 to 10 minutes; infrastructure failures at most 2 of 20.
+Ship rule: the verifier becomes an approval gate (a `FAIL` holds the approval until checked by hand) when the catch rate is at
+least 0.4, false `FAIL` is at most 1 of 10, and the mean cost is under $2.00 per run. Short of that it stays off; a catch rate of
+at least 0.2 with false `FAIL` at most 1 of 10 goes to a Havne pilot with its own registration, and under 0.2 the design is
+rethought before any rerun. 20 runs resolve rates in steps of 0.1: the pilot screens and does not rank.

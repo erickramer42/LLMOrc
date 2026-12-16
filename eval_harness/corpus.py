@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import debate
+import step_journal
 from debate import run_round1_engineer, run_round1_review, text_sha256
 from diff_reader import diff_paths
 from eval_harness.common import (
@@ -426,6 +427,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     run_p.add_argument("--reviewer-model", metavar="NAME",
                        help="An Ollama model to review with instead of "
                             "config.MODELS['code_reviewer'] (the bake-off)")
+    run_p.add_argument("--journal", metavar="PATH",
+                       help="Keep each finished sample here and, on a rerun with the same "
+                            "inputs and versions, replay it instead of sampling again")
     run_p.add_argument("--engineer", action="store_true",
                        help="Sample the engineer's round-1 call instead of the "
                             "reviewer's (measurement_engineer_<id>.json)")
@@ -463,13 +467,14 @@ def main(argv: Optional[List[str]] = None) -> None:
         role, measure, name = (("auto_engineer", run_round1_engineer, args.engineer_model)
                                if args.engineer else
                                ("code_reviewer", run_round1_review, args.reviewer_model))
+        journal = step_journal.Journal(args.journal) if args.journal else None
         with live_run(), agent_model(role, name) as model:
             for fixture in select(manifest, args.fixture):
                 print(f"== {fixture['id']}: {fixture['proposal']}")
                 collect(measure, _summary, model,
                         fixture["proposal"], read_input(str(fixture["diff_path"])), "",
                         False, args.runs, str(fixture["index_path"]), manifest["name"],
-                        profile)
+                        profile, journal)
         return
     sys.stdout.reconfigure(encoding="utf-8")
     records = load_records(args.records)

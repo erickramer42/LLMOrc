@@ -20,6 +20,7 @@ import blocker_gates
 import config
 import hosted_check
 import profiles
+import step_journal
 from adjudication import (
     AGENT_FAILURE_VERDICT,
     INPUT_TOO_LARGE_VERDICT,
@@ -562,7 +563,9 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
         agent_failures: List[str] = []
         final_verdict = None
         critiques = _critiques_section(round_history[-1]) if round_history else ""
-        checker = hosted_check.Checker() if config.HOSTED_CHECK else None
+        checker = (hosted_check.Checker(journal=step_journal.Journal(config.HOSTED_CHECK_JOURNAL)
+                                        if config.HOSTED_CHECK_JOURNAL else None)
+                   if config.HOSTED_CHECK else None)
         for round_num in range(len(round_history) + 1, MAX_DEBATE_ROUNDS + 1):
             entry = _run_round(setup, proposal, round_num, critiques=critiques,
                                on_progress=on_progress)

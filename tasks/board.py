@@ -77,8 +77,8 @@ def _code_hash() -> str:
     """A hash of the code that decides a claim and checks an answer, as on disk."""
     here = Path(__file__).resolve().parent
     files = [here / "board.py", here / "board_split.py", here / "board_records.py",
-             here / "board_files.py", here / "board_context.py", here / "kinds.py",
-             here / "projects.py", here / "quotes.py", Path(adjudication.__file__),
+             here / "board_files.py", here / "board_context.py", here / "board_moves.py",
+             here / "kinds.py", here / "projects.py", here / "quotes.py", Path(adjudication.__file__),
              Path(diff_reader.__file__)]
     digest = hashlib.sha256()
     for path in files:
@@ -272,7 +272,8 @@ class Board:
             if spec["diff"]:
                 diff, text, changed = _read_diff(proj, payload["base"], full,
                                                  payload.get("whole"), payload.get("deleted"),
-                                                 payload.get("hunks"), payload.get("first"))
+                                                 payload.get("hunks"), payload.get("first"),
+                                                 payload.get("moves"))
                 cited = list(dict.fromkeys(changed + cited))
             named = proj.matching_rules(cited)
             files = list(dict.fromkeys(cited + list(proj.always) + named))
@@ -714,6 +715,8 @@ class Board:
                       if f not in passed]
         task["result"] = spec["result"](passed, unverified, task["payload"], note)
         task["finished_utc"] = _now()
+        if task.get("diff", {}).get("moved") is not None:
+            task["result"]["moved"] = task["diff"]["moved"]
         if spec["note"]:
             changed = self._changed(task)
             task["result"]["unread"] = kinds.unnamed(note, changed)

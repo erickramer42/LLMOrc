@@ -13,6 +13,11 @@
   "input_selector": "textarea.composer",
   "reply_selector": "[data-message-role='assistant']",
   "generating_selector": "img[alt='Stop generating']",
+  "notice_selector": ".lumo-error-card",
+  "message_selector": "[data-message-role]",
+  "user_selector": "[data-message-role='user']",
+  "retry_selector": ".lumo-error-card__retry",
+  "dismiss_selector": ".error-card-dismiss-button",
   "new_chat_selector": "button[aria-label='New chat']",
   "new_chat_url": "",
   "start_presses": 1,
@@ -23,6 +28,10 @@
   "min_gap_seconds": 90,
   "max_per_hour": 12,
   "start_line": "/task-board-worker",
+  "limit_pattern": "(?i)too many requests",
+  "backoff_start_minutes": 15,
+  "backoff_cap_minutes": 240,
+  "backoff_starts": 6,
   "default_line": "Continue the task. Read what you need with your tools and answer it with submit_result.",
   "classes": [
     [

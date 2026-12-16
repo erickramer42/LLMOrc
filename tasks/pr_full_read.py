@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import List, Optional
 
-from tasks import kinds, pr_github, pr_hand_check, pr_pair, pr_review, pr_verify
+from tasks import kinds, pr_github, pr_moves, pr_notify, pr_pair, pr_review, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.projects import Project
 
@@ -72,6 +72,9 @@ def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
     if record.get("read") == "delta":
         payload = {"base": record["base"], "files": [],
                    "question": pr_review.QUESTION.format(n=number), "earlier": []}
+    cut = pr_moves.over_cap(proj, payload["base"], head, payload.get("whole"))
+    if cut:
+        payload["moves"] = cut["payload"]
     made = None
     try:
         made = pr_review._checkout(proj, number, head)
@@ -82,7 +85,8 @@ def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
             proj.remove_worktree(made, head)
         return f"error: full read not posted: {exc}"
     record["full_read"] = {"task_id": out["task_id"], "files": files, "created_utc": _now(),
-                           **({"before": True} if before else {})}
+                           **({"before": True} if before else {}),
+                           **({"moves": cut["record"]} if cut else {})}
     if made:
         record["worktree"] = str(made)
         record.pop("worktree_removed_utc", None)
@@ -131,7 +135,8 @@ def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: P
         out = pr_review.review(board, proj.name, number, gh, require_checks=True,
                                full_read=True, hand_gate=proj.hand_check_blockers)
         if out.get("hand_waiting"):
-            return pr_hand_check.waiting_line(out["hand_waiting"], record["head"])
+            return pr_notify.hand_waiting(board, proj.name, number, record["head"],
+                                          out["hand_waiting"])
         out["full_read"]["settled"] = "posted"
         pr_review._save(path, out)
         return (f"posted: {out['review']['event']} at {record['head'][:12]} after full read "

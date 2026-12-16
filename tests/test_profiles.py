@@ -42,16 +42,16 @@ def sha(text: str) -> str:
 
 
 class HavneBytesTests(unittest.TestCase):
-    """What Havne's debates send, as shipped with v11.1; a move into a
+    """What Havne's debates send, as shipped with v11.2; a move into a
     profile must leave every value here as it is."""
 
     def test_the_prompts_are_unchanged(self):
-        self.assertEqual(reviewer_prompt.PROMPT_VERSION, "v11.1-critiques-feedback")
+        self.assertEqual(reviewer_prompt.PROMPT_VERSION, "v11.2-blocker-repro")
         self.assertEqual({name: sha(text) for name, text in (
             ("impl", config.REVIEWER_IMPL_PROMPT),
             ("header", config.REVIEWER_HEADER_PROMPT),
             ("engineer", reviewer_prompt.AUTO_ENGINEER_PROMPT))},
-            {"impl": "73b036503202f7d2", "header": "e8bafe94b3925d6c",
+            {"impl": "ffa20733c5194e4a", "header": "7977c4d7743d0b76",
              "engineer": "e33a6173c587ba59"})
 
     def test_the_layer_notes_are_unchanged(self):
@@ -65,8 +65,8 @@ class HavneBytesTests(unittest.TestCase):
         bridge = (TESTS.parent / "docs" / "fixtures" / "qttune_bridge_refactor.diff"
                   ).read_text(encoding="utf-8")
         for diff, mode, transcript, fingerprint in (
-                (QUOTED_DIFF, debate.MEASUREMENT_MODE, "ec33b1e0c20693c2", "bcd6a6e3937f992e"),
-                (bridge, debate.DEBATE_MODE, None, "8e76794ac4946aab")):
+                (QUOTED_DIFF, debate.MEASUREMENT_MODE, "ec33b1e0c20693c2", "bad8065c09f6503e"),
+                (bridge, debate.DEBATE_MODE, None, "49a40f48e3fd0bb9")):
             setup = debate._prepare(diff, "", False)
             with self.subTest(fingerprint):
                 self.assertEqual(debate._run_settings(setup, mode, 3, {})["prompt_fingerprint"],

@@ -1,0 +1,49 @@
+{
+ "agent_docs": ["AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "GEMINI.md"],
+ "agent_doc_max_lines": 150,
+ "docs_dir": "docs/",
+ "setup_docs": ["README.md", "CONTRIBUTING.md", "docs/usage.md", "docs/development.md", "docs/setup.md", "INSTALL.md"],
+ "setup_heading": "(?i)\\b(setup|set up|install(ing|ation)?|getting started|quick ?start|start here|build(ing)?)\\b",
+ "usage_docs": ["docs/usage.md", "USAGE.md", "docs/development.md", "CONTRIBUTING.md", "README.md"],
+ "entry_points": [
+  {"glob": "*.py", "contains": "^if __name__ == ['\"]__main__['\"]:"},
+  {"glob": "scripts/*.py", "contains": "^if __name__ == ['\"]__main__['\"]:"},
+  {"glob": "scripts/*.sh"},
+  {"glob": "scripts/*.ps1"},
+  {"glob": "**/__main__.py", "name": "folder"},
+  {"glob": "**/CMakeLists.txt", "pattern": "\\b(?:qt_)?add_executable\\(\\s*([A-Za-z][\\w.-]*)"}
+ ],
+ "entry_exclude": ["tests/**", "test/**", "tests_*/**", "third_party/**", "examples/**", "fuzz/**", "docs/**"],
+ "entry_skip_names": "^(test|bench|replay|fuzz)|_(fixture|test)$",
+ "test_commands": [
+  "\\bpython3? -m (unittest|pytest)\\b", "\\bpytest\\b", "\\bctest\\b", "\\b(npm|yarn|pnpm) (run )?test\\b",
+  "\\bcargo test\\b", "\\bgo test\\b", "\\bmake (test|check)\\b", "\\btox\\b",
+  "\\b(test|verify|check)[\\w-]*\\.(sh|ps1)\\b"
+ ],
+ "lint_configs": [
+  {"tool": "ruff", "files": ["ruff.toml", ".ruff.toml"]},
+  {"tool": "ruff", "files": ["pyproject.toml"], "contains": "^\\[tool\\.ruff"},
+  {"tool": "black", "files": ["pyproject.toml"], "contains": "^\\[tool\\.black"},
+  {"tool": "mypy", "files": ["mypy.ini", ".mypy.ini"]},
+  {"tool": "mypy", "files": ["pyproject.toml"], "contains": "^\\[tool\\.mypy"},
+  {"tool": "flake8", "files": [".flake8"]},
+  {"tool": "pylint", "files": [".pylintrc", "pylintrc"]},
+  {"tool": "clang-format", "files": [".clang-format"]},
+  {"tool": "clang-tidy", "files": [".clang-tidy"]},
+  {"tool": "eslint", "files": [".eslintrc", ".eslintrc.*", "eslint.config.*"]},
+  {"tool": "prettier", "files": [".prettierrc", ".prettierrc.*"]},
+  {"tool": "rustfmt", "files": ["rustfmt.toml", ".rustfmt.toml"]},
+  {"tool": "golangci-lint", "files": [".golangci.yml", ".golangci.yaml"]}
+ ],
+ "wiring": [".github/workflows/*.yml", ".github/workflows/*.yaml", ".pre-commit-config.yaml", ".githooks/*",
+            ".husky/*", "scripts/hooks/*", ".gitlab-ci.yml", "azure-pipelines.yml"],
+ "file_maps": ["docs/file-map.md", "docs/architecture.md", "ARCHITECTURE.md", "docs/ARCHITECTURE.md", "docs/codebase.md"],
+ "map_ignore": [],
+ "adr_layouts": [
+  {"index": "docs/decisions/README.md", "entries": "docs/decisions/*.md"},
+  {"index": "docs/adr/README.md", "entries": "docs/adr/*.md"},
+  {"index": "doc/adr/README.md", "entries": "doc/adr/*.md"}
+ ],
+ "adr_entry": "^#{1,3} +(?:ADR-?(\\d+)|(M-\\d+))\\b",
+ "adr_index_id": "\\((?:ADR-?)?(\\d{4})\\)|\\((M-\\d+)\\)|\\[ADR-?(\\d+)\\]"
+}

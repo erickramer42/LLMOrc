@@ -60,6 +60,33 @@ SCHEMA_LISTS = {
 # List items that carry no content ("blockers": ["None"]).
 _PLACEHOLDER_ITEMS = {"none", "n/a", "na", "null", "nil", "nothing", "-"}
 
+MAX_REPRO_COMMAND = 1_000
+MAX_REPRO_CWD = 300
+
+
+def normalize_repro(value) -> Optional[dict]:
+    """A blocker's repro as {command, cwd?}, or None when it is not an object with
+    a one-line command: a malformed repro is dropped, never a reason to
+    reject the blocker."""
+    if not isinstance(value, dict):
+        return None
+    command, cwd = value.get("command"), value.get("cwd")
+    if (not isinstance(command, str) or not command.strip() or len(command) > MAX_REPRO_COMMAND
+            or any(c in command for c in "\r\n\x00")):
+        return None
+    out = {"command": command.strip()}
+    if isinstance(cwd, str) and cwd.strip() and len(cwd) <= MAX_REPRO_CWD and "\x00" not in cwd:
+        out["cwd"] = cwd.strip()
+    return out
+
+
+def _without_repro(item) -> Tuple[object, Optional[dict]]:
+    """(the item without its repro, the repro normalized): a repro is never part of the
+    text the judge reads."""
+    if not isinstance(item, dict) or "repro" not in item:
+        return item, None
+    return {k: v for k, v in item.items() if k != "repro"}, normalize_repro(item["repro"])
+
 
 def _coerce_item(item) -> str:
     """One array entry as text. Models often emit objects such as
@@ -88,13 +115,21 @@ def _evidence(item) -> Optional[dict]:
             "assertion": _coerce_item(item.get("claim") or "")}
 
 
+def _evidence_with_repro(item, repro: Optional[dict]) -> Optional[dict]:
+    """_evidence, and the blocker's repro riding along unread by any check."""
+    found = _evidence(item)
+    return {**found, "repro": repro} if found and repro else found
+
+
 def normalize_agent_output(raw, role: str) -> Tuple[Optional[dict], Optional[str]]:
     """Validate a parsed agent reply against its role schema and coerce
     the arrays into lists of non-empty strings.
 
     For the reviewer, out["blocker_evidence"] holds each blocker's file,
     quote and claim, aligned with out["blockers"], for
-    demote_unverified_blockers and then demote_hedged_blockers.
+    demote_unverified_blockers and then demote_hedged_blockers; a
+    blocker's repro is taken out first, so every check reads the blocker
+    as it would without one, and rides in its evidence.
 
     Returns (normalized, None) on success, or (None, reason) when the reply
     cannot be judged. Callers must treat a reason as a failure (fail closed).
@@ -110,6 +145,7 @@ def normalize_agent_output(raw, role: str) -> Tuple[Optional[dict], Optional[str
     # Only normalization writes blocker_evidence; one the model supplied
     # would steer the guardrails (judge j7).
     out.pop("blocker_evidence", None)
+    out.pop("blocker_repros", None)
     for key in spec["required"] + spec["optional"]:
         if key not in out:
             continue
@@ -120,11 +156,15 @@ def normalize_agent_output(raw, role: str) -> Tuple[Optional[dict], Optional[str
             value = [value]
         elif not isinstance(value, list):
             return None, f"'{key}' is a {type(value).__name__}, expected a list"
-        kept = [(s, v) for s, v in ((_coerce_item(v), v) for v in value)
-                if s and s.lower().strip(" .") not in _PLACEHOLDER_ITEMS]
-        out[key] = [s for s, _ in kept]
+        repros = [None] * len(value)
         if role == "reviewer" and key == "blockers":
-            out["blocker_evidence"] = [_evidence(v) for _, v in kept]
+            split = [_without_repro(v) for v in value]
+            value, repros = [v for v, _ in split], [r for _, r in split]
+        kept = [(s, v, r) for (s, v), r in zip(((_coerce_item(v), v) for v in value), repros)
+                if s and s.lower().strip(" .") not in _PLACEHOLDER_ITEMS]
+        out[key] = [s for s, _, _ in kept]
+        if role == "reviewer" and key == "blockers":
+            out["blocker_evidence"] = [_evidence_with_repro(v, r) for _, v, r in kept]
     return out, None
 
 
@@ -187,7 +227,7 @@ def demote_hedged_blockers(agent_out: dict,
 
     out = dict(agent_out)
     evidence = out.pop("blocker_evidence", None) or []
-    kept, demoted = [], []
+    kept, demoted, repros = [], [], []
 
     for i, b in enumerate(out.get("blockers", []) or []):
         ev = evidence[i] if i < len(evidence) else None
@@ -195,6 +235,9 @@ def demote_hedged_blockers(agent_out: dict,
             demoted.append(b)
         else:
             kept.append(b)
+            repros.append((ev or {}).get("repro"))
+    if any(repros):
+        out["blocker_repros"] = repros
 
     if demoted:
         out["blockers"] = kept

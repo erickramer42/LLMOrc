@@ -25,6 +25,7 @@ from agent_tools.fix_pr_plan import (
 )
 from tasks import fix_pr_prompts as prompts
 from tasks import fix_pr_resolve as resolve
+from tasks import stop_writes
 
 INPUT_CAP = 16384
 MAX_MODEL_CALLS = 12
@@ -439,6 +440,7 @@ def _remote_head(r: Run, remote: str) -> str:
 def push(r: Run, github: str) -> str:
     """Pushes HEAD to the pull request's branch, no force: refused when the branch is in
     another repository or moved since the plan; the pushed sha, read back."""
+    stop_writes.check("fix-pr push", repo=github)
     f, remote = r.facts, r.cfg.get("remote", "origin")
     step = next(s for s in r.steps if s.rule == "push")
     if (f.head_repo or "").lower() != github.lower():

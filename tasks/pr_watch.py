@@ -11,19 +11,23 @@ from tasks import (
     pr_actions,
     pr_dismiss,
     pr_full_read,
-    pr_hand_check,
+    pr_labels,
     pr_lane,
     pr_notify,
+    pr_owner_approval,
     pr_pair,
     pr_reapprove,
+    pr_repro,
     pr_reread,
     pr_review,
     pr_settle,
     pr_verify,
+    stop_writes,
 )
 from tasks.board import CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError
 from tasks.pr_carry import NoCarry
 from tasks.pr_github import GitHub, NotGreen
+from tasks.pr_patch_id import PATCH_ID
 from tasks.pr_reapprove import NotEligible, Resolution
 from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
@@ -61,36 +65,48 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
                drafts: bool = False, fetch: bool = False,
-               steps: Optional[Dict[int, dict]] = None) -> List[str]:
+               steps: Optional[Dict[int, dict]] = None,
+               say: Callable[[List[str]], None] = lambda lines: None) -> List[str]:
     """One pass over the open pull requests: one line per pull request saying
     what was done or what it waits on, one per merged or closed pull request
     whose board work was withdrawn, then one per worktree pruned. With
     fetch, the heads and bases the clone lacks are fetched first. steps, when
-    given, gets each pull request's head, draft flag and step text."""
+    given, gets each pull request's head, draft flag and step text; say gets
+    each step's lines as the step ends, every line returned among them."""
     proj = pr_review.github_project(board, project)
     gh = gh or GitHub(proj.github)
     held = holds(board, project)
     pulls = gh.pulls()
-    lines = pr_review.fetch(proj, pulls) if fetch else []
+    lines: List[str] = []
+
+    def add(new: List[str]) -> None:
+        lines.extend(new)
+        say(new)
+    add(pr_review.fetch(proj, pulls) if fetch else [])
     for pull in pulls:
         try:
             step = _step(board, proj, gh, pull, held, drafts)
         except (TaskError, ProjectError) as exc:
             step = f"error: {exc}"
-        lines.append(f"#{pull['number']} {step}")
+        except stop_writes.WritesStopped as exc:
+            step = f"writes stopped: {exc}"
+        add([f"#{pull['number']} {step}"])
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
-    lines += _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
+    add(_withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls}))
+    add(_closed_labels(board, proj, gh))
     shadows(board, proj, pulls)
-    return lines + pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj)
+    add(repros(board, proj, pulls))
+    add(pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj))
+    return lines
 
 
-def _shadow_saver(path: Path, record: dict) -> Callable[[], None]:
-    """Writes the record's shadow entry into the record as it is on disk now,
+def _entry_saver(path: Path, record: dict, key: str = "shadow") -> Callable[[], None]:
+    """Writes the record's entry under key into the record as it is on disk now,
     so a shadow never undoes what another pass wrote meanwhile."""
     def save() -> None:
         fresh = json.loads(path.read_text(encoding="utf-8"))
-        pr_review._save(path, {**fresh, "shadow": record["shadow"]})
+        pr_review._save(path, {**fresh, key: record[key]})
     return save
 
 
@@ -112,7 +128,29 @@ def shadows(board: Board, proj: Project, pulls: List[dict],
         except (OSError, ValueError):
             continue
         if record.get("review") and (record.get("hosted") or {}).get("items"):
-            pr_verify.shadows_after(board, proj, record, _shadow_saver(path, record), left)
+            pr_verify.shadows_after(board, proj, record, _entry_saver(path, record), left)
+
+
+def repros(board: Board, proj: Project, pulls: List[dict],
+           clock: Callable[[], float] = time.monotonic) -> List[str]:
+    """After every pull request's step of a pass, the repro of each blocker a read of an open head
+    holds (ADR-0105), when the project's repro rule allows commands, within the rule's pass
+    budget; shadow only: no result changes a verdict, a hold or a post."""
+    if proj.repro is None:
+        return []
+    started, lines = clock(), []
+    for pull in pulls:
+        if clock() - started >= proj.repro.pass_s:
+            break
+        path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+        try:
+            record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError):
+            continue
+        if record.get("task_id"):
+            lines += [f"#{pull['number']} {line}" for line in
+                      pr_repro.step(board, proj, record, _entry_saver(path, record, "repro"), clock)]
+    return lines
 
 
 def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
@@ -131,12 +169,29 @@ def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = N
             step = _step(board, proj, gh, pull, held, drafts)
         except (TaskError, ProjectError) as exc:
             step = f"error: {exc}"
+        except stop_writes.WritesStopped as exc:
+            step = f"writes stopped: {exc}"
         lines.append(f"#{number} {step}")
     return lines + _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
 
 
+def _closed_labels(board: Board, proj: Project, gh: GitHub) -> List[str]:
+    try:
+        return pr_labels.closed(board, proj, gh)
+    except TaskError as exc:
+        return [f"error: labels on closed pull requests: {exc}"]
+    except stop_writes.WritesStopped as exc:
+        return [f"writes stopped: {exc}"]
+
+
 def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
           drafts: bool) -> str:
+    asked = pr_labels.handle(board, proj, gh, pull, held, drafts, hold)
+    return _step_after(board, proj, gh, pull, held, drafts) + asked
+
+
+def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
+                drafts: bool) -> str:
     number, head = pull["number"], pull["head"]
     gone = _withdraw_superseded(board, proj, number, head)
     after = f" (withdrew {', '.join(gone)})" if gone else ""
@@ -148,7 +203,15 @@ def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, s
         line = _next(board, proj, gh, number, head)
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
-    return line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
+    return (line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
+            + _signed(board, proj, gh, pull))
+
+
+def _signed(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
+    try:
+        return pr_owner_approval.step(board, proj, gh, pull)
+    except TaskError as exc:
+        return f"; owner approval not read: {exc}"
 
 
 def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
@@ -215,7 +278,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         out = pr_review.submit(board, proj.name, number, gh, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} ({exc})"
     if out.get("hand_waiting"):
-        return pr_hand_check.waiting_line(out["hand_waiting"], head)
+        return pr_notify.hand_waiting(board, proj.name, number, head, out["hand_waiting"])
     return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
 
 
@@ -278,6 +341,11 @@ def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -
     note = f" ({'; '.join(skipped)})" if skipped else ""
     try:
         out = pr_reapprove.reapprove(board, proj.name, number, gh)
+        if (out.get("carried") or {}).get("rule") == PATCH_ID:
+            what = ("reapproved" if out.get("reapproved_from")
+                    else f"{out['review']['event']} kept, no new read")
+            return (f"{what}: {head[:12]}, carried by patch-id from "
+                    f"{out['carried']['from'][:12]}" + _noted(out) + note)
         return (f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}"
                 + _noted(out) + note)
     except NotGreen as exc:

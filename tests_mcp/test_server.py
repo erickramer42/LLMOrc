@@ -152,7 +152,7 @@ class ToolTests(ServerTestCase):
         self.assertEqual(set(tools), {"review_diff", "cancel_review", "get_decision",
                                       "list_decisions", "verify_findings", "list_tasks",
                                       "claim_task", "submit_result", "rules_for_paths",
-                                      "new_worker_name"})
+                                      "new_worker_name", "stop_writes"})
         self.assertEqual(resources, {"index://info", "index://files", "index://types",
                                      "index://constants", "index://callsites"})
         self.assertEqual(templates, {"decision://{record_id}"})
@@ -615,6 +615,17 @@ class TaskToolTests(ServerTestCase):
         self.assertEqual(json.loads((self.records / "tasks" / f"{self.task_id}.json")
                                     .read_text(encoding="utf-8"))["claim"]["worker"], first)
 
+    def test_stop_writes_sets_and_clears_the_switch_in_the_records_directory(self):
+        on, status, project, off = self.calls(
+            ("stop_writes", {"mode": "on", "reason": "owner"}), ("stop_writes", {}),
+            ("stop_writes", {"mode": "on", "project": "havne"}), ("stop_writes", {"mode": "off"}))
+        self.assertFalse(on.is_error, on.content)
+        self.assertEqual(status.structured_content["switches"], ["STOP_WRITES: set (owner)"])
+        self.assertTrue((self.records / "STOP_WRITES.havne").is_file())
+        self.assertFalse((self.records / "STOP_WRITES").exists())
+        bad, = self.calls(("stop_writes", {"mode": "on", "project": "../x"}))
+        self.assertTrue(bad.is_error)
+
     def test_list_tasks_shows_a_hold_and_lists_for_the_worker_it_names(self):
         self.board.reserve(self.task_id, ["havne-sub-*"])
         own, named = self.calls(("list_tasks", {}),
@@ -682,6 +693,23 @@ class TaskToolTests(ServerTestCase):
                   (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
         note = [e for e in logged if e.get("tool") == "submit_result"][-1]["arguments"]["note"]
         self.assertEqual(set(note), {"sha256", "chars"})
+
+    def test_a_blocker_s_repro_is_taken_as_an_object_and_a_malformed_one_is_dropped_not_refused(self):
+        posted = [self.board.submit("large_diff_read", "demo", self.head,
+                                    {"base": self.base})["task_id"] for _ in range(2)]
+        blocker = {"finding": 0, "severity": "blocker", "file": "core/a.cpp",
+                   "quote": "void tick() { if (count < 10) count++; }",
+                   "claim": "tick() stops at 10 and nothing reports the dropped ticks.",
+                   "cause_file": "core/a.cpp", "cause": "int count = 0;"}
+        for task_id, repro, want in ((posted[0], {"command": "python --version", "cwd": "core"},
+                                      {"command": "python --version", "cwd": "core"}),
+                                     (posted[1], {"command": "a\nb"}, None)):
+            _, answered = self.calls(
+                ("claim_task", {"task_id": task_id}),
+                ("submit_result", {"task_id": task_id, "items": [dict(blocker, repro=repro)],
+                                   "note": "Read core/a.cpp (full)."}))
+            self.assertFalse(answered.is_error, answered.content[0].text if answered.content else "")
+            self.assertEqual(answered.structured_content["result"]["blockers"][0].get("repro"), want)
 
     def test_a_delta_read_answers_its_earlier_findings_by_index(self):
         earlier = [{"severity": "concern", "file": "core/a.cpp", "quote": "int count = 0;",

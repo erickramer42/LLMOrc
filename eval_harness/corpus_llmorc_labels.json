@@ -1,0 +1,263 @@
+{
+ "about": "Blind Opus labels of round-1 reviewer items on the corpus_llmorc fixtures (docs/fixtures/corpus_llmorc.json), each judged against its fixture's diff and the post_rev text of the files it changes. Keys: #n stored blocker, #en evidence-demoted, #hn hedge-demoted, numbered as eval_harness.corpus score lists them. Labeled for ADR-0002's fifty-fifth measurement (M-55, 25 records of 2026-12-15, the 9 retried included), each item by one headless call (headless, model opus, tools off) whose prompt held the item text, the fixture diff and the post_rev text of the changed files, and no run id, recall, known-bug list or other label; committed before corpus score ran.",
+ "classes": {
+  "real-defect": "valid: a real defect at the commit that is not a known bug of the fixture",
+  "invariant-elsewhere": "false: a check or invariant the claim says is missing is enforced elsewhere in the post-state",
+  "other-fp": "false: any other claim the post-state refutes"
+ },
+ "valid": [
+  "real-defect"
+ ],
+ "notes": {
+  "mapping": "The labeling call sees no known bug, so it answers defect or false (with a class). A defect is a known-bug id when its stated defect is the bug's defect, else real-defect. The one defect (round1_20261215_070233_17bfc0 #1) states that unlabeled_candidates goes negative when a sha is in both label lists; the known bug window_start_by_commit_time is the window start, so the item is real-defect. No item is credited to a known bug.",
+  "retried": "The 9 retried records are labeled too; corpus score leaves them out as excluded."
+ },
+ "records": {
+  "round1_20261215_050615_921c82": {
+   "fixture": "checks_rerun_0ddc342",
+   "labels": {}
+  },
+  "round1_20261215_052138_36a714": {
+   "fixture": "checks_rerun_0ddc342",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_052450_64e25f": {
+   "fixture": "checks_rerun_0ddc342",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "invariant-elsewhere"
+    ],
+    "#3": [
+     "other-fp"
+    ],
+    "#4": [
+     "invariant-elsewhere"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_053940_06f295": {
+   "fixture": "checks_rerun_0ddc342",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_054233_01229e": {
+   "fixture": "checks_rerun_0ddc342",
+   "labels": {}
+  },
+  "round1_20261215_054923_dd57ab": {
+   "fixture": "check_name_key_3567775",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_055014_fbe1de": {
+   "fixture": "check_name_key_3567775",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "other-fp"
+    ],
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_055148_f0569c": {
+   "fixture": "check_name_key_3567775",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_055452_062854": {
+   "fixture": "check_name_key_3567775",
+   "labels": {}
+  },
+  "round1_20261215_055522_220521": {
+   "fixture": "check_name_key_3567775",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#h1": [
+     "other-fp"
+    ],
+    "#h2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_055700_2ef5ef": {
+   "fixture": "job_finish_race_f0ffa5a",
+   "labels": {
+    "#1": [
+     "invariant-elsewhere"
+    ],
+    "#2": [
+     "invariant-elsewhere"
+    ],
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_055904_93a591": {
+   "fixture": "job_finish_race_f0ffa5a",
+   "labels": {
+    "#1": [
+     "invariant-elsewhere"
+    ],
+    "#e1": [
+     "invariant-elsewhere"
+    ],
+    "#e2": [
+     "invariant-elsewhere"
+    ]
+   }
+  },
+  "round1_20261215_060343_bf6bfc": {
+   "fixture": "job_finish_race_f0ffa5a",
+   "labels": {
+    "#1": [
+     "invariant-elsewhere"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_062019_5d84f9": {
+   "fixture": "job_finish_race_f0ffa5a",
+   "labels": {}
+  },
+  "round1_20261215_062132_0493f8": {
+   "fixture": "job_finish_race_f0ffa5a",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_062244_386cef": {
+   "fixture": "audit_after_response_b137430",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_063057_690d4e": {
+   "fixture": "audit_after_response_b137430",
+   "labels": {}
+  },
+  "round1_20261215_063508_ac3af5": {
+   "fixture": "audit_after_response_b137430",
+   "labels": {}
+  },
+  "round1_20261215_064500_dd285f": {
+   "fixture": "audit_after_response_b137430",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_064543_c31a25": {
+   "fixture": "audit_after_response_b137430",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_064804_e26ef8": {
+   "fixture": "escape_window_a7b04a3",
+   "labels": {}
+  },
+  "round1_20261215_070048_922554": {
+   "fixture": "escape_window_a7b04a3",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_070233_17bfc0": {
+   "fixture": "escape_window_a7b04a3",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_070606_20d46e": {
+   "fixture": "escape_window_a7b04a3",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261215_071841_8065f3": {
+   "fixture": "escape_window_a7b04a3",
+   "labels": {}
+  }
+ }
+}

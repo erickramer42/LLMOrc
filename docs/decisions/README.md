@@ -12,7 +12,7 @@ A decision is an entry in an area file under this folder. A new ADR is an entry 
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, and describes another codebase as a profile.
+How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile and scores a codebase's legibility to agents.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
@@ -23,10 +23,12 @@ How this repository records decisions, checks its comments and Markdown, lints i
 - Project Profiles (0016)
 - A Drafted Profile in One Command (0051)
 - Ruff Lints the Python in CI (0099)
+- One Switch Stops Every Outward Write (0103)
+- A Codebase's Legibility to Agents in Seven Pass or Fail Metrics (0109)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
-How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, and the local tribunal as a board worker reading shadow copies.
+How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, the local tribunal as a board worker reading shadow copies, and the bounds on a pr-watch pass.
 
 - A Scorecard Computed from the Stored Records (0068)
 - Computed Facts in the Reviewer's Pack, Off by Default (0069)
@@ -35,6 +37,8 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 - pr-watch Withdraws the Board Work of Merged and Closed Pull Requests (0062)
 - The Local Tribunal as a Board Worker, in Shadow (0055)
 - pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal (0056)
+- Pull Request Labels Ask pr-watch for a Read or a Hold (0101)
+- A pr-watch Pass Builds No Index, Logs Each Step, and Is Ended When Silent (0106)
 
 ## [Pull Request Review Flow](pr-reviews-flow.md)
 
@@ -56,6 +60,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - A Project That Forbids Comments Never Gets a Read That Asks for One (0087)
 - After the First Posted Review, Every Concern Is a Follow-Up (0092)
 - Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts (0093)
+- A Signed Comment Approves One Head (0108)
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
@@ -67,7 +72,7 @@ How `scripts/approve_at_green.py` approves a hand-checked head once its checks f
 - A Red Main Is Announced Once and Told Apart From the Author's Red (0082)
 - GitHub Webhook Events Run the Standalone Hooks, the Poll Is the Fallback (0085)
 - A Settled Comment Settles a Blocker With No Session Online, Only When Code Verifies It (0094)
-- An Approval Carries Across a Merge of Main (0095)
+- An Approval Carries Across a Merge of Main or a Rebase (0095)
 
 ## [MCP Server](mcp-server.md)
 
@@ -117,6 +122,7 @@ How a large pull request read is split into parts for a worker that reads in par
 - Split Parts Held for the Split Rule's Pattern (0033)
 - A Split Read's Later Parts Name the Always Files Once (0037)
 - A Pool Read Shows the Index Context Marked as Context (0076)
+- A Mostly-Moved Pull Request Is Read by Its Unmatched Lines (0102)
 
 ## [Task Board Workers](task-board-workers.md)
 
@@ -146,7 +152,8 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - A Fuzz Crash From CI's Artifact in About One Kilobyte (0083)
 - A Pull Request That Starts Conflicting With Main Gets Its Markdown Merged (0084)
 - Which Roadmap Follow-ups Probably Landed Already (0098)
-- Prune Removes Finished Worktrees and Branches by Their Pull Request (0101)
+- Prune Removes Finished Worktrees and Branches by Their Pull Request (0104)
+- One Line's History: Its Commit, Pull Request, Review, Cited ADRs and Later Commits (0107)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
@@ -190,6 +197,8 @@ The guardrails applied to findings that did not come from a debate (other review
 - Deterministic Gates on Stored Blockers (0090)
 - A Hosted Check of Each Stored Blocker, Off by Default (0091)
 - Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0097)
+- A Blocker May Carry a Repro the Board Runs at the Head, in Shadow (0105)
+- A Paid Multi-Step Job Keeps a Step Journal and Replays the Steps That Match (0110)
 
 ## [Measurements 1 to 12](measurements-01-12.md)
 
@@ -276,3 +285,4 @@ The review pipeline's measurements from M-55: each prediction as registered, the
 - A Python Reviewer Profile on This Repository's Own Bugs, Pilot (M-55)
 - Cheap Blocker Checkers in Shadow Beside the Hosted Check (M-56)
 - Addressed Text Never Lets a Blocker Decide (M-57)
+- An Executable Verifier on This Repository's Own Bugs, Pilot (M-58)

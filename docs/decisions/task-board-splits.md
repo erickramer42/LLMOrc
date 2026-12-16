@@ -147,5 +147,31 @@ the change touches from one that is only there for context.
 - **Unchanged.** The switch stays off by default; no measurement has shipped it (M-40: F1 and F4 caught 0 of 8 targets
   against 2 for the control). Turning it on for a pool read waits on a registered measurement.
 
-`POOL_PROMPT_VERSION` is `wp6`: a read with the switch on has a different prompt. `PROMPT_VERSION`, `PACK_FORMAT_VERSION`
+`POOL_PROMPT_VERSION` is `wp7`: a read with the switch on has a different prompt. `PROMPT_VERSION`, `PACK_FORMAT_VERSION`
 and `JUDGE_VERSION` are unchanged.
+
+## ADR-0102: A Mostly-Moved Pull Request Is Read by Its Unmatched Lines
+
+Status: Accepted
+Date: 2026-12-15
+
+The cap skipped a pull request of 9486 changed lines; the cut reads 2476 of them in 35 files.
+
+**The cut.** Over the cap, `tasks/pr_moves.py` runs `moves.find` on base to head and drops
+a changed line only when it is in a run of `min_block` (4) or more substantial lines (8
+characters) equal, line for line, to a run removed elsewhere, each removed line used once.
+Other lines stay as sub-hunks with 3 lines of context, a build file whole, and `context`
+(10) lines around each landing site (`tasks/board_moves.py`), numbered on both sides.
+
+**The cap and failure.** The read happens when the unmatched lines and the cut diff are
+within the cap. `"moves": false`, an unreadable or ambiguous range, diff or path, no moved
+line, a cut over the cap or an error in the cut keeps the skip, never an approval. The cut
+serves every read the raw cap skipped: pr-submit (a safety or abi pull request is a full read
+from the first), a merge's cold read, a resolution read and the full read pr-watch queues (a
+delta read's whole change, or the files read in part, matched among those files alone). A
+full read of a cut change is every unmatched line plus the moved-block record.
+
+**The record.** Each moved block (`from`, `to`, `lines`) is in the task's `diff.moved`, the
+result's `moved`, the record's `moves` (a full read's in its `full_read`, a merge's also in its
+digest) and the review's "Checked: moved unchanged" lines. A cut read is never split into
+parts. projects.json `moves`: `build_files`, `context`, `min_block`.

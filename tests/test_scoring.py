@@ -28,6 +28,8 @@ from eval_harness.probe import summarize  # noqa: E402
 from golden_tests import score_fixture  # noqa: E402
 from support import ENGINEER_CLEAN, GATE_LINE, REPLAY_DIFF, REVIEWER_CLEAN, ROUND1_DIFF, FakeResp, fake_ollama  # noqa: E402
 
+REPRO_PROMPT_GROWTH = 329
+
 # Eval scoring
 
 class EvalScoringTests(unittest.TestCase):
@@ -658,6 +660,10 @@ class RunawayTests(unittest.TestCase):
         if not path.exists():
             self.skipTest("record not present")
         record = json.loads(path.read_text(encoding="utf-8"))
+        record["metadata"].update(prompt_version=debate.PROMPT_VERSION,
+                                  prompt_fingerprint="49a40f48e3fd0bb9")
+        for call in record["outputs"]["round_history"][0]["telemetry"]["reviewer"]:
+            call["prompt_chars"] += REPRO_PROMPT_GROWTH
         loop = "Let me re-read the diff. " * 40
         runaway_reply = FakeResp("", done_reason="length", thinking=loop, eval_count=12288)
         with tempfile.TemporaryDirectory() as tmp, \
@@ -665,10 +671,12 @@ class RunawayTests(unittest.TestCase):
                                   if a == ("coach_artifacts",) else Path(*a)), \
                 fake_ollama(runaway_reply) as post, \
                 contextlib.redirect_stdout(io.StringIO()):
-            [out] = runaway.repro(str(path), 1, 1)
+            current = Path(tmp, "current.json")
+            current.write_text(json.dumps(record), encoding="utf-8")
+            [out] = runaway.repro(str(current), 1, 1)
             saved = json.loads(out.read_text(encoding="utf-8"))
         sent = post.call_args.kwargs["json"]
-        self.assertEqual(sum(len(m["content"]) for m in sent["messages"]), 33335)
+        self.assertEqual(sum(len(m["content"]) for m in sent["messages"]), 33335 + REPRO_PROMPT_GROWTH)
         self.assertEqual(sent["messages"][2]["content"], agent_client.JSON_CORRECTION)
         self.assertEqual(sent["options"]["temperature"], 0.05)
         self.assertEqual(saved["metadata"]["source_record"], record["metadata"]["debate_id"])

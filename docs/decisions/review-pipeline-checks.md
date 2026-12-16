@@ -140,3 +140,34 @@ The hosted check (ADR-0091) costs about $0.03 a blocker. Lumo costs nothing and 
 - **Versions.** Rows carry `sh1`. No prompt, template or judge changes: the hosted rows, the review and the local reader are as before, so `PROMPT_VERSION` and `JUDGE_VERSION` stay.
 
 **Costs.** With `local` on, a pass ends up to the shadow budget plus one blocker's calls later, which can push the next pass's posts back by as much, about a minute by default; the shadows unload the models they used when they end. Lumo reads a check per blocker on top of its reads. Whether a cheap route ships is a registered measurement's call, its prediction committed before the setting is turned on.
+
+## ADR-0105: A Blocker May Carry a Repro the Board Runs at the Head, in Shadow
+
+Status: Accepted
+Date: 2026-12-15
+
+A blocker is demonstrable when one command fails at the head because of its defect. A blocker may carry such a command; the board runs it and records whether it fails, so a later measurement can decide whether a passing repro predicts a false blocker. No result changes a verdict, a hold or a post, and a project with no `repro` rule runs nothing.
+
+**Decision.**
+
+- **Shape.** `repro` is `{command, cwd?}`: a one-line command and a folder relative to the repository root. It is optional on a blocker of `large_diff_read` (`ld12`; the board keeps `ld11`) and of the tribunal reviewer (prompt `v11.2-blocker-repro`, kept beside the blockers as `blocker_repros`; the pool's prompt is `wp7`). A malformed repro is dropped and the blocker stands as before. No check reads it, and the judge reads a blocker as if it had none, so `JUDGE_VERSION` stays; the tribunal worker sends it on with the blocker it reads back.
+- **Rule.** A project's `repro` in projects.json gives `allow` (command prefixes, matched by tokens), `build` (prefixes that also need a quiet GPU), `timeout_s` (120), `pass_s` (300, the runs one pr-watch pass starts) and `per_head` (5). A command that does not start with an allowed prefix, has shell syntax, or names a folder outside the repository is `refused` and never started. The allowlist bounds the entry points only: an allowed test command runs the pull request's own code, so it names what the project runs on any head.
+- **Runner.** `repro_runner.run(project, rule, head, command, cwd)` makes a worktree at the head, runs the argument list with no shell and removes the worktree, and gives `fails` (nonzero exit), `passes`, `timeout`, `refused` or `error`, with the exit, the last 4,000 characters of output, the wall time and `network`. It never raises. The environment drops secrets and the Python path, points proxies nowhere and hides the GPU; a Linux host with `unshare` also gives it no network (`netns`, else `env`). A build command runs inside the GPU guard of ADR-0088 without waiting, and a busy GPU is a `refused` with `retry`. M-58's verifier reuses it.
+- **pr-watch.** After a pass's steps, each open head's done reads give their blockers' repros, run once each under `per_head` and `pass_s`; an `error` or a busy refusal is tried at most three times. The rows are kept in the head's record under `repro` and appended to `worker_pool/<project>.repros.jsonl` beside the board; a failure in either is the entry's `error`.
+
+## ADR-0110: A Paid Multi-Step Job Keeps a Step Journal and Replays the Steps That Match
+
+Status: Accepted
+Date: 2026-12-15
+
+A corpus run is hundreds of samples and a debate with the hosted check is a call per blocker. A run the machine reaps (a restart, a low-memory kill, a GPU window closing) has finished some of those steps, and a rerun pays for them again.
+
+**Decision.**
+
+- **A journal of finished steps.** `step_journal.Journal(path)` is append-only JSON lines, each a step's name, its input hash and its value under a checksum, flushed to disk when the step ends. A step is replayed when a line with its name and input hash is there and the caller's check of the value accepts it; every other step runs. The journal is opt-in: `--journal <file>` on `eval_harness.round1`, `round2` and `corpus run`, and `LLMORCH_HOSTED_CHECK_JOURNAL` for a debate's hosted check. Without one nothing changes, and a rerun of a measurement without it still takes new samples.
+- **The hash is every input the step's model call depends on.** A measurement sample hashes the measure, `PROMPT_VERSION`, the profile's prompt version, `JUDGE_VERSION`, `PACK_FORMAT_VERSION`, both roles' models, `NUM_CTX`, `NUM_PREDICT`, the temperatures, the gates, the profile's reviewer, engineer, transcript and layer texts, the index file's bytes, the proposal, diff, context, header flag, corpus manifest and the sample's number, so a change to any of them is another step and no model output is replayed across it. A hosted check row hashes `HOSTED_CHECK_VERSION`, the command (which names the model), the system prompt with its diff and pack, and the finding's message.
+- **Fail closed.** A line that does not parse, lacks a field or fails its checksum, such as a write the reap cut off, is not read, so its step reruns. A kept sample must still find its record on disk with the bytes it was kept with. Only a clean step is kept: a sample with an agent failure or refused input, and a hosted row that is `failed`, `skipped` or `unverified`, run again.
+- **Replays cost nothing and say so.** A replayed sample prints `replayed`; a replayed hosted row carries `replayed`, zero calls, cost and seconds, and adds nothing to the run's spend.
+- **Versions.** No prompt, template or judge changes, so `PROMPT_VERSION` and `JUDGE_VERSION` stay.
+
+**Costs.** A journal file grows by one line a step and is deleted by hand. The hosted command's model is whatever the command names: a model chosen outside the command is not in the hash.

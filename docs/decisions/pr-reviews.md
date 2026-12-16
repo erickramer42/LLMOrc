@@ -1,6 +1,6 @@
 # Pull Request Reviews
 
-How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, and the local tribunal as a board worker reading shadow copies.
+How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, the local tribunal as a board worker reading shadow copies, and the bounds on a pr-watch pass.
 
 ## ADR-0068: A Scorecard Computed from the Stored Records
 
@@ -167,25 +167,21 @@ guardrails before anything counts as a blocker. Diverse redundancy is how a
 reliable result comes from unreliable parts. Its reads of new Havne diffs are
 also fresh samples, never tuned on.
 
-**The command.** `python -m tasks tribunal-worker --project NAME` runs one pass.
-It lists the project's open `large_diff_read` tasks held for a worker pattern
-starting with `tribunal` (posted with `--workers 'tribunal*'`), in the board's
-claim order. A read the tribunal's input check refuses (`debate.check_input`: no
-code, or a round-1 request over `NUM_CTX - NUM_PREDICT` tokens) is left
-unclaimed and listed with the reason. The first read that passes is claimed as
-`tribunal-<task id suffix>` and answered; one read per pass, since the GPU runs
-one debate at a time. The command exits 1 when the claim was released or
-refused.
+**The command.** `python -m tasks tribunal-worker --project NAME` runs one pass. It lists the
+project's open `large_diff_read` tasks held for a worker pattern starting with `tribunal` (posted
+with `--workers 'tribunal*'`), in the board's claim order. A read the tribunal's input check refuses
+(`debate.check_input`: no code, or a round-1 request over `NUM_CTX - NUM_PREDICT` tokens) is left
+unclaimed and listed with the reason. The first read that passes is claimed as `tribunal-<task id
+suffix>` and answered; one read per pass, since the GPU runs one debate at a time. The command exits
+1 when the claim was released or refused.
 
-**The index is the read's base.** A profile's committed index is built at one
-old commit, so a later diff's pack may describe other versions of the changed
-files. Before the input check the worker builds an index of the read's base
-commit without a model (`--index --no-llm`) from a detached worktree of the
-project's repository at the base, removed after, kept per commit under
-`tribunal/indexes/<base>.json` and reused; the input check and the debate read
-it. A read whose base cannot be indexed is left unclaimed with the reason and
-nothing is sent; no debate runs on the committed index. A profile with no index
-has no pack.
+**The index is the read's base.** A profile's committed index is built at one old commit, so a later
+diff's pack may describe other versions of the changed files. Before the input check the worker
+builds an index of the read's base commit without a model (`--index --no-llm`) from a detached
+worktree of the project's repository at the base, removed after, kept per commit under
+`tribunal/indexes/<base>.json` and reused; the input check and the debate read it. A read whose base
+cannot be indexed is left unclaimed with the reason and nothing is sent; no debate runs on the
+committed index. A profile with no index has no pack.
 
 **The debate.** `debate.run_debate` runs unchanged on the task's diff, no code
 context, the base index, the task's question as the proposal (else a fixed
@@ -235,19 +231,19 @@ off by default, and stays off for Havne until a measurement of the tribunal's
 reads is registered.
 
 **The copy.** With the switch on, each time pr-submit (and so pr-watch) posts a
-`large_diff_read` of a pull request head, it checks eligibility as the tribunal
-worker does: the base can be indexed without a model and the diff, with that
-index's pack, passes `debate.check_input`. An eligible read gets a copy with the
-same commit and payload, held for `tribunal*` and posted as `shadow-pr-<n>`; of
-a pair, side A's read is copied. A fresh read replacing a failed or withdrawn
-one at the same head keeps the copy already posted and posts none. A copy is not
-withdrawn when its pull request moves on; the tribunal worker reads copies one
-per pass. pr-watch builds an index of each new read's base once per base commit.
+`large_diff_read` of a pull request head, it posts a copy with the same commit and payload,
+held for `tribunal*` and posted as `shadow-pr-<n>`; of a pair, side A's read is copied. The
+tribunal worker checks eligibility as it takes a copy up (ADR-0106): the base can be indexed
+without a model and the diff, with that index's pack, passes `debate.check_input`; a copy
+that fails is withdrawn with the reason. A fresh read replacing a failed or withdrawn one at
+the same head keeps the copy already posted and posts none. A copy is not withdrawn when its
+pull request moves on; the worker reads copies one per pass and builds an index of each base
+once per base commit.
 
 **The record.** The pull request's record keeps a `tribunal_shadow` entry either
-way: the copy's task id or none, whether the read was eligible, why (the
-estimate against the limit, the input check's refusal, or the index error), and
-the time. pr-watch's line names the copy, or why there is none.
+way: the copy's task id or none, `eligible` null (checked later), why (the check
+deferred, or the error posting the copy), and the time. pr-watch's line names
+the copy, or why there is none.
 
 **Never part of the review.** The copy is not the record's read, its pair or any
 check, so the review neither waits for it nor takes its findings and its answer
@@ -256,24 +252,48 @@ is never posted to GitHub; it never sets a hold; the action list leaves it out
 claim on it never falls back to the pool, as only `pr-<n>` reads do; and its
 spend counts toward no per pull request flag.
 
-**Shadow readers.** A project's `shadow_readers` in projects.json lists worker
-patterns, such as `["tribunal*", "stdio*"]`, and replaces `tribunal_shadow`; naming
-both is a config error. Each head the pool reads gets one copy per pattern, with
-the read's commit and payload, held for that pattern and posted as `shadow-pr-<n>`.
-A tribunal pattern keeps the eligibility check above; any other pattern's copy is
-posted as the read is. A copy posted for this list is withdrawn when its pull request
-moves on to another head, and, while open or claimed, when pr-watch sees the pull
-request merged or closed (the reason names that, as for the read's own board work,
-ADR-0013), unlike the legacy switch's. The record's `shadow_copies`
-holds one entry per pattern: the pattern, the copy's task id or none, why, the
-check time, and, for a posted copy, `posted_utc`, so a measurement can hold a
-copy's answer to a window from its post (the Fiftieth Measurement's 24 hours).
-A fresh read at the same head keeps each copy already posted and retries a
-pattern with none. Everything under "Never part of the review" holds for each
-copy, and the pool's shadow-only mode counts a head as copied by a tribunal
-pattern's copy only. With `tribunal_shadow` true, behavior is as above, byte for
-byte, and the `tribunal_shadow` entry is the record's.
+**Shadow readers.** A project's `shadow_readers` in projects.json lists worker patterns, such as
+`["tribunal*", "stdio*"]`, and replaces `tribunal_shadow`; naming both is a config error. Each head
+the pool reads gets one copy per pattern, with the read's commit and payload, held for that pattern
+and posted as `shadow-pr-<n>`. A tribunal pattern's copy is checked by the worker as above; any other
+pattern's copy is posted as the read is. A copy posted for this list is withdrawn when its pull
+request moves on to another head, and, while open or claimed, when pr-watch sees the pull request
+merged or closed (the reason names that, as for the read's own board work, ADR-0013), unlike the
+legacy switch's. The record's `shadow_copies` holds one entry per pattern: the pattern, the copy's
+task id or none, why, the check time, and, for a posted copy, `posted_utc`, so a measurement can
+hold a copy's answer to a window from its post (the Fiftieth Measurement's 24 hours). A fresh read
+at the same head keeps each copy already posted and retries a pattern with none. Everything under
+"Never part of the review" holds for each copy, and the pool's shadow-only mode counts a head as
+copied by a tribunal pattern's copy only. With `tribunal_shadow` true, behavior is as above, byte
+for byte, and the `tribunal_shadow` entry is the record's.
 
-**Failures.** Any error while checking or posting the copy is logged, kept as
+**Failures.** Any error while posting the copy is logged, kept as
 the entry's `error`, named on pr-watch's line, and never stops the real read.
 The copies' answers stay unscored until a measurement is registered.
+
+## ADR-0101: Pull Request Labels Ask pr-watch for a Read or a Hold
+
+Status: Accepted
+Date: 2026-12-15
+
+An agent on a pull request can ask for a re-read or a hold without a session at this end: it sets a label, and pr-watch acts on its next pass, so no one has to relay a message. A label proves no identity, since the agents post under one shared account, so no label approves anything.
+
+- **Names.** A project's `pr_labels` in projects.json maps any of `reread`, `reread_full`, `hold` and `release` to a label name; each name is its own and none is `safety` or `abi`. Left out, no label is read.
+- **Acts.** `reread` posts a read of the open head at once, bypassing the settle wait (ADR-0024), by the plan's rule: a delta where one is due. `reread_full` forces a full read. A head with no record gets a read; a head whose read failed, was withdrawn or is unanswered gets a fresh one under `FRESH_READS` (ADR-0013); every other case is refused. `hold` sets a hold with the reason `label <name>`, `release` clears only a hold a label set (a hold by hand stays, and the comment says so), `hold` last when both are set. Every cap, budget and check of a read still applies, and nothing approves on failure.
+- **Refusals.** A read label on a held or draft pull request, a head not in the clone, a reviewed head, or a read still open or claimed is answered with the reason and taken off, with no read posted.
+- **One answer.** The label's action runs first, then one comment (`pr-watch, label <name> at <head>: <what was done>`), then the label comes off. What was done is kept in `pr_labels.json` beside the board until the label is gone, so a pass cut short, or a comment or removal that failed, finishes without a second read or a second comment; a failure leaves the label for the next pass. A label put on again later is a new request.
+- **Closed.** Each pass lists the closed and merged pull requests that still carry a configured label, comments once and takes it off.
+
+The poll sees a label within a pass; the webhook does not route `labeled` events. No prompt, kind, board or judge version changes.
+
+## ADR-0106: A pr-watch Pass Builds No Index, Logs Each Step, and Is Ended When Silent
+
+Status: Accepted
+Date: 2026-12-15
+
+A pass that built a base index for each new head's tribunal copy ran over 35 minutes under disk load, looked running to the health check and held every scheduled run and post behind it; a blocker waiting on a hand check sat unseen for over an hour and a half. So the pass does only bounded work, says where it is, and is ended when it goes quiet. No prompt, judge or index text changes: the debate reads the same index and diff.
+
+- **No index in the pass.** pr-watch posts a tribunal pattern's copy unchecked, the entry's `eligible` null (ADR-0056). The tribunal worker checks each held read as it takes it up, building the base index then; a shadow copy that fails is withdrawn with the reason, and a read anyone else posted stays open, as before. The pool's shadow-only mode counts a copy from its post until that withdrawal.
+- **Steps logged as they end; a silent pass ended.** The finished-task lines, then each pull request's line and each later step's lines go to the log as the step ends, each stamping `step_at` in the health file's running marker; the open reads, red items, notices and result follow at the end. A pass whose process lives with no step for `--silent-minutes` is silent, and the health check ends and reruns its scheduled task once (ADR-0013).
+- **Git is bounded.** Each git call through a project has a 300 s timeout; past it the process is killed and the call is a `ProjectError`, so the step logs an error line instead of hanging.
+- **Hand-check notice.** A pass that holds blockers for a hand check sends one line naming them to `notify.hand_check_inbox`, else `notify.inbox_file`, once per blocker and head (the noted store), from the first read's review or a full read's; a failed send, or one the stop-writes switch refuses (ADR-0103), is named in the pass's line and tried next pass.

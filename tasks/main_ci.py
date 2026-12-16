@@ -16,6 +16,9 @@ LOGGED_JOBS = 3
 LOG_TRIES = 3
 CATCH_UP = 5
 UNDECIDED = {"cancelled"}
+JOBS_CANCELLED = "jobs_cancelled"
+CANCELED_TWICE = "jobs_cancelled_twice"
+MARKS_KEPT = 200
 GREEN, RED = pr_ci.GREEN, pr_ci.RED
 
 
@@ -41,11 +44,14 @@ def commits(runs: List[dict]) -> List[Tuple[str, List[dict]]]:
 
 def verdict(newest: List[dict]) -> Optional[str]:
     """Red or green once every run finished; None while one runs, when one
-    was canceled (a later push cancels an earlier one's run) or none ran."""
+    was canceled (a later push cancels an earlier one's run), when no run
+    failed but one that failed had only canceled jobs, or none ran."""
     if not newest or any(r.get("status") != "completed" or r.get("conclusion") in UNDECIDED
                          for r in newest):
         return None
-    return RED if any(r.get("conclusion") not in PASSED_CHECKS for r in newest) else GREEN
+    if any(r.get("conclusion") not in PASSED_CHECKS | {JOBS_CANCELLED} for r in newest):
+        return RED
+    return None if any(r.get("conclusion") == JOBS_CANCELLED for r in newest) else GREEN
 
 
 def decide(runs: List[dict]) -> List[Tuple[str, str, List[dict]]]:
@@ -71,12 +77,38 @@ def streak(runs: List[dict]) -> Tuple[Optional[Tuple[str, str, List[dict]]], Opt
     return (decided[0], start(decided)) if decided else (None, None)
 
 
+def mark(gh: GitHub, state: dict, runs: List[dict]) -> List[dict]:
+    """The runs with each failed run whose jobs were all canceled concluded
+    JOBS_CANCELLED, or CANCELED_TWICE on a rerun's attempt (a job that hit its
+    timeout reads the same, so a repeat is red); a run whose jobs cannot be
+    read stays failed."""
+    seen = state.setdefault("jobs_cancelled", {})
+    out = []
+    for r in runs:
+        if r.get("status") == "completed" and r.get("conclusion") == "failure":
+            key = f"{r.get('id')}:{r.get('run_attempt') or 1}"
+            if key not in seen:
+                try:
+                    seen[key] = pr_ci.undecided([r], {r["id"]: gh.red_jobs(r["id"])})
+                except TaskError:
+                    seen[key] = None
+            if seen[key]:
+                twice = pr_ci.repeated([r])
+                r = {**r, "conclusion": CANCELED_TWICE if twice else JOBS_CANCELLED}
+        out.append(r)
+    for key in [k for k, v in seen.items() if v is None]:
+        del seen[key]
+    for old in list(seen)[:-MARKS_KEPT]:
+        del seen[old]
+    return out
+
+
 def red_jobs(gh: GitHub, newest: List[dict]) -> List[dict]:
     """The failed jobs of the runs that did not pass; a failed run with no
     failed job stands as {"name": "run <id> <conclusion>"}."""
     out = []
     for r in newest:
-        if r.get("conclusion") not in PASSED_CHECKS:
+        if r.get("conclusion") not in PASSED_CHECKS | {JOBS_CANCELLED}:
             out += gh.red_jobs(r["id"]) or [{"name": f"run {r['id']} {r.get('conclusion')}"}]
     return out
 
@@ -124,7 +156,8 @@ def red_text(gh: GitHub, sha: str, newest: List[dict], rerun: bool = False) -> T
         source = "a push with no pull request" + (f" ({title})" if title else "")
     jobs = red_jobs(gh, newest)
     lines, unread = excerpts(gh, jobs)
-    note = f", {infra_rerun.NOTE}" if rerun else ""
+    note = (f", {infra_rerun.NOTE}" if rerun else "") + (
+        ", jobs canceled twice" if any(r.get("conclusion") == CANCELED_TWICE for r in newest) else "")
     return (f"main red from {sha[:12]}, merged in {source}{note}: " + "; ".join(lines), unread,
             signature(jobs, lines))
 
@@ -248,11 +281,23 @@ def _rerun(gh: GitHub, state: dict, decided: list, i: int, where: Path) -> bool:
     return True
 
 
+def _rerun_cancelled(gh: GitHub, state: dict, runs: List[dict], marked: List[dict], where: Path) -> None:
+    """Reruns once the newest push's failed run that had only canceled jobs,
+    the case decide leaves out."""
+    top, now = commits(runs), dict(commits(marked))
+    if top and verdict(top[0][1]) == RED and verdict(now[top[0][0]]) is None:
+        _rerun(gh, state, [(top[0][0], RED, top[0][1])], 0, where)
+
+
 def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path], where: Path) -> List[str]:
     """Updates the state from main's runs and sends a line for each push
     decided since the last told, stopping at the first one unsent. A red push
     that failed on infrastructure alone is rerun once instead; its result is told
-    when it ends, whatever was told since."""
+    when it ends, whatever was told since. A failed run whose jobs were all
+    canceled is no red: it decides nothing."""
+    marked = mark(gh, state, runs)
+    _rerun_cancelled(gh, state, runs, marked, where)
+    runs = marked
     decided = decide(runs)
     if not decided:
         return []

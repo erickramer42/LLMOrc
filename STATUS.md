@@ -11,11 +11,11 @@ file in [file-map.md](docs/file-map.md).
 
 | | |
 |---|---|
-| Shipped prompt | `v11.1-critiques-feedback` (debate fingerprint `8e76794ac4946aab`) |
+| Shipped prompt | `v11.2-blocker-repro` (debate fingerprint `49a40f48e3fd0bb9`) |
 | Judge | `j15-addressed-never-decides`: input carrying text addressed to the reviewer ends in manual review whatever the blockers ([M-57](docs/decisions/measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)); the thread and claim gates on stored blockers are on by default and the vote is off ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) and its shadow checks on Lumo and the local model ([ADR-0097](docs/decisions/review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)) are off by default and on for Havne's pull request reads while M-54 and M-56 sample |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 1356 regression tests and 102 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 1496 regression tests and 102 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `dbf587d` on 2026-12-13: 200 pull requests read, 419 posted reviews (222 approve, 108 request changes, 89 comment), 75 blockers stored (10 refuted by hand, 53 dropped at a later head, 12 open at the last review), pool cost $534.24 over 201 reads ($2.66 each), median 20 minutes from first sight of a head to its first posted review (p90 149); escape candidates only: 17 later fix commits blame to 20 of the 61 merged pull requests the pool approved, unlabeled ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
@@ -30,9 +30,16 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **58th:** an executable verifier (build, affected tests, one probe
+  test by a worker) on this repository's 10 buggy heads and 10 clean
+  ones; ships as an approval gate at a catch rate of 0.4 with at most 1
+  false FAIL in 10; registered, verifier not built
+  ([M-58](docs/decisions/measurements-55-66.md#m-58-an-executable-verifier-on-this-repositorys-own-bugs-pilot)).
 - **55th:** a Python reviewer profile on this repository's own bugs,
   pilot: 5 fixtures holding 6 clear bugs, 5 runs each, reviewer only,
-  gates off; registered, not run
+  gates off; recorded 2026-12-15: 16 first-attempt runs, mean recall
+  0.000 (no-model ceiling 0.383), 1 of 22 stored blockers valid, none a
+  known bug; stop, option B not run
   ([M-55](docs/decisions/measurements-55-66.md#m-55-a-python-reviewer-profile-on-this-repositorys-own-bugs-pilot)).
 - **54th:** the hosted blocker check on pull request reads, live since
   2026-12-14: stops at 80 blockers, 2026-12-28 or $35; labels pending.
