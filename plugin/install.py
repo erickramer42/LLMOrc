@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from plugin import clients
 from tasks import profile_init
 from tasks.projects import REPO_ROOT, projects_path
 
@@ -99,23 +100,26 @@ def planned_files(spec: dict, root: Path, llmorch: str, project: str) -> Dict[Pa
     return out
 
 
-def _mcp_plan(path: Path, entry: dict) -> Tuple[Optional[dict], str]:
-    """The MCP file's new content (None: leave it) and what happens to the entry."""
-    if not path.exists():
-        return {"mcpServers": {"llmorch": entry}}, "created"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise InstallError(f"cannot read {path}: {exc}; fix or move it, then install again") from None
-    servers = data.get("mcpServers") if isinstance(data, dict) else None
-    if servers is None and isinstance(data, dict):
-        servers = data.setdefault("mcpServers", {})
-    if not isinstance(servers, dict):
-        raise InstallError(f"{path} has an mcpServers that is not an object")
-    if "llmorch" in servers:
-        return None, "unchanged" if servers["llmorch"] == entry else "kept"
-    servers["llmorch"] = entry
-    return data, "updated"
+def chosen_clients(spec: dict, names: Optional[List[str]]) -> List[str]:
+    """The clients to install into: the named ones in order, else the manifest's defaults."""
+    names = list(dict.fromkeys(names or spec["install"]["default_clients"]))
+    unknown = [n for n in names if n not in spec["clients"]]
+    if unknown:
+        raise UsageError(f"unknown client {', '.join(unknown)}; known: {', '.join(sorted(spec['clients']))}")
+    return names
+
+
+def _client_plans(spec: dict, root: Path, names: List[str], entry: dict) -> Dict[str, Tuple[Path, Optional[str], str]]:
+    out = {}
+    for name in names:
+        client = spec["clients"][name]
+        path = root / client["file"]
+        try:
+            text, state = clients.plan(client, path, clients.entry_for(client, entry))
+        except clients.ConfigError as exc:
+            raise InstallError(str(exc)) from None
+        out[name] = (path, text, state)
+    return out
 
 
 def _write(path: Path, text: str) -> None:
@@ -155,24 +159,25 @@ def _profile(root: Path, name: Optional[str], projects_file: Path,
 
 
 def install(repo: str, name: Optional[str] = None, projects_file: Optional[Path] = None,
-            profiles_dir: Optional[Path] = None) -> dict:
+            profiles_dir: Optional[Path] = None, client_names: Optional[List[str]] = None) -> dict:
     """Names the repository in projects.json (drafting its profile when no entry names it), then
-    writes each skill and the MCP entry that is missing; keeps every file and entry that exists."""
+    writes each skill and each client's MCP entry that is missing; keeps every file and entry that exists."""
     root = git_root(repo)
     projects_file = Path(projects_file or projects_path()).resolve()
     spec = manifest()
-    mcp_file = root / spec["install"]["mcp_file"]
+    names = chosen_clients(spec, client_names)
     llmorch = _relative(REPO_ROOT, root)
     probe = existing_entry(read_projects(projects_file), root, projects_file) or name or default_name(root)
-    _mcp_plan(mcp_file, mcp_entry(spec, llmorch, probe, projects_file))
+    _client_plans(spec, root, names, mcp_entry(spec, llmorch, probe, projects_file))
     project, entry = _profile(root, name, projects_file, profiles_dir)
-    data, mcp_state = _mcp_plan(mcp_file, mcp_entry(spec, llmorch, project, projects_file))
+    plans = _client_plans(spec, root, names, mcp_entry(spec, llmorch, project, projects_file))
     files = _place(planned_files(spec, root, llmorch, project), root)
-    if data is not None:
-        _write(mcp_file, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    for path, text, _ in plans.values():
+        if text is not None:
+            _write(path, text)
+    mcp = {n: {"file": path.relative_to(root).as_posix(), "llmorch": state} for n, (path, _, state) in plans.items()}
     return {"repo": root.as_posix(), "project": project, "projects_file": projects_file.as_posix(),
-            **entry, "skills": files, "mcp": {"file": mcp_file.relative_to(root).as_posix(), "llmorch": mcp_state},
-            "next": next_step(project, llmorch, entry.get("edit") or [])}
+            **entry, "skills": files, "mcp": mcp, "next": next_step(project, llmorch, entry.get("edit") or [])}
 
 
 def next_step(project: str, llmorch: str, edit: List[str]) -> str:

@@ -19,6 +19,8 @@ def parser() -> argparse.ArgumentParser:
                                        "its skills and MCP entry; keeps every entry and file that exists")
     i.add_argument("repo", help="the target git repository")
     i.add_argument("--name", help="the project name (default: the repository folder's name)")
+    i.add_argument("--client", action="append", help="a client whose MCP config gets the llmorch entry; repeat or "
+                   "separate with commas (default: mcp-json); see the manifest's clients table")
     i.add_argument("--projects-file", type=Path, help="the projects.json to write (default: this checkout's)")
     c = sub.add_parser("check", help="Run the installed skills' commands and the installed MCP entry on a "
                                      "fixture, no model")
@@ -31,7 +33,8 @@ def main(argv=None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "install":
-            answer = install.install(args.repo, args.name, args.projects_file)
+            answer = install.install(args.repo, args.name, args.projects_file,
+                                    client_names=[c for a in args.client or [] for c in a.split(",") if c])
         else:
             from plugin import check
             try:

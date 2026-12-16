@@ -7,9 +7,9 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
-from plugin import install
+from plugin import clients, install
 
 FIXTURE = install.PLUGIN_DIR / "check_fixture.json"
 SHELL_COMMAND = re.compile(r"^\s*python (\S+/agent_tools) ([a-z][a-z-]*)", re.MULTILINE)
@@ -52,15 +52,23 @@ def run_shell(root: Path, argv: List[str]) -> str:
     return argv[2]
 
 
-def mcp_entry(root: Path, spec: dict) -> dict:
-    path = root / spec["install"]["mcp_file"]
-    try:
-        entry = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["llmorch"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise CheckFailed(f"no llmorch entry in {path.name}: {exc!r}; run the install") from None
-    if entry.get("type", "stdio") != "stdio" or not entry.get("command"):
-        raise CheckFailed(f"the llmorch entry in {path.name} is not a stdio command")
-    return entry
+def client_entries(root: Path, spec: dict) -> Dict[str, dict]:
+    """The llmorch entry of each client whose config file holds one, as the install wrote it."""
+    found = {}
+    for name, client in spec["clients"].items():
+        try:
+            entry = clients.read_entry(client, root / client["file"])
+        except clients.ConfigError as exc:
+            raise CheckFailed(str(exc)) from None
+        if entry is None:
+            continue
+        if entry.get("type", "stdio") != "stdio" or not entry.get("command"):
+            raise CheckFailed(f"the llmorch entry in {client['file']} is not a stdio command")
+        found[name] = entry
+    if not found:
+        files = ", ".join(c["file"] for c in spec["clients"].values())
+        raise CheckFailed(f"no llmorch entry in any of {files}; run the install")
+    return found
 
 
 def expect(fixture: dict, answer: dict) -> List[str]:
@@ -98,20 +106,24 @@ def check(repo: str, project: Optional[str] = None, fixture_path: Path = FIXTURE
     root = install.git_root(repo)
     spec = install.manifest()
     texts = [p.read_text(encoding="utf-8") for p in installed_skills(root, spec)]
-    entry = mcp_entry(root, spec)
-    project = project or _project(root, entry)
+    entries = client_entries(root, spec)
+    project = project or _project(root, next(iter(entries.values())))
     shell = [run_shell(root, argv) for argv in shell_commands(texts)]
     fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
-    try:
-        got = anyio.run(_session, entry, root, project, fixture)
-    except CheckFailed:
-        raise
-    except Exception as exc:
-        raise CheckFailed(f"the MCP entry: {type(exc).__name__}: {exc}") from None
-    wrong = expect(fixture, got["verify"])
-    if wrong:
-        raise CheckFailed("verify_findings on the fixture: " + "; ".join(wrong))
-    return {"repo": root.as_posix(), "project": project, "shell": shell, "mcp_tools": got["tools"],
+    sessions = {}
+    for name, entry in entries.items():
+        try:
+            sessions[name] = anyio.run(_session, entry, root, project, fixture)
+        except CheckFailed:
+            raise
+        except Exception as exc:
+            raise CheckFailed(f"the {name} MCP entry: {type(exc).__name__}: {exc}") from None
+        wrong = expect(fixture, sessions[name]["verify"])
+        if wrong:
+            raise CheckFailed(f"verify_findings on the fixture through the {name} entry: " + "; ".join(wrong))
+    got = next(iter(sessions.values()))
+    return {"repo": root.as_posix(), "project": project, "shell": shell,
+            "mcp_tools": {n: s["tools"] for n, s in sessions.items()},
             "verify": got["verify"]["counts"], "unmatched": got["rules"].get("unmatched", [])}
 
 

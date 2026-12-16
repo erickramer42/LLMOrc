@@ -16,5 +16,10 @@
     "llmorch": {"type": "stdio", "command": "python", "args": ["{llmorch}/mcp_server"]}
   },
   "shell": ["python", "{llmorch}/agent_tools"],
-  "install": {"skills_dirs": [".agents/skills", ".claude/skills"], "mcp_file": ".mcp.json"}
+  "clients": {
+    "mcp-json": {"file": ".mcp.json", "format": "json", "type": true},
+    "gemini-settings": {"file": ".gemini/settings.json", "format": "json", "type": false},
+    "codex-toml": {"file": ".codex/config.toml", "format": "toml", "type": false}
+  },
+  "install": {"skills_dirs": [".agents/skills", ".claude/skills"], "default_clients": ["mcp-json"]}
 }
