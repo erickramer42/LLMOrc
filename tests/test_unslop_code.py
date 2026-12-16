@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+import warnings
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -97,6 +98,13 @@ class CodePatterns(unittest.TestCase):
         self.assertEqual([r for _, r in found(".hpp", text)], [S])
         self.assertEqual(found(".txt", text), [])
         self.assertEqual(found(".py", "def broken(:\n    pass\n"), [])
+
+    def test_a_bad_escape_in_the_source_prints_no_warning(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            hits = unslop_code.scan(".py", 'x = "\\m"\ntry:\n    f()\nexcept:\n    pass\n')
+        self.assertEqual(caught, [])
+        self.assertEqual([h.rule for h in hits], [S])
 
     def test_prose_words(self):
         for name, (text, want) in SLOP.items():

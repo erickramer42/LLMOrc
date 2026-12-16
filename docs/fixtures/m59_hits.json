@@ -1,0 +1,155 @@
+[
+ {
+  "id": "havne:80cfbbb1ba34:core/src/dvi_setup.cpp:341:forwarding-wrapper",
+  "project": "havne",
+  "commit": "80cfbbb1ba349c2d50c12319f19fa2e72a64c075",
+  "file": "core/src/dvi_setup.cpp",
+  "line": 341,
+  "rule": "forwarding-wrapper",
+  "lang": "cpp",
+  "text": "ecuio_status_t set_channel_filters(transport* t)",
+  "context": [
+   "}",
+   "",
+   "ecuio_status_t set_channel_filters(transport* t)",
+   "{",
+   "    return set_filters(t);"
+  ]
+ },
+ {
+  "id": "havne:e41bdd6b65f2:scripts/diff_cover.py:129:debug-print",
+  "project": "havne",
+  "commit": "e41bdd6b65f2f5daa1201408c5728289a37ea7c1",
+  "file": "scripts/diff_cover.py",
+  "line": 129,
+  "rule": "debug-print",
+  "lang": "py",
+  "text": "print(f\"::{level} file={path},line={lines[0]}::changed lines no test ran: {spans(lines)}\")",
+  "context": [
+   "    level = \"warning\" if a.warn_only else \"error\"",
+   "    for path, lines in missed.items():",
+   "        print(f\"::{level} file={path},line={lines[0]}::changed lines no test ran: {spans(lines)}\")",
+   "    if coverable == 0:",
+   "        print(\"no changed product line is measured by these reports\")"
+  ]
+ },
+ {
+  "id": "havne:8ac4025589d3:core/src/request_engine_table.cpp:55:swallowed-exception",
+  "project": "havne",
+  "commit": "8ac4025589d3081cc5163019619527b95186d015",
+  "file": "core/src/request_engine_table.cpp",
+  "line": 55,
+  "rule": "swallowed-exception",
+  "lang": "cpp",
+  "text": "} catch (...) {",
+  "context": [
+   "        e->marks.assign(room, 0);",
+   "        e->asked_us.assign(room, 0);",
+   "    } catch (...) {",
+   "        *e = ecuio_request_engine{};",
+   "        return false;"
+  ]
+ },
+ {
+  "id": "havne:8ac4025589d3:core/src/request_engine_table.cpp:249:swallowed-exception",
+  "project": "havne",
+  "commit": "8ac4025589d3081cc5163019619527b95186d015",
+  "file": "core/src/request_engine_table.cpp",
+  "line": 249,
+  "rule": "swallowed-exception",
+  "lang": "cpp",
+  "text": "} catch (...) {",
+  "context": [
+   "            rows[i] = out->total++;",
+   "        }",
+   "    } catch (...) {",
+   "        return ecuio_plan_result::out_of_memory;",
+   "    }"
+  ]
+ },
+ {
+  "id": "havne:7076b075834f:scripts/mut_gate.py:63:forwarding-wrapper",
+  "project": "havne",
+  "commit": "7076b075834ff1d20fb2aa45d141e7cfe52a87fe",
+  "file": "scripts/mut_gate.py",
+  "line": 63,
+  "rule": "forwarding-wrapper",
+  "lang": "py",
+  "text": "def suites(text):",
+  "context": [
+   "",
+   "",
+   "def suites(text):",
+   "    return SUITE.findall(text)",
+   ""
+  ]
+ },
+ {
+  "id": "havne:7076b075834f:scripts/mut_gate.py:113:debug-print",
+  "project": "havne",
+  "commit": "7076b075834ff1d20fb2aa45d141e7cfe52a87fe",
+  "file": "scripts/mut_gate.py",
+  "line": 113,
+  "rule": "debug-print",
+  "lang": "py",
+  "text": "print(f\"::warning file={p['file']},line={p['line']}::past the gate's cap of {a.cap} lines: not mutated\")",
+  "context": [
+   "    print(f\"{len(plan)} changed core lines to mutate in {len({p['file'] for p in plan})} files\")",
+   "    for p in over:",
+   "        print(f\"::warning file={p['file']},line={p['line']}::past the gate's cap of {a.cap} lines: not mutated\")",
+   "    return 0",
+   ""
+  ]
+ },
+ {
+  "id": "havne:7076b075834f:scripts/mut_gate.py:145:debug-print",
+  "project": "havne",
+  "commit": "7076b075834ff1d20fb2aa45d141e7cfe52a87fe",
+  "file": "scripts/mut_gate.py",
+  "line": 145,
+  "rule": "debug-print",
+  "lang": "py",
+  "text": "print(f\"::warning file={p['file']},line={p['line']}::not judged inside the gate's time cap\")",
+  "context": [
+   "    survived, unjudged = verdicts(plan, res)",
+   "    for p in unjudged:",
+   "        print(f\"::warning file={p['file']},line={p['line']}::not judged inside the gate's time cap\")",
+   "    for p, e in survived:",
+   "        why = survival_reason(p, e)"
+  ]
+ },
+ {
+  "id": "havne:7076b075834f:scripts/mut_gate.py:148:debug-print",
+  "project": "havne",
+  "commit": "7076b075834ff1d20fb2aa45d141e7cfe52a87fe",
+  "file": "scripts/mut_gate.py",
+  "line": 148,
+  "rule": "debug-print",
+  "lang": "py",
+  "text": "print(f\"::error file={p['file']},line={p['line']}::surviving mutant ({why}): {e['mutant']}\")",
+  "context": [
+   "    for p, e in survived:",
+   "        why = survival_reason(p, e)",
+   "        print(f\"::error file={p['file']},line={p['line']}::surviving mutant ({why}): {e['mutant']}\")",
+   "        print(f\"SURVIVED {p['file']}:{p['line']}: {e['mutant']}\")",
+   "    print(f\"{len(plan)} lines planned, {len(plan) - len(unjudged)} judged, {len(survived)} survived\")"
+  ]
+ },
+ {
+  "id": "llmorc:8eb2f2aaeb36:step_journal.py:63:swallowed-exception",
+  "project": "llmorc",
+  "commit": "8eb2f2aaeb36b3ab8e0683972ecd932844ef4c2a",
+  "file": "step_journal.py",
+  "line": 63,
+  "rule": "swallowed-exception",
+  "lang": "py",
+  "text": "except Exception:  # noqa: BLE001",
+  "context": [
+   "        try:",
+   "            return value if valid is None or valid(value) else None",
+   "        except Exception:  # noqa: BLE001",
+   "            return None",
+   ""
+  ]
+ }
+]

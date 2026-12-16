@@ -1,7 +1,7 @@
 """Generated-text tells in the lines a git range adds: code patterns by extension, prose words in docs and commit messages; no model."""
 
 from pathlib import PurePosixPath
-from typing import Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Dict, FrozenSet, List, NamedTuple, Optional, Set, Tuple
 
 from agent_tools import affected, moves, prose_tells, unslop_code, where
 from agent_tools.unslop_common import FIX as CODE_FIX
@@ -9,7 +9,7 @@ from agent_tools.unslop_common import FIX as CODE_FIX
 PROSE = "slop-word"
 FIX = {**CODE_FIX, PROSE: prose_tells.SLOP_FIX}
 RULES = unslop_code.RULES + (PROSE,)
-SHIPPED = frozenset((rule, lang) for rule in unslop_code.RULES for lang in unslop_code.LANGUAGES)
+SHIPPED: FrozenSet[Tuple[str, str]] = frozenset()
 PROSE_EXT = (".md",)
 
 

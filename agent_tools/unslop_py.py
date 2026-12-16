@@ -3,6 +3,7 @@
 import ast
 import io
 import tokenize
+import warnings
 from typing import List, Optional, Tuple
 
 from agent_tools.unslop_common import (
@@ -111,7 +112,9 @@ def _forwards(fn: ast.AST) -> bool:
 def scan(text: str) -> List[Found]:
     out = comment_hits(text, comments(text))
     try:
-        tree = ast.parse(text)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return out
     for node in ast.walk(tree):

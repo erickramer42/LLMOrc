@@ -1,0 +1,416 @@
+[
+ {
+  "project": "havne",
+  "ref": "origin/main",
+  "ref_sha": "92241c6c3055d8e435bb9f26869e580f6c57d5f0",
+  "commits": [
+   {
+    "sha": "92241c6c3055d8e435bb9f26869e580f6c57d5f0",
+    "subject": "fix(core): close an abort past the burst like a clean dump, wait out a pending 78 at the close and judge an unanswered clear by its re-read (#338)"
+   },
+   {
+    "sha": "5140de458889e421ae19c46d59b379c09d3ab0dc",
+    "subject": "fix(core): place a recovery by its journal's map binding DID whatever its role (#339)"
+   },
+   {
+    "sha": "05992cc69ca3eee7ecaecd0cd2c07add9888e4e5",
+    "subject": "test(cli): cut usage, golden, layout and line cases the other cases cover (#346)"
+   },
+   {
+    "sha": "bf110712ffc4ac6f1b0831a1c2a568f8c397f9b3",
+    "subject": "ci(mutation): pick a changed line's suites from a generated source-to-suite map (#343)"
+   },
+   {
+    "sha": "80cfbbb1ba349c2d50c12319f19fa2e72a64c075",
+    "subject": "fix(core): wait for ATZ's banner and probe every module on dvi://, and await a bound rfcomm port's connect (#342)"
+   },
+   {
+    "sha": "17d7d3185d027e77ddaa5c24349731467534e036",
+    "subject": "ci(tsan): make core-tsan blocking after fixing the two test-side races (#341)"
+   },
+   {
+    "sha": "1ae4fcf7d755eb95d1724d10d5b7c42206ed7601",
+    "subject": "fix(core): read nothing of an ended run in the worker's pass (#340)"
+   },
+   {
+    "sha": "e41bdd6b65f2f5daa1201408c5728289a37ea7c1",
+    "subject": "ci(gates): add a changed-line coverage gate and move ThreadSanitizer into CI (#336)"
+   },
+   {
+    "sha": "a33adb2b794e056a1908e8f3398785856e5be4d3",
+    "subject": "fix(core): match a restore's copy by the memory map's binding DID whatever its role (#332)"
+   },
+   {
+    "sha": "5102e05e547a4184cf32283d68323f078684eae4",
+    "subject": "docs(plugins): add the plugin authoring guide, generate the CLI and manifest references and merge the Apple notes into the mobile page (#334)"
+   },
+   {
+    "sha": "bb903524e48c81e2f6e139f485d01eb1a92c011a",
+    "subject": "fix(core): tell a held end to keep the ignition on and recover now (#331)"
+   },
+   {
+    "sha": "e695ba8c1fb64cb05b596e275196a7b2a50034e5",
+    "subject": "test(j2534): match each channel's writes by id in the adoption routing case (#333)"
+   },
+   {
+    "sha": "35a6c03d47c062ad634316b7940632865f7b7de1",
+    "subject": "fix(core): hold a helper's start to its whole download (#330)"
+   },
+   {
+    "sha": "42d4ba84a6fb987bf729a34da6e42191c614c6ad",
+    "subject": "ci(docs): refuse a change without its doc, run the how-tos and list what no doc covers (#329)"
+   },
+   {
+    "sha": "2b8b90cb0b1a831e314751c4b46bdbca8489d968",
+    "subject": "refactor(app): make the picker's type and request helpers private and resolve a junctioned coverage tree (#328)"
+   },
+   {
+    "sha": "ee8aca1bc4e419eace16df221c9a1b1f73862728",
+    "subject": "refactor(app): reuse the bridge text's hex and refusal helpers in the operation list and read-once (#327)"
+   },
+   {
+    "sha": "9145b863361099c5d26c0b103e1bb7b5625a5769",
+    "subject": "feat(core): add dvi:// to read an OBDX Pro through its DVI frames from ELM327 mode (#323)"
+   },
+   {
+    "sha": "8ac4025589d3081cc5163019619527b95186d015",
+    "subject": "refactor(core): move the diagnostics, discovery and table function bodies from the engine's headers to .cpp files (#325)"
+   },
+   {
+    "sha": "a564e710eaf905856e6009a3d08c65a4591f9ca9",
+    "subject": "refactor(core): move the request cycle's function bodies from the engine's headers to .cpp files (#322)"
+   },
+   {
+    "sha": "23c89d757d2133b52be8f64c6a30231e80d980a4",
+    "subject": "refactor(app): read an elm327:// stream's link through one exact-case helper, as core does (#324)"
+   },
+   {
+    "sha": "1cdc84382643c7b812fc8ed21c18be449aecf95f",
+    "subject": "refactor(core): guard the session's focus by a monitor that clang checks (#321)"
+   },
+   {
+    "sha": "f2ab4e3d18a90dc5f92bace8789a981a4fe6aed3",
+    "subject": "refactor(core): guard the session's listeners and condition states by monitors that clang checks (#320)"
+   },
+   {
+    "sha": "7076b075834ff1d20fb2aa45d141e7cfe52a87fe",
+    "subject": "ci(mutants): fail a safety pull request on a surviving mutant of its changed core lines (#319)"
+   },
+   {
+    "sha": "9006a43fb9ee7e92ddd2e617428bd41504a540d1",
+    "subject": "refactor(core): run the J2534, ELM327 and SocketCAN workers through one service turn (#318)"
+   },
+   {
+    "sha": "403fc636386f884afa554ed78c39d064b34fbab8",
+    "subject": "refactor(core): judge a negative reply through one uds_ids.h and map every run and flash end by name (#315)"
+   },
+   {
+    "sha": "76bd2ebcf3dc25cfbd9b29828d94abf299e72807",
+    "subject": "refactor(core): wake the J2534 and ELM327 workers' waits at the stop by an event (#317)"
+   },
+   {
+    "sha": "51d87c03f630c801350edf91f5b2b0ce69e25efd",
+    "subject": "fix(core): count a functional plan clear per module and send a keyed-off module no session change (#313)"
+   },
+   {
+    "sha": "f1ae86bb78854a3df2a7437befd831fd6e7ceb73",
+    "subject": "fix(tests): keep a late ELM327 answer for the next window in the late-answer case (#316)"
+   },
+   {
+    "sha": "18ccf2f1f8caf65db0207fde8d72e0ed792bf191",
+    "subject": "refactor(core): keep one set of OS and errno words for files and the recorder (#311)"
+   },
+   {
+    "sha": "abcfe7da6d0361c3b9193473226e36fdf80d4064",
+    "subject": "fix(core): shorten the three-role identity refusal so it fits its words whole (#314)"
+   },
+   {
+    "sha": "294edb51a60c122bf9d8b4f542e43451373a5527",
+    "subject": "refactor(core): store each test hook as one pair and build the test seams into test trees only (#312)"
+   },
+   {
+    "sha": "aeb475bd3f283fa9fe4f05d2fd9ebecdd1cb7e86",
+    "subject": "fix(app): drop the synchronous connect that blocked the GUI thread on the consent worker (#310)"
+   },
+   {
+    "sha": "8f77eb35af1db67caf3da7d6d513602318f44a93",
+    "subject": "feat(core): give a flash the dump's ignition-off close after its reset (#309)"
+   },
+   {
+    "sha": "eb061c45ca2245842f995278a2cf27513764cea7",
+    "subject": "refactor(cli): write hex digits through one cli helper and widen the pipe test's names with win_utf8.h (#308)"
+   },
+   {
+    "sha": "882e78df7fd90d80aed4f7ee77fe7dddb8cf9904",
+    "subject": "feat(core): download and start a flash's helper before its erase, and leave by a functional reset (#304)"
+   },
+   {
+    "sha": "c45fdf8833dc26d9a362c07c3d47f1ee82a7ca75",
+    "subject": "chore(core): drive the recorder's sync clock from a test seam and share one bounded text copy (#306)"
+   },
+   {
+    "sha": "c403ea22040395dfae25ab8e0c79c083a377e66b",
+    "subject": "feat(core): ship the J2534 surrogate on Linux and settle the review follow-ups of #265 (#305)"
+   },
+   {
+    "sha": "57812fc0887da6836fc5b9ce45a5fc4cc50ef930",
+    "subject": "fix(core): settle the memory map follow-ups from #281 (#301)"
+   },
+   {
+    "sha": "f376d345a9a36753c42a6599d665ca7989cbe2b8",
+    "subject": "chore(ci): refuse attribution of decisions to a person in pull request text and commit messages (#303)"
+   },
+   {
+    "sha": "e8851a7acab88caea6f5d03cee8c91f2602a962a",
+    "subject": "fix(core): read a dfi=00 flash back byte for byte before it ends written (#292)"
+   },
+   {
+    "sha": "eeab567544612196c756416d77b61ffd8babd389",
+    "subject": "fix(core): send each module one clear when a plan's own 14 meets the closing's sweep (#297)"
+   },
+   {
+    "sha": "ff41cd9f8aa59c335bc756cc59b60659e442cb05",
+    "subject": "refactor(core): share the duplicated obdb naming, sim aim words and CLI hex parser (#295)"
+   },
+   {
+    "sha": "5b32461869b161aa81e03f2c84166b1f4cc96a69",
+    "subject": "test(core): pin a part-written module at each guard no other case killed (#300)"
+   },
+   {
+    "sha": "8e5e27c67cec255666ef33d7f15e9289a9915357",
+    "subject": "feat(core): hold every write to the module's memory map (ADR-0072) (#281)"
+   },
+   {
+    "sha": "c374794b8de3804ee83d80d186a54285881b3e91",
+    "subject": "test(ci): judge the clear of an ignition-off close and run the fake DLL's wire log through closing_capture (#299)"
+   },
+   {
+    "sha": "5b138180c66cf4f8bf7737f70e5649536a321795",
+    "subject": "fix(core): end a request whose 78s run past one bound and move on (#296)"
+   },
+   {
+    "sha": "34a8abd606735d285d09db2efd08c1eb3d993341",
+    "subject": "test(elm327): halve the unpicked check interval in the link cases (#294)"
+   },
+   {
+    "sha": "d28f354efbd37e135897ff85200516ffa87b8b93",
+    "subject": "test(app): drive the property tests from a seed and shrink a failing walk (#291)"
+   },
+   {
+    "sha": "d88ec44ecbfaabe502f64e0db3220de1001024c8",
+    "subject": "fix(core): cover a J2534 read only to where the adapter looked, not to where the host saw it return (#287)"
+   },
+   {
+    "sha": "d888c276a31b19cca5b8b40946a57a321dfd5c65",
+    "subject": "test(core): pin a functional 14's ELM327 refusal and a part-written module's skip in the close's sweep (#290)"
+   }
+  ]
+ },
+ {
+  "project": "llmorc",
+  "ref": "origin/main",
+  "ref_sha": "f0287409ed661859b7e160b5adae6e86c80c27fb",
+  "commits": [
+   {
+    "sha": "3a59defd5b75a63430c408c06e455d5eee3903b8",
+    "subject": "fix(journal): sort the journal test imports and drop two unused names"
+   },
+   {
+    "sha": "8eb2f2aaeb36b3ab8e0683972ecd932844ef4c2a",
+    "subject": "feat(journal): replay the steps of a restarted paid job whose input hash matches"
+   },
+   {
+    "sha": "39a2d18b2d030bec6eed1c3dedc711f96e029d27",
+    "subject": "feat(agent-tools): legibility scores seven agent-legibility metrics of a checkout from its tracked files"
+   },
+   {
+    "sha": "714fa262c43a6d16925dda926ce828bf835c6c47",
+    "subject": "fix(ci-watch): call a canceled-jobs failure red when a rerun repeats it, and tell a PR waiter once"
+   },
+   {
+    "sha": "664b94bb60079794701e1a67048e0b5be9247224",
+    "subject": "fix(ci-watch): treat a failed run with only canceled jobs as undecided, not red, in the main and PR watches"
+   },
+   {
+    "sha": "b7fca99185d6cc402aec55979feeac2b4a705252",
+    "subject": "test(pr-watch): leave the lane line out of the hand-check notice tests"
+   },
+   {
+    "sha": "46cac861c13507ec5289e1efeb8bbb42f8e1d262",
+    "subject": "fix(pr-watch): tell the coordinator of a full read's hand-check wait"
+   },
+   {
+    "sha": "25c0a9664474ba294073585bc54b1294e9bf1596",
+    "subject": "feat(pr-watch): bound a slow pass and tell the coordinator of a hand-check wait"
+   },
+   {
+    "sha": "c69edd615950b2695198efe9c09a289913c12214",
+    "subject": "feat(pr-watch): record a signed owner approval comment, one per head, verified against the pinned key"
+   },
+   {
+    "sha": "32614bb1237e296f2f812b205d93ef036c331df0",
+    "subject": "feat(agent-tools): why gives one line's history from its commit, pull request, recorded review, cited ADRs and later commits"
+   },
+   {
+    "sha": "b98610469a872ad7a73051023ee033d499ef60cf",
+    "subject": "feat(pr-watch): carry a review to a rebased head with the same patch-id"
+   },
+   {
+    "sha": "b8ee6d1edeab4c554192cfc863c28aed6b4d949e",
+    "subject": "test(stop-writes): skip the repro step in the pr-watch refusal test"
+   },
+   {
+    "sha": "24c828e83f8f092ce3855ba41182f8d6881d3911",
+    "subject": "feat(stop-writes): one switch halts every outward write"
+   },
+   {
+    "sha": "f0bc9070593636d652bd3f8f258f2eaeca6bc553",
+    "subject": "test(scoring): replay a recorded attempt at today's prompt, grown by the repro lines"
+   },
+   {
+    "sha": "79d59f802142464fcb0838dbe1b24adfb38f88e5",
+    "subject": "feat(pr-watch): run each blocker's repro at its head and record the result, shadow only"
+   },
+   {
+    "sha": "ede60e9c21e29dacf4b16796c817b281c69cabd1",
+    "subject": "style(tests): sort the dataclasses import ruff flags"
+   },
+   {
+    "sha": "dcbd2107c735770ac1f6e1fbfcd590dffe129609",
+    "subject": "fix(pr-review): route the merge, resolution and full reads over the raw cap through the moves cut"
+   },
+   {
+    "sha": "41d988b352068b7da7f9867cf84639c42f466dea",
+    "subject": "fix(pr-review): cut a mostly-moved read at line granularity, not hunk"
+   },
+   {
+    "sha": "fa9484f82190217846f3359c222742836fb0b033",
+    "subject": "feat(pr-review): read a mostly-moved pull request over the cap by its unmatched lines"
+   },
+   {
+    "sha": "b0910e686ca30e848ad6c6aca9c23985db401ec0",
+    "subject": "fix(pr-watch): lift only a hold a label set when a release label is seen"
+   },
+   {
+    "sha": "9b3b962ed424cc44c47defe2fba223309bca5476",
+    "subject": "feat(pr-watch): act on PR labels for a read now, a full read, a hold and its release"
+   },
+   {
+    "sha": "9ebf8ce517ef8a84c3614eb9419971b4dc5325ab",
+    "subject": "fix(keeper): dismiss the old card before every typed line"
+   },
+   {
+    "sha": "565c9fc2009efbdd47d554b0047c9d24cb49087a",
+    "subject": "fix(keeper): back off on a notice for the newest request, click Retry when the wait ends"
+   },
+   {
+    "sha": "05cbd1a17604091d1213ac8fed78d59ed7e70ce8",
+    "subject": "fix(keeper): end a retry's backoff on a finished reply or a tool call, not on a streaming or clean read"
+   },
+   {
+    "sha": "9cde1acd1e0f39b9b1b298a1475ec3953b3e145a",
+    "subject": "feat(keeper): back off while Lumo is rate-limited and after six start lines with no tool call"
+   },
+   {
+    "sha": "8ff376ba4e2be13083adc89ec3ee5281aa16e2f5",
+    "subject": "style(lint): name the loop variables ruff flags in pr_stall and the service task tests"
+   },
+   {
+    "sha": "9b39009e42a221749b3b14758e31a0f97ad6e9a5",
+    "subject": "fix(agent-tools): prune tags a detached leftover's unpushed tip before removing it"
+   },
+   {
+    "sha": "86e24d9f945436f237c732b2fe6885b99956e4bc",
+    "subject": "feat(agent-tools): prune removes finished worktrees and branches by their pull request, with a nightly task and a land hook"
+   },
+   {
+    "sha": "072faf85d122c591fadc9febddcd0e678047edfd",
+    "subject": "fix(tests): patch a module flag, not os.name, so the Windows-only paths stay off pathlib on Linux CI"
+   },
+   {
+    "sha": "1926ea9200c6181ffa3ec8c5bbfcac5b0e1bfa7a",
+    "subject": "fix(tests): give the service task test user no escape sequence"
+   },
+   {
+    "sha": "beb867888da9460526f32587d94ec93561a8e37f",
+    "subject": "fix(services): name the user in each service task so registering needs no administrator"
+   },
+   {
+    "sha": "41658ebf62450e37100eec66e73814451e2a4893",
+    "subject": "feat(services): run the keeper and MCP server as tasks, hold and restore the tribunal task, launch Lumo from a shortcut"
+   },
+   {
+    "sha": "85eadcd57f07a77223ae18aa9bc392d06ca54fca",
+    "subject": "feat(pr-watch): end and rerun a stalled scheduled task once"
+   },
+   {
+    "sha": "c37c733e059d9535617a9e396a29222314a8c855",
+    "subject": "perf(followups): keep each parsed commit in a history cache"
+   },
+   {
+    "sha": "bf76086f51d3fc73cb9f68e1a60a62562bebb3b0",
+    "subject": "feat(ci-wait): register a waiter for a dispatched run"
+   },
+   {
+    "sha": "ff6e316a6fb999214d81a3382f36ce1d4a7f3d45",
+    "subject": "feat(ci-watch): rerun a run once when every failed job is infra"
+   },
+   {
+    "sha": "7e02ef37c923f194c1969290d9ad96d7f4c8a7ea",
+    "subject": "feat(agent-tools): lanes reads a lane's worktrees from its lane file and hides quiet worktrees"
+   },
+   {
+    "sha": "dc5277feb565ac0d74c63c99de68d27200b32c53",
+    "subject": "feat(agent-tools): lanes reads every lane's worktrees, jobs and pull request in one call"
+   },
+   {
+    "sha": "a24d07e32ac29e4a0f790110b5034c4a26071ad2",
+    "subject": "fix(agent-tools): precheck skips a file a borrowed compile database cannot build instead of failing"
+   },
+   {
+    "sha": "a0711e7031a5be4ae9fe7912ee61214700ed8262",
+    "subject": "style(imports): sort imports with ruff's isort rules"
+   },
+   {
+    "sha": "6ad4ff369c13987d8b306a34f1769292016046bb",
+    "subject": "style(lint): fix the pyflakes and bugbear hits without changing behavior"
+   },
+   {
+    "sha": "0fcb85a86fcd152c23a75a4975277c5fae800626",
+    "subject": "feat(replay): count the gated blockers every variant leaves out"
+   },
+   {
+    "sha": "569c66f3f9a467d7863aa371164d88495705b77d",
+    "subject": "fix(agent-tools): precheck tidy reads the main worktree's compile database and skips when none exists"
+   },
+   {
+    "sha": "b46ef65b364c5880b85db38975ebcd18b703caed",
+    "subject": "feat(adjudication): make every decided verdict manual review when the input carries addressed text"
+   },
+   {
+    "sha": "33beb5131ff03fb4d69b056e243cccc51bc06d32",
+    "subject": "fix(agent-tools): followups never takes the line own landing claim as evidence"
+   },
+   {
+    "sha": "875a75debd6902e5b8214f675d5352dab2bda184",
+    "subject": "feat(agent-tools): followups flags roadmap follow-ups whose fix probably landed on main"
+   },
+   {
+    "sha": "dd83cebd57471255d3dcda45853f8853204f39a3",
+    "subject": "fix(restack): keep new work when the branch merged a squashed head"
+   },
+   {
+    "sha": "955d0d447dc9cda07b643dfa9e6e5796692d54cc",
+    "subject": "fix(gh-webhook): put the listener and forwarder in a kill-on-close job so a killed service leaves no children"
+   },
+   {
+    "sha": "2959fcfbdc689db3537514289a560524264bb755",
+    "subject": "fix(pr-actions): turn a split part red by its read idle lease, not at 10 minutes"
+   },
+   {
+    "sha": "2a83fb95141066b64f68aea9eba3b8217aa02fad",
+    "subject": "fix(gh-webhook): log the forwarder output before the usage text, with the fix for a stale hook"
+   }
+  ]
+ }
+]

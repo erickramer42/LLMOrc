@@ -200,7 +200,7 @@ reaches the cases a subject leaves unstated, registered on its own.
 
 ## M-59: Unslop's Code Patterns on Merged Commits, False-Hit Rate
 
-Status: Registered 2026-12-16; not yet sampled.
+Status: Run 2026-12-16; no pattern has 10 labeled hits, so none is kept and the code patterns stay off by default.
 Registered: 8b79e091772966f026d1420d1b0e37d1b56fa2e2
 
 Question: which of `agent_tools unslop`'s code patterns (ADR-0121) hit lines a reviewer would leave alone less than one time in ten, so
@@ -237,3 +237,20 @@ Ship rule: a pattern is kept (listed in `SHIPPED`, so it runs by default) when a
 under 10%. A pattern with fewer than 10 labeled hits is unmeasured and stays off until a wider sample is registered. A pattern at or over
 10% is off and its rewrite is measured on its own registration. The ADR records every pattern's numbers, kept or not. Labeled by one
 reader, so rates resolve in steps of 2.5% at 40 labels: the measurement screens and does not rank.
+
+Result (2026-12-16, 50 commits per project, `docs/fixtures/m59_commits.json`, hits in `docs/fixtures/m59_hits.json`, labels in
+`eval_harness/m59_labels.json`, scored by `eval_harness/m59_unslop.py score`): 9 hits in 100 commits, all labeled. Hits, labeled false:
+Python `debug-print` 4, 4; Python `swallowed-exception` 1, 1; Python `forwarding-wrapper` 1, 1; C and C++ `swallowed-exception` 2, 2;
+C and C++ `forwarding-wrapper` 1, 0. `restating-comment` and `todo-without-issue` have no hit in either language; C and C++ `debug-print` has
+none. The four Python `debug-print` hits are one defect: a message such as `::warning file={path},line=...` has text ending in `=`
+before a field, and the pattern reads that as the `{x=}` debugging form. Each of the three false `swallowed-exception` hits returns a value its
+caller treats as a failure (`return false`, `out_of_memory`, `None`). Against the prediction: the hit counts fall below every range that
+named one (Python `swallowed-exception` 1 against 10 or more, Python `forwarding-wrapper` 1 against 5 to 25, C and C++ `restating-comment` 0
+against 10 to 40, C and C++ `debug-print` 0 against 10 or more); the false rates, where a pattern has hits, are at or above the predicted
+bands, and "at most 1 of 10 kept" holds with 0 kept.
+
+Decision: every pattern is unmeasured (fewer than 10 labeled hits), so `SHIPPED` is empty and `unslop` runs only its prose words by default;
+`--rules all` runs the code patterns. Two follow-ups, each on its own registration: a wider sample (the newest 300 commits per project, or
+every commit since a date) so that a pattern can reach 10 hits, and a rewrite of the Python `debug-print` check so that a field label
+before a value is not the `{x=}` form. The hit counts say that the 100 newest commits of both repositories, written under a no-comment
+rule, rarely carry these tells.
