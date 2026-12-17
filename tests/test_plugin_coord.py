@@ -110,6 +110,32 @@ class CoordTextTests(unittest.TestCase):
                     self.coord(apply=True)
         self.assertEqual(self.placed(), [])
 
+    def test_the_three_project_options_switch_the_landing_the_drafts_and_the_answer_rules(self):
+        def texts(**opts):
+            self.configure(**opts)
+            self.coord(apply=True)
+            return self.read(FILES[3]), self.read(FILES[4]), self.read(FILES[2])
+        boss, lane, style = texts()
+        self.assertIn("The lane lands", boss)
+        self.assertIn("tells you to land", lane)
+        self.assertIn("no brief, note, plan or draft file, tracked or local.", lane)
+        self.assertIn("answer it first and briefly", style)
+        boss, lane, style = texts(landing="coordinator", scratch_dir="scratch", explain_in_full=True)
+        self.assertIn("Queue the merge yourself", boss)
+        self.assertIn("lane1 queues the merge", lane)
+        self.assertIn("except in `scratch`", lane)
+        self.assertIn("give it in full", style)
+        for text in (boss, lane, style):
+            self.assertNotRegex(text, r"\{[a-z_]+\}")
+
+    def test_a_bad_option_is_refused_naming_the_key(self):
+        for key, bad in (("landing", "both"), ("scratch_dir", ""), ("scratch_dir", 3), ("explain_in_full", "yes")):
+            with self.subTest(key=key, bad=bad):
+                self.configure(**{key: bad})
+                with self.assertRaisesRegex(install.InstallError, f"coordination.{key} takes"):
+                    self.coord(apply=True)
+        self.assertEqual(self.placed(), [])
+
     def test_the_command_line_plans_and_applies(self):
         def run(*extra):
             out = io.StringIO()
