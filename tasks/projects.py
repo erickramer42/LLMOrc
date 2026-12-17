@@ -113,9 +113,15 @@ class CoordinationRule(NamedTuple):
     expressions of a project's own hook commands that an install removes.
     The text half reads report_lines, landing ("lane": the lane lands on the
     coordinator's word; "coordinator": the lane ends merge-ready and the
-    coordinator queues the merge), scratch_dir (the one folder where drafts
-    may live, else none) and explain_in_full (an asked-for explanation is not
-    cut short)."""
+    coordinator queues the merge; "merge_ready": the lane opens the pull
+    request, arms auto-merge on one that is not a safety pull request and
+    fixes its own reds, holds and conflicts), scratch_dir (the one folder
+    where drafts may live, else none; scratch_command and scratch_env name
+    instead a command run in the repository at install, or an environment
+    variable read then, that gives the folder), safety_globs and
+    safety_label (what marks a safety pull request: a changed file matching
+    a glob, or the label) and explain_in_full (an asked-for explanation is
+    not cut short)."""
     lane_prefix: str
     coordinator: str
     state_dir: Path
@@ -133,6 +139,10 @@ class CoordinationRule(NamedTuple):
     landing: str = "lane"
     scratch_dir: Optional[str] = None
     explain_in_full: bool = False
+    scratch_command: Optional[str] = None
+    scratch_env: Optional[str] = None
+    safety_globs: Tuple[str, ...] = ()
+    safety_label: Optional[str] = None
 
     def allows(self, rel: str) -> bool:
         return any(_glob(a).fullmatch(rel) for a in self.allowed)
@@ -830,7 +840,7 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     if entry is None:
         return None
     keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
-            "report_lines", "landing", "scratch_dir", "explain_in_full")
+            "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
                            "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
@@ -862,15 +872,40 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
 
 def _coordination_text_options(entry: dict, name: str) -> dict:
     landing, scratch, full = entry.get("landing", "lane"), entry.get("scratch_dir"), entry.get("explain_in_full", False)
-    if landing not in ("lane", "coordinator"):
+    if landing not in ("lane", "coordinator", "merge_ready"):
         raise ProjectError(f"project {name!r}: coordination.landing takes \"lane\" (the lane lands on the "
-                           "coordinator's word) or \"coordinator\" (the lane ends merge-ready)")
-    if scratch is not None and (not isinstance(scratch, str) or not scratch.strip()):
-        raise ProjectError(f"project {name!r}: coordination.scratch_dir takes the one folder where drafts "
-                           "may live, or is left out for none")
+                           "coordinator's word), \"coordinator\" (the lane ends merge-ready) or \"merge_ready\" "
+                           "(the lane opens the pull request and arms auto-merge on a non-safety one)")
     if not isinstance(full, bool):
         raise ProjectError(f"project {name!r}: coordination.explain_in_full takes true or false")
-    return {"landing": landing, "scratch_dir": scratch, "explain_in_full": full}
+    return {"landing": landing, "explain_in_full": full, **_scratch_option(scratch, name), **_safety_options(entry, name)}
+
+
+def _scratch_option(scratch, name: str) -> dict:
+    why = (f"project {name!r}: coordination.scratch_dir takes the one folder where drafts may live, "
+           "{\"command\": \"<shell command run in the repository at install, whose last output line is the "
+           "folder>\"} or {\"env\": \"<variable read at install>\"}, or is left out for none")
+    if scratch is None:
+        return {}
+    if isinstance(scratch, dict):
+        kind, value = next(iter(scratch.items())) if len(scratch) == 1 else (None, None)
+        if kind not in ("command", "env") or not isinstance(value, str) or not value.strip():
+            raise ProjectError(why)
+        return {"scratch_command" if kind == "command" else "scratch_env": value.strip()}
+    if not isinstance(scratch, str) or not scratch.strip():
+        raise ProjectError(why)
+    return {"scratch_dir": scratch}
+
+
+def _safety_options(entry: dict, name: str) -> dict:
+    globs, label = entry.get("safety_globs", []), entry.get("safety_label")
+    if not isinstance(globs, list) or not all(isinstance(g, str) and g.strip() for g in globs):
+        raise ProjectError(f"project {name!r}: coordination.safety_globs takes a list of globs, each a path "
+                           "pattern that marks a pull request touching it as a safety pull request")
+    if label is not None and (not isinstance(label, str) or not label.strip()):
+        raise ProjectError(f"project {name!r}: coordination.safety_label takes the pull request label that "
+                           "marks a safety pull request, or is left out")
+    return {"safety_globs": tuple(globs), "safety_label": label}
 
 
 def _split_rule(entry, name: str) -> Optional[SplitRule]:

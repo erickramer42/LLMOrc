@@ -5,6 +5,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from plugin import __main__ as cli
 from plugin import coord_text, install
@@ -128,8 +129,69 @@ class CoordTextTests(unittest.TestCase):
         for text in (boss, lane, style):
             self.assertNotRegex(text, r"\{[a-z_]+\}")
 
+    def texts(self, **opts):
+        self.configure(**opts)
+        self.coord(apply=True)
+        return self.read(FILES[3]), self.read(FILES[4]), self.read(FILES[2])
+
+    def test_merge_ready_has_the_lane_open_the_pull_request_arm_it_and_report_each_push(self):
+        boss, lane, style = self.texts(landing="merge_ready")
+        self.assertIn("arms auto-merge on it unless it is a safety pull request", boss)
+        self.assertIn("arm no merge", boss)
+        self.assertIn("Open the pull request yourself and arm auto-merge on it", lane)
+        self.assertIn("Fix your own red checks, review holds and conflicts", lane)
+        self.assertIn("one status line per push", lane)
+        self.assertNotIn("one status line per push", self.texts()[1])
+        self.assertNotIn("Open the pull request yourself", self.texts(landing="coordinator")[1])
+
+    def test_safety_pull_requests_need_a_design_intent_a_cold_read_and_the_owner_to_arm(self):
+        boss, lane, _ = self.texts(landing="merge_ready")
+        for text in (boss, lane):
+            self.assertNotIn("Design intent", text)
+            self.assertNotIn("safety pull request (", text)
+        boss, lane, _ = self.texts(landing="merge_ready", safety_globs=["src/safety/**", "*.lock"], safety_label="safety")
+        what = "changes a file matching `src/safety/**`, `*.lock` or carries the label `safety`"
+        self.assertIn(f"carries \"Design intent:\" in its start: what the change must keep true, and why", boss)
+        self.assertIn(f"(one that {what}) is armed by the owner, never by you or a lane", boss)
+        self.assertIn("an independent cold read before the lane's first push", boss)
+        self.assertIn(f"(one that {what}) is different: put \"Design intent:\" in its body", lane)
+        self.assertIn("get an independent cold read of the diff from a reader who did not write it before your first push", lane)
+        self.assertIn("never arm its merge; the owner arms it", lane)
+        label_only = self.texts(safety_label="safety")[1]
+        self.assertIn("(one that carries the label `safety`)", label_only)
+        self.assertIn("never arm its merge", label_only)
+
+    def test_the_last_terminal_line_is_not_the_reports_last_line(self):
+        boss, lane, style = self.texts()
+        self.assertIn("The message's last line is `<branch>@<sha> <result>`, the result done or blocked.", lane)
+        self.assertIn("your last terminal line is `Reported to lane1: <branch>@<sha>.` It is not the report", lane)
+        self.assertIn("its last line is `<branch>@<sha> <result>`", boss)
+        self.assertIn("A lane's own last terminal line, `Reported to lane1: <branch>@<sha>.`, is not the report", boss)
+        self.assertIn("The one exception is the `Reported to` line", lane)
+        self.assertIn("its last terminal line, after the report, is `Reported to lane1: <branch>@<sha>.`", style)
+
+    def test_a_scratch_dir_given_as_a_command_or_a_variable_is_resolved_at_install(self):
+        _, lane, _ = self.texts(scratch_dir={"command": "echo noise; echo \"$(basename \"$PWD\")-scratch\""})
+        self.assertIn("except in `repo-scratch`;", lane)
+        with mock.patch.dict("os.environ", {"DEMO_SCRATCH": "somewhere/scratch"}):
+            _, lane, _ = self.texts(scratch_dir={"env": "DEMO_SCRATCH"})
+        self.assertIn("except in `somewhere/scratch`;", lane)
+        self.assertNotIn("DEMO_SCRATCH", lane)
+
+    def test_a_scratch_command_or_variable_that_gives_no_folder_is_refused_naming_the_fix(self):
+        for scratch, message in (({"command": "exit 3"}, "exited 3 with no folder"), ({"command": "true"}, "with no folder"),
+                                 ({"env": "DEMO_NO_SUCH_VARIABLE"}, "DEMO_NO_SUCH_VARIABLE is not set")):
+            with self.subTest(scratch=scratch):
+                self.configure(scratch_dir=scratch)
+                with self.assertRaisesRegex(install.InstallError, message):
+                    self.coord(apply=True)
+        self.assertEqual(self.placed(), [])
+
     def test_a_bad_option_is_refused_naming_the_key(self):
-        for key, bad in (("landing", "both"), ("scratch_dir", ""), ("scratch_dir", 3), ("explain_in_full", "yes")):
+        bad_options = (("landing", "both"), ("scratch_dir", ""), ("scratch_dir", 3), ("scratch_dir", {}), ("scratch_dir", {"cmd": "x"}),
+                       ("scratch_dir", {"command": ""}), ("scratch_dir", {"command": "a", "env": "B"}), ("explain_in_full", "yes"),
+                       ("safety_globs", "src/*"), ("safety_globs", [""]), ("safety_globs", [1]), ("safety_label", ""), ("safety_label", 4))
+        for key, bad in bad_options:
             with self.subTest(key=key, bad=bad):
                 self.configure(**{key: bad})
                 with self.assertRaisesRegex(install.InstallError, f"coordination.{key} takes"):

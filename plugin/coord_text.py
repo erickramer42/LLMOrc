@@ -1,8 +1,10 @@
 """The coordination kit's text half: the coordinator and lane skills and the silent-terminal output style, rendered from a project's coordination block (ADR-0138)."""
 
+import os
 import re
+import subprocess
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 
 from tasks.projects import CoordinationRule
 
@@ -17,25 +19,74 @@ LANDING = {
         "land_rule": "Say \"land\" only after your check and a green CI result for the pushed commit. The lane lands; the coordinator never edits a lane's branch.",
         "lane_land_rule": "Push your branch without landing it. {coordinator} hand-checks, then tells you to land.",
         "lane_end_rule": "A task that opens or fixes a pull request ends when the pull request is ready to merge: green checks, no review hold. Its own red checks, review holds and conflicts stay in the task.",
+        "lane_status_rule": "Send a status line only when you are blocked or have waited more than 15 minutes on something outside you (CI, a review, the owner), once per wait. A build or check you started is not a block.",
     },
     "coordinator": {
         "check_rule": "Review comes from the project's review path, not from you: read its result, and check the diff only for what it does not cover.",
         "land_rule": "Queue the merge yourself once checks are green and review is clean. A lane never lands, and you write no code and never edit a lane's branch.",
         "lane_land_rule": "Push your branch and stop when it is ready to merge; {coordinator} queues the merge. Never land it yourself.",
         "lane_end_rule": "A task that opens or fixes a pull request ends when the pull request is ready to merge: green checks, no review hold. Its own red checks, review holds and conflicts stay in the task; arming the merge is {coordinator}'s.",
+        "lane_status_rule": "Send a status line only when you are blocked or have waited more than 15 minutes on something outside you (CI, a review, the owner), once per wait. A build or check you started is not a block.",
+    },
+    "merge_ready": {
+        "check_rule": "Review comes from the project's review path, not from you: read its result, and check the diff only for what it does not cover.",
+        "land_rule": "The lane opens its pull request and arms auto-merge on it unless it is a safety pull request; you arm no merge, write no code and never edit a lane's branch. Send each red, held or conflicted pull request to the lane that owns it.",
+        "lane_land_rule": "Open the pull request yourself and arm auto-merge on it unless it is a safety pull request. Fix your own red checks, review holds and conflicts; do not merge by hand.",
+        "lane_end_rule": "A task that opens or fixes a pull request ends when the pull request has merged (a safety pull request: when it is ready to merge, with green checks and no review hold). Its own red checks, review holds and conflicts stay in the task.",
+        "lane_status_rule": "Send {coordinator} one status line per push: the branch and commit, and whether checks are pending, green or red. Beyond that, send one only when you are blocked or have waited more than 15 minutes on something outside you, once per wait.",
     },
 }
 
 
-def values(rule: CoordinationRule, board: str) -> Dict[str, str]:
+def scratch_folder(rule: CoordinationRule, root: Path, env: Optional[dict] = None) -> Optional[str]:
+    """The one folder where drafts may live: scratch_dir, else the last output line of scratch_command run in the repository, else the scratch_env variable; ValueError names the fix."""
+    if rule.scratch_command:
+        from agent_tools.mutants import PlanError, git_bash
+        try:
+            done = subprocess.run([git_bash(), "-c", rule.scratch_command], cwd=root, capture_output=True, text=True, timeout=60)
+        except (PlanError, OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"coordination.scratch_dir's command could not run ({exc}); fix the command or use a folder") from None
+        lines = [line.strip() for line in done.stdout.splitlines() if line.strip()]
+        if done.returncode != 0 or not lines:
+            raise ValueError(f"coordination.scratch_dir's command {rule.scratch_command!r} exited {done.returncode} "
+                             "with no folder on its last output line; fix the command or use a folder")
+        return lines[-1]
+    if rule.scratch_env:
+        found = (os.environ if env is None else env).get(rule.scratch_env, "").strip()
+        if not found:
+            raise ValueError(f"coordination.scratch_dir's variable {rule.scratch_env} is not set; set it before the install or use a folder")
+        return found
+    return rule.scratch_dir
+
+
+def safety_what(rule: CoordinationRule) -> str:
+    parts = [f"changes a file matching {', '.join(f'`{g}`' for g in rule.safety_globs)}"] if rule.safety_globs else []
+    if rule.safety_label:
+        parts.append(f"carries the label `{rule.safety_label}`")
+    return " or ".join(parts)
+
+
+def values(rule: CoordinationRule, board: str, scratch: Optional[str] = None) -> Dict[str, str]:
+    scratch = scratch or rule.scratch_dir
     given = {"lane_prefix": rule.lane_prefix, "coordinator": rule.coordinator, "board": board,
              "report_lines": str(rule.report_lines)}
     given.update({k: v.replace("{coordinator}", rule.coordinator) for k, v in LANDING[rule.landing].items()})
-    given["drafts_rule"] = (f"Write no brief, note, plan or draft file, tracked or local, except in `{rule.scratch_dir}`; keep that folder pruned and delete a file when its task ends."
-                            if rule.scratch_dir else "Write no brief, note, plan or draft file, tracked or local.")
+    given.update(safety_rules(rule, given))
+    given["drafts_rule"] = (f"Write no brief, note, plan or draft file, tracked or local, except in `{scratch}`; keep that folder pruned and delete a file when its task ends."
+                            if scratch else "Write no brief, note, plan or draft file, tracked or local.")
     given["answer_rule"] = ("When the owner asks for an explanation or detail, give it in full; the terminal rule limits what you volunteer, never what you are asked."
                             if rule.explain_in_full else "When the owner asks a question, answer it first and briefly, then stop.")
     return given
+
+
+def safety_rules(rule: CoordinationRule, given: Dict[str, str]) -> Dict[str, str]:
+    """The safety pull request sentences, appended to the landing rules; empty without safety_globs or safety_label."""
+    if not (rule.safety_globs or rule.safety_label):
+        return {"safety_start_rule": ""}
+    what = safety_what(rule)
+    return {"safety_start_rule": f" A task that will open a safety pull request (one that {what}) carries \"Design intent:\" in its start: what the change must keep true, and why.",
+            "land_rule": given["land_rule"] + f" A safety pull request (one that {what}) is armed by the owner, never by you or a lane; it needs \"Design intent:\" in its start and its body and an independent cold read before the lane's first push.",
+            "lane_land_rule": given["lane_land_rule"] + f" A safety pull request (one that {what}) is different: put \"Design intent:\" in its body, get an independent cold read of the diff from a reader who did not write it before your first push, and never arm its merge; the owner arms it."}
 
 
 def render(text: str, given: Dict[str, str]) -> str:
