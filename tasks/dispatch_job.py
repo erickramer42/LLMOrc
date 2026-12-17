@@ -1,0 +1,166 @@
+"""A job's worktree, its prompt and headless client command line, and the run of its client with the stream log kept."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+from agent_tools import brief
+from tasks.dispatch_config import Config
+
+SILENT = ("Silent terminal: write to the terminal only what the owner must act on; idle notices, CI results, merges "
+          "and nudges get no text. Act, record state, end the turn empty.")
+LAND = ("Land step for this run, replacing any land step above: open the pull request as a draft and stop. Do not mark "
+        "it ready, do not arm auto-merge, and do not wait for CI or review.")
+DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)")
+LOG_CAP = 2_000_000
+SILENT_FIRST = re.compile(r"silent|terminal", re.I)
+DENY_ENV = "LLMORCH_JOB_DENY_FILE"
+
+
+class JobError(RuntimeError):
+    """A job could not start; the message says why and what to do."""
+
+
+def lane_of(cfg: Config, number: int) -> str:
+    return f"{cfg.lane_name}{number}"
+
+
+def prompt(footer: str) -> str:
+    """The brief with the silent-terminal rule on its first line: the brief's own when it opens with one, else the plugin's."""
+    first = next((ln for ln in footer.splitlines() if ln.strip()), "")
+    return footer if SILENT_FIRST.search(first) else f"{SILENT}\n\n{footer}"
+
+
+def task_with_land(text: str) -> str:
+    return f"{text}\n\n{LAND}"
+
+
+def argv(cfg: Config, rec: dict) -> List[str]:
+    """The client's command line; the prompt goes in on stdin."""
+    out = [cfg.client, "-p", "--model", rec["model"], "--effort", rec["effort"], "--output-format", "stream-json",
+           "--verbose", "--permission-mode", "dontAsk" if cfg.allowed_tools else "acceptEdits"]
+    if cfg.allowed_tools:
+        out += ["--allowed-tools", *cfg.allowed_tools]
+    out += ["--disallowed-tools", *DISALLOWED]
+    cost = cfg.budget("max_cost_usd")
+    return out + (["--max-budget-usd", f"{cost:g}"] if cost else [])
+
+
+def env(cfg: Config, lane: str, base: Optional[dict] = None) -> dict:
+    out = dict(os.environ if base is None else base)
+    if cfg.role_env:
+        out[cfg.role_env] = lane
+    if cfg.deny_file:
+        out[DENY_ENV] = str(cfg.deny_file)
+    return out
+
+
+def _git(cwd: Path, *args: str, run: Callable = subprocess.run) -> str:
+    out = run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", check=False)
+    if out.returncode != 0:
+        raise JobError(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
+    return out.stdout or ""
+
+
+def fetch(cfg: Config, branch: Optional[str] = None, run: Callable = subprocess.run) -> None:
+    """The remote head of the trunk (and of a branch when given); a failure is the network or GitHub being down."""
+    _git(cfg.repo, "fetch", "--quiet", "origin", branch or cfg.trunk, run=run)
+
+
+def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Path:
+    """A fresh worktree on dispatch/<id> from the trunk's remote head, or on the existing branch for a fix."""
+    path = cfg.worktree_root / f"{cfg.lane_name}-{rec['item']}-{rec['round']}"
+    cfg.worktree_root.mkdir(parents=True, exist_ok=True)
+    if rec["kind"] == "fix":
+        fetch(cfg, rec["branch"], run)
+        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), f"origin/{rec['branch']}", run=run)
+    else:
+        fetch(cfg, run=run)
+        _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(path), f"origin/{cfg.trunk}", run=run)
+    return path
+
+
+def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> None:
+    """The worktree of a merged or closed pull request; the branch is never deleted."""
+    if rec.get("worktree") and Path(rec["worktree"]).exists():
+        _git(cfg.repo, "worktree", "remove", "--force", rec["worktree"], run=run)
+
+
+def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None) -> str:
+    """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix."""
+    if pr is not None:
+        return brief.build(proj, lane, pr=pr)
+    task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
+    task.parent.mkdir(parents=True, exist_ok=True)
+    task.write_text(task_with_land(rec["text"]), encoding="utf-8")
+    return brief.build(proj, lane, task_file=str(task))
+
+
+def usage(log: Path) -> Tuple[int, float, bool]:
+    """Tokens (input, output and cache reads summed), cost, and whether the stream ended in a result, from the stream log."""
+    tokens, cost, done = 0, 0.0, False
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return 0, 0.0, False
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            u = event.get("usage") or {}
+            tokens = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens"))
+            cost, done = float(event.get("total_cost_usd") or 0.0), not event.get("is_error")
+    return tokens, cost, done
+
+
+def keep_tail(log: Path, cap: int = LOG_CAP) -> None:
+    if log.exists() and log.stat().st_size > cap:
+        data = log.read_bytes()[-cap:]
+        log.write_bytes(data[data.find(b"\n") + 1:])
+
+
+def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path,
+               popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
+               contain: Callable = lambda proc: None) -> int:
+    """Starts the client in the worktree with the prompt on stdin, its stream into the log, and waits for it; its exit code."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("wb") as out:
+        command = argv(cfg, rec)
+        command[0] = shutil.which(command[0]) or command[0]
+        proc = popen(command, cwd=str(tree), env=env(cfg, lane), stdin=subprocess.PIPE, stdout=out,
+                     stderr=subprocess.STDOUT)
+        contain(proc)
+        on_start(proc.pid)
+        proc.communicate(text.encode("utf-8"))
+    keep_tail(log)
+    return proc.returncode
+
+
+def free_gb() -> Optional[float]:
+    """The machine's free memory in GB, or None when it cannot be read."""
+    if sys.platform == "win32":
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (n, ctypes.c_ulonglong) for n in ("total", "avail", "ptotal", "pavail", "vtotal", "vavail", "ext")]
+
+        status = Status()
+        status.length = ctypes.sizeof(Status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return status.avail / 2 ** 30
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 2 ** 20
+    except (OSError, ValueError):
+        pass
+    return None

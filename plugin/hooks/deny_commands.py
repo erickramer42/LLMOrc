@@ -1,6 +1,7 @@
 """PreToolUse hook on shell and edit tools: refuses what the project's deny file lists, each refusal naming the fix."""
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -16,6 +17,7 @@ from tasks.projects import ProjectError  # noqa: E402
 SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS}
+JOB_ENV = "LLMORCH_JOB_DENY_FILE"
 FIELDS = {"id", "tools", "match", "unless", "cwd", "message", "ask"}
 
 
@@ -82,6 +84,12 @@ def load_rules(path: Path) -> List[Rule]:
         raise DenyFileError(f"{path}: {exc}") from None
 
 
+def job_rules() -> List[Rule]:
+    """The extra rules of a dispatcher job: the deny file its runner names in LLMORCH_JOB_DENY_FILE, else none."""
+    named = os.environ.get(JOB_ENV, "").strip()
+    return load_rules(Path(named)) if named else []
+
+
 def subject(tool: str, tool_input: dict) -> str:
     if tool in SHELL_TOOLS:
         return common.text(tool_input.get("command"))
@@ -121,10 +129,11 @@ def main(argv=None) -> int:
     files = [common.projects_file(ns)]
     try:
         rule = common.load(ns)
-        if rule.deny_file is None:
-            return 0
-        files.append(rule.deny_file)
-        return answer(hits(load_rules(rule.deny_file), data))
+        rules = []
+        if rule.deny_file is not None:
+            files.append(rule.deny_file)
+            rules = load_rules(rule.deny_file)
+        return answer(hits(rules + job_rules(), data))
     except (ProjectError, DenyFileError) as exc:
         if _fixing(data, files):
             return 0

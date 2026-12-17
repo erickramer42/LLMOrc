@@ -1,0 +1,136 @@
+"""A project's `dispatch` block in projects.json, checked."""
+
+import json
+import re
+from pathlib import Path
+from typing import NamedTuple, Optional, Tuple
+
+from tasks.board import records_dir
+from tasks.projects import Project, ProjectError, load_project, projects_path
+
+
+class DispatchError(ValueError):
+    """The dispatch block is missing or cannot be used; the message names the fix."""
+
+
+class Config(NamedTuple):
+    project: str
+    repo: Path
+    github: str
+    state_dir: Path
+    worktree_root: Path
+    client: str = ""
+    max_jobs: int = 2
+    lane_name: str = "dispatch"
+    trunk: str = "main"
+    min_free_gb: float = 0.0
+    allowed_tools: Tuple[str, ...] = ()
+    budgets: Tuple[Tuple[str, float], ...] = ()
+    fix_rounds: int = 2
+    max_open: int = 4
+    deny_file: Optional[Path] = None
+    report_to: Optional[str] = None
+    role_env: Optional[str] = None
+    safety_globs: Tuple[str, ...] = ()
+    safety_label: Optional[str] = None
+    report_lines: int = 6
+
+    def budget(self, key: str) -> Optional[float]:
+        return dict(self.budgets).get(key)
+
+
+def _client(entry: dict, name: str) -> str:
+    value = entry.get("client")
+    if not isinstance(value, str) or not value.strip() or re.search(r"\s", value):
+        raise DispatchError(f"project {name!r}: dispatch.client takes the headless client's executable name or path")
+    return value
+
+
+def _count(entry: dict, key: str, default: int, name: str) -> int:
+    value = entry.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise DispatchError(f"project {name!r}: dispatch.{key} takes a whole number, 1 or more (default {default})")
+    return value
+
+
+def _word(entry: dict, key: str, default: str, name: str, pattern: str = r"[a-z][a-z0-9-]*") -> str:
+    value = entry.get(key, default)
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
+        raise DispatchError(f"project {name!r}: dispatch.{key} takes one word of lower-case letters, digits and "
+                            f"hyphens, not {value!r}")
+    return value
+
+
+def _budgets(value, name: str) -> Tuple[Tuple[str, float], ...]:
+    keys = ("max_tokens", "max_wall_min", "max_cost_usd", "stall_min", "max_tool_min")
+    if value is None:
+        return ()
+    if (not isinstance(value, dict) or set(value) - set(keys)
+            or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in value.values())):
+        raise DispatchError(f"project {name!r}: dispatch.budgets takes numbers above 0 for {', '.join(keys)}")
+    return tuple(sorted((k, float(v)) for k, v in value.items()))
+
+
+def _tools(value, name: str) -> Tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(t, str) and t.strip() for t in value):
+        raise DispatchError(f"project {name!r}: dispatch.allowed_tools takes a list of tool patterns")
+    return tuple(value)
+
+
+def _path(entry: dict, key: str, base: Path, name: str, default: Optional[Path] = None) -> Path:
+    value = entry.get(key)
+    if value is None and default is not None:
+        return default
+    if not isinstance(value, str) or not value.strip():
+        raise DispatchError(f"project {name!r}: dispatch.{key} takes a path, relative to the projects file or absolute")
+    return (base / Path(value).expanduser()).resolve()
+
+
+def _free(entry: dict, name: str) -> float:
+    value = entry.get("min_free_gb", 0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise DispatchError(f"project {name!r}: dispatch.min_free_gb takes a number, 0 or more")
+    return float(value)
+
+
+def parse(entry: dict, proj: Project, base: Path, records: Path) -> Config:
+    keys = ("client", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
+            "budgets", "fix_rounds", "max_open", "deny_file", "report_to")
+    name = proj.name
+    if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client"} <= set(entry):
+        raise DispatchError(f"project {name!r}: dispatch takes client, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client'))}")
+    if not proj.github:
+        raise DispatchError(f"project {name!r}: dispatch needs the project's github repository")
+    coord = proj.coordination
+    deny = entry.get("deny_file")
+    report = entry.get("report_to")
+    if report is not None and (not isinstance(report, str) or not report.strip()):
+        raise DispatchError(f"project {name!r}: dispatch.report_to takes the coordinator's name")
+    return Config(
+        project=name, repo=proj.root, github=proj.github, client=_client(entry, name),
+        state_dir=_path(entry, "state_dir", base, name, records / "dispatch" / name),
+        worktree_root=_path(entry, "worktree_root", base, name),
+        max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
+        trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name),
+        allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name),
+        fix_rounds=_count(entry, "fix_rounds", 2, name), max_open=_count(entry, "max_open", 4, name),
+        deny_file=_path(entry, "deny_file", base, name) if deny else None,
+        report_to=report or (coord.coordinator if coord else None),
+        role_env=coord.role_env if coord else None,
+        safety_globs=coord.safety_globs if coord else (), safety_label=coord.safety_label if coord else None,
+        report_lines=coord.report_lines if coord else 6)
+
+
+def load(name: str, path: Optional[Path] = None) -> Config:
+    path = Path(path or projects_path())
+    try:
+        proj = load_project(name, path)
+        entry = json.loads(path.read_text(encoding="utf-8"))["projects"][name].get("dispatch")
+    except (ProjectError, OSError, ValueError, KeyError) as exc:
+        raise DispatchError(str(exc)) from None
+    if entry is None:
+        raise DispatchError(f"project {name!r} has no dispatch block: add one with worktree_root to its projects.json "
+                            "entry to turn the dispatcher on")
+    return parse(entry, proj, path.parent, records_dir())

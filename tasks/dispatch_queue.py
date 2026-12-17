@@ -1,0 +1,117 @@
+"""The dispatcher's queue: tagged follow-up lines parsed, ordered, and held back by what is already running."""
+
+import re
+from typing import Callable, List, NamedTuple, Optional, Tuple
+
+TAG = re.compile(r"\[ready:([^\]]*)\]")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+MODELS = ("opus", "sonnet", "haiku", "fable")
+MODEL_ID = re.compile(r"[a-z][a-z0-9]*-[a-z0-9][a-z0-9.-]*")
+WORD = re.compile(r"[a-z0-9][a-z0-9_-]*")
+ID_WORDS = 6
+OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified")
+
+
+class Item(NamedTuple):
+    id: str
+    text: str
+    model: str
+    effort: str
+    safety: bool
+    area: Optional[str]
+    line: int
+
+
+class Problem(NamedTuple):
+    line: int
+    text: str
+    fix: str
+
+
+def _fields(body: str) -> Tuple[Optional[dict], str]:
+    words = body.split()
+    if len(words) < 2:
+        return None, "write [ready: <model> <effort>] with a model alias and an effort level"
+    model, effort, rest = words[0], words[1], words[2:]
+    if model not in MODELS and not MODEL_ID.fullmatch(model):
+        return None, f"unknown model {model!r}: use one of {', '.join(MODELS)} or a full model id"
+    if effort not in EFFORTS:
+        return None, f"unknown effort {effort!r}: use one of {', '.join(EFFORTS)}"
+    found = {"model": model, "effort": effort, "safety": False, "area": None, "slug": None}
+    for word in rest:
+        key, eq, value = word.partition("=")
+        if word == "safety" and not found["safety"]:
+            found["safety"] = True
+        elif eq and key in ("area", "slug") and found[key] is None and WORD.fullmatch(value):
+            found[key] = value
+        else:
+            return None, f"cannot read {word!r} in the tag: the options are safety, area=<word>, slug=<word>, each once"
+    return found, ""
+
+
+def slug_of(text: str) -> str:
+    return "-".join(re.findall(r"[a-z0-9]+", text.lower())[:ID_WORDS]) or "item"
+
+
+def parse_line(number: int, raw: str) -> Tuple[Optional[Item], Optional[Problem]]:
+    """The queued item for a follow-up line, or the problem naming the line and the fix; (None, None) for an untagged line."""
+    tags = TAG.findall(raw)
+    if not tags and "[ready" not in raw:
+        return None, None
+    if len(tags) != 1:
+        return None, Problem(number, raw[:60], "carry exactly one well-formed [ready: <model> <effort> ...] tag")
+    fields, why = _fields(tags[0])
+    if fields is None:
+        return None, Problem(number, raw[:60], why)
+    text = re.sub(r"\s+", " ", TAG.sub("", raw)).strip()
+    text = re.sub(r"^-\s*", "", text)
+    return Item(fields["slug"] or slug_of(text), text, fields["model"], fields["effort"], fields["safety"],
+                fields["area"], number), None
+
+
+def parse(lines: List[str]) -> Tuple[List[Item], List[Problem]]:
+    """The queued items in the file's order and the problems of the tagged lines that are not queued; a repeated id is a problem."""
+    items, problems, seen = [], [], set()
+    for number, raw in enumerate(lines, 1):
+        item, problem = parse_line(number, raw)
+        if item and item.id in seen:
+            item, problem = None, Problem(number, raw[:60], f"the id {item.id!r} is already used above: add slug=<word>")
+        if item:
+            seen.add(item.id)
+            items.append(item)
+        elif problem:
+            problems.append(problem)
+    return items, problems
+
+
+class Entry(NamedTuple):
+    item: Item
+    blocker: Optional[str]
+
+
+def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, free_gb: Optional[float] = None,
+         min_free_gb: float = 0.0, live: Callable[[dict], bool] = lambda rec: True) -> Tuple[List[Entry], List[str]]:
+    """Each item not yet run with what blocks it now (None when it can start), and the ids that have a job record."""
+    have = {r["item"] for r in records}
+    busy = [r for r in records if r["state"] == "running" and live(r)]
+    open_prs = [r for r in records if r["state"] in OPEN_STATES and r.get("pr")]
+    areas = {r.get("area") for r in records if r["state"] in OPEN_STATES and r.get("area") and (r["state"] != "running" or live(r))}
+    out, taken, started = [], set(), 0
+    for item in items:
+        if item.id in have:
+            continue
+        blocker = None
+        if free_gb is not None and free_gb < min_free_gb:
+            blocker = f"free memory {free_gb:.1f} GB is under min_free_gb {min_free_gb:g}"
+        elif len(busy) + started >= max_jobs:
+            blocker = f"all {max_jobs} job slots are in use"
+        elif len(open_prs) >= max_open:
+            blocker = f"{len(open_prs)} job pull requests are open (max_open {max_open})"
+        elif item.area and (item.area in areas or item.area in taken):
+            blocker = f"area {item.area} has a job running or an open pull request"
+        if blocker is None:
+            started += 1
+            if item.area:
+                taken.add(item.area)
+        out.append(Entry(item, blocker))
+    return out, sorted(have)

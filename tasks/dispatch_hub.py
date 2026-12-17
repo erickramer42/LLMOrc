@@ -1,0 +1,79 @@
+"""The dispatcher's reads and writes of GitHub through the gh command line; each write checks the stop-writes switch first."""
+
+import json
+import os
+import subprocess
+from typing import Callable, List, Optional
+
+from tasks import stop_writes
+from tasks.pr_github import TOKEN_VAR
+
+FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,labels,body,autoMergeRequest,mergeable,"
+          "reviewDecision,statusCheckRollup")
+FAILING = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR", "ACTION_REQUIRED")
+PASSING = ("SUCCESS", "SKIPPED", "NEUTRAL")
+
+
+class HubError(OSError):
+    """GitHub could not be read or written; the message says what gh answered."""
+
+
+class Pull(dict):
+    @property
+    def checks(self) -> str:
+        rollup = self["rollup"]
+        if any((c.get("conclusion") or c.get("state")) in FAILING for c in rollup):
+            return "red"
+        if not rollup or any(c.get("status", "COMPLETED") != "COMPLETED" or (c.get("conclusion") or c.get("state"))
+                             not in PASSING for c in rollup):
+            return "pending"
+        return "green"
+
+
+def _pull(raw: dict) -> Pull:
+    return Pull(number=raw["number"], state=raw["state"], draft=bool(raw.get("isDraft")), head=raw.get("headRefOid"),
+                branch=raw.get("headRefName"), files=[f["path"] for f in raw.get("files") or []],
+                labels=[lab["name"] for lab in raw.get("labels") or []], body=raw.get("body") or "",
+                armed=bool(raw.get("autoMergeRequest")), mergeable=raw.get("mergeable"),
+                review=raw.get("reviewDecision") or "", rollup=raw.get("statusCheckRollup") or [])
+
+
+class Hub:
+    def __init__(self, repo: str, run: Callable = subprocess.run, token: Optional[str] = None):
+        self.repo, self._run = repo, run
+        self._env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
+        token = os.environ.get(TOKEN_VAR, "") if token is None else token
+        if token.strip():
+            self._env["GH_TOKEN"] = token
+
+    def _gh(self, *args: str) -> str:
+        try:
+            out = self._run(["gh", *args], capture_output=True, env=self._env, check=False, text=True, encoding="utf-8")
+        except OSError as exc:
+            raise HubError(f"gh could not run: {exc}") from None
+        if out.returncode != 0:
+            raise HubError(f"gh {' '.join(args[:2])} failed: {(out.stderr or '').strip()[:300]}")
+        return out.stdout or ""
+
+    def view(self, number: int) -> Pull:
+        try:
+            return _pull(json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", FIELDS)))
+        except (ValueError, KeyError) as exc:
+            raise HubError(f"gh pr view {number}: unreadable answer ({type(exc).__name__})") from None
+
+    def for_branch(self, branch: str) -> List[int]:
+        """The numbers of the open pull requests whose head is the branch."""
+        try:
+            listed = json.loads(self._gh("pr", "list", "--repo", self.repo, "--head", branch, "--state", "open",
+                                         "--json", "number") or "[]")
+            return [p["number"] for p in listed]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
+
+    def arm(self, number: int) -> None:
+        stop_writes.check("dispatch arm", repo=self.repo)
+        self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", "--merge")
+
+    def disarm(self, number: int) -> None:
+        stop_writes.check("dispatch disarm", repo=self.repo)
+        self._gh("pr", "merge", str(number), "--repo", self.repo, "--disable-auto")
