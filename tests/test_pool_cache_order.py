@@ -10,10 +10,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+import test_worker_pool as pool_tests  # noqa: E402
 from tasks import pool_budget, worker_pool  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402
-import test_worker_pool as pool_tests  # noqa: E402
 from test_worker_pool import NOTE, POOL, FakeCli  # noqa: E402
 
 USED = {"inputTokens": 100, "outputTokens": 40, "cacheReadInputTokens": 900,
