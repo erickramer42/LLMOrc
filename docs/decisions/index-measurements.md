@@ -96,3 +96,4 @@ The review pipeline's measurements M-55 to M-60: each prediction as registered, 
 The pool's measurements from M-61: each prediction as registered, the result and the decision.
 
 - Prompt Cache Ordering of the Pool's Reads, Cost per Read (M-61)
+- A Written Repro of a Stated Blocker, on This Repository's Own Bugs, Pilot (M-62)
