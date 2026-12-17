@@ -28,6 +28,9 @@ def parser() -> argparse.ArgumentParser:
     h.add_argument("--project", help="the project name (default: the entry whose root is the repository)")
     h.add_argument("--projects-file", type=Path, help="the projects.json to read (default: this checkout's)")
     h.add_argument("--apply", action="store_true", help="write the settings; without it, print what would change")
+    h.add_argument("--replace", action="append", metavar="PATTERN", help="also remove each hook command in the "
+                   "settings and the local settings that matches this regular expression (repeat; with the "
+                   "project's coordination.replaces); it never removes the plugin's own hooks")
     h.add_argument("--uninstall", action="store_true", help="take out the hooks this plugin installed, keeping any other")
     c = sub.add_parser("check", help="Run the installed skills' commands and the installed MCP entry on a "
                                      "fixture, no model")
@@ -43,7 +46,7 @@ def main(argv=None) -> int:
             answer = install.install(args.repo, args.name, args.projects_file,
                                     client_names=[c for a in args.client or [] for c in a.split(",") if c])
         elif args.command == "hooks":
-            answer = install.hooks(args.repo, args.project, args.projects_file, args.apply, args.uninstall)
+            answer = install.hooks(args.repo, args.project, args.projects_file, args.apply, args.uninstall, args.replace)
         else:
             from plugin import check
             try:

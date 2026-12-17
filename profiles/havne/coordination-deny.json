@@ -1,0 +1,94 @@
+{
+  "rules": [
+    {
+      "id": "verify-and-ctest",
+      "tools": [
+        "shell"
+      ],
+      "match": "(?:^|[;&|(]\\s*)(?:(?:bash|sh)\\s+)?(?:\\S*[/\\\\])?verify\\.sh\\b|(?:^|[;&|(]\\s*)(?:\\S*[/\\\\])?ctest(?:\\.exe)?\\b",
+      "message": "builds and tests go through scripts/verify-turn.sh (it takes the build slot): bash scripts/verify-turn.sh [--tests-only -R '^Suite[.]']"
+    },
+    {
+      "id": "force-push",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?<![\\w-])(?:--force(?:-with-lease)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
+      "message": "no force push; rebase or merge instead"
+    },
+    {
+      "id": "push-main-or-tags",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|]|$)|--tags|--follow-tags|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
+      "message": "no push of main, tags or a deleted main: those are the owner's"
+    },
+    {
+      "id": "no-verify",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bgit\\b[^;&|\\n]*--no-verify\\b",
+      "message": "never --no-verify; fix what the hook refused"
+    },
+    {
+      "id": "stop-havne-by-name",
+      "tools": [
+        "shell"
+      ],
+      "match": "(?i)(?:Stop-Process|taskkill|pkill|killall)\\b[^;&|\\n]*\\bhavne(?:\\.exe)?(?![\\w-])",
+      "message": "stop Havne by PID (Get-CimInstance Win32_Process for the one you started), never by name: a copy in use may be running"
+    },
+    {
+      "id": "sed-in-place",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bsed\\b[^;&|\\n]*\\s-[a-zA-Z]*i\\b|\\bsed\\s+--in-place",
+      "message": "no sed -i on tracked files (it rewrites CRLF as LF); use the Edit tool"
+    },
+    {
+      "id": "wsl-mnt-paths",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\A(?=[\\s\\S]*\\bwsl(?:\\.exe)?\\b)[\\s\\S]*/mnt/",
+      "unless": "MSYS_NO_PATHCONV",
+      "message": "prefix wsl.exe calls that carry /mnt/ paths with MSYS_NO_PATHCONV=1"
+    },
+    {
+      "id": "watchers",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bgh\\s+run\\s+watch\\b|\\bgh\\b[^;&|\\n]*--watch\\b|(?:^|[;&|(]\\s*)watch\\s",
+      "message": "watchers are banned: land.sh push registers a CI callback that messages you when the run ends; report to havne1 in one line and stop"
+    },
+    {
+      "id": "generated-files",
+      "tools": [
+        "edit"
+      ],
+      "match": "(?:dtc_titles_table\\.h|vin_wmi_table\\.h|_ecuio\\.py)$|/app/icons/[^/]*\\.(?:ico|icns)$",
+      "message": "generated file: change its generator under scripts/ and rerun it"
+    },
+    {
+      "id": "rules-folder-in-a-worktree-path",
+      "tools": [
+        "edit"
+      ],
+      "match": "(?=.*/[.]claude/worktrees/).*/[.]claude/rules/",
+      "message": "lanes never edit the rules folder; hand the change to the coordinator as a draft"
+    },
+    {
+      "id": "rules-folder-from-a-worktree",
+      "tools": [
+        "edit"
+      ],
+      "match": "/[.]claude/rules/",
+      "cwd": "/[.]claude/worktrees/",
+      "message": "lanes never edit the rules folder; hand the change to the coordinator as a draft"
+    }
+  ]
+}

@@ -11,7 +11,7 @@ from plugin import clients, settings_hooks
 from plugin.hooks import deny_commands
 from tasks import pr_notify, profile_init
 from tasks.board import Board
-from tasks.projects import ProjectError, REPO_ROOT, load_project, projects_path
+from tasks.projects import REPO_ROOT, ProjectError, load_project, projects_path
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 MANIFEST = PLUGIN_DIR / "plugin.json"
@@ -192,30 +192,48 @@ def next_step(project: str, llmorch: str, edit: List[str]) -> str:
 
 CLIENT_DIR = ".claude"
 SETTINGS = f"{CLIENT_DIR}/settings.json"
+LOCAL_SETTINGS = f"{CLIENT_DIR}/settings.local.json"
+
+
+def main_root(root: Path) -> Path:
+    """The repository's main checkout, which a lane's worktree shares a git common directory with."""
+    try:
+        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=GIT_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        return root
+    return Path(out.stdout.strip()).parent.resolve() if out.returncode == 0 and out.stdout.strip() else root
 
 
 def hooks(repo: str, project: Optional[str] = None, projects_file: Optional[Path] = None,
-          apply: bool = False, uninstall: bool = False) -> dict:
+          apply: bool = False, uninstall: bool = False, replace: Optional[List[str]] = None) -> dict:
     """Merges the project's coordination hooks into the repository's client settings, or takes them
-    out with uninstall; writes only with apply, and keeps every hook it does not own (ADR-0138)."""
+    out with uninstall; writes only with apply, and keeps every hook it does not own, except the ones
+    replace (and the project's coordination.replaces) match in the settings and the local settings (ADR-0138)."""
     root = git_root(repo)
     projects_file = Path(projects_file or projects_path()).resolve()
-    path = root / SETTINGS
+    paths = {"settings": root / SETTINGS, "local": root / LOCAL_SETTINGS}
     try:
         if uninstall:
-            before, after, report = settings_hooks.plan(path, None)
+            plans = {"settings": settings_hooks.plan(paths["settings"], None)}
         else:
-            before, after, report = settings_hooks.plan(path, _wanted(root, project, projects_file))
+            wanted, replaces = _wanted(root, project, projects_file, replace or [])
+            plans = {"settings": settings_hooks.plan(paths["settings"], wanted, replaces),
+                     "local": settings_hooks.plan(paths["local"], [], replaces)}
     except settings_hooks.SettingsError as exc:
         raise InstallError(str(exc)) from None
-    wrote = settings_hooks.apply(path, before, after) if apply else "dry run"
+    report = [{**h, "file": paths[k].name} for k, (_, _, rows) in plans.items() for h in rows]
+    wrote = {k: settings_hooks.apply(paths[k], before, after) if apply else "dry run"
+             for k, (before, after, _) in plans.items()}
     changed = [h for h in report if h["state"] != "unchanged"]
-    return {"repo": root.as_posix(), "settings": SETTINGS, "hooks": report, "result": wrote,
+    return {"repo": root.as_posix(), "settings": SETTINGS, "hooks": report, "result": wrote["settings"],
+            **({"local_result": wrote["local"]} if "local" in wrote and any(h["file"] == "settings.local.json" for h in report) else {}),
             "next": ("rerun with --apply to write it" if changed and not apply else "nothing to change" if not changed
                      else f"restart the session so the client reads {SETTINGS}")}
 
 
-def _wanted(root: Path, project: Optional[str], projects_file: Path) -> List[settings_hooks.Hook]:
+def _wanted(root: Path, project: Optional[str], projects_file: Path,
+            replace: List[str]) -> Tuple[List[settings_hooks.Hook], Tuple[str, ...]]:
     name = project or existing_entry(read_projects(projects_file), root, projects_file)
     if not name:
         raise UsageError(f"{root.name} has no entry in {projects_file}: run python plugin install first or pass --project")
@@ -231,8 +249,14 @@ def _wanted(root: Path, project: Optional[str], projects_file: Path) -> List[set
             deny_commands.load_rules(rule.deny_file)
         except deny_commands.DenyFileError as exc:
             raise InstallError(str(exc)) from None
+    for pattern in replace:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise UsageError(f"--replace {pattern!r} is not a regular expression ({exc}); it matches a hook command to remove") from None
     args = f"--project {name}"
     if not _same(projects_file, projects_path()):
         args += f' --projects-file "{projects_file.as_posix()}"'
     inbox = pr_notify.inbox_file(Board(projects_file=projects_file), name) is not None
-    return settings_hooks.wanted(_relative(REPO_ROOT, root), args, rule.deny_file is not None, inbox)
+    found = settings_hooks.wanted(_relative(REPO_ROOT, main_root(root)), args, rule.deny_file is not None, inbox)
+    return found, tuple(dict.fromkeys([*rule.replaces, *replace]))

@@ -104,9 +104,13 @@ class ReproRule(NamedTuple):
 class CoordinationRule(NamedTuple):
     """What the plugin's coordination hooks read (ADR-0138): lanes are named
     lane_prefix and a number, the coordinator is never gated, state_dir holds
-    the board file whose rows say which lane is cleared, board_limits caps the
-    names, line counts and bytes kept there, and deny_file is the project's
-    list of denied commands and paths."""
+    the board file whose rows say which lane is cleared (status_column names
+    the table column that says it, else the row's words do), allowed lists
+    the globs of the files kept in state_dir with max_lines, max_bytes and
+    file_bytes capping them, deny_file is the project's list of denied
+    commands and paths, role_env and role_value name the environment variable
+    that marks the coordinator's session, and replaces lists regular
+    expressions of a project's own hook commands that an install removes."""
     lane_prefix: str
     coordinator: str
     state_dir: Path
@@ -114,7 +118,36 @@ class CoordinationRule(NamedTuple):
     allowed: Tuple[str, ...] = ("coordination.md",)
     max_lines: Tuple[Tuple[str, int], ...] = (("coordination.md", 40),)
     max_bytes: int = 1_000_000
+    file_bytes: Tuple[Tuple[str, int], ...] = ()
+    status_column: Optional[str] = None
     deny_file: Optional[Path] = None
+    role_env: Optional[str] = None
+    role_value: Optional[str] = None
+    replaces: Tuple[str, ...] = ()
+
+    def allows(self, rel: str) -> bool:
+        return any(_glob(a).fullmatch(rel) for a in self.allowed)
+
+    def holds(self, parts: Tuple[str, ...]) -> bool:
+        """Whether an allowed glob can match a file inside the folder named by parts."""
+        for pattern in self.allowed:
+            segs = pattern.split("/")
+            if "**" not in segs and len(segs) <= len(parts):
+                continue
+            for seg, part in zip(segs, parts):
+                if seg == "**":
+                    return True
+                if not _glob(seg).fullmatch(part):
+                    break
+            else:
+                return True
+        return False
+
+    def line_cap(self, rel: str) -> Optional[int]:
+        return dict(self.max_lines).get(rel)
+
+    def byte_cap(self, rel: str) -> int:
+        return dict(self.file_bytes).get(rel, self.max_bytes)
 
 
 STDIO = "stdio"
@@ -721,20 +754,27 @@ def _added_args(value, name: str) -> Tuple[Tuple[Tuple[str, ...], Tuple[str, ...
 
 
 def _board_names(value, board_file: str, name: str) -> Tuple[str, ...]:
-    why = (f"project {name!r}: coordination.board.allowed takes a list of top-level names in the state "
-           "folder, a trailing / for a flat folder of files, and must list board.file "
-           f"({board_file!r}) because the start gate reads it")
-    if not isinstance(value, list) or not all(isinstance(n, str) and n.strip("/") and n.count("/") <= 1
-                                              and (n.count("/") == 0 or n.endswith("/"))
-                                              and "\\" not in n and not n.startswith(".") for n in value):
-        raise ProjectError(why)
-    if board_file not in value:
+    why = (f"project {name!r}: coordination.board.allowed takes a list of globs of the files kept in the "
+           "state folder (* within a folder, ** across folders, no leading / or ..) and must list "
+           f"board.file ({board_file!r}) because the start gate reads it")
+    if not isinstance(value, list) or not all(
+            isinstance(n, str) and n and "\\" not in n and not n.startswith("/") and not n.endswith("/")
+            and ".." not in n.split("/") for n in value) or board_file not in value:
         raise ProjectError(why)
     return tuple(dict.fromkeys(value))
 
 
+def _sizes(value, key: str, allowed: Tuple[str, ...], name: str) -> Tuple[Tuple[str, int], ...]:
+    if not isinstance(value, dict) or any(
+            not isinstance(k, str) or not any(_glob(a).fullmatch(k) for a in allowed)
+            or isinstance(v, bool) or not isinstance(v, int) or v < 1 for k, v in value.items()):
+        raise ProjectError(f"project {name!r}: coordination.board.{key} maps a file the board.allowed "
+                           "globs match to a whole number, 1 or more")
+    return tuple(value.items())
+
+
 def _board_limits(board, name: str) -> dict:
-    keys = ("file", "allowed", "max_lines", "max_bytes")
+    keys = ("file", "allowed", "status_column", "max_lines", "max_bytes", "file_bytes")
     if not isinstance(board, dict) or set(board) - set(keys):
         raise ProjectError(f"project {name!r}: coordination.board takes {', '.join(keys)}, each optional")
     file = board.get("file", "coordination.md")
@@ -742,24 +782,48 @@ def _board_limits(board, name: str) -> dict:
         raise ProjectError(f"project {name!r}: coordination.board.file takes the board's file name in "
                            "the state folder, ending .md")
     allowed = _board_names(board.get("allowed", [file]), file, name)
-    lines = board.get("max_lines", {file: 40})
-    if (not isinstance(lines, dict) or any(k not in allowed or isinstance(v, bool) or not isinstance(v, int)
-                                           or v < 1 for k, v in lines.items())):
-        raise ProjectError(f"project {name!r}: coordination.board.max_lines maps a name from "
-                           "board.allowed to a line count, 1 or more")
+    column = board.get("status_column")
+    if column is not None and (not isinstance(column, str) or not column.strip()):
+        raise ProjectError(f"project {name!r}: coordination.board.status_column takes the board table's "
+                           "header name for the column that says cleared")
     size = board.get("max_bytes", 1_000_000)
     if isinstance(size, bool) or not isinstance(size, int) or size < 1:
         raise ProjectError(f"project {name!r}: coordination.board.max_bytes takes a whole number, 1 or more")
-    return {"board_file": file, "allowed": allowed, "max_lines": tuple(lines.items()), "max_bytes": size}
+    return {"board_file": file, "allowed": allowed, "status_column": column and column.strip(),
+            "max_lines": _sizes(board.get("max_lines", {file: 40}), "max_lines", allowed, name),
+            "max_bytes": size, "file_bytes": _sizes(board.get("file_bytes", {}), "file_bytes", allowed, name)}
+
+
+def _role(entry: dict, coordinator: str, name: str) -> dict:
+    env, value = entry.get("role_env"), entry.get("role_value", coordinator)
+    if env is None and "role_value" not in entry:
+        return {}
+    if not isinstance(env, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", env) \
+            or not isinstance(value, str) or not value:
+        raise ProjectError(f"project {name!r}: coordination.role_env takes the name of an environment "
+                           "variable and role_value the text it holds in the coordinator's session "
+                           "(default: coordinator); role_value needs role_env")
+    return {"role_env": env, "role_value": value}
+
+
+def _replaces(value, name: str) -> Tuple[str, ...]:
+    out = _texts(value, "coordination.replaces", name)
+    for pattern in out:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise ProjectError(f"project {name!r}: coordination.replaces entry {pattern!r} is not a "
+                               f"regular expression ({exc}); it matches a hook command to remove") from None
+    return out
 
 
 def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRule]:
     if entry is None:
         return None
-    keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file")
+    keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
-                           "and optional board and deny_file")
+                           "and optional board, deny_file, role_env, role_value and replaces")
     prefix, coordinator = entry["lane_prefix"], entry["coordinator"]
     if not isinstance(prefix, str) or not re.fullmatch(r"[a-z]+", prefix):
         raise ProjectError(f"project {name!r}: coordination.lane_prefix takes lower-case letters, "
@@ -775,7 +839,8 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     deny = entry.get("deny_file")
     return CoordinationRule(prefix, coordinator, (base / Path(entry["state_dir"]).expanduser()).resolve(),
                             **_board_limits(entry.get("board", {}), name),
-                            deny_file=(base / Path(deny).expanduser()).resolve() if deny else None)
+                            deny_file=(base / Path(deny).expanduser()).resolve() if deny else None,
+                            replaces=_replaces(entry.get("replaces", []), name), **_role(entry, coordinator, name))
 
 
 def _split_rule(entry, name: str) -> Optional[SplitRule]:

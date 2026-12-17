@@ -18,34 +18,30 @@ def where(rule: CoordinationRule) -> str:
             "lane, and raw output and logs go outside this folder")
 
 
+def line_count(path: Path) -> int:
+    return path.read_text(encoding="utf-8", errors="replace").count("\n")
+
+
 def problems(root: Path, rule: CoordinationRule) -> List[str]:
     out = []
-    folders = {n.rstrip("/") for n in rule.allowed if n.endswith("/")}
-    limits = dict(rule.max_lines)
     for p in sorted(root.rglob("*")):
         parts = p.relative_to(root).parts
         rel = "/".join(parts)
         if ".git" in parts:
             continue
         if p.is_dir():
-            if len(parts) == 1 and parts[0] not in folders:
+            if not rule.holds(parts):
                 out.append(f"{rel}/: not allowed here. {where(rule)}")
-            elif len(parts) > 1:
-                out.append(f"{rel}/: {parts[0]}/ is flat. {where(rule)}")
             continue
         bad = None
         if rel.endswith(".log"):
             bad = "a log"
-        elif p.stat().st_size > rule.max_bytes:
-            bad = f"over {rule.max_bytes} bytes"
-        elif len(parts) == 1 and parts[0] not in rule.allowed:
+        elif not rule.allows(rel):
             bad = "not an allowed name"
-        elif len(parts) > 1 and (len(parts) != 2 or parts[0] not in folders):
-            bad = "not in an allowed folder"
-        elif p.suffix == ".md" and len(parts) > 1:
-            bad = "an .md outside the allowed top files"
-        elif rel in limits and p.read_text(encoding="utf-8", errors="replace").count("\n") > limits[rel]:
-            bad = f"over {limits[rel]} lines (replace, never append)"
+        elif p.stat().st_size > rule.byte_cap(rel):
+            bad = f"over {rule.byte_cap(rel)} bytes"
+        elif rule.line_cap(rel) is not None and line_count(p) > rule.line_cap(rel):
+            bad = f"over {rule.line_cap(rel)} lines (replace, never append)"
         if bad:
             out.append(f"{rel}: {bad}. {where(rule)}")
     return out

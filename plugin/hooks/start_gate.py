@@ -3,7 +3,7 @@
 import re
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
@@ -19,12 +19,38 @@ def start_name(message: str, rule: CoordinationRule) -> Optional[str]:
     return found.group(1).replace("-", "") if found else None
 
 
-def row_for(name: str, board: str) -> Optional[str]:
+CLEARED = re.compile(r"(?<!\bnot )(?<!n't )\bcleared\b", re.I)
+
+
+def cells_of(line: str) -> List[str]:
+    return [c.strip() for c in line.split("|")]
+
+
+def row_for(name: str, board: str) -> Optional[List[str]]:
     for line in board.splitlines():
-        cells = [c.strip() for c in line.split("|")]
+        cells = cells_of(line)
         if len(cells) > 2 and cells[1] == name:
-            return line
+            return cells
     return None
+
+
+def column_of(board: str, column: str) -> Optional[int]:
+    for line in board.splitlines():
+        cells = cells_of(line)
+        if column in cells[1:-1]:
+            return cells.index(column)
+    return None
+
+
+def is_cleared(name: str, board: str, rule: CoordinationRule) -> Optional[bool]:
+    """Whether the lane's row says cleared; None when the status column is not in the board's header."""
+    row = row_for(name, board)
+    if rule.status_column is None:
+        return bool(row and CLEARED.search(" | ".join(row[2:])))
+    index = column_of(board, rule.status_column)
+    if index is None:
+        return None
+    return bool(row and len(row) > index and row[index].lower() == "cleared")
 
 
 def decide(data: dict, rule: CoordinationRule, board: str) -> Optional[str]:
@@ -32,9 +58,12 @@ def decide(data: dict, rule: CoordinationRule, board: str) -> Optional[str]:
     name = start_name(common.text(common.tool_input(data).get("message")), rule)
     if name is None or name == rule.coordinator:
         return None
-    row = row_for(name, board)
-    if row and any(c.lower() == "cleared" for c in (c.strip() for c in row.split("|")[2:])):
+    cleared = is_cleared(name, board, rule)
+    if cleared:
         return None
+    if cleared is None:
+        return (f"denied: {rule.board_file} has no table column named {rule.status_column!r}, so no start can "
+                "pass: fix coordination.board.status_column or the board's header row.")
     return (f"denied: {name} is not marked cleared on the board ({rule.board_file}). One task per start: "
             f"report, the owner clears, mark {name}'s row in {rule.board_file} 'cleared', then send the start.")
 

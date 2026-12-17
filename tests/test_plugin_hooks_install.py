@@ -1,9 +1,13 @@
 import contextlib
 import io
 import json
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from plugin import __main__ as cli
 from plugin import install, settings_hooks
@@ -58,7 +62,7 @@ class HooksInstallTests(unittest.TestCase):
             ("SessionStart", None, "state_check.py"),
         ])
         commands = [h["command"] for gs in self.saved()["hooks"].values() for g in gs for h in g["hooks"]]
-        self.assertTrue(all(c.startswith("python ") and "/plugin/hooks/" in c and "--project demo" in c for c in commands))
+        self.assertTrue(all(c.startswith("python -I ") and "/plugin/hooks/" in c and "--project demo" in c for c in commands))
         self.assertEqual(sorted(c.rsplit(" ", 1)[1] for c in commands if c.endswith(("--hook", "--session"))),
                          ["--hook", "--session"])
 
@@ -183,9 +187,10 @@ class HooksInstallTests(unittest.TestCase):
     def test_an_absolute_checkout_path_is_not_joined_to_the_project_dir(self):
         for llmorch in ("/opt/llmorch", "E:/code/llmorch"):
             hooks = settings_hooks.wanted(llmorch, "--project demo", True, True)
-            self.assertTrue(all(h.command.startswith(f'python "{llmorch}/plugin/hooks/') for h in hooks), llmorch)
+            self.assertTrue(all(h.command.startswith(f'python -I "{llmorch}/plugin/hooks/') for h in hooks), llmorch)
         self.assertTrue(settings_hooks.wanted("../llmorch", "--project demo", False, False)[0].command.startswith(
-            'python "$CLAUDE_PROJECT_DIR/../llmorch/plugin/hooks/start_gate.py"'))
+            'python -I "$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir)/../../llmorch/'
+            'plugin/hooks/start_gate.py"'))
 
     def test_the_command_line_prints_the_plan_and_exits_by_the_install_codes(self):
         def run(*argv):
@@ -199,6 +204,79 @@ class HooksInstallTests(unittest.TestCase):
         self.configure(None)
         self.assertEqual(run("hooks", str(self.repo), "--projects-file", str(self.projects))[0], 1)
         self.assertEqual(run("hooks", str(self.tmp), "--projects-file", str(self.projects))[0], 2)
+
+    def old(self, name="deny_commands.py"):
+        return {"type": "command", "command": f'python -I "$CLAUDE_PROJECT_DIR/scripts/old_hooks/{name}"'}
+
+    def write(self, name, data):
+        path = self.repo / ".claude" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def test_replace_removes_the_old_entries_from_both_settings_files_and_only_those(self):
+        keep = {"type": "command", "command": 'python -I "$CLAUDE_PROJECT_DIR/scripts/coord_check.py" --hook'}
+        self.write("settings.json", {"hooks": {
+            "PostToolUse": [{"matcher": "Edit|Write", "hooks": [keep, self.old("state_check.py")]}],
+            "PreToolUse": [{"matcher": "Bash", "hooks": [self.old()]}]}})
+        local = self.write("settings.local.json", {"hooks": {"SessionStart": [{"hooks": [self.old("ci_inbox.py")]}]},
+                                                   "model": "x"})
+        dry = self.hooks(replace=["old_hooks/"])
+        self.assertEqual(sorted(h["file"] for h in dry["hooks"] if h["state"] == "replaced"),
+                         ["settings.json", "settings.json", "settings.local.json"])
+        self.assertIn("$CLAUDE_PROJECT_DIR/scripts/old_hooks/", self.settings.read_text(encoding="utf-8"))
+        out = self.hooks(replace=["old_hooks/"], apply=True)
+        self.assertEqual((out["result"], out["local_result"]), ("written", "written"))
+        text = self.settings.read_text(encoding="utf-8") + local.read_text(encoding="utf-8")
+        self.assertNotIn("old_hooks/", text)
+        self.assertIn("coord_check.py", text)
+        self.assertEqual(json.loads(local.read_text(encoding="utf-8")), {"model": "x"})
+        self.assertEqual(self.hooks(replace=["old_hooks/"], apply=True)["next"], "nothing to change")
+
+    def test_the_projects_replaces_list_works_like_the_flag_and_never_removes_the_plugins_own_hooks(self):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json",
+                        "replaces": ["plugin/hooks/", "old_hooks/"]})
+        self.write("settings.json", {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [self.old()]}]}})
+        self.hooks(apply=True)
+        before = self.settings.read_bytes()
+        again = self.hooks(apply=True)
+        self.assertEqual((again["result"], self.settings.read_bytes()), ("unchanged", before))
+        self.assertEqual({h["state"] for h in again["hooks"]}, {"unchanged"})
+        self.assertNotIn("old_hooks/", self.settings.read_text(encoding="utf-8"))
+        self.assertIn("plugin/hooks/start_gate.py", self.settings.read_text(encoding="utf-8"))
+
+    def test_uninstall_ignores_replace_and_a_bad_expression_is_refused(self):
+        self.write("settings.json", {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [self.old()]}]}})
+        self.hooks(apply=True)
+        self.hooks(apply=True, uninstall=True, replace=["old_hooks/"])
+        self.assertIn("old_hooks/deny_commands.py", self.settings.read_text(encoding="utf-8"))
+        with self.assertRaises(install.UsageError) as cm:
+            self.hooks(replace=["("])
+        self.assertIn("is not a regular expression", str(cm.exception))
+
+    def test_a_lane_worktree_under_the_project_resolves_the_same_hook_script(self):
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("no bash")
+        llmorch = self.tmp / "llmorch"
+        script = llmorch / "plugin" / "hooks" / "start_gate.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("import sys\nprint('ran', sys.argv[1:])\n", encoding="utf-8")
+        tree = self.repo / ".claude" / "worktrees" / "lane2"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b", "lane2", str(tree)], check=True,
+                       capture_output=True)
+        command = settings_hooks.wanted("../llmorch", "--project demo", False, False)[0].command
+        for cwd in (self.repo, tree):
+            with self.subTest(cwd=cwd.name):
+                done = subprocess.run([bash, "-c", command], capture_output=True, text=True, cwd=cwd,
+                                      env={**os.environ, "CLAUDE_PROJECT_DIR": str(cwd)})
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, "ran ['--project', 'demo']"), done.stderr)
+        self.assertEqual(install.main_root(tree), self.repo.resolve())
+        with mock.patch.object(install, "REPO_ROOT", llmorch):
+            self.hooks(apply=True)
+            install.hooks(str(tree), project="demo", projects_file=self.projects, apply=True)
+        mine = json.loads(self.settings.read_text(encoding="utf-8"))
+        self.assertEqual(json.loads((tree / ".claude" / "settings.json").read_text(encoding="utf-8")), mine)
 
 
 if __name__ == "__main__":

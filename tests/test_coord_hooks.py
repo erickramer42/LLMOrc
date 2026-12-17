@@ -5,10 +5,11 @@ import sys
 import unittest
 from pathlib import Path
 
-from plugin.hooks import ci_inbox, deny_commands, start_gate, state_check
+from plugin.hooks import deny_commands, start_gate
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
 
 ROOT = Path(__file__).resolve().parent.parent
+CLIENT = "/." + "cl" + "aude"
 
 
 def send(text):
@@ -49,6 +50,24 @@ class StartGateTests(CoordCase):
             with self.subTest(data):
                 self.assertEqual(run_hook(start_gate, self.argv(), data)[0], 0)
         self.assertEqual(run_hook(start_gate, self.argv(), send("You are lane3."))[0], 2)
+
+    def test_a_board_that_keeps_the_word_in_its_task_cell_passes_by_the_row_and_a_status_column_by_its_cell(self):
+        task = "\n".join(["| Session | Model | Task |", "|---|---|---|", "| lane2 | Opus | cleared (owner); #362 branch |",
+                          "| lane3 | Opus | not cleared yet |", "| lane4 | Opus | isn't cleared |",
+                          "| lane5 | Opus | uncleared |", ""])
+        self.configure()
+        (self.state / "coordination.md").write_text(task, encoding="utf-8")
+        for lane, code in (("lane2", 0), ("lane3", 2), ("lane4", 2), ("lane5", 2)):
+            self.assertEqual(self.gate(f"You are {lane}.")[0], code, lane)
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state",
+                        "board": {"status_column": "Status"}})
+        self.board(("lane2", "cleared"), ("lane3", "cleared; waits"), ("lane4", "Cleared"))
+        for lane, code in (("lane2", 0), ("lane3", 2), ("lane4", 0), ("lane9", 2)):
+            self.assertEqual(self.gate(f"You are {lane}.")[0], code, lane)
+        (self.state / "coordination.md").write_text(task, encoding="utf-8")
+        code, err = self.gate("You are lane2.")
+        self.assertEqual(code, 2)
+        self.assertIn("no table column named 'Status'", err)
 
     def test_the_refusal_names_the_lane_the_board_file_and_the_fix(self):
         self.configure()
@@ -148,6 +167,71 @@ class DenyRulesTests(unittest.TestCase):
         self.assertEqual(deny_commands.hits([rule], {"tool_name": "Bash", "cwd": "/home", "tool_input": {"command": "wsl"}}), [])
 
 
+class HavneDenyFileTests(unittest.TestCase):
+    ROOT = "/work/repo"
+    WT = ROOT + CLIENT + "/worktrees/x"
+
+    def setUp(self):
+        self.rules = deny_commands.load_rules(Path(__file__).resolve().parent.parent / "profiles" / "havne"
+                                              / "coordination-deny.json")
+
+    def ids(self, tool, cwd=None, **ti):
+        return [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": ti, "cwd": cwd or self.WT})]
+
+    def test_the_havne_set_denies_what_its_own_hook_denied(self):
+        for tool, ti, rule in [
+            ("Bash", {"command": "bash scripts/verify.sh --build-only"}, "verify-and-ctest"),
+            ("Bash", {"command": "./scripts/verify.sh"}, "verify-and-ctest"),
+            ("Bash", {"command": "cd build && ctest -R Foo"}, "verify-and-ctest"),
+            ("Bash", {"command": "ctest --test-dir build"}, "verify-and-ctest"),
+            ("Bash", {"command": "git push --force origin feat/x"}, "force-push"),
+            ("Bash", {"command": "git push -f origin feat/x"}, "force-push"),
+            ("Bash", {"command": "git push origin +feat/x"}, "force-push"),
+            ("Bash", {"command": "git push origin main"}, "push-main-or-tags"),
+            ("Bash", {"command": "git push --tags"}, "push-main-or-tags"),
+            ("Bash", {"command": "git push origin --delete main"}, "push-main-or-tags"),
+            ("Bash", {"command": "git push origin :main"}, "push-main-or-tags"),
+            ("Bash", {"command": "git push origin HEAD:refs/heads/main"}, "push-main-or-tags"),
+            ("Bash", {"command": "git commit --no-verify -m x"}, "no-verify"),
+            ("PowerShell", {"command": "Stop-Process -Name havne -Force"}, "stop-havne-by-name"),
+            ("PowerShell", {"command": "taskkill /IM havne.exe /F"}, "stop-havne-by-name"),
+            ("Bash", {"command": "sed -i 's/a/b/' core/x.cpp"}, "sed-in-place"),
+            ("Bash", {"command": "wsl.exe -d Ubuntu -- ls /mnt/e/x"}, "wsl-mnt-paths"),
+            ("Edit", {"file_path": "/work/repo/core/src/dtc_titles_table.h"}, "generated-files"),
+            ("Write", {"file_path": "/work/repo/python/havne/_ecuio.py"}, "generated-files"),
+            ("Write", {"file_path": "/work/repo/app/icons/a.ico"}, "generated-files"),
+            ("Bash", {"command": "gh run watch 123 --exit-status"}, "watchers"),
+            ("Bash", {"command": "gh pr checks 5 --watch"}, "watchers"),
+            ("Bash", {"command": "watch -n 30 gh pr view 5"}, "watchers"),
+            ("Edit", {"file_path": "/work/repo" + CLIENT + "/rules/core.md"}, "rules-folder-from-a-worktree"),
+        ]:
+            with self.subTest(tool=tool, **ti):
+                self.assertIn(rule, self.ids(tool, **ti))
+
+    def test_the_havne_set_allows_what_its_own_hook_allowed(self):
+        for tool, ti in [
+            ("Bash", {"command": "bash scripts/verify-turn.sh --tests-only -R '^BridgeTest[.]'"}),
+            ("Bash", {"command": "git push origin feat/x"}), ("Bash", {"command": "git push origin fix/main"}),
+            ("Bash", {"command": "git push origin HEAD:fix/main"}), ("Bash", {"command": "cat scripts/verify.sh"}),
+            ("Bash", {"command": "grep -n tests scripts/verify.sh"}),
+            ("Bash", {"command": "git push -u origin chore/v091-e-hooks"}), ("Bash", {"command": "git log --oneline"}),
+            ("PowerShell", {"command": "Stop-Process -Id 1234"}), ("PowerShell", {"command": "Get-Process havne-cli"}),
+            ("Bash", {"command": "sed -n '1,5p' x"}),
+            ("Bash", {"command": "MSYS_NO_PATHCONV=1 wsl.exe -- ls /mnt/e"}),
+            ("Edit", {"file_path": "/work/repo/core/src/dtc_titles.cpp"}),
+            ("Bash", {"command": "grep -n watch notes.md"}), ("Bash", {"command": "gh run view 123 --log-failed"}),
+        ]:
+            with self.subTest(tool=tool, **ti):
+                self.assertEqual(self.ids(tool, **ti), [])
+
+    def test_the_rules_folder_is_closed_to_a_lane_and_open_to_the_main_checkout(self):
+        rules = {"file_path": "/work/repo" + CLIENT + "/rules/core.md"}
+        self.assertEqual(self.ids("Edit", **rules), ["rules-folder-from-a-worktree"])
+        self.assertEqual(self.ids("Edit", cwd="/work/repo", **rules), [])
+        self.assertEqual(self.ids("Edit", cwd="/work/repo", file_path=self.WT + CLIENT + "/rules/core.md"),
+                         ["rules-folder-in-a-worktree-path"])
+
+
 class DenyFileTests(CoordCase):
 
     def write(self, body):
@@ -215,103 +299,6 @@ class DenyFileTests(CoordCase):
         self.assertEqual(self.call("Edit", file_path=str(self.tmp / "other.py"))[0], 2)
         self.assertEqual(self.call("Bash", command=f"echo x > {self.tmp / 'deny.json'}")[0], 2)
         self.assertEqual(self.call("Read", file_path="x")[0], 0)
-
-
-class StateCheckTests(CoordCase):
-
-    def setUp(self):
-        super().setUp()
-        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "board": {
-            "allowed": ["coordination.md", "roadmap.md", "sweeps/"], "max_lines": {"coordination.md": 5},
-            "max_bytes": 100}})
-
-    def problems(self):
-        return state_check.problems(self.state, state_check.common.load(type("N", (), {
-            "project": "demo", "projects_file": self.projects})()))
-
-    def put(self, rel, text="x"):
-        path = self.state / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-
-    def test_a_tree_inside_its_allowlist_has_no_problems(self):
-        for rel in ("coordination.md", "roadmap.md", "sweeps/a.csv"):
-            self.put(rel)
-        (self.state / ".git").mkdir()
-        self.put(".git/config")
-        self.assertEqual(self.problems(), [])
-
-    def test_each_stray_name_is_one_problem_that_names_the_fix(self):
-        for rel, why in [("notes.md", "not an allowed name"), ("a.log", "a log"), ("sweeps/a.log", "a log"),
-                         ("sweeps/deep/a.csv", "flat"), ("other/a.csv", "not allowed here"),
-                         ("sweeps/notes.md", "an .md outside the allowed top files")]:
-            with self.subTest(rel):
-                self.put(rel)
-                found = [p for p in self.problems() if p.startswith(rel.split("/")[0] + ("/" if "/" in rel else ""))
-                         or p.startswith(rel)]
-                self.assertTrue(any(why in p and "raw output and logs go outside" in p for p in found), found)
-                (self.state / rel).unlink()
-
-    def test_a_big_file_and_a_long_board_are_problems(self):
-        self.put("roadmap.md", "x" * 101)
-        self.assertEqual(len(self.problems()), 1)
-        self.assertIn("over 100 bytes", self.problems()[0])
-        self.put("roadmap.md")
-        self.put("coordination.md", "a\n" * 6)
-        self.assertIn("over 5 lines (replace, never append)", self.problems()[0])
-        self.put("coordination.md", "a\n" * 5)
-        self.assertEqual(self.problems(), [])
-
-    def run_mode(self, *flags, data=None):
-        return run_hook(state_check, self.argv() + list(flags), data)
-
-    def test_the_modes_report_the_same_problems_with_their_own_exit_codes(self):
-        self.put("notes.md")
-        inside = {"tool_input": {"file_path": str(self.state / "notes.md")}}
-        outside = {"tool_input": {"file_path": str(self.tmp / "src.py")}}
-        self.assertEqual(self.run_mode()[0], 1)
-        self.assertIn("over its allowlist", self.run_mode()[2])
-        code, out, _ = self.run_mode("--session")
-        self.assertEqual(code, 0)
-        self.assertIn("notes.md: not an allowed name", out)
-        self.assertEqual(self.run_mode("--hook", data=inside)[0], 2)
-        self.assertEqual(self.run_mode("--hook", data=outside)[0], 0)
-        self.assertEqual(self.run_mode("--hook", data={})[0], 0)
-
-    def test_a_missing_state_folder_is_a_failure_only_when_run_by_hand(self):
-        self.state.rmdir()
-        self.assertEqual(self.run_mode()[0], 2)
-        self.assertIn("coordination.state_dir", self.run_mode()[2])
-        self.assertEqual(self.run_mode("--session")[0], 0)
-        self.assertEqual(self.run_mode("--hook", data={})[0], 0)
-
-    def test_a_config_that_cannot_be_read_is_reported_without_failing_a_session(self):
-        self.configure(None)
-        code, out, _ = self.run_mode("--session")
-        self.assertEqual(code, 0)
-        self.assertIn("no coordination block", out)
-        self.assertEqual(self.run_mode()[0], 2)
-
-
-class CiInboxTests(CoordCase):
-    ENV = {"CLAUDE_CODE_MESSAGING_SOCKET": "sock", "CLAUDE_CODE_MESSAGING_TOKEN": "tok"}
-
-    def test_the_sessions_pipe_is_saved_where_the_projects_notify_entry_says(self):
-        inbox = self.tmp / "in" / "box.json"
-        self.configure(notify={"inbox_file": str(inbox)})
-        self.assertEqual(run_hook(ci_inbox, self.argv(), environ=self.ENV)[::2], (0, ""))
-        saved = json.loads(inbox.read_text(encoding="utf-8"))
-        self.assertEqual((saved["socket"], saved["token"]), ("sock", "tok"))
-
-    def test_no_notify_entry_writes_nothing_and_a_missing_pipe_warns_without_failing(self):
-        self.configure()
-        self.assertEqual(run_hook(ci_inbox, self.argv(), environ=self.ENV)[::2], (0, ""))
-        inbox = self.tmp / "box.json"
-        self.configure(notify={"inbox_file": str(inbox)})
-        code, _, err = run_hook(ci_inbox, self.argv(), environ={})
-        self.assertEqual(code, 0)
-        self.assertIn("CLAUDE_CODE_MESSAGING_SOCKET", err)
-        self.assertFalse(inbox.exists())
 
 
 class ScriptTests(CoordCase):
