@@ -6,7 +6,7 @@ import re
 import statistics
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List
 
 import config
 from eval_harness.corpus import REPO_ROOT
