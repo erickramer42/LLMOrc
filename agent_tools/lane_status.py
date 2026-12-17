@@ -246,7 +246,7 @@ def lock_line(verify_dir: Path | None, now: float) -> str:
 
 
 def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: bool = True) -> str:
-    """Which verify-turn slot the worktree holds or waits for, from the lock's, the build slots' and the queue's files."""
+    """Which verify-turn slot the worktree holds or waits for, from the test lock's, the build lock's and the queue's files."""
     if verify_dir is None:
         return "verify: not configured (lanes.json status.verify_dir)"
     mine = native(tree_path)
@@ -254,10 +254,6 @@ def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: 
     held = []
     if lock and native(lock[0]) == mine:
         held.append(f"test lock {age(now - lock[1])}")
-    for slot in sorted((verify_dir / "verify.build").glob("*/tree")):
-        found = _holder(slot)
-        if found and native(found[0]) == mine:
-            held.append(f"build slot {slot.parent.name} {age(now - found[1])}")
     build = _holder(verify_dir / "build.lock" / "tree")
     if build and native(build[0]) == mine:
         held.append(f"build lock {age(now - build[1])}")

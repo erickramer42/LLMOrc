@@ -1,8 +1,10 @@
 """agent_tools build_lock: the machine-wide build slot, its line, its nested marker and its memory floor."""
 
 import json
+import os
 import shutil
 import sys
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -22,15 +24,18 @@ PS = "  120000 firefox\n 8388608 java\n"
 TASKLIST = '"System","4","Services","0","144 K"\n"java.exe","812","Console","1","8,388,608 K"\n'
 
 
+NONCE, OTHER = "a" * 32, "b" * 32
+
+
 class Waited(Exception):
     pass
 
 
 class BuildCase(LockCase):
-    def build(self, tree="/w/a", sleep=None, environ=None, floor=0.0, **readers) -> build_lock.BuildLock:
+    def build(self, tree="/w/a", sleep=None, environ=None, floor=0.0, clock=time.time, **readers):
         me = test_lock.Who(LIVE, LIVE, tree, 3600.0)
         tests = test_lock.Queue(self.root, "verify", me, is_alive=lambda pid: pid != DEAD,
-                                sleep=sleep or self.fail_sleep)
+                                sleep=sleep or self.fail_sleep, clock=clock, table=lambda: None)
         return build_lock.BuildLock.of(tests, floor, {} if environ is None else environ, **readers)
 
     def lock(self, **files):
@@ -139,11 +144,44 @@ class NestedTests(BuildCase):
         self.assertFalse((self.root / "build.lock").exists())
 
     def test_a_marker_left_after_the_slot_was_released_takes_the_slot(self):
-        marker = {build_lock.MARKER: str(self.root / "build.lock")}
-        slot = self.build(environ=marker)
+        slot = self.build(environ={build_lock.MARKER: f"{NONCE}@{self.root / 'build.lock'}"})
         slot.take(False, "c", self.said.append)
         self.assertFalse(slot.nested)
         self.assertTrue((self.root / "build.lock" / "pid").is_file())
+
+    def test_a_marker_never_makes_a_run_wait_on_itself_only_a_matching_live_holder_passes_it(self):
+        path = self.root / "build.lock"
+        cases = [("another holder's nonce", f"{OTHER}@{path}", dict(winpid=LIVE), True),
+                 ("a dead holder's own nonce", f"{NONCE}@{path}", dict(winpid=DEAD), True),
+                 ("another folder", f"{NONCE}@{self.root / 'elsewhere.lock'}", dict(winpid=LIVE), True),
+                 ("no nonce", f"@{path}", dict(winpid=LIVE), True),
+                 ("the live holder's nonce and folder", f"{NONCE}@{path}", dict(winpid=LIVE), False)]
+        for name, marker, files, waits in cases:
+            with self.subTest(name):
+                shutil.rmtree(path, ignore_errors=True)
+                (self.lock(**files) / "nonce").write_text(f"{NONCE}\n", encoding="utf-8")
+                slot = self.build(sleep=lambda _: (_ for _ in ()).throw(Waited()), environ={build_lock.MARKER: marker})
+                if waits and files["winpid"] == LIVE:
+                    with self.assertRaises(Waited):
+                        slot.take(False, "c", self.said.append)
+                else:
+                    slot.take(False, "c", self.said.append)
+                    self.assertEqual(slot.nested, not waits)
+                slot.drop()
+
+    def test_the_markers_path_is_compared_by_one_spelling(self):
+        cases = [("/usr/a/./b/", "/usr/a/b"), ("/usr/a//b", "/usr/a/b")]
+        if os.name == "nt":
+            cases += [(r"E:\a\build.lock", "e:/a/build.lock"), ("/e/a/build.lock/", "e:/a/build.lock"),
+                      ("/cygdrive/e/a/./build.lock", "e:/a/build.lock")]
+        for given, want in cases:
+            with self.subTest(given):
+                self.assertEqual(build_lock.normal(given), want)
+        slot = self.build()
+        slot.take(False, "outer", self.said.append)
+        nonce, _, path = slot.marker.partition("@")
+        respelled = self.build(environ={build_lock.MARKER: f"{nonce}@{Path(path).as_posix()}"})
+        self.assertTrue(respelled.passes_through())
 
     def test_the_command_run_under_a_turn_carries_the_marker(self):
         got = []
@@ -154,11 +192,25 @@ class NestedTests(BuildCase):
 
         q = self.queue()
         turn.turn(q, turn.Plan("verify", {"build": ["b"], "test": ["t"]}), "build", [], ".", "x", {}, popen)
-        self.assertEqual(got, [str(self.root / "build.lock")])
+        self.assertRegex(got[0], r"^[0-9a-f]{32}@")
+        self.assertTrue(got[0].endswith(str(self.root / "build.lock")))
+
+    def test_the_test_lock_inside_a_command_that_holds_the_build_slot_is_refused_with_the_fix(self):
+        self.lock(winpid=LIVE)
+        (self.root / "build.lock" / "nonce").write_text(f"{NONCE}\n", encoding="utf-8")
+        env = {build_lock.MARKER: f"{NONCE}@{self.root / 'build.lock'}"}
+        for mode in ("tests", "whole", "split", "run"):
+            with self.subTest(mode=mode):
+                plan = turn.Plan("verify", {"test": ["t"]})
+                with self.assertRaisesRegex(turn.TurnError, r"inside a command that holds the build slot.*turn --build-lock"):
+                    turn.turn(self.queue(), plan, mode, ["x"], ".", "f", env, None, self.said.append,
+                              build=self.build(environ=env))
+        self.assertFalse((self.root / "verify.lock").exists())
 
     def test_a_build_lock_command_inside_a_held_slot_runs_without_waiting(self):
         self.lock(winpid=LIVE)
-        env = {build_lock.MARKER: str(self.root / "build.lock")}
+        (self.root / "build.lock" / "nonce").write_text(f"{NONCE}\n", encoding="utf-8")
+        env = {build_lock.MARKER: f"{NONCE}@{self.root / 'build.lock'}"}
         ran = []
 
         def popen(argv, cwd, env):
@@ -217,6 +269,20 @@ class MemoryTests(BuildCase):
                                      "ollama qwen3:14b 11 GB)"])
         self.assertTrue((self.root / "build.lock").is_dir())
 
+    def test_a_build_waits_for_memory_no_longer_than_the_cap_then_builds_with_a_warning_line(self):
+        now = [1000.0]
+
+        def sleep(_):
+            now[0] += 300.0
+
+        slot = self.build(sleep=sleep, floor=6.0, clock=lambda: now[0], free_gb=lambda: 1.5, biggest=lambda: "java 8.0 GB")
+        slot.max_wait_s = 600.0
+        slot.take(False, "c", self.said.append)
+        self.assertEqual(self.said, [
+            "turn: waiting for memory (1.5 GB free, 6 needed; biggest holder: java 8.0 GB)",
+            "turn: memory still low after 600 s (1.5 GB free, 6 needed; biggest holder: java 8.0 GB); building anyway"])
+        self.assertTrue((self.root / "build.lock").is_dir())
+
     def test_no_floor_and_an_unreadable_memory_never_wait(self):
         for floor, free in ((0.0, lambda: 0.1), (6.0, lambda: None)):
             with self.subTest(floor=floor):
@@ -256,7 +322,10 @@ class CommandTests(ProjectCase):
         status, printed, _ = call("turn", "--repo", str(self.root), "--build-lock", "--", sys.executable, "-c", probe,
                                   str(out), str(lock), str(tests))
         self.assertEqual((status, printed.strip()), (0, "turn: verify build-lock, exit 0"))
-        self.assertEqual(json.loads(out.read_text(encoding="utf-8")), [str(lock), True, False])
+        marker, held, tests_held = json.loads(out.read_text(encoding="utf-8"))
+        self.assertRegex(marker, r"^[0-9a-f]{32}@")
+        self.assertTrue(marker.endswith(str(lock)))
+        self.assertEqual((held, tests_held), (True, False))
         self.assertFalse(lock.exists())
 
     def test_the_project_slot_is_none_without_a_turn_section_and_carries_the_branch_priority(self):
@@ -265,7 +334,11 @@ class CommandTests(ProjectCase):
         (self.state).mkdir(parents=True)
         (self.state / "verify.priority").write_text("^release/\n", encoding="utf-8")
         slot = turn.project_build_lock(proj, str(self.root), branch="release/v1", environ={})
-        self.assertEqual((slot.priority, slot.q.name), (True, "build"))
+        self.assertEqual((slot.priority, slot.q.name, slot.max_wait_s), (True, "build", 600.0))
+        self.write_lanes(LANES | {"turn": {"queues": {"verify": {"test": ["t"]}}, "min_free_gb": 8, "min_free_wait_s": 45},
+                                  "status": {"verify_dir": str(self.state)}})
+        slot = turn.project_build_lock(proj, str(self.root), branch="feat/x", environ={})
+        self.assertEqual((slot.min_free_gb, slot.max_wait_s), (8.0, 45.0))
         self.assertFalse(turn.project_build_lock(proj, str(self.root), branch="feat/x", environ={}).priority)
         self.write_lanes(LANES)
         self.assertIsNone(turn.project_build_lock(proj, str(self.root), branch="x", environ={}))

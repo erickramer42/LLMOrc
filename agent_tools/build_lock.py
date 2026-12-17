@@ -1,10 +1,12 @@
 """The machine-wide build slot: one build at a time, first come first served, in the test lock's state folder."""
 
 import os
+import posixpath
 import re
 import subprocess
 import sys
 import time
+import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +17,7 @@ from agent_tools import test_lock
 MARKER = "AGENT_TOOLS_BUILD_LOCK"
 NAME = "build"
 GIB = 1024 ** 3
+DEFAULT_MEMORY_WAIT_S = 600.0
 OLLAMA_ROW = re.compile(r"^(\S+)\s+\S+\s+(\d+(?:\.\d+)?)\s*(GB|MB)\b")
 READ_TIMEOUT_S = 10
 
@@ -99,6 +102,16 @@ def biggest_holder(run: Callable[[list[str]], str] = _run, windows: bool = os.na
     return biggest_process(listing, windows) or "unknown"
 
 
+def normal(path: str) -> str:
+    """A path as one spelling: forward slashes, no trailing slash, and on Windows `e:/` for `/e/` and `/cygdrive/e/`, case folded."""
+    text = path.replace("\\", "/")
+    drive = re.match(r"^/(?:cygdrive/)?([A-Za-z])(?:/|$)", text) if os.name == "nt" else None
+    if drive:
+        text = f"{drive.group(1)}:/{text[drive.end():]}"
+    text = posixpath.normpath(text) if text else text
+    return text.lower() if os.name == "nt" else text
+
+
 @dataclass
 class BuildLock:
     """One run's place in the build line: the queue named `build`, the free-memory floor and the env marker."""
@@ -109,42 +122,58 @@ class BuildLock:
     biggest: Callable[[], str] = biggest_holder
     nested: bool = False
     priority: bool = False
+    max_wait_s: float = DEFAULT_MEMORY_WAIT_S
+    marker: str = ""
 
     @classmethod
     def of(cls, tests: test_lock.Queue, min_free_gb: float = 0.0, environ: dict | None = None, **readers):
         """The build line beside a test queue: its folder, identity and fakes."""
         q = test_lock.Queue(tests.root, NAME, tests.me, is_alive=tests.is_alive, clock=tests.clock,
-                            sleep=tests.sleep, windows=tests.windows)
+                            sleep=tests.sleep, windows=tests.windows, table=tests.table)
         return cls(q, min_free_gb, dict(os.environ) if environ is None else environ, **readers)
 
     def passes_through(self) -> bool:
-        """Whether this run sits inside a command that holds the slot: its marker names a lock folder still there."""
-        return self.environ.get(MARKER) == str(self.q.lock) and self.q.lock.is_dir()
+        """Whether this run sits inside a command that holds the slot: its marker holds the nonce written in the
+        lock folder and names that folder, and the holder still runs. Any other marker is ignored."""
+        nonce, _, path = self.environ.get(MARKER, "").partition("@")
+        held = test_lock.file_text(self.q.lock / "nonce")
+        return bool(nonce and nonce == held and normal(path) == normal(str(self.q.lock))
+                    and test_lock.holder_alive(self.q.lock, self.q.me, self.q.clock(), self.q.is_alive,
+                                               self.q.windows, self.q.table))
 
     def child_env(self, env: dict) -> dict:
-        return {**env, MARKER: str(self.q.lock)}
+        return {**env, MARKER: self.marker} if self.marker else dict(env)
 
     def take(self, priority: bool, command: str, say=print) -> None:
         """Waits in line for the slot, then for the floor of free memory; a nested run takes nothing."""
         if self.passes_through():
             self.nested = True
+            self.marker = self.environ[MARKER]
             return
         self.nested = False
         self.q.take_lock(priority or self.priority, "", say, "build lock", command)
+        nonce = uuid.uuid4().hex
+        (self.q.lock / "nonce").write_text(f"{nonce}\n", encoding="utf-8")
+        self.marker = f"{nonce}@{self.q.lock}"
         self._wait_for_memory(say)
 
     def _wait_for_memory(self, say) -> None:
+        started = self.q.clock()
         while self.min_free_gb > 0:
             free = self.free_gb()
             if free is None or free >= self.min_free_gb:
                 return
             holder = self.biggest()
-            self.q.say_once(say, f"memory {holder}", f"waiting for memory ({free:.1f} GB free, "
-                                                      f"{self.min_free_gb:g} needed; biggest holder: {holder})")
+            need = f"{free:.1f} GB free, {self.min_free_gb:g} needed; biggest holder: {holder}"
+            if self.q.clock() - started >= self.max_wait_s:
+                say(f"turn: memory still low after {self.max_wait_s:g} s ({need}); building anyway")
+                return
+            self.q.say_once(say, f"memory {holder}", f"waiting for memory ({need})")
             (self.q.sleep or time.sleep)(test_lock.POLL_S)
 
     def drop(self) -> None:
         self.q.release()
+        self.marker = ""
 
     @contextmanager
     def held(self, priority: bool, command: str, say=print):

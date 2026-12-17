@@ -149,9 +149,9 @@ class Case(unittest.TestCase):
                                   now=NOW, is_alive=is_alive)
         return status, lane_status.describe(status, NOW)
 
-    def slot(self, folder: str, n: str = "1"):
-        (self.verify / "verify.build" / n).mkdir(parents=True)
-        (self.verify / "verify.build" / n / "tree").write_text(f"{msys(self.repo.trees / folder)}\n", encoding="utf-8")
+    def slot(self, folder: str):
+        (self.verify / "build.lock").mkdir(parents=True, exist_ok=True)
+        (self.verify / "build.lock" / "tree").write_text(f"{msys(self.repo.trees / folder)}\n", encoding="utf-8")
 
     def call(self, *argv: str, pull=None) -> tuple:
         out, err = io.StringIO(), io.StringIO()
@@ -228,10 +228,9 @@ class StateTest(Case):
         self.slot("wt-ahead")
         (self.verify / "verify.queue").mkdir()
         self.assertIn("| verify: test lock ", self.find("havne2")[1])
-        self.assertIn("| verify: build slot 1 ", self.find("havne3")[1])
+        self.assertIn("| verify: build lock ", self.find("havne3")[1])
         self.assertIn("| verify: none (test lock: wt-pushed) |", self.find("havne8")[1])
-        (self.verify / "build.lock").mkdir()
-        (self.verify / "build.lock" / "tree").write_text(f"{msys(self.repo.trees / 'wt-pushed')}\n", encoding="utf-8")
+        self.slot("wt-pushed")
         self.assertRegex(self.find("havne2")[1], r"\| verify: test lock \S+, build lock \S+ \|")
 
     def test_no_slot_held_no_state_folder_and_no_config(self):
@@ -315,7 +314,7 @@ class StackTest(Case):
         status, text = self.find("havne9")
         first, second = text.splitlines()
         self.assertTrue(first.startswith("havne9: feat/stacked in "), first)
-        self.assertIn("(stacked on fix/base) | last commit 31m ago | no upstream | verify: build slot 1 ", first)
+        self.assertIn("(stacked on fix/base) | last commit 31m ago | no upstream | verify: build lock ", first)
         self.assertTrue(second.startswith("havne9: fix/base in "), second)
         self.assertIn("(by branch) | last commit 1h01m ago | pushed (origin/fix/base) | verify: none |", second)
         self.assertEqual(lane_status.as_json(status, NOW)["stacked"][0]["branch"], "feat/stacked")

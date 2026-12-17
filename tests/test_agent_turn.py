@@ -72,16 +72,50 @@ class LockTests(LockCase):
         self.assertFalse((self.root / "verify.lock").exists())
 
     def test_whose_holder_counts_as_alive(self):
-        cases = [("this tool's dead winpid", dict(winpid=DEAD, pid=LIVE), False, True),
-                 ("this tool's live winpid", dict(winpid=LIVE), True, True),
-                 ("a shell holder off Windows, dead", dict(pid=DEAD), False, False),
-                 ("a shell holder on Windows, young", dict(pid=DEAD), True, True),
-                 ("a shell holder on Windows, past stale", dict(pid=DEAD, age=7200.0), False, True)]
-        for name, files, want, windows in cases:
+        msys = {LIVE: 4242}
+        cases = [("this tool's dead winpid", dict(winpid=DEAD, pid=LIVE), False, True, msys),
+                 ("this tool's live winpid", dict(winpid=LIVE), True, True, msys),
+                 ("a shell holder off Windows, dead", dict(pid=DEAD), False, False, msys),
+                 ("a shell holder on Windows, in the MSYS table", dict(pid=LIVE, age=7200.0), True, True, msys),
+                 ("a shell holder on Windows, not in the MSYS table", dict(pid=DEAD), False, True, msys),
+                 ("a shell holder on Windows, no MSYS ps, young", dict(pid=DEAD), True, True, None),
+                 ("a shell holder on Windows, no MSYS ps, past stale", dict(pid=DEAD, age=7200.0), False, True, None)]
+        for name, files, want, windows, table in cases:
             with self.subTest(name):
                 folder = self.holder(f"{name}.lock", **files)
                 me = test_lock.Who(LIVE, LIVE, "/w/a", 3600.0)
-                self.assertEqual(test_lock.holder_alive(folder, me, time.time(), alive, windows), want)
+                self.assertEqual(test_lock.holder_alive(folder, me, time.time(), alive, windows, lambda table=table: table), want)
+
+    def test_a_shell_ticket_on_windows_is_alive_by_the_msys_table_the_shells_kill_checks(self):
+        path = self.root / f"100-{LIVE}"
+        path.write_text("/w/x\n", encoding="utf-8")
+        me = test_lock.Who(LIVE, LIVE, "/w/a", 3600.0)
+        for table, want in (({LIVE: 1}, True), ({DEAD: 1}, False)):
+            self.assertEqual(test_lock.ticket_alive(path, me, time.time(), alive, True, lambda table=table: table), want)
+
+    def test_the_pid_this_tool_writes_is_the_one_the_shells_kill_0_can_check(self):
+        table = {7001: os.getpid(), 7002: 55}
+        cases = [("an MSYS process: its MSYS pid", {}, True, table, 7001),
+                 ("the wrapper's shell pid wins", {"AGENT_TOOLS_TURN_SHELL_PID": "88"}, True, table, 88),
+                 ("a native process no MSYS table lists: its own pid", {}, True, {7002: 55}, os.getpid()),
+                 ("no MSYS ps: its own pid", {}, True, None, os.getpid()),
+                 ("off Windows: its own pid", {}, False, table, os.getpid())]
+        for name, env, windows, known, want in cases:
+            with self.subTest(name):
+                me = test_lock.who("/w/a", env=env, windows=windows, table=lambda known=known: known)
+                self.assertEqual((me.pid, me.winpid), (want, os.getpid()))
+        queue = test_lock.Queue(self.root, "verify", test_lock.who("/w/a", env={}, windows=True, table=lambda: table),
+                                is_alive=alive, sleep=self.fail_sleep)
+        queue.take_lock(False, "", self.said.append)
+        self.assertEqual((self.root / "verify.lock" / "pid").read_text(encoding="utf-8"), "7001\n")
+        self.assertTrue(queue.ticket is None and queue.held is not None)
+
+    def test_the_msys_ps_listing_is_read_by_pid_and_windows_pid(self):
+        listing = ("      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND\n"
+                   "   290396       1  290395      26616  ?         197609 00:49:54 /c/Python313/python\n"
+                   "I    5    1    1     77  ?  1 00:00:01 /usr/bin/bash\n")
+        self.assertEqual(test_lock.parse_table(listing), {290396: 26616, 5: 77})
+        self.assertIsNone(test_lock.parse_table(""))
 
     def test_a_live_holder_makes_a_run_wait_and_it_takes_the_lock_once_released(self):
         held = self.holder(winpid=LIVE)
@@ -220,7 +254,9 @@ class ConfigTests(ProjectCase):
                  ({"queues": {"verify": {"test": ["t"], "env": {"A": 1}}}}, "env is an object of strings"),
                  (good | {"stale_hours": 0}, "stale_hours is a number above 0"),
                  (good | {"min_free_gb": -1}, "min_free_gb is a number of GB"),
-                 (good | {"min_free_gb": True}, "min_free_gb is a number of GB")]
+                 (good | {"min_free_gb": True}, "min_free_gb is a number of GB"),
+                 (good | {"min_free_wait_s": -5}, "min_free_wait_s is a number of seconds"),
+                 (good | {"min_free_wait_s": "10"}, "min_free_wait_s is a number of seconds")]
         for section, says in cases:
             with self.subTest(says):
                 self.lanes(section)

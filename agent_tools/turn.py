@@ -29,6 +29,7 @@ class Plan:
     env: dict = field(default_factory=dict)
     stale_hours: float = 6.0
     min_free_gb: float = 0.0
+    min_free_wait_s: float = build_lock.DEFAULT_MEMORY_WAIT_S
 
 
 def load(proj, queue: str | None) -> tuple[Path, Plan]:
@@ -71,10 +72,14 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     floor = section.get("min_free_gb", 0)
     if isinstance(floor, bool) or not isinstance(floor, (int, float)) or floor < 0:
         raise TurnError("turn.min_free_gb is a number of GB, 0 or more: the free memory a build waits for")
+    wait = section.get("min_free_wait_s", build_lock.DEFAULT_MEMORY_WAIT_S)
+    if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
+        raise TurnError("turn.min_free_wait_s is a number of seconds, 0 or more: how long a build waits for "
+                        "free memory before it builds anyway")
     root = lane_status.configured_dir(proj, "verify_dir")
     if root is None:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
-    return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor))
+    return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor), float(wait))
 
 
 def _argv(value) -> bool:
@@ -148,11 +153,15 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
     cmd = plan.commands
     run = Run(mode)
     prio = _priority(q, branch, env)
-    slot = build or build_lock.BuildLock.of(q, plan.min_free_gb, env)
+    slot = build or build_lock.BuildLock.of(q, plan.min_free_gb, env, max_wait_s=plan.min_free_wait_s)
     if prio:
         say(f"turn: priority ({branch})")
 
     def locked(argv: list[str], label: str = "", building: bool = False) -> int:
+        if slot.passes_through():
+            raise TurnError("the test lock cannot be taken inside a command that holds the build slot (this run "
+                            "would wait on a run that waits for the slot): run the test step outside `turn "
+                            "--build-lock`, so the slot is held for the build alone")
         q.take_lock(prio, label, say)
         try:
             for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
@@ -227,7 +236,8 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
     env = dict(os.environ) if environ is None else environ
     q = test_lock.Queue(root, plan.queue, test_lock.who(tree, plan.stale_hours))
     found = _git(tree, "rev-parse", "--abbrev-ref", "HEAD") if branch is None else branch
-    return build_lock.BuildLock.of(q, plan.min_free_gb, env, priority=_priority(q, found, env))
+    return build_lock.BuildLock.of(q, plan.min_free_gb, env, priority=_priority(q, found, env),
+                                   max_wait_s=plan.min_free_wait_s)
 
 
 def command(args, proj) -> int:
@@ -247,7 +257,7 @@ def command(args, proj) -> int:
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
     q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours))
-    slot = build_lock.BuildLock.of(q, plan.min_free_gb, env)
+    slot = build_lock.BuildLock.of(q, plan.min_free_gb, env, max_wait_s=plan.min_free_wait_s)
     if args.result:
         Path(args.result).unlink(missing_ok=True)
     run = Run(mode)
