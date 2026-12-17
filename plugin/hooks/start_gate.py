@@ -29,11 +29,11 @@ def row_for(name: str, board: str) -> Optional[str]:
 
 def decide(data: dict, rule: CoordinationRule, board: str) -> Optional[str]:
     """None to let the message go, else the refusal."""
-    name = start_name((data.get("tool_input") or {}).get("message") or "", rule)
+    name = start_name(common.text(common.tool_input(data).get("message")), rule)
     if name is None or name == rule.coordinator:
         return None
     row = row_for(name, board)
-    if row and re.search(r"\bcleared\b", row, re.I):
+    if row and any(c.lower() == "cleared" for c in (c.strip() for c in row.split("|")[2:])):
         return None
     return (f"denied: {name} is not marked cleared on the board ({rule.board_file}). One task per start: "
             f"report, the owner clears, mark {name}'s row in {rule.board_file} 'cleared', then send the start.")
@@ -45,7 +45,7 @@ def main(argv=None) -> int:
     try:
         rule = common.load(ns)
     except ProjectError as exc:
-        if not re.match(r"\s*You are \w", (data.get("tool_input") or {}).get("message") or ""):
+        if not re.match(r"\s*You are \w", common.text(common.tool_input(data).get("message"))):
             return 0
         print(f"denied: the start gate cannot read its rule: {exc}", file=sys.stderr)
         return 2

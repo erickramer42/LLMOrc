@@ -84,14 +84,14 @@ def load_rules(path: Path) -> List[Rule]:
 
 def subject(tool: str, tool_input: dict) -> str:
     if tool in SHELL_TOOLS:
-        return tool_input.get("command") or ""
-    return (tool_input.get("file_path") or tool_input.get("notebook_path") or "").replace("\\", "/")
+        return common.text(tool_input.get("command"))
+    return common.text(tool_input.get("file_path") or tool_input.get("notebook_path")).replace("\\", "/")
 
 
 def hits(rules: List[Rule], data: dict) -> List[Rule]:
     tool = data.get("tool_name", "")
-    text = subject(tool, data.get("tool_input") or {})
-    here = (data.get("cwd") or "").replace("\\", "/")
+    text = subject(tool, common.tool_input(data))
+    here = common.text(data.get("cwd")).replace("\\", "/")
     return [r for r in rules if tool in r.tools and r.match.search(text) and not (r.unless and r.unless.search(text))
             and (r.cwd is None or r.cwd.search(here))]
 
@@ -109,7 +109,7 @@ def answer(found: List[Rule]) -> int:
 
 def _fixing(data: dict, files: List[Path]) -> bool:
     """Whether the call edits one of the config files, which a broken config must still let through."""
-    path = subject(data.get("tool_name", ""), data.get("tool_input") or {})
+    path = subject(data.get("tool_name", ""), common.tool_input(data))
     return data.get("tool_name") in EDIT_TOOLS and any(path and Path(path).resolve() == f.resolve() for f in files)
 
 

@@ -22,7 +22,8 @@ class StartGateTests(CoordCase):
 
     def test_a_start_goes_only_to_a_lane_the_board_marks_cleared(self):
         self.configure()
-        self.board(("lane2", "cleared"), ("lane3", "working"), ("lane4", "uncleared"), ("lane5", "not yet"))
+        self.board(("lane2", "cleared"), ("lane3", "working"), ("lane4", "uncleared"), ("lane5", "not yet"),
+                   ("lane6", "not cleared"), ("lane7", "Cleared"))
         for text, code in [
             ("You are lane2. Task: x", 0),
             ("You are lane-2. Task: x", 0),
@@ -30,6 +31,8 @@ class StartGateTests(CoordCase):
             ("You are lane4. Task: x", 2),
             ("You are lane5. Task: x", 2),
             ("You are lane9. Task: x", 2),
+            ("You are lane6. Task: x", 2),
+            ("You are lane7. Task: x", 0),
             ("You are lane1. Task: x", 0),
             ("You are havne9. Task: x", 0),
             ("lane3: you are lane3 now", 0),
@@ -37,6 +40,15 @@ class StartGateTests(CoordCase):
         ]:
             with self.subTest(text):
                 self.assertEqual(self.gate(text)[0], code)
+
+    def test_a_message_or_tool_input_of_the_wrong_type_is_not_a_start(self):
+        self.configure()
+        self.board(("lane3", "working"))
+        for data in ({"tool_input": {"message": ["You are lane3."]}}, {"tool_input": {"message": None}},
+                     {"tool_input": "You are lane3."}, {"tool_input": None}, {}):
+            with self.subTest(data):
+                self.assertEqual(run_hook(start_gate, self.argv(), data)[0], 0)
+        self.assertEqual(run_hook(start_gate, self.argv(), send("You are lane3."))[0], 2)
 
     def test_the_refusal_names_the_lane_the_board_file_and_the_fix(self):
         self.configure()
@@ -81,6 +93,8 @@ class DenyRulesTests(unittest.TestCase):
         for command, rule in [
             ("git push --force origin feat/x", "force-push"),
             ("git push -f origin feat/x", "force-push"),
+            ("git push -uf origin feat/x", "force-push"),
+            ("git push -fu origin feat/x", "force-push"),
             ("git push --force-with-lease origin feat/x", "force-push"),
             ("git push origin +feat/x", "force-push"),
             ("git push origin main", "push-main-or-tags"),
@@ -101,7 +115,7 @@ class DenyRulesTests(unittest.TestCase):
     def test_the_example_allows_these_commands(self):
         for command in [
             "git push origin feat/x", "git push origin fix/main", "git push origin HEAD:fix/main",
-            "git push -u origin chore/x-f", "git push origin main-fix", "git commit -m 'no-verify is banned'",
+            "git push -u origin chore/x-f", "git push -u origin feat/x", "git push -n origin feat/x", "git push origin main-fix", "git commit -m 'no-verify is banned'",
             "cat docs/force-push.md", "git log --oneline -n 3", "git push origin feat/x; echo main",
             "echo main | git push origin feat/y", "git status\necho --no-verify",
         ]:
@@ -115,6 +129,13 @@ class DenyRulesTests(unittest.TestCase):
         self.assertEqual(self.denied("Edit", file_path="/w/regenerated/x.h"), [])
         self.assertEqual(self.denied("Bash", command="cat generated/x.h"), [])
         self.assertEqual(self.denied("Read", file_path="/w/generated/x.h"), [])
+
+    def test_a_call_of_the_wrong_type_is_matched_against_nothing_and_never_raises(self):
+        for data in ({"tool_name": "Bash", "tool_input": "git push --force"},
+                     {"tool_name": "Bash", "tool_input": {"command": ["git", "push", "--force"]}},
+                     {"tool_name": "Edit", "tool_input": None}, {"tool_name": "Bash", "cwd": 3}):
+            with self.subTest(data):
+                self.assertEqual(deny_commands.hits(self.rules, data), [])
 
     def test_unless_cwd_and_ask_shape_a_rule(self):
         rules = deny_commands.Rule

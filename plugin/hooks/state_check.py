@@ -52,7 +52,7 @@ def problems(root: Path, rule: CoordinationRule) -> List[str]:
 
 
 def hook_hit(root: Path, data: dict) -> bool:
-    path = (data.get("tool_input") or {}).get("file_path") or ""
+    path = common.text(common.tool_input(data).get("file_path"))
     if not path:
         return False
     try:

@@ -36,6 +36,16 @@ def load(ns: argparse.Namespace) -> CoordinationRule:
     return project.coordination
 
 
+def tool_input(data: dict) -> dict:
+    """The call's tool_input when it is an object, else an empty one."""
+    found = data.get("tool_input")
+    return found if isinstance(found, dict) else {}
+
+
+def text(value) -> str:
+    return value if isinstance(value, str) else ""
+
+
 def stdin_json() -> dict:
     try:
         data = json.load(sys.stdin)
