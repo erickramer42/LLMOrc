@@ -255,7 +255,11 @@ def coord(repo: str, project: Optional[str] = None, projects_file: Optional[Path
     projects_file = Path(projects_file or projects_path()).resolve()
     _, rule = _coordination(root, project, projects_file)
     board = _relative(rule.state_dir / rule.board_file, root)
-    files = coord_text.planned(manifest(), root, coord_text.values(rule, board))
+    try:
+        scratch = coord_text.scratch_folder(rule, root)
+    except ValueError as exc:
+        raise InstallError(str(exc)) from None
+    files = coord_text.planned(manifest(), root, coord_text.values(rule, board, scratch))
     rows = []
     for path, text in files.items():
         found = coord_text.state(path, text, uninstall)
