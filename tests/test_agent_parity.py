@@ -39,6 +39,8 @@ class Config(unittest.TestCase):
                 ("auto without since", {"mode": "auto"}, "needs parity.since"),
                 ("auto with a bad date", {"mode": "auto", "since": "12-17"}, "needs parity.since"),
                 ("a negative window", {"warn_days": -1}, "warn_days is a whole number"),
+                ("no pairs needed", {"min_pairs": 0}, "min_pairs is a whole number, 1 or more"),
+                ("a negative allowance", {"max_false_alarms": -1}, "max_false_alarms is a whole number, 0 or more"),
                 ("an unknown step", {"steps": ["lint"]}, "parity.steps is a list of"),
                 ("empty paths", {"paths": []}, "parity.paths is a non-empty list"),
                 ("a bad regex", {"paths": ["("]}, "bad regex"),
@@ -63,24 +65,47 @@ class Config(unittest.TestCase):
             self.assertEqual(lane_config.precheck(proj), {"parity": SECTION})
 
 
-class Mode(unittest.TestCase):
-    def test_auto_warns_for_the_window_then_blocks(self):
-        auto = {**SECTION, "mode": "auto", "since": "2026-12-17"}
-        for today, want in ((date(2026, 12, 17), "warn"), (date(2026, 12, 23), "warn"), (date(2026, 12, 24), "block"),
-                            (date(2027, 1, 30), "block")):
-            with self.subTest(today=today):
-                self.assertEqual(parity_config.effective_mode(auto, today), want)
-        self.assertEqual(parity_config.effective_mode({**auto, "warn_days": 2}, date(2026, 12, 19)), "block")
+def evidence(pairs=0, false_alarms=0, unread=False):
+    return lambda: parity_config.Evidence(pairs, false_alarms, unread)
 
-    def test_a_fixed_mode_ignores_the_date(self):
+
+class Mode(unittest.TestCase):
+    AUTO = {**SECTION, "mode": "auto", "since": "2026-12-17"}
+
+    def test_auto_warns_for_the_window_and_reads_no_evidence_in_it(self):
+        def never():
+            raise AssertionError("the log was read inside the window")
+        for today in (date(2026, 12, 17), date(2026, 12, 23)):
+            self.assertEqual(parity_config.decide(self.AUTO, today, never), ("warn", "until 2026-12-24"))
+        self.assertEqual(parity_config.decide({**self.AUTO, "warn_days": 2}, date(2026, 12, 19), evidence(10, 0))[0], "block")
+
+    def test_after_the_window_it_blocks_only_on_enough_pairs_and_few_false_alarms_and_a_readable_ci(self):
+        after = date(2026, 12, 24)
+        for name, found, mode in (("10 pairs, 1 false alarm", evidence(10, 1), "block"),
+                                  ("more pairs", evidence(30, 0), "block"),
+                                  ("9 pairs", evidence(9, 0), "warn"),
+                                  ("2 false alarms", evidence(40, 2), "warn"),
+                                  ("a CI read failed", evidence(40, 0, True), "warn"),
+                                  ("an empty log", evidence(), "warn")):
+            with self.subTest(name):
+                got, why = parity_config.decide(self.AUTO, after, found)
+                self.assertEqual(got, mode)
+                self.assertEqual(" compared diff-coverage pairs (need 10)" in why, True)
+
+    def test_the_two_numbers_come_from_the_section(self):
+        section = {**self.AUTO, "min_pairs": 3, "max_false_alarms": 0}
+        self.assertEqual(parity_config.decide(section, date(2027, 1, 1), evidence(3, 0))[0], "block")
+        self.assertEqual(parity_config.decide(section, date(2027, 1, 1), evidence(3, 1))[0], "warn")
+        self.assertEqual(parity_config.decide(section, date(2027, 1, 1), evidence(2, 0))[0], "warn")
+
+    def test_a_fixed_mode_ignores_the_date_and_the_log(self):
         for mode in ("warn", "block"):
-            self.assertEqual(parity_config.effective_mode({**SECTION, "mode": mode}, date(2030, 1, 1)), mode)
+            self.assertEqual(parity_config.decide({**SECTION, "mode": mode}, date(2030, 1, 1), evidence()), (mode, ""))
 
     def test_the_generated_checks_fail_only_when_the_mode_blocks(self):
         files = {"files": [{"name": "x"}]}
-        self.assertEqual(parity_config.generated_for(files, SECTION, DAY), files)
-        self.assertEqual(parity_config.generated_for(files, {**SECTION, "mode": "block"}, DAY), {**files, "fail": True})
-        self.assertEqual(parity_config.generated_for(files, None, DAY), files)
+        self.assertEqual(parity_config.generated_for(files, "warn"), files)
+        self.assertEqual(parity_config.generated_for(files, "block"), {**files, "fail": True})
 
 
 class Steps(unittest.TestCase):
@@ -198,10 +223,9 @@ class Modes(unittest.TestCase):
     def logged(self):
         return [json.loads(x) for x in Path(self.section["log"]).read_text(encoding="utf-8").splitlines()]
 
-    def run_results(self, mode, status, prior=()):
-        self.section["mode"] = mode
+    def run_results(self, mode, status, prior=(), why=""):
         with mock.patch.object(parity, "mutate_check", return_value=Result("mutate", status, ["survived a:1"])):
-            return parity.results(SimpleNamespace(), "/repo", BASE, HEAD, self.section, None, DAY, list(prior))
+            return parity.results(SimpleNamespace(), "/repo", BASE, HEAD, self.section, None, mode, why, list(prior))
 
     def test_a_failure_warns_in_warn_mode_and_fails_in_block_mode_and_is_logged_as_a_failure_both_times(self):
         for mode, status in (("warn", "warn"), ("block", "fail")):
@@ -224,10 +248,10 @@ class Modes(unittest.TestCase):
         rows = self.logged()[before:]
         self.assertEqual([(r["check"], r["local"]) for r in rows], [("generated-ecuio", "fail"), ("generated-x", "pass")])
 
-    def test_the_note_names_when_an_auto_window_ends(self):
-        self.section.update({"since": "2026-12-17"})
-        got = self.run_results("auto", "pass")
-        self.assertEqual(got[0].detail, ["mode warn until 2026-12-24"])
+    def test_the_note_says_why_the_mode_is_what_it_is(self):
+        got = self.run_results("warn", "pass", why="the log does not yet back blocking: 9 compared diff-coverage pairs (need 10)")
+        self.assertEqual(got[0].detail, ["mode warn: the log does not yet back blocking: 9 compared diff-coverage pairs (need 10)"])
+        self.assertEqual(self.run_results("block", "pass")[0].detail, ["mode block"])
 
 
 class Report(unittest.TestCase):
@@ -264,6 +288,53 @@ class Report(unittest.TestCase):
         self.assertEqual(parity.rows(self.section, "o/r", lambda argv: (1, "no auth"))[0].ci, "unread")
 
 
+class Evidence(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.section = {**SECTION, "log": str(Path(self.dir.name) / "p.jsonl"), "ci_jobs": {"diff-coverage": "diff-coverage"}}
+        self.calls = []
+
+    def log(self, *entries):
+        lines = [json.dumps({"sha": s * 40, "check": c, "local": r}) for s, c, r in entries]
+        Path(self.section["log"]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def gh(self, ci):
+        def run(argv):
+            self.calls.append(argv)
+            sha = argv[2].split("/commits/")[1].split("/")[0]
+            if ci[sha[0]] == "down":
+                return 1, "no network"
+            return 0, json.dumps({"check_runs": [{"name": "diff-coverage", "conclusion": ci[sha[0]]}]})
+        return run
+
+    def test_only_the_diff_coverage_pairs_count_and_a_failed_ci_read_is_flagged(self):
+        self.log(("a", "diff-coverage", "pass"), ("b", "diff-coverage", "fail"), ("c", "mutate", "fail"),
+                 ("d", "diff-coverage", "pass"))
+        ci = {"a": "success", "b": "success", "c": "success", "d": "failure"}
+        self.section["ci_jobs"] = {"diff-coverage": "diff-coverage", "mutate": "diff-coverage"}
+        self.assertEqual(parity.evidence(self.section, "o/r", self.gh(ci)), parity_config.Evidence(3, 1, False))
+        parity._cache(self.section).unlink()
+        self.assertEqual(parity.evidence(self.section, "o/r", self.gh({**ci, "d": "down"})),
+                         parity_config.Evidence(2, 1, True))
+
+    def test_a_sha_with_a_result_is_read_once_and_one_without_is_asked_again(self):
+        self.log(("a", "diff-coverage", "pass"), ("b", "diff-coverage", "pass"), ("c", "diff-coverage", "pass"))
+        parity.rows(self.section, "o/r", self.gh({"a": "success", "b": None, "c": "down"}))
+        self.assertEqual(len(self.calls), 3)
+        self.calls.clear()
+        again = parity.rows(self.section, "o/r", self.gh({"a": "down", "b": "failure", "c": "success"}))
+        self.assertEqual([(r.sha[0], r.ci) for r in again], [("a", "pass"), ("b", "fail"), ("c", "pass")])
+        self.assertEqual(sorted(c[2].split("/commits/")[1][0] for c in self.calls), ["b", "c"])
+
+    def test_an_unreadable_cache_is_ignored_not_trusted(self):
+        self.log(("a", "diff-coverage", "pass"))
+        for text in ("not json", "[1]"):
+            parity._cache(self.section).write_text(text, encoding="utf-8")
+            self.assertEqual(parity.rows(self.section, "o/r", self.gh({"a": "failure"}))[0].ci, "fail")
+            parity._cache(self.section).unlink()
+
+
 class Hook(unittest.TestCase):
     def test_an_extra_result_that_fails_refuses_the_push_and_a_warning_does_not(self):
         repo = Repo()
@@ -282,17 +353,33 @@ class Hook(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
-    def run_cli(self, mode, *flags):
+    def run_cli(self, mode, *flags, found=None, **more):
         body = {"generated": {"files": [{"name": "x", "inputs": ["a"], "check": ["c"]}]},
-                "parity": {**SECTION, "mode": mode}}
+                "parity": {**SECTION, "mode": mode, **more}}
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "lanes.json").write_text(json.dumps({"precheck": body}), encoding="utf-8")
             proj = SimpleNamespace(root=Path(tmp), github="o/r", name="p", profile=Path(tmp))
             out = io.StringIO()
-            with mock.patch.object(cli.review, "project", return_value=proj),                     mock.patch.object(cli.precheck, "check", return_value=[]) as check,                     mock.patch.object(cli.parity, "for_range",
-                                      return_value=[Result("diff-coverage", "fail", ["no test ran"])]) as extra,                     mock.patch.object(cli.parity, "rows", return_value=[]),                     mock.patch.object(cli.open_claims, "precheck_results", return_value=[]),                     contextlib.redirect_stdout(out):
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(cli.review, "project", return_value=proj))
+                check = stack.enter_context(mock.patch.object(cli.precheck, "check", return_value=[]))
+                extra = stack.enter_context(mock.patch.object(
+                    cli.parity, "for_range", return_value=[Result("diff-coverage", "fail", ["no test ran"])]))
+                stack.enter_context(mock.patch.object(cli.parity, "rows", return_value=[]))
+                stack.enter_context(mock.patch.object(cli.parity, "evidence", return_value=found))
+                stack.enter_context(mock.patch.object(cli.open_claims, "precheck_results", return_value=[]))
+                stack.enter_context(contextlib.redirect_stdout(out))
                 status = cli.main(["precheck", "--project", "p", "--repo", tmp, *flags])
         return status, check, extra, out.getvalue()
+
+    def test_an_auto_mode_past_its_window_blocks_only_when_the_log_backs_it(self):
+        for name, found, strict, mode in (("backed", parity_config.Evidence(12, 1, False), True, "block"),
+                                          ("too few pairs", parity_config.Evidence(9, 0, False), None, "warn"),
+                                          ("CI unreadable", parity_config.Evidence(50, 0, True), None, "warn")):
+            with self.subTest(name):
+                status, check, extra, out = self.run_cli("auto", found=found, since="2020-01-01")
+                self.assertEqual(check.call_args.kwargs["generated"].get("fail"), strict)
+                self.assertEqual(extra.call_args.args[-2], mode)
 
     def test_the_parity_results_join_the_run_and_a_blocking_mode_makes_the_generated_checks_strict(self):
         for mode, strict in (("warn", None), ("block", True)):

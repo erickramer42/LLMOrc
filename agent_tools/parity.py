@@ -7,13 +7,13 @@ import shlex
 import shutil
 import sys
 import tempfile
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from agent_tools import affected, mutate_changed, precheck, turn
-from agent_tools.parity_config import STEPS, WARN_DAYS, day, effective_mode
+from agent_tools.parity_config import COMPARED, STEPS, Evidence
 from agent_tools.precheck import Result
 
 PLACE = re.compile(r"\{(\w+)\}")
@@ -117,11 +117,10 @@ def mutate_check(proj, repo: str, base: str, section: dict) -> Result:
     return Result("mutate", "fail" if report.rc == 1 else "warn", [mutate_changed.show(report)])
 
 
-def results(proj, repo: str, base: str, head: str, section: dict, run: precheck.Runner, today: date,
+def results(proj, repo: str, base: str, head: str, section: dict, run: precheck.Runner, mode: str, why: str,
             prior: Optional[List[Result]] = None) -> List[Result]:
     """Each parity step's results with the mode applied (a failure warns while the mode warns), each local outcome
     logged beside the earlier checks' (the generated ones in `prior`)."""
-    mode = effective_mode(section, today)
     found: List[Result] = []
     steps = section.get("steps", list(STEPS))
     if "coverage" in steps:
@@ -129,18 +128,16 @@ def results(proj, repo: str, base: str, head: str, section: dict, run: precheck.
     if "mutate" in steps:
         found.append(mutate_check(proj, repo, base, section))
     log(section, head, mode, [r for r in (prior or []) if r.name.startswith("generated-")] + found)
-    note = Result("parity", "note", [f"mode {mode}"
-                                     + (f" until {day(section['since']) + timedelta(days=section.get('warn_days', WARN_DAYS))}"
-                                        if section["mode"] == "auto" and mode == "warn" else "")])
+    note = Result("parity", "note", [f"mode {mode}" + (f": {why}" if why else "")])
     return [note] + [r._replace(status="warn", detail=[f"would fail ({mode} mode):"] + r.detail)
                      if r.status == "fail" and mode == "warn" else r for r in found]
 
 
-def for_range(proj, repo: str, spec: str, section: dict, prior: List[Result], run: precheck.Runner = precheck.run_process,
-              today: Optional[date] = None) -> List[Result]:
+def for_range(proj, repo: str, spec: str, section: dict, prior: List[Result], mode: str, why: str,
+              run: precheck.Runner = precheck.run_process) -> List[Result]:
     """The parity results of base..head, for a project that has the section."""
     base, head, _ = precheck.resolve_range(run, repo, spec)
-    return results(proj, repo, base, head, section, run, today or date.today(), prior)
+    return results(proj, repo, base, head, section, run, mode, why, prior)
 
 
 def log_path(section: dict) -> Path:
@@ -181,17 +178,52 @@ def ci_result(gh: Gh, github: str, sha: str, job: str) -> str:
     return {"success": "pass", "failure": "fail", None: "running"}.get(conclusion, str(conclusion))
 
 
+def _cache(section: dict) -> Path:
+    return log_path(section).with_suffix(".ci.json")
+
+
+def _cached(path: Path) -> Dict[str, str]:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
 def rows(section: dict, github: str, gh: Gh) -> List[Row]:
+    """The latest logged result of each sha and check beside CI's; a pass or fail CI gave is kept in a file beside
+    the log, so a sha costs one read."""
     path = log_path(section)
     try:
         entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     except (OSError, ValueError):
         return []
     jobs = section.get("ci_jobs", {})
+    cache = _cached(_cache(section))
     latest = {(e["sha"], e["check"]): e for e in entries}
-    return [Row(sha, check, e["local"],
-                ci_result(gh, github, sha, jobs[check]) if check in jobs else "no job")
-            for (sha, check), e in latest.items()]
+    found, fresh = [], {}
+    for (sha, check), e in latest.items():
+        key = f"{sha}|{jobs.get(check, '')}"
+        ci = "no job" if check not in jobs else cache.get(key) or ci_result(gh, github, sha, jobs[check])
+        if ci in ("pass", "fail") and key not in cache:
+            fresh[key] = ci
+        found.append(Row(sha, check, e["local"], ci))
+    if fresh:
+        _cache(section).write_text(json.dumps({**cache, **fresh}), encoding="utf-8")
+    return found
+
+
+def tally(found: List[Row]) -> Tuple[int, int, int]:
+    """(compared pairs, locally missed failures, false alarms) of the rows that hold a local and a CI pass or fail."""
+    pairs = [(r.local, r.ci) for r in found if r.ci in ("pass", "fail") and r.local in ("pass", "fail")]
+    return (len(pairs), sum(1 for p in pairs if p == ("pass", "fail")), sum(1 for p in pairs if p == ("fail", "pass")))
+
+
+def evidence(section: dict, github: str, gh: Gh) -> Evidence:
+    """What the log says about blocking: the diff-coverage rows' tally, and whether a CI read failed."""
+    found = [r for r in rows(section, github, gh) if r.check == COMPARED]
+    pairs, _, alarms = tally(found)
+    return Evidence(pairs, alarms, any(r.ci == "unread" for r in found))
 
 
 def describe_rows(found: List[Row]) -> List[str]:
@@ -199,9 +231,7 @@ def describe_rows(found: List[Row]) -> List[str]:
     if not found:
         return ["no local parity result logged yet"]
     out = [f"{r.sha[:10]} {r.check}: local {r.local}, CI {r.ci}" for r in found]
-    pairs = [(r.local, r.ci) for r in found if r.ci in ("pass", "fail") and r.local in ("pass", "fail")]
-    missed = sum(1 for local, ci in pairs if (local, ci) == ("pass", "fail"))
-    alarm = sum(1 for local, ci in pairs if (local, ci) == ("fail", "pass"))
-    out.append(f"{len(pairs)} compared: {len(pairs) - missed - alarm} agree, {missed} missed locally (local pass, CI fail), "
+    compared, missed, alarm = tally(found)
+    out.append(f"{compared} compared: {compared - missed - alarm} agree, {missed} missed locally (local pass, CI fail), "
                f"{alarm} false alarms (local fail, CI pass)")
     return out

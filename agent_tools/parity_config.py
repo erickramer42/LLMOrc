@@ -2,9 +2,9 @@
 
 import re
 from datetime import date, timedelta
-from typing import List, Optional
+from typing import Callable, List, NamedTuple, Optional, Tuple
 
-KEYS = ("mode", "since", "warn_days", "steps", "paths", "queue", "src_env", "sync", "wsl", "build", "judge", "log",
+KEYS = ("mode", "since", "warn_days", "min_pairs", "max_false_alarms", "steps", "paths", "queue", "src_env", "sync", "wsl", "build", "judge", "log",
         "ci_jobs")
 REQUIRED = ("mode", "paths", "queue", "src_env", "sync", "wsl", "build", "judge")
 MODES = ("warn", "block", "auto")
@@ -13,6 +13,9 @@ PLACE = re.compile(r"\{(\w+)\}")
 BUILD_PLACES = ("ctest", "report")
 JUDGE_PLACES = ("base", "head", "report")
 WARN_DAYS = 7
+MIN_PAIRS = 10
+MAX_FALSE_ALARMS = 1
+COMPARED = "diff-coverage"
 LOGGED = ("affected-suites", "diff-coverage", "mutate")
 
 
@@ -33,6 +36,10 @@ def problem(section) -> str:
     days = section.get("warn_days", WARN_DAYS)
     if isinstance(days, bool) or not isinstance(days, int) or days < 0:
         return "parity.warn_days is a whole number of days"
+    for key, floor, text in (("min_pairs", 1, "a whole number, 1 or more"), ("max_false_alarms", 0, "a whole number, 0 or more")):
+        value = section.get(key, floor)
+        if isinstance(value, bool) or not isinstance(value, int) or value < floor:
+            return f"parity.{key} is {text}"
     steps = section.get("steps", list(STEPS))
     if not isinstance(steps, list) or not steps or not set(steps) <= set(STEPS):
         return f"parity.steps is a list of {', '.join(STEPS)}"
@@ -79,17 +86,34 @@ def _regex_problem(patterns: List[str]) -> str:
     return ""
 
 
-def effective_mode(section: dict, today: date) -> str:
-    """warn or block: an auto mode warns for warn_days from `since`, then blocks."""
+class Evidence(NamedTuple):
+    """The logged diff-coverage results read against CI's: compared pairs, local fails CI passed, a CI read that failed."""
+    pairs: int
+    false_alarms: int
+    unread: bool
+
+
+def decide(section: dict, today: date, evidence: Callable[[], Evidence]) -> Tuple[str, str]:
+    """(warn or block, why). An auto mode warns until warn_days from `since`, then blocks only when the log holds
+    min_pairs compared pairs with at most max_false_alarms false alarms and CI could be read; `evidence` is read
+    only then."""
     if section["mode"] != "auto":
-        return section["mode"]
+        return section["mode"], ""
     since = day(section["since"])
     assert since is not None
-    return "warn" if today < since + timedelta(days=section.get("warn_days", WARN_DAYS)) else "block"
+    end = since + timedelta(days=section.get("warn_days", WARN_DAYS))
+    if today < end:
+        return "warn", f"until {end}"
+    found = evidence()
+    need, allow = section.get("min_pairs", MIN_PAIRS), section.get("max_false_alarms", MAX_FALSE_ALARMS)
+    counts = f"{found.pairs} compared {COMPARED} pairs (need {need}), {found.false_alarms} false alarms (allow {allow})"
+    if found.unread:
+        return "warn", f"CI could not be read, so the log is not trusted yet: {counts}"
+    if found.pairs < need or found.false_alarms > allow:
+        return "warn", f"the log does not yet back blocking: {counts}"
+    return "block", counts
 
 
-def generated_for(section: dict, parity: Optional[dict], today: date) -> dict:
+def generated_for(section: dict, mode: str) -> dict:
     """The generated section, failing when the parity mode blocks."""
-    if not parity or effective_mode(parity, today) != "block":
-        return section
-    return {**section, "fail": True}
+    return {**section, "fail": True} if mode == "block" else section

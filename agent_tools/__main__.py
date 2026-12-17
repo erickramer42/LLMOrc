@@ -748,16 +748,18 @@ def precheck_command(args) -> int:
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
         parity_section = section.get("parity")
-        generated = section.get("generated")
-        extra = None
-        if parity_section:
-            generated = parity_config.generated_for(generated or {}, parity_section, date.today())
-
-            def extra(r, spec, prior):
-                return parity.for_range(proj, r, spec, parity_section, prior)
         if args.parity_report:
             print("\n".join(parity.describe_rows(parity.rows(parity_section or {}, proj.github or "", _gh))))
             return 0
+        generated = section.get("generated")
+        extra = None
+        if parity_section:
+            mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
+                parity_section, proj.github or "", _gh))
+            generated = parity_config.generated_for(generated or {}, mode)
+
+            def extra(r, spec, prior):
+                return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
         if args.pre_push:
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,

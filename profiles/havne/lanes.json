@@ -132,6 +132,8 @@
       "mode": "auto",
       "since": "2026-12-17",
       "warn_days": 7,
+      "min_pairs": 10,
+      "max_false_alarms": 1,
       "steps": [
         "coverage",
         "mutate"
