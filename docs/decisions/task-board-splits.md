@@ -147,7 +147,7 @@ the change touches from one that is only there for context.
 - **Unchanged.** The switch stays off by default; no measurement has shipped it (M-40: F1 and F4 caught 0 of 8 targets
   against 2 for the control). Turning it on for a pool read waits on a registered measurement.
 
-`POOL_PROMPT_VERSION` is `wp7`: a read with the switch on has a different prompt. `PROMPT_VERSION`, `PACK_FORMAT_VERSION`
+`POOL_PROMPT_VERSION` is `wp9`: a read with the switch on has a different prompt. `PROMPT_VERSION`, `PACK_FORMAT_VERSION`
 and `JUDGE_VERSION` are unchanged.
 
 ## ADR-0102: A Mostly-Moved Pull Request Is Read by Its Unmatched Lines
@@ -207,3 +207,56 @@ has no diff and is unchanged.
 part, follow. Reads of different kinds share only the leading text of the kind that comes
 first. The cache lives minutes, so a read that waits long for its turn finds none. Whether
 the switch lowers the cost per read is a measurement; it stays off until one ships it.
+
+## ADR-0137: A Split Read's Part Lists the Other Parts' Files, and a Claim That the Change Lacks What Another Part Has Is a Follow-Up
+
+Status: Accepted
+Date: 2026-12-17
+
+A split read gives each part a few whole files and its own diff (ADR-0025). A part's reader
+then wrote that code was "not in this change" when it sat in another part's files. On #362 at
+08f9641b (read in four parts, 15 files) five concerns were false this way: a changelog line
+and a help text that name a `--journal <name>` option, a new `candidate_line` said to have no
+caller, a test script said not to be part of the change, and a test mode said to have no
+producer. The code was in `cli/cmd_write.cpp`, `cli/cmd_write_args.cpp` and
+`tests/cli_write.py`, files of other parts. No model call is added.
+
+**What a part lists.** A part's payload carries `elsewhere`: the files of the other parts it
+does not read whole, in part order (a split by connection included, where a file can be in two
+parts). The claim shows them as `elsewhere`; the pool's prompt has an `=== ALSO CHANGED IN
+OTHER PARTS (not shown here) ===` block with one line saying the change also touches them and
+that their absence from this part is not their absence from the change. A read that is not a
+part has neither, so its prompt is what it was. `large_diff_read` moves to `ld14` (the board keeps
+`ld13`'s text for tasks in flight) and the pool's prompt to `wp9` (`wp9-diff-first` with the
+cache order, ADR-0130). `PROMPT_VERSION`, `PACK_FORMAT_VERSION` and `JUDGE_VERSION` are
+unchanged: no tribunal prompt and no judge changes.
+
+**What the merge drops.** A finding of a split read, when the parts are merged, is a follow-up
+row (`pr_split_claims.elsewhere`, review rule `r16`, `pr_rules._follow_up`) when both hold:
+
+1. Its claim says something is missing from the change: "not in the diff", "not part of this
+   change", "outside this diff", "nothing in this change", "no <word> in the change", or "the
+   change adds no" (and "touches", "changes", "contains", "defines", "updates", "has"), also
+   "adds no", "defines no" and "includes no". Other claims are not touched.
+2. An identifier or path the claim quotes in backticks (a `--flag`, a `snake_case`, `camelCase`
+   or `a::b` name, a path, or a file name) is in a file of a part the finding does not come
+   from: by that file's path, or as a whole token in its added lines of the whole diff. A plain
+   word such as `recover` is no identifier. A file that is also in the finding's own part does
+   not count: that reader had it.
+
+The row's why reads "the claim says <token> is missing from the change, but part <n>'s <file>
+has it". It applies to a concern only: a token in another part's added lines does not refute a
+blocker such as "the change adds no test for `candidate_line`", since the definition line matches
+too. A blocker stays held, and the same reason is kept on the record as `review.split_notes`
+(finding, file, quote, why) for the hand check. A read that is not split, and a claim whose token
+is in no other part's file, change nothing.
+
+**What it leaves.** A claim of a producer that no part adds (the `HAVNE_CLI_DUMP_CANCEL_AT`
+concern on #362, whose only use is in the finding's own part) stays: whether code outside the
+diff provides it is not decidable from the diff. A claim that quotes nothing in backticks stays.
+
+Each rule is seen to fail with it removed: the payload's `elsewhere` (both splits), the
+claim's and the prompt's block and line, the instruction's paragraph, the claim gate, the
+token as a whole, the path match, the own-part exclusion, the split-only application
+and the blocker kept with its note (`tests/test_split_part_context.py`, `tests/test_board_context.py`), with the #362 claims
+copied from its record and negative controls where the symbol is absent from every other part.

@@ -15,9 +15,10 @@ You are one of the lanes named {lane_prefix} and a number; {coordinator} coordin
 
 ## Report
 
-1. Send {coordinator} one report at the task's end, in at most {report_lines} lines, by message: the branch and commit, done or blocked, the verify counts, at most one question in the form "X or Y? lean X", and the next step. The last line is `Reported to {coordinator}: <branch>@<sha>.`
-2. {lane_land_rule}
-3. Send a status line only when you are blocked or have waited more than 15 minutes on something outside you (CI, a review, the owner), once per wait. A build or check you started is not a block.
+1. Send {coordinator} one report at the task's end, in at most {report_lines} lines, by message: the verify counts, at most one question in the form "X or Y? lean X", and the next step. The message's last line is `<branch>@<sha> <result>`, the result done or blocked.
+2. After you send it, your last terminal line is `Reported to {coordinator}: <branch>@<sha>.` It is not the report, and the report message does not end with it.
+3. {lane_land_rule}
+4. {lane_status_rule}
 
 ## Keep no notes
 
@@ -33,4 +34,4 @@ A result arrives as a message or a callback. Run no loop, sleep, background watc
 
 ## Stay silent
 
-The terminal gets only what the owner must act on: a decision, a clear, a merge, a batch milestone, or an answer to their question. Idle notices, callbacks, helper hand-backs, CI results, merges and harness nudges get no text: act, record the state in your report, end the turn empty.
+The terminal gets only what the owner must act on: a decision, a clear, a merge, a batch milestone, or an answer to their question. Idle notices, callbacks, helper hand-backs, CI results, merges and harness nudges get no text: act, record the state in your report, end the turn empty. The one exception is the `Reported to` line after your report.

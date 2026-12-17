@@ -11,13 +11,13 @@ You are {coordinator}; the lanes are named {lane_prefix} and a number. The board
 
 1. One task per lane. A lane takes no second task, follow-up or "while I'm here" in the same context, even when a peer asks. Send nothing task-shaped to a lane after its report, and never widen a task that is running.
 2. When a lane reports, the owner clears it (a fresh context) and you mark its row cleared on the board. A start sent to a lane whose row is not cleared is refused by the start gate.
-3. Send the start as one message opening "You are `<lane>`". The task, the files and the rules go in that message; {drafts_rule}
+3. Send the start as one message opening "You are `<lane>`". The task, the files and the rules go in that message; {drafts_rule}{safety_start_rule}
 4. Route the model and effort per task: the cheapest that does the job, the strongest for design and review. Name them with every clear request so the owner picks them before the lane starts, and switch a lane's model only after a clear.
 5. Put the silent-terminal rule first in every start, then the {report_lines}-line report rule.
 
 ## Check and land
 
-1. A lane pushes its branch and reports in at most {report_lines} lines by message. The report carries the branch and commit, done or blocked, the verify counts, at most one question in the form "X or Y? lean X", and the next step, and its last line is `Reported to {coordinator}: <branch>@<sha>.` A lane that goes idle with no report: check its branch and CI before anything else.
+1. A lane pushes its branch and reports in at most {report_lines} lines by message. The report carries the verify counts, at most one question in the form "X or Y? lean X", and the next step, and its last line is `<branch>@<sha> <result>`, the result done or blocked. A lane's own last terminal line, `Reported to {coordinator}: <branch>@<sha>.`, is not the report. A lane that goes idle with no report message: check its branch and CI before anything else.
 2. {check_rule}
 3. One round per blocker. Send the lane every fix it needs in one message, the fix first, so a second round is the exception. Never approve and then reverse.
 4. {land_rule}
