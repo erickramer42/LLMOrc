@@ -144,6 +144,38 @@ class CoordTextTests(unittest.TestCase):
         self.assertNotIn("one status line per push", self.texts()[1])
         self.assertNotIn("Open the pull request yourself", self.texts(landing="coordinator")[1])
 
+    def test_the_merge_ready_lane_ends_at_merge_ready_not_merged(self):
+        lane = self.texts(landing="merge_ready")[1]
+        self.assertIn("ends when the pull request is ready to merge: green checks, no review hold; it does not wait for the merge", lane)
+        self.assertNotIn("has merged", lane)
+
+    def test_each_coordinator_knob_setting_changes_the_coordinator_and_lane_text(self):
+        hand = "Hand-check every diff before it lands, whatever the project's review path reports"
+        hand_lane = "lane1 hand-checks every diff before it lands."
+        arms = "arm auto-merge on each approved pull request that is not a safety pull request"
+        arms_lane = "do not arm its merge: lane1 arms auto-merge on an approved pull request that is not a safety pull request during its sweep"
+        table = (
+            ({"landing": "merge_ready"}, (), (hand, hand_lane, arms, arms_lane)),
+            ({"landing": "merge_ready", "coordinator_hand_check": False, "coordinator_arms_non_safety": False}, (), (hand, hand_lane, arms, arms_lane)),
+            ({"landing": "merge_ready", "coordinator_hand_check": True}, (hand, hand_lane), (arms, arms_lane)),
+            ({"landing": "merge_ready", "coordinator_arms_non_safety": True}, (arms, arms_lane), (hand, hand_lane)),
+            ({"landing": "merge_ready", "coordinator_hand_check": True, "coordinator_arms_non_safety": True}, (hand, hand_lane, arms, arms_lane), ()),
+            ({"landing": "coordinator", "coordinator_hand_check": True}, (hand, hand_lane), (arms, arms_lane)),
+            ({"landing": "lane", "coordinator_hand_check": True}, (hand,), (arms, arms_lane, hand_lane)),
+        )
+        for opts, present, absent in table:
+            with self.subTest(opts=opts):
+                boss, lane, _style = self.texts(**opts)
+                joined = boss + lane
+                for text in present:
+                    self.assertIn(text, joined)
+                for text in absent:
+                    self.assertNotIn(text, joined)
+        boss, lane, _ = self.texts(landing="merge_ready", coordinator_arms_non_safety=True, safety_label="safety")
+        self.assertIn("is armed by the owner, never by you or a lane", boss)
+        self.assertIn("never arm its merge; the owner arms it", lane)
+        self.assertNotIn("arm no merge", boss)
+
     def test_safety_pull_requests_need_a_design_intent_a_cold_read_and_the_owner_to_arm(self):
         boss, lane, _ = self.texts(landing="merge_ready")
         for text in (boss, lane):
@@ -190,7 +222,9 @@ class CoordTextTests(unittest.TestCase):
     def test_a_bad_option_is_refused_naming_the_key(self):
         bad_options = (("landing", "both"), ("scratch_dir", ""), ("scratch_dir", 3), ("scratch_dir", {}), ("scratch_dir", {"cmd": "x"}),
                        ("scratch_dir", {"command": ""}), ("scratch_dir", {"command": "a", "env": "B"}), ("explain_in_full", "yes"),
-                       ("safety_globs", "src/*"), ("safety_globs", [""]), ("safety_globs", [1]), ("safety_label", ""), ("safety_label", 4))
+                       ("safety_globs", "src/*"), ("safety_globs", [""]), ("safety_globs", [1]), ("safety_label", ""), ("safety_label", 4),
+                       ("coordinator_hand_check", "yes"), ("coordinator_hand_check", 1), ("coordinator_arms_non_safety", "yes"),
+                       ("coordinator_arms_non_safety", 0), ("coordinator_arms_non_safety", True))
         for key, bad in bad_options:
             with self.subTest(key=key, bad=bad):
                 self.configure(**{key: bad})
