@@ -28,7 +28,7 @@ second halves. Otherwise it stays off and the ADR records why. No spend beyond t
 
 ## M-62: A Written Repro of a Stated Blocker, on This Repository's Own Bugs, Pilot
 
-Status: Registered 2026-12-16, not run.
+Status: Run 2026-12-16; the gate is met, so a measurement on M-54's labeled blockers is registered next.
 Registered: 659e51e693b75ab617bcf546d29b2efd284fb230
 
 Question: told a blocker's claim, can a worker write one test that fails at the head because of that defect and passes once it is
@@ -60,3 +60,22 @@ Ship rule: with (1) at least 6 of 10 and (2) at least 90%, a measurement on M-54
 with the rule that a failing repro lifts the hand-check hold and a passing or missing repro changes nothing. Otherwise that measurement is not run:
 writing the repro, not reaching the case, is the limit, and the result lists each head by what its repro did. Spend is capped at $4
 for the run, no GPU, CPU only.
+
+Result (2026-12-16, 10 runs at 3aed3f6, records `docs/fixtures/m62_runs.jsonl`, scored by `eval_harness.m62_repro score`): (1) 10 of 10
+repros fail at the head, each on an assertion about the claimed behavior; (2) 9 of those 10 pass at the fix (90%), and the tenth
+(`check_runs_stale_counted`) fails at `3567775` with `ValueError: too many values to unpack (expected 2)`, because that commit
+changed what `GitHub.checks` returns, so the repro does not run there; (3) 10 of 10 name the known bug's behavior, labeled by hand
+from the logs in `eval_harness/m62_labels.json`, written after a first score that read no labels (the gate does not read them);
+(4) no head without a file, no broken repro, no infrastructure failure; (5) mean cost $0.13 a run (range $0.07 to $0.23), total
+$1.27, median wall 0.5 minutes, longest 1.0. Against the prediction: (1) is above its range (5 to 8), (4) is below it (1 to 3 with
+no file) and the median wall is below 1 to 5 minutes; (2) sits on its bound, with one unit of 10; (3) and the cost are inside. The
+runner's worktree prefix in the logs is written `<worktrees>` and one placeholder address in a probe `client-ip`.
+
+The claim given to the worker is the corpus's own summary, which states each bug's case in full: a reader's blocker is shorter
+and often vaguer, and this repository is Python with tests that run in a second, so the result is a ceiling for a writer, and it
+says nothing about Havne's C++ builds or about a blocker that is false. A repro that fails at the head is evidence only if the
+same repro passes once the defect is fixed; the drift at `3567775` is the reason the control stays in any later measurement.
+
+Decision: the gate is met (10 of 10 at least 6, 90% at least 90%), so the measurement on M-54's labeled blockers is registered on
+its own, with the promote-only rule: a failing repro lifts the hand-check hold, a passing or missing repro changes nothing. It
+needs the Havne repro allowlist widened for the build and test commands its blockers need, which is not done here.

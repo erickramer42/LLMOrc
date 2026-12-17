@@ -31,9 +31,9 @@ carry comments that name the bug.
 Each is registered in ADR-0002 with its prediction before any sample.
 
 - **62nd:** a written repro of a stated blocker on this repository's 10 buggy heads,
-  the worker told the known bug; a measurement on Havne's labeled blockers follows at
-  6 of 10 failing at the head and 90% of those passing at the fix; registered 2026-12-16,
-  CPU only, $4 cap
+  the worker told the known bug; recorded 2026-12-16: 10 of 10 fail at the head, 9 of
+  those pass at the fix, $1.27, so the gate is met and a measurement on Havne's labeled
+  blockers is registered next, promote-only
   ([M-62](docs/decisions/measurements-61-on.md#m-62-a-written-repro-of-a-stated-blocker-on-this-repositorys-own-bugs-pilot)).
 - **61st:** the pool's prompt cache ordering (`pool.cache_order`, ADR-0130): a 7-day
   baseline from 2026-12-16, then 10 days alternating on and off from 2026-12-24;
