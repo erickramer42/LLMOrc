@@ -31,6 +31,7 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 - The Local Tribunal as a Board Worker, in Shadow (0055)
 - pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal (0056)
 - Pull Request Labels Ask pr-watch for a Read or a Hold (0101)
+- A Label Picks How Far pr-watch Drives a Pull Request (0129)
 - A pr-watch Pass Builds No Index, Logs Each Step, and Is Ended When Silent (0106)
 
 ## [Pull Request Review Flow](pr-reviews-flow.md)

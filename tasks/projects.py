@@ -158,6 +158,7 @@ class Project:
     hand_check_blockers: bool = True
     owner: Optional[str] = None
     pr_labels: Tuple[Tuple[str, str], ...] = ()
+    pr_modes: Tuple[Tuple[str, str], ...] = ()
     repro: Optional[ReproRule] = None
     route: Optional[RouteRule] = None
     router: Optional[RouterRule] = None
@@ -446,6 +447,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                                              "hand_check_blockers", name),
                    owner=_login(entry.get("owner"), name),
                    pr_labels=_pr_labels(entry.get("pr_labels"), name),
+                   pr_modes=_pr_modes(entry.get("pr_modes"), entry.get("pr_labels"), name),
                    repro=_repro_rule(entry.get("repro"), name),
                    route=_route_rule(entry.get("route"), name),
                    router=_router_rule(entry.get("router"), name))
@@ -489,6 +491,24 @@ def _pr_labels(value, name: str) -> Tuple[Tuple[str, str], ...]:
         raise ProjectError(f"project {name!r}: pr_labels names each action's label once, "
                            "apart from safety and abi")
     return tuple((a, value[a]) for a in PR_LABEL_ACTIONS if a in value)
+
+
+PR_MODES = ("check", "threads_only", "drive")
+
+
+def _pr_modes(value, labels, name: str) -> Tuple[Tuple[str, str], ...]:
+    """The labels that pick pr-watch's mode for a pull request (ADR-0129): a mode (check,
+    threads_only, drive) to a label name, apart from the action labels and from safety and abi."""
+    if value is None:
+        return ()
+    if not isinstance(value, dict) or set(value) - set(PR_MODES):
+        raise ProjectError(f"project {name!r}: pr_modes maps {', '.join(PR_MODES)} to label names")
+    names = list(value.values()) + list(labels.values() if isinstance(labels, dict) else [])
+    if (not all(isinstance(v, str) and v.strip() == v and v for v in names)
+            or len({n.casefold() for n in names}) != len(names) or {"safety", "abi"} & set(names)):
+        raise ProjectError(f"project {name!r}: pr_modes names each mode's label once, apart from "
+                           "pr_labels, safety and abi")
+    return tuple((m, value[m]) for m in PR_MODES if m in value)
 
 
 def _moves_rule(value, name: str) -> Optional[MovesRule]:

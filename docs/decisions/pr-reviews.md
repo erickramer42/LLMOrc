@@ -8,13 +8,7 @@ Status: Accepted
 Date: 2026-12-11
 
 `python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json]
-[--main-ref REF] [--escape-labels FILE]` prints one screen of production
-figures for a project's pull requests and reads only files and local git
-history: the task board's task records, the `pr_reviews` records and hand check
-records, `pr_skipped.jsonl`, the pool's cost ledger and the project clone's
-`git log`, `diff` and `blame`. It calls no model; its one network call is the fetch of the main ref below. `--since` is a local date; every event before that
-midnight is left out. A hand count in STATUS goes stale; the scorecard does
-not.
+[--main-ref REF] [--escape-labels FILE]` prints one screen of production figures for a project's pull requests and reads only files and local git history: the task board's task records, the `pr_reviews` records and hand check records, `pr_skipped.jsonl`, the pool's cost ledger and the project clone's `git log`, `diff` and `blame`. It calls no model; its one network call is the fetch of the main ref below. `--since` is a local date; every event before that midnight is left out. A hand count in STATUS goes stale; the scorecard does not.
 
 Each line ends with the source it came from, so a reader can recount it.
 
@@ -22,15 +16,8 @@ Each line ends with the source it came from, so a reader can recount it.
   record's `review` and `earlier` reviews, by event.
 - **Blockers and concerns** are the items on posted reviews, one per pull
   request, file and quote. Each ends one way, by the same walk the open-items
-  check makes over a pull request's records oldest first: refuted by hand (a
-  `refuted` row, its item taken from the row or from the finding in the read's
-  result), dropped at a later head (a later read was handed the item, or read
-  in full, and did not keep it: fixed, or not found again), or still open (it
-  stands on the pull request's last posted review; the merge state is not
-  stored). A refuted row whose item no record holds is counted apart.
-- **Cost** is the pool ledger by read, by pull request (mean and median) and
-  by model. Reads by stdio clients and the tribunal are counted by the board
-  and are not metered.
+check makes over a pull request's records oldest first: refuted by hand (a `refuted` row, its item taken from the row or from the finding in the read's result), dropped at a later head (a later read was handed the item, or read in full, and did not keep it: fixed, or not found again), or still open (it stands on the pull request's last posted review; the merge state is not stored). A refuted row whose item no record holds is counted apart.
+- **Cost** is the pool ledger by read, by pull request (mean and median) and by model. Reads by stdio clients and the tribunal are counted by the board and are not metered.
 - **Waits** are minutes from the board first holding a head to the first claim
   of any read of it and to the first posted review of that head: median and
   p90, with the heads never claimed or never reviewed.
@@ -285,6 +272,20 @@ An agent on a pull request can ask for a re-read or a hold without a session at 
 - **Closed.** Each pass lists the closed and merged pull requests that still carry a configured label, comments once and takes it off.
 
 The poll sees a label within a pass; the webhook does not route `labeled` events. No prompt, kind, board or judge version changes.
+
+## ADR-0129: A Label Picks How Far pr-watch Drives a Pull Request
+
+Status: Accepted
+Date: 2026-12-16
+
+pr-watch drives every pull request through its whole loop, which is more than a pull request someone else is shepherding needs. A project's `pr_modes` in projects.json maps `check`, `threads_only` and `drive` to label names, each its own and apart from `pr_labels`, `safety` and `abi`; unlike an action label (ADR-0101), a mode label stays on.
+
+- **check.** The step computes what drive would do next (submit a read, post the event an answered read decides, answer new replies, or nothing), keeps it in `pr_checks.json` beside the board and says so; it posts nothing to GitHub, writes nothing to the board or the records, and answers no action label.
+- **threads_only.** The step answers the author's replies to a standing COMMENT or REQUEST_CHANGES as drive does (ADR-0013) and does nothing else: no read of a head, no dismissal, no re-approval, no owner-approval or lane step. A read label is refused with that reason and taken off; hold and release labels work as before.
+- **drive.** Today's loop, the default with no mode label.
+- **Fail closed.** Two different mode labels, or a mode the code does not know, mean `check`. Label names match without regard to case. A mode runs a subset of drive's steps through drive's own code, so no mode makes an approval possible that drive would not, and no mode defaults to approve.
+
+Labels on closed and merged pull requests are taken off as before (ADR-0101), whatever mode they carried. No prompt, kind, board or judge version changes.
 
 ## ADR-0106: A pr-watch Pass Builds No Index, Logs Each Step, and Is Ended When Silent
 

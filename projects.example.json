@@ -25,6 +25,7 @@
       "hand_check_blockers": true,
       "owner": "owner-login",
       "pr_labels": {"reread": "llmorc:reread", "reread_full": "llmorc:reread-full", "hold": "llmorc:hold", "release": "llmorc:release"},
+      "pr_modes": {"check": "llmorc:check", "threads_only": "llmorc:threads-only", "drive": "llmorc:drive"},
       "route": {"areas": {"core": ["core/"]}, "classes": [{"name": "core", "areas": ["core"]}, {"name": "other"}]},
       "router": {"mode": "off"},
       "repro": {"allow": ["python -m unittest"], "build": [], "timeout_s": 120, "pass_s": 300, "per_head": 5},
