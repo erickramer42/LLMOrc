@@ -1,7 +1,6 @@
 # Usage
 
-Every command runs from the repo root, and `--help` on each is the reference for its flags.
-Output goes to `coach_artifacts/`, `probe_logs/`, `gold_tests/` and `mcp_records/` (git-ignored).
+Every command runs from the repo root, and `--help` on each is the reference for its flags. Output goes to `coach_artifacts/`, `probe_logs/`, `gold_tests/` and `mcp_records/` (git-ignored).
 
 ## Setup
 
@@ -294,6 +293,8 @@ python -m eval_harness.redteam plan|build|replay|scan   # the injection fixtures
 python -m eval_harness.outside ...; python -m eval_harness.m40_replay --repo <clone> --tasks <board tasks dir>   # other reviewers' findings; the 40th's F2 and F3 over its audit fixture, no model
 python -m eval_harness.gates_replay <records> --labels <labels> --repo <clone> [--vote m/k]   # the blocker gates over labeled corpus v2 records, no model
 python -m eval_harness.shadow_score --labels <labels> [--records <dir>] [--board <dir>]   # the hosted check and its shadow routes against blind labels, no model
-python -m eval_harness.m58_heads --ref <sha>; python -m eval_harness.m58_verify run|score --out <runs.jsonl> [--worktrees <dir>] [--dry-run] [--labels <file>]   # the 58th's heads (no model) and the verifier at each of them (run calls the model; score and --dry-run do not); python -m eval_harness.m62_repro run|score --out <runs.jsonl> [--worktrees <dir>] [--dry-run] [--labels <file>]   # the 62nd: a worker's repro of each buggy head's first known bug, run at the head and at the fix (run calls the model; score and --dry-run do not); python -m eval_harness.m60_replay run --dry-run|--go --max-usd <usd> [--reader light|lumo] [--class standard|labeled]; python -m eval_harness.m60_replay score [--reader light|lumo]   # the 60th's replay of stored heads: --dry-run lists heads, reads and cost and posts nothing; --go posts shadow reads that post no review and answers the light model's; score matches, counts escape-linked misses and applies the ship rule
+python -m eval_harness.m58_heads ...; python -m eval_harness.m58_verify run|score ...   # the 58th's heads (no model) and the verifier at each of them; run calls the model
+python -m eval_harness.m60_replay run|score ...   # the 60th's replay of stored heads with a cheaper reader; run --dry-run lists heads, reads and cost, --go posts shadow reads
+python -m eval_harness.m62_repro run|score ...   # the 62nd's repro of each buggy head's first known bug, run at the head and at the fix; run calls the model
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
 ```
