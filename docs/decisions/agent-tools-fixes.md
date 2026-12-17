@@ -1,6 +1,6 @@
 # Agent Tools: Merges, Fixes and Releases
 
-The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run and check a range's added lines for generated-text tells.
+The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run, check a range's added lines for generated-text tells and check a measurement's registration.
 
 ## ADR-0047: A Merge's Conflicts, Dry-Run
 
@@ -285,3 +285,16 @@ A reader of a diff sees files, not the features they belong to: which command or
 - **Limits.** Files stop at one include level and never reach the core library behind a command; a test class no `TEST` macro declares (a ctest-registered script) stays a bare name; a doc is matched by the literal command or file name. The index is context for a reader only after a registered measurement shows it raises the valid blockers found with no precision loss.
 
 Tests build a small tree for each case (a table row, a bare handler, a missing definition, a corrupt map, a moved layout), a git repository for the equality of the git and dict trees, the write and check round trip, a new, a removed and a changed feature, a commit that moves nothing, a missing index, an unknown ref and the config refusals; the stale cases were seen to fail with the comparison removed.
+
+## ADR-0133: A Measurement Playbook Checks a Registration Against Its Commit, and an Ask Becomes a Roadmap Item
+
+Status: Accepted
+Date: 2026-12-16
+
+The rule that a prediction and its ship rule are committed before the first sample was kept by hand: a lane drafted the entry, picked a number and a file, committed it alone and cited the sha. Two commands keep it, and a third turns an owner's ask into a roadmap item. None calls a model, and the measure commands only read git.
+
+- **`measure next`.** The next M-NN (one past the highest entry in any area file), the file for it and the index section to add to. The file is the one holding the newest entry when it has room for an entry (40 lines under the 300 cap), else a new `measurements-NN-on.md`, with a note that a new file adds an index section and a count in `scripts/docs_size.py` and needs the owner's approval, and a note to rename a ranged file whose name ends past its last entry. It prints the commit order: the entry with `Registered: pending`, its index bullet and the STATUS.md line alone, then a commit that cites the first one's sha.
+- **`measure check M-NN`.** Exit 1 with one line per problem, each naming the fix. The `Registered:` sha is a commit and an ancestor of HEAD. That commit is not a merge, adds or changes the entry, holds a Prediction and a Ship rule line, adds the entry's index bullet, and changes nothing else: no removed line and no added line outside the entry in a measurements file (a new file's header excepted), no index line but the entry's bullet, no file but STATUS.md. No tracked file named `m<NN>_...` with `runs`, `results`, `hits`, `scores`, `verdicts` or `answers` in its name and a data suffix was added in the registration commit or before it, by ancestry or by commit time (a heads or commits file chosen by rule before the run is not a sample). A `Result` line has a `Decision:` of at least four words and a Decision has a Result; a Status that says `Run` has a Result.
+- **`roadmap intake`.** The coordinator's `add` from an owner's ask: `--title`, `--size` and `--tags` are required, the id comes from the title (its first four words with the filler and a leading item number dropped) unless given, and the rank is the last unless given. A title the same as another item's in any state, ignoring case, punctuation and a leading number, is refused naming that item, as is an id in use; nothing is written on a refusal.
+
+Tests build temp repositories and commit a registration, then break one thing at a time: another file, a second or rewritten index line, no bullet, no Prediction or no Ship rule, a rewritten line of another entry, a cited commit that did not touch the entry, each bad `Registered:` value, a sha off the branch, a sample file before and after, each result and decision gap, a diff line that looks like a header, a full file and a ranged name; and for intake the id, the rank, each refusal and the unchanged file. Each was seen to fail with its code removed. On the repository's own records, M-57 to M-60 and M-62 pass. M-56's registration commit rewrote a line of another entry; M-61's changed two other measurement files' names and lines, the index's heading and four other files beside the entry, because it split a file in the same commit. Both are reported, not excused: a split goes in its own commit before the registration.

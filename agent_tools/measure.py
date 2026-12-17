@@ -1,0 +1,302 @@
+"""The measurement playbook: the next M-NN and where it goes, and a registered entry checked against its registration commit; git read only."""
+
+import json
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from agent_tools import VERSION, lane_status
+
+FOLDER = "docs/decisions"
+MAX_LINES = 300
+ENTRY_ROOM = 40
+SAMPLE_WORDS = ("runs", "results", "hits", "scores", "verdicts", "answers")
+SAMPLE_SUFFIXES = (".json", ".jsonl", ".csv")
+ALLOWED_BESIDE = ("STATUS.md",)
+HEADING = re.compile(r"^## (ADR-\d{4}|M-\d{2,}): (.+?)\s*$", re.M)
+IDENT = re.compile(r"^M-(\d{2,})$")
+REGISTERED = re.compile(r"^Registered: (\S+)\s*$", re.M)
+STATUS = re.compile(r"^Status: (.+?)\s*$", re.M)
+RESULT = re.compile(r"^Result\b", re.M)
+DECISION = re.compile(r"^Decision:(.*)$", re.M)
+BULLET = re.compile(r"^- .+ \((M-\d{2,})\)\s*$")
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+RANGE_NAME = re.compile(r"^measurements-(\d+)-(\d+|on)\.md$")
+SHA = re.compile(r"[0-9a-f]{40}")
+PENDING = "pending"
+FIX_SPLIT = "split it out into its own commit"
+
+
+class MeasureError(Exception):
+    """The request or the checkout cannot be used; the message names the fix."""
+
+
+@dataclass
+class Diff:
+    status: str = "modified"
+    added: list = field(default_factory=list)
+    removed: list = field(default_factory=list)
+
+
+def git(root: Path, *args: str, run=None) -> tuple[int, str]:
+    return lane_status._git(root, list(args), run)
+
+
+def entries(text: str) -> list[tuple[str, str, int, int]]:
+    """Each ADR or measurement entry as (id, title, first line, last line), lines counted from 1."""
+    lines = text.splitlines()
+    marks = [(m.group(1), m.group(2), text.count("\n", 0, m.start()) + 1) for m in HEADING.finditer(text)]
+    return [(ident, title, at, (marks[i + 1][2] - 1) if i + 1 < len(marks) else len(lines))
+            for i, (ident, title, at) in enumerate(marks)]
+
+
+def area_files(root: Path) -> list[Path]:
+    folder = root / FOLDER
+    return [p for p in sorted(folder.glob("*.md")) if p.name != "README.md" and not p.name[:4].isdigit()
+            and not p.name.startswith("index-")]
+
+
+def index_files(root: Path) -> list[Path]:
+    folder = root / FOLDER
+    return [folder / "README.md", *sorted(folder.glob("index-*.md"))]
+
+
+def number(ident: str) -> int:
+    return int(ident[2:])
+
+
+def holders(root: Path) -> list[tuple[Path, str, list]]:
+    out = []
+    for path in area_files(root):
+        text = path.read_text(encoding="utf-8")
+        found = [e for e in entries(text) if e[0].startswith("M-")]
+        if found:
+            out.append((path, text, found))
+    return out
+
+
+def new_name(ids: list[str], first: int | None = None) -> str:
+    return f"measurements-{first if first is not None else number(ids[0])}-{number(ids[-1])}.md"
+
+
+def next_plan(root: Path) -> dict:
+    """The next measurement number, the file for its entry and the index section to add to."""
+    found = holders(root)
+    if not found:
+        raise MeasureError(f"no measurement entry under {FOLDER}: start measurements-01-on.md by hand")
+    path, text, items = max(found, key=lambda h: number(h[2][-1][0]))
+    ids = [e[0] for e in items]
+    follow = f"M-{number(max(ids, key=number)) + 1:02d}"
+    used = len(text.splitlines())
+    room = MAX_LINES - used
+    plan = {"next": follow, "file": f"{FOLDER}/{path.name}", "lines": used, "room": room, "new_file": room < ENTRY_ROOM,
+            "notes": []}
+    ranged = RANGE_NAME.match(path.name)
+    if plan["new_file"]:
+        plan["file"] = f"{FOLDER}/measurements-{number(follow)}-on.md"
+        plan["notes"].append(f"{path.name} has {room} lines free, under the {ENTRY_ROOM} an entry needs: a new file adds "
+                             f"a section to the index and a count in scripts/docs_size.py, and the owner approves it")
+        if ranged and ranged.group(2) != str(number(ids[-1])) and ranged.group(2) != "on":
+            plan["notes"].append(f"rename {path.name} to {new_name(ids, int(ranged.group(1)))} (its name ends at "
+                                 f"{ranged.group(2)}, its last entry is {ids[-1]}), and fix each link to it")
+    elif ranged and ranged.group(2) not in ("on", str(number(follow))):
+        plan["notes"].append(f"{path.name} ends its name at {ranged.group(2)}: rename it to "
+                             f"{new_name([*ids, follow], int(ranged.group(1)))} with the entry, and fix each link to it")
+    plan["index"] = _index_place(root, Path(plan["file"]).name, plan["new_file"], follow)
+    return plan
+
+
+def _index_place(root: Path, name: str, new_file: bool, follow: str) -> str:
+    bullet = f"`- <title> ({follow})`"
+    if new_file:
+        where = next((p.name for p in index_files(root) if "Measurement" in p.read_text(encoding="utf-8")), "README.md")
+        return (f"{where}: after the last section add `## [Measurements {number(follow)} and after]({name})`, a scope line "
+                f"and {bullet}")
+    for path in index_files(root):
+        text = path.read_text(encoding="utf-8")
+        if f"]({name})" in text:
+            heading = next(ln for ln in text.splitlines() if ln.startswith("## ") and f"]({name})" in ln)
+            return f'{path.name}, section "{heading}": add {bullet} after its last bullet'
+    return f"the index: no section links {name}; add one with {bullet}"
+
+
+def describe_plan(plan: dict) -> list[str]:
+    where = "a new file" if plan["new_file"] else "room"
+    out = [f"next: {plan['next']}",
+           f"file: {plan['file']} ({where}; the last file has {plan['lines']} of {MAX_LINES} lines, {plan['room']} free)",
+           f"index: {plan['index']}"]
+    out += [f"note: {note}" for note in plan["notes"]]
+    out.append("commit alone: the entry (Status, `Registered: pending`, Question, Sample, Measures, Prediction, Ship rule), "
+               "its index bullet and STATUS.md's In progress line; a second commit then replaces pending with the first "
+               "commit's 40-character sha. No sample before the first commit")
+    return out
+
+
+def parse_diff(text: str) -> dict[str, Diff]:
+    """A commit's unified diff (zero context, renames found) as the lines each file added and removed."""
+    files: dict[str, Diff] = {}
+    current, status, in_hunk, new_at = None, "modified", False, 0
+    for raw in text.splitlines():
+        if raw.startswith("@@") and current is not None:
+            found = HUNK.match(raw)
+            new_at, in_hunk = (int(found.group(1)) if found else 0), True
+        elif in_hunk and raw.startswith("+"):
+            current.added.append((new_at, raw[1:]))
+            new_at += 1
+        elif in_hunk and raw.startswith("-"):
+            current.removed.append(raw[1:])
+        elif raw.startswith("diff --git "):
+            current, status, in_hunk = None, "modified", False
+        elif raw.startswith("new file mode"):
+            status = "new"
+        elif raw.startswith("rename to "):
+            current = files.setdefault(raw[len("rename to "):], Diff("renamed"))
+        elif raw.startswith("+++ ") and raw != "+++ /dev/null":
+            current = files.setdefault(raw[6:], Diff(status))
+    return files
+
+
+def _entry_at(root: Path, sha: str, path: str, ident: str):
+    code, text = git(root, "show", f"{sha}:{path}")
+    if code != 0:
+        return None
+    for found in entries(text):
+        if found[0] == ident:
+            return text, found
+    return None
+
+
+def _registration(root: Path, sha: str, ident: str) -> list[str]:
+    short = sha[:10]
+    code, parents = git(root, "rev-list", "--parents", "-n", "1", sha)
+    if code == 0 and len(parents.split()) > 2:
+        return [f"{short} is a merge: cite the commit that added {ident}'s entry, not the merge"]
+    code, text = git(root, "show", "--format=", "--no-color", "-U0", "-M", sha)
+    if code != 0:
+        return [f"cannot read {short}'s diff: fetch full history (git fetch --unshallow)"]
+    files = parse_diff(text)
+    out, touched, text_at_sha, bulleted = [], False, "", False
+    for path, diff in sorted(files.items()):
+        name = path.rsplit("/", 1)[-1]
+        in_folder = path.startswith(f"{FOLDER}/")
+        if in_folder and name.startswith("measurements-"):
+            found = _entry_at(root, sha, path, ident)
+            lo, hi = (found[1][2], found[1][3]) if found else (0, -1)
+            touched = touched or any(lo <= n <= hi for n, _ in diff.added)
+            text_at_sha = text_at_sha or ("\n".join(found[0].splitlines()[lo - 1:hi]) if found else "")
+            outside = [n for n, t in diff.added if t.strip() and not lo <= n <= hi] if diff.status != "new" else []
+            if diff.removed:
+                out.append(f"{short} rewrites {len(diff.removed)} line(s) of {path}: a registration only adds {ident}; "
+                           f"{FIX_SPLIT}")
+            if outside:
+                out.append(f"{short} adds {len(outside)} line(s) of {path} outside {ident} (first at line {outside[0]}): "
+                           f"{FIX_SPLIT}")
+        elif in_folder and (name == "README.md" or name.startswith("index-")):
+            bullets = [BULLET.match(t) for _, t in diff.added]
+            bulleted = bulleted or any(b and b.group(1) == ident for b in bullets)
+            other = [b.group(1) for b in bullets if b and b.group(1) != ident]
+            if diff.removed or other:
+                out.append(f"{short} changes {path} beyond {ident}'s bullet: {FIX_SPLIT}")
+        elif path not in ALLOWED_BESIDE:
+            out.append(f"{short} also changes {path}: a registration holds the entry, its index bullet and STATUS.md only; "
+                       f"{FIX_SPLIT}")
+    if not touched:
+        out.append(f"{short} did not add or change {ident}'s entry: cite the commit that put the entry in")
+    if not bulleted:
+        out.append(f"{short} adds no `- <title> ({ident})` bullet to the index: add it in the registration commit")
+    if touched and not (re.search(r"^Prediction\b", text_at_sha, re.M) and re.search(r"^Ship rule\b", text_at_sha, re.M)):
+        out.append(f"{ident} at {short} has no Prediction or no Ship rule line: a prediction and its ship rule are in the "
+                   f"registration commit, before any sample")
+    return out
+
+
+def _samples(root: Path, ident: str, sha: str) -> list[str]:
+    code, listing = git(root, "ls-files")
+    _, when = git(root, "show", "-s", "--format=%ct", sha)
+    if code != 0 or not when.isdigit():
+        return []
+    key = re.compile(rf"(?:^|/)m0*{number(ident)}[_-]", re.I)
+    out = []
+    for path in listing.splitlines():
+        base = path.rsplit("/", 1)[-1].lower()
+        if not (key.search(path) and base.endswith(SAMPLE_SUFFIXES) and any(w in base for w in SAMPLE_WORDS)):
+            continue
+        code, added = git(root, "log", "--diff-filter=A", "--format=%H %ct", "--", path)
+        rows = [r.split() for r in added.splitlines() if r.strip()]
+        if code != 0 or not rows:
+            continue
+        first, stamp = rows[-1]
+        before = git(root, "merge-base", "--is-ancestor", first, sha)[0] == 0 or int(stamp) < int(when)
+        if before:
+            out.append(f"sample file {path} was added in {first[:10]}, not after the registration commit {sha[:10]}: a run "
+                       f"made before the registration does not count; run again after registering")
+    return out
+
+
+def _result(text: str, ident: str) -> list[str]:
+    result, decision = RESULT.search(text), DECISION.search(text)
+    stated = decision.group(1).strip() if decision else ""
+    out = []
+    if result and not decision:
+        out.append(f"{ident} has a Result and no `Decision:` line: add `Decision:` saying what ships, holds or is rethought "
+                   f"by the ship rule")
+    elif decision and len(stated.split()) < 4:
+        out.append(f"{ident}'s `Decision:` names no decision: say what ships, holds or is rethought by the ship rule")
+    if decision and not result:
+        out.append(f"{ident} has a Decision and no Result line: record the result the decision rests on")
+    status = STATUS.search(text)
+    if status and status.group(1).startswith("Run") and not result:
+        out.append(f"{ident}'s Status says it ran but it has no Result line: add `Result (<date>, ...)`")
+    return out
+
+
+def check(root: Path, ident: str) -> dict:
+    """The problems with one measurement entry and the commit that registered it."""
+    if not IDENT.match(ident):
+        raise MeasureError(f"{ident!r} is not a measurement id: use M-NN, such as M-58")
+    found = next(((p, t, e) for p, t, items in holders(root) for e in items if e[0] == ident), None)
+    if found is None:
+        raise MeasureError(f"no entry {ident} under {FOLDER}: run `measure next` for the next number")
+    path, text, (_, _, lo, hi) = found
+    body = "\n".join(text.splitlines()[lo - 1:hi])
+    sha = (REGISTERED.search(body) or [None, ""])[1]
+    problems = _result(body, ident)
+    if sha == PENDING:
+        problems.append(f"{ident} is `Registered: {PENDING}`: commit the entry alone, then replace pending with that "
+                        f"commit's 40-character sha")
+    elif not SHA.fullmatch(sha):
+        problems.append(f"{ident} has no `Registered: <full sha>` line: add the 40-character sha of the commit that put "
+                        f"its prediction in")
+    elif git(root, "cat-file", "-e", f"{sha}^{{commit}}")[0] != 0:
+        problems.append(f"{ident} registers {sha[:10]}, which is not a commit here: fix the sha, or fetch full history")
+    elif git(root, "merge-base", "--is-ancestor", sha, "HEAD")[0] != 0:
+        problems.append(f"{ident} registers {sha[:10]}, which is not an ancestor of HEAD: register the prediction on this "
+                        f"branch before its first sample")
+    else:
+        problems = _registration(root, sha, ident) + _samples(root, ident, sha) + problems
+    return {"id": ident, "file": f"{FOLDER}/{path.name}", "registered": sha, "problems": problems}
+
+
+def main(args) -> int:
+    root = Path(args.root or ".").resolve()
+    try:
+        if args.action == "next":
+            plan = next_plan(root)
+            lines, payload = describe_plan(plan), plan
+        else:
+            if not args.id:
+                raise MeasureError("measure check needs an id, such as M-58")
+            payload = check(root, args.id)
+            found = payload["problems"]
+            lines = [f"FAIL {p}" for p in found] + [f"{args.id}: {len(found)} problem(s)" if found else
+                                                      f"{args.id}: OK (registered {payload['registered'][:10]}, "
+                                                      f"{payload['file']})"]
+    except MeasureError as exc:
+        print(f"cannot {args.action}: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps({"version": VERSION, "action": args.action, "result": payload}, indent=1))
+    else:
+        print("\n".join(lines))
+    return 1 if args.action == "check" and payload["problems"] else 0

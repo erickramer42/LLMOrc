@@ -364,6 +364,45 @@ class CoordinatorTests(RoadmapCase):
                 self.assertIn(want, err)
                 self.assertEqual(self.file.read_text(encoding="utf-8"), before)
 
+    def test_intake_makes_an_id_and_goes_last(self):
+        status, out, _ = self.run_cmd("intake", "--title", "The cache of a pool's reads", "--size", "S-M",
+                                      "--tags", "A-low, H-med", "--coordinator")
+        self.assertEqual(status, 0)
+        self.assertIn("added", out)
+        got = self.by_id()["cache-pools-reads"]
+        self.assertEqual((got["rank"], got["state"], got["tags"], got["size"]), (5, "open", ["A-low", "H-med"], "S-M"))
+        self.assertEqual(self.run_cmd("check")[:2], (0, "OK\n"))
+
+    def test_intake_takes_an_id_and_a_rank(self):
+        status, _, _ = self.run_cmd("intake", "mine", "--title", "Something else", "--size", "S", "--tags", "A-low",
+                                    "--rank", "1", "--coordinator")
+        self.assertEqual(status, 0)
+        self.assertEqual({k: v["rank"] for k, v in self.by_id().items()},
+                         {"mine": 1, "one": 2, "two": 3, "three": 4, "old": 5})
+
+    def test_intake_refusals(self):
+        self.save([*ITEMS[:3], item("old", 4, state="done", sha="a" * 40, done_utc="2026-12-01T00:00:00Z",
+                                    title="10c Havne feature map (measured first)")])
+        base = ["--size", "S", "--tags", "A-low", "--coordinator"]
+        cases = [("same title", ["--title", "title ONE!", *base], "one already has this title (open)"),
+                 ("title of a done item without its number", ["--title", "havne feature map: measured first", *base],
+                  "old already has this title (done)"),
+                 ("same id", ["one", "--title", "Fresh", *base], "one exists"),
+                 ("id from the title", ["--title", "Two", *base], "two exists"),
+                 ("no size", ["--title", "Fresh", "--tags", "A-low", "--coordinator"], "needs --size"),
+                 ("no tags", ["--title", "Fresh", "--size", "S", "--coordinator"], "needs --tags"),
+                 ("no title", base, "needs --title"),
+                 ("bad size", ["--title", "Fresh", "--size", "XL", "--tags", "A-low", "--coordinator"], "size is one of"),
+                 ("no word for an id", ["--title", "The of", *base], "no word to make an id of"),
+                 ("not the coordinator", ["--title", "Fresh", "--size", "S", "--tags", "A-low"], "ask the coordinator")]
+        for name, argv, want in cases:
+            with self.subTest(name):
+                before = self.file.read_text(encoding="utf-8")
+                status, _, err = self.run_cmd("intake", *argv)
+                self.assertEqual(status, 1)
+                self.assertIn(want, err)
+                self.assertEqual(self.file.read_text(encoding="utf-8"), before)
+
     def test_rank_moves_an_item_and_keeps_ranks_unique(self):
         cases = [("one", 3, {"two": 1, "three": 2, "one": 3, "old": 4}),
                  ("three", 1, {"three": 1, "one": 2, "two": 3, "old": 4})]

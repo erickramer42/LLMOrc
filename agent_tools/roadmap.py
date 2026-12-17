@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -21,6 +22,8 @@ LOCK_WAIT_S = 15.0
 LOCK_STALE_S = 120.0
 REPLACE_WAIT_S = 5.0
 ASK = "ask the coordinator"
+FILLER = frozenset({"a", "an", "the", "of", "for", "to", "and", "in", "on", "with", "is", "are"})
+SLUG_WORDS = 4
 
 
 class RoadmapError(Exception):
@@ -272,17 +275,50 @@ def done(cfg: Config, key: str, sha: str, clock=now_utc, run=None) -> dict:
     return _mutate(cfg, change, run=run)
 
 
+def _insert(items: list, key: str, title: str, rank: int, tags: list, size: str, detail: str = "") -> dict:
+    if any(i["id"] == key for i in items):
+        raise RoadmapError(f"{key} exists: pick a new id")
+    fresh = {"id": key, "rank": rank, "title": title, "tags": tags, "size": size, "state": "open",
+             "lane": None, "sha": None, "taken_utc": None, "done_utc": None}
+    if detail:
+        fresh["detail"] = detail
+    _place(items, fresh, rank)
+    items.append(fresh)
+    return dict(fresh)
+
+
 def add(cfg: Config, key: str, title: str, rank: int, tags: list, size: str, detail: str = "") -> dict:
+    return _mutate(cfg, lambda items: _insert(items, key, title, rank, tags, size, detail), coordinator=True)
+
+
+def slug(title: str) -> str:
+    """An id from a title: its first words, lower case, with the filler and a leading item number dropped."""
+    words = [w for w in re.findall(r"[a-z0-9]+", title.lower().replace("'", "")) if w not in FILLER]
+    while words and re.fullmatch(r"\d+[a-z]?", words[0]):
+        words.pop(0)
+    return "-".join(words[:SLUG_WORDS])
+
+
+def same_title(title: str) -> str:
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    while words and re.fullmatch(r"\d+[a-z]?", words[0]):
+        words.pop(0)
+    return " ".join(words)
+
+
+def intake(cfg: Config, title: str, size: str, tags: list, detail: str = "", key: str = "", rank: int = 0) -> dict:
+    """An owner's ask as a new open item: an id from the title, the last rank unless given; a duplicate id or title is refused."""
     def change(items):
-        if any(i["id"] == key for i in items):
-            raise RoadmapError(f"{key} exists: pick a new id")
-        fresh = {"id": key, "rank": rank, "title": title, "tags": tags, "size": size, "state": "open",
-                 "lane": None, "sha": None, "taken_utc": None, "done_utc": None}
-        if detail:
-            fresh["detail"] = detail
-        _place(items, fresh, rank)
-        items.append(fresh)
-        return dict(fresh)
+        name = key or slug(title)
+        if not name:
+            raise RoadmapError("the title has no word to make an id of: pass the id as the first argument")
+        for other in items:
+            if same_title(other["title"]) == same_title(title):
+                raise RoadmapError(f"{other['id']} already has this title ({other['state']}): extend it, or word the ask "
+                                   f"differently")
+        if any(i["id"] == name for i in items):
+            raise RoadmapError(f"{name} exists: pass a new id as the first argument, or extend that item")
+        return _insert(items, name, title, rank or 1 + max((i["rank"] for i in items), default=0), tags, size, detail)
     return _mutate(cfg, change, coordinator=True)
 
 
@@ -350,6 +386,10 @@ def _run(args, cfg: Config) -> tuple[object, list[str]]:
         item = add(cfg, args.id, args.title, args.rank, [t for t in args.tags.split(",") if t], args.size,
                    args.detail or "")
         return item, [f"added {line(item)}"]
+    if action == "intake":
+        item = intake(cfg, args.title, args.size, [t.strip() for t in args.tags.split(",") if t.strip()],
+                      args.detail or "", args.id or "", args.rank or 0)
+        return item, [f"added {line(item)}"]
     if action == "rank":
         item = move(cfg, args.id, args.rank)
         return item, [f"{item['id']} is now rank {item['rank']}"]
@@ -358,7 +398,7 @@ def _run(args, cfg: Config) -> tuple[object, list[str]]:
 
 
 NEEDS = {"take": ("id", "lane"), "done": ("id", "sha"), "add": ("id", "title", "rank", "size"),
-         "rank": ("id", "rank")}
+         "intake": ("title", "size", "tags"), "rank": ("id", "rank")}
 
 
 def main(args) -> int:
@@ -376,7 +416,7 @@ def main(args) -> int:
         payload, lines = _run(args, cfg)
     except RoadmapError as exc:
         print(f"cannot {args.action} the roadmap: {exc}", file=sys.stderr)
-        return 1 if args.action in ("take", "done", "add", "rank") else 2
+        return 1 if args.action in ("take", "done", "add", "intake", "rank") else 2
     if args.json:
         print(json.dumps({"version": VERSION, "project": proj.name, "action": args.action, "result": payload},
                          indent=1))
