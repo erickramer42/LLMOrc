@@ -43,6 +43,11 @@ HAND_CHECK = {
     "lane_land_note": " {coordinator} hand-checks every diff before it lands.",
 }
 
+HAND_CHECK_THEN_ARM = {
+    "land_rule": "The lane opens its pull request and arms auto-merge on it unless it is a safety pull request, but only after you reply that your hand-check of its diff is OK; send that reply when the diff passes, and never before. You write no code and never edit a lane's branch. Send each red, held or conflicted pull request to the lane that owns it.",
+    "lane_land_rule": "Open the pull request yourself and arm auto-merge on it unless it is a safety pull request, but only after {coordinator} replies that its hand-check of your diff is OK; until then leave it unarmed. Fix your own red checks, review holds and conflicts; do not merge by hand.",
+}
+
 ARMS_NON_SAFETY = {
     "land_rule": "The lane opens its pull request and does not arm it. During your pull request sweep, arm auto-merge on each approved pull request that is not a safety pull request; you write no code and never edit a lane's branch. Send each red, held or conflicted pull request to the lane that owns it.",
     "lane_land_rule": "Open the pull request yourself and do not arm its merge: {coordinator} arms auto-merge on an approved pull request that is not a safety pull request during its sweep. Fix your own red checks, review holds and conflicts; do not merge by hand.",
@@ -99,7 +104,9 @@ def knob_rules(rule: CoordinationRule, given: Dict[str, str]) -> Dict[str, str]:
         out["land_rule"], lane = ARMS_NON_SAFETY["land_rule"], ARMS_NON_SAFETY["lane_land_rule"]
     if rule.coordinator_hand_check:
         out["check_rule"] = HAND_CHECK["check_rule"]
-        if rule.landing != "lane":
+        if rule.landing == "merge_ready" and not rule.coordinator_arms_non_safety:
+            out["land_rule"], lane = HAND_CHECK_THEN_ARM["land_rule"], HAND_CHECK_THEN_ARM["lane_land_rule"]
+        elif rule.landing != "lane":
             lane += HAND_CHECK["lane_land_note"]
     if lane != given["lane_land_rule"]:
         out["lane_land_rule"] = lane.replace("{coordinator}", rule.coordinator)

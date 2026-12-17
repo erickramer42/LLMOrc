@@ -154,14 +154,16 @@ class CoordTextTests(unittest.TestCase):
         hand_lane = "lane1 hand-checks every diff before it lands."
         arms = "arm auto-merge on each approved pull request that is not a safety pull request"
         arms_lane = "do not arm its merge: lane1 arms auto-merge on an approved pull request that is not a safety pull request during its sweep"
+        then_arm = "only after lane1 replies that its hand-check of your diff is OK"
+        then_arm_boss = "only after you reply that your hand-check of its diff is OK"
         table = (
-            ({"landing": "merge_ready"}, (), (hand, hand_lane, arms, arms_lane)),
-            ({"landing": "merge_ready", "coordinator_hand_check": False, "coordinator_arms_non_safety": False}, (), (hand, hand_lane, arms, arms_lane)),
-            ({"landing": "merge_ready", "coordinator_hand_check": True}, (hand, hand_lane), (arms, arms_lane)),
-            ({"landing": "merge_ready", "coordinator_arms_non_safety": True}, (arms, arms_lane), (hand, hand_lane)),
-            ({"landing": "merge_ready", "coordinator_hand_check": True, "coordinator_arms_non_safety": True}, (hand, hand_lane, arms, arms_lane), ()),
-            ({"landing": "coordinator", "coordinator_hand_check": True}, (hand, hand_lane), (arms, arms_lane)),
-            ({"landing": "lane", "coordinator_hand_check": True}, (hand,), (arms, arms_lane, hand_lane)),
+            ({"landing": "merge_ready"}, (), (hand, hand_lane, arms, arms_lane, then_arm, then_arm_boss)),
+            ({"landing": "merge_ready", "coordinator_hand_check": False, "coordinator_arms_non_safety": False}, (), (hand, hand_lane, arms, arms_lane, then_arm, then_arm_boss)),
+            ({"landing": "merge_ready", "coordinator_hand_check": True}, (hand, then_arm, then_arm_boss), (hand_lane, arms, arms_lane)),
+            ({"landing": "merge_ready", "coordinator_arms_non_safety": True}, (arms, arms_lane), (hand, hand_lane, then_arm, then_arm_boss)),
+            ({"landing": "merge_ready", "coordinator_hand_check": True, "coordinator_arms_non_safety": True}, (hand, hand_lane, arms, arms_lane), (then_arm, then_arm_boss)),
+            ({"landing": "coordinator", "coordinator_hand_check": True}, (hand, hand_lane), (arms, arms_lane, then_arm, then_arm_boss)),
+            ({"landing": "lane", "coordinator_hand_check": True}, (hand,), (arms, arms_lane, hand_lane, then_arm, then_arm_boss)),
         )
         for opts, present, absent in table:
             with self.subTest(opts=opts):
