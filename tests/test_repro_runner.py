@@ -58,6 +58,10 @@ SCRIPTS = {
                    "print('\\t  2 - Suite.Named2 (Failed)')\n"
                    "sys.exit(8)\n"),
     "none.py": "print('No tests were found!!!')\n",
+    "word.py": ("import sys\n"
+                "word = sys.argv[2]\n"
+                "print('1/1 Test #1: Suite.Named ......' + ('' if word == 'Passed' else '***') + word + '   0.10 sec')\n"
+                "sys.exit(0 if word == 'Passed' else 8)\n"),
 }
 RULE = ReproRule(allow=(("python",),), build=(("python", "ok.py"),), timeout_s=30)
 
@@ -313,6 +317,15 @@ class StepsTests(RunnerCase):
             with self.subTest(name):
                 got = self.steps([command], case=case)
                 self.assertEqual(got["status"], status, got)
+        for word, status in (("Passed", repro_runner.PASSES), ("Failed", repro_runner.FAILS),
+                             ("Exception: SegFault", repro_runner.FAILS), ("Timeout", repro_runner.TIMEOUT),
+                             ("Not Run", repro_runner.ERROR), ("Disabled", repro_runner.ERROR),
+                             ("Something New", repro_runner.ERROR)):
+            with self.subTest(word):
+                got = self.steps([f"python word.py ctest '{word}'"], case="Suite.Named")
+                self.assertEqual(got["status"], status, got)
+                if status != repro_runner.PASSES and status != repro_runner.FAILS:
+                    self.assertIn(word, got["steps"][0]["reason"])
         plain = self.steps(["python sibling.py ctest"])
         self.assertEqual(plain["status"], repro_runner.FAILS)
         self.assertEqual(self.steps(["python sibling.py"], case="Suite.Named")["status"], repro_runner.FAILS)

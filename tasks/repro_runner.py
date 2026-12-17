@@ -204,13 +204,14 @@ def _in_tree(proj: Project, head: str, argv: List[str], cwd: str, timeout_s: int
 
 
 def _case_status(step: dict, case: str) -> dict:
-    """A ctest step read by the named case's own result: a sibling's failure leaves it passing and its
-    absence from the log is an error, whatever the exit code."""
-    result = repro_ctest.case_result(step["log_tail"], case)
-    if result == repro_ctest.ABSENT:
-        return {**step, "status": ERROR, "reason": f"{case} is not in ctest's output"}
-    status = FAILS if result == repro_ctest.FAILED else PASSES
-    return step if step["status"] == status else {**step, "status": status, "reason": f"{case} {result}, exit {step['exit']}"}
+    """A ctest step read by the named case's own result, whatever the exit code: a sibling's failure leaves
+    it passing; a timeout is a timeout; a case missing from the output, not run or unknown is an error."""
+    result, word = repro_ctest.case_result(step["log_tail"], case)
+    status = {repro_ctest.PASSED: PASSES, repro_ctest.FAILED: FAILS, repro_ctest.TIMEOUT: TIMEOUT}.get(result, ERROR)
+    if status == step["status"]:
+        return step
+    reason = f"{case}: {word}" if word else f"{case} is not in ctest's output"
+    return {**step, "status": status, "reason": f"{reason}, exit {step['exit']}"[:300]}
 
 
 def run_steps(proj: Project, rule: ReproRule, head: str, commands: List[str], cwd: str = "", *,

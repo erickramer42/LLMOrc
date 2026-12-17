@@ -31,19 +31,32 @@ class CaseResultTests(unittest.TestCase):
 
     def test_a_case_is_read_from_its_own_result_and_a_sibling_says_nothing_about_it(self):
         for name, log, case, want in (
-                ("passes beside failing siblings", SIBLING_FAILS, "Suite.Named", "passed"),
-                ("a longer name is another case", SIBLING_FAILS, "Suite.Named2", "failed"),
-                ("a timeout fails", SIBLING_FAILS, "Suite.Slow", "failed"),
-                ("not in the log", SIBLING_FAILS, "Suite.Other", "absent"),
-                ("a prefix of a name is not it", SIBLING_FAILS, "Suite", "absent"),
-                ("only the failure list names it", CUT, "Suite.Crash", "failed"),
-                ("the list says nothing of a passing one", CUT, "Suite.Named", "absent"),
-                ("an exception fails", "1/1 Test #1: A.b ...***Exception: SegFault  0.10 sec\n", "A.b", "failed"),
-                ("not run fails", "1/1 Test #1: A.b ...***Not Run   0.00 sec\n", "A.b", "failed"),
-                ("no tests", "No tests were found!!!\n", "A.b", "absent"),
-                ("empty", "", "A.b", "absent")):
+                ("passes beside failing siblings", SIBLING_FAILS, "Suite.Named", ("passed", "Passed")),
+                ("a longer name is another case", SIBLING_FAILS, "Suite.Named2", ("failed", "Failed")),
+                ("a timeout is not a failure", SIBLING_FAILS, "Suite.Slow", ("timeout", "Timeout")),
+                ("not in the log", SIBLING_FAILS, "Suite.Other", ("absent", "")),
+                ("a prefix of a name is not it", SIBLING_FAILS, "Suite", ("absent", "")),
+                ("only the failure list names it", CUT, "Suite.Crash", ("failed", "SEGFAULT")),
+                ("the list says nothing of a passing one", CUT, "Suite.Named", ("absent", "")),
+                ("the list's timeout", "\t  5 - A.slow (Timeout)\n", "A.slow", ("timeout", "Timeout")),
+                ("the list's not run", "\t  5 - A.gone (Not Run)\n", "A.gone", ("unrunnable", "Not Run")),
+                ("no tests", "No tests were found!!!\n", "A.b", ("absent", "")),
+                ("empty", "", "A.b", ("absent", ""))):
             with self.subTest(name):
                 self.assertEqual(repro_ctest.case_result(log, case), want)
+
+    def test_each_word_ctest_prints_maps_to_one_result_and_only_a_failure_or_a_crash_fails(self):
+        for word, want in (("Passed", "passed"), ("Failed", "failed"), ("Failed  - Required regular expression not found", "failed"),
+                           ("Exception: SegFault", "failed"), ("Exception: Child aborted", "failed"), ("SEGFAULT", "failed"),
+                           ("Subprocess aborted", "failed"), ("Timeout", "timeout"), ("Not Run", "unrunnable"),
+                           ("Not Run (Disabled)", "unrunnable"), ("Disabled", "unrunnable"), ("Skipped", "unrunnable"),
+                           ("Interrupt", "unrunnable"), ("Something New", "unrunnable"), ("", "unrunnable")):
+            with self.subTest(word):
+                self.assertEqual(repro_ctest.word_result(word), want)
+                stars = "" if word == "Passed" else "***"
+                line = f"1/1 Test #1: A.b ......{stars}{word}   0.10 sec\n"
+                if word:
+                    self.assertEqual(repro_ctest.case_result(line, "A.b")[0], want)
 
 
 if __name__ == "__main__":
