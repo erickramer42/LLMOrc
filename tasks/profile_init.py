@@ -138,22 +138,24 @@ def _where(dirs: List[str]) -> str:
     return f"Its source sits in {listed}; each file's layer note names its layer."
 
 
-def draft(repo: Path, name: str, paths: List[str]) -> Tuple[dict, Dict[str, str]]:
-    """The profile.json spec and each file's text (without its final newline)."""
+def draft(repo: Path, name: str, paths: List[str], local_review: bool = True) -> Tuple[dict, Dict[str, str]]:
+    """The profile.json spec and each file's text (without its final newline); a hosted-only draft has no
+    reviewer or engineer text."""
     language = _language(paths)
     dirs = _source_dirs(paths, language)
     domain = DOMAIN.format(paragraph=readme_paragraph(repo) or NO_README)
     header = f"{name.upper()} PROPOSAL FOR DEBATE"
     files = {
-        "reviewer.txt": REVIEWER_HEAD.format(
-            language=f"{LANGUAGE_NAMES[language]} " if language else "", domain=domain,
-            where=_where(dirs)) + _tail("reviewer"),
-        "engineer.txt": ENGINEER_HEAD.format(domain=domain) + _tail("engineer"),
         "impl_scope.txt": profiles.read_text(TEMPLATE / "impl_scope.txt"),
         "header_scope.txt": HEADER_SCOPE,
         "transcript_header.txt": f"{header}\n{'=' * len(header)}",
         "layer_unknown.txt": profiles.read_text(TEMPLATE / "layer_unknown.txt"),
     }
+    if local_review:
+        files = {"reviewer.txt": REVIEWER_HEAD.format(
+                     language=f"{LANGUAGE_NAMES[language]} " if language else "", domain=domain,
+                     where=_where(dirs)) + _tail("reviewer"),
+                 "engineer.txt": ENGINEER_HEAD.format(domain=domain) + _tail("engineer"), **files}
     layers = []
     for d in dirs:
         layer = d.lower()
@@ -164,9 +166,9 @@ def draft(repo: Path, name: str, paths: List[str]) -> Tuple[dict, Dict[str, str]
         layers.append({"layer": layer, "patterns": [r"(^|[/\s])" + re.escape(layer) + "/"],
                        "note": note})
     spec = {"name": name, "prompt_version": f"{name}-1",
-            "texts": {key: f"{key}.txt" for key in profiles.TEXTS},
+            "texts": {key: f"{key}.txt" for key in profiles.TEXTS if local_review or key not in profiles.LOCAL_TEXTS},
             "layers": layers, "fallback": {"layer": "unknown", "note": "layer_unknown.txt"},
-            "index": language or False}
+            "index": language or False, **({} if local_review else {"local_review": False})}
     return spec, files
 
 
@@ -202,10 +204,10 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def _stage(stage: Path, repo: Path, name: str) -> dict:
+def _stage(stage: Path, repo: Path, name: str, local_review: bool = True) -> dict:
     """Writes the draft and its index into the stage folder; the summary init prints."""
     import indexer
-    spec, files = draft(repo, name, indexer.listed_paths(repo))
+    spec, files = draft(repo, name, indexer.listed_paths(repo), local_review)
     for file, text in files.items():
         (stage / file).write_bytes((text + "\n").encode("utf-8"))
     (stage / "profile.json").write_bytes((json.dumps(spec, indent=2) + "\n").encode("utf-8"))
@@ -221,7 +223,7 @@ def _stage(stage: Path, repo: Path, name: str) -> dict:
 
 
 def init(repo: str, name: str, profiles_dir: Optional[Path] = None,
-         projects_file: Optional[Path] = None) -> dict:
+         projects_file: Optional[Path] = None, local_review: bool = True) -> dict:
     """Drafts profiles/<name>/ from the repository, builds its index and
     names it in projects.json; on any failure writes nothing."""
     if not NAME.fullmatch(name or ""):
@@ -237,7 +239,7 @@ def init(repo: str, name: str, profiles_dir: Optional[Path] = None,
     data = _projects(projects_file, name)
     stage = Path(tempfile.mkdtemp(prefix=f".{name}-", dir=profiles_dir))
     try:
-        summary = _stage(stage, root, name)
+        summary = _stage(stage, root, name, local_review)
         stage.rename(target)
         try:
             data["projects"][name] = {"root": _relative(root, projects_file.parent),

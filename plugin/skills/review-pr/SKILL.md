@@ -13,7 +13,12 @@ this repository's root.
 
    ```sh
    D="$(git rev-parse --absolute-git-dir)/llmorch-change.diff"
-   git diff origin/main...HEAD > "$D"          # a pull request: gh pr diff <n> > "$D"
+{{if remote}}
+   git diff {base}...HEAD > "$D"          # a pull request: gh pr diff <n> > "$D"
+{{end}}
+{{if not remote}}
+   git diff {base}...HEAD > "$D"          # no origin remote: gh pr diff is unavailable
+{{end}}
    ```
 
 2. Read it with the tribunal (needs Ollama and the models in its config.py):
@@ -31,11 +36,17 @@ this repository's root.
    `{claim, file, quote}`. A finding is kept only when its quote is verbatim
    in the post-change code, its claim names that code and it is not hedged.
 
+{{if remote}}
 4. A pull request's open review items, each checked at its head:
 
    ```sh
    python {llmorch}/agent_tools review <n> --project {project}
    ```
+{{end}}
+{{if not remote}}
+4. Unavailable: this repository has no `origin` remote, and a pull request's
+   review items are read from GitHub.
+{{end}}
 
 Never call a change approved because a model said so; an error, a timeout or
 an empty diff is no decision.

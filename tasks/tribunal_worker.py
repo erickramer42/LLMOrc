@@ -261,6 +261,9 @@ def run_once(board: Board, project: str, records_dir: Optional[Path] = None,
         profile = profile_of(board, project)
     except (ProjectError, profiles.ProfileError) as exc:
         return {"project": project, "error": str(exc), "left": [], "read": None}
+    if not profile.local_review:
+        return {"project": project, "error": f"profile {profile.name} is hosted-only: it has no text for a local read",
+                "left": [], "read": None}
     records_dir = Path(records_dir or folder(board))
     left = []
     for row in held(board, project):

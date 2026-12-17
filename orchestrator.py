@@ -141,6 +141,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         profile = project_profile(args.project)
     except (ProjectError, ProfileError) as exc:
         parser.error(str(exc))
+    if args.proposal and not profile.local_review:
+        parser.error(f"profile {profile.name} is hosted-only: it has no reviewer or engineer text for a local read")
     if args.index:
         with contextlib.nullcontext() if args.no_llm else live_run(profile.folder):
             run_index(args.index, use_llm=not args.no_llm, out_path=args.index_out,

@@ -17,9 +17,12 @@
   },
   "shell": ["python", "{llmorch}/agent_tools"],
   "clients": {
-    "mcp-json": {"file": ".mcp.json", "format": "json", "type": true},
-    "gemini-settings": {"file": ".gemini/settings.json", "format": "json", "type": false},
-    "codex-toml": {"file": ".codex/config.toml", "format": "toml", "type": false}
+    "mcp-json": {"file": ".mcp.json", "format": "json", "type": true, "skills_dirs": [".claude/skills"],
+                 "instructions": "CLAUDE.md", "settings": ".claude/settings.json"},
+    "gemini-settings": {"file": ".gemini/settings.json", "format": "json", "type": false,
+                        "skills_dirs": [".agents/skills"], "instructions": "AGENTS.md"},
+    "codex-toml": {"file": ".codex/config.toml", "format": "toml", "type": false,
+                   "skills_dirs": [".agents/skills"], "instructions": "AGENTS.md"}
   },
   "coordination": {
     "skills": [
@@ -28,6 +31,14 @@
     ],
     "output_styles": [
       {"name": "llmorch-silent-terminal", "source": "output-styles/silent-terminal.md"}
+    ]
+  },
+  "commit_msg": {
+    "refuse": [
+      {"pattern": "^[[:space:]]*co-authored-by[[:space:]]*:",
+       "message": "remove the Co-Authored-By trailer; a commit message carries no attribution line"},
+      {"pattern": "generated (with|by) [[]?claude code",
+       "message": "remove the Generated with Claude Code line; a commit message carries no attribution line"}
     ]
   },
   "install": {"skills_dirs": [".agents/skills", ".claude/skills"], "output_styles_dirs": [".claude/output-styles"],

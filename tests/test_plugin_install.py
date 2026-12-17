@@ -10,6 +10,7 @@ from plugin import check, clients, install
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TOY = REPO_ROOT / "examples" / "toy"
+SKILLS = install.manifest()["clients"]["mcp-json"]["skills_dirs"][0]
 
 
 def _git_repo(path: Path) -> Path:
@@ -46,8 +47,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(json.loads(self.projects.read_text(encoding="utf-8"))["projects"]["toy-repo"]["root"],
                          "Toy Repo")
         skills = sorted(p.relative_to(self.repo).as_posix() for p in self.repo.rglob("SKILL.md"))
-        self.assertEqual(skills, [f"{d}/skills/llmorch-{s}/SKILL.md" for d in (".agents", ".claude")
-                                  for s in ("pre-land", "precheck", "review-pr")])
+        self.assertEqual(skills, [f"{SKILLS}/llmorch-{s}/SKILL.md" for s in ("pre-land", "precheck", "review-pr")])
         texts = [(self.repo / s).read_text(encoding="utf-8") for s in skills]
         self.assertFalse(any("{llmorch}" in t or "{project}" in t for t in texts))
         self.assertTrue(all("--project toy-repo" in t for t in texts))
@@ -57,16 +57,16 @@ class InstallTests(unittest.TestCase):
         before = self.snapshot()
         again = self.install(name="other")
         self.assertEqual((again["project"], again["entry"], again["mcp"]["mcp-json"]["llmorch"]), ("toy-repo", "unchanged", "unchanged"))
-        self.assertEqual(len(again["skills"]["unchanged"]), 6)
+        self.assertEqual(len(again["skills"]["unchanged"]), 3)
         self.assertEqual(self.snapshot(), before)
 
     def test_existing_files_and_entries_are_kept_and_other_servers_merged(self):
-        skill = self.repo / ".agents/skills/llmorch-precheck/SKILL.md"
+        skill = self.repo / SKILLS / "llmorch-precheck/SKILL.md"
         skill.parent.mkdir(parents=True)
         skill.write_text("mine\n", encoding="utf-8")
         (self.repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}}), encoding="utf-8")
         done = self.install()
-        self.assertEqual(done["skills"]["kept"], [".agents/skills/llmorch-precheck/SKILL.md"])
+        self.assertEqual(done["skills"]["kept"], [f"{SKILLS}/llmorch-precheck/SKILL.md"])
         self.assertEqual(skill.read_text(encoding="utf-8"), "mine\n")
         self.assertEqual(done["mcp"]["mcp-json"]["llmorch"], "updated")
         servers = json.loads((self.repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]

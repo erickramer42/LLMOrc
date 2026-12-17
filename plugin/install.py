@@ -3,11 +3,14 @@
 import json
 import os
 import re
+import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from plugin import clients, coord_text, settings_hooks
+from agent_tools import precheck, trunk
+from plugin import clients, commit_msg_hook, coord_text, exclude, permissions, seed, settings_hooks
 from plugin.hooks import deny_commands
 from tasks import pr_notify, profile_init
 from tasks.board import Board
@@ -81,8 +84,51 @@ def _relative(path: Path, start: Path) -> str:
         return path.as_posix()
 
 
-def render(text: str, llmorch: str, project: str) -> str:
-    return text.replace("{llmorch}", llmorch).replace("{project}", project)
+class RepoState(NamedTuple):
+    """What a skill's text depends on in the target: an origin remote, a CI workflow, the trunk's name, and its files."""
+    remote: bool
+    workflow: bool
+    base: str
+    files: List[str]
+    notes: List[str]
+
+
+CONDITION = re.compile(r"^\{\{(if (not )?(\w+)|end)\}\}\s*$")
+DEFAULT_STATE = RepoState(True, True, "origin/main", [], [])
+
+
+def _blocks(text: str, state: RepoState) -> str:
+    """The text with each {{if flag}} or {{if not flag}} block (flags: remote, workflow) kept or dropped, no nesting."""
+    flags = {"remote": state.remote, "workflow": state.workflow}
+    out, keep = [], True
+    for line in text.split("\n"):
+        found = CONDITION.match(line)
+        if found is None:
+            if keep:
+                out.append(line)
+        elif found.group(1) == "end":
+            keep = True
+        elif found.group(3) not in flags:
+            raise InstallError(f"a skill template names the flag {found.group(3)!r}; the flags are {', '.join(flags)}")
+        else:
+            keep = flags[found.group(3)] != bool(found.group(2))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out))
+
+
+def render(text: str, llmorch: str, project: str, state: RepoState = DEFAULT_STATE) -> str:
+    return _blocks(text, state).replace("{llmorch}", llmorch).replace("{project}", project).replace("{base}", state.base)
+
+
+def repo_state(root: Path) -> RepoState:
+    """The target's origin remote, CI workflow, trunk ref and files (tracked, and untracked but not ignored)."""
+    run = precheck.run_process
+    remote = trunk.has_remote(run, str(root))
+    try:
+        base, notes = trunk.base(run, str(root))
+    except precheck.PrecheckError:
+        base, notes = trunk.NAMES[0], ["no origin remote and no local main or master: the skills name main"]
+    code, out = run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"], str(root), None)
+    return RepoState(remote, (root / seed.WORKFLOW).is_file(), base, out.splitlines() if code == 0 else [], notes)
 
 
 def mcp_entry(spec: dict, llmorch: str, project: str, projects_file: Path) -> dict:
@@ -92,12 +138,19 @@ def mcp_entry(spec: dict, llmorch: str, project: str, projects_file: Path) -> di
     return entry
 
 
-def planned_files(spec: dict, root: Path, llmorch: str, project: str) -> Dict[Path, str]:
-    """Each skill file's target path and rendered text."""
+def skills_dirs(spec: dict, names: Optional[List[str]] = None) -> List[str]:
+    """The skill folders of the named clients, each once; every client's when none are named."""
+    clients_ = [spec["clients"][n] for n in names] if names else list(spec["clients"].values())
+    return list(dict.fromkeys(d for c in clients_ for d in c.get("skills_dirs", [])))
+
+
+def planned_files(spec: dict, root: Path, llmorch: str, project: str, names: Optional[List[str]] = None,
+                  state: RepoState = DEFAULT_STATE) -> Dict[Path, str]:
+    """Each skill file's target path and rendered text, in the folders of the chosen clients."""
     out = {}
     for skill in spec["skills"]:
-        text = render((PLUGIN_DIR / skill["source"]).read_text(encoding="utf-8"), llmorch, project)
-        for folder in spec["install"]["skills_dirs"]:
+        text = render((PLUGIN_DIR / skill["source"]).read_text(encoding="utf-8"), llmorch, project, state)
+        for folder in skills_dirs(spec, names):
             out[root / folder / skill["name"] / "SKILL.md"] = text
     return out
 
@@ -143,8 +196,8 @@ def _place(files: Dict[Path, str], root: Path) -> Dict[str, List[str]]:
     return done
 
 
-def _profile(root: Path, name: Optional[str], projects_file: Path,
-             profiles_dir: Optional[Path]) -> Tuple[str, dict]:
+def _profile(root: Path, name: Optional[str], projects_file: Path, profiles_dir: Optional[Path],
+             local_review: bool = True) -> Tuple[str, dict]:
     """The project's name and what happened to its entry; drafts one when none names this root."""
     projects = read_projects(projects_file)
     found = existing_entry(projects, root, projects_file)
@@ -152,7 +205,8 @@ def _profile(root: Path, name: Optional[str], projects_file: Path,
         return found, {"entry": "unchanged"}
     name = name or default_name(root)
     try:
-        made = profile_init.init(str(root), name, profiles_dir=profiles_dir, projects_file=projects_file)
+        made = profile_init.init(str(root), name, profiles_dir=profiles_dir, projects_file=projects_file,
+                                 local_review=local_review)
     except profile_init.NameTaken as exc:
         raise UsageError(str(exc)) from None
     except profile_init.InitError as exc:
@@ -160,10 +214,70 @@ def _profile(root: Path, name: Optional[str], projects_file: Path,
     return name, {"entry": "created", "profile": made["profile"], "edit": made["edit"]}
 
 
+def _settings_plans(spec: dict, root: Path, names: List[str], llmorch: str) -> Dict[Path, Tuple[dict, dict, Dict[str, List[str]]]]:
+    """Each chosen client's settings file with the base permissions merged in: (before, after, rules added)."""
+    out = {}
+    for n in names:
+        where = spec["clients"][n].get("settings")
+        if where and root / where not in out:
+            try:
+                before = settings_hooks.read(root / where)
+                merged, added = permissions.merge(before, llmorch)
+                merged, added["attribution"] = permissions.with_attribution(merged)
+                out[root / where] = (before, merged, added)
+            except settings_hooks.SettingsError as exc:
+                raise InstallError(str(exc)) from None
+    return out
+
+
+def _instruction_files(spec: dict, root: Path, names: List[str]) -> List[Path]:
+    """The agent-instructions files to draft: the chosen clients', unless the repository already has one."""
+    if any((root / c["instructions"]).exists() for c in spec["clients"].values() if "instructions" in c):
+        return []
+    return [root / f for f in dict.fromkeys(spec["clients"][n]["instructions"] for n in names if "instructions" in spec["clients"][n])]
+
+
+def _profile_folder(project: str, projects_file: Path) -> Optional[Path]:
+    try:
+        return load_project(project, projects_file).profile
+    except (ProjectError, OSError, ValueError):
+        return None
+
+
+def _layers(folder: Optional[Path]) -> List[str]:
+    try:
+        return [str(x["layer"]) for x in json.loads((folder / "profile.json").read_text(encoding="utf-8"))["layers"]]
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def _extras(spec: dict, root: Path, names: List[str], llmorch: str, project: str, projects_file: Path,
+            state: RepoState, settings: dict) -> Tuple[dict, List[Path]]:
+    """Seeds the precheck commands, merges the base permissions and drafts the instructions file; (what happened, paths written or planned)."""
+    folder = _profile_folder(project, projects_file)
+    found = seed.detect_checks(state.files) if not state.workflow else []
+    checks = seed.seed_checks(folder, found) if not state.workflow else "skipped: the repository has a CI workflow"
+    rules = {_rel(root, p): settings_hooks.apply(p, before, after) for p, (before, after, _) in settings.items()}
+    drafted = {}
+    for path in _instruction_files(spec, root, names):
+        _write(path, seed.instructions(root, project, llmorch, _layers(folder), found, state.remote, state.base))
+        drafted[_rel(root, path)] = "created"
+    return ({"checks": checks, "precheck_checks": found, "permissions": rules, "instructions": drafted or "kept: the repository has one"},
+            [*settings, *(root / p for p in drafted)])
+
+
+def _rel(root: Path, path: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
 def install(repo: str, name: Optional[str] = None, projects_file: Optional[Path] = None,
-            profiles_dir: Optional[Path] = None, client_names: Optional[List[str]] = None) -> dict:
+            profiles_dir: Optional[Path] = None, client_names: Optional[List[str]] = None,
+            commit: bool = False, local_review: bool = True, apply: bool = False,
+            user_attribution_off: bool = False, user_settings: Optional[Path] = None) -> dict:
     """Names the repository in projects.json (drafting its profile when no entry names it), then
-    writes each skill and each client's MCP entry that is missing; keeps every file and entry that exists."""
+    writes each skill and each client's MCP entry that is missing; keeps every file and entry that exists.
+    Without commit the written paths go into .git/info/exclude, so nothing shows in git status; with apply a
+    commit-msg hook refusing attribution trailers is written, an existing one kept and run first (ADR-0119)."""
     root = git_root(repo)
     projects_file = Path(projects_file or projects_path()).resolve()
     spec = manifest()
@@ -171,15 +285,76 @@ def install(repo: str, name: Optional[str] = None, projects_file: Optional[Path]
     llmorch = _relative(REPO_ROOT, root)
     probe = existing_entry(read_projects(projects_file), root, projects_file) or name or default_name(root)
     _client_plans(spec, root, names, mcp_entry(spec, llmorch, probe, projects_file))
-    project, entry = _profile(root, name, projects_file, profiles_dir)
+    settings = _settings_plans(spec, root, names, llmorch)
+    hook = _hook_plan(root)
+    user = _user_plan(user_settings or user_settings_path()) if user_attribution_off else None
+    project, entry = _profile(root, name, projects_file, profiles_dir, local_review)
     plans = _client_plans(spec, root, names, mcp_entry(spec, llmorch, project, projects_file))
-    files = _place(planned_files(spec, root, llmorch, project), root)
+    state = repo_state(root)
+    placed = planned_files(spec, root, llmorch, project, names, state)
+    files = _place(placed, root)
     for path, text, _ in plans.values():
         if text is not None:
             _write(path, text)
-    mcp = {n: {"file": path.relative_to(root).as_posix(), "llmorch": state} for n, (path, _, state) in plans.items()}
+    extras, more = _extras(spec, root, names, llmorch, project, projects_file, state, settings)
+    mcp = {n: {"file": _rel(root, path), "llmorch": st} for n, (path, _, st) in plans.items()}
+    hidden = [] if commit else _exclude(root, [*placed, *(p for p, _, _ in plans.values()), *more])
+    if apply and hook.state != "unchanged":
+        commit_msg_hook.apply(hook)
+    attribution = _user_apply(user) if user else None
     return {"repo": root.as_posix(), "project": project, "projects_file": projects_file.as_posix(),
-            **entry, "skills": files, "mcp": mcp, "next": next_step(project, llmorch, entry.get("edit") or [])}
+            **entry, "mode": "commit" if commit else "local", "remote": state.remote, "trunk": state.base,
+            "workflow": state.workflow, "skills": files, "mcp": mcp, **extras, "exclude": hidden,
+            "commit_msg_hook": _hook_answer(hook, apply),
+            **({"user_attribution": attribution} if attribution else {}),
+            "next": next_step(project, llmorch, entry.get("edit") or [])}
+
+
+def user_settings_path() -> Path:
+    return Path.home() / CLIENT_DIR / "settings.json"
+
+
+def _user_plan(path: Path) -> Tuple[Path, dict, dict, str]:
+    """The user's settings file with the attribution object merged in: (path, before, after, state); read now so a refusal writes nothing."""
+    try:
+        before = settings_hooks.read(path)
+    except settings_hooks.SettingsError as exc:
+        raise InstallError(str(exc)) from None
+    after, state = permissions.with_attribution(before)
+    return path, before, after, state
+
+
+def _user_apply(plan: Tuple[Path, dict, dict, str]) -> dict:
+    """Writes the user's settings after copying an existing file to settings.json.bak-<local time>; nothing when it needs no change."""
+    path, before, after, state = plan
+    if after == before:
+        return {"file": path.as_posix(), "state": state}
+    backup = ""
+    if path.exists():
+        copy = path.with_name(f"{path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
+        shutil.copy2(path, copy)
+        backup = copy.name
+    settings_hooks.apply(path, before, after)
+    return {"file": path.as_posix(), "state": state, **({"backup": backup} if backup else {})}
+
+
+def _hook_plan(root: Path) -> commit_msg_hook.Plan:
+    try:
+        return commit_msg_hook.plan(root)
+    except commit_msg_hook.HookError as exc:
+        raise InstallError(str(exc)) from None
+
+
+def _hook_answer(hook: commit_msg_hook.Plan, apply: bool) -> dict:
+    done = {"unchanged": "unchanged", "create": "created", "update": "updated", "merge": "merged"}[hook.state]
+    kept = f"; the existing hook is moved to {commit_msg_hook.LOCAL} and runs first" if hook.chain else ""
+    return {"file": hook.path.as_posix(), "state": done if apply or hook.state == "unchanged" else "dry run",
+            "note": "" if apply or hook.state == "unchanged" else f"pass --apply to {hook.state} it{kept}"}
+
+
+def _exclude(root: Path, paths: List[Path]) -> List[str]:
+    """The exclude lines this install added to the repository's .git/info/exclude."""
+    return exclude.add(exclude.exclude_file(root), exclude.top_levels(root, paths))[0]
 
 
 def next_step(project: str, llmorch: str, edit: List[str]) -> str:

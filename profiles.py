@@ -9,6 +9,7 @@ from typing import Optional, Tuple
 
 DEFAULT = Path(__file__).resolve().parent / "profiles" / "havne"
 TEXTS = ("reviewer", "impl_scope", "header_scope", "engineer", "transcript_header")
+LOCAL_TEXTS = ("reviewer", "engineer")
 INDEX_LANGUAGES = ("c", "python")
 DRAFT_MARK = "[DRAFT:"
 
@@ -39,9 +40,13 @@ class Profile:
     index_file: Optional[Path]
     folder: Path
     repo: Optional[Path] = None
+    local_review: bool = True
 
     def reviewer_prompt(self, header: bool) -> str:
         """The reviewer's standards and the scope clause for a header or an implementation."""
+        if not self.local_review:
+            raise ProfileError(f"{self.name}: a hosted-only profile has no reviewer or engineer text; "
+                               "add them and drop local_review from profile.json to run the tribunal")
         return self.reviewer + (self.header_scope if header else self.impl_scope)
 
     def layer_of(self, path: Optional[str]) -> Layer:
@@ -106,14 +111,18 @@ def load(folder: Optional[Path] = None, drafts: bool = False) -> Profile:
     folder = Path(folder or DEFAULT).resolve()
     try:
         spec = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
-        texts = {key: read_text(folder / spec["texts"][key]) for key in TEXTS}
+        local = spec.get("local_review", True)
+        if not isinstance(local, bool):
+            raise ProfileError(f"{folder / 'profile.json'}: local_review must be true or false")
+        texts = {key: read_text(folder / spec["texts"][key]) if local or key not in LOCAL_TEXTS else ""
+                 for key in TEXTS}
         layers = tuple(_layer(folder, e) for e in spec["layers"])
         fallback = _layer(folder, spec["fallback"], patterns=False)
         if not drafts:
             _refuse_drafts(folder, spec, texts, layers, fallback)
         return Profile(name=str(spec["name"]), prompt_version=str(spec["prompt_version"]),
                        layers=layers, fallback=fallback,
-                       folder=folder, **_index(folder, spec), **texts)
+                       folder=folder, local_review=local, **_index(folder, spec), **texts)
     except (OSError, json.JSONDecodeError) as exc:
         raise ProfileError(f"cannot read {folder / 'profile.json'}: {exc}") from None
     except (KeyError, TypeError) as exc:
