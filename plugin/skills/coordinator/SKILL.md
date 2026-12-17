@@ -25,7 +25,7 @@ You are {coordinator}; the lanes are named {lane_prefix} and a number. The board
 
 ## Wait without polling
 
-Wake on a message or a callback, never on a timer, loop, background watcher or repeated status call. When you wait on CI, a review or a lock, say so once, with the commit or run id, and stop. A CI result arrives as a message.
+Wake on a message or a callback, never on a timer, loop, background watcher or repeated status call. When you wait on CI, a review or a lock, record the wait (the commit or run id) on the board and end the turn; a CI result arrives as a message.
 
 ## Stay silent
 
