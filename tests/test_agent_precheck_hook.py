@@ -349,7 +349,11 @@ class Config(unittest.TestCase):
         self.assertEqual(self.section({"template": []}), {})
         self.assertEqual(self.section({"precheck": {"compile_db": "b/compile_commands.json"}}),
                          {"compile_db": "b/compile_commands.json"})
-        for bad in ({"precheck": {"compile_db": ""}}, {"precheck": {"other": "x"}}, {"precheck": []}):
+        self.assertEqual(self.section({"precheck": {"test_paths": ["spec/**", "**/*_spec.rb"]}}),
+                         {"test_paths": ["spec/**", "**/*_spec.rb"]})
+        for bad in ({"precheck": {"compile_db": ""}}, {"precheck": {"other": "x"}}, {"precheck": []},
+                    {"precheck": {"test_paths": "spec/**"}}, {"precheck": {"test_paths": []}},
+                    {"precheck": {"test_paths": ["spec/**", ""]}}):
             with self.subTest(bad), self.assertRaises(lane_config.LaneConfigError):
                 self.section(bad)
 

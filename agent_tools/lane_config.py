@@ -64,8 +64,9 @@ def board(config: dict, name: str = "lanes.json") -> dict:
 
 
 def precheck(proj) -> dict:
-    """The project's optional precheck section: compile_db, a path to the WSL build's compile_commands.json."""
-    return _paths(proj, "precheck", "compile_db")
+    """The project's optional precheck section: compile_db, a path to the WSL build's compile_commands.json, and
+    test_paths, the git globs that name its test files."""
+    return _paths(proj, "precheck", "compile_db", lists=("test_paths",))
 
 
 def status(proj) -> dict:
@@ -74,7 +75,7 @@ def status(proj) -> dict:
     return _paths(proj, "status", "verify_dir", "log_dir", numbers=("quiet_hours",))
 
 
-def _paths(proj, name: str, *keys: str, numbers: tuple = ()) -> dict:
+def _paths(proj, name: str, *keys: str, numbers: tuple = (), lists: tuple = ()) -> dict:
     path = None if proj.profile is None else proj.profile / "lanes.json"
     if path is None or not path.is_file():
         return {}
@@ -82,14 +83,23 @@ def _paths(proj, name: str, *keys: str, numbers: tuple = ()) -> dict:
         section = json.loads(path.read_text(encoding="utf-8")).get(name, {})
     except (OSError, ValueError, AttributeError):
         return {}
-    if not isinstance(section, dict) or not all(
-            _number(v) if k in numbers else isinstance(v, str) and v.strip() for k, v in section.items()):
+    if not isinstance(section, dict) or not all(_valid(k, v, numbers, lists) for k, v in section.items()):
         raise LaneConfigError(f"{path.name}: {name} is an object of non-empty strings ({', '.join(keys)})"
-                              + "".join(f" and a number above 0 ({n})" for n in numbers))
-    unknown = sorted(set(section) - set(keys) - set(numbers))
+                              + "".join(f" and a number above 0 ({n})" for n in numbers)
+                              + "".join(f" and a list of non-empty strings ({n})" for n in lists))
+    unknown = sorted(set(section) - set(keys) - set(numbers) - set(lists))
     if unknown:
-        raise LaneConfigError(f"{path.name}: {name} has {unknown[0]}; it takes {', '.join(keys + numbers)}")
+        raise LaneConfigError(f"{path.name}: {name} has {unknown[0]}; it takes "
+                              f"{', '.join(keys + numbers + lists)}")
     return section
+
+
+def _valid(key: str, value, numbers: tuple, lists: tuple) -> bool:
+    if key in numbers:
+        return _number(value)
+    if key in lists:
+        return isinstance(value, list) and bool(value) and all(isinstance(v, str) and v.strip() for v in value)
+    return isinstance(value, str) and bool(value.strip())
 
 
 def _number(value) -> bool:

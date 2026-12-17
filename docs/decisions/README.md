@@ -169,6 +169,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Branch's Changed Lines Are Mutated Before a Push by the Project's Own CI Scripts (0136)
 - A Project Can Get One Inbox Line for Each Finished Workflow Run of Its Repository, From the Webhook (0134)
 - A Project's Pull Requests Stay Draft Until a Review at the Head Holds Nothing (0135)
+- A Range That Deletes a Test Case or Loosens an Assertion Is a Warning in Precheck (0140)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
