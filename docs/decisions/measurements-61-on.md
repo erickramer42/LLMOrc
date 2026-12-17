@@ -133,9 +133,9 @@ approved.
 Step 1 result (2026-12-16, 23:20, no model, Havne `origin/main` at 55a1ef7, a throwaway worktree, each command through
 `bash scripts/verify-turn.sh --run`, the GPU guard on): configure 16.6 s, build of `test_core` 264.2 s (4.4 minutes), one ctest case
 2.3 s, 4.7 minutes in all, inside the predicted 3 to 8 minutes and under the 12 that cut the sample, so the sample stays at most 80.
-Two earlier tries failed before the build and fix the harness: `bash` resolved to WSL's, which cannot follow a worktree's Windows
-git path and rejects `-A x64` with its generator, so the runner starts Git's bash by full path; and the runner's missing network
-fails the configure's googletest fetch, so the configure adds `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<the clone's v1.14.0 source>`
-(the timed build therefore skips that fetch). The runner makes one worktree per command, so the three commands of one repro need a
-run in one tree, which the harness adds. `ctest -R` is written without `^` and `$`, which the runner refuses as shell syntax.
-
+Two earlier tries failed before the build, and the run needs three things the runner does not have yet. `bash` resolves to WSL's, which
+cannot follow a worktree's Windows git path and rejects `-A x64` with its generator, so the run needs Git's bash by full path. The
+runner's missing network fails the configure's googletest fetch, so the run needs the configure to add
+`-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<the clone's v1.14.0 source>` (the timed build skipped that fetch). The runner makes one
+worktree per command, so the run needs one tree for the three commands of a repro. `ctest -R` is written without `^` and `$`, which
+the runner refuses as shell syntax, so a fail is read from the named case's own result in ctest's output.
