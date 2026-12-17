@@ -1,7 +1,6 @@
 """agent_tools build_lock: the machine-wide build slot, its line, its nested marker and its memory floor."""
 
 import json
-import os
 import shutil
 import sys
 import unittest
@@ -180,7 +179,7 @@ class ModeTests(BuildCase):
             with self.subTest(mode=mode, with_build=with_build):
                 held = []
 
-                def popen(argv, cwd, env):
+                def popen(argv, cwd, env, held=held):
                     held.append(((self.root / "verify.lock").exists(), (self.root / "build.lock").exists()))
                     return Child(0, [], self.root / "verify.lock")
 
@@ -194,7 +193,7 @@ class ModeTests(BuildCase):
             with self.subTest(mode=mode, lock=lock):
                 marks = []
 
-                def popen(argv, cwd, env):
+                def popen(argv, cwd, env, marks=marks, lock=lock):
                     return Child(0, marks, self.root / lock)
 
                 plan = turn.Plan("verify", {"build": ["b"], "test": ["t"]})
