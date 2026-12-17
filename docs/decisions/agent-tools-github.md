@@ -137,12 +137,12 @@ A waiter exists only when a session registers one after a push (ADR-0013), so a 
 
 `python -m tasks ci-wait --dispatch` registers a dispatch waiter (`"dispatch": true` in its line, otherwise ADR-0013's fields). The session runs it right after `gh workflow run`, with its own inbox file, the branch and the commit the run is at.
 
-- **What it waits on.** The `workflow_dispatch` runs at that commit created from 120 seconds before the waiter registered (the run exists before the command runs) on, the newest of each workflow; green or red once each has completed, else stale after 12 hours, and the result text is ADR-0013's. `--run-id` still narrows it to one run. A red whose failed jobs are all infra is rerun once as ADR-0082 says.
+- **What it waits on.** The `workflow_dispatch` runs at that commit created from 120 seconds before the waiter registered (the run exists before the command runs) on, the newest of each workflow, and once one exists the newest run of each workflow of any other event at that commit (a pull request's gating run among them, so a green dispatched run never hides a red one); green or red once each has completed, else stale after 12 hours, and the result text is ADR-0013's. `--run-id` still narrows it to one run. A red whose failed jobs are all infra is rerun once as ADR-0082 says.
 - **Never superseded.** A later commit's run or a later line for the branch at another commit does not drop it, and it does not drop a push waiter; a project-inbox line is dropped beside a session's line only of the same kind (`register_once` and `latest` key on it).
 - **Delivery** is ADR-0013's: the waiter's session, else the project's inbox as `for <inbox> (<why>): <result>`. The webhook routes a completed `workflow_run` of any event to the `pr_ci` pass (ADR-0085), so no event needs a new route.
 - **Why not the webhook alone.** The event carries a branch, a commit and the shared GitHub login, and a lane file names a lane, not the session's inbox file; mapping the event to a lane would need a second record of each lane's inbox that only the session has. The session registering at dispatch writes nothing to GitHub and leaves no guess in the code. A dispatch with no waiter is as before.
 
-A test pins that an older dispatch run, push runs at the commit and a newer commit's waiter leave the waiter waiting, that the dispatched run's result goes once, and that the CLI flag writes the field.
+A test pins that an older dispatch run, push runs at the commit and a newer commit's waiter leave the waiter waiting, that the dispatched run's result goes once, that a failed pull request run at the commit makes it red beside a green dispatched run, and that the CLI flag writes the field.
 
 ## ADR-0136: A Branch's Changed Lines Are Mutated Before a Push by the Project's Own CI Scripts
 
