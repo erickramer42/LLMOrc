@@ -323,6 +323,12 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     tu.add_argument("--result", help="write sha, tree, dirty, mode, status, rc and steps here, key=value a line")
     tu.add_argument("extra", nargs=argparse.REMAINDER, help="-- then arguments added to each command, or "
                                                             "--run's command")
+    mc = sub.add_parser("mutate-changed", help="A project's CI mutation gate on the branch's changed lines before a push: "
+                                               "its own mut_gate and mut_lines scripts, the mutation in WSL under the "
+                                               "test lock; exit 0 clean, 1 a judged survivor, 2 cannot run")
+    mc.add_argument("--project", help="the projects.json project (default: the one with github)")
+    mc.add_argument("--repo", help="the checkout to mutate (default: the one here, else the project's root)")
+    mc.add_argument("--base", help="the trunk ref the branch's merge base is taken against (default: lanes.json mutate.base)")
     pl = sub.add_parser("pre-land", help="Before a land: precheck against the trunk, then the branch's last merge "
                                           "of it rebuilt (its conflicted files' targets, through the project's "
                                           "build command) and the cases those files name run; never pushes")
