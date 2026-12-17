@@ -309,6 +309,8 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     pc.add_argument("--apply", action="store_true", help="write the hook")
     pc.add_argument("--pre-push", action="store_true",
                     help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
+    pc.add_argument("--parity-report", action="store_true",
+                    help="each logged local parity result beside CI's for the same sha, and how many agree")
     tu = sub.add_parser("turn", help="A project's verify commands through its per-machine test lock: the build "
                                      "in a build slot, then the test command locked, first come first served")
     tu.add_argument("--queue", help="the turn.queues entry in lanes.json (default: the first)")

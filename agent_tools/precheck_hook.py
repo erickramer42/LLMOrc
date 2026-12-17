@@ -129,8 +129,10 @@ def pushed_ranges(lines: List[str], head: str) -> Tuple[List[str], List[str]]:
 
 def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Runner = precheck.run_process,
              env: Optional[dict] = None, check: Callable = precheck.check,
-             test_paths: Tuple[str, ...] = (), generated: Optional[dict] = None) -> Tuple[int, List[str]]:
-    """(exit status, output): the cheap checks block, clang-tidy that cannot run is skipped."""
+             test_paths: Tuple[str, ...] = (), generated: Optional[dict] = None,
+             extra: Optional[Callable] = None) -> Tuple[int, List[str]]:
+    """(exit status, output): the cheap checks block, clang-tidy that cannot run is skipped; `extra(repo, spec,
+    results)` adds a project's own results to each range's."""
     code, out = run(["git", "--no-optional-locks", "-C", repo, "rev-parse", "--verify", "HEAD^{commit}"], repo, None)
     if code != 0:
         raise precheck.PrecheckError(f"cannot read HEAD in {repo}: {out.strip()[:120]}")
@@ -139,6 +141,7 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
     for spec in ranges:
         results = check(repo, spec, run, env, compile_db=compile_db, soft=True, test_paths=test_paths,
                         generated=generated)
+        results += extra(repo, spec, results) if extra else []
         output += precheck.describe(results)
         status = 1 if precheck.failed(results) else status
     if status:

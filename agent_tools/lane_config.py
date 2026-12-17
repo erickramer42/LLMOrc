@@ -3,7 +3,7 @@
 import json
 import re
 
-from agent_tools import generated_files
+from agent_tools import generated_files, parity_config
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 KNOWN = ("lane", "task", "tools_dir")
@@ -68,9 +68,10 @@ def board(config: dict, name: str = "lanes.json") -> dict:
 def precheck(proj) -> dict:
     """The project's optional precheck section: compile_db, a path to the WSL build's compile_commands.json, and
     test_paths, the git globs that name its test files, and generated, the files a generator writes with the command
-    that checks each one (generated_files.py)."""
-    section = _paths(proj, "precheck", "compile_db", lists=("test_paths",), raw=("generated",))
+    that checks each one (generated_files.py), and parity, the CI-first checks and their mode (parity_config.py)."""
+    section = _paths(proj, "precheck", "compile_db", lists=("test_paths",), raw=("generated", "parity"))
     bad = generated_files.problem(section["generated"]) if "generated" in section else ""
+    bad = bad or (parity_config.problem(section["parity"]) if "parity" in section else "")
     if bad:
         raise LaneConfigError(f"lanes.json: precheck.{bad}")
     return section

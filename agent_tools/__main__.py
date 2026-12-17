@@ -39,6 +39,8 @@ from agent_tools import (  # noqa: E402
     mutate_changed,
     ninja_state,
     open_claims,
+    parity,
+    parity_config,
     precheck,
     precheck_hook,
     preland,
@@ -745,15 +747,27 @@ def precheck_command(args) -> int:
         compile_db = args.compile_db or section.get("compile_db", "")
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
+        parity_section = section.get("parity")
+        generated = section.get("generated")
+        extra = None
+        if parity_section:
+            generated = parity_config.generated_for(generated or {}, parity_section, date.today())
+
+            def extra(r, spec, prior):
+                return parity.for_range(proj, r, spec, parity_section, prior)
+        if args.parity_report:
+            print("\n".join(parity.describe_rows(parity.rows(parity_section or {}, proj.github or "", _gh))))
+            return 0
         if args.pre_push:
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
-                                                       test_paths=test_paths, generated=section.get("generated"))
+                                                       test_paths=test_paths, generated=generated, extra=extra)
             print("\n".join([f"repo: {shown}"] + lines))
             return status
         with lane_status.marked(repo, "range", args.range):
             results = precheck.check(repo, args.range, compile_db=compile_db, test_paths=test_paths,
-                                     generated=section.get("generated"))
+                                     generated=generated)
+            results += extra(repo, args.range, results) if extra else []
             results += open_claims.precheck_results(repo, args.range, proj.github if proj else repo)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)
@@ -763,6 +777,10 @@ def precheck_command(args) -> int:
         return _json({"repo": shown} | precheck.as_json(results), status)
     print("\n".join([f"repo: {shown}"] + precheck.describe(results)))
     return status
+
+
+def _gh(argv):
+    return precheck.run_process(argv, ".")
 
 
 def _precheck_project(args):

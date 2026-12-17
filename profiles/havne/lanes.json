@@ -127,6 +127,45 @@
           ]
         }
       ]
+    },
+    "parity": {
+      "mode": "auto",
+      "since": "2026-12-17",
+      "warn_days": 7,
+      "steps": [
+        "coverage",
+        "mutate"
+      ],
+      "paths": [
+        "^(core|cli|app|surrogate)/.+\\.(c|cc|cpp|h|hpp)$"
+      ],
+      "queue": "linux",
+      "src_env": "HAVNE_WSL_SRC",
+      "sync": [
+        "bash",
+        "{main}/.claude/skills/linux/linux.sh",
+        "sync"
+      ],
+      "wsl": [
+        "wsl.exe",
+        "-e",
+        "bash",
+        "-lc"
+      ],
+      "build": "SAN=\"-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer --coverage\" && cmake -B build-cov -DCMAKE_BUILD_TYPE=Debug -DHAVNE_BUILD_CORE_ONLY=ON -DHAVNE_CLI_TEST_SEAMS=ON -DCMAKE_C_FLAGS=\"$SAN\" -DCMAKE_CXX_FLAGS=\"$SAN\" -DCMAKE_EXE_LINKER_FLAGS=\"-fsanitize=address,undefined --coverage\" && cmake --build build-cov && find build-cov -name \"*.gcda\" -delete && ctest --test-dir build-cov --output-on-failure --no-tests=error -R {ctest} && python3 -P scripts/diff_cover.py gcov build-cov {report}",
+      "judge": [
+        "python3",
+        "-P",
+        "scripts/diff_cover.py",
+        "judge",
+        "{base}",
+        "{head}",
+        "{report}"
+      ],
+      "log": "{tmp}/havne-logs/parity.jsonl",
+      "ci_jobs": {
+        "diff-coverage": "diff-coverage"
+      }
     }
   },
   "turn": {
