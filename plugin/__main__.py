@@ -22,6 +22,13 @@ def parser() -> argparse.ArgumentParser:
     i.add_argument("--client", action="append", help="a client whose MCP config gets the llmorch entry; repeat or "
                    "separate with commas (default: mcp-json); see the manifest's clients table")
     i.add_argument("--projects-file", type=Path, help="the projects.json to write (default: this checkout's)")
+    h = sub.add_parser("hooks", help="Merge the project's coordination hooks into the repository's "
+                                     "settings file under .claude (a dry run unless --apply); --uninstall removes them")
+    h.add_argument("repo", help="the target git repository")
+    h.add_argument("--project", help="the project name (default: the entry whose root is the repository)")
+    h.add_argument("--projects-file", type=Path, help="the projects.json to read (default: this checkout's)")
+    h.add_argument("--apply", action="store_true", help="write the settings; without it, print what would change")
+    h.add_argument("--uninstall", action="store_true", help="take out the hooks this plugin installed, keeping any other")
     c = sub.add_parser("check", help="Run the installed skills' commands and the installed MCP entry on a "
                                      "fixture, no model")
     c.add_argument("repo", help="the target git repository")
@@ -35,6 +42,8 @@ def main(argv=None) -> int:
         if args.command == "install":
             answer = install.install(args.repo, args.name, args.projects_file,
                                     client_names=[c for a in args.client or [] for c in a.split(",") if c])
+        elif args.command == "hooks":
+            answer = install.hooks(args.repo, args.project, args.projects_file, args.apply, args.uninstall)
         else:
             from plugin import check
             try:

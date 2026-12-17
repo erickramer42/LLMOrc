@@ -1,4 +1,4 @@
-"""Installs the plugin into a target git repository: its projects.json entry, skills and MCP entry; never overwrites."""
+"""Installs the plugin into a target git repository: its projects.json entry, skills and MCP entry (never overwrites), and its coordination hooks on request."""
 
 import json
 import os
@@ -7,9 +7,11 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from plugin import clients
-from tasks import profile_init
-from tasks.projects import REPO_ROOT, projects_path
+from plugin import clients, settings_hooks
+from plugin.hooks import deny_commands
+from tasks import pr_notify, profile_init
+from tasks.board import Board
+from tasks.projects import ProjectError, REPO_ROOT, load_project, projects_path
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 MANIFEST = PLUGIN_DIR / "plugin.json"
@@ -186,3 +188,51 @@ def next_step(project: str, llmorch: str, edit: List[str]) -> str:
         return (f"edit the marked lines in {llmorch}/profiles/{project}/ ({', '.join(edit)}), "
                 f"then run {check}")
     return f"run {check}, then review a branch with the llmorch-review-pr skill"
+
+
+CLIENT_DIR = ".claude"
+SETTINGS = f"{CLIENT_DIR}/settings.json"
+
+
+def hooks(repo: str, project: Optional[str] = None, projects_file: Optional[Path] = None,
+          apply: bool = False, uninstall: bool = False) -> dict:
+    """Merges the project's coordination hooks into the repository's client settings, or takes them
+    out with uninstall; writes only with apply, and keeps every hook it does not own (ADR-0138)."""
+    root = git_root(repo)
+    projects_file = Path(projects_file or projects_path()).resolve()
+    path = root / SETTINGS
+    try:
+        if uninstall:
+            before, after, report = settings_hooks.plan(path, None)
+        else:
+            before, after, report = settings_hooks.plan(path, _wanted(root, project, projects_file))
+    except settings_hooks.SettingsError as exc:
+        raise InstallError(str(exc)) from None
+    wrote = settings_hooks.apply(path, before, after) if apply else "dry run"
+    changed = [h for h in report if h["state"] != "unchanged"]
+    return {"repo": root.as_posix(), "settings": SETTINGS, "hooks": report, "result": wrote,
+            "next": ("rerun with --apply to write it" if changed and not apply else "nothing to change" if not changed
+                     else f"restart the session so the client reads {SETTINGS}")}
+
+
+def _wanted(root: Path, project: Optional[str], projects_file: Path) -> List[settings_hooks.Hook]:
+    name = project or existing_entry(read_projects(projects_file), root, projects_file)
+    if not name:
+        raise UsageError(f"{root.name} has no entry in {projects_file}: run python plugin install first or pass --project")
+    try:
+        rule = load_project(name, projects_file).coordination
+    except (ProjectError, OSError, ValueError) as exc:
+        raise InstallError(str(exc)) from None
+    if rule is None:
+        raise InstallError(f"project {name!r} has no coordination block: add lane_prefix, coordinator and "
+                           f"state_dir under \"coordination\" in {projects_file} (docs/usage.md)")
+    if rule.deny_file is not None:
+        try:
+            deny_commands.load_rules(rule.deny_file)
+        except deny_commands.DenyFileError as exc:
+            raise InstallError(str(exc)) from None
+    args = f"--project {name}"
+    if not _same(projects_file, projects_path()):
+        args += f' --projects-file "{projects_file.as_posix()}"'
+    inbox = pr_notify.inbox_file(Board(projects_file=projects_file), name) is not None
+    return settings_hooks.wanted(_relative(REPO_ROOT, root), args, rule.deny_file is not None, inbox)

@@ -4,7 +4,7 @@
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository and scores a codebase's legibility to agents.
+How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository (with its coordination hooks) and scores a codebase's legibility to agents.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
@@ -18,6 +18,7 @@ How this repository records decisions, checks its comments and Markdown, lints i
 - One Switch Stops Every Outward Write (0103)
 - A Codebase's Legibility to Agents in Seven Pass or Fail Metrics (0109)
 - One Command Installs LLM Orchestrator Into Another Repository (0119)
+- The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

@@ -101,6 +101,22 @@ class ReproRule(NamedTuple):
         return any(argv[:len(p)] == list(p) for p in self.build)
 
 
+class CoordinationRule(NamedTuple):
+    """What the plugin's coordination hooks read (ADR-0138): lanes are named
+    lane_prefix and a number, the coordinator is never gated, state_dir holds
+    the board file whose rows say which lane is cleared, board_limits caps the
+    names, line counts and bytes kept there, and deny_file is the project's
+    list of denied commands and paths."""
+    lane_prefix: str
+    coordinator: str
+    state_dir: Path
+    board_file: str = "coordination.md"
+    allowed: Tuple[str, ...] = ("coordination.md",)
+    max_lines: Tuple[Tuple[str, int], ...] = (("coordination.md", 40),)
+    max_bytes: int = 1_000_000
+    deny_file: Optional[Path] = None
+
+
 STDIO = "stdio"
 
 
@@ -169,6 +185,7 @@ class Project:
     repro: Optional[ReproRule] = None
     route: Optional[RouteRule] = None
     router: Optional[RouterRule] = None
+    coordination: Optional[CoordinationRule] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -459,7 +476,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    pr_modes=_pr_modes(entry.get("pr_modes"), entry.get("pr_labels"), name),
                    repro=_repro_rule(entry.get("repro"), name),
                    route=_route_rule(entry.get("route"), name),
-                   router=_router_rule(entry.get("router"), name))
+                   router=_router_rule(entry.get("router"), name),
+                   coordination=_coordination_rule(entry.get("coordination"), name, path.parent))
 
 
 def _route_rule(value, name: str) -> Optional[RouteRule]:
@@ -700,6 +718,64 @@ def _added_args(value, name: str) -> Tuple[Tuple[Tuple[str, ...], Tuple[str, ...
         raise ProjectError(why)
     return tuple((_prefixes([e["after"]], "args", name)[0], tuple(_texts(e["add"], "repro.args.add", name)))
                  for e in value)
+
+
+def _board_names(value, board_file: str, name: str) -> Tuple[str, ...]:
+    why = (f"project {name!r}: coordination.board.allowed takes a list of top-level names in the state "
+           "folder, a trailing / for a flat folder of files, and must list board.file "
+           f"({board_file!r}) because the start gate reads it")
+    if not isinstance(value, list) or not all(isinstance(n, str) and n.strip("/") and n.count("/") <= 1
+                                              and (n.count("/") == 0 or n.endswith("/"))
+                                              and "\\" not in n and not n.startswith(".") for n in value):
+        raise ProjectError(why)
+    if board_file not in value:
+        raise ProjectError(why)
+    return tuple(dict.fromkeys(value))
+
+
+def _board_limits(board, name: str) -> dict:
+    keys = ("file", "allowed", "max_lines", "max_bytes")
+    if not isinstance(board, dict) or set(board) - set(keys):
+        raise ProjectError(f"project {name!r}: coordination.board takes {', '.join(keys)}, each optional")
+    file = board.get("file", "coordination.md")
+    if not isinstance(file, str) or not file.endswith(".md") or "/" in file or "\\" in file:
+        raise ProjectError(f"project {name!r}: coordination.board.file takes the board's file name in "
+                           "the state folder, ending .md")
+    allowed = _board_names(board.get("allowed", [file]), file, name)
+    lines = board.get("max_lines", {file: 40})
+    if (not isinstance(lines, dict) or any(k not in allowed or isinstance(v, bool) or not isinstance(v, int)
+                                           or v < 1 for k, v in lines.items())):
+        raise ProjectError(f"project {name!r}: coordination.board.max_lines maps a name from "
+                           "board.allowed to a line count, 1 or more")
+    size = board.get("max_bytes", 1_000_000)
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+        raise ProjectError(f"project {name!r}: coordination.board.max_bytes takes a whole number, 1 or more")
+    return {"board_file": file, "allowed": allowed, "max_lines": tuple(lines.items()), "max_bytes": size}
+
+
+def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRule]:
+    if entry is None:
+        return None
+    keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file")
+    if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
+        raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
+                           "and optional board and deny_file")
+    prefix, coordinator = entry["lane_prefix"], entry["coordinator"]
+    if not isinstance(prefix, str) or not re.fullmatch(r"[a-z]+", prefix):
+        raise ProjectError(f"project {name!r}: coordination.lane_prefix takes lower-case letters, "
+                           "\"lane\" for lanes named lane1, lane2")
+    if not isinstance(coordinator, str) or not re.fullmatch(prefix + r"\d+", coordinator):
+        raise ProjectError(f"project {name!r}: coordination.coordinator takes the coordinator's lane "
+                           f"name, {prefix!r} and a number, for example \"{prefix}1\"")
+    for key in ("state_dir", "deny_file"):
+        value = entry.get(key, "x")
+        if not isinstance(value, str) or not value.strip():
+            raise ProjectError(f"project {name!r}: coordination.{key} takes a path, relative to the "
+                               "projects file or absolute")
+    deny = entry.get("deny_file")
+    return CoordinationRule(prefix, coordinator, (base / Path(entry["state_dir"]).expanduser()).resolve(),
+                            **_board_limits(entry.get("board", {}), name),
+                            deny_file=(base / Path(deny).expanduser()).resolve() if deny else None)
 
 
 def _split_rule(entry, name: str) -> Optional[SplitRule]:
