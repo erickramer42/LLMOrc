@@ -33,6 +33,12 @@ def inbox_file(board: Board, project: str) -> Optional[Path]:
     return Path(where).expanduser() if entry is not None else None
 
 
+def ci_line_on(board: Board, project: str) -> bool:
+    """Whether the project's notify entry asks for one inbox line per finished workflow run (ADR-0134)."""
+    entry = _entry(board, project)
+    return isinstance(entry, dict) and entry.get("ci_line") is True
+
+
 def hand_check_inbox(board: Board, project: str) -> Optional[Path]:
     """Where a blocker waiting on a hand check is told: the project's
     notify.hand_check_inbox, else its inbox_file (ADR-0106)."""

@@ -214,6 +214,8 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
+    if pull["draft"]:
+        raise NotEligible(f"#{number} is a draft, which gets no approval")
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     path = record_path(board, proj.github, number, pull["head"])
     if path.is_file():

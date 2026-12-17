@@ -1,0 +1,252 @@
+"""agent_tools measure on real git repositories: the next number and file, and each way a registration commit or an entry fails its check."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import measure  # noqa: E402
+from tests.test_agent_lanes import call  # noqa: E402
+
+IDENTITY = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false")
+FOLDER = "docs/decisions"
+INDEX = f"{FOLDER}/index-measurements.md"
+FILE = f"{FOLDER}/measurements-01-on.md"
+HEADER = "# Measurements 1 and after\n\nScope line.\n"
+SECTION = "\n## [Measurements 1 and after](measurements-01-on.md)\n\nScope line.\n\n"
+INDEX_TEXT = "# Measurement Index\n" + SECTION
+DECISION = "Decision: under the ship rule's bar, so it stays off and the design is rethought first."
+
+
+def entry(n: int, sha: str = "pending", body: str | None = None, tail: str = "") -> str:
+    core = body if body is not None else ("Question: does it help?\nPrediction (2026-12-16, before any sample): a lift.\n"
+                                          "Ship rule: ship when the lift is at least 0.2.\n")
+    return f"## M-{n:02d}: Title {n}\n\nStatus: Registered, not run.\nRegistered: {sha}\n\n{core}{tail}"
+
+
+class Repo(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.git("init", "-q")
+        self.write("STATUS.md", "# Status\n\n## In progress\n")
+        self.write(INDEX, "# Measurement Index\n" + SECTION)
+        self.write(f"{FOLDER}/README.md", "# Decisions\n")
+        self.write(FILE, HEADER)
+        self.commit("base")
+
+    def git(self, *args: str) -> str:
+        done = subprocess.run(["git", "-C", str(self.root), *IDENTITY, *args], capture_output=True, check=True)
+        return done.stdout.decode().strip()
+
+    def write(self, name: str, text: str, mode: str = "w") -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, mode, encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+
+    def read(self, name: str) -> str:
+        return (self.root / name).read_text(encoding="utf-8")
+
+    def commit(self, message: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def register(self, n: int = 1, index: bool = True, beside: dict | None = None, text: str | None = None) -> str:
+        self.write(FILE, text if text is not None else "\n" + entry(n), "a")
+        if index:
+            self.write(INDEX, f"- Title {n} (M-{n:02d})\n", "a")
+        self.write("STATUS.md", f"- M-{n:02d} registered\n", "a")
+        for name, body in (beside or {}).items():
+            self.write(name, body)
+        return self.commit(f"register M-{n:02d}")
+
+    def cite(self, sha: str, n: int = 1) -> None:
+        self.write(FILE, self.read(FILE).replace(f"M-{n:02d}: Title {n}\n\nStatus: Registered, not run.\nRegistered: pending",
+                                                 f"M-{n:02d}: Title {n}\n\nStatus: Registered, not run.\nRegistered: {sha}"))
+        self.commit(f"cite M-{n:02d}")
+
+    def check(self, ident: str = "M-01") -> tuple:
+        return call("measure", "check", ident, "--root", str(self.root))
+
+
+class CheckTests(Repo):
+    def test_a_clean_registration_passes(self):
+        self.cite(self.register())
+        status, out, _ = self.check()
+        self.assertEqual((status, out.splitlines()[-1][:11]), (0, "M-01: OK (r"))
+
+    def test_each_failure_names_its_fix(self):
+        cases = [
+            ("another file", dict(beside={"src.py": "x = 1\n"}), "also changes src.py"),
+            ("a second bullet", dict(beside={INDEX: INDEX_TEXT + "- Title 1 (M-01)\n- Other (M-09)\n"}),
+             f"changes {INDEX} beyond M-01's bullet"),
+            ("an index line rewritten", dict(beside={INDEX: INDEX_TEXT.replace("Scope line.", "New.") + "- Title 1 (M-01)\n"}),
+             f"changes {INDEX} beyond M-01's bullet"),
+            ("no index bullet", dict(index=False), "adds no `- <title> (M-01)` bullet"),
+            ("no prediction", dict(text="\n" + entry(1, body="Question: q?\n")), "no Prediction or no Ship rule"),
+            ("no ship rule", dict(text="\n" + entry(1, body="Prediction (d): x.\n")), "no Prediction or no Ship rule"),
+        ]
+        for name, kwargs, want in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.cite(self.register(**kwargs))
+                status, out, _ = self.check()
+                self.assertEqual(status, 1)
+                self.assertIn(want, out)
+
+    def test_a_registration_that_rewrites_or_adds_elsewhere_fails(self):
+        self.cite(self.register(1))
+        other = self.read(FILE).replace("Status: Registered, not run.", "Status: Run.", 1)
+        self.write(FILE, other + "\n" + entry(2))
+        self.write(INDEX, "- Title 2 (M-02)\n", "a")
+        sha = self.commit("register M-02 and rewrite M-01")
+        self.write(FILE, self.read(FILE).replace("Registered: pending", f"Registered: {sha}"))
+        self.commit("cite")
+        status, out, _ = self.check("M-02")
+        self.assertEqual(status, 1)
+        self.assertIn("rewrites 1 line(s)", out)
+
+    def test_a_commit_that_did_not_touch_the_entry_fails(self):
+        base = self.git("rev-parse", "HEAD")
+        sha = self.register()
+        self.write(FILE, self.read(FILE).replace("Registered: pending", f"Registered: {base}"))
+        self.commit("cite the wrong commit")
+        status, out, _ = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("did not add or change M-01's entry", out)
+        self.assertNotEqual(sha, base)
+
+    def test_a_bad_registered_line_fails(self):
+        self.register()
+        cases = [("pending", "pending", "is `Registered: pending`"), ("no sha", "soon", "has no `Registered: <full sha>`"),
+                 ("not a commit", "a" * 40, "is not a commit here")]
+        for name, value, want in cases:
+            with self.subTest(name):
+                self.write(FILE, self.read(FILE).replace(self.read(FILE).split("Registered: ")[1].split("\n")[0], value))
+                self.commit(name)
+                status, out, _ = self.check()
+                self.assertEqual(status, 1)
+                self.assertIn(want, out)
+
+    def test_a_sha_off_the_branch_fails(self):
+        self.git("checkout", "-q", "-b", "side")
+        side = self.register()
+        self.git("checkout", "-q", "-")
+        self.write(FILE, "\n" + entry(1, side), "a")
+        self.write(INDEX, "- Title 1 (M-01)\n", "a")
+        self.commit("entry on main citing a side commit")
+        status, out, _ = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("is not an ancestor of HEAD", out)
+
+    def test_a_sample_before_the_registration_fails_and_one_after_passes(self):
+        self.write("docs/fixtures/m01_runs.jsonl", "{}\n")
+        self.write("docs/fixtures/m01_heads.json", "[]\n")
+        self.commit("a run before registering, and the heads chosen before it")
+        self.cite(self.register())
+        status, out, _ = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("sample file docs/fixtures/m01_runs.jsonl was added", out)
+        self.assertNotIn("m01_heads", out)
+        self.git("rm", "-q", "docs/fixtures/m01_runs.jsonl")
+        self.commit("drop it")
+        self.write("docs/fixtures/m01_runs.jsonl", "{}\n")
+        self.commit("run again after registering")
+        self.assertEqual(self.check()[0], 1)
+
+    def test_a_sample_after_the_registration_passes(self):
+        self.cite(self.register())
+        self.write("docs/fixtures/m01_runs.jsonl", "{}\n")
+        self.commit("the run")
+        self.assertEqual(self.check()[0], 0)
+
+    def test_a_result_names_its_decision(self):
+        self.cite(self.register())
+        cases = [("result only", "Result (2026-12-17): 3 of 10.\n", "no `Decision:` line"),
+                 ("empty decision", "Result (2026-12-17): 3 of 10.\nDecision: no.\n", "names no decision"),
+                 ("decision only", f"{DECISION}\n", "has a Decision and no Result"),
+                 ("status without result", "", "Status says it ran")]
+        for name, tail, want in cases:
+            with self.subTest(name):
+                text = self.read(FILE)
+                text = text.replace("Status: Registered, not run.", "Status: Run 2026-12-17; below the bar.") \
+                    if name == "status without result" else text
+                self.write(FILE, text.rstrip("\n") + "\n" + tail)
+                self.commit(name)
+                status, out, _ = self.check()
+                self.assertEqual(status, 1)
+                self.assertIn(want, out)
+                self.git("reset", "-q", "--hard", "HEAD~1")
+        self.write(FILE, self.read(FILE).rstrip("\n") + f"\nResult (2026-12-17): 3 of 10.\n{DECISION}\n")
+        self.commit("whole")
+        self.assertEqual(self.check()[0], 0)
+
+    def test_refusals(self):
+        self.register()
+        for name, argv, want in [("not an id", ["check", "58"], "not a measurement id"),
+                                 ("no entry", ["check", "M-09"], "no entry M-09"),
+                                 ("no id", ["check"], "needs an id")]:
+            with self.subTest(name):
+                status, _, err = call("measure", *argv, "--root", str(self.root))
+                self.assertEqual((status, want in err), (2, True))
+
+    def test_json_carries_the_problems(self):
+        self.cite(self.register(beside={"src.py": "x = 1\n"}))
+        _, out, _ = call("measure", "check", "M-01", "--root", str(self.root), "--json")
+        got = json.loads(out)["result"]
+        self.assertEqual(got["id"], "M-01")
+        self.assertTrue(any("src.py" in p for p in got["problems"]))
+
+
+class DiffTests(unittest.TestCase):
+    def test_a_removed_line_that_looks_like_a_header_is_still_a_removal(self):
+        text = ("diff --git a/x.md b/x.md\nindex 1..2 100644\n--- a/x.md\n+++ b/x.md\n@@ -3,2 +3,1 @@\n--- rule\n-b\n+c\n"
+                "diff --git a/new.md b/new.md\nnew file mode 100644\n--- /dev/null\n+++ b/new.md\n@@ -0,0 +1,2 @@\n+a\n+b\n")
+        got = measure.parse_diff(text)
+        self.assertEqual((got["x.md"].removed, got["x.md"].added), (["-- rule", "b"], [(3, "c")]))
+        self.assertEqual((got["new.md"].status, got["new.md"].added), ("new", [(1, "a"), (2, "b")]))
+
+
+class NextTests(Repo):
+    def test_the_next_number_and_its_file(self):
+        self.cite(self.register())
+        status, out, _ = call("measure", "next", "--root", str(self.root))
+        self.assertEqual(status, 0)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "next: M-02")
+        self.assertIn(f"file: {FILE} (room;", lines[1])
+        self.assertIn('section "## [Measurements 1 and after](measurements-01-on.md)": add `- <title> (M-02)`', lines[2])
+
+    def test_a_full_file_needs_a_new_one(self):
+        self.write(FILE, "\n" + entry(1) + "".join(f"line {i}\n" for i in range(262)), "a")
+        self.write(INDEX, "- Title 1 (M-01)\n", "a")
+        self.commit("full")
+        _, out, _ = call("measure", "next", "--root", str(self.root))
+        self.assertIn("next: M-02", out)
+        self.assertIn(f"file: {FOLDER}/measurements-2-on.md (a new file;", out)
+        self.assertIn("a new file adds a section to the index", out)
+        self.assertIn("add `## [Measurements 2 and after](measurements-2-on.md)`", out)
+
+    def test_a_ranged_name_that_runs_past_its_last_entry_is_renamed(self):
+        self.git("mv", FILE, f"{FOLDER}/measurements-01-66.md")
+        self.write(f"{FOLDER}/measurements-01-66.md", "\n" + entry(1) + "".join(f"line {i}\n" for i in range(262)), "a")
+        self.commit("full under a ranged name")
+        _, out, _ = call("measure", "next", "--root", str(self.root))
+        self.assertIn("rename measurements-01-66.md to measurements-1-1.md", out)
+
+    def test_no_entry_at_all_is_refused(self):
+        status, _, err = call("measure", "next", "--root", str(self.root))
+        self.assertEqual((status, "no measurement entry" in err), (2, True))
+
+
+if __name__ == "__main__":
+    unittest.main()

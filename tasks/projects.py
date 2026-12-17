@@ -156,6 +156,8 @@ class Project:
     shadow_readers: Tuple[str, ...] = ()
     approval_rule: Optional[str] = None
     hand_check_blockers: bool = True
+    draft_ready: bool = False
+    light_checks: Tuple[Tuple[str, bool], ...] = ()
     owner: Optional[str] = None
     pr_labels: Tuple[Tuple[str, str], ...] = ()
     pr_modes: Tuple[Tuple[str, str], ...] = ()
@@ -445,6 +447,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    approval_rule=_approval_rule(entry.get("approval_rule"), name),
                    hand_check_blockers=_flag(entry.get("hand_check_blockers", True),
                                              "hand_check_blockers", name),
+                   draft_ready=_drafts(entry, name),
+                   light_checks=_light_checks(entry, name),
                    owner=_login(entry.get("owner"), name),
                    pr_labels=_pr_labels(entry.get("pr_labels"), name),
                    pr_modes=_pr_modes(entry.get("pr_modes"), entry.get("pr_labels"), name),
@@ -550,6 +554,33 @@ def _flag(value, key: str, name: str) -> bool:
     if not isinstance(value, bool):
         raise ProjectError(f"project {name!r}: {key} takes true or false")
     return value
+
+
+def _drafts(entry: dict, name: str) -> bool:
+    """Whether pull requests stay draft until a clean review (ADR-0135); it needs light_checks."""
+    value = entry.get("drafts")
+    if value is None:
+        return False
+    if value != "review_then_ready":
+        raise ProjectError(f"project {name!r}: drafts takes \"review_then_ready\"")
+    if not entry.get("light_checks"):
+        raise ProjectError(f"project {name!r}: drafts needs light_checks, the checks a draft must pass")
+    return True
+
+
+def _light_checks(entry: dict, name: str) -> Tuple[Tuple[str, bool], ...]:
+    """The checks a draft must pass before it is made ready, each a name or {"name", "skipped_ok"}."""
+    out = []
+    for item in entry.get("light_checks", []):
+        if isinstance(item, str):
+            item = {"name": item}
+        extra = set(item) - {"name", "skipped_ok"} if isinstance(item, dict) else {"?"}
+        ok = isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip()
+        if extra or not ok or not isinstance(item.get("skipped_ok", False), bool):
+            raise ProjectError(f"project {name!r}: light_checks takes names or "
+                               "{\"name\", \"skipped_ok\"} objects")
+        out.append((item["name"], item.get("skipped_ok", False)))
+    return tuple(out)
 
 
 def _shadow_readers(entry: dict, name: str) -> Tuple[str, ...]:

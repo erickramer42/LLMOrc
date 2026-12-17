@@ -229,19 +229,27 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     rc.add_argument("--commits", help="commit-subject: the git range to read (default: origin/main..HEAD)")
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
                                         "(a commit on the trunk), check (exit 1 on a vanished item, a reworded one "
-                                        "or a duplicate id or rank); add, rank and snapshot are the coordinator's")
-    rp.add_argument("action", choices=("list", "take", "done", "check", "add", "rank", "snapshot"))
-    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank)")
+                                        "or a duplicate id or rank); add, intake, rank and snapshot are the coordinator's")
+    rp.add_argument("action", choices=("list", "take", "done", "check", "add", "intake", "rank", "snapshot"))
+    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank; intake: default from the title)")
     rp.add_argument("--lane", help="take: the lane taking the item")
     rp.add_argument("--sha", help="done: the landed commit, on the trunk")
     rp.add_argument("--state", choices=("open", "doing", "done", "all"), help="list: only items in this state")
-    rp.add_argument("--title", help="add: the item's one-line title")
-    rp.add_argument("--rank", type=int, help="add, rank: the item's place; others at or after it move down one")
-    rp.add_argument("--size", help="add: S, S-M, M, M-L or L")
-    rp.add_argument("--tags", default="", help="add: comma-separated tags")
-    rp.add_argument("--detail", help="add: the item's longer text")
-    rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, rank, snapshot)")
+    rp.add_argument("--title", help="add, intake: the item's one-line title")
+    rp.add_argument("--rank", type=int, help="add, rank, intake: the item's place; others at or after it move down one "
+                                             "(intake: default last)")
+    rp.add_argument("--size", help="add, intake: S, S-M, M, M-L or L")
+    rp.add_argument("--tags", default="", help="add, intake: comma-separated tags")
+    rp.add_argument("--detail", help="add, intake: the item's longer text")
+    rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, intake, rank, snapshot)")
     rp.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ms = sub.add_parser("measure", help="The measurement playbook: next names the next M-NN, the file with room for its "
+                                         "entry and the index section to add to; check M-NN verifies the registration "
+                                         "commit holds only that entry and its index bullet, that a sample file does "
+                                         "not predate it and that a result names its decision; exit 1 on a problem")
+    ms.add_argument("action", choices=("next", "check"))
+    ms.add_argument("id", nargs="?", help="check: the entry, such as M-58")
+    ms.add_argument("--root", help="the checkout to read (default: the current folder)")
     st = sub.add_parser("start", help="The first command of a session: where this checkout stands, stale claims in the "
                                       "project's notes (shas, branches, pull requests, paths), a smoke run and the "
                                       "health verdict; exit 0 OK, 1 WARN, 2 FAIL")
@@ -253,6 +261,16 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     dc.add_argument("paths", nargs="*", help="only these docs or folders, relative to the project root")
     dc.add_argument("--project", help="the projects.json project (default: the one whose root is this directory)")
     dc.add_argument("--root", help="check this checkout (a worktree) instead of the project's root")
+    ft = sub.add_parser("features", help="The project's feature index read from a git ref with no model: each feature "
+                                         "(command or page), its user-facing entry point, files, tests and docs; "
+                                         "--write stores it, --check exits 1 when the stored index is stale against the ref")
+    ft.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ft.add_argument("--ref", default="origin/main", help="the ref whose tree is read, never fetched (default: origin/main)")
+    ft.add_argument("--root", help="read this clone instead of the project's root")
+    ft.add_argument("--file", metavar="FILE", help="the stored index (default: features/<project>.json beside the records)")
+    ft.add_argument("--write", action="store_true", help="store the index as JSON")
+    ft.add_argument("--check", action="store_true", help="exit 1 when the stored index differs from the ref's tree")
+    ft.add_argument("--touching", nargs="+", metavar="PATH", help="print the features whose files or core files include these paths, own files first")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "

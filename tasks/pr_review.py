@@ -37,6 +37,7 @@ DELTA_WHOLE = "every changed file (the read was a delta)"
 CHECKS_POLL_S = 30.0
 WORKTREE = "board-pr{n}-{head}"
 FRESH_READS = 2
+DRAFT_REASON = "this pull request is a draft, and it is approved after it is ready for review."
 MERGE_FIELDS = ("allow_merge_commit", "allow_rebase_merge", "squash_merge_commit_title",
                 "squash_merge_commit_message")
 SQUASH_MESSAGES_WITHOUT_COMMITS = ("PR_BODY", "BLANK")
@@ -181,6 +182,8 @@ def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
         return f"posted: REQUEST_CHANGES at {head[:12]}, refused text in {where} after the approval"
     if not hold:
         return None
+    if gh.pull(number)["draft"]:
+        return f"blocked: #{number} is a draft, which gets no approval, so none is posted again"
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
         raise NotGreen(head, got)
@@ -731,7 +734,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if read_by_hand is not None:
         pr_rules.refuse_hand_read(bool(labels), view, event == APPROVE, event, why, unnamed)
     event, why, escalated = _escalated(board, proj.github, number, record,
-                                       *_lowered(event, why, comment))
+                                       *_lowered(event, why, comment, pull["draft"]))
     _known_readers(proj, number, view)
     note = check_attribution(gh, proj, number) if event == APPROVE else ""
     if event == APPROVE and require_checks:
@@ -765,8 +768,16 @@ def _at_head(board: Board, proj: Project, gh: GitHub, number: int) -> Tuple[dict
     return pull, path, json.loads(path.read_text(encoding="utf-8"))
 
 
-def _lowered(event: str, why: str, comment: Optional[str]) -> Tuple[str, str]:
-    """A comment reason turns an APPROVE into a COMMENT that states it."""
+def draft_clean(review: Optional[dict]) -> bool:
+    """Whether the review is the COMMENT a draft's would-be APPROVE became."""
+    return bool(review) and review["event"] == COMMENT and DRAFT_REASON in review["body"]
+
+
+def _lowered(event: str, why: str, comment: Optional[str],
+             draft: bool = False) -> Tuple[str, str]:
+    """A comment reason turns an APPROVE into a COMMENT that states it; a draft gets no APPROVE."""
+    if comment is None and draft and event == APPROVE:
+        comment = DRAFT_REASON
     if comment is None:
         return event, why
     return (COMMENT if event == APPROVE else event,

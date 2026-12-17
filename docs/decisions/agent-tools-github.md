@@ -143,3 +143,31 @@ A waiter exists only when a session registers one after a push (ADR-0013), so a 
 - **Why not the webhook alone.** The event carries a branch, a commit and the shared GitHub login, and a lane file names a lane, not the session's inbox file; mapping the event to a lane would need a second record of each lane's inbox that only the session has. The session registering at dispatch writes nothing to GitHub and leaves no guess in the code. A dispatch with no waiter is as before.
 
 A test pins that an older dispatch run, push runs at the commit and a newer commit's waiter leave the waiter waiting, that the dispatched run's result goes once, and that the CLI flag writes the field.
+
+## ADR-0134: A Project Can Get One Inbox Line for Each Finished Workflow Run of Its Repository, From the Webhook
+
+Status: Accepted
+Date: 2026-12-16
+
+A lane's push waiter (ADR-0013) and the pull request registration (ADR-0085) both need an open pull request or a session that registered, so the CI of a lane branch in this repository finished with nobody told. The webhook receiver already verifies, dedupes by delivery and writes to a project's inbox; a project that sets `"ci_line": true` under its `notify` entry (beside `inbox_file`) uses it for this one job, and a project without the flag routes as before.
+
+- **Route.** Such a project's listener reads only a `workflow_run` event with action `completed` (`gh_webhook.route(..., line_only=True)`); every other event, a run with no conclusion or commit, and a canceled or stale run are ignored, so the delivery is answered 200 `ignored`. The hooks of ADR-0085 do not run for it: no `main_ci` or `pr_ci` pass, no registration.
+- **The line** is `CI <run id> <branch>@<sha 12>: green` for a success, neutral or skipped conclusion and `... : red (<conclusion>): <job>, step <step>` otherwise, the job the first with conclusion `failure` (else the first listed) and the step its first failed one, from one jobs read (`red_jobs`); a read that fails is `jobs unread`, the line still sent. It goes to the project's `notify.inbox_file` through `pr_notify.note`.
+- **Dedupe** is by run id and attempt, kept in `<project>.noted.json` as `ci-line run <id> attempt <n>`: a second delivery of a run asks GitHub nothing and sends nothing, and a rerun's attempt is a new line. A line sent to a closed pipe is logged `notify: ... unsent` and not retried (a delivery's id is kept once its hook ran).
+- **Service.** `gh-webhook-service --project <name> --port <free port>` supervises a second listener and a forwarder for the project's repository on its own port, secret and state files (`<name>.webhook*`), so another project's service is not touched; the forwarder of a line project asks GitHub for `workflow_run` only.
+
+Tests pin the route and the dispatch of a green, a red, a canceled and a foreign-repository run, the once-per-run dedupe, the step named, and the forwarder's events.
+
+## ADR-0135: A Project's Pull Requests Stay Draft Until a Review at the Head Holds Nothing
+
+Status: Accepted
+Date: 2026-12-16
+
+Each review-fix push supersedes the CI run in flight, so a project whose full CI takes most of an hour loses most of its runs to cancellation while the review rounds go on. A project that sets `"drafts": "review_then_ready"` (it must also set `light_checks`) has pr-watch review its draft pull requests and make one ready once a review at the head holds nothing; the approval then comes from the existing approve-at-green on the full CI of the ready pull request. Without the flag a draft is skipped as before.
+
+- **A draft is read, never approved.** `pr_review.review` turns an APPROVE of a draft into a COMMENT that says so (`DRAFT_REASON`), without waiting on checks, and `reapprove` refuses a draft, so no path posts an APPROVE on one. A blocker still posts REQUEST_CHANGES, and a blocker with no hand check waits as ever.
+- **Ready.** `pr_ready.step` runs on a draft whose review at its head is that COMMENT, with no hand hold and no `pr_holds` entry; open concerns do not block. It checks the zero-writes switch (ADR-0103) first, then reads the head's checks: nothing failed or canceled (a pre-runner cancel excused by `unrun_cancels` aside) and nothing pending, and every `light_checks` entry present and passed. An entry is a name or `{"name", "skipped_ok": true}`; a skipped or neutral light check passes only with `skipped_ok` (a check a docs-only change skips), and every other check, a CodeQL run for one, only has to not be red or pending. It then fetches the pull request again, requires it open, still draft and at the same head, and calls `GitHub.ready` (the `markPullRequestReadyForReview` mutation, which reads the answer back). The move is recorded as `made_ready` in the head's record and made once; pr-watch never returns a pull request to draft.
+- **Fail closed.** A failed read of the checks or the pull request, an unknown or missing light check, a hold, a stale head, a stopped switch or a mutation GitHub did not take is no ready, named in the pass's line; the next pass tries again.
+- **After ready.** A pull request out of draft sets the draft COMMENT aside (kept in `earlier`) and the read at the head is reviewed again by the ordinary rules, so a green full CI gets its APPROVE and the owner merges it.
+
+Tests pin the draft read and COMMENT, the ready at no hold, no ready for a blocker, a hand hold, a stopped switch, a stale head, a missing, red, skipped and pending check, the once-only move, a mutation GitHub refuses, the APPROVE after ready, and the config checks.

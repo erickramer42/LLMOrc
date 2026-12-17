@@ -12,10 +12,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from tasks import gh_webhook, pr_ci, pr_review, pr_service
+from tasks import gh_webhook, pr_ci, pr_notify, pr_review, pr_service
 from tasks.board import Board, TaskError
 
 EVENTS = "workflow_run,check_suite,pull_request,pull_request_review,push"
+LINE_EVENTS = "workflow_run"
 BACKOFF_FIRST = 5
 BACKOFF_MAX = 300
 STEADY = 120
@@ -199,7 +200,8 @@ class Supervisor:
 def children(board: Board, project: str, github: str, port: int, key: str, gh: str) -> List[Child]:
     base = dict(os.environ, NO_COLOR="1")
     listener = [sys.executable, str(RUN_TASKS), "gh-webhook", "--project", project, "--port", str(port)]
-    forward = [gh, "webhook", "forward", f"--events={EVENTS}", f"--repo={github}",
+    events = LINE_EVENTS if pr_notify.ci_line_on(board, project) else EVENTS
+    forward = [gh, "webhook", "forward", f"--events={events}", f"--repo={github}",
                f"--url=http://{gh_webhook.HOST}:{port}/", f"--secret={key}"]
     return [Child(LISTENER, listener, dict(base, **{gh_webhook.SECRET_VAR: key}),
                   _file(board, project, "webhook_listener.out")),

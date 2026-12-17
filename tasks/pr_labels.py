@@ -5,7 +5,7 @@ from functools import partial
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from tasks import pr_review
+from tasks import pr_ready, pr_review
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
 from tasks.projects import PR_LABEL_ACTIONS, Project, ProjectError
@@ -58,7 +58,7 @@ def _reread(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int,
     number, head = pull["number"], pull["head"]
     if number in held:
         return f"no read: held ({held[number]}); release it first"
-    if pull["draft"] and not drafts:
+    if pr_ready.skips(proj, pull, drafts):
         return "no read: a draft, which pr-watch skips"
     try:
         proj.resolve(head)

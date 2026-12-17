@@ -382,6 +382,22 @@ class GitHub:
                          {"commit_id": commit, "event": event, "body": body})
         return (data or {}).get("id")
 
+    def ready(self, number: int) -> None:
+        """Takes the pull request out of draft; raises unless GitHub says it is no longer a draft."""
+        stop_writes.check("github ready", repo=self.repo)
+        node = (self._api(f"pulls/{number}") or {}).get("node_id")
+        if not node:
+            raise TaskError(f"GitHub gave no node id for #{number}")
+        query = ("mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) "
+                 "{ pullRequest { isDraft } } }")
+        out = self._gh(["graphql", "-f", f"query={query}", "-f", f"id={node}"],
+                       f"graphql mark #{number} ready")
+        data = json.loads(out.decode("utf-8") or "null") or {}
+        marked = ((data.get("data") or {}).get("markPullRequestReadyForReview") or {}).get(
+            "pullRequest") or {}
+        if marked.get("isDraft") is not False:
+            raise TaskError(f"GitHub did not take #{number} out of draft")
+
     def reviews(self, number: int) -> List[dict]:
         """Every review on the pull request, as GitHub lists them."""
         out, page = [], 1
