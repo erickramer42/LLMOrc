@@ -120,20 +120,22 @@ def _call(argv: List[str], user: str, tree: Path, timeout_s: float, env: dict) -
 
 def cli_worker(proj: Project, head: str, subject: str, diff: str, *,
                command: Optional[Tuple[str, ...]] = None, pass_hosts: Optional[str] = None,
-               timeout_s: float = WORKER_TIMEOUT_S) -> dict:
+               timeout_s: float = WORKER_TIMEOUT_S, instructions: str = INSTRUCTIONS,
+               probe_file: str = PROBE, preface: str = "") -> dict:
     """{probe, cost_usd, turns, result, error?}: one call of the setting's command (holding
-    {system_file}) in a worktree made at the head and removed after; probe is the text of
-    PROBE it left, else None. With no command set, no call."""
+    {system_file}, which gets instructions) in a worktree made at the head and removed after;
+    probe is the text of probe_file it left, else None; preface comes before the message. With no
+    command set, no call."""
     command = tuple(config.VERIFY_COMMAND) if command is None else command
     if not command:
         return {"probe": None, "cost_usd": None, "error": "no worker command: LLMORCH_VERIFY_COMMAND is unset"}
     env = worker_env(config.VERIFY_PASS_HOSTS if pass_hosts is None else pass_hosts)
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8", newline="") as t:
-        t.write(INSTRUCTIONS)
+        t.write(instructions)
     try:
         with repro_runner.worktree(proj, head) as (_, tree):
-            obj = _call(_argv(command, t.name), message(subject, diff), tree, timeout_s, env)
-            probe_path = tree / PROBE
+            obj = _call(_argv(command, t.name), preface + message(subject, diff), tree, timeout_s, env)
+            probe_path = tree / probe_file
             probe = probe_path.read_text(encoding="utf-8", errors="replace") if probe_path.is_file() else None
     finally:
         Path(t.name).unlink(missing_ok=True)

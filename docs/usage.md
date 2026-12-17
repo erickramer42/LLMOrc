@@ -296,6 +296,7 @@ python -m eval_harness.m40_replay --repo <clone> --tasks <board tasks dir>   # t
 python -m eval_harness.gates_replay <records> --labels <labels> --repo <clone> [--vote m/k]   # the blocker gates over labeled corpus v2 records, no model
 python -m eval_harness.shadow_score --labels <labels> [--records <dir>] [--board <dir>]   # the hosted check and its shadow routes against blind labels, no model
 python -m eval_harness.m58_heads --ref <sha>; python -m eval_harness.m58_verify run|score --out <runs.jsonl> [--worktrees <dir>] [--dry-run] [--labels <file>]   # the 58th's heads (no model) and the verifier at each of them (run calls the model; score and --dry-run do not)
+python -m eval_harness.m62_repro run|score --out <runs.jsonl> [--worktrees <dir>] [--dry-run] [--labels <file>]   # the 62nd: a worker's repro of each buggy head's first known bug, run at the head and at the fix (run calls the model; score and --dry-run do not)
 python -m eval_harness.m60_replay run --dry-run|--go --max-usd <usd> [--reader light|lumo] [--class standard|labeled]; python -m eval_harness.m60_replay score [--reader light|lumo]   # the 60th's replay of stored heads: --dry-run lists heads, reads and cost and posts nothing; --go posts shadow reads that post no review and answers the light model's; score matches, counts escape-linked misses and applies the ship rule
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
 ```
