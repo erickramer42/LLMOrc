@@ -257,7 +257,7 @@ rule, rarely carry these tells.
 
 ## M-60: Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers
 
-Status: Registered 2026-12-16; no sample is run until the cost below is approved.
+Status: Run 2026-12-16 for `standard` with the light model; not allowed (2 of 23 valid blockers recovered). `labeled` and Lumo are not run.
 Registered: 79d9b7ffd04fbf89dda957fe8445956f173a04ec
 
 Question: does a cheaper reader find the valid blockers that the stored reads of Havne's heads found, so that the router
@@ -288,8 +288,13 @@ Ship rule: a reader is allowed for a class when the class has at least 20 valid 
 separate decision to give the router an `on` mode for that class and reader; it turns nothing on. The classes with too few
 blockers wait for the shadow table to fill and a wider registration.
 
-Cost (an estimate from the pool ledger, to be approved before the first read): the light model at the ledger's mean per read by class, with
-the strong model's recorded cost for these heads ($24.90 for the 19 `standard` heads, $60.80 for the 23 `labeled` heads) scaled by
-the cells' light to strong ratio of 0.57: `standard` 19 heads and 10 controls about $29, `labeled` 23 heads and 10 controls about $50,
-together about $80, more than one day's pool cap, so a run goes class by class on separate days. Lumo costs the pool nothing; the
-read harness is built and committed before any read.
+Result (2026-12-16, `standard` only, the light model, `eval_harness/m60_replay.py run` then `score --reader light`): 29 heads (19 with a valid
+blocker, 10 controls), 23 valid blockers, 29 reads posted, 23 answered and 6 failed with "the reply has no items list" (5 of the 23 valid blockers are on
+those heads, counted as misses). The light model recovered 2 of 23 (8.7%; 2 of the 18 on the answered heads); 9 valid blockers are
+escape-linked and 8 of them are missed. The 23 answered reads hold 4 blockers, 32 concerns and 3 unverified items; 2 blockers match no original one
+(`app/bluetoothdevices.cpp` on #250, `docs/ci.md` on control #227), unlabeled. The replay cost $29.25 (dry run $31.19, registered about $29), failed reads included. Caveats: 5 of the 29 originals were split reads and the replay reads
+each whole; 13 heads' costs in the estimate were class means for want of a pool ledger row; 15 of the 19 valid heads were read by the strong pool model.
+Against the prediction: 60% to 80% is far above 8.7%; "1 or more escape-linked misses" holds.
+
+Decision: the light model is not allowed in `standard`; the router stays on today's rule there. Retrying the 6 failed reads cannot change this (at
+most 7 of 23 would be recovered). `labeled` and Lumo are not run; each needs its own go.
