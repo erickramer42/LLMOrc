@@ -29,7 +29,7 @@ second halves. Otherwise it stays off and the ADR records why. No spend beyond t
 ## M-62: A Written Repro of a Stated Blocker, on This Repository's Own Bugs, Pilot
 
 Status: Registered 2026-12-16, not run.
-Registered: pending
+Registered: 659e51e693b75ab617bcf546d29b2efd284fb230
 
 Question: told a blocker's claim, can a worker write one test that fails at the head because of that defect and passes once it is
 fixed? [M-58](measurements-55-60.md#m-58-an-executable-verifier-on-this-repositorys-own-bugs-pilot) found 0 of 10 buggy heads failed
