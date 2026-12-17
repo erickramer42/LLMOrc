@@ -139,7 +139,7 @@ def walked(records: List[dict], tasks: List[dict]) -> Tuple[List[dict], int]:
         recs.sort(key=lambda r: (r["review"]["posted_utc"], r.get("round", 0)))
         found: dict = {}
         unmatched += _walk(recs, findings, found)
-        out += [{"pr": pr, "file": k[0], **v} for k, v in found.items()]
+        out += [{"pr": pr, "file": k[0], "quote": k[1], **v} for k, v in found.items()]
     return out, unmatched
 
 

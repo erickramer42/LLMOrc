@@ -243,8 +243,8 @@ class DataTests(unittest.TestCase):
         rows, _ = pr_scorecard.walked([json.loads(p.read_text(encoding="utf-8"))
                                        for p in sorted((self.root / "pr_reviews").glob("o__demo_pr1_*"))],
                                       pr_scorecard.board_tasks(self.board, "demo"))
-        self.assertEqual((rows[0]["found_by"], rows[0]["task_id"], rows[0]["state"]),
-                         ("t1", "t2", "dropped_at_later_head"))
+        self.assertEqual((rows[0]["found_by"], rows[0]["task_id"], rows[0]["state"], rows[0]["quote"]),
+                         ("t1", "t2", "dropped_at_later_head", "q0"))
 
     def test_a_blocker_first_seen_in_a_refutation_is_credited_to_that_read(self):
         rec = record(4, H4, "t9", "APPROVE", "2026-12-03T13:30:00Z")
