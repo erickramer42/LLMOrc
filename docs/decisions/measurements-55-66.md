@@ -258,7 +258,7 @@ rule, rarely carry these tells.
 ## M-60: Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers
 
 Status: Registered 2026-12-16; no sample is run until the cost below is approved.
-Registered: pending
+Registered: 79d9b7ffd04fbf89dda957fe8445956f173a04ec
 
 Question: does a cheaper reader find the valid blockers that the stored reads of Havne's heads found, so that the router
 (ADR-0128) may send a class to it? The observed cells cannot say: within a class the pool's strong model reads the strong paths, so
