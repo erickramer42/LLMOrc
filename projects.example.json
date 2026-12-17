@@ -34,6 +34,7 @@
       "follow_up_paths": ["docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**"],
       "test_paths": ["tests/**", "test/**"],
       "notify": {"inbox_file": "~/.llmorch/example-session.inbox.json"},
+      "coordination": {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "../example-state", "deny_file": "local/coordination-deny.json", "role_env": "LANE_ROLE", "replaces": ["[.]claude/hooks/"], "board": {"file": "coordination.md", "allowed": ["coordination.md", "roadmap.md", "sweeps/*-last.txt"], "status_column": "Status", "max_lines": {"coordination.md": 40}, "max_bytes": 1000000, "file_bytes": {"coordination.md": 6000}}},
       "watch_task": "llmorch pr-watch example",
       "tribunal_task": "llmorch tribunal-worker example",
       "pool": {"command": ["<model-cli>", "<no-tools and json-output flags>", "--model", "{model}"],

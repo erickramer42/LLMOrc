@@ -1,5 +1,6 @@
 """pr-watch as a scheduled job (ADR-0013): one locked pass, a rotating log and a health file."""
 
+import faulthandler
 import json
 import os
 import re
@@ -23,6 +24,7 @@ else:
 LOG_BYTES = 1_000_000
 LOG_KEEP = 5
 STALE_MINUTES = 20
+STACKS_AFTER_S = 900.0
 ERRORS_IN_A_ROW = 3
 EXPIRY_DAYS = 7
 OK, ERROR, TOKEN_MISSING, TOKEN_REJECTED = "ok", "error", "token_missing", "token_rejected"
@@ -40,12 +42,26 @@ class Paths(NamedTuple):
     lock: Path
     log: Path
     health: Path
+    stacks: Path
 
 
 def paths(board: Board, project: str) -> Paths:
     folder = board.dir.parent / "pr_watch"
     return Paths(folder / f"{project}.lock", folder / f"{project}.log",
-                 folder / f"{project}.health.json")
+                 folder / f"{project}.health.json", folder / f"{project}.stacks.txt")
+
+
+@contextmanager
+def stacks_after(path: Path, seconds: float) -> Iterator[None]:
+    """Appends every thread's stack to the file each `seconds` the block runs past,
+    so a pass that hangs names the call it waits in (ADR-0106)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as handle:
+        faulthandler.dump_traceback_later(seconds, repeat=True, file=handle)
+        try:
+            yield
+        finally:
+            faulthandler.cancel_dump_traceback_later()
 
 
 @contextmanager
@@ -240,17 +256,19 @@ def _pool_budget(board: Board, project: str, prior: dict,
 
 def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitHub] = None,
              secret: Optional[str] = None, now: Callable[[], datetime] = datetime.now,
-             log_bytes: int = LOG_BYTES, log_keep: int = LOG_KEEP) -> dict:
+             log_bytes: int = LOG_BYTES, log_keep: int = LOG_KEEP,
+             stacks_after_s: float = STACKS_AFTER_S) -> dict:
     """One pr-watch pass under the project's lock, logged, with the health file
     rewritten; raises Busy when another pass is running. The log names
     each task of the project finished since the last pass's cursor and each
     step's lines, each logged as it is made, then each open read waiting
     for a claim, the pool's budget once its stage
     changes past the warning share, each action turned red (pr_actions), then
-    each pull request sent to the project's session (pr_notify)."""
+    each pull request sent to the project's session (pr_notify). A pass past
+    stacks_after_s appends its stacks to the stacks file."""
     where = paths(board, project)
     secret = token() if secret is None else secret
-    with lock(where.lock):
+    with lock(where.lock), stacks_after(where.stacks, stacks_after_s):
         started = _stamp(now)
         prior = read_health(where.health) or {}
         running = {"pid": os.getpid(), "started": started}

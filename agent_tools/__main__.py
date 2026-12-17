@@ -36,6 +36,7 @@ from agent_tools import (  # noqa: E402
     measure,
     moves,
     mutants,
+    mutate_changed,
     ninja_state,
     open_claims,
     precheck,
@@ -740,15 +741,18 @@ def precheck_command(args) -> int:
         repo = args.repo or precheck.checkout_here(proj.root, proj.github or "")
         if args.install_hook:
             return _install_hook(args, repo, proj.name)
-        compile_db = args.compile_db or (lane_config.precheck(proj).get("compile_db", "") if proj else "")
+        section = lane_config.precheck(proj) if proj else {}
+        compile_db = args.compile_db or section.get("compile_db", "")
+        test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
         if args.pre_push:
             with lane_status.marked(repo, "push", ""):
-                status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db)
+                status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
+                                                       test_paths=test_paths)
             print("\n".join([f"repo: {shown}"] + lines))
             return status
         with lane_status.marked(repo, "range", args.range):
-            results = precheck.check(repo, args.range, compile_db=compile_db)
+            results = precheck.check(repo, args.range, compile_db=compile_db, test_paths=test_paths)
             results += open_claims.precheck_results(repo, args.range, proj.github if proj else repo)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)
@@ -822,7 +826,7 @@ def dispatch(args) -> int:
             "flake-history": flake_history_command, "restack": restack_command,
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
-            "precheck": precheck_command, "pre-land": lambda a: preland.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
+            "precheck": precheck_command, "pre-land": lambda a: preland.main(a, _lane_project), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
             "round": round_command, "turn": turn_command, "health": health_command,
             "rules-map": rules_map.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "features": features.main,

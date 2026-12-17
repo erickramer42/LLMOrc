@@ -135,7 +135,9 @@ def judge(w: dict, runs: List[dict], now: datetime) -> Tuple[str, List[dict]]:
     after it registered; green or red once the newest run of each workflow
     at its commit (only its run_id when given; for a dispatch waiter only the
     workflow_dispatch runs created up to DISPATCH_LEAD_S before it registered
-    or after, never superseded) finished; stale after WAIT_HOURS without that."""
+    or after, never superseded, and once one exists the newest run of each
+    workflow of any other event at the commit too) finished; stale after
+    WAIT_HOURS without that."""
     ours = [r.get("created_at") or "" for r in runs if r.get("head_sha") == w["sha"]]
     if not w.get("dispatch") and ours and any(r.get("head_sha") != w["sha"]
                     and (r.get("created_at") or "") > max(ours + [w["registered_utc"]])
@@ -143,11 +145,14 @@ def judge(w: dict, runs: List[dict], now: datetime) -> Tuple[str, List[dict]]:
         return SUPERSEDED, []
     since = _registered(w)
     floor = _stamp(since - timedelta(seconds=DISPATCH_LEAD_S))
-    mine = [r for r in runs if r.get("head_sha") == w["sha"]
-            and ("run_id" not in w or r.get("id") == w["run_id"])
+    at = [r for r in runs if r.get("head_sha") == w["sha"]]
+    mine = [r for r in at if ("run_id" not in w or r.get("id") == w["run_id"])
             and (not w.get("dispatch") or (r.get("event") == DISPATCH
                                            and (r.get("created_at") or "") >= floor))]
-    newest = sorted(newest_workflow_runs(mine).values(), key=lambda r: r.get("id") or 0)
+    newest = list(newest_workflow_runs(mine).values())
+    if w.get("dispatch") and newest:
+        newest += newest_workflow_runs([r for r in at if r.get("event") != DISPATCH]).values()
+    newest.sort(key=lambda r: r.get("id") or 0)
     if newest and all(r.get("status") == "completed" for r in newest):
         red = any(r.get("conclusion") not in PASSED_CHECKS for r in newest)
         return (RED if red else GREEN), newest

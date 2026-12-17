@@ -1,0 +1,231 @@
+import json
+import os
+import stat
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from plugin.hooks import ci_inbox, state_check
+from tasks import projects
+from tests.coord_support import CoordCase, run_hook
+
+BLOCK = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "board": {
+    "allowed": ["coordination.md", "roadmap.md", "sweeps/test-metrics.csv", "sweeps/*-last.txt", "view-fixtures/*.py",
+                "run-settings/conditions.json", "run-settings/Havne/*.ini", "run-settings/plugins/store.json"],
+    "max_lines": {"coordination.md": 5}, "max_bytes": 100, "file_bytes": {"coordination.md": 30}}}
+
+
+class StateCheckTests(CoordCase):
+
+    def setUp(self):
+        super().setUp()
+        self.configure(BLOCK)
+
+    def problems(self):
+        rule = projects.load_project("demo", self.projects).coordination
+        return state_check.problems(self.state, rule)
+
+    def put(self, rel, text="x"):
+        path = self.state / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_a_tree_inside_its_globs_has_no_problems_nested_folders_included(self):
+        for rel in ("coordination.md", "roadmap.md", "sweeps/test-metrics.csv", "sweeps/a-last.txt",
+                    "view-fixtures/make_a.py", "run-settings/conditions.json", "run-settings/Havne/Havne.ini",
+                    "run-settings/plugins/store.json"):
+            self.put(rel)
+        self.put(".git/config")
+        self.assertEqual(self.problems(), [])
+
+    def test_each_stray_file_or_folder_is_a_problem_that_names_the_fix(self):
+        for rel, expect in [
+            ("notes.md", "notes.md: not an allowed name"),
+            ("a.log", "a.log: a log"),
+            ("sweeps/a.log", "sweeps/a.log: a log"),
+            ("sweeps/raw.txt", "sweeps/raw.txt: not an allowed name"),
+            ("sweeps/deep/a-last.txt", "sweeps/deep/: not allowed here"),
+            ("other/a.csv", "other/: not allowed here"),
+            ("view-fixtures/a.md", "view-fixtures/a.md: not an allowed name"),
+            ("run-settings/Havne/Havne.json", "run-settings/Havne/Havne.json: not an allowed name"),
+            ("run-settings/plugins/other.json", "run-settings/plugins/other.json: not an allowed name"),
+            ("run-settings/x/store.json", "run-settings/x/: not allowed here"),
+        ]:
+            with self.subTest(rel):
+                self.put(rel)
+                found = self.problems()
+                self.assertTrue(any(p.startswith(expect) and "raw output and logs go outside" in p for p in found), found)
+                (self.state / rel).unlink()
+                for d in sorted((p for p in self.state.rglob("*") if p.is_dir()), reverse=True):
+                    if not any(d.iterdir()):
+                        d.rmdir()
+
+    def test_a_file_has_its_own_byte_cap_else_the_default_and_a_board_its_line_cap(self):
+        self.put("roadmap.md", "x" * 101)
+        self.assertIn("roadmap.md: over 100 bytes", self.problems()[0])
+        self.put("roadmap.md", "x" * 100)
+        self.assertEqual(self.problems(), [])
+        self.put("coordination.md", "x" * 31)
+        self.assertIn("coordination.md: over 30 bytes", self.problems()[0])
+        self.put("coordination.md", "a\n" * 6)
+        self.assertIn("coordination.md: over 5 lines (replace, never append)", self.problems()[0])
+        self.put("coordination.md", "a\n" * 5)
+        self.assertEqual(self.problems(), [])
+
+    def run_mode(self, *flags, data=None):
+        return run_hook(state_check, self.argv() + list(flags), data)
+
+    def test_the_modes_report_the_same_problems_with_their_own_exit_codes(self):
+        self.put("notes.md")
+        inside = {"tool_input": {"file_path": str(self.state / "notes.md")}}
+        outside = {"tool_input": {"file_path": str(self.tmp / "src.py")}}
+        self.assertEqual(self.run_mode()[0], 1)
+        self.assertIn("over its allowlist", self.run_mode()[2])
+        code, out, _ = self.run_mode("--session")
+        self.assertEqual(code, 0)
+        self.assertIn("notes.md: not an allowed name", out)
+        self.assertEqual(self.run_mode("--hook", data=inside)[0], 2)
+        self.assertEqual(self.run_mode("--hook", data=outside)[0], 0)
+        self.assertEqual(self.run_mode("--hook", data={})[0], 0)
+        self.assertEqual(self.run_mode("--hook", data={"tool_input": "x"})[0], 0)
+
+    def test_a_missing_state_folder_is_a_failure_only_when_run_by_hand(self):
+        self.state.rmdir()
+        self.assertEqual(self.run_mode()[0], 2)
+        self.assertIn("coordination.state_dir", self.run_mode()[2])
+        self.assertEqual(self.run_mode("--session")[0], 0)
+        self.assertEqual(self.run_mode("--hook", data={})[0], 0)
+
+    def test_a_config_that_cannot_be_read_is_reported_without_failing_a_session(self):
+        self.configure(None)
+        code, out, _ = self.run_mode("--session")
+        self.assertEqual(code, 0)
+        self.assertIn("no coordination block", out)
+        self.assertEqual(self.run_mode()[0], 2)
+
+
+class CiInboxTests(CoordCase):
+    ENV = {"CLAUDE_CODE_MESSAGING_SOCKET": "sock-a", "CLAUDE_CODE_MESSAGING_TOKEN": "tok-a"}
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.tmp / "home"
+        self.shared = self.tmp / "shared" / "box.json"
+        self.envfile = self.tmp / "env.sh"
+
+    def block(self, **extra):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", **extra},
+                       notify={"inbox_file": str(self.shared)})
+
+    def run_as(self, env=None, session="s1"):
+        env = {**self.ENV, "CLAUDE_ENV_FILE": str(self.envfile), **(env or {})}
+        return run_hook(ci_inbox, self.argv(), {"session_id": session}, environ=env, home=self.home)
+
+    def saved(self, path):
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def mine(self, session="s1"):
+        return self.home / ".claude" / "demo-inbox" / f"{session}.json"
+
+    def test_every_session_gets_its_own_inbox_and_its_path_is_exported(self):
+        self.block(role_env="LANE_ROLE")
+        self.assertEqual(self.run_as(session="a/b c")[::2], (0, ""))
+        self.assertEqual(self.saved(self.mine("a_b_c"))["socket"], "sock-a")
+        self.assertEqual(self.envfile.read_text(encoding="utf-8"),
+                         "export DEMO_INBOX='" + str(self.mine("a_b_c")).replace(chr(92), "/") + "'\n")
+
+    def test_only_the_coordinators_session_writes_the_shared_inbox_when_a_role_is_set(self):
+        self.block(role_env="LANE_ROLE")
+        self.run_as({"LANE_ROLE": "lane3", "CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="lane")
+        self.assertFalse(self.shared.exists())
+        self.run_as({"LANE_ROLE": "lane1"}, session="boss")
+        self.assertEqual(self.saved(self.shared)["socket"], "sock-a")
+        self.run_as({"LANE_ROLE": "lane3", "CLAUDE_CODE_MESSAGING_SOCKET": "sock-b", "CLAUDE_CODE_MESSAGING_TOKEN": "tok-b"}, session="lane")
+        self.assertEqual(self.saved(self.shared)["socket"], "sock-a")
+        self.assertEqual(self.saved(self.mine("lane"))["token"], "tok-b")
+
+    def test_the_session_holding_the_saved_pipe_refreshes_it_without_the_role(self):
+        self.block(role_env="LANE_ROLE", role_value="boss")
+        self.run_as({"LANE_ROLE": "boss"})
+        self.run_as({"CLAUDE_CODE_MESSAGING_TOKEN": "tok-new"}, session="again")
+        self.assertEqual(self.saved(self.shared)["token"], "tok-new")
+
+    def test_with_no_role_a_session_never_takes_an_inbox_another_session_holds(self):
+        self.block()
+        self.run_as()
+        self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="other")
+        self.assertEqual(self.saved(self.shared)["socket"], "sock-a")
+
+    def test_no_notify_entry_writes_no_shared_inbox_and_a_missing_pipe_warns_without_failing(self):
+        self.configure()
+        self.assertEqual(self.run_as()[::2], (0, ""))
+        self.assertFalse(self.shared.exists())
+        self.assertTrue(self.mine().exists())
+        self.block()
+        code, _, err = self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": ""}, session="none")
+        self.assertEqual(code, 0)
+        self.assertIn("CLAUDE_CODE_MESSAGING_SOCKET", err)
+        self.assertFalse(self.mine("none").exists())
+
+    def test_a_shared_inbox_another_tool_has_locked_is_left_alone_and_the_session_inbox_still_written(self):
+        self.block()
+        self.shared.parent.mkdir()
+        self.shared.write_text('{"socket": "held", "token": "t"}', encoding="utf-8")
+        os.chmod(self.shared, stat.S_IREAD)
+        self.addCleanup(os.chmod, self.shared, stat.S_IWRITE | stat.S_IREAD)
+        self.assertEqual(self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": "held"})[::2], (0, ""))
+        self.assertEqual(self.saved(self.shared), {"socket": "held", "token": "t"})
+        self.assertEqual(self.saved(self.mine())["socket"], "held")
+        self.assertEqual([p.name for p in self.shared.parent.iterdir()], ["box.json"])
+
+    def test_a_write_the_system_refuses_leaves_no_partial_file(self):
+        self.block()
+        real = os.replace
+
+        def refuse(src, dst):
+            if Path(dst) == self.shared:
+                raise PermissionError("locked")
+            return real(src, dst)
+
+        with mock.patch("os.replace", refuse):
+            self.assertEqual(self.run_as()[::2], (0, ""))
+        self.assertFalse(self.shared.exists())
+        self.assertEqual(list(self.shared.parent.iterdir()), [])
+        self.assertTrue(self.mine().exists())
+
+
+class ImportTests(CoordCase):
+    PRINT = "print(json.dumps(sorted(m for m in sys.modules if m.split('.')[0] not in sys.stdlib_module_names)))\n"
+    BASELINE = "import json, sys\n" + PRINT
+    PROBE = ("import json, runpy, sys\n"
+             "sys.argv = sys.argv[1:]\n"
+             "try:\n    runpy.run_path(sys.argv[0], run_name='__main__')\n"
+             "except SystemExit:\n    pass\n" + PRINT)
+    ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
+               "tasks.router", "tasks.pipe_inbox"}
+
+    def test_each_hook_script_runs_under_isolated_mode_importing_only_the_standard_library_and_the_light_modules(self):
+        self.configure(notify={"inbox_file": str(self.tmp / "box.json")})
+        (self.state / "coordination.md").write_text("| lane2 | cleared |\n", encoding="utf-8")
+        env = {**os.environ, "HOME": str(self.tmp), "USERPROFILE": str(self.tmp), "CLAUDE_CODE_MESSAGING_SOCKET": "s",
+               "CLAUDE_CODE_MESSAGING_TOKEN": "t"}
+        started = subprocess.run([sys.executable, "-I", "-c", self.BASELINE], capture_output=True, text=True, env=env,
+                                 cwd=self.tmp)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        baseline = set(json.loads(started.stdout.splitlines()[-1]))
+        for script in ("start_gate", "deny_commands", "state_check", "ci_inbox"):
+            with self.subTest(script):
+                path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / f"{script}.py"
+                done = subprocess.run([sys.executable, "-I", "-c", self.PROBE, str(path), *self.argv()], input="{}",
+                                      capture_output=True, text=True, env=env, cwd=self.tmp)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                loaded = set(json.loads(done.stdout.splitlines()[-1]))
+                self.assertEqual(loaded - baseline - self.ALLOWED, set(), script)
+        self.assertTrue((self.tmp / "box.json").exists())
+        self.assertEqual(len(list((self.tmp / ".claude" / "demo-inbox").glob("*.json"))), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

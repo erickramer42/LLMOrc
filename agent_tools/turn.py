@@ -195,7 +195,7 @@ def write_result(path: str, cwd: str, run: Run) -> None:
         print(f"turn: the result file {path} could not be written: {exc}", file=sys.stderr)
 
 
-def _main_tree(cwd: str) -> str:
+def main_tree(cwd: str) -> str:
     listed = _git(cwd, "worktree", "list", "--porcelain")
     return next((ln[len("worktree "):] for ln in listed.splitlines() if ln.startswith("worktree ")), cwd)
 
@@ -212,7 +212,7 @@ def command(args, proj) -> int:
     extra = extra[1:] if extra[:1] == ["--"] else extra
     if mode == "run" and not extra:
         raise TurnError("--run needs a command after --")
-    where = places(top, _main_tree(top), tempfile.gettempdir())
+    where = places(top, main_tree(top), tempfile.gettempdir())
     plan.commands = {k: [expand(w, where) for w in v] for k, v in plan.commands.items()}
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
