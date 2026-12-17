@@ -75,6 +75,8 @@ class LockTests(LockCase):
         msys = {LIVE: 4242}
         cases = [("this tool's dead winpid", dict(winpid=DEAD, pid=LIVE), False, True, msys),
                  ("this tool's live winpid", dict(winpid=LIVE), True, True, msys),
+                 ("the winpid file beats the pid, live winpid and a pid not in the table", dict(winpid=LIVE, pid=DEAD), True, True, msys),
+                 ("the winpid file beats the pid, dead winpid and a pid in the table", dict(winpid=DEAD, pid=LIVE), False, True, msys),
                  ("a shell holder off Windows, dead", dict(pid=DEAD), False, False, msys),
                  ("a shell holder on Windows, in the MSYS table", dict(pid=LIVE, age=7200.0), True, True, msys),
                  ("a shell holder on Windows, not in the MSYS table", dict(pid=DEAD), False, True, msys),
@@ -92,6 +94,30 @@ class LockTests(LockCase):
         me = test_lock.Who(LIVE, LIVE, "/w/a", 3600.0)
         for table, want in (({LIVE: 1}, True), ({DEAD: 1}, False)):
             self.assertEqual(test_lock.ticket_alive(path, me, time.time(), alive, True, lambda table=table: table), want)
+        for name, want in ((f"100-w{LIVE}-{DEAD}", True), (f"100-w{DEAD}-{LIVE}", False)):
+            path = self.root / name
+            path.write_text("/w/x\n", encoding="utf-8")
+            self.assertEqual(test_lock.ticket_alive(path, me, time.time(), alive, True, lambda: {LIVE: 1}), want, name)
+
+    def test_the_msys_table_is_read_again_before_a_holder_is_called_dead_and_a_missing_ps_is_looked_for_once(self):
+        shown = [{}, {LIVE: 1}]
+        reads = []
+
+        def table():
+            reads.append(1)
+            return shown[min(len(reads) - 1, 1)]
+
+        folder = self.holder("late.lock", pid=LIVE)
+        me = test_lock.Who(LIVE, LIVE, "/w/a", 3600.0)
+        self.assertTrue(test_lock.holder_alive(folder, me, time.time(), alive, True, table))
+        self.assertEqual(len(reads), 2)
+        saved = test_lock._program[:]
+        self.addCleanup(lambda: test_lock._program.__setitem__(slice(None), saved))
+        test_lock._program[:] = []
+        with mock.patch.object(test_lock.shutil, "which", return_value=None) as which:
+            self.assertIsNone(test_lock._ps_output())
+            self.assertIsNone(test_lock._ps_output())
+        self.assertEqual(which.call_count, len(test_lock.PS_PROGRAMS))
 
     def test_the_pid_this_tool_writes_is_the_one_the_shells_kill_0_can_check(self):
         table = {7001: os.getpid(), 7002: 55}

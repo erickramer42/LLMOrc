@@ -8,6 +8,7 @@ import time
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -283,6 +284,21 @@ class MemoryTests(BuildCase):
             "turn: memory still low after 600 s (1.5 GB free, 6 needed; biggest holder: java 8.0 GB); building anyway"])
         self.assertTrue((self.root / "build.lock").is_dir())
 
+    def test_a_whole_run_waits_for_memory_before_it_takes_the_test_lock(self):
+        frees, seen = [1.0, 9.0], []
+
+        def sleep(_):
+            seen.append(("waiting", (self.root / "verify.lock").exists(), (self.root / "build.lock").exists()))
+
+        def popen(argv, cwd, env):
+            seen.append(("run", (self.root / "verify.lock").exists(), (self.root / "build.lock").exists()))
+            return Child(0, [], self.root / "verify.lock")
+
+        slot = self.build(sleep=sleep, floor=6.0, free_gb=lambda: frees.pop(0), biggest=lambda: "x")
+        done = turn.turn(self.queue(sleep=sleep), turn.Plan("verify", {"test": ["t"]}), "whole", [], ".", "f", {}, popen,
+                         self.said.append, build=slot)
+        self.assertEqual((done.rc, seen), (0, [("waiting", False, True), ("run", True, True)]))
+
     def test_no_floor_and_an_unreadable_memory_never_wait(self):
         for floor, free in ((0.0, lambda: 0.1), (6.0, lambda: None)):
             with self.subTest(floor=floor):
@@ -310,6 +326,21 @@ class CommandTests(ProjectCase):
         self.state = self.dir / "state-dir"
         self.write_lanes(LANES | {"turn": {"queues": {"verify": {"test": ["t"]}}},
                                   "status": {"verify_dir": str(self.state)}})
+
+    def test_a_refused_test_lock_leaves_a_failed_result_file_for_the_pre_push_hook(self):
+        self.track()
+        lock = self.state / "build.lock"
+        lock.mkdir(parents=True)
+        (lock / "winpid").write_text(f"{os.getpid()}\n", encoding="utf-8")
+        (lock / "nonce").write_text(f"{NONCE}\n", encoding="utf-8")
+        result = self.dir / "verify-result"
+        with mock.patch.dict(os.environ, {build_lock.MARKER: f"{NONCE}@{lock}"}):
+            status, _, err = call("turn", "--repo", str(self.root), "--tests-only", "--result", str(result))
+        self.assertEqual(status, 2)
+        self.assertIn("inside a command that holds the build slot", err)
+        lines = result.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[3:6], ["mode=tests", "status=fail", "rc=2"])
+        self.assertTrue(lock.is_dir())
 
     def test_build_lock_runs_the_command_alone_in_the_slot_with_the_marker_and_needs_a_command(self):
         self.track()

@@ -19,10 +19,18 @@ PS_ROW = re.compile(r"^\s*[A-Za-z]?\s*(\d+)\s+\d+\s+\d+\s+(\d+)\s")
 PS_PROGRAMS = ("ps", "C:/Program Files/Git/usr/bin/ps.exe")
 TABLE_TTL_S = 2.0
 _memo: list = [0.0, None]
+_program: list = []
+
+
+def _ps_program() -> str | None:
+    """The MSYS ps, looked for once, a miss kept."""
+    if not _program:
+        _program.append(next((found for name in PS_PROGRAMS if (found := shutil.which(name))), None))
+    return _program[0]
 
 
 def _ps_output() -> str | None:
-    program = next((found for name in PS_PROGRAMS if (found := shutil.which(name))), None)
+    program = _ps_program()
     if program is None:
         return None
     try:
@@ -81,8 +89,8 @@ def _read_int(path: Path) -> int | None:
 
 def holder_alive(folder: Path, me: Who, now: float, is_alive=lane_status.alive, windows: bool = WINDOWS,
                  table=msys_table) -> bool:
-    """Whether the lock folder's holder runs: its winpid when this tool wrote one, else its pid, off Windows by the
-    OS and on Windows by the MSYS process table, the check the shell scripts' `kill -0` makes."""
+    """Whether the lock folder's holder runs: its `winpid` file first, whoever wrote it; only a holder with none is
+    judged by its pid, off Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`."""
     winpid = _read_int(folder / "winpid")
     if winpid is not None:
         return is_alive(winpid)
@@ -96,6 +104,9 @@ def holder_alive(folder: Path, me: Who, now: float, is_alive=lane_status.alive, 
 
 def _msys_alive(pid: int, path: Path, me: Who, now: float, table) -> bool:
     known = table()
+    if known is not None and pid not in known:
+        _memo[1] = None
+        known = table()
     # trap: with no MSYS ps to ask, a shell script's pid cannot be checked: alive until stale_s
     return _young(path, me, now) if known is None else pid in known
 

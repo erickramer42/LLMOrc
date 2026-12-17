@@ -148,8 +148,9 @@ def _text(argv: list[str]) -> str:
 def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
          popen=subprocess.Popen, say=print, build: build_lock.BuildLock | None = None,
          with_build: bool = False) -> Run:
-    """The mode's steps: split (build in the build slot, then the test command locked), whole (locked, building),
-    build, tests, run (with_build: building too) or build-lock (extra alone in the build slot)."""
+    """The mode's steps: split (build in the build slot, then the test command locked), whole (the slot and its
+    memory wait first, then the test lock), build, tests, run (with_build: the slot first too) or build-lock (extra
+    alone in the build slot). The build slot is always taken before the test lock."""
     cmd = plan.commands
     run = Run(mode)
     prio = _priority(q, branch, env)
@@ -162,16 +163,19 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
             raise TurnError("the test lock cannot be taken inside a command that holds the build slot (this run "
                             "would wait on a run that waits for the slot): run the test step outside `turn "
                             "--build-lock`, so the slot is held for the build alone")
+        if building:
+            with slot.held(prio, _text(argv), say):
+                return tested(argv, label, slot.child_env(env), (slot.q,))
+        return tested(argv, label, env, ())
+
+    def tested(argv: list[str], label: str, child: dict, also: tuple) -> int:
         q.take_lock(prio, label, say)
         try:
             for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
                 rc = execute(q, before, cwd, env, run, popen)
                 if rc:
                     return rc
-            if not building:
-                return execute(q, argv, cwd, env, run, popen)
-            with slot.held(prio, _text(argv), say):
-                return execute(q, argv, cwd, slot.child_env(env), run, popen, (slot.q,))
+            return execute(q, argv, cwd, child, run, popen, also)
         finally:
             q.drop_lock()
 
@@ -265,6 +269,9 @@ def command(args, proj) -> int:
         run = turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot)
     except KeyboardInterrupt:
         run.rc = 130
+    except Exception:
+        run.rc = 2
+        raise
     finally:
         q.release()
         slot.drop()
