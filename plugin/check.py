@@ -149,9 +149,11 @@ def attribution(root: Path, spec: dict, user: Optional[Path] = None) -> Dict[str
 
 
 def skills(root: Path, spec: dict, project: str, names: List[str]) -> Dict[str, object]:
-    """The installed marked skill files that differ from the plugin's copy; a report with the fix when any does."""
-    stale = install.stale_skills(root, spec, project, names)
-    return {"stale": stale, **({"note": "an installed skill differs from the plugin's copy: rerun plugin install"} if stale else {})}
+    """The skill files at the plugin's paths that differ from its copy, marked (stale) and unmarked; a report with the fix when any does."""
+    stale, unmarked = install.stale_skills(root, spec, project, names)
+    return {"stale": stale, "unmarked": unmarked,
+            **({"note": "an installed skill differs from the plugin's copy: rerun plugin install"} if stale else {}),
+            **({"unmarked_note": "an unmarked skill file differs from the plugin's copy: rerun plugin install --adopt"} if unmarked else {})}
 
 
 def _hook(root: Path) -> Dict[str, str]:

@@ -28,6 +28,8 @@ def parser() -> argparse.ArgumentParser:
                    "trailers (an existing hook is kept as commit-msg.local and runs first)")
     i.add_argument("--user-attribution-off", action="store_true", help="also merge the attribution-off setting into "
                    "your own user settings file, after copying it to a backup (never done without this flag)")
+    i.add_argument("--adopt", action="store_true", help="also rewrite each unmarked file at a skill path of the plugin "
+                   "with the marker line, so a later install refreshes it (a file elsewhere is never touched)")
     i.add_argument("--no-local-review", action="store_true", help="draft the profile with no reviewer or engineer text, "
                    "for a repository that is reviewed only by a hosted model")
     h = sub.add_parser("hooks", help="Merge the project's coordination hooks into the repository's "
@@ -61,7 +63,8 @@ def main(argv=None) -> int:
             answer = install.install(args.repo, args.name, args.projects_file,
                                     client_names=[c for a in args.client or [] for c in a.split(",") if c],
                                     commit=args.commit, local_review=not args.no_local_review,
-                                    apply=args.apply, user_attribution_off=args.user_attribution_off)
+                                    apply=args.apply, user_attribution_off=args.user_attribution_off,
+                                    adopt=args.adopt)
         elif args.command == "hooks":
             answer = install.hooks(args.repo, args.project, args.projects_file, args.apply, args.uninstall, args.replace)
         elif args.command == "coord":

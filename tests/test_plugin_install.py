@@ -95,13 +95,31 @@ class InstallTests(unittest.TestCase):
     def test_check_reports_a_marked_skill_that_differs_and_names_the_fix(self):
         spec = install.manifest()
         project = self.install()["project"]
-        self.assertEqual(check.skills(self.repo, spec, project, ["mcp-json"]), {"stale": []})
+        self.assertEqual(check.skills(self.repo, spec, project, ["mcp-json"]), {"stale": [], "unmarked": []})
         marked, own = (f"{SKILLS}/llmorch-{s}/SKILL.md" for s in ("precheck", "pre-land"))
         (self.repo / marked).write_text("old" + MARKED_END, encoding="utf-8")
         (self.repo / own).write_text("mine\n", encoding="utf-8")
         found = check.skills(self.repo, spec, project, ["mcp-json"])
-        self.assertEqual(found["stale"], [marked])
+        self.assertEqual((found["stale"], found["unmarked"]), ([marked], [own]))
         self.assertIn("rerun plugin install", found["note"])
+        self.assertIn("rerun plugin install --adopt", found["unmarked_note"])
+
+    def test_adopt_rewrites_an_unmarked_skill_file_at_a_plugin_path_and_nothing_else(self):
+        self.install()
+        rel = f"{SKILLS}/llmorch-precheck/SKILL.md"
+        good = self.read(rel)
+        (self.repo / rel).write_text("mine\n", encoding="utf-8")
+        other = self.repo / SKILLS / "my-own" / "SKILL.md"
+        other.parent.mkdir(parents=True)
+        other.write_text("mine\n", encoding="utf-8")
+        kept = self.install()
+        self.assertEqual((kept["skills"]["kept"], kept["skills"]["adopted"]), ([rel], []))
+        self.assertIn("--adopt", kept["skills_note"])
+        done = self.install(adopt=True)
+        self.assertEqual((done["skills"]["adopted"], done["skills"]["kept"], "skills_note" in done), ([rel], [], False))
+        self.assertEqual(self.read(rel), good)
+        self.assertEqual(other.read_text(encoding="utf-8"), "mine\n")
+        self.assertEqual(self.install(adopt=True)["skills"]["adopted"], [])
 
     def test_each_client_gets_its_own_file_and_format_and_a_rerun_changes_nothing(self):
         done = self.install(client_names=["gemini-settings", "codex-toml", "gemini-settings"])
