@@ -110,7 +110,12 @@ class CoordinationRule(NamedTuple):
     file_bytes capping them, deny_file is the project's list of denied
     commands and paths, role_env and role_value name the environment variable
     that marks the coordinator's session, and replaces lists regular
-    expressions of a project's own hook commands that an install removes."""
+    expressions of a project's own hook commands that an install removes.
+    The text half reads report_lines, landing ("lane": the lane lands on the
+    coordinator's word; "coordinator": the lane ends merge-ready and the
+    coordinator queues the merge), scratch_dir (the one folder where drafts
+    may live, else none) and explain_in_full (an asked-for explanation is not
+    cut short)."""
     lane_prefix: str
     coordinator: str
     state_dir: Path
@@ -124,6 +129,10 @@ class CoordinationRule(NamedTuple):
     role_env: Optional[str] = None
     role_value: Optional[str] = None
     replaces: Tuple[str, ...] = ()
+    report_lines: int = 6
+    landing: str = "lane"
+    scratch_dir: Optional[str] = None
+    explain_in_full: bool = False
 
     def allows(self, rel: str) -> bool:
         return any(_glob(a).fullmatch(rel) for a in self.allowed)
@@ -820,10 +829,17 @@ def _replaces(value, name: str) -> Tuple[str, ...]:
 def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRule]:
     if entry is None:
         return None
-    keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces")
+    keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
+            "report_lines", "landing", "scratch_dir", "explain_in_full")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
-                           "and optional board, deny_file, role_env, role_value and replaces")
+                           "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
+                           "scratch_dir and explain_in_full")
+    lines = entry.get("report_lines", 6)
+    if isinstance(lines, bool) or not isinstance(lines, int) or lines < 1:
+        raise ProjectError(f"project {name!r}: coordination.report_lines takes a whole number, 1 or more, "
+                           "the most lines a lane's report to the coordinator has (default 6)")
+    texts = _coordination_text_options(entry, name)
     prefix, coordinator = entry["lane_prefix"], entry["coordinator"]
     if not isinstance(prefix, str) or not re.fullmatch(r"[a-z]+", prefix):
         raise ProjectError(f"project {name!r}: coordination.lane_prefix takes lower-case letters, "
@@ -840,7 +856,21 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     return CoordinationRule(prefix, coordinator, (base / Path(entry["state_dir"]).expanduser()).resolve(),
                             **_board_limits(entry.get("board", {}), name),
                             deny_file=(base / Path(deny).expanduser()).resolve() if deny else None,
-                            replaces=_replaces(entry.get("replaces", []), name), **_role(entry, coordinator, name))
+                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, **texts,
+                            **_role(entry, coordinator, name))
+
+
+def _coordination_text_options(entry: dict, name: str) -> dict:
+    landing, scratch, full = entry.get("landing", "lane"), entry.get("scratch_dir"), entry.get("explain_in_full", False)
+    if landing not in ("lane", "coordinator"):
+        raise ProjectError(f"project {name!r}: coordination.landing takes \"lane\" (the lane lands on the "
+                           "coordinator's word) or \"coordinator\" (the lane ends merge-ready)")
+    if scratch is not None and (not isinstance(scratch, str) or not scratch.strip()):
+        raise ProjectError(f"project {name!r}: coordination.scratch_dir takes the one folder where drafts "
+                           "may live, or is left out for none")
+    if not isinstance(full, bool):
+        raise ProjectError(f"project {name!r}: coordination.explain_in_full takes true or false")
+    return {"landing": landing, "scratch_dir": scratch, "explain_in_full": full}
 
 
 def _split_rule(entry, name: str) -> Optional[SplitRule]:

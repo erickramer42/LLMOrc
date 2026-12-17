@@ -139,3 +139,31 @@ runner's missing network fails the configure's googletest fetch, so the run need
 `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<the clone's v1.14.0 source>` (the timed build skipped that fetch). The runner makes one
 worktree per command, so the run needs one tree for the three commands of a repro. `ctest -R` is written without `^` and `$`, which
 the runner refuses as shell syntax, so a fail is read from the named case's own result in ctest's output.
+
+## M-64: A Leaner Base Context for Lanes and the Coordinator, Tokens per Task
+
+Status: Registered 2026-12-17; the baseline phase starts with this commit.
+Registered: 28aa81262e4d6da010d8b5017574ce26a8bba879
+
+Question: does cutting the context every session loads before its first turn (the project instructions, the memory index, skill
+descriptions, tool schemas, the output style, hook output at session start) lower the tokens a lane spends on a task, with no loss in
+the task's quality? The cut is the roadmap's `context-prune`, sized by `context-cost`.
+
+Sample: a task is one lane's span from a start message that opens "You are llmorcN" to that lane's report to the coordinator, read from
+the lane's session transcript. Phase 1, the baseline, is the first 10 tasks that end after this commit, before the cut lands. Phase 2
+is the first 10 tasks that start after the cut lands on dev and every lane was cleared. A task cut short by a clear before its report
+is listed and not counted.
+
+Measures: base tokens, the input of a session's first model turn (input, cache write and cache read tokens), per role (coordinator,
+lane), median over the sessions started in each phase; tokens per task, the sum of input, cache write, cache read and output tokens over
+the task's turns, median per phase, with the cache-weighted sum (cache read at 0.1, cache write at 1.25) reported beside it; quality,
+per task, the pushes of its branch before it lands or ends and the red CI runs among them, from the branch's runs. No model and no
+spend beyond the lanes' own work.
+
+Prediction (2026-12-17, before any sample; one first turn of about 33k tokens was seen while writing this): base tokens fall 8% to 20%
+for a lane and 5% to 15% for the coordinator; tokens per task fall 3% to 12%; pushes and red runs per task stay within 0.2 of the
+baseline.
+
+Ship rule: the cut stays when the phase 2 median of base tokens is below phase 1's for each role, the median of tokens per task is
+below phase 1's, and the mean pushes per task and mean red runs per task are each at most 0.2 above phase 1's. Otherwise the parts of
+the cut that removed a rule's text are restored, and this entry records which and why.

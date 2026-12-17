@@ -32,6 +32,13 @@ def parser() -> argparse.ArgumentParser:
                    "settings and the local settings that matches this regular expression (repeat; with the "
                    "project's coordination.replaces); it never removes the plugin's own hooks")
     h.add_argument("--uninstall", action="store_true", help="take out the hooks this plugin installed, keeping any other")
+    k = sub.add_parser("coord", help="Write the coordinator and lane skills and the silent-terminal output style "
+                                     "from the project's coordination block (a dry run unless --apply)")
+    k.add_argument("repo", help="the target git repository")
+    k.add_argument("--project", help="the project name (default: the entry whose root is the repository)")
+    k.add_argument("--projects-file", type=Path, help="the projects.json to read (default: this checkout's)")
+    k.add_argument("--apply", action="store_true", help="write the files; without it, print what would change")
+    k.add_argument("--uninstall", action="store_true", help="remove the files this plugin wrote, keeping any other")
     c = sub.add_parser("check", help="Run the installed skills' commands and the installed MCP entry on a "
                                      "fixture, no model")
     c.add_argument("repo", help="the target git repository")
@@ -47,6 +54,8 @@ def main(argv=None) -> int:
                                     client_names=[c for a in args.client or [] for c in a.split(",") if c])
         elif args.command == "hooks":
             answer = install.hooks(args.repo, args.project, args.projects_file, args.apply, args.uninstall, args.replace)
+        elif args.command == "coord":
+            answer = install.coord(args.repo, args.project, args.projects_file, args.apply, args.uninstall)
         else:
             from plugin import check
             try:

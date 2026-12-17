@@ -21,5 +21,15 @@
     "gemini-settings": {"file": ".gemini/settings.json", "format": "json", "type": false},
     "codex-toml": {"file": ".codex/config.toml", "format": "toml", "type": false}
   },
-  "install": {"skills_dirs": [".agents/skills", ".claude/skills"], "default_clients": ["mcp-json"]}
+  "coordination": {
+    "skills": [
+      {"name": "llmorch-coordinator", "source": "skills/coordinator/SKILL.md"},
+      {"name": "llmorch-lane", "source": "skills/lane/SKILL.md"}
+    ],
+    "output_styles": [
+      {"name": "llmorch-silent-terminal", "source": "output-styles/silent-terminal.md"}
+    ]
+  },
+  "install": {"skills_dirs": [".agents/skills", ".claude/skills"], "output_styles_dirs": [".claude/output-styles"],
+              "default_clients": ["mcp-json"]}
 }
