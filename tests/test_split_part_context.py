@@ -9,10 +9,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import board_split, kinds, pr_rules, pr_split_claims, pr_review, worker_pool  # noqa: E402
+import test_board_split as base  # noqa: E402
+from tasks import board_split, kinds, pr_review, pr_rules, pr_split_claims, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
-import test_board_split as base  # noqa: E402
 
 PARTS = [{"part": 1, "files": ["changelog.d/fix-cli-recover-ignition-off.txt", "cli/operation_run.cpp",
                                "cli/operation_words.h", "docs/user-guide.md"]},
