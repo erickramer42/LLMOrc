@@ -187,3 +187,19 @@ Each review-fix push supersedes the CI run in flight, so a project whose full CI
 - **After ready.** A pull request out of draft sets the draft COMMENT aside (kept in `earlier`) and the read at the head is reviewed again by the ordinary rules, so a green full CI gets its APPROVE and the owner merges it.
 
 Tests pin the draft read and COMMENT, the ready at no hold, no ready for a blocker, a hand hold, a stopped switch, a stale head, a missing, red, skipped and pending check, the once-only move, a mutation GitHub refuses, the APPROVE after ready, and the config checks.
+
+## ADR-0140: A Range That Deletes a Test Case or Loosens an Assertion Is a Warning in Precheck
+
+Status: Accepted
+Date: 2026-12-17
+
+A change can turn CI green by weakening the tests: a case deleted, an assertion dropped or made unable to fail, a tolerance or timeout raised, a skip added. Nothing a green run shows tells that from a fix. `precheck` (ADR-0078) adds a `weakened-tests: warn` result when the range does any of these, read from the diff's removed and added lines with no model and no build; it never fails the run (exit status unchanged, as for `stale-pins`).
+
+- **A removed case.** A C++ `TEST`, `TEST_F` or `TEST_P` and a Python `def test_*` that a hunk removes and no hunk of the range adds back by name (`Suite.Name`), so a case moved to another file or up the file is not removed. A renamed case is not either: a hunk whose added declarations pair with its removed ones, with no other removed line missing from its added lines, is a rename; a case whose body goes too is a removal. The line is the case's line in the base.
+- **Fewer assertions.** Per changed test file, the `EXPECT_*`, `ASSERT_*`, `self.assert*` and `assert` tokens on removed lines against those on added lines (comment lines left out); a file with more removed than added is one line with both counts and the first removed assertion's base line. The lines of a hunk holding a moved case's declaration are not counted, on either side.
+- **A loosened line.** Within a hunk, a removed line and the added line at its place: an assertion that became `EXPECT_TRUE(true)`, `assertTrue(True)` or `assert True`; an `EXPECT_EQ`, `ASSERT_EQ` or `assertEqual` that became its `NE` form; a line naming a tolerance, epsilon, delta, near, wait, deadline or timeout whose numbers are the same except one that grew. An added `DISABLED_`, `GTEST_SKIP`, `@skip`, `@pytest.mark.skip` or `xfail`, `pytest.skip(` or `skipTest(` that no removed line of the same file holds is a line too, so a skip that only moved is not new; a comment line is not read.
+- **Test paths.** `lanes.json` `precheck.test_paths` is a list of git globs naming the project's test files; without it the paths `stale_pins` uses apply (`test/`, `tests/`, `tests_*/`, `test_*`, `*_test.*`, `*_tests.*`, `*Test.*`, `*Tests.*`). No project's paths are in code.
+- **A deliberate prune.** A `Tests-pruned: <reason>` at the start of a line in any commit message of the range turns the result into a note: each line reads `accepted, Tests-pruned: <reason>` and the fix is dropped. A trailer with no reason, indented, or in the middle of a line does not count.
+- **The line** is `path:line: <what>; restore it, or add a Tests-pruned trailer saying why`, at most 12 and the rest counted; a base line number says so. A case is found by its declaration line alone (no `#if`, macro or class scope), and a Python method of the same name in another class counts as added back.
+
+Tests build small git histories and read them with the real `git diff -U0`: a table of removed cases (C++, Python, a deleted file) against negative controls (a rename, a move to another file, a move up the file, a case disabled or re-enabled, an assertion added, a source file), each loosening rule with its tightened or unchanged twin, the test-path override, and the trailer's placements and the forms that do not count; each rule was seen failing with it reverted.

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import stale_pins
+from agent_tools import stale_pins, weakened_tests
 
 WORKFLOW = ".github/workflows/ci.yml"
 TIDY_SCRIPT = "scripts/tidy.sh"
@@ -463,8 +463,21 @@ def stale_check(repo: str, base: str, head: str, run: Runner) -> Optional[Result
     return Result("stale-pins", "warn", stale_pins.describe(stale)) if stale.hits else None
 
 
+def weakened_check(repo: str, base: str, head: str, run: Runner, test_paths: Tuple[str, ...] = ()) -> Optional[Result]:
+    """A warning for each test case the range deletes or assertion it loosens, a note when a Tests-pruned trailer
+    accepts them; None when there is none."""
+    def git(args: List[str]) -> Tuple[int, str]:
+        return run(["git", "--no-optional-locks", "-C", repo, *args], repo, None)
+
+    found = weakened_tests.find(git, base, head, test_paths)
+    if not found:
+        return None
+    reasons = weakened_tests.pruned(git, base, head)
+    return Result("weakened-tests", "note" if reasons else "warn", weakened_tests.describe(found, reasons))
+
+
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
-          compile_db: str = "", soft: bool = False) -> List[Result]:
+          compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = ()) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -478,6 +491,9 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     pins = stale_check(repo, base, head, run)
     if pins:
         results.append(pins)
+    weakened = weakened_check(repo, base, head, run, test_paths)
+    if weakened:
+        results.append(weakened)
     if tidy:
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
     return results
@@ -492,6 +508,7 @@ def describe(results: List[Result]) -> List[str]:
     for r in results:
         if r.status == "note":
             out.append(f"{r.name}: {r.detail[0]}")
+            out += [f"  {line}" for line in r.detail[1:]]
             continue
         if r.status == "skipped":
             out.append(f"{r.name}: skipped ({r.detail[0]})")
