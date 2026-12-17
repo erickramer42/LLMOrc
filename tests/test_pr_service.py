@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -55,6 +56,17 @@ class ServiceTests(PullTestCase):
     def run_pass(self, gh=None, **kw):
         return pr_service.run_pass(self.board, "demo", gh=gh or self.gh, secret=TOKEN,
                                    now=lambda: next(self.clock), **kw)
+
+    def test_a_pass_past_its_stack_time_names_the_call_it_waits_in(self):
+        def pulls_that_hang():
+            time.sleep(1.0)
+            return []
+        with mock.patch.object(self.gh, "pulls", pulls_that_hang):
+            self.run_pass(stacks_after_s=0.3)
+        self.assertIn("pulls_that_hang", self.where.stacks.read_text(encoding="utf-8"))
+        size = self.where.stacks.stat().st_size
+        self.run_pass()
+        self.assertEqual(self.where.stacks.stat().st_size, size)
 
     def test_a_pass_records_its_steps_and_each_failure_counts_until_one_succeeds(self):
         first = self.run_pass()
