@@ -80,9 +80,9 @@ The review pipeline's measurements M-48 to M-54: each prediction as registered, 
 - Deterministic Gates on Stored Blockers, Held Out (M-53)
 - The Hosted Blocker Check on Pull Request Reads, Live (M-54)
 
-## [Measurements 55 and after](measurements-55-66.md)
+## [Measurements 55 to 60](measurements-55-60.md)
 
-The review pipeline's measurements from M-55: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-55 to M-60: each prediction as registered, the result and the decision.
 
 - A Python Reviewer Profile on This Repository's Own Bugs, Pilot (M-55)
 - Cheap Blocker Checkers in Shadow Beside the Hosted Check (M-56)
@@ -90,3 +90,9 @@ The review pipeline's measurements from M-55: each prediction as registered, the
 - An Executable Verifier on This Repository's Own Bugs, Pilot (M-58)
 - Unslop's Code Patterns on Merged Commits, False-Hit Rate (M-59)
 - Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers (M-60)
+
+## [Measurements 61 and after](measurements-61-on.md)
+
+The pool's measurements from M-61: each prediction as registered, the result and the decision.
+
+- Prompt Cache Ordering of the Pool's Reads, Cost per Read (M-61)

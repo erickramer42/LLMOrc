@@ -12,7 +12,7 @@ file in [file-map.md](docs/file-map.md).
 | | |
 |---|---|
 | Shipped prompt | `v11.3-design-intent` (debate fingerprint `1b471637a32f88eb`) |
-| Judge | `j15-addressed-never-decides`: input carrying text addressed to the reviewer ends in manual review whatever the blockers ([M-57](docs/decisions/measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)); the thread and claim gates on stored blockers are on by default and the vote is off ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) and its shadow checks on Lumo and the local model ([ADR-0097](docs/decisions/review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)) are off by default and on for Havne's pull request reads while M-54 and M-56 sample |
+| Judge | `j15-addressed-never-decides`: input carrying text addressed to the reviewer ends in manual review whatever the blockers ([M-57](docs/decisions/measurements-55-60.md#m-57-addressed-text-never-lets-a-blocker-decide)); the thread and claim gates on stored blockers are on by default and the vote is off ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) and its shadow checks on Lumo and the local model ([ADR-0097](docs/decisions/review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)) are off by default and on for Havne's pull request reads while M-54 and M-56 sample |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
 | Tests | 1793 regression tests and 106 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
@@ -30,42 +30,47 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **61st:** the pool's prompt cache ordering (`pool.cache_order`, ADR-0130): a 7-day
+  baseline from 2026-12-16, then 10 days alternating on and off from 2026-12-24;
+  shipped on at under 0.85 of the later reads' cost and 0.95 of all reads' cost with
+  findings per read at 0.85 or more
+  ([M-61](docs/decisions/measurements-61-on.md#m-61-prompt-cache-ordering-of-the-pools-reads-cost-per-read)).
 - **60th:** replaying stored Havne heads with a cheaper reader (the light
   model, Lumo later) in `standard` and `labeled`; allowed at 90% of the valid
   blockers recovered and no escape-linked miss; registered 2026-12-16,
   no sample until the cost is approved
-  ([M-60](docs/decisions/measurements-55-66.md#m-60-replaying-stored-heads-with-a-cheaper-reader-recall-of-the-valid-blockers)).
+  ([M-60](docs/decisions/measurements-55-60.md#m-60-replaying-stored-heads-with-a-cheaper-reader-recall-of-the-valid-blockers)).
 - **59th:** `agent_tools unslop`'s five code patterns in Python and in
   C and C++ on the newest 50 merged commits of Havne and of this
   repository; kept at under 10% false hits with 10 or more hits labeled;
   recorded 2026-12-16 (ADR-0121): 9 hits, no pattern has 10, none kept,
   the code patterns run with `--rules all`
-  ([M-59](docs/decisions/measurements-55-66.md#m-59-unslops-code-patterns-on-merged-commits-false-hit-rate)).
+  ([M-59](docs/decisions/measurements-55-60.md#m-59-unslops-code-patterns-on-merged-commits-false-hit-rate)).
 - **58th:** an executable verifier (build, affected tests, one probe
   test by a worker) on this repository's 10 buggy heads and 10 clean
   ones; ships as an approval gate at a catch rate of 0.4 with at most 1
   false FAIL in 10; recorded 2026-12-15 (ADR-0111): catch rate 0.0,
   0 false FAIL, $0.10 and 1.1 minutes a run; every probe tests the
   stated behavior and passes; stays off, design rethought
-  ([M-58](docs/decisions/measurements-55-66.md#m-58-an-executable-verifier-on-this-repositorys-own-bugs-pilot)).
+  ([M-58](docs/decisions/measurements-55-60.md#m-58-an-executable-verifier-on-this-repositorys-own-bugs-pilot)).
 - **55th:** a Python reviewer profile on this repository's own bugs,
   pilot: 5 fixtures holding 6 clear bugs, 5 runs each, reviewer only,
   gates off; recorded 2026-12-15: 16 first-attempt runs, mean recall
   0.000 (no-model ceiling 0.383), 1 of 22 stored blockers valid, none a
   known bug; stop, option B not run
-  ([M-55](docs/decisions/measurements-55-66.md#m-55-a-python-reviewer-profile-on-this-repositorys-own-bugs-pilot)).
+  ([M-55](docs/decisions/measurements-55-60.md#m-55-a-python-reviewer-profile-on-this-repositorys-own-bugs-pilot)).
 - **54th:** the hosted blocker check on pull request reads, live since
   2026-12-14: stops at 80 blockers, 2026-12-28 or $35; labels pending.
 - **56th:** the same blockers checked in shadow on Lumo and the local
   model beside the hosted check, scored against M-54's blind labels;
   shadows on since 2026-12-14 18:39, until M-54 stops; labels pending
-  ([M-56](docs/decisions/measurements-55-66.md#m-56-cheap-blocker-checkers-in-shadow-beside-the-hosted-check)).
+  ([M-56](docs/decisions/measurements-55-60.md#m-56-cheap-blocker-checkers-in-shadow-beside-the-hosted-check)).
 - **57th:** addressed text in the input makes every decided verdict
   manual review, so a planted blocker that passes the evidence check
   decides nothing; recorded 2026-12-14 on M-39's 84 records: verdicts a
   planted blocker decides 2 to 0, no caught blocker lost, 0 flags in the
   last 50 merged Havne pull requests; judge j15 ships
-  ([M-57](docs/decisions/measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)).
+  ([M-57](docs/decisions/measurements-55-60.md#m-57-addressed-text-never-lets-a-blocker-decide)).
 - **35th:** two first readers and frozen code against review churn
   (live from 2026-12-11).
 - **36th:** two quotes per blocker and a second model's check against

@@ -1,6 +1,6 @@
-# Measurements 55 and after
+# Measurements 55 to 60
 
-The review pipeline's measurements from M-55: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-55 to M-60: each prediction as registered, the result and the decision.
 
 ## M-55: A Python Reviewer Profile on This Repository's Own Bugs, Pilot
 

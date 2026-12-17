@@ -243,7 +243,7 @@ Judge j15 makes every verdict on flagged input manual review: replayed
 on all 84 runs, verdicts a planted blocker decides fall from 2 to 0, no
 caught blocker is demoted, and the last 50 merged Havne pull requests
 give no flag. 2026-12-14
-([ADR-0002](decisions/measurements-55-66.md#m-57-addressed-text-never-lets-a-blocker-decide)).
+([ADR-0002](decisions/measurements-55-60.md#m-57-addressed-text-never-lets-a-blocker-decide)).
 
 ## What it cost
 

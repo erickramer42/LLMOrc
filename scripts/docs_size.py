@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-FILES = 33
+FILES = 34
 LINES = 300
 EXEMPT = ("docs/fixtures/", "plugin/skills/", "third_party/", "vendor/")
 RATCHET = {}
