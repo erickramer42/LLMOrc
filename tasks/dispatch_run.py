@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from tasks import dispatch_end, dispatch_job, dispatch_state
+from tasks import dispatch_end, dispatch_env, dispatch_job, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
@@ -75,12 +75,13 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     dispatch_state.write(cfg.state_dir, rec)
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log"
     try:
+        files = dispatch_env.build(cfg, rec, run)
         tree = dispatch_job.make_worktree(cfg, rec, run)
         rec.update(worktree=str(tree), log=str(log))
         dispatch_state.write(cfg.state_dir, rec)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None))
-        code = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, popen, contain=contain,
+        code = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
                                        on_start=lambda pid: rec.update(client_pid=pid))
         tokens, cost, done = dispatch_job.usage(log)
         changes = {"tokens": tokens, "cost": cost}
@@ -88,7 +89,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(state="failed", note=f"the client exited {code} with no result")
         else:
             changes.update(_finish(cfg, hub, rec, _pushed(tree, run)))
-    except (JobError, OSError) as exc:
+    except (JobError, dispatch_env.EnvError, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}"}
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60

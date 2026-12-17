@@ -12,6 +12,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tasks import dispatch_config, dispatch_job, dispatch_queue, dispatch_state  # noqa: E402
+from tasks.dispatch_env import Files  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 
 GOOD = [
@@ -121,17 +122,19 @@ class Prompt(unittest.TestCase):
 class CommandLine(unittest.TestCase):
     def test_argv_and_env(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = make_config(Path(tmp), allowed_tools=("Read", "Bash(git:*)"), budgets=(("max_cost_usd", 3.0),),
-                              deny_file=Path(tmp) / "deny.json")
-            argv = dispatch_job.argv(cfg, {"model": "sonnet", "effort": "high"})
+            cfg = make_config(Path(tmp), allowed_tools=("Read", "Bash(git:*)"), budgets=(("max_cost_usd", 3.0),))
+            files = Files(Path(tmp) / "s.json", Path(tmp) / ".mcp.json", Path(tmp) / "d.json")
+            cfg = cfg._replace(mcp_flag="--mcp-config")
+            argv = dispatch_job.argv(cfg, {"model": "sonnet", "effort": "high"}, files)
             self.assertEqual(argv[:2], ["agent", "-p"])
             for pair in (("--model", "sonnet"), ("--effort", "high"), ("--output-format", "stream-json"),
-                         ("--permission-mode", "dontAsk"), ("--max-budget-usd", "3")):
+                         ("--permission-mode", "dontAsk"), ("--max-budget-usd", "3"), ("--settings", str(files.settings)),
+                         ("--mcp-config", str(files.mcp))):
                 self.assertEqual(argv[argv.index(pair[0]) + 1], pair[1])
             self.assertIn("Bash(gh pr merge:*)", argv[argv.index("--disallowed-tools"):])
             self.assertIn("Bash(gh pr ready:*)", argv)
-            env = dispatch_job.env(cfg, "dispatch3", {"A": "1"})
-            self.assertEqual((env["DEMO_ROLE"], env[dispatch_job.DENY_ENV]), ("dispatch3", str(Path(tmp) / "deny.json")))
+            env = dispatch_job.env(cfg, "dispatch3", files, {"A": "1"})
+            self.assertEqual((env["DEMO_ROLE"], env[dispatch_job.DENY_ENV]), ("dispatch3", str(files.deny)))
 
     def test_usage_reads_the_result_event(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -178,15 +181,21 @@ class ConfigBlock(unittest.TestCase):
         proj = mock.Mock(github="o/p", coordination=None)
         proj.name = "p"
         base = Path(".")
-        for entry, why in (({}, "dispatch takes client"), ({"client": "c", "worktree_root": "w", "max_jobs": 0}, "dispatch.max_jobs"),
-                           ({"client": "c", "worktree_root": "w", "extra": 1}, "dispatch takes"),
-                           ({"client": "c", "worktree_root": "w", "budgets": {"bogus": 1}}, "dispatch.budgets"),
-                           ({"client": "c", "worktree_root": "w", "lane_name": "Bad Name"}, "dispatch.lane_name")):
+        ok = {"client": "c", "settings_flag": "--s", "worktree_root": "w"}
+        for entry, why in (({}, "dispatch takes client, settings_flag"),
+                           ({**ok, "settings_flag": "settings"}, "dispatch.settings_flag"),
+                           ({**ok, "mcp_flag": "mcp"}, "dispatch.mcp_flag"),
+                           ({**ok, "client": "two words"}, "dispatch.client"),
+                           ({**ok, "max_jobs": 0}, "dispatch.max_jobs"),
+                           ({**ok, "extra": 1}, "dispatch takes"),
+                           ({**ok, "budgets": {"bogus": 1}}, "dispatch.budgets"),
+                           ({**ok, "lane_name": "Bad Name"}, "dispatch.lane_name")):
             with self.subTest(entry=entry), self.assertRaises(dispatch_config.DispatchError) as ctx:
                 dispatch_config.parse(entry, proj, base, Path("rec"))
             self.assertIn(why, str(ctx.exception))
-        cfg = dispatch_config.parse({"client": "c", "worktree_root": "w"}, proj, base, Path("rec"))
-        self.assertEqual((cfg.max_jobs, cfg.fix_rounds, cfg.max_open, cfg.lane_name), (2, 2, 4, "dispatch"))
+        cfg = dispatch_config.parse(ok, proj, base, Path("rec"))
+        self.assertEqual((cfg.max_jobs, cfg.fix_rounds, cfg.max_open, cfg.lane_name, cfg.mcp_flag, cfg.coordinated),
+                         (2, 2, 4, "dispatch", None, False))
 
 
 if __name__ == "__main__":

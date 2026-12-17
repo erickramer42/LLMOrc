@@ -11,6 +11,7 @@ from typing import Callable, List, Optional, Tuple
 
 from agent_tools import brief
 from tasks.dispatch_config import Config
+from tasks.dispatch_env import Files
 
 SILENT = ("Silent terminal: write to the terminal only what the owner must act on; idle notices, CI results, merges "
           "and nudges get no text. Act, record state, end the turn empty.")
@@ -40,10 +41,13 @@ def task_with_land(text: str) -> str:
     return f"{text}\n\n{LAND}"
 
 
-def argv(cfg: Config, rec: dict) -> List[str]:
-    """The client's command line; the prompt goes in on stdin."""
+def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
+    """The client's command line, with the job's settings file and MCP config; the prompt goes in on stdin."""
     out = [cfg.client, "-p", "--model", rec["model"], "--effort", rec["effort"], "--output-format", "stream-json",
            "--verbose", "--permission-mode", "dontAsk" if cfg.allowed_tools else "acceptEdits"]
+    out += [cfg.settings_flag, str(files.settings)]
+    if cfg.mcp_flag and files.mcp:
+        out += [cfg.mcp_flag, str(files.mcp)]
     if cfg.allowed_tools:
         out += ["--allowed-tools", *cfg.allowed_tools]
     out += ["--disallowed-tools", *DISALLOWED]
@@ -51,12 +55,11 @@ def argv(cfg: Config, rec: dict) -> List[str]:
     return out + (["--max-budget-usd", f"{cost:g}"] if cost else [])
 
 
-def env(cfg: Config, lane: str, base: Optional[dict] = None) -> dict:
+def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> dict:
     out = dict(os.environ if base is None else base)
     if cfg.role_env:
         out[cfg.role_env] = lane
-    if cfg.deny_file:
-        out[DENY_ENV] = str(cfg.deny_file)
+    out[DENY_ENV] = str(files.deny)
     return out
 
 
@@ -126,15 +129,15 @@ def keep_tail(log: Path, cap: int = LOG_CAP) -> None:
         log.write_bytes(data[data.find(b"\n") + 1:])
 
 
-def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path,
+def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path, files: Files,
                popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
                contain: Callable = lambda proc: None) -> int:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log, and waits for it; its exit code."""
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("wb") as out:
-        command = argv(cfg, rec)
+        command = argv(cfg, rec, files)
         command[0] = shutil.which(command[0]) or command[0]
-        proc = popen(command, cwd=str(tree), env=env(cfg, lane), stdin=subprocess.PIPE, stdout=out,
+        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=out,
                      stderr=subprocess.STDOUT)
         contain(proc)
         on_start(proc.pid)

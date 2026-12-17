@@ -226,6 +226,8 @@ class Runner(unittest.TestCase):
         self.sent, self.fills = [], []
 
     def git(self, args, **kw):
+        if "--git-common-dir" in args:
+            return completed("")
         if "rev-parse" in args:
             return completed(HEAD + "\n")
         if "worktree" in args:

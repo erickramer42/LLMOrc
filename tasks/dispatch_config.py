@@ -34,6 +34,10 @@ class Config(NamedTuple):
     safety_globs: Tuple[str, ...] = ()
     safety_label: Optional[str] = None
     report_lines: int = 6
+    coordinated: bool = False
+    settings_flag: str = ""
+    mcp_flag: Optional[str] = None
+    projects_file: Path = Path("projects.json")
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -43,6 +47,13 @@ def _client(entry: dict, name: str) -> str:
     value = entry.get("client")
     if not isinstance(value, str) or not value.strip() or re.search(r"\s", value):
         raise DispatchError(f"project {name!r}: dispatch.client takes the headless client's executable name or path")
+    return value
+
+
+def _flag(entry: dict, key: str, name: str, needed: bool = True) -> str:
+    value = entry.get(key, "")
+    if not isinstance(value, str) or (needed and not value.strip()) or re.search(r"\s", value) or (value and not value.startswith("-")):
+        raise DispatchError(f"project {name!r}: dispatch.{key} takes the client's command-line flag, such as --name")
     return value
 
 
@@ -95,12 +106,12 @@ def _free(entry: dict, name: str) -> float:
     return float(value)
 
 
-def parse(entry: dict, proj: Project, base: Path, records: Path) -> Config:
-    keys = ("client", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
+def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
+    keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "fix_rounds", "max_open", "deny_file", "report_to")
     name = proj.name
-    if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client"} <= set(entry):
-        raise DispatchError(f"project {name!r}: dispatch takes client, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client'))}")
+    if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
+        raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
     if not proj.github:
         raise DispatchError(f"project {name!r}: dispatch needs the project's github repository")
     coord = proj.coordination
@@ -110,6 +121,9 @@ def parse(entry: dict, proj: Project, base: Path, records: Path) -> Config:
         raise DispatchError(f"project {name!r}: dispatch.report_to takes the coordinator's name")
     return Config(
         project=name, repo=proj.root, github=proj.github, client=_client(entry, name),
+        settings_flag=_flag(entry, "settings_flag", name),
+        mcp_flag=_flag(entry, "mcp_flag", name, False) or None, coordinated=coord is not None,
+        projects_file=projects_file or base / "projects.json",
         state_dir=_path(entry, "state_dir", base, name, records / "dispatch" / name),
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
@@ -133,4 +147,4 @@ def load(name: str, path: Optional[Path] = None) -> Config:
     if entry is None:
         raise DispatchError(f"project {name!r} has no dispatch block: add one with worktree_root to its projects.json "
                             "entry to turn the dispatcher on")
-    return parse(entry, proj, path.parent, records_dir())
+    return parse(entry, proj, path.parent, records_dir(), path.resolve())

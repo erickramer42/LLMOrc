@@ -11,7 +11,8 @@ from tasks.dispatch_hub import HubError, _pull
 def make_config(root: Path, **kw) -> Config:
     base = dict(project="demo", repo=root / "repo", github="o/demo", state_dir=root / "state",
                 worktree_root=root / "trees", safety_globs=("src/safe/**",), safety_label="safety",
-                role_env="DEMO_ROLE", report_to="lane1", client="agent")
+                role_env="DEMO_ROLE", report_to="lane1", client="agent",
+                settings_flag="--settings", coordinated=True)
     base.update(kw)
     return Config(**base)
 

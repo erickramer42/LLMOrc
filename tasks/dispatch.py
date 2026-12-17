@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Callable, List, Optional
 
 from agent_tools import followups
-from tasks import dispatch_config, dispatch_end, dispatch_job, dispatch_queue, dispatch_run, dispatch_state, pr_notify
+from tasks import dispatch_config, dispatch_end, dispatch_env, dispatch_job, dispatch_queue, dispatch_run, dispatch_state, pr_notify
 from tasks import stop_writes
 from tasks.board import Board
 from tasks.dispatch_config import Config, DispatchError
@@ -76,12 +76,17 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         sweep(cfg, records, hub, notify, say, run)
         entries = show_plan(cfg, records, say, free())
         ready = [e for e in entries if e.blocker is None]
+        if not ready:
+            return 0
+        try:
+            dispatch_env.check(cfg, _new(cfg, ready[0].item, records), run)
+        except dispatch_env.EnvError as exc:
+            say(f"fill starts nothing: {exc}")
+            return 0
         if dry:
             for e in ready:
                 rec = _new(cfg, e.item, records)
-                say(f"would run: {' '.join(dispatch_job.argv(cfg, rec))}")
-            return 0
-        if not ready:
+                say(f"would run: {' '.join(dispatch_job.argv(cfg, rec, dispatch_env.paths(cfg, rec)))}")
             return 0
         try:
             dispatch_job.fetch(cfg, run=run)
