@@ -68,12 +68,20 @@ def merged(proj: Project, merge: str) -> str:
     resolution."""
     try:
         ours, theirs = proj.git("rev-list", "--parents", "-n", "1", merge).split()[1:]
+    except (ProjectError, ValueError, IndexError) as exc:
+        raise NoCarry(f"git's merge for {merge[:12]}: {exc}") from None
+    return merged_with(proj, ours, theirs)
+
+
+def merged_with(proj: Project, ours: str, theirs: str) -> str:
+    """The commit of git's own merge of two commits, conflict markers and all."""
+    try:
         tree = proj.git("merge-tree", "--write-tree", "--no-messages", ours, theirs,
                         ok=(1,)).split()[0]
         return proj.git(*IDENTITY, "commit-tree", tree, "-p", ours, "-p", theirs,
-                        "-m", f"git's merge for {merge[:12]}").strip()
-    except (ProjectError, ValueError, IndexError) as exc:
-        raise NoCarry(f"git's merge for {merge[:12]}: {exc}") from None
+                        "-m", f"git's merge for {theirs[:12]}").strip()
+    except (ProjectError, IndexError) as exc:
+        raise NoCarry(f"git's merge of {ours[:12]} and {theirs[:12]}: {exc}") from None
 
 
 def refusal(board: Board, gh: GitHub, repo: str, number: int, old: str) -> Optional[str]:

@@ -30,6 +30,10 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **64th:** a leaner base context for lanes and the coordinator; registered 2026-12-17;
+  10 lane tasks before the cut and 10 after; the cut stays when base tokens and tokens
+  per task fall with pushes and red runs per task at most 0.2 higher
+  ([M-64](docs/decisions/measurements-61-on.md#m-64-a-leaner-base-context-for-lanes-and-the-coordinator-tokens-per-task)).
 - **62nd:** a written repro of a stated blocker on this repository's 10 buggy heads,
   the worker told the known bug; recorded 2026-12-16: 10 of 10 fail at the head, 9 of
   those pass at the fix, $1.27, so the gate is met
