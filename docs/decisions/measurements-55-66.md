@@ -254,3 +254,42 @@ Decision: every pattern is unmeasured (fewer than 10 labeled hits), so `SHIPPED`
 every commit since a date) so that a pattern can reach 10 hits, and a rewrite of the Python `debug-print` check so that a field label
 before a value is not the `{x=}` form. The hit counts say that the 100 newest commits of both repositories, written under a no-comment
 rule, rarely carry these tells.
+
+## M-60: Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers
+
+Status: Registered 2026-12-16; no sample is run until the cost below is approved.
+Registered: pending
+
+Question: does a cheaper reader find the valid blockers that the stored reads of Havne's heads found, so that the router
+(ADR-0128) may send a class to it? The observed cells cannot say: within a class the pool's strong model reads the strong paths, so
+two readers never see the same diffs. A replay reads the same heads.
+
+Sample: Havne heads whose record has a posted review, a `read` of `full` or `delta` and a route class, first seen at or before
+2026-12-16T23:59:59Z, in the classes `standard` and `labeled` (the only classes with 20 or more valid blockers in the records on
+that day: 23 blockers on 19 heads and 38 on 23 heads; `large` has 11, `small` 2, `moved` and `docs` 1 each, so they are not
+run). Per class: every head with at least one valid blocker (stored, not refuted by hand; a blocker dropped at a later head
+counts as valid, so some are not bugs), then 10 heads with none, the first 10 by the SHA-1 of their head. Each head is read once by
+each reader under test, in the original read's kind (`full` or `delta`) and pack, as a shadow read that posts nothing. Readers:
+the pool's light model, and Lumo once its worker is back, on the same heads and scored apart.
+
+Measures: per reader and class, the valid blockers of the original reads that the replay's blockers match (same file, and one
+quote contains the other), over all valid blockers of the sample; the replay's blockers that match no original blocker, listed
+for a hand label that the gate does not use; the replay's pool cost. An escape-linked blocker is an original valid blocker whose
+file is also a path blamed by a later fix of the same pull request (`pr_escapes`); a miss of one is an escape-linked miss. The
+matching and the scores come from one script run after the reads, not from a reader's label.
+
+Prediction (2026-12-16, before any sample): the cheaper readers recover fewer valid blockers than the strong model did, the gap the
+cells show (0.05 valid blockers a read for the light model against 0.33 for the strong one in `standard`) shrinking where the diffs are the same. The light model
+recovers 60% to 80% in `standard` and 50% to 75% in `labeled`, with 1 or more escape-linked misses in each; Lumo 30% to 60%. No
+reader and class meets the ship rule. The light model's replay costs about $1.0 a head in `standard` and $1.5 in `labeled`.
+
+Ship rule: a reader is allowed for a class when the class has at least 20 valid blockers in the sample, the reader recovers at least
+90% of them and has no escape-linked miss. A class or reader that does not meet it stays on today's rule. Meeting it allows a
+separate decision to give the router an `on` mode for that class and reader; it turns nothing on. The classes with too few
+blockers wait for the shadow table to fill and a wider registration.
+
+Cost (an estimate from the pool ledger, to be approved before the first read): the light model at the ledger's mean per read by class, with
+the strong model's recorded cost for these heads ($24.90 for the 19 `standard` heads, $60.80 for the 23 `labeled` heads) scaled by
+the cells' light to strong ratio of 0.57: `standard` 19 heads and 10 controls about $29, `labeled` 23 heads and 10 controls about $50,
+together about $80, more than one day's pool cap, so a run goes class by class on separate days. Lumo costs the pool nothing; the
+read harness is built and committed before any read.

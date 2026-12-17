@@ -297,3 +297,4 @@ The review pipeline's measurements from M-55: each prediction as registered, the
 - Addressed Text Never Lets a Blocker Decide (M-57)
 - An Executable Verifier on This Repository's Own Bugs, Pilot (M-58)
 - Unslop's Code Patterns on Merged Commits, False-Hit Rate (M-59)
+- Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers (M-60)
