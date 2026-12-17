@@ -4,8 +4,8 @@ import json
 import re
 import sys
 import unittest
-from unittest import mock
 from pathlib import Path
+from unittest import mock
 from urllib.parse import unquote
 
 TESTS = Path(__file__).resolve().parent
