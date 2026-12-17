@@ -82,12 +82,17 @@ class ReproRule(NamedTuple):
     token prefixes (a command runs when its tokens start with one of allow's;
     one that also starts with one of build's needs the quiet GPU), timeout_s
     bounds one run, pass_s the runs of one watch pass, per_head the runs of
-    one head."""
+    one head. programs maps a command's program name to the path that runs
+    in its place on this host; args gives, per command prefix, the arguments
+    added to a command that starts with it, {root} standing for the project's
+    clone."""
     allow: Tuple[Tuple[str, ...], ...]
     build: Tuple[Tuple[str, ...], ...] = ()
     timeout_s: int = REPRO_TIMEOUT_S
     pass_s: int = REPRO_PASS_S
     per_head: int = REPRO_PER_HEAD
+    programs: Tuple[Tuple[str, str], ...] = ()
+    args: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = ()
 
     def allows(self, argv: List[str]) -> bool:
         return any(argv[:len(p)] == list(p) for p in self.allow)
@@ -677,7 +682,24 @@ def _repro_rule(entry, name: str) -> Optional[ReproRule]:
     if numbers["timeout_s"] > MAX_REPRO_TIMEOUT_S:
         raise ProjectError(f"project {name!r}: repro.timeout_s is at most {MAX_REPRO_TIMEOUT_S}")
     return ReproRule(_prefixes(entry["allow"], "allow", name),
-                     _prefixes(entry.get("build", []), "build", name), **numbers)
+                     _prefixes(entry.get("build", []), "build", name), **numbers,
+                     programs=_programs(entry.get("programs", {}), name),
+                     args=_added_args(entry.get("args", []), name))
+
+
+def _programs(value, name: str) -> Tuple[Tuple[str, str], ...]:
+    if not isinstance(value, dict) or any(not isinstance(k, str) or not k or not isinstance(v, str) or not v
+                                          for k, v in value.items()):
+        raise ProjectError(f"project {name!r}: repro.programs maps a program name to the path that runs in its place")
+    return tuple(value.items())
+
+
+def _added_args(value, name: str) -> Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...]:
+    why = f"project {name!r}: repro.args is a list of {{after: a command prefix, add: a list of arguments}}"
+    if not isinstance(value, list) or any(not isinstance(e, dict) or set(e) != {"after", "add"} for e in value):
+        raise ProjectError(why)
+    return tuple((_prefixes([e["after"]], "args", name)[0], tuple(_texts(e["add"], "repro.args.add", name)))
+                 for e in value)
 
 
 def _split_rule(entry, name: str) -> Optional[SplitRule]:

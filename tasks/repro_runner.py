@@ -16,6 +16,7 @@ from typing import Callable, ContextManager, Dict, Iterator, List, Optional, Tup
 
 import gpu_guard
 import gpu_run
+from tasks import repro_ctest
 from tasks.projects import Project, ProjectError, ReproRule
 
 FAILS, PASSES, ERROR, TIMEOUT, REFUSED = "fails", "passes", "error", "timeout", "refused"
@@ -98,6 +99,14 @@ def _tail(log) -> str:
     return log.read().decode("utf-8", "replace")[-LOG_TAIL_CHARS:]
 
 
+def host_argv(rule: ReproRule, proj: Project, argv: List[str]) -> List[str]:
+    """The argv this host runs for an allowed command: the rule's added arguments for a command that
+    starts with their prefix, then the rule's path for the program in place of its name."""
+    added = [a.replace("{root}", proj.root.resolve().as_posix()) for prefix, add in rule.args
+             if argv[:len(prefix)] == list(prefix) for a in add]
+    return [dict(rule.programs).get(argv[0], argv[0]), *argv[1:], *added]
+
+
 def _execute(argv: List[str], tree: Path, cwd: str, timeout_s: int) -> dict:
     """The command's status, exit and log tail, run in tree/cwd."""
     where = (tree / cwd).resolve()
@@ -175,7 +184,7 @@ def run(proj: Project, rule: ReproRule, head: str, command: str, cwd: str = "", 
             out.update(status=REFUSED, reason=why)
         else:
             out["build"] = rule.builds(argv)
-            out.update(_in_tree(proj, head, argv, cwd, timeout_s or rule.timeout_s,
+            out.update(_in_tree(proj, head, host_argv(rule, proj, argv), cwd, timeout_s or rule.timeout_s,
                                 guarded or _guarded, out["build"], files or {}))
     except Exception as exc:  # noqa: BLE001
         out.update(status=ERROR, reason=f"{type(exc).__name__}: {exc}"[:300])
@@ -192,3 +201,51 @@ def _in_tree(proj: Project, head: str, argv: List[str], cwd: str, timeout_s: int
         return {"status": REFUSED, "reason": f"GPU not quiet: {exc}", "retry": True}
     except ProjectError as exc:
         return {"status": ERROR, "reason": str(exc)[:300]}
+
+
+def _case_status(step: dict, case: str) -> dict:
+    """A ctest step read by the named case's own result: a sibling's failure leaves it passing and its
+    absence from the log is an error, whatever the exit code."""
+    result = repro_ctest.case_result(step["log_tail"], case)
+    if result == repro_ctest.ABSENT:
+        return {**step, "status": ERROR, "reason": f"{case} is not in ctest's output"}
+    status = FAILS if result == repro_ctest.FAILED else PASSES
+    return step if step["status"] == status else {**step, "status": status, "reason": f"{case} {result}, exit {step['exit']}"}
+
+
+def run_steps(proj: Project, rule: ReproRule, head: str, commands: List[str], cwd: str = "", *,
+              case: Optional[str] = None, timeout_s: Optional[int] = None,
+              guarded: Optional[Callable[[], ContextManager]] = None,
+              clock: Callable[[], float] = time.monotonic, files: Optional[Dict[str, str]] = None) -> dict:
+    """{status, steps, wall_s, network, head, reason?}: the commands one after the other in one worktree
+    made for them (so a build is there for the test), stopping at the first that does not pass; status is
+    that step's, else passes. Every command is checked against the rule before the worktree is made, and a
+    refusal of any is a refusal of all. With case, a step that runs ctest reads its status from that case's
+    result alone. Never raises."""
+    started = clock()
+    out = {"status": ERROR, "steps": [], "head": head, "network": "netns" if _unshare() else "env"}
+    try:
+        parsed = [refusal(rule, c, cwd) for c in commands]
+        bad = [why for argv, why in parsed if argv is None]
+        if bad or not commands:
+            out.update(status=REFUSED, reason=bad[0] if bad else "no command")
+        else:
+            argvs = [argv for argv, _ in parsed]
+            build = any(rule.builds(a) for a in argvs)
+            with guarded() if build else contextlib.nullcontext(), worktree(proj, head) as (sha, tree):
+                out["head"] = sha
+                place(tree, files or {})
+                for command, argv in zip(commands, argvs):
+                    t = clock()
+                    step = _execute(host_argv(rule, proj, argv), tree, cwd, timeout_s or rule.timeout_s)
+                    if case and "ctest" in argv and step["status"] in (PASSES, FAILS):
+                        step = _case_status(step, case)
+                    out["steps"].append({"command": command, **step, "wall_s": round(clock() - t, 3)})
+                    out["status"] = step["status"]
+                    if step["status"] != PASSES:
+                        break
+    except gpu_guard.NotQuiet as exc:
+        out.update(status=REFUSED, reason=f"GPU not quiet: {exc}", retry=True)
+    except Exception as exc:  # noqa: BLE001
+        out.update(status=ERROR, reason=f"{type(exc).__name__}: {exc}"[:300])
+    return {**out, "wall_s": round(clock() - started, 3)}
