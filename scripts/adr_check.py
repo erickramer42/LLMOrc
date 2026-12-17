@@ -7,6 +7,7 @@ from pathlib import Path
 
 FOLDER = "docs/decisions"
 INDEX = f"{FOLDER}/README.md"
+INDEX_PARTS = "index-*.md"
 HEAD_LINES = 12
 SUPERSEDES = re.compile(r"^Supersedes: (ADR-\d{4}(?:, ADR-\d{4})*)\s*$", re.MULTILINE)
 SUPERSEDED = re.compile(r"^Status: Superseded by (ADR-\d{4}\b.*)$", re.MULTILINE)
@@ -30,7 +31,7 @@ def numbered_files(root: Path) -> list:
 
 def area_files(root: Path) -> list:
     return [p for p in sorted((root / FOLDER).glob("*.md"))
-            if p.name != "README.md" and not p.name[:4].isdigit()]
+            if p.name != "README.md" and not p.name[:4].isdigit() and not p.match(INDEX_PARTS)]
 
 
 def entries(root: Path) -> list:
@@ -201,7 +202,8 @@ def index_problems(root: Path) -> list:
     index = root / INDEX
     if not index.is_file():
         return [f"{INDEX}: missing: add the index, one row per numbered ADR file: | [0001](0001-name.md) | Title | Accepted |"]
-    rows, sections = parse_index(read(index))
+    parts = [index, *sorted((root / FOLDER).glob(INDEX_PARTS))]
+    rows, sections = parse_index("\n".join(read(p) for p in parts))
     return numbered_index_problems(root, rows) + area_index_problems(root, sections)
 
 

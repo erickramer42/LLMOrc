@@ -158,6 +158,9 @@ each call priced from its tokens; `"estimate_from_prompt": true` prices a failed
 call with no counts from the prompt's bytes and the command's `--max-tokens`,
 which that field requires with a price table
 ([ADR-0074](decisions/task-board-workers.md#adr-0074-the-pool-can-read-through-an-openai-compatible-endpoint-priced-from-tokens)).
+`"cache_order": true` in the `pool` entry puts a diff read's diff before its task lines and
+runs one head's reads on one model in turn, so later ones hit the prompt cache; each ledger
+row carries the call's token counts ([ADR-0130](decisions/task-board-splits.md)).
 
 `"uncopied_route"` in the `pool` entry (`command` with `--max-tokens N`, `model`,
 `prices`, `"estimate_from_prompt": true`, `daily_usd`) reads, while the shadow-only

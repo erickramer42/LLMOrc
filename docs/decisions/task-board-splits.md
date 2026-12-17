@@ -175,3 +175,34 @@ full read of a cut change is every unmatched line plus the moved-block record.
 result's `moved`, the record's `moves` (a full read's in its `full_read`, a merge's also in its
 digest) and the review's "Checked: moved unchanged" lines. A cut read is never split into
 parts. projects.json `moves`: `build_files`, `context`, `min_block`.
+
+## ADR-0130: The Pool Can Order a Read's Prompt and Run a Commit's Reads in Turn So Later Reads Hit the Prompt Cache
+
+Status: Accepted
+Date: 2026-12-16
+
+Each pool read is one headless call; the model command's output reports its token counts by
+model, including the cache's reads and writes, but the ledger kept only dollars.
+
+**The record, always.** A call's `tokens` (input, output, cache read, cache write, as the
+output reports them for the read's model) are summed per read into the ledger row as
+`input_tokens`, `output_tokens`, `cache_read_tokens` and `cache_write_tokens`, each only
+when a call reported it. They change no price and no text, so they are on whatever the
+switch says, and give the before.
+
+**The switch.** `pool.cache_order` in projects.json takes true or false, default false, and
+applies to the pool's own route, never the side route. Off, the prompt is byte for byte
+the earlier one (pinned in `tests/test_pool_cache_order.py`) and every read runs at once.
+
+**On.** A diff read's prompt moves the task and question lines after the diff, so the
+reads of one commit, which share the kind's instructions and the diff, share a longer
+prefix, and the reads of one pull request head on one model run in turn, so the second
+starts after the first has written the cache. Groups of different heads and models still
+run side by side. The text is the same, only its order differs: a pass health records
+`prompt_version` `wp8-diff-first` and each ledger row `cache_order: true`. A re-read prompt
+has no diff and is unchanged.
+
+**Bounds.** The shared part is the diff and the instructions; the files, which differ per
+part, follow. Reads of different kinds share only the leading text of the kind that comes
+first. The cache lives minutes, so a read that waits long for its turn finds none. Whether
+the switch lowers the cost per read is a measurement; it stays off until one ships it.
