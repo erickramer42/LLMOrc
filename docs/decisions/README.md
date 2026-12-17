@@ -95,6 +95,7 @@ The board between agents: its store, projects, task kinds and checks, holds, pai
 - A Re-Claim Carries the Rejected Items (0031)
 - A Wrong-Worker Refusal That Names the Fix (0052)
 - Every Pull Request Record Carries Its Diff Class, Reader and Model (0112)
+- A Model of the Claim, Lease and Finish Protocol, Checked in CI (0131)
 
 ## [Task Board Claims](task-board-claims.md)
 
