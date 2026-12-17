@@ -245,9 +245,11 @@ row (`pr_split_claims.elsewhere`, review rule `r16`, `pr_rules._follow_up`) when
    not count: that reader had it.
 
 The row's why reads "the claim says <token> is missing from the change, but part <n>'s <file>
-has it". It applies to a blocker as well as a concern, since the claim it rests on is false;
-the finding is listed, not lost. A read that is not split, and a claim whose token is in no
-other part's file, change nothing.
+has it". It applies to a concern only: a token in another part's added lines does not refute a
+blocker such as "the change adds no test for `candidate_line`", since the definition line matches
+too. A blocker stays held, and the same reason is kept on the record as `review.split_notes`
+(finding, file, quote, why) for the hand check. A read that is not split, and a claim whose token
+is in no other part's file, change nothing.
 
 **What it leaves.** A claim of a producer that no part adds (the `HAVNE_CLI_DUMP_CANCEL_AT`
 concern on #362, whose only use is in the finding's own part) stays: whether code outside the
@@ -255,6 +257,6 @@ diff provides it is not decidable from the diff. A claim that quotes nothing in 
 
 Each rule is seen to fail with it removed: the payload's `elsewhere` (both splits), the
 claim's and the prompt's block and line, the instruction's paragraph, the claim gate, the
-token as a whole, the path match, the own-part exclusion and the split-only application
-(`tests/test_split_part_context.py`, `tests/test_board_context.py`), with the #362 claims
+token as a whole, the path match, the own-part exclusion, the split-only application
+and the blocker kept with its note (`tests/test_split_part_context.py`, `tests/test_board_context.py`), with the #362 claims
 copied from its record and negative controls where the symbol is absent from every other part.

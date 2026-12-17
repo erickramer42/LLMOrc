@@ -288,8 +288,8 @@ def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[st
     head, what changed since it and the files it read in full; refuted:
     refutations at earlier heads with their unchanged lines (r6); no_comments:
     the project forbids comments, so a claim that asks for one is dropped (r12);
-    split_claim: a split read's claim of something missing that another part's files
-    have (r16, pr_split_claims)."""
+    split_claim: a split read's concern that says something is missing that another
+    part's files have (r16, pr_split_claims); a blocker is never demoted by it."""
     if no_comments and asks_for_comment(item.get("claim", "")):
         return "it asks for a comment the project forbids"
     if split_claim and (found := split_claim(item)):
@@ -394,11 +394,16 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     later = posted_before(board, record)
     held: Dict[str, List[dict]] = {"blockers": [], "concerns": []}
     followups = []
+    split_notes = []
     for key in ("blockers", "concerns"):
         for item in result.get(key) or []:
             whole = key == "blockers" and bool(gate & {item["finding"], item.get("also")})
             why = _follow_up(item, proj, labeled, None if whole else lines, record["head"],
-                             frozen, refuted, no_comments, split_claim)
+                             frozen, refuted, no_comments,
+                             split_claim if key == "concerns" else None)
+            if key == "blockers" and not why and split_claim and (note := split_claim(item)):
+                split_notes.append({**{k: item.get(k) for k in ("finding", "file", "quote")},
+                                    "why": note})
             why = why or (AFTER_FIRST if later and key == "concerns" else None)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     for u in result.get("unverified") or []:
@@ -415,7 +420,8 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             held["concerns"].append(f)
     kept = [u for u in result.get("unverified") or [] if u["finding"] in confirmed]
     return ({**view, "result": {**result, **held, "unverified": kept}},
-            {"followups": followups, "dropped": dropped})
+            {"followups": followups, "dropped": dropped, **({"split_notes": split_notes}
+                                                            if split_notes else {})})
 
 
 def after_first(board: Board, record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
@@ -617,6 +623,8 @@ def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[di
         record["review"]["checks"] = rows["checks"]
     if rows.get("hand"):
         record["review"]["hand_checks"] = rows["hand"]
+    if rows.get("split_notes"):
+        record["review"]["split_notes"] = rows["split_notes"]
     record["review"]["followups"] = [{k: f.get(k) for k in ("finding", "severity", "file",
                                                             "quote", "claim", "why")}
                                      for f in rows["followups"]]

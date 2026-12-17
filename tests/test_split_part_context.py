@@ -199,6 +199,23 @@ class SplitClaimReviewTests(base.SplitReviewTests):
                                "core/c.cpp has it"])
         self.assertEqual(held, [])
 
+    def test_a_blocker_is_held_and_the_reason_is_noted_for_the_hand_check_never_demoted(self):
+        claim = "this change adds no test for `c_limit`, which caps `ticks`."
+        rec, view = self.split_view(claim)
+        result = view["result"]
+        view = {**view, "result": {**result, "concerns": [], "blockers": [
+            {**c, "severity": "blocker"} for c in result["concerns"]]}}
+        proj = load_project("demo", self.projects)
+        held, rows = pr_rules.apply(self.board, proj, rec, view, False, set())
+        self.assertEqual([b["finding"] for b in held["result"]["blockers"]], [0])
+        self.assertEqual(rows["followups"], [])
+        self.assertEqual(rows["split_notes"], [{
+            "finding": 0, "file": "core/a.cpp", "quote": "int ticks = 0;",
+            "why": "the claim says c_limit is missing from the change, but part 2's core/c.cpp has it"}])
+        rec["review"] = {}
+        pr_rules.keep(self.board, rec, held, rows, [])
+        self.assertEqual(rec["review"]["split_notes"], rows["split_notes"])
+
     def test_a_read_that_is_not_split_applies_no_such_rule(self):
         rec, view = self.split_view("`ticks` is set but `c_limit` is not in this diff.")
         whole = {k: v for k, v in view.items() if k != "parts"}
