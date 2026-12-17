@@ -13,6 +13,7 @@ from tasks import (
     pr_full_read,
     pr_labels,
     pr_lane,
+    pr_modes,
     pr_notify,
     pr_owner_approval,
     pr_pair,
@@ -186,7 +187,12 @@ def _closed_labels(board: Board, proj: Project, gh: GitHub) -> List[str]:
 
 def _step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
           drafts: bool) -> str:
-    asked = pr_labels.handle(board, proj, gh, pull, held, drafts, hold)
+    mode = pr_modes.mode_of(proj, pull["labels"])
+    if mode == pr_modes.CHECK:
+        return pr_modes.check(board, proj, gh, pull, held, drafts)
+    asked = pr_labels.handle(board, proj, gh, pull, held, drafts, hold, mode == pr_modes.DRIVE)
+    if mode == pr_modes.THREADS_ONLY:
+        return pr_modes.threads(board, proj, gh, pull, held, drafts) + asked
     return _step_after(board, proj, gh, pull, held, drafts) + asked
 
 

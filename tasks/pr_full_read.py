@@ -5,7 +5,7 @@ from typing import List, Optional
 
 from tasks import kinds, pr_github, pr_intent, pr_moves, pr_notify, pr_pair, pr_review, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
-from tasks.projects import Project
+from tasks.projects import Project, ProjectError
 
 QUESTION = ("Pull request #{n}. An earlier read of this change at this commit read the files "
             "in this diff only in part: read each whole and mark it (full). Report the defects "
@@ -96,6 +96,36 @@ def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
     return f"submitted: full read {out['task_id']} at {head[:12]} of {len(files)} files {why}"
 
 
+def _over_cap(proj: Project, record: dict) -> Optional[str]:
+    """Why a delta read's full read of the whole change cannot be posted: its diff
+    is over the read cap and no moves-aware cut brings it under; None when it can."""
+    if record.get("read") != "delta":
+        return None
+    base, head = record["base"], record["head"]
+    try:
+        _, _, lines, files = proj.diff(base, head)
+    except ProjectError:
+        return None
+    if lines <= kinds.MAX_DIFF_LINES and files <= kinds.MAX_DIFF_FILES:
+        return None
+    if pr_moves.plan(proj, base, head):
+        return None
+    return (f"{lines} changed lines in {files} files, over the read cap of "
+            f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files")
+
+
+def _refuse(proj: Project, gh: pr_github.GitHub, number: int, path: Path, record: dict,
+            why: str) -> str:
+    """Records the refusal once and posts one COMMENT saying the full read cannot run, so
+    the author is not left waiting for it and pr-watch does not try it again."""
+    body = (f"The full read of this change cannot run: {why}. Split the change, or read it "
+            "in full by hand.")
+    posted = pr_review._post(gh, proj, number, record["head"], pr_review.COMMENT, body)
+    record["full_read_error"] = {"why": why, "review": posted}
+    pr_review._save(path, record)
+    return f"posted: COMMENT at {record['head'][:12]}, the full read cannot run: {why}"
+
+
 def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: Path,
          record: dict) -> Optional[str]:
     """pr-watch's step for a reviewed head: post one full read of the files
@@ -106,8 +136,15 @@ def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: P
     withdrawn; NotGreen passes up while an approval waits on checks."""
     entry = record.get("full_read")
     if entry is None:
+        if record.get("full_read_error"):
+            return None
         files = scope(board, proj, record)
-        return _post(board, proj, number, path, record, files) if files else None
+        if not files:
+            return None
+        refused = _over_cap(proj, record)
+        if refused:
+            return _refuse(proj, gh, number, path, record, refused)
+        return _post(board, proj, number, path, record, files)
     if entry.get("settled"):
         return None
     view = board.peek(entry["task_id"])

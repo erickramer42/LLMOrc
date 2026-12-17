@@ -75,7 +75,7 @@ def _reread(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int,
 
 
 def _act(board: Board, proj: Project, gh: GitHub, pull: dict, action: str, name: str,
-         held: Dict[int, str], drafts: bool, hold: Hold) -> str:
+         held: Dict[int, str], drafts: bool, hold: Hold, reads: bool = True) -> str:
     number = pull["number"]
     names = dict(proj.pr_labels)
     if action == "release":
@@ -92,14 +92,17 @@ def _act(board: Board, proj: Project, gh: GitHub, pull: dict, action: str, name:
         held.update(hold(board, proj.name, number, f"label {name}"))
         lift = f"; label {names['release']} lifts it" if "release" in names else ""
         return f"held, so pr-watch leaves it alone{lift}"
+    if not reads:
+        return "no read: this pull request's mode asks for no new read"
     return _reread(board, proj, gh, pull, held, drafts, action == "reread_full")
 
 
 def handle(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
-           drafts: bool, hold: Hold) -> str:
+           drafts: bool, hold: Hold, reads: bool = True) -> str:
     """The pass's suffix for the configured labels on an open pull request: each is
     answered (release, hold, reread, reread_full, in that order, so a hold set
-    here stops a read asked in the same pass), commented on and taken off."""
+    here stops a read asked in the same pass), commented on and taken off; with no reads,
+    a read label is refused with that reason."""
     names = dict(proj.pr_labels)
     out = []
     for action in PR_LABEL_ACTIONS:
@@ -108,7 +111,7 @@ def handle(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, 
             try:
                 out.append(_answer(board, proj, gh, pull["number"], action, name, pull["head"],
                                    partial(_act, board, proj, gh, pull, action, name, held,
-                                           drafts, hold)))
+                                           drafts, hold, reads)))
             except TaskError as exc:
                 out.append(f"label {name} error: {exc}")
     return "".join(f"; {line}" for line in out)

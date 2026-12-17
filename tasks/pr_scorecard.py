@@ -115,10 +115,11 @@ def _walk(recs: List[dict], findings: Dict[str, Dict[int, dict]], found: dict) -
                 else:
                     unmatched += 1
         for k, item in refuted.items():
-            found.setdefault(k, {"severity": item["severity"], "first_utc": at}).update(
+            found.setdefault(k, {"severity": item["severity"], "first_utc": at,
+                                "found_by": rec["task_id"]}).update(
                 state="refuted_by_hand", task_id=rec["task_id"])
         for k, item in standing.items():
-            found.setdefault(k, {"first_utc": at}).update(
+            found.setdefault(k, {"first_utc": at, "found_by": rec["task_id"]}).update(
                 severity=item["severity"], state="still_open", task_id=rec["task_id"])
     return unmatched
 
@@ -138,7 +139,7 @@ def walked(records: List[dict], tasks: List[dict]) -> Tuple[List[dict], int]:
         recs.sort(key=lambda r: (r["review"]["posted_utc"], r.get("round", 0)))
         found: dict = {}
         unmatched += _walk(recs, findings, found)
-        out += [{"pr": pr, "file": k[0], **v} for k, v in found.items()]
+        out += [{"pr": pr, "file": k[0], "quote": k[1], **v} for k, v in found.items()]
     return out, unmatched
 
 

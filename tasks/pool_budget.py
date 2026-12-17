@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
@@ -218,7 +218,10 @@ class PoolSpec(NamedTuple):
     shadow-only mode, or None; the price table by model id prefix, empty
     when the command reports its own cost; and, for a single-call command,
     estimate_from_prompt with the output figure of its --max-tokens; and the
-    side route, or None (ADR-0077)."""
+    side route, or None (ADR-0077); and cache_order, whether a pass orders
+    each read's prompt and runs the reads of one commit in turn so a later
+    read hits the prompt cache, and cache_days, the local dates it is on
+    for whatever cache_order says (ADR-0130)."""
     command: Tuple[str, ...]
     strong: str
     light: str
@@ -231,6 +234,8 @@ class PoolSpec(NamedTuple):
     estimate_from_prompt: bool = False
     max_output_tokens: int = 0
     route: Optional[Route] = None
+    cache_order: bool = False
+    cache_days: Tuple[str, ...] = ()
 
 
 def pool_entry(board: Board, project: str):
@@ -243,6 +248,26 @@ def pool_entry(board: Board, project: str):
     if entry is None:
         raise ProjectError(f"project {project!r} has no pool in {path.name}")
     return entry
+
+
+def cache_switch(project: str, value) -> Tuple[bool, Tuple[str, ...]]:
+    """pool.cache_order: true or false, or {"on_days": [local dates]} for the
+    days it is on; raises ProjectError."""
+    if isinstance(value, bool):
+        return value, ()
+    days = value.get("on_days") if isinstance(value, dict) and set(value) == {"on_days"} else None
+    try:
+        if not isinstance(days, list):
+            raise ValueError
+        return False, tuple(date.fromisoformat(d).isoformat() for d in days)
+    except (TypeError, ValueError):
+        raise ProjectError(f"project {project!r}: pool.cache_order takes true or false, or "
+                           '{"on_days": ["YYYY-MM-DD", ...]}') from None
+
+
+def ordered_on(spec: PoolSpec, when: datetime) -> PoolSpec:
+    """The spec with cache_order on when its on_days name the local date of when."""
+    return spec._replace(cache_order=spec.cache_order or day_of(when) in spec.cache_days)
 
 
 def pool_spec(board: Board, project: str) -> PoolSpec:
@@ -267,10 +292,11 @@ def pool_spec(board: Board, project: str) -> PoolSpec:
     if from_prompt and table and not max_out:
         raise ProjectError(f"project {project!r}: pool.estimate_from_prompt needs a positive "
                            "output cap to price a failed call; add --max-tokens N to pool.command")
+    ordered, days = cache_switch(project, entry.get("cache_order", False))
     shadow_only = sample(project, entry)
     return PoolSpec(tuple(command), texts[0], texts[1], tuple(strong_paths), texts[2],
                     limits(project, entry), check, shadow_only, table, from_prompt, max_out,
-                    route(project, entry) if shadow_only else None)
+                    route(project, entry) if shadow_only else None, ordered, days)
 
 
 def max_output_tokens(command: List[str]) -> int:
@@ -341,8 +367,20 @@ def entry(read: dict, when: datetime) -> dict:
             "duration_ms": sum(c.get("duration_ms") or 0 for c in calls),
             "secs": read.get("secs"), "commit": read.get("commit"),
             **({"route": read["route"]} if read.get("route") else {}),
+            **_token_sums(calls), **({"cache_order": True} if read.get("cache_order") else {}),
             **({"fault": read["fault"], "why": " ".join(read["why"].split())[:WHY_CHARS]}
                if read.get("fault") else {})}
+
+
+def _token_sums(calls: List[dict]) -> dict:
+    """A read's token counts summed over its calls, as ledger fields, none
+    when no call reported any."""
+    counts = [c["tokens"] for c in calls if isinstance(c.get("tokens"), dict)]
+    names = {"inputTokens": "input_tokens", "outputTokens": "output_tokens",
+             "cacheReadInputTokens": "cache_read_tokens",
+             "cacheCreationInputTokens": "cache_write_tokens"}
+    return {field: sum(c.get(key, 0) for c in counts) for key, field in names.items()
+            if any(key in c for c in counts)}
 
 
 def append(path: Path, entries: List[dict]) -> None:

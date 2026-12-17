@@ -15,6 +15,7 @@ from agent_tools.logtext import shorten
 from tasks.projects import ProjectError, load_project, projects_path
 
 PROSE = "prose"
+CLASSES = ("deterministic", "cheap-reader", "full-read")
 TEST = "test:"
 BULLET = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+(\S.*)$")
 SEPARATOR = re.compile(r"^\|[\s:|-]+\|?\s*$")
@@ -50,6 +51,7 @@ class Row:
     enforcer: str = ""
     reason: str = ""
     problem: str = ""
+    kind: str = ""
 
 
 def normalize(text: str) -> str:
@@ -210,7 +212,9 @@ def rows(cfg: Config) -> tuple[list[Row], list[str]]:
         reason = str(entry.get("reason") or "").strip()
         enforcer = enforcer.strip()
         if enforcer == PROSE:
-            out.append(Row(rule, "prose" if reason else "unreasoned", enforcer, reason))
+            kind = str(entry.get("class") or "").strip()
+            problem = f"class {kind!r} is none of {', '.join(CLASSES)}" if kind and kind not in CLASSES else ""
+            out.append(Row(rule, "prose" if reason else "unreasoned", enforcer, reason, problem, kind))
             continue
         gone = missing_enforcer(enforcer, cfg.root)
         out.append(Row(rule, "broken" if gone else "enforced", enforcer, reason, gone))
@@ -220,7 +224,11 @@ def rows(cfg: Config) -> tuple[list[Row], list[str]]:
 
 def counts(found: list[Row], stale: list[str]) -> dict:
     keys = ("enforced", "prose", "unmapped", "unreasoned", "broken")
-    return {"rules": len(found), **{k: sum(r.state == k for r in found) for k in keys}, "stale": len(stale)}
+    held = [r for r in found if r.state in ("prose", "unreasoned")]
+    by_class = {k: sum(r.kind == k for r in held) for k in CLASSES}
+    by_class["unclassed"] = len(held) - sum(by_class.values())
+    return {"rules": len(found), **{k: sum(r.state == k for r in found) for k in keys}, "stale": len(stale),
+            "classes": by_class}
 
 
 def fix_line(row: Row, map_name: str) -> str:
@@ -240,6 +248,7 @@ def describe(cfg: Config, found: list[Row], stale: list[str], mode: str) -> list
         lines += [fix_line(r, name) for r in found if r.state in ("unmapped", "unreasoned")]
         lines += [f"note: {r.rule.id} enforcer {r.enforcer!r}: {r.problem}: update the entry" for r in found
                   if r.state == "broken"]
+        lines += [f"note: {r.rule.id} {r.problem}: fix the entry" for r in found if r.problem and r.state != "broken"]
         lines += [f"note: {i} matches no rule: remove it from {name}" for i in stale]
     else:
         for r in found:
@@ -252,6 +261,9 @@ def describe(cfg: Config, found: list[Row], stale: list[str], mode: str) -> list
     c = counts(found, stale)
     lines.append(f"{c['rules']} rules: {c['enforced']} enforced, {c['prose']} prose, {c['unmapped']} unmapped, "
                  f"{c['unreasoned']} prose without a reason, {c['broken']} broken, {c['stale']} stale")
+    k = c["classes"]
+    lines.append(f"prose by class: {k['deterministic']} deterministic, {k['cheap-reader']} cheap-reader, "
+                 f"{k['full-read']} full-read, {k['unclassed']} unclassed")
     return lines
 
 
@@ -271,7 +283,8 @@ def main(args) -> int:
     if args.json:
         payload = {"version": VERSION, "project": proj.name, "map": str(cfg.map_path), "counts": counts(found, stale),
                    "rules": [{"id": r.rule.id, "file": r.rule.file, "line": r.rule.line, "text": r.rule.text,
-                              "state": r.state, "enforcer": r.enforcer, "reason": r.reason, "problem": r.problem}
+                              "state": r.state, "enforcer": r.enforcer, "reason": r.reason, "problem": r.problem,
+                              "class": r.kind}
                              for r in found], "stale": stale}
         print(json.dumps(payload, indent=1))
         return code

@@ -18,6 +18,8 @@ from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ
 from tasks.projects import ProjectError
 
 POOL_PROMPT_VERSION = "wp7"
+CACHE_ORDER_PROMPT_VERSION = "wp8-diff-first"
+TOKEN_KEYS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
 MAX_CONTEXT_NAMES = 40
 MAX_READS = 2
 CALL_TIMEOUT_S = 1800
@@ -186,16 +188,23 @@ def _read(path: str) -> str:
     return Path(path).read_text(encoding="utf-8", errors="replace")
 
 
-def prompt(bundle: dict, diff: Optional[str]) -> str:
+def prompt(bundle: dict, diff: Optional[str], diff_first: bool = False) -> str:
     """What the worker reads: the kind's instructions, how to answer without
     tools, then the diff, a delta read's earlier findings and the author's
     replies, and each file by its repository path; a re-read has no diff
-    but its findings and the author's replies, fenced."""
-    parts = [bundle["instructions"], NO_TOOLS if diff is not None else NO_TOOLS_REREAD,
-             f"Task {bundle['task_id']}, commit {bundle['commit']}.",
-             f"Question: {bundle.get('question') or '(none)'}", ""]
+    but its findings and the author's replies, fenced. With diff_first the
+    diff follows the how-to-answer text and the task's own lines come after
+    it, so reads of one commit share a longer prefix (ADR-0130)."""
+    parts = [bundle["instructions"], NO_TOOLS if diff is not None else NO_TOOLS_REREAD]
+    own = [f"Task {bundle['task_id']}, commit {bundle['commit']}.",
+           f"Question: {bundle.get('question') or '(none)'}", ""]
+    if diff is not None and diff_first:
+        parts += ["=== DIFF ===", diff] + own
+    else:
+        parts += own
+        if diff is not None:
+            parts += ["=== DIFF ===", diff]
     if diff is not None:
-        parts += ["=== DIFF ===", diff]
         if bundle.get("earlier"):
             parts += ["=== EARLIER FINDINGS ===", json.dumps(
                 [{k: f[k] for k in ("index", "severity", "file", "quote", "claim")}
@@ -229,6 +238,20 @@ def _index_lines(names: Optional[dict]) -> List[str]:
     if len(names) > MAX_CONTEXT_NAMES:
         out.append(f"... {len(names) - MAX_CONTEXT_NAMES} more names")
     return out
+
+
+def in_turns(jobs: List[tuple]) -> List[List[tuple]]:
+    """The jobs as groups that run one after another within a group and side
+    by side across groups: with the pool's cache_order on, the reads of one
+    pull request head on one model (and route) form a group, so a later read
+    finds the first one's prompt in the cache; off, every job is its own group
+    (ADR-0130)."""
+    groups: Dict[tuple, List[tuple]] = {}
+    for n, job in enumerate(jobs):
+        spec, row, model, route = job
+        key = (row["poster"], row["commit"], model, route) if spec.cache_order else n
+        groups.setdefault(key, []).append(job)
+    return list(groups.values())
 
 
 def _squashed(text: str) -> List[str]:
@@ -350,7 +373,16 @@ def _answer(out, model: str, price: Optional[pool_budget.Price] = None) -> Tuple
                         if price else "the model command reported no total_cost_usd, so its "
                         "spend is not known")
     usage = {k: result.get(k) for k in ("num_turns", "duration_ms")} | {"total_cost_usd": cost}
-    return result["result"], usage
+    return result["result"], usage | _tokens(result, model)
+
+
+def _tokens(result: dict, model: str) -> dict:
+    """The call's token counts as the output reports them for the model, in a
+    tokens entry; nothing when it reports none."""
+    used = next((u for n, u in result["modelUsage"].items() if n.startswith(model)), None)
+    counts = {key: used[key] for key in TOKEN_KEYS if isinstance(used, dict) and isinstance(
+        used.get(key), int) and not isinstance(used[key], bool)}
+    return {"tokens": counts} if counts else {}
 
 
 def _objects(text: str) -> List[dict]:
@@ -406,7 +438,9 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
     try:
         diff = _read(bundle["diff"]["read_from"]) if bundle.get("diff") else None
         out["model"] = model
-        first = prompt(bundle, diff)
+        first = prompt(bundle, diff, spec.cache_order)
+        if spec.cache_order:
+            out["cache_order"] = True
         reply, usage = ask(spec, model, first, run, timeout)
         out["calls"] = [usage]
         items, note = parse(reply)
@@ -539,7 +573,8 @@ def route_spec(spec: pool_budget.PoolSpec) -> pool_budget.PoolSpec:
     return spec._replace(command=side.command, strong=side.model, light=side.model,
                          prices=side.prices, estimate_from_prompt=True,
                          max_output_tokens=side.max_output_tokens,
-                         limits=pool_budget.Limits(side.daily_usd, 0.0), sample=None, route=None)
+                         limits=pool_budget.Limits(side.daily_usd, 0.0), sample=None, route=None,
+                         cache_order=False)
 
 
 def uncopied(board: Board, project: str, spec: pool_budget.PoolSpec) -> List[dict]:
@@ -760,9 +795,9 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
         started = pr_service._stamp(now)
         prior = pr_service.read_health(where.health) or {}
         budget, warned, reads, sample, side = None, prior.get("warned_day"), [], None, None
-        flagged = prior.get("pr_flagged")
+        flagged, spec = prior.get("pr_flagged"), None
         try:
-            spec = pool_budget.pool_spec(board, project)
+            spec = pool_budget.ordered_on(pool_budget.pool_spec(board, project), now())
             ledger = pool_budget.ledger_path(board, project)
             spent = pool_budget.today(ledger, now(), spec.limits)["spent_usd"]
             rows_so_far = pool_budget.entries(ledger)
@@ -783,9 +818,10 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
                     + [(route_spec(spec), r, spec.route.model, pool_budget.ROUTE)
                        for r in side_rows])
             with ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
-                reads = list(pool.map(
-                    lambda j: {**read_one(board, project, j[0], j[1], j[2], run, timeout),
-                               **({"route": j[3]} if j[3] else {})}, jobs))
+                reads = [r for group in pool.map(
+                    lambda g: [{**read_one(board, project, j[0], j[1], j[2], run, timeout),
+                                **({"route": j[3]} if j[3] else {})} for j in g],
+                    in_turns(jobs)) for r in group]
             done_at = now()
             notes = fail_route(board, project, reads, done_at) + fell_back(
                 board, project, reads, rows_so_far) + stale_taken(board, project, reads)
@@ -808,7 +844,8 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
         health = {"project": project,
                   "last_pass": {"started": started, "finished": ended, "result": result,
                                 "reads": reads, "errors": errors,
-                                "prompt_version": POOL_PROMPT_VERSION},
+                                "prompt_version": CACHE_ORDER_PROMPT_VERSION
+                                if spec and spec.cache_order else POOL_PROMPT_VERSION},
                   "last_ok": ended if result == pr_service.OK else prior.get("last_ok"),
                   "errors_in_a_row": 0 if result == pr_service.OK
                   else int(prior.get("errors_in_a_row", 0)) + 1,

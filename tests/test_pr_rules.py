@@ -4,15 +4,16 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_hand_check, pr_review, pr_rules  # noqa: E402
+from tasks import kinds, pr_hand_check, pr_review, pr_rules  # noqa: E402
 from tasks.board import DONE, FAILED  # noqa: E402
-from tasks.projects import Project, load_project  # noqa: E402
+from tasks.projects import Project, ProjectError, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_tasks import _git  # noqa: E402
 
@@ -104,6 +105,38 @@ class DeltaTests(PullTestCase):
         self.fake.pull["head"]["sha"] = self.commit_on(self.fake.pull["head"]["sha"],
                                                        "core/a.cpp", line)
         return self.fake.pull["head"]["sha"]
+
+    def pushed_past_a_review(self):
+        """The line count of a one-line push after a reviewed full read, with the whole pull request larger."""
+        first = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(first["task_id"], [blocker(severity="concern")])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        head = self.push("int alpha = 1;\n")
+        proj = load_project("demo", self.projects)
+        delta = proj.diff(self.head, head)[2]
+        self.assertLess(delta, proj.diff(proj.git("merge-base", self.main_tip, head).strip(), head)[2])
+        return delta
+
+    def test_a_delta_read_that_fits_the_cap_is_read_though_the_whole_pull_request_does_not(self):
+        delta = self.pushed_past_a_review()
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", delta):
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertEqual((rec["read"], rec["task_id"] is None), ("delta", False))
+
+    def test_a_delta_that_cannot_be_diffed_is_sized_as_the_whole_pull_request(self):
+        delta = self.pushed_past_a_review()
+        real = Project.diff
+
+        def diff(proj, base, head, *rest):
+            if base == self.head:
+                raise ProjectError("unknown base")
+            return real(proj, base, head, *rest)
+
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", delta), \
+                mock.patch.object(Project, "diff", diff):
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertIsNone(rec["task_id"])
+        self.assertIn("over the review cap", self.fake.posted[-1]["body"])
 
     def test_a_delta_read_judges_earlier_findings_and_files_new_ones_outside_the_fix(self):
         cases = [("concern", "fixed", APPROVE), ("blocker", "refuted", REQUEST_CHANGES),

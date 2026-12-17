@@ -285,3 +285,15 @@ A router that picks a reader and model per kind of change needs the kind on ever
 - **Where.** pr-submit, a resolution read, a reapproval and a patch-id carry write it when they create the record. `scripts/route_backfill.py --project <name>` adds it to recorded heads that lack one from the clone with today's rules and pool, counting by class, reader and model; it writes only with `--apply`, re-reads a file before writing and skips one that gained a route.
 
 Choosing a reader or model by class waits on a measurement registered against these records.
+
+## ADR-0131: A Model of the Claim, Lease and Finish Protocol, Checked in CI
+
+Status: Accepted
+Date: 2026-12-16
+
+Tests pinned the claim rules one case at a time: the lock, the lease, the late answer. Nothing checked the protocol whole, with two or three workers and the clock interleaved.
+
+- **Model.** `tests/board_model.py` (standard library only) explores every reachable state of one task and 2 or 3 workers: claim, answer (final, or with a rejected item so a retry follows), release, a read that ends a lapsed claim, and a clock tick of half the lease. Each of those is one step, as the task's lock file makes it; the lease ends at two ticks from the claim or the last answer and is applied when the task is read (ADR-0022).
+- **Properties.** No grant of a task that is done or whose live claim another worker holds; no task finished twice; no answer accepted from a claim whose lease is gone or that another claim replaced (judged by the model's clock, not by the protocol's own check); every claimed task, left alone for two ticks and read, is done or open.
+- **Broken variants.** The check finds a violation on each: a claim read and written as two steps (two workers granted one task), an answer checked and written as two steps (a late answer finishes a reclaimed task), no lease check at an answer, and a lapse that never reopens. `tests/test_board_model.py` pins each variant's shortest trace.
+- **Agreement.** Seeded random walks run the same moves on a real board with a patched clock and compare each call's outcome and the task's state, holder and pending retry with the model's, so the model cannot drift from `tasks/board.py` unseen. Not modeled: the board-code check, split reads, holds, the pool fallback and a lock file taken over after 30 seconds.

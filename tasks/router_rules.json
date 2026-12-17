@@ -1,0 +1,8 @@
+{
+  "min_reads": 20,
+  "min_approvals": 10,
+  "escape_slack": 0.02,
+  "blocker_slack": 0.05,
+  "min_saving_usd": 0.25,
+  "min_area_grade": "C"
+}

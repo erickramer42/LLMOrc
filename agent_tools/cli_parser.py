@@ -202,31 +202,74 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     gr.add_argument("--write", nargs="?", const="", metavar="FILE",
                     help="also write the rows as JSON (default: grades/<project>.json beside the records)")
     gr.add_argument("--no-fetch", action="store_true", help="skip git fetch of the ref (offline)")
+    ro = sub.add_parser("router", help="Which reader each diff class would get from measured data: per class and "
+                                       "reader the reads, valid blockers, escape candidates and cost, and the "
+                                       "pick for each today's reader; --explain CLASS lists the records behind it")
+    ro.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ro.add_argument("--since", metavar="YYYY-MM-DD", help="local date the window starts (default: every record)")
+    ro.add_argument("--ref", default="origin/main", help="the branch whose log shows the fixes (default: origin/main)")
+    ro.add_argument("--grades", metavar="FILE", help="the grades file for the area guard (default: grades/<project>.json)")
+    ro.add_argument("--explain", metavar="CLASS", help="list the records, blockers and fixes behind one class's cells")
+    ro.add_argument("--write", nargs="?", const="", metavar="FILE",
+                    help="also write the table as JSON (default: router/<project>.json beside the records)")
+    ro.add_argument("--no-fetch", action="store_true", help="skip git fetch of the ref (offline)")
     rm = sub.add_parser("rules-map", help="Every rule in the project's agent doc and rules folder and what enforces it: "
                                           "list shows each rule's enforcer, check exits 1 on a rule with no entry or a "
                                           "prose entry with no reason")
     rm.add_argument("action", nargs="?", choices=("list", "check"), default="list")
     rm.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rc = sub.add_parser("rule-check", help="A deterministic check for a rule the agent docs only state in prose, run "
+                                           "on a checkout with no model: list names them, all runs each, exit 1 "
+                                           "on a finding (each line names the fix)")
+    rc.add_argument("name", nargs="?", default="list", help="a check name, list or all (default: list)")
+    rc.add_argument("--project", help="the projects.json project whose rule_checks module sets the checks "
+                                      "(default: the one whose root is --root or the current folder)")
+    rc.add_argument("--root", help="the checkout to read (default: the project's root with --project, else the "
+                                   "current folder)")
+    rc.add_argument("--commits", help="commit-subject: the git range to read (default: origin/main..HEAD)")
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
                                         "(a commit on the trunk), check (exit 1 on a vanished item, a reworded one "
-                                        "or a duplicate id or rank); add, rank and snapshot are the coordinator's")
-    rp.add_argument("action", choices=("list", "take", "done", "check", "add", "rank", "snapshot"))
-    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank)")
+                                        "or a duplicate id or rank); add, intake, rank and snapshot are the coordinator's")
+    rp.add_argument("action", choices=("list", "take", "done", "check", "add", "intake", "rank", "snapshot"))
+    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank; intake: default from the title)")
     rp.add_argument("--lane", help="take: the lane taking the item")
     rp.add_argument("--sha", help="done: the landed commit, on the trunk")
     rp.add_argument("--state", choices=("open", "doing", "done", "all"), help="list: only items in this state")
-    rp.add_argument("--title", help="add: the item's one-line title")
-    rp.add_argument("--rank", type=int, help="add, rank: the item's place; others at or after it move down one")
-    rp.add_argument("--size", help="add: S, S-M, M, M-L or L")
-    rp.add_argument("--tags", default="", help="add: comma-separated tags")
-    rp.add_argument("--detail", help="add: the item's longer text")
-    rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, rank, snapshot)")
+    rp.add_argument("--title", help="add, intake: the item's one-line title")
+    rp.add_argument("--rank", type=int, help="add, rank, intake: the item's place; others at or after it move down one "
+                                             "(intake: default last)")
+    rp.add_argument("--size", help="add, intake: S, S-M, M, M-L or L")
+    rp.add_argument("--tags", default="", help="add, intake: comma-separated tags")
+    rp.add_argument("--detail", help="add, intake: the item's longer text")
+    rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, intake, rank, snapshot)")
     rp.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ms = sub.add_parser("measure", help="The measurement playbook: next names the next M-NN, the file with room for its "
+                                         "entry and the index section to add to; check M-NN verifies the registration "
+                                         "commit holds only that entry and its index bullet, that a sample file does "
+                                         "not predate it and that a result names its decision; exit 1 on a problem")
+    ms.add_argument("action", choices=("next", "check"))
+    ms.add_argument("id", nargs="?", help="check: the entry, such as M-58")
+    ms.add_argument("--root", help="the checkout to read (default: the current folder)")
     st = sub.add_parser("start", help="The first command of a session: where this checkout stands, stale claims in the "
                                       "project's notes (shas, branches, pull requests, paths), a smoke run and the "
                                       "health verdict; exit 0 OK, 1 WARN, 2 FAIL")
     st.add_argument("--project", help="the projects.json project (default: the one whose root is this repository)")
     st.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (offline)")
+    dc = sub.add_parser("doc-check", help="Claims in a project's committed docs that no longer match its code or records: "
+                                           "links, cited paths, commands and flags, cited ADRs, symbols, versions and counts; "
+                                           "each finding gives file:line, the claim, what is true now and the fix; exit 1 on any")
+    dc.add_argument("paths", nargs="*", help="only these docs or folders, relative to the project root")
+    dc.add_argument("--project", help="the projects.json project (default: the one whose root is this directory)")
+    dc.add_argument("--root", help="check this checkout (a worktree) instead of the project's root")
+    ft = sub.add_parser("features", help="The project's feature index read from a git ref with no model: each feature "
+                                         "(command or page), its user-facing entry point, files, tests and docs; "
+                                         "--write stores it, --check exits 1 when the stored index is stale against the ref")
+    ft.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ft.add_argument("--ref", default="origin/main", help="the ref whose tree is read, never fetched (default: origin/main)")
+    ft.add_argument("--root", help="read this clone instead of the project's root")
+    ft.add_argument("--file", metavar="FILE", help="the stored index (default: features/<project>.json beside the records)")
+    ft.add_argument("--write", action="store_true", help="store the index as JSON")
+    ft.add_argument("--check", action="store_true", help="exit 1 when the stored index differs from the ref's tree")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "

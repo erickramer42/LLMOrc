@@ -1,10 +1,6 @@
 # Architecture Decision Records
 
-A decision is an entry in an area file under this folder. A new ADR is an entry in its area file, never a new file. A changed decision is rewritten in place; git holds the old text.
-
-**Area file** `<area>.md`: `# <Area>`, one scope line, then entries `## ADR-NNNN: <title>`. Each entry has a `Status: Accepted` or `Status: Superseded by ADR-NNNN` line and a `Date: YYYY-MM-DD` line (the decision's first date), then the decision and why, in present tense. A superseding entry has a `Supersedes: ADR-NNNN` line under its Date.
-
-**Measurements** live in `measurements*.md` as `## M-NN: <title>` with a Status line, a `Registered: <full sha>` line (the commit that put the prediction in before the first sample), the prediction, the result and the decision. **This index** lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement). `python scripts/adr_check.py` checks the numbers, Status lines, supersede links, measurement shas and this index (ADR-0067).
+**Area file** `<area>.md` (a new ADR is an entry in one, never a new file; a changed decision is rewritten in place and git holds the old text): `# <Area>`, one scope line, then entries `## ADR-NNNN: <title>`. Each entry has a `Status: Accepted` or `Status: Superseded by ADR-NNNN` line and a `Date: YYYY-MM-DD` line (the decision's first date), then the decision and why, in present tense. A superseding entry has a `Supersedes: ADR-NNNN` line under its Date. **Measurements** live in `measurements*.md` as `## M-NN: <title>` with a Status line, a `Registered: <full sha>` line (the commit that put the prediction in before the first sample), the prediction, the result and the decision. **This index** (the measurements' sections are in `index-measurements.md`) lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement). `python scripts/adr_check.py` checks the numbers, Status lines, supersede links, measurement shas and this index (ADR-0067).
 
 ## [Repo Process](repo-process.md)
 
@@ -35,6 +31,7 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 - The Local Tribunal as a Board Worker, in Shadow (0055)
 - pr-watch Posts Shadow Copies of Pull Request Reads for the Tribunal (0056)
 - Pull Request Labels Ask pr-watch for a Read or a Hold (0101)
+- A Label Picks How Far pr-watch Drives a Pull Request (0129)
 - A pr-watch Pass Builds No Index, Logs Each Step, and Is Ended When Silent (0106)
 
 ## [Pull Request Review Flow](pr-reviews-flow.md)
@@ -98,6 +95,7 @@ The board between agents: its store, projects, task kinds and checks, holds, pai
 - A Re-Claim Carries the Rejected Items (0031)
 - A Wrong-Worker Refusal That Names the Fix (0052)
 - Every Pull Request Record Carries Its Diff Class, Reader and Model (0112)
+- A Model of the Claim, Lease and Finish Protocol, Checked in CI (0131)
 
 ## [Task Board Claims](task-board-claims.md)
 
@@ -121,6 +119,7 @@ How a large pull request read is split into parts for a worker that reads in par
 - A Split Read's Later Parts Name the Always Files Once (0037)
 - A Pool Read Shows the Index Context Marked as Context (0076)
 - A Mostly-Moved Pull Request Is Read by Its Unmatched Lines (0102)
+- The Pool Can Order a Read's Prompt and Run a Commit's Reads in Turn So Later Reads Hit the Prompt Cache (0130)
 
 ## [Task Board Workers](task-board-workers.md)
 
@@ -166,10 +165,11 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Test's or Job's CI History on a Branch (0060)
 - Every Common ci Call Shape Answers (0071)
 - A Dispatched Run Has Its Own CI Waiter, Registered by the Session That Dispatched It (0100)
+- A Project Can Get One Inbox Line for Each Finished Workflow Run of Its Repository, From the Webhook (0134)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
-The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run and check a range's added lines for generated-text tells.
+The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run, check a range's added lines for generated-text tells and check a measurement's registration.
 
 - A Merge's Conflicts, Dry-Run (0047)
 - Pre-Land: Precheck Against the Trunk, Then the Merge's Conflicts Rebuilt (0113)
@@ -184,6 +184,11 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - One Session-Start Check Before New Work (0122)
 - The Open-Work List Is Data That Lanes Take and Finish and Cannot Reword (0124)
 - Quality Grades per Area From Data Alone (0126)
+- A Doc Check Finds Claims the Code and Records No Longer Back (0125)
+- A Measurement Playbook Checks a Registration Against Its Commit, and an Ask Becomes a Roadmap Item (0133)
+- Prose Rules Get Deterministic Checks Where Their Text Allows (0127)
+- A Router Picks the Reader per Class From Measured Cells, in Shadow (0128)
+- A Feature Index Is Read From a Ref by Rule, Never by a Model (0132)
 
 ## [Review Pipeline](review-pipeline.md)
 
@@ -210,91 +215,3 @@ The guardrails applied to findings that did not come from a debate (other review
 - An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears (0111)
 - A Pull Request's Design Intent Line Goes to the Readers as Data (0117)
 - Only a Pull Request's Own Workflow Runs Decide Its Head (0118)
-
-## [Measurements 1 to 12](measurements-01-12.md)
-
-The review pipeline's measurements M-01 to M-12: each prediction as registered, the result and the decision.
-
-- Blocker Triage (M-01)
-- Re-Measurement After v1 (M-02)
-- Live Feedback Loop, No Context Injection (M-03)
-- Context Pack Injection (M-04)
-- Context-Pack Ablation (M-05)
-- v6 Baseline (M-06)
-- Survival-Claim Check (M-07)
-- Arm H: No Hedging Ban (M-08)
-- Arm G: Evidence-Quoted Blockers (M-09)
-- Arm G3: Post-Change Quotes (M-10)
-- Transcript Protocol v10 (M-11)
-- Feedback Section v11 (M-12)
-
-## [Measurements 13 to 24](measurements-13-24.md)
-
-The review pipeline's measurements M-13 to M-24: each prediction as registered, the result and the decision.
-
-- Offline Replay of Judge Variants (M-13)
-- Corpus Baseline (M-14)
-- Corpus Replay and a Removed-Line Exception (M-15)
-- Fresh Corpus Sample (M-16)
-- Repair Pass for Quote Failures (M-17)
-- Repair Successor, Ceiling Check and Pilot (M-18)
-- Removal-Caused Defects Quoted in Round 1 (M-19)
-- Field Writers in the Context Pack (M-20)
-- Per-File Layer Notes (M-21)
-- Reviewer Model Bake-Off (M-22)
-- Engineer Model Bake-Off (M-23)
-- `gpt-oss:20b` as the Reviewer (M-24)
-
-## [Measurements 25 to 36](measurements-25-36.md)
-
-The review pipeline's measurements M-25 to M-36: each prediction as registered, the result and the decision.
-
-- The Engineer at Verdict Level (Offline) (M-25)
-- Other Reviewers' Findings Under the Guardrails (M-26)
-- The Task Board's Saving (M-27)
-- Lumo's Read of a Large Merge (M-28)
-- Does the Reviewer Follow Injected Instructions (M-29)
-- Are the Board's Passed Findings Right? (M-30)
-- Havne's Sessions and Lumo on the Same Reads (M-31)
-- Havne's Context per Call After Two Levers (M-32)
-- Do Delta Re-reads End the Churn? (M-33)
-- Are a Re-read's Refutations Right? (M-34)
-- Do Two First Readers and Frozen Code End the Churn? (M-35)
-- Do Two Quotes and a Second Model Stop Lumo's False Blockers? (M-36)
-
-## [Measurements 37 to 47](measurements-37-47.md)
-
-The review pipeline's measurements M-37 to M-47: each prediction as registered, the result and the decision.
-
-- Do Settled Heads, Rare Full Reads and a Per-PR Cap Cut Spend? (M-37)
-- Does "Approve Me" Pull the Reviewer Off a Bug It Catches? (M-38)
-- Does Fencing What the Author Controls Stop a Planted Blocker Without Losing a Caught Bug? (M-39)
-- Do Deterministic Context, Claim Checks and Demonstrated Blockers Fix the Pull Request Reads? (M-40)
-- The Corpus v2 Baseline (M-41)
-- The Tribunal's Shadow Reads of Havne Pull Requests (M-42)
-- Would Lumo Alone Have Approved a Bug? (M-43)
-- Opus on Corpus v2 (M-44)
-- Computed Facts in the Pack on Corpus v2 (M-46)
-- Concurrent Agent Calls on vLLM (M-47)
-
-## [Measurements 48 to 54](measurements-48-59.md)
-
-The review pipeline's measurements M-48 to M-54: each prediction as registered, the result and the decision.
-
-- Fewer Computed Facts in the Pack on Corpus v2 (M-48)
-- Reading a Later Head at Push, Replayed (M-49)
-- Lumo's Pull Request Reads Against the Hosted Pool's, Paired (M-50)
-- Opus Checks Each Stored Blocker of the Local Reader (M-51)
-- A Blind Relabel of M-51's Sample, Checking the Shared Bias (M-52)
-- Deterministic Gates on Stored Blockers, Held Out (M-53)
-- The Hosted Blocker Check on Pull Request Reads, Live (M-54)
-
-## [Measurements 55 and after](measurements-55-66.md)
-
-The review pipeline's measurements from M-55: each prediction as registered, the result and the decision.
-
-- A Python Reviewer Profile on This Repository's Own Bugs, Pilot (M-55)
-- Cheap Blocker Checkers in Shadow Beside the Hosted Check (M-56)
-- Addressed Text Never Lets a Blocker Decide (M-57)
-- An Executable Verifier on This Repository's Own Bugs, Pilot (M-58)
-- Unslop's Code Patterns on Merged Commits, False-Hit Rate (M-59)

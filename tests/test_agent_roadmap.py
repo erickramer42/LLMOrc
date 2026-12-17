@@ -185,6 +185,54 @@ class TakeDoneTests(RoadmapCase):
         self.assertEqual(failures, [])
         self.assertEqual([i["state"] for i in self.items()][:3], ["doing"] * 3)
 
+    def test_a_take_and_a_done_at_once_both_land(self):
+        roadmap.take(self.cfg, "two", "lane-two")
+        real = roadmap.write
+
+        def slow(path, items):
+            time.sleep(0.05)
+            real(path, items)
+
+        failures = []
+
+        def worker(act):
+            try:
+                act()
+            except roadmap.RoadmapError as exc:
+                failures.append(str(exc))
+
+        acts = [lambda: roadmap.take(self.cfg, "one", "lane-one"),
+                lambda: roadmap.done(self.cfg, "two", self.landed)]
+        with mock.patch.object(roadmap, "write", slow):
+            threads = [threading.Thread(target=worker, args=(a,)) for a in acts]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(failures, [])
+        self.assertEqual([i["state"] for i in self.items()][:2], ["doing", "done"])
+
+    def test_a_replace_the_os_refuses_is_retried_then_succeeds_or_names_the_fix(self):
+        real = os.replace
+        calls = []
+
+        def held(source, target):
+            calls.append(source)
+            if len(calls) < 3:
+                raise PermissionError(13, "in use")
+            real(source, target)
+
+        with mock.patch.object(roadmap.os, "replace", held):
+            roadmap.take(self.cfg, "one", "L1")
+        self.assertGreaterEqual(len(calls), 3)
+        self.assertEqual(self.items()[0]["state"], "doing")
+        with mock.patch.object(roadmap.os, "replace", side_effect=PermissionError(13, "in use")),                 mock.patch.object(roadmap, "REPLACE_WAIT_S", 0.1):
+            status, _, err = self.run_cmd("take", "two", "--lane", "L2")
+        self.assertEqual(status, 1)
+        self.assertIn("close what holds it, then retry", err)
+        self.assertEqual(self.items()[1]["state"], "open")
+        self.assertEqual([p.name for p in self.file.parent.iterdir() if p.name.startswith(".")], [])
+
     def test_a_lock_held_by_a_live_lane_refuses_and_a_dead_one_is_taken_over(self):
         lock = self.file.with_name(self.file.name + ".lock")
         lock.write_text("", encoding="utf-8")
@@ -312,6 +360,45 @@ class CoordinatorTests(RoadmapCase):
             with self.subTest(name):
                 before = self.file.read_text(encoding="utf-8")
                 status, _, err = self.run_cmd("add", *argv, "--coordinator")
+                self.assertEqual(status, 1)
+                self.assertIn(want, err)
+                self.assertEqual(self.file.read_text(encoding="utf-8"), before)
+
+    def test_intake_makes_an_id_and_goes_last(self):
+        status, out, _ = self.run_cmd("intake", "--title", "The cache of a pool's reads", "--size", "S-M",
+                                      "--tags", "A-low, H-med", "--coordinator")
+        self.assertEqual(status, 0)
+        self.assertIn("added", out)
+        got = self.by_id()["cache-pools-reads"]
+        self.assertEqual((got["rank"], got["state"], got["tags"], got["size"]), (5, "open", ["A-low", "H-med"], "S-M"))
+        self.assertEqual(self.run_cmd("check")[:2], (0, "OK\n"))
+
+    def test_intake_takes_an_id_and_a_rank(self):
+        status, _, _ = self.run_cmd("intake", "mine", "--title", "Something else", "--size", "S", "--tags", "A-low",
+                                    "--rank", "1", "--coordinator")
+        self.assertEqual(status, 0)
+        self.assertEqual({k: v["rank"] for k, v in self.by_id().items()},
+                         {"mine": 1, "one": 2, "two": 3, "three": 4, "old": 5})
+
+    def test_intake_refusals(self):
+        self.save([*ITEMS[:3], item("old", 4, state="done", sha="a" * 40, done_utc="2026-12-01T00:00:00Z",
+                                    title="10c Havne feature map (measured first)")])
+        base = ["--size", "S", "--tags", "A-low", "--coordinator"]
+        cases = [("same title", ["--title", "title ONE!", *base], "one already has this title (open)"),
+                 ("title of a done item without its number", ["--title", "havne feature map: measured first", *base],
+                  "old already has this title (done)"),
+                 ("same id", ["one", "--title", "Fresh", *base], "one exists"),
+                 ("id from the title", ["--title", "Two", *base], "two exists"),
+                 ("no size", ["--title", "Fresh", "--tags", "A-low", "--coordinator"], "needs --size"),
+                 ("no tags", ["--title", "Fresh", "--size", "S", "--coordinator"], "needs --tags"),
+                 ("no title", base, "needs --title"),
+                 ("bad size", ["--title", "Fresh", "--size", "XL", "--tags", "A-low", "--coordinator"], "size is one of"),
+                 ("no word for an id", ["--title", "The of", *base], "no word to make an id of"),
+                 ("not the coordinator", ["--title", "Fresh", "--size", "S", "--tags", "A-low"], "ask the coordinator")]
+        for name, argv, want in cases:
+            with self.subTest(name):
+                before = self.file.read_text(encoding="utf-8")
+                status, _, err = self.run_cmd("intake", *argv)
                 self.assertEqual(status, 1)
                 self.assertIn(want, err)
                 self.assertEqual(self.file.read_text(encoding="utf-8"), before)

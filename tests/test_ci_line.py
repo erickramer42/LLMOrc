@@ -1,0 +1,136 @@
+"""Tests of the one inbox line per finished workflow run (ADR-0134): route, dispatch, dedupe and the forwarder's events."""
+
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import gh_webhook, gh_webhook_service, pr_notify  # noqa: E402
+from tasks.board import TaskError  # noqa: E402
+from tasks.pr_github import GitHub  # noqa: E402
+from test_main_ci import A, MainCiTestCase, job  # noqa: E402
+
+REPO = "o/demo"
+
+
+def payload(rid=11, conclusion="failure", branch="feat/x", sha=A, attempt=1, action="completed", repo=REPO):
+    return {"action": action, "repository": {"full_name": repo},
+            "workflow_run": {"id": rid, "head_branch": branch, "head_sha": sha, "conclusion": conclusion,
+                             "run_attempt": attempt, "event": "push"}}
+
+
+class LineCase(MainCiTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.projects.write_text(json.dumps({"projects": {"demo": {
+            "root": ".", "github": REPO, "notify": {"inbox_file": str(self.inbox), "ci_line": True}}}}),
+            encoding="utf-8")
+        self.gh.jobs = {11: [job(1, "tests"), job(2, "lint", "success")]}
+        self.n = 0
+
+    def github(self):
+        return GitHub(REPO, "tok", run=self.gh)
+
+    def deliver(self, body, event="workflow_run"):
+        self.n += 1
+        receiver = self.receiver
+        data = json.dumps(body).encode("utf-8")
+        got = receiver.accept({"X-GitHub-Event": event, "X-GitHub-Delivery": f"d-{self.n}"}, data)
+        with mock.patch.object(pr_notify, "send", side_effect=self.send):
+            receiver.drain()
+        return got
+
+    @property
+    def receiver(self):
+        if not hasattr(self, "_receiver"):
+            self._receiver = gh_webhook.Receiver(self.board, "demo", self.github)
+        return self._receiver
+
+
+class RouteTests(unittest.TestCase):
+
+    def test_a_finished_run_asks_for_a_line_and_the_rest_for_nothing(self):
+        cases = [
+            ("a red run", "workflow_run", payload(), [(gh_webhook.CI_LINE, (11, "feat/x", A, "failure", 1))]),
+            ("a green run on main", "workflow_run", payload(conclusion="success", branch="main"),
+             [(gh_webhook.CI_LINE, (11, "main", A, "success", 1))]),
+            ("a cancelled run", "workflow_run", payload(conclusion="cancelled"), []),
+            ("a run still going", "workflow_run", payload(action="in_progress", conclusion=None), []),
+            ("a run with no commit", "workflow_run", payload(sha="x"), []),
+            ("a push", "push", {"ref": "refs/heads/feat/x", "after": A}, []),
+            ("a closed pull request", "pull_request", {"action": "closed", "pull_request": {"number": 3}}, []),
+        ]
+        for name, event, body, want in cases:
+            with self.subTest(name):
+                self.assertEqual(gh_webhook.route(event, body, True), want)
+
+    def test_a_project_without_the_flag_keeps_its_routes(self):
+        self.assertEqual(gh_webhook.route("workflow_run", payload()), [(gh_webhook.PR_CI, None)])
+
+
+class DispatchTests(LineCase):
+
+    def test_each_finished_run_tells_the_inbox_one_line(self):
+        cases = [
+            ("green", payload(conclusion="success"), f"CI 11 feat/x@{A[:12]}: green"),
+            ("red", payload(), f"CI 11 feat/x@{A[:12]}: red (failure): tests, step Run ./fuzz.sh"),
+            ("timed out", payload(conclusion="timed_out"),
+             f"CI 11 feat/x@{A[:12]}: red (timed_out): tests, step Run ./fuzz.sh"),
+        ]
+        for name, body, want in cases:
+            with self.subTest(name):
+                pr_notify.noted_path(self.board, "demo").unlink(missing_ok=True)
+                self.sent.clear()
+                self.assertEqual(self.deliver(body), (202, "queued"))
+                self.assertEqual(self.sent, [want])
+
+    def test_a_cancelled_run_and_a_foreign_repository_tell_nothing(self):
+        self.assertEqual(self.deliver(payload(conclusion="cancelled")), (200, "ignored"))
+        self.assertEqual(self.deliver(payload(repo="o/other")), (200, "ignored"))
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.gh.calls, [])
+
+    def test_a_run_is_told_once_whatever_the_delivery_and_again_for_a_rerun(self):
+        self.deliver(payload())
+        reads = len(self.gh.calls)
+        self.deliver(payload())
+        self.assertEqual((len(self.sent), len(self.gh.calls)), (1, reads))
+        self.deliver(payload(attempt=2, conclusion="success"))
+        self.assertEqual(len(self.sent), 2)
+        self.assertTrue(self.sent[1].endswith(": green"))
+
+    def test_a_red_run_whose_jobs_cannot_be_read_still_tells_the_inbox(self):
+        with mock.patch.object(GitHub, "red_jobs", side_effect=TaskError("gh api failed")):
+            self.deliver(payload(rid=12))
+        self.assertEqual(self.sent, [f"CI 12 feat/x@{A[:12]}: red (failure): jobs unread"])
+
+    def test_the_first_failed_job_and_step_are_named(self):
+        self.gh.jobs = {11: [job(3, "docs", "cancelled"), job(1, "tests")]}
+        self.gh.jobs[11][1]["steps"] = [{"name": "Checkout", "conclusion": "success"},
+                                        {"name": "Unit tests", "conclusion": "failure"}]
+        self.deliver(payload())
+        self.assertEqual(self.sent, [f"CI 11 feat/x@{A[:12]}: red (failure): tests, step Unit tests"])
+
+
+class ServiceTests(LineCase):
+
+    def test_the_forwarder_of_a_line_project_takes_only_workflow_runs(self):
+        argv = gh_webhook_service.children(self.board, "demo", REPO, 8776, "k", "gh")[1].argv
+        self.assertIn("--events=workflow_run", argv)
+
+    def test_the_forwarder_of_another_project_takes_every_event(self):
+        self.projects.write_text(json.dumps({"projects": {"demo": {
+            "root": ".", "github": REPO, "notify": {"inbox_file": str(self.inbox)}}}}), encoding="utf-8")
+        argv = gh_webhook_service.children(self.board, "demo", REPO, 8775, "k", "gh")[1].argv
+        self.assertIn(f"--events={gh_webhook_service.EVENTS}", argv)
+
+
+if __name__ == "__main__":
+    unittest.main()

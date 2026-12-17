@@ -33,11 +33,13 @@ request must not approve it. The Thirty-Seventh Measurement (ADR-0002) registers
   full read of the change follows"), unless a full read by hand covers the head. The gate's full read (`pr_full_read`) reads the whole change from its base
   with the first read's question and no earlier findings, and its answer merges into the review as a scoped full read's
   does (ADR-0013). A delta read held for files read in part takes the same full read of the whole change.
+- **Read size.** The review cap sizes a delta read by its own change from the last reviewed head, not the whole pull
+  request's; a delta whose change cannot be diffed is sized as the whole pull request. A full read sizes by the whole.
+  A gate full read over the cap is recorded as `full_read_error` with one COMMENT saying so, and not retried.
 
 No prompt, kind, board or judge version changes: the shadow read and the gate's full read use the first read's question.
 A labeled pull request pays one full read per head, and a later read starts up to 15 minutes after its push or when the
-checks finish. The shadow rows carry the labels the Thirty-Seventh Measurement
-needs.
+checks finish. The shadow rows carry the labels the Thirty-Seventh Measurement needs.
 
 ## ADR-0026: A Refutation Carries to Later Heads
 

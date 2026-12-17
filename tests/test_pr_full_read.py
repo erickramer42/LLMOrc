@@ -152,6 +152,32 @@ class FullReadTests(PullTestCase):
                                     .read_text(encoding="utf-8"))
                 self.assertEqual((record["read"], "full_read" in record), (kind, False))
 
+    def test_a_labeled_delta_whose_full_read_is_over_the_cap_gets_one_comment_saying_so_and_no_retry(self):
+        first = self.watch().split()[3]
+        self.answer(first, [], "Read core/a.cpp (full), README.md (full).")
+        self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
+        self.fake.pull["head"]["sha"] = self.head = self.commit_on("fix", "README.md", "push\n")
+        self.fake.pull["labels"] = []
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 1):
+            delta = self.watch().split()[3]
+            self.fake.pull["labels"] = [{"name": "safety"}]
+            self.answer(delta, [], "Read README.md (full).")
+            self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]}")
+            checkouts = mock.Mock(wraps=pr_review._checkout)
+            with mock.patch.object(pr_review, "_checkout", checkouts):
+                self.assertRegex(self.watch(), r"^#5 posted: COMMENT at \w+, the full read cannot "
+                                 r"run: \d+ changed lines in \d+ files, over the read cap of 1 lines")
+                for _ in range(2):
+                    self.assertRegex(self.watch(), r"^#5 reviewed: COMMENT")
+            checkouts.assert_not_called()
+        self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE", "COMMENT", "COMMENT"])
+        self.assertIn("Split the change, or read it in full by hand.", self.fake.posted[-1]["body"])
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual((record["read"], record["review"]["event"], "full_read" in record),
+                         ("delta", "COMMENT", False))
+        self.assertIn("over the read cap", record["full_read_error"]["why"])
+
     def base_of(self, task_id):
         return self.record(task_id)["payload"]["base"]
 

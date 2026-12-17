@@ -382,12 +382,13 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     replies = _author_replies(gh, number, pull, records, head)
     record.update(pr_answers.answered(proj, records, replies, head))
     sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
-    over = lines > kinds.MAX_DIFF_LINES or files > kinds.MAX_DIFF_FILES
+    read_lines, read_files = _read_size(proj, record, lines, files)
+    over = read_lines > kinds.MAX_DIFF_LINES or read_files > kinds.MAX_DIFF_FILES
     cut = pr_moves.plan(proj, record.get("delta_from", base), head) if over else None
     record["route"] = pr_route.route(board, proj, text, changed, lines, files, pull["labels"],
                                      sides, read=not over or bool(cut))
     if over and not cut:
-        body = (f"Not reviewed: {lines} changed lines in {files} files, over the review cap of "
+        body = (f"Not reviewed: {read_lines} changed lines in {read_files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "
                 "Split the change to get a review.")
         record["review"] = _post(gh, proj, number, head, COMMENT, body)
@@ -423,6 +424,18 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _read_size(proj: Project, record: dict, lines: int, files: int) -> Tuple[int, int]:
+    """(changed lines, files) the read is sized by: a delta read's change since its
+    last reviewed head, else, or when that change cannot be diffed, the whole pull request's."""
+    if record["read"] != "delta":
+        return lines, files
+    try:
+        _, _, delta_lines, delta_files = proj.diff(record["delta_from"], record["head"])
+    except (ProjectError, KeyError):
+        return lines, files
+    return delta_lines, delta_files
 
 
 def _unread_first(board: Board, proj: Project, records: List[dict], record: dict,

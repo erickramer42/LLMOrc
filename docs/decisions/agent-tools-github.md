@@ -143,3 +143,17 @@ A waiter exists only when a session registers one after a push (ADR-0013), so a 
 - **Why not the webhook alone.** The event carries a branch, a commit and the shared GitHub login, and a lane file names a lane, not the session's inbox file; mapping the event to a lane would need a second record of each lane's inbox that only the session has. The session registering at dispatch writes nothing to GitHub and leaves no guess in the code. A dispatch with no waiter is as before.
 
 A test pins that an older dispatch run, push runs at the commit and a newer commit's waiter leave the waiter waiting, that the dispatched run's result goes once, and that the CLI flag writes the field.
+
+## ADR-0134: A Project Can Get One Inbox Line for Each Finished Workflow Run of Its Repository, From the Webhook
+
+Status: Accepted
+Date: 2026-12-16
+
+A lane's push waiter (ADR-0013) and the pull request registration (ADR-0085) both need an open pull request or a session that registered, so the CI of a lane branch in this repository finished with nobody told. The webhook receiver already verifies, dedupes by delivery and writes to a project's inbox; a project that sets `"ci_line": true` under its `notify` entry (beside `inbox_file`) uses it for this one job, and a project without the flag routes as before.
+
+- **Route.** Such a project's listener reads only a `workflow_run` event with action `completed` (`gh_webhook.route(..., line_only=True)`); every other event, a run with no conclusion or commit, and a canceled or stale run are ignored, so the delivery is answered 200 `ignored`. The hooks of ADR-0085 do not run for it: no `main_ci` or `pr_ci` pass, no registration.
+- **The line** is `CI <run id> <branch>@<sha 12>: green` for a success, neutral or skipped conclusion and `... : red (<conclusion>): <job>, step <step>` otherwise, the job the first with conclusion `failure` (else the first listed) and the step its first failed one, from one jobs read (`red_jobs`); a read that fails is `jobs unread`, the line still sent. It goes to the project's `notify.inbox_file` through `pr_notify.note`.
+- **Dedupe** is by run id and attempt, kept in `<project>.noted.json` as `ci-line run <id> attempt <n>`: a second delivery of a run asks GitHub nothing and sends nothing, and a rerun's attempt is a new line. A line sent to a closed pipe is logged `notify: ... unsent` and not retried (a delivery's id is kept once its hook ran).
+- **Service.** `gh-webhook-service --project <name> --port <free port>` supervises a second listener and a forwarder for the project's repository on its own port, secret and state files (`<name>.webhook*`), so another project's service is not touched; the forwarder of a line project asks GitHub for `workflow_run` only.
+
+Tests pin the route and the dispatch of a green, a red, a canceled and a foreign-repository run, the once-per-run dedupe, the step named, and the forwarder's events.

@@ -1,6 +1,6 @@
-# Measurements 55 and after
+# Measurements 55 to 60
 
-The review pipeline's measurements from M-55: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-55 to M-60: each prediction as registered, the result and the decision.
 
 ## M-55: A Python Reviewer Profile on This Repository's Own Bugs, Pilot
 
@@ -254,3 +254,47 @@ Decision: every pattern is unmeasured (fewer than 10 labeled hits), so `SHIPPED`
 every commit since a date) so that a pattern can reach 10 hits, and a rewrite of the Python `debug-print` check so that a field label
 before a value is not the `{x=}` form. The hit counts say that the 100 newest commits of both repositories, written under a no-comment
 rule, rarely carry these tells.
+
+## M-60: Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers
+
+Status: Run 2026-12-16 for `standard` with the light model; not allowed (2 of 23 valid blockers recovered). `labeled` and Lumo are not run.
+Registered: 79d9b7ffd04fbf89dda957fe8445956f173a04ec
+
+Question: does a cheaper reader find the valid blockers that the stored reads of Havne's heads found, so that the router
+(ADR-0128) may send a class to it? The observed cells cannot say: within a class the pool's strong model reads the strong paths, so
+two readers never see the same diffs. A replay reads the same heads.
+
+Sample: Havne heads whose record has a posted review, a `read` of `full` or `delta` and a route class, first seen at or before
+2026-12-16T23:59:59Z, in the classes `standard` and `labeled` (the only classes with 20 or more valid blockers in the records on
+that day: 23 blockers on 19 heads and 38 on 23 heads; `large` has 11, `small` 2, `moved` and `docs` 1 each, so they are not
+run). Per class: every head with at least one valid blocker (stored, not refuted by hand; a blocker dropped at a later head
+counts as valid, so some are not bugs), then 10 heads with none, the first 10 by the SHA-1 of their head. Each head is read once by
+each reader under test, in the original read's kind (`full` or `delta`) and pack, as a shadow read that posts nothing. Readers:
+the pool's light model, and Lumo once its worker is back, on the same heads and scored apart.
+
+Measures: per reader and class, the valid blockers of the original reads that the replay's blockers match (same file, and one
+quote contains the other), over all valid blockers of the sample; the replay's blockers that match no original blocker, listed
+for a hand label that the gate does not use; the replay's pool cost. An escape-linked blocker is an original valid blocker whose
+file is also a path blamed by a later fix of the same pull request (`pr_escapes`); a miss of one is an escape-linked miss. The
+matching and the scores come from one script run after the reads, not from a reader's label.
+
+Prediction (2026-12-16, before any sample): the cheaper readers recover fewer valid blockers than the strong model did, the gap the
+cells show (0.05 valid blockers a read for the light model against 0.33 for the strong one in `standard`) shrinking where the diffs are the same. The light model
+recovers 60% to 80% in `standard` and 50% to 75% in `labeled`, with 1 or more escape-linked misses in each; Lumo 30% to 60%. No
+reader and class meets the ship rule. The light model's replay costs about $1.0 a head in `standard` and $1.5 in `labeled`.
+
+Ship rule: a reader is allowed for a class when the class has at least 20 valid blockers in the sample, the reader recovers at least
+90% of them and has no escape-linked miss. A class or reader that does not meet it stays on today's rule. Meeting it allows a
+separate decision to give the router an `on` mode for that class and reader; it turns nothing on. The classes with too few
+blockers wait for the shadow table to fill and a wider registration.
+
+Result (2026-12-16, `standard` only, the light model, `eval_harness/m60_replay.py run` then `score --reader light`): 29 heads (19 with a valid
+blocker, 10 controls), 23 valid blockers, 29 reads posted, 23 answered and 6 failed with "the reply has no items list" (5 of the 23 valid blockers are on
+those heads, counted as misses). The light model recovered 2 of 23 (8.7%; 2 of the 18 on the answered heads); 9 valid blockers are
+escape-linked and 8 of them are missed. The 23 answered reads hold 4 blockers, 32 concerns and 3 unverified items; 2 blockers match no original one
+(`app/bluetoothdevices.cpp` on #250, `docs/ci.md` on control #227), unlabeled. The replay cost $29.25 (dry run $31.19, registered about $29), failed reads included. Caveats: 5 of the 29 originals were split reads and the replay reads
+each whole; 13 heads' costs in the estimate were class means for want of a pool ledger row; 15 of the 19 valid heads were read by the strong pool model.
+Against the prediction: 60% to 80% is far above 8.7%; "1 or more escape-linked misses" holds.
+
+Decision: the light model is not allowed in `standard`; the router stays on today's rule there. Retrying the 6 failed reads cannot change this (at
+most 7 of 23 would be recovered). `labeled` and Lumo are not run; each needs its own go.
