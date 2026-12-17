@@ -32,9 +32,12 @@ Each is registered in ADR-0002 with its prediction before any sample.
 
 - **62nd:** a written repro of a stated blocker on this repository's 10 buggy heads,
   the worker told the known bug; recorded 2026-12-16: 10 of 10 fail at the head, 9 of
-  those pass at the fix, $1.27, so the gate is met and a measurement on Havne's labeled
-  blockers is registered next, promote-only
+  those pass at the fix, $1.27, so the gate is met
   ([M-62](docs/decisions/measurements-61-on.md#m-62-a-written-repro-of-a-stated-blocker-on-this-repositorys-own-bugs-pilot)).
+- **63rd:** a written repro of each stored Havne blocker of M-54 run at its head, core
+  targets only, promote-only; registered 2026-12-16, a timed cold build first, no run
+  before its spend is approved
+  ([M-63](docs/decisions/measurements-61-on.md#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels)).
 - **61st:** the pool's prompt cache ordering (`pool.cache_order`, ADR-0130): a 7-day
   baseline from 2026-12-16, then 10 days alternating on and off from 2026-12-24;
   shipped on at under 0.85 of the later reads' cost and 0.95 of all reads' cost with
