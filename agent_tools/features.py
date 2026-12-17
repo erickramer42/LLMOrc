@@ -7,7 +7,7 @@ from dataclasses import asdict, fields
 from pathlib import Path
 
 from agent_tools import VERSION, review
-from agent_tools.feature_sources import Feature, Layout, build
+from agent_tools.feature_sources import Layout, build
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
