@@ -3,7 +3,7 @@
 import json
 import re
 
-from agent_tools import generated_files, precheck_checks
+from agent_tools import generated_files, parity_config, precheck_checks
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 KNOWN = ("lane", "task", "tools_dir")
@@ -68,10 +68,11 @@ def board(config: dict, name: str = "lanes.json") -> dict:
 def precheck(proj) -> dict:
     """The project's optional precheck section: compile_db, a path to the WSL build's compile_commands.json, and
     test_paths, the git globs that name its test files, and generated, the files a generator writes with the command
-    that checks each one (generated_files.py), and checks, the {name, argv} commands that stand in for a
-    repository's missing CI workflow."""
-    section = _paths(proj, "precheck", "compile_db", lists=("test_paths",), raw=("generated", "checks"))
+    that checks each one (generated_files.py), parity, the CI-first checks and their mode (parity_config.py), and
+    checks, the {name, argv} commands that stand in for a repository's missing CI workflow."""
+    section = _paths(proj, "precheck", "compile_db", lists=("test_paths",), raw=("generated", "parity", "checks"))
     bad = generated_files.problem(section["generated"]) if "generated" in section else ""
+    bad = bad or (parity_config.problem(section["parity"]) if "parity" in section else "")
     if not bad and "checks" in section and precheck_checks.problem(section["checks"]):
         bad = f"checks: {precheck_checks.problem(section['checks'])}"
     if bad:

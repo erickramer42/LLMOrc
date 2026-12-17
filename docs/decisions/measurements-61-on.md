@@ -171,7 +171,7 @@ the cut that removed a rule's text are restored, and this entry records which an
 ## M-65: The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item
 
 Status: Registered 2026-12-17; the sample starts when the dispatcher lands on dev and the first item is tagged.
-Registered: pending
+Registered: bbfe0e3b1e08e82131de5a5fe9e94fe3c9901ee2
 
 Question: does the dispatcher (ADR-0143) carry mid-size-model roadmap items to a merge-ready pull request without a person touching the branch, at a cost in tokens close to a hand-run lane's?
 

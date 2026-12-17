@@ -39,6 +39,8 @@ from agent_tools import (  # noqa: E402
     mutate_changed,
     ninja_state,
     open_claims,
+    parity,
+    parity_config,
     precheck,
     precheck_hook,
     preland,
@@ -746,18 +748,32 @@ def precheck_command(args) -> int:
         compile_db = args.compile_db or section.get("compile_db", "")
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
+        parity_section = section.get("parity")
+        if args.parity_report:
+            print("\n".join(parity.describe_rows(parity.rows(parity_section or {}, proj.github or "", _gh))))
+            return 0
+        generated = section.get("generated")
+        extra = None
+        if parity_section:
+            mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
+                parity_section, proj.github or "", _gh))
+            generated = parity_config.generated_for(generated or {}, mode)
+
+            def extra(r, spec, prior):
+                return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
         if args.pre_push:
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
-                                                       test_paths=test_paths, generated=section.get("generated"),
-                                                       checks=section.get("checks"))
+                                                       test_paths=test_paths, generated=generated,
+                                                       checks=section.get("checks"), extra=extra)
             print("\n".join([f"repo: {shown}"] + lines))
             return status
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
         with lane_status.marked(repo, "range", spec):
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
             results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
-                                      generated=section.get("generated"), checks=section.get("checks"))
+                                      generated=generated, checks=section.get("checks"))
+            results += extra(repo, spec, results) if extra else []
             results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)
@@ -767,6 +783,10 @@ def precheck_command(args) -> int:
         return _json({"repo": shown} | precheck.as_json(results), status)
     print("\n".join([f"repo: {shown}"] + precheck.describe(results)))
     return status
+
+
+def _gh(argv):
+    return precheck.run_process(argv, ".")
 
 
 def _precheck_project(args):
