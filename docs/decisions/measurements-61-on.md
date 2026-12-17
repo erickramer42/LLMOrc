@@ -79,3 +79,53 @@ same repro passes once the defect is fixed; the drift at `3567775` is the reason
 Decision: the gate is met (10 of 10 at least 6, 90% at least 90%), so the measurement on M-54's labeled blockers is registered on
 its own, with the promote-only rule: a failing repro lifts the hand-check hold, a passing or missing repro changes nothing. It
 needs the Havne repro allowlist widened for the build and test commands its blockers need, which is not done here.
+
+## M-63: A Written Repro of a Stored Havne Blocker, Run at Its Head, on M-54's Labels
+
+Status: Registered 2026-12-16, not run.
+Registered: pending
+
+Question: can a worker, told a stored blocker, write a test that fails at that blocker's head, and does a failing repro separate valid
+blockers from false ones? [M-62](#m-62-a-written-repro-of-a-stated-blocker-on-this-repositorys-own-bugs-pilot) met its gate on this
+repository's Python (10 of 10 fail at the head, 9 pass at the fix), with the corpus's full bug summary as the claim. Here the claim
+is a reader's blocker and the code is Havne's C++. The rule under test is promote-only: a failing repro lifts the hand-check hold on
+that blocker; a passing, missing or refused repro changes nothing, and no blocker is demoted by it.
+
+Sample: every [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) arm A blocker with a final
+`hosted` row (at most 80; M-54 stops at 80, 2026-12-28 or $35), at its first head, with M-54's blind labels (valid or false),
+committed before any score. A blocker whose file is outside the core targets is `refused`, listed, and not scored. Run in the window
+23:00 to 04:00, no GPU, one blocker at a time.
+
+Step 1, before any blocker and with no model: a cold build of one recent Havne head in a throwaway worktree, each command timed: the
+configure, the build of `test_core`, one ctest case. The sample is cut to the first 40 blockers when the build of `test_core` takes
+over 12 minutes, and the run does not start when a command cannot run through the allowlist below.
+
+Worker: M-62's, with instructions `rp2` (a C++ test of the stated defect, in the core tests, that fails at this head on an assertion
+about it; no file when it cannot): a headless `--model sonnet` call, tools Read, Grep, Glob, Write and Edit, in a throwaway worktree
+at the head, no network beyond the API hosts, a spend cap of $1.00 a call, $40 for the run, and no call starts when the spend plus one
+call's cap would pass it. It gets the blocker as stored (claim, file, quote) and the change's diff; never the label, the hosted
+verdict or a later commit. Then the runner builds and runs the test at the head in a fresh worktree with the files written in.
+
+Allowlist (Havne's `repro` rule, core only, no Qt), every command as `bash scripts/verify-turn.sh --run <argv>`: `cmake -B build-repro
+-DCMAKE_BUILD_TYPE=Release -DHAVNE_BUILD_CORE_ONLY=ON -DHAVNE_CLI_TEST_SEAMS=ON` (with `-A x64` on Windows); `cmake --build
+build-repro --config Release --target <test_core, test_elm327, test_j2534 and the other core test targets> --parallel 4`; `ctest
+--test-dir build-repro -C Release -R <case> --output-on-failure --timeout 300`. Configure and build are `build` commands, so they
+wait for a quiet GPU. Never the app or a Qt target, an adapter, the network, coverage, mutants, fuzzers or `verify.sh` unsplit.
+
+Counts: a repro fails when configure and build succeed, ctest runs the named case and the case fails; a build error, a case not
+found or a timeout is broken or infrastructure, listed, and not a fail.
+
+Measures: (1) per label, the share of reachable blockers whose repro fails; (2) of the failing repros, the valid share (the
+promote-only rule's precision) and each false blocker with a failing repro, by claim; (3) of the failing repros on valid blockers,
+the share whose failure names the claim (labeled by hand from the logs before scoring); (4) refused, no file, broken and
+infrastructure rows, listed; (5) cost, wall time and the cold build per blocker.
+
+Prediction (2026-12-16, before any sample): refused 20 to 50% of the blockers (files outside the core targets); of the reachable,
+no file 20 to 40%, broken 10 to 25%; (1) valid 20 to 45%, false 0 to 10%; (2) at least 90% valid; (3) at least 80%; (5) $0.30 to
+$0.80 a blocker, median wall 8 to 20 minutes, the cold build of `test_core` 3 to 8 minutes.
+
+Ship rule, with at least 20 reachable labeled blockers, of them at least 8 valid and 4 false (fewer: undecided, and more sample
+is taken): the promote-only rule goes on, so that a blocker with a failing repro is not held for hand check, when at least 6
+repros fail, at most 1 of them is on a false blocker, and the failing repros cover at least 25% of the reachable valid blockers.
+Otherwise the repro stays in shadow and the result lists each failing repro on a false blocker. No run starts before its spend is
+approved.
