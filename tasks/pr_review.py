@@ -346,7 +346,8 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
 
 
 def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
-           pair: Optional[bool] = None, fresh: bool = False, full: bool = False) -> dict:
+           pair: Optional[bool] = None, fresh: bool = False, full: bool = False,
+           since: Optional[dict] = None) -> dict:
     """Posts a large_diff_read of the pull request's change at its head, or a
     COMMENT when the change is over the kind's cap. A pair (pr_pair.sides)
     keeps side A's copy as the record's task and side B's as pair_task: two
@@ -354,7 +355,9 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     under a rule without first_read. With fresh,
     a read at the head that failed or was withdrawn before any review, or is
     done but unanswered, is replaced, at most FRESH_READS times, and kept in
-    earlier_reads. With full, the read is a full one, whatever the plan."""
+    earlier_reads. With full, the read is a full one, whatever the plan. With
+    since (pr_reapprove.delta_since_approval), the plan's read fields are
+    those of a delta from an approved ancestor head, unless the read is full."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -372,12 +375,12 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head and base into the clone") from None
     records = [r for _, r in pr_records(board, proj.github, number)]
+    forced = full or bool(FULL_READ_LABELS.intersection(pull["labels"]))
+    plan = pr_rules.plan(proj, records, head, lambda r: pr_pair.state(board, r), lines, forced)
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
               **({"design_intent": pull["intent"]} if pull.get("intent") else {}),
-              **pr_rules.plan(proj, records, head,
-                              lambda r: pr_pair.state(board, r), lines,
-                              full or bool(FULL_READ_LABELS.intersection(pull["labels"])))}
+              **({**since, "round": plan["round"]} if since and not forced else plan)}
     record.update(pr_rules.frozen(board, proj, records, head,
                                   lambda r: pr_pair.view(board, proj, r)))
     record.update(pr_rules.carried(records, head))

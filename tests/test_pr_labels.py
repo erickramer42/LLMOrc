@@ -16,6 +16,7 @@ from tasks import pr_github, pr_labels, pr_review, pr_watch  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import FakeGh, PullTestCase, blocker  # noqa: E402
 from test_pr_watch import TASK  # noqa: E402
+from test_tasks import _git  # noqa: E402
 
 TOKEN = "t"
 NAMES = {"release": "pr:release", "hold": "pr:hold", "reread": "pr:reread",
@@ -89,6 +90,45 @@ class LabelTests(PullTestCase):
                 record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, head)
                                     .read_text(encoding="utf-8"))
                 self.assertEqual(record["read"], kind)
+
+    def merged_after(self, items):
+        """The head reviewed with items, then an author commit and a merge of a moved main."""
+        first, = self.watch()
+        self.answer(first.split()[3], items)
+        self.watch()
+        root = self.tmp / "proj"
+        fix = self.commit_on(self.head, "core/a.cpp", "int b = 2;\n")
+        _git(root, "checkout", "-q", "-B", "main2", self.main_tip)
+        (root / "NOTES.md").write_text("main moved again\n", encoding="utf-8")
+        _git(root, "commit", "-qam", "main moves again")
+        main2 = _git(root, "rev-parse", "HEAD")
+        _git(root, "checkout", "-q", "-B", "fix", fix)
+        _git(root, "merge", "-q", "--no-edit", "main2")
+        return main2, _git(root, "rev-parse", "HEAD")
+
+    def test_a_reread_after_an_approval_reads_the_delta_with_a_base_merge_as_its_resolution(self):
+        approve, ask = [blocker(severity="concern")], [blocker()]
+        cases = [("an approved ancestor and a merge from the base", "reread", approve, True,
+                  "delta", ["core/a.cpp"]),
+                 ("the full label", "reread_full", approve, True, "full", None),
+                 ("a head that is not a descendant", "reread", approve, False, "full", None),
+                 ("a last review that asks for changes", "reread", ask, True, "full", None)]
+        for name, action, items, descends, kind, files in cases:
+            with self.subTest(name):
+                self.setUp()
+                main2, merge = self.merged_after(items)
+                self.fake.status["statuses"] = PENDING
+                root = self.tmp / "proj"
+                head = merge if descends else self.commit_on(self.base, "core/a.cpp", "int c = 3;\n")
+                self.fake.pull["base"]["sha"], self.fake.pull["head"]["sha"] = main2, head
+                self.label(action)
+                self.watch()
+                record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, head)
+                                    .read_text(encoding="utf-8"))
+                self.assertEqual(record["read"], kind)
+                if files:
+                    names = _git(root, "diff", "--name-only", record["delta_from"], head)
+                    self.assertEqual(names.split(), files)
 
     def test_a_label_is_commented_once_taken_off_and_never_acted_on_twice(self):
         self.label("reread")
