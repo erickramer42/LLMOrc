@@ -253,6 +253,15 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     dc.add_argument("paths", nargs="*", help="only these docs or folders, relative to the project root")
     dc.add_argument("--project", help="the projects.json project (default: the one whose root is this directory)")
     dc.add_argument("--root", help="check this checkout (a worktree) instead of the project's root")
+    ft = sub.add_parser("features", help="The project's feature index read from a git ref with no model: each feature "
+                                         "(command or page), its user-facing entry point, files, tests and docs; "
+                                         "--write stores it, --check exits 1 when the stored index is stale against the ref")
+    ft.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ft.add_argument("--ref", default="origin/main", help="the ref whose tree is read, never fetched (default: origin/main)")
+    ft.add_argument("--root", help="read this clone instead of the project's root")
+    ft.add_argument("--file", metavar="FILE", help="the stored index (default: features/<project>.json beside the records)")
+    ft.add_argument("--write", action="store_true", help="store the index as JSON")
+    ft.add_argument("--check", action="store_true", help="exit 1 when the stored index differs from the ref's tree")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "

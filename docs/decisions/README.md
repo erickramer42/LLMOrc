@@ -186,6 +186,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - A Doc Check Finds Claims the Code and Records No Longer Back (0125)
 - Prose Rules Get Deterministic Checks Where Their Text Allows (0127)
 - A Router Picks the Reader per Class From Measured Cells, in Shadow (0128)
+- A Feature Index Is Read From a Ref by Rule, Never by a Model (0132)
 
 ## [Review Pipeline](review-pipeline.md)
 
