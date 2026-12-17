@@ -2,6 +2,7 @@
 
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -61,9 +62,14 @@ class PromptOrderTests(PullTestCase):
         self.assertFalse(pool_budget.pool_spec(self.board, "demo").cache_order)
         self.configure(pool={**POOL, "cache_order": True})
         self.assertTrue(pool_budget.pool_spec(self.board, "demo").cache_order)
-        self.configure(pool={**POOL, "cache_order": "yes"})
-        with self.assertRaisesRegex(ProjectError, "pool.cache_order takes true or false"):
-            pool_budget.pool_spec(self.board, "demo")
+        for bad in ("yes", {"on_days": "2026-12-24"}, {"on_days": ["12/24"]},
+                    {"on_days": [], "off_days": []}, {}):
+            self.configure(pool={**POOL, "cache_order": bad})
+            with self.assertRaisesRegex(ProjectError, "pool.cache_order takes true or false"):
+                pool_budget.pool_spec(self.board, "demo")
+        self.configure(pool={**POOL, "cache_order": {"on_days": ["2026-12-24", "2026-12-26"]}})
+        spec = pool_budget.pool_spec(self.board, "demo")
+        self.assertEqual((spec.cache_order, spec.cache_days), (False, ("2026-12-24", "2026-12-26")))
 
     def test_reads_of_one_head_and_model_run_in_turn_only_with_the_switch(self):
         spec = pool_budget.pool_spec(self.board, "demo")
@@ -92,6 +98,24 @@ class PromptOrderTests(PullTestCase):
         for r in rows:
             self.assertEqual((r["input_tokens"], r["output_tokens"], r["cache_read_tokens"],
                               r["cache_write_tokens"], r["cache_order"]), (100, 40, 900, 300, True))
+
+    def test_the_flag_follows_the_local_date_of_the_pass_when_the_switch_lists_days(self):
+        self.configure(pool={**POOL, "cache_order": {"on_days": ["2026-12-24"]}})
+        seen = []
+        for day in (23, 24, 25):
+            self.post(5)
+            cli = FakeCli({"items": [], "note": NOTE})
+            health = worker_pool.run_pass(self.board, "demo", run=cli,
+                                          now=lambda d=day: datetime(2026, 12, d, 12, 0))
+            seen.append((day, health["last_pass"]["prompt_version"],
+                         cli.calls[0]["input"].index("=== DIFF ===")
+                         < cli.calls[0]["input"].index("Task ")))
+        flags = [json.loads(x).get("cache_order", False) for x in pool_budget.ledger_path(
+            self.board, "demo").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(seen, [(23, worker_pool.POOL_PROMPT_VERSION, False),
+                                (24, worker_pool.CACHE_ORDER_PROMPT_VERSION, True),
+                                (25, worker_pool.POOL_PROMPT_VERSION, False)])
+        self.assertEqual(flags, [False, True, False])
 
     def test_a_pass_without_the_switch_keeps_the_old_order_and_a_ledger_without_the_flag(self):
         self.post(5)

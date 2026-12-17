@@ -797,7 +797,7 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
         budget, warned, reads, sample, side = None, prior.get("warned_day"), [], None, None
         flagged, spec = prior.get("pr_flagged"), None
         try:
-            spec = pool_budget.pool_spec(board, project)
+            spec = pool_budget.ordered_on(pool_budget.pool_spec(board, project), now())
             ledger = pool_budget.ledger_path(board, project)
             spent = pool_budget.today(ledger, now(), spec.limits)["spent_usd"]
             rows_so_far = pool_budget.entries(ledger)

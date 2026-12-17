@@ -190,8 +190,9 @@ output reports them for the read's model) are summed per read into the ledger ro
 when a call reported it. They change no price and no text, so they are on whatever the
 switch says, and give the before.
 
-**The switch.** `pool.cache_order` in projects.json takes true or false, default false, and
-applies to the pool's own route, never the side route. Off, the prompt is byte for byte
+**The switch.** `pool.cache_order` in projects.json takes true or false, default false, or
+`{"on_days": ["YYYY-MM-DD", ...]}`, the local dates a pass has it on, so an alternating
+measurement needs no timer; it applies to the pool's own route, never the side route. Off, the prompt is byte for byte
 the earlier one (pinned in `tests/test_pool_cache_order.py`) and every read runs at once.
 
 **On.** A diff read's prompt moves the task and question lines after the diff, so the
