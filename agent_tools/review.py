@@ -40,8 +40,9 @@ class Report:
     items: list[Item]
 
 
-def project(name: str | None):
-    """The named project, or the one projects.json names with a github repository."""
+def project(name: str | None, github: bool = True):
+    """The named project, or the one projects.json names with a github repository; github=False takes a named
+    project that has none (a repository with no remote)."""
     try:
         if name:
             proj = load_project(name)
@@ -58,7 +59,7 @@ def project(name: str | None):
             proj = load_project(names[0])
     except (ProjectError, OSError, json.JSONDecodeError) as exc:
         raise ReviewError(str(exc)) from None
-    if not proj.github:
+    if github and not proj.github:
         raise ReviewError(f"project {proj.name!r} names no github repository")
     return proj
 

@@ -119,7 +119,7 @@ class Config(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "lanes.json").write_text(json.dumps({"precheck": {"generated": body}}), encoding="utf-8")
             proj = SimpleNamespace(root=Path(tmp), github="o/r", name="p", profile=Path(tmp))
-            with mock.patch.object(cli.review, "project", return_value=proj),                     mock.patch.object(cli.precheck, "check", return_value=[]) as check,                     mock.patch.object(cli.open_claims, "precheck_results", return_value=[]),                     contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(cli.review, "project", return_value=proj),                     mock.patch.object(cli.precheck, "check", return_value=[]) as check,                     mock.patch.object(cli.open_claims, "precheck_results", return_value=[]),                     mock.patch.object(cli.trunk, "range_spec", return_value=("origin/main..HEAD", [])),                     contextlib.redirect_stdout(io.StringIO()):
                 status = cli.main(["precheck", "--project", "p", "--repo", tmp])
         self.assertEqual((status, check.call_args.kwargs["generated"]), (0, body))
 

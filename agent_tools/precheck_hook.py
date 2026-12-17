@@ -129,7 +129,8 @@ def pushed_ranges(lines: List[str], head: str) -> Tuple[List[str], List[str]]:
 
 def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Runner = precheck.run_process,
              env: Optional[dict] = None, check: Callable = precheck.check,
-             test_paths: Tuple[str, ...] = (), generated: Optional[dict] = None) -> Tuple[int, List[str]]:
+             test_paths: Tuple[str, ...] = (), generated: Optional[dict] = None,
+             checks: Optional[List[dict]] = None) -> Tuple[int, List[str]]:
     """(exit status, output): the cheap checks block, clang-tidy that cannot run is skipped."""
     code, out = run(["git", "--no-optional-locks", "-C", repo, "rev-parse", "--verify", "HEAD^{commit}"], repo, None)
     if code != 0:
@@ -138,7 +139,7 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
     output, status = list(notes), 0
     for spec in ranges:
         results = check(repo, spec, run, env, compile_db=compile_db, soft=True, test_paths=test_paths,
-                        generated=generated)
+                        generated=generated, checks=checks)
         output += precheck.describe(results)
         status = 1 if precheck.failed(results) else status
     if status:

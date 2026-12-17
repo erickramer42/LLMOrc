@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import generated_files, stale_pins, weakened_tests
+from agent_tools import generated_files, precheck_checks, stale_pins, weakened_tests
 
 WORKFLOW = ".github/workflows/ci.yml"
 TIDY_SCRIPT = "scripts/tidy.sh"
@@ -502,17 +502,19 @@ def _generated_result(repo: str, spec: dict, strict: bool, run: Runner) -> Resul
 
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
           compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = (),
-          generated: Optional[dict] = None) -> List[Result]:
+          generated: Optional[dict] = None, checks: Optional[List[dict]] = None) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
-    if not workflow:
-        raise PrecheckError(f"no {WORKFLOW} in {repo}: pass the project's checkout with --repo")
-    commands, results = ci_commands(workflow, base, head)
-    results = [Result("range", "note", [n]) for n in notes] + results
-    for name, argv in commands:
-        code, out = run(argv, repo, None)
-        results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
+    results = [Result("range", "note", [n]) for n in notes]
+    if workflow:
+        commands, lost = ci_commands(workflow, base, head)
+        results += lost
+        for name, argv in commands:
+            code, out = run(argv, repo, None)
+            results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
+    else:
+        results += _without_workflow(repo, base, head, run, checks)
     pins = stale_check(repo, base, head, run)
     if pins:
         results.append(pins)
@@ -520,9 +522,20 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     if weakened:
         results.append(weakened)
     results += generated_check(repo, base, head, run, generated or {})
-    if tidy:
+    if tidy and (workflow or _read(repo, TIDY_SCRIPT)):
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
     return results
+
+
+def _without_workflow(repo: str, base: str, head: str, run: Runner, checks: Optional[List[dict]]) -> List[Result]:
+    """The project's precheck.checks, and unslop on the range, in place of ci.yml's lines; a warning when there are no checks."""
+    if checks:
+        found = precheck_checks.run_checks(repo, checks, run, Result, changed_files(run, repo, base, head))
+    else:
+        found = [Result("checks", "warn", [f"no {WORKFLOW} and no precheck.checks in the project's lanes.json: only "
+                                           "the checks that need neither ran; add checks, a list of {name, argv}"])]
+    tells = precheck_checks.unslop_check(repo, base, head, Result)
+    return found + ([tells] if tells else [])
 
 
 def failed(results: List[Result]) -> bool:

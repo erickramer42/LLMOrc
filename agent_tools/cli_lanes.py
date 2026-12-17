@@ -27,9 +27,9 @@ from tasks.board import records_dir
 from tasks.projects import ProjectError
 
 
-def _lane_project(name):
+def _lane_project(name, github=True):
     try:
-        return review.project(name)
+        return review.project(name, github)
     except review.ReviewError as exc:
         raise lane_config.LaneConfigError(str(exc)) from None
 

@@ -297,8 +297,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
         p.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
                                          "and clang-tidy on its changed C++")
-    pc.add_argument("range", nargs="?", default="origin/main..HEAD",
-                    help="base..head; head is the checkout's HEAD (default origin/main..HEAD)")
+    pc.add_argument("range", nargs="?", default=None,
+                    help="base..head; head is the checkout's HEAD (default: the trunk to HEAD, origin/main, "
+                         "else the local main or master when there is no origin)")
     pc.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc.add_argument("--repo", help="a clone or worktree of the project (default: the one here, else the "
                                      "project's root)")
@@ -332,7 +333,8 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     pl = sub.add_parser("pre-land", help="Before a land: precheck against the trunk, then the branch's last merge "
                                           "of it rebuilt (its conflicted files' targets, through the project's "
                                           "build command) and the cases those files name run; never pushes")
-    pl.add_argument("--base", default="origin/main", help="the trunk ref (default origin/main)")
+    pl.add_argument("--base", help="the trunk ref (default origin/main, else the local main or master when there "
+                                   "is no origin)")
     pl.add_argument("--project", help="the projects.json project (default: the one with github)")
     pl.add_argument("--repo", help="the checkout to land (default: the one here, else the project's root)")
     pl.add_argument("--compile-db", help="a compile_commands.json naming each source's target (default: the "
