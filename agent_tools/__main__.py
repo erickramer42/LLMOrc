@@ -748,11 +748,12 @@ def precheck_command(args) -> int:
         if args.pre_push:
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
-                                                       test_paths=test_paths)
+                                                       test_paths=test_paths, generated=section.get("generated"))
             print("\n".join([f"repo: {shown}"] + lines))
             return status
         with lane_status.marked(repo, "range", args.range):
-            results = precheck.check(repo, args.range, compile_db=compile_db, test_paths=test_paths)
+            results = precheck.check(repo, args.range, compile_db=compile_db, test_paths=test_paths,
+                                     generated=section.get("generated"))
             results += open_claims.precheck_results(repo, args.range, proj.github if proj else repo)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)

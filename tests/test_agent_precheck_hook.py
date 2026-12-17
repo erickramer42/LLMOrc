@@ -267,6 +267,14 @@ class Hook(unittest.TestCase):
         lines = lines or [f"refs/heads/x {HEAD} refs/heads/x {BASE}"]
         return precheck_hook.pre_push(str(repo.path), lines, run=fake, env={"CLANG_TIDY": str(repo.tidy)}, **kw)
 
+    def test_the_generated_section_reaches_the_check_of_each_pushed_range(self):
+        repo = Repo()
+        self.addCleanup(repo.close)
+        seen = []
+        section = {"files": []}
+        self.run_hook(repo, FakeRun(), check=lambda *a, **kw: seen.append(kw["generated"]) or [], generated=section)
+        self.assertEqual(seen, [section])
+
     def test_a_failed_cheap_check_blocks_the_push(self):
         repo = Repo()
         self.addCleanup(repo.close)
