@@ -80,6 +80,24 @@
       }
     }
   },
+  "mutate": {
+    "queue": "linux",
+    "src_env": "HAVNE_WSL_SRC",
+    "sync": [
+      "bash",
+      "{main}/.claude/skills/linux/linux.sh",
+      "sync"
+    ],
+    "wsl": [
+      "wsl.exe",
+      "-e",
+      "bash",
+      "-lc"
+    ],
+    "vcan_check": "ip -br link show vcan0 2>/dev/null | grep -q UP && lsmod | grep -q can_isotp",
+    "vcan_fix": "bash {main}/.claude/skills/linux/linux.sh vcan",
+    "jobs": 4
+  },
   "preland": {
     "build": [
       "bash",
