@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from diff_reader import IDENT, code_like
-from tasks import kinds
+from tasks import kinds, pr_split_claims
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r15"
+REVIEW_RULES = "r16"
 AFTER_FIRST = "a concern after the first posted review does not hold this one"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
@@ -281,14 +281,19 @@ def _spans(proj: Project, head: str, item: dict) -> Set[int]:
 
 def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[str, Set[int]]],
                head: str, frozen: Optional[Tuple[str, Dict[str, Set[int]], Set[str]]] = None,
-               refuted: Sequence[Tuple[dict, Set[int]]] = (), no_comments: bool = False) -> Optional[str]:
+               refuted: Sequence[Tuple[dict, Set[int]]] = (), no_comments: bool = False,
+               split_claim: Optional[Callable[[dict], Optional[str]]] = None) -> Optional[str]:
     """Why a passed new finding is a follow-up row, or None when it holds.
     lines: what a delta read under r2 changed; frozen: the first full read's
     head, what changed since it and the files it read in full; refuted:
     refutations at earlier heads with their unchanged lines (r6); no_comments:
-    the project forbids comments, so a claim that asks for one is dropped (r12)."""
+    the project forbids comments, so a claim that asks for one is dropped (r12);
+    split_claim: a split read's claim of something missing that another part's files
+    have (r16, pr_split_claims)."""
     if no_comments and asks_for_comment(item.get("claim", "")):
         return "it asks for a comment the project forbids"
+    if split_claim and (found := split_claim(item)):
+        return found
     if lines is not None and not _spans(proj, head, item) & lines.get(item["file"], set()):
         return "outside the change since the last read"
     if item["severity"] != "concern":
@@ -364,6 +369,15 @@ def gate_blockers(board: Board, view: dict, labeled: bool) -> Set[int]:
     return {SCOPED + b["finding"] for b in result.get("blockers") or []}
 
 
+def _split_claim(board: Board, view: dict) -> Optional[Callable[[dict], Optional[str]]]:
+    """For a split read, pr_split_claims.elsewhere over its parts and the whole
+    diff's added lines; None for any other read."""
+    if not view.get("parts"):
+        return None
+    added = pr_split_claims.added_lines(board._diff_text(board._read(view["task_id"])))
+    return lambda item: pr_split_claims.elsewhere(item, view["parts"], added)
+
+
 def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
           confirmed) -> Tuple[dict, dict]:
     """The view whose result holds only what holds the review under r3, and
@@ -375,6 +389,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     lines, frozen = _changed(proj, record)
     refuted = _unchanged(proj, record)
     no_comments = proj.comments_forbidden()
+    split_claim = _split_claim(board, view)
     gate = gate_blockers(board, view, labeled)
     later = posted_before(board, record)
     held: Dict[str, List[dict]] = {"blockers": [], "concerns": []}
@@ -383,7 +398,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
         for item in result.get(key) or []:
             whole = key == "blockers" and bool(gate & {item["finding"], item.get("also")})
             why = _follow_up(item, proj, labeled, None if whole else lines, record["head"],
-                             frozen, refuted, no_comments)
+                             frozen, refuted, no_comments, split_claim)
             why = why or (AFTER_FIRST if later and key == "concerns" else None)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     for u in result.get("unverified") or []:

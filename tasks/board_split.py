@@ -58,13 +58,25 @@ def splits(proj: Project, task: dict, worker: str, posted_by_pr) -> bool:
                                 task["diff"]["changed_lines"]))
 
 
+def with_elsewhere(payloads: List[dict]) -> List[dict]:
+    """The payloads, each also naming the files of the other parts it does not
+    read (ADR-0137)."""
+    for k, payload in enumerate(payloads):
+        rest = [p for j, o in enumerate(payloads) if j != k for p in o["whole"]
+                if p not in payload["whole"]]
+        if rest:
+            payload["elsewhere"] = list(dict.fromkeys(rest))
+    return payloads
+
+
 def part_payloads(task: dict, rule: SplitRule, diff_text: str, show=None) -> List[dict]:
     """Each part's payload: the read's base, files and question, its own
-    whole files, and in part 1 the files the change deletes; fewer than two
-    when the read does not split. With show, a project's index_reads, the
-    parts are by connection (board_context.part_payloads)."""
+    whole files, the other parts' files as elsewhere, and in part 1 the files
+    the change deletes; fewer than two when the read does not split. With
+    show, a project's index_reads, the parts are by connection
+    (board_context.part_payloads)."""
     if show is not None:
-        return board_context.part_payloads(task, diff_text, show)
+        return with_elsewhere(board_context.part_payloads(task, diff_text, show))
     files = file_lines(diff_text)
     gone = [path for path, _, deleted in files if deleted]
     out = []
@@ -74,7 +86,7 @@ def part_payloads(task: dict, rule: SplitRule, diff_text: str, show=None) -> Lis
         if k == 1 and gone:
             payload["deleted"] = gone
         out.append(payload)
-    return out
+    return with_elsewhere(out)
 
 
 def held_part(task: dict) -> bool:
