@@ -30,6 +30,10 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **65th:** the dispatcher's headless jobs on mid-size roadmap items; registered 2026-12-17;
+  the first 10 tagged non-safety items; the dispatcher widens when 7 of 10 reach merge-ready
+  with no safety violation and tokens per item stay within 1.5 times the project's own lane baseline
+  ([M-65](docs/decisions/measurements-61-on.md#m-65-the-dispatchers-headless-jobs-on-mid-size-roadmap-items-merge-ready-rate-and-tokens-per-item)).
 - **64th:** a leaner base context for lanes and the coordinator; registered 2026-12-17;
   10 lane tasks before the cut and 10 after; the cut stays when base tokens and tokens
   per task fall with pushes and red runs per task at most 0.2 higher
