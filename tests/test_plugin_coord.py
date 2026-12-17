@@ -1,0 +1,135 @@
+import contextlib
+import io
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+from plugin import __main__ as cli
+from plugin import coord_text, install
+from tasks import projects
+from tests.test_plugin_install import _git_repo
+
+CLIENT = ".claude"
+FILES = [".agents/skills/llmorch-coordinator/SKILL.md", ".agents/skills/llmorch-lane/SKILL.md",
+         f"{CLIENT}/output-styles/llmorch-silent-terminal.md", f"{CLIENT}/skills/llmorch-coordinator/SKILL.md",
+         f"{CLIENT}/skills/llmorch-lane/SKILL.md"]
+NAMES_OF_ONE_PROJECT = r"(?i)havne|qttune|lumo|" + "llm" + r"orc[0-9]|[^" + chr(0) + "-" + chr(127) + "]"
+
+
+class CoordTextTests(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.repo = _git_repo(self.tmp / "repo")
+        self.projects = self.tmp / "projects.json"
+        self.configure()
+
+    def configure(self, **coordination):
+        block = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", **coordination}
+        self.projects.write_text(json.dumps({"projects": {"demo": {"root": "repo", "coordination": block}}}),
+                                 encoding="utf-8")
+
+    def coord(self, **kw):
+        return install.coord(str(self.repo), projects_file=self.projects, **kw)
+
+    def placed(self):
+        return sorted(p.relative_to(self.repo).as_posix() for p in self.repo.rglob("*.md")
+                      if CLIENT in p.parts or ".agents" in p.parts)
+
+    def read(self, rel):
+        return (self.repo / rel).read_text(encoding="utf-8")
+
+    def test_a_dry_run_writes_nothing_and_apply_writes_the_skills_and_the_style(self):
+        out = self.coord()
+        self.assertEqual((out["result"], {r["state"] for r in out["files"]}, self.placed()), ("dry run", {"created"}, []))
+        out = self.coord(apply=True)
+        self.assertEqual((out["result"], self.placed()), ("written", FILES))
+
+    def test_each_knob_of_the_block_reaches_the_text(self):
+        self.configure(lane_prefix="crew", coordinator="crew3", board={"file": "board.md"}, report_lines=4)
+        self.coord(apply=True)
+        for rel in FILES[:3]:
+            text = self.read(rel)
+            self.assertNotRegex(text, r"\{[a-z_]+\}")
+        lane, style = self.read(FILES[1]), self.read(FILES[2])
+        self.assertIn("named crew and a number; crew3 coordinates", lane)
+        self.assertRegex(lane, r"board at `[^`]*state/board\.md`")
+        self.assertIn("at most 4 lines", lane)
+        self.assertIn("at most 4 lines", style)
+
+    def test_a_rerun_changes_no_byte_and_a_changed_knob_refreshes_the_files_it_wrote(self):
+        self.coord(apply=True)
+        before = {rel: self.read(rel) for rel in FILES}
+        again = self.coord(apply=True)
+        self.assertEqual(({r["state"] for r in again["files"]}, again["result"], again["next"]),
+                         ({"unchanged"}, "unchanged", "nothing to change"))
+        self.assertEqual(before, {rel: self.read(rel) for rel in FILES})
+        self.configure(report_lines=3)
+        self.assertEqual({r["state"] for r in self.coord()["files"]}, {"updated"})
+        self.assertEqual(before, {rel: self.read(rel) for rel in FILES})
+        self.coord(apply=True)
+        self.assertTrue(all("at most 3 lines" in self.read(rel) for rel in FILES[:3]))
+
+    def test_a_file_the_plugin_did_not_write_is_kept(self):
+        mine = self.repo / FILES[1]
+        mine.parent.mkdir(parents=True)
+        mine.write_text("my own lane rules\n", encoding="utf-8")
+        out = self.coord(apply=True)
+        self.assertEqual({r["file"]: r["state"] for r in out["files"]}[FILES[1]], "kept")
+        self.assertEqual(self.read(FILES[1]), "my own lane rules\n")
+        self.assertEqual(len(self.placed()), 5)
+
+    def test_uninstall_removes_the_files_it_wrote_and_the_folders_it_empties(self):
+        self.coord(apply=True)
+        kept = self.repo / FILES[2]
+        kept.write_text("my own style\n", encoding="utf-8")
+        (self.repo / CLIENT / "settings.json").write_text("{}", encoding="utf-8")
+        dry = self.coord(uninstall=True)
+        self.assertEqual((dry["result"], len(self.placed())), ("dry run", 5))
+        self.coord(uninstall=True, apply=True)
+        self.assertEqual(self.placed(), [FILES[2]])
+        self.assertTrue((self.repo / CLIENT / "settings.json").exists())
+        self.assertFalse((self.repo / ".agents").exists())
+        self.assertEqual({r["state"] for r in self.coord(uninstall=True, apply=True)["files"]}, {"kept", "unchanged"})
+
+    def test_a_project_without_a_coordination_block_is_refused_and_nothing_is_written(self):
+        self.projects.write_text(json.dumps({"projects": {"demo": {"root": "repo"}}}), encoding="utf-8")
+        with self.assertRaisesRegex(install.InstallError, "no coordination block"):
+            self.coord(apply=True)
+        self.assertEqual(self.placed(), [])
+
+    def test_a_report_lines_that_is_not_a_whole_number_is_refused_with_the_fix(self):
+        for bad in (0, -1, 2.5, "6", True):
+            with self.subTest(bad=bad):
+                self.configure(report_lines=bad)
+                with self.assertRaisesRegex(install.InstallError, "coordination.report_lines takes a whole number"):
+                    self.coord(apply=True)
+        self.assertEqual(self.placed(), [])
+
+    def test_the_command_line_plans_and_applies(self):
+        def run(*extra):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = cli.main(["coord", str(self.repo), "--projects-file", str(self.projects), *extra])
+            return code, json.loads(out.getvalue())
+        self.assertEqual((run()[0], self.placed()), (0, []))
+        code, answer = run("--apply")
+        self.assertEqual((code, answer["result"], self.placed()), (0, "written", FILES))
+
+    def test_the_sources_name_only_the_placeholders_the_block_fills_and_no_project(self):
+        spec = install.manifest()
+        sources = [coord_text.PLUGIN_DIR / i["source"] for k in ("skills", "output_styles") for i in spec["coordination"][k]]
+        known = set(coord_text.values(projects.CoordinationRule("a", "a1", Path("x")), "b"))
+        for source in sources:
+            text = source.read_text(encoding="utf-8")
+            with self.subTest(source=source.name):
+                self.assertLessEqual(set(re.findall(r"\{([a-z_]+)\}", text)), known)
+                self.assertNotRegex(text, NAMES_OF_ONE_PROJECT)
+
+
+if __name__ == "__main__":
+    unittest.main()

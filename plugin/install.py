@@ -1,4 +1,4 @@
-"""Installs the plugin into a target git repository: its projects.json entry, skills and MCP entry (never overwrites), and its coordination hooks on request."""
+"""Installs the plugin into a target git repository: its projects.json entry, skills and MCP entry (never overwrites), and its coordination hooks and skills on request."""
 
 import json
 import os
@@ -7,11 +7,11 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from plugin import clients, settings_hooks
+from plugin import clients, coord_text, settings_hooks
 from plugin.hooks import deny_commands
 from tasks import pr_notify, profile_init
 from tasks.board import Board
-from tasks.projects import REPO_ROOT, ProjectError, load_project, projects_path
+from tasks.projects import REPO_ROOT, CoordinationRule, ProjectError, load_project, projects_path
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 MANIFEST = PLUGIN_DIR / "plugin.json"
@@ -232,8 +232,7 @@ def hooks(repo: str, project: Optional[str] = None, projects_file: Optional[Path
                      else f"restart the session so the client reads {SETTINGS}")}
 
 
-def _wanted(root: Path, project: Optional[str], projects_file: Path,
-            replace: List[str]) -> Tuple[List[settings_hooks.Hook], Tuple[str, ...]]:
+def _coordination(root: Path, project: Optional[str], projects_file: Path) -> Tuple[str, CoordinationRule]:
     name = project or existing_entry(read_projects(projects_file), root, projects_file)
     if not name:
         raise UsageError(f"{root.name} has no entry in {projects_file}: run python plugin install first or pass --project")
@@ -244,6 +243,43 @@ def _wanted(root: Path, project: Optional[str], projects_file: Path,
     if rule is None:
         raise InstallError(f"project {name!r} has no coordination block: add lane_prefix, coordinator and "
                            f"state_dir under \"coordination\" in {projects_file} (docs/usage.md)")
+    return name, rule
+
+
+def coord(repo: str, project: Optional[str] = None, projects_file: Optional[Path] = None,
+          apply: bool = False, uninstall: bool = False) -> dict:
+    """Writes the coordinator and lane skills and the silent-terminal output style, rendered from the
+    project's coordination block; writes only with apply. A file the plugin wrote is refreshed when it
+    differs, a file it did not write is kept, and uninstall removes only the files it wrote (ADR-0138)."""
+    root = git_root(repo)
+    projects_file = Path(projects_file or projects_path()).resolve()
+    _, rule = _coordination(root, project, projects_file)
+    board = _relative(rule.state_dir / rule.board_file, root)
+    files = coord_text.planned(manifest(), root, coord_text.values(rule, board))
+    rows = []
+    for path, text in files.items():
+        found = coord_text.state(path, text, uninstall)
+        rows.append({"file": path.relative_to(root).as_posix(), "state": found})
+        if apply and found in ("created", "updated"):
+            _write(path, text)
+        elif apply and found == "removed":
+            path.unlink()
+            _prune(path.parent, root)
+    changed = [r for r in rows if r["state"] in ("created", "updated", "removed")]
+    return {"repo": root.as_posix(), "files": rows, "result": ("written" if changed else "unchanged") if apply else "dry run",
+            "next": ("rerun with --apply to write it" if changed and not apply else "nothing to change" if not changed
+                     else "select the style with /output-style, and start lanes from the coordinator skill")}
+
+
+def _prune(folder: Path, root: Path) -> None:
+    while folder != root and folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+        folder = folder.parent
+
+
+def _wanted(root: Path, project: Optional[str], projects_file: Path,
+            replace: List[str]) -> Tuple[List[settings_hooks.Hook], Tuple[str, ...]]:
+    name, rule = _coordination(root, project, projects_file)
     if rule.deny_file is not None:
         try:
             deny_commands.load_rules(rule.deny_file)
