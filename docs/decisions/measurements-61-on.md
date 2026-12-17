@@ -83,7 +83,7 @@ needs the Havne repro allowlist widened for the build and test commands its bloc
 ## M-63: A Written Repro of a Stored Havne Blocker, Run at Its Head, on M-54's Labels
 
 Status: Registered 2026-12-16, not run.
-Registered: pending
+Registered: d208f9537092053b9809d2bad47fbe08f988713c
 
 Question: can a worker, told a stored blocker, write a test that fails at that blocker's head, and does a failing repro separate valid
 blockers from false ones? [M-62](#m-62-a-written-repro-of-a-stated-blocker-on-this-repositorys-own-bugs-pilot) met its gate on this
