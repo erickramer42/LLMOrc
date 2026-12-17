@@ -151,7 +151,7 @@ class CoordTextTests(unittest.TestCase):
             self.assertNotIn("safety pull request (", text)
         boss, lane, _ = self.texts(landing="merge_ready", safety_globs=["src/safety/**", "*.lock"], safety_label="safety")
         what = "changes a file matching `src/safety/**`, `*.lock` or carries the label `safety`"
-        self.assertIn(f"carries \"Design intent:\" in its start: what the change must keep true, and why", boss)
+        self.assertIn("carries \"Design intent:\" in its start: what the change must keep true, and why", boss)
         self.assertIn(f"(one that {what}) is armed by the owner, never by you or a lane", boss)
         self.assertIn("an independent cold read before the lane's first push", boss)
         self.assertIn(f"(one that {what}) is different: put \"Design intent:\" in its body", lane)
