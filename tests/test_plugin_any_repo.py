@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import orchestrator  # noqa: E402
 import profiles  # noqa: E402
-from plugin import check, commit_msg_hook, install, permissions, seed, settings_hooks  # noqa: E402
+from plugin import check, commit_msg_hook, exclude, install, permissions, seed, settings_hooks  # noqa: E402
 from tasks import profile_init, tribunal_worker  # noqa: E402
 
 TOY = REPO_ROOT / "examples" / "toy"
@@ -152,6 +152,13 @@ class LocalOrCommit(Base):
         path.write_text("mine", encoding="utf-8")
         self.install()
         self.assertEqual(path.read_text(encoding="utf-8").splitlines()[0], "mine")
+
+    def test_a_repository_whose_exclude_file_cannot_be_found_is_refused(self):
+        with self.assertRaises(exclude.ExcludeError):
+            exclude.exclude_file(self.tmp / "missing")
+        with mock.patch.object(install.exclude, "exclude_file", side_effect=exclude.ExcludeError("cannot find the exclude file")):
+            with self.assertRaisesRegex(install.InstallError, "exclude file"):
+                self.install()
 
     def test_skills_go_only_to_the_folders_of_the_chosen_clients(self):
         self.install(client_names=["codex-toml"])
@@ -345,6 +352,7 @@ class CommitMsgHook(Base):
         path.parent.mkdir(parents=True, exist_ok=True)
         ran = self.tmp / "ran"
         path.write_text(f'#!/bin/sh\necho old >> "{ran.as_posix()}"\ngrep -q WIP "$1" && exit 7\nexit 0\n', encoding="utf-8", newline="\n")
+        path.chmod(0o644)
         done = self.install(apply=True)["commit_msg_hook"]
         self.assertEqual(done["state"], "merged")
         self.assertIn("old", path.with_name(commit_msg_hook.LOCAL).read_text(encoding="utf-8"))

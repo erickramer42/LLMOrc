@@ -354,7 +354,10 @@ def _hook_answer(hook: commit_msg_hook.Plan, apply: bool) -> dict:
 
 def _exclude(root: Path, paths: List[Path]) -> List[str]:
     """The exclude lines this install added to the repository's .git/info/exclude."""
-    return exclude.add(exclude.exclude_file(root), exclude.top_levels(root, paths))[0]
+    try:
+        return exclude.add(exclude.exclude_file(root), exclude.top_levels(root, paths))[0]
+    except exclude.ExcludeError as exc:
+        raise InstallError(str(exc)) from None
 
 
 def next_step(project: str, llmorch: str, edit: List[str]) -> str:

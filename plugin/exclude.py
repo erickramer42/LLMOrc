@@ -7,6 +7,10 @@ from typing import Iterable, List, Tuple
 TIMEOUT_S = 60
 
 
+class ExcludeError(ValueError):
+    """The repository's exclude file cannot be found."""
+
+
 def top_levels(root: Path, paths: Iterable[Path]) -> List[str]:
     """The exclude line for each path's top folder or file under the root, anchored, in first-seen order."""
     lines = []
@@ -21,6 +25,8 @@ def top_levels(root: Path, paths: Iterable[Path]) -> List[str]:
 def exclude_file(root: Path) -> Path:
     out = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"],
                          capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S)
+    if out.returncode != 0 or not out.stdout.strip():
+        raise ExcludeError(f"cannot find the exclude file of {root}: {out.stderr.strip()}")
     return Path(out.stdout.strip())
 
 

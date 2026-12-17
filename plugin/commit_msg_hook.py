@@ -15,7 +15,11 @@ HEAD = f"""#!/bin/sh
 MSG="$1"
 HERE=$(dirname "$0")
 if [ -e "$HERE/{LOCAL}" ]; then
-    "$HERE/{LOCAL}" "$@" || exit $?
+    if [ -x "$HERE/{LOCAL}" ]; then
+        "$HERE/{LOCAL}" "$@" || exit $?
+    else
+        sh "$HERE/{LOCAL}" "$@" || exit $?
+    fi
 fi
 BODY=$(grep -v '^#' "$MSG")
 """
