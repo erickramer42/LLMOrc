@@ -8,7 +8,7 @@ says its boundary; [design.md](design.md) says how the pieces fit.
 | `orchestrator.py` | The review CLI: argument parsing and dispatch only |
 | `config.py` | Models, `NUM_CTX`, the output cap, timeouts, temperatures; the one place to swap models |
 | `agent_client.py` | The model client (Ollama and OpenAI-compatible) and the only core module that touches the network; fails closed |
-| `gpu_guard.py`, `gpu_run.py` | The GPU quiet-window guard and the frame of a live-model command: wait by day, stop at the cap, unload the models at the end ([ADR-0088](decisions/review-pipeline.md)) |
+| `gpu_guard.py`, `gpu_run.py`, `gpu_task.py` | The GPU quiet-window guard and the frame of a live-model command: wait by day, stop at the cap, unload the models at the end, and hold the project's tribunal worker task off while a measurement has the GPU ([ADR-0088](decisions/review-pipeline.md)) |
 | `adjudication.py` | The pure judge: schema, evidence, linkage and hedge checks, derived verdicts, `JUDGE_VERSION` |
 | `debate.py` | The debate loop and the decision record |
 | `blocker_gates.py`, `thread_roles.py` | The gates on stored blockers and the thread-role map they read; thread and claim on by default ([ADR-0090](decisions/review-pipeline-checks.md)) |
