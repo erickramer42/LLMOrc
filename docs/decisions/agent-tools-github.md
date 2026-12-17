@@ -203,3 +203,17 @@ A change can turn CI green by weakening the tests: a case deleted, an assertion 
 - **The line** is `path:line: <what>; restore it, or add a Tests-pruned trailer saying why`, at most 12 and the rest counted; a base line number says so. A case is found by its declaration line alone (no `#if`, macro or class scope), and a Python method of the same name in another class counts as added back.
 
 Tests build small git histories and read them with the real `git diff -U0`: a table of removed cases (C++, Python, a deleted file) against negative controls (a rename, a move to another file, a move up the file, a case disabled or re-enabled, an assertion added, a source file), each loosening rule with its tightened or unchanged twin, the test-path override, and the trailer's placements and the forms that do not count; each rule was seen failing with it reverted.
+
+## ADR-0141: A Range That Touches a Generated File's Inputs Runs the Project's Own Check for It in Precheck
+
+Status: Accepted
+Date: 2026-12-17
+
+A header, a schema or a usage text changes and the file generated from it does not; CI catches that late, in a test that needs a build. `precheck` (ADR-0078) runs, for each generated file the range touches, the project's own staleness check, with no model; the config is the `generated` section of lanes.json `precheck`.
+
+- **Config.** `{"fail": false, "files": [spec, ...]}`. A spec has `name`, `inputs` (git path globs, `*` crosses folders), `check` (an argv; exit 0 means fresh) and optionally `outputs` (globs; a hand edit of an output runs the check too), `fix` (the regenerate command, shown on a stale result) and `requires` (paths under the checkout that must exist). A word `python3` in `check` runs the tool's own interpreter. A malformed section is a config error naming the key.
+- **When it runs.** A spec runs when a changed path of the range (added, copied, modified or renamed) matches an input or output glob; an untouched spec costs nothing. The check runs in the checkout on its working tree, as the CI script lines do.
+- **Result.** `generated-<name>`: `pass`; `warn` when the check exits non-zero, with the fix line and the check's first lines; `skipped` when a `requires` path is missing, saying what to build; `warn` when the check cannot run (the program is missing or it timed out), never `fail`. Only `fail: true` makes a stale file a failure, so the pre-push hook and `pre-land` block on it, a project's opt-in once its checks are known cheap and exact.
+- **Havne.** The `ctypes_gen.py --check` for `_ecuio.py` on `core/include/ecuio/*.h` is the first entry (0.2 s, no build); the reference pages need a built `havne-cli`, so their spec carries `requires`. Havne's DTC and VIN tables, icons and mutation map have no offline check, so they have no entry.
+
+Tests pin the glob match (input, output, both specs in order, neither), a stale check as a warning and as a failure with `fail`, a pass and an untouched spec not run, a check that cannot run staying a warning under `fail`, a missing requirement skipping the run, no section adding a result, each malformed section, and the section reaching the check from the precheck command, the pre-push hook and `pre-land`; each was seen failing with its code reverted.

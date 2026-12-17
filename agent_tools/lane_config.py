@@ -3,6 +3,8 @@
 import json
 import re
 
+from agent_tools import generated_files
+
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 KNOWN = ("lane", "task", "tools_dir")
 BOARD_KEYS = ("file", "section", "max_lines", "max_line_chars")
@@ -65,8 +67,13 @@ def board(config: dict, name: str = "lanes.json") -> dict:
 
 def precheck(proj) -> dict:
     """The project's optional precheck section: compile_db, a path to the WSL build's compile_commands.json, and
-    test_paths, the git globs that name its test files."""
-    return _paths(proj, "precheck", "compile_db", lists=("test_paths",))
+    test_paths, the git globs that name its test files, and generated, the files a generator writes with the command
+    that checks each one (generated_files.py)."""
+    section = _paths(proj, "precheck", "compile_db", lists=("test_paths",), raw=("generated",))
+    bad = generated_files.problem(section["generated"]) if "generated" in section else ""
+    if bad:
+        raise LaneConfigError(f"lanes.json: precheck.{bad}")
+    return section
 
 
 def status(proj) -> dict:
@@ -75,7 +82,7 @@ def status(proj) -> dict:
     return _paths(proj, "status", "verify_dir", "log_dir", numbers=("quiet_hours",))
 
 
-def _paths(proj, name: str, *keys: str, numbers: tuple = (), lists: tuple = ()) -> dict:
+def _paths(proj, name: str, *keys: str, numbers: tuple = (), lists: tuple = (), raw: tuple = ()) -> dict:
     path = None if proj.profile is None else proj.profile / "lanes.json"
     if path is None or not path.is_file():
         return {}
@@ -83,14 +90,14 @@ def _paths(proj, name: str, *keys: str, numbers: tuple = (), lists: tuple = ()) 
         section = json.loads(path.read_text(encoding="utf-8")).get(name, {})
     except (OSError, ValueError, AttributeError):
         return {}
-    if not isinstance(section, dict) or not all(_valid(k, v, numbers, lists) for k, v in section.items()):
+    if not isinstance(section, dict) or not all(k in raw or _valid(k, v, numbers, lists) for k, v in section.items()):
         raise LaneConfigError(f"{path.name}: {name} is an object of non-empty strings ({', '.join(keys)})"
                               + "".join(f" and a number above 0 ({n})" for n in numbers)
                               + "".join(f" and a list of non-empty strings ({n})" for n in lists))
-    unknown = sorted(set(section) - set(keys) - set(numbers) - set(lists))
+    unknown = sorted(set(section) - set(keys) - set(numbers) - set(lists) - set(raw))
     if unknown:
         raise LaneConfigError(f"{path.name}: {name} has {unknown[0]}; it takes "
-                              f"{', '.join(keys + numbers + lists)}")
+                              f"{', '.join(keys + numbers + lists + raw)}")
     return section
 
 
