@@ -143,7 +143,7 @@ the runner refuses as shell syntax, so a fail is read from the named case's own 
 ## M-64: A Leaner Base Context for Lanes and the Coordinator, Tokens per Task
 
 Status: Registered 2026-12-17; the baseline phase starts with this commit.
-Registered: pending
+Registered: 28aa81262e4d6da010d8b5017574ce26a8bba879
 
 Question: does cutting the context every session loads before its first turn (the project instructions, the memory index, skill
 descriptions, tool schemas, the output style, hook output at session start) lower the tokens a lane spends on a task, with no loss in
