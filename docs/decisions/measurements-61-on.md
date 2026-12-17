@@ -5,7 +5,7 @@ The pool's measurements from M-61: each prediction as registered, the result and
 ## M-61: Prompt Cache Ordering of the Pool's Reads, Cost per Read
 
 Status: Registered 2026-12-16; the baseline phase starts with this commit.
-Registered: pending
+Registered: 4d78f854c6144af37a77fd93a7c83b29383aaca6
 
 Question: does `pool.cache_order` (ADR-0130) lower the pool's cost per read at no loss of findings? Sample: Havne's done reads on the
 pool's own route, by the ledger's `cache_order` flag and token fields. Phase 1, the baseline, is every read from this commit through
