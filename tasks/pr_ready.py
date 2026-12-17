@@ -1,0 +1,87 @@
+"""A draft pull request of a project that keeps drafts until a clean review: the one move to ready (ADR-0135)."""
+
+import json
+from typing import Dict, Optional, Tuple
+
+from tasks import pr_review, stop_writes
+from tasks.board import Board, TaskError, _now
+from tasks.pr_github import Checks, GitHub
+from tasks.projects import Project
+
+
+def skips(proj: Project, pull: dict, drafts: bool) -> bool:
+    """Whether pr-watch leaves the pull request alone as a draft."""
+    return pull["draft"] and not drafts and not proj.draft_ready
+
+
+def _states(checks: Checks) -> Dict[str, list]:
+    out: Dict[str, list] = {}
+    for entry in checks.passed:
+        name, _, state = entry.rpartition("=")
+        out.setdefault(name, []).append(state)
+    return out
+
+
+def light_why(checks: Checks, light: Tuple[Tuple[str, bool], ...]) -> Optional[str]:
+    """Why the checks do not clear a draft, or None: nothing failed, nothing pending, and every
+    light check present and passed (a skipped one only where the project allows it)."""
+    if checks.failed:
+        return f"failed {', '.join(checks.failed)}"
+    if checks.pending:
+        return f"waiting on checks: {checks.waiting()}"
+    states = _states(checks)
+    for name, skipped_ok in light:
+        found = states.get(name)
+        if not found:
+            return f"light check {name} has not run"
+        allowed = {"success", "skipped", "neutral"} if skipped_ok else {"success"}
+        bad = [state for state in found if state not in allowed]
+        if bad:
+            return f"light check {name} is {bad[0]}"
+    return None
+
+
+def _record(board: Board, proj: Project, pull: dict):
+    path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+    return path, (json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None)
+
+
+def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
+    """The pass's suffix for a draft whose review at the head stands clean: one `gh pr ready` once the
+    writes switch is off and the light checks passed, recorded so it is never made twice."""
+    if not proj.draft_ready or not pull["draft"]:
+        return ""
+    number, head = pull["number"], pull["head"]
+    path, record = _record(board, proj, pull)
+    if not record or not pr_review.draft_clean(record["review"]):
+        return ""
+    if record.get("made_ready"):
+        return f"; ready: made ready at {head[:12]} once already, left alone"
+    try:
+        stop_writes.check("pr ready", proj.name, proj.github)
+        why = light_why(gh.checks(head, proj.unrun_cancels), proj.light_checks)
+        if why:
+            return f"; not ready: {why}"
+        fresh = gh.pull(number)
+        if fresh["state"] != "open" or not fresh["draft"] or fresh["head"] != head:
+            return "; not ready: the pull request moved while it was checked"
+        gh.ready(number)
+    except stop_writes.WritesStopped as exc:
+        return f"; not ready: writes stopped: {exc}"
+    except TaskError as exc:
+        return f"; not ready: {exc}"
+    record["made_ready"] = {"utc": _now(), "head": head}
+    pr_review._save(path, record)
+    return f"; ready: made ready for review at {head[:12]}"
+
+
+def after_ready(board: Board, proj: Project, pull: dict) -> None:
+    """A pull request out of draft sets aside the COMMENT its draft read got, so the read at the
+    head is reviewed again with the approval rules of a pull request that is ready."""
+    if not proj.draft_ready or pull["draft"]:
+        return
+    path, record = _record(board, proj, pull)
+    if record and pr_review.draft_clean(record["review"]):
+        record.setdefault("earlier", []).append(record["review"])
+        record["review"] = None
+        pr_review._save(path, record)

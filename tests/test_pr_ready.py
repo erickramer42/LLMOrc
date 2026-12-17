@@ -1,0 +1,267 @@
+"""Tests of draft-until-clean (ADR-0135): pr-watch reads a draft, never approves it, and makes it ready once the review at the head holds nothing and the light checks passed."""
+
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import pr_github, pr_ready, pr_review, pr_watch, stop_writes  # noqa: E402
+from tasks.pr_github import Checks  # noqa: E402
+from tasks.projects import ProjectError, load_project  # noqa: E402
+from test_pr_review import FakeGh, PullTestCase, blocker  # noqa: E402
+from test_pr_watch import TASK  # noqa: E402
+
+LIGHT = ["scope", "cited-tests", {"name": "workflow-check", "skipped_ok": True}]
+DRAFTS = {"drafts": "review_then_ready", "light_checks": LIGHT}
+
+
+class DraftGh(FakeGh):
+    """FakeGh that also answers the ready mutation and can move the head once the checks are read."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.readied, self.ready_took, self.move_to = [], True, None
+        self.pull["node_id"] = "PR_node"
+        self.pull["draft"] = True
+
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+        if args[2] == "graphql":
+            self.readied.append(args[-1])
+            self.pull["draft"] = not self.ready_took
+            body = {"data": {"markPullRequestReadyForReview": {
+                "pullRequest": {"isDraft": self.pull["draft"]}}}}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(body).encode(), stderr=b"")
+        out = super().__call__(args, input, capture_output, env, check)
+        if self.move_to and args[-1].endswith("/status"):
+            self.pull["head"]["sha"] = self.move_to
+        return out
+
+
+def run(name, conclusion, status="completed", suite=1):
+    return {"id": suite, "name": name, "status": status, "conclusion": conclusion,
+            "started_at": "2026-12-16T10:00:00Z", "app": {"slug": "github-actions"},
+            "check_suite": {"id": suite}}
+
+
+class LightChecksTests(unittest.TestCase):
+
+    def test_a_draft_is_cleared_only_by_every_light_check_passed_and_nothing_red_or_pending(self):
+        light = (("scope", False), ("workflow-check", True))
+        ok = ["scope=success", "workflow-check=skipped", "Analyze (actions)=success"]
+        cases = [
+            ("all passed", Checks(ok, [], [], []), None),
+            ("a non-light check skipped", Checks(ok + ["fuzz=skipped"], [], [], []), None),
+            ("a light check missing", Checks(["scope=success"], [], [], []),
+             "light check workflow-check has not run"),
+            ("a light check skipped where not allowed",
+             Checks(["scope=skipped", "workflow-check=success"], [], [], []),
+             "light check scope is skipped"),
+            ("a light check neutral where not allowed",
+             Checks(["scope=neutral", "workflow-check=success"], [], [], []),
+             "light check scope is neutral"),
+            ("a check failed", Checks(ok, [], ["Analyze (actions)=failure"], []),
+             "failed Analyze (actions)=failure"),
+            ("a check canceled", Checks(ok, [], ["fuzz=cancelled"], []), "failed fuzz=cancelled"),
+            ("a check pending", Checks(ok, ["win-build=queued"], [], []),
+             "waiting on checks: 1 queued"),
+        ]
+        for name, checks, why in cases:
+            with self.subTest(name):
+                self.assertEqual(pr_ready.light_why(checks, light), why)
+
+
+class CleanDraftReviewTests(unittest.TestCase):
+
+    def test_only_the_comment_a_draft_approval_became_is_a_clean_review(self):
+        said = f"Not an approval: {pr_review.DRAFT_REASON}"
+        cases = [("the draft comment", {"event": "COMMENT", "body": said}, True),
+                 ("a comment for another reason",
+                  {"event": "COMMENT", "body": "Not every quote could be checked."}, False),
+                 ("a request for changes", {"event": "REQUEST_CHANGES", "body": said}, False),
+                 ("no review", None, False)]
+        for name, review, clean in cases:
+            with self.subTest(name):
+                self.assertEqual(pr_review.draft_clean(review), clean)
+
+
+class ConfigTests(PullTestCase):
+
+    def load(self, **fields):
+        self.configure(**fields)
+        return load_project("demo", self.projects)
+
+    def test_the_drafts_flag_and_the_light_checks_are_checked_when_the_project_loads(self):
+        proj = self.load(**DRAFTS)
+        self.assertEqual((proj.draft_ready, proj.light_checks), (True, (
+            ("scope", False), ("cited-tests", False), ("workflow-check", True))))
+        self.assertFalse(self.load(drafts=None).draft_ready)
+        bad = [{"drafts": "always", "light_checks": ["scope"]}, {"drafts": "review_then_ready"},
+               {"drafts": "review_then_ready", "light_checks": []},
+               {"drafts": "review_then_ready", "light_checks": [{"name": "scope", "skip": True}]},
+               {"drafts": "review_then_ready", "light_checks": [{"name": "scope", "skipped_ok": 1}]},
+               {"drafts": "review_then_ready", "light_checks": [7]}]
+        for fields in bad:
+            with self.subTest(fields), self.assertRaises(ProjectError):
+                self.load(**fields)
+            self.configure(drafts=None, light_checks=[])
+
+
+class DraftFlowTests(PullTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.fake = DraftGh(self.head, self.main_tip)
+        self.gh = pr_github.GitHub("owner/demo", token="t", run=self.fake)
+        self.configure(worktrees="trees", **DRAFTS)
+        self.light("scope", "cited-tests", "workflow-check")
+
+    def light(self, *names):
+        self.fake.status["statuses"] = [{"context": n, "state": "success"} for n in names]
+
+    def watch(self):
+        return pr_watch.watch_once(self.board, "demo", self.gh)
+
+    def record(self):
+        path = pr_review.record_path(self.board, "owner/demo", 5, self.fake.pull["head"]["sha"])
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def read_answered(self, items=None):
+        line, = self.watch()
+        self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}")
+        self.answer(line.split()[3], items or [blocker(severity="concern")])
+
+    def posted_events(self):
+        return [body["event"] for body in self.fake.posted]
+
+    def test_a_draft_with_a_clean_review_and_passed_light_checks_is_made_ready_once(self):
+        self.read_answered()
+        line, = self.watch()
+        self.assertEqual(
+            line, f"#5 posted: COMMENT at {self.head[:12]}; ready: made ready for review at "
+            f"{self.head[:12]}")
+        self.assertEqual((self.posted_events(), self.fake.readied), (["COMMENT"], ["id=PR_node"]))
+        self.assertIn(pr_review.DRAFT_REASON, self.fake.posted[0]["body"])
+        self.fake.pull["draft"] = True
+        line, = self.watch()
+        self.assertIn("made ready at", line)
+        self.assertEqual(len(self.fake.readied), 1)
+
+    def test_a_ready_pull_request_is_then_approved_from_the_same_read(self):
+        self.read_answered()
+        self.watch()
+        self.assertFalse(self.fake.pull["draft"])
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.assertEqual(self.posted_events(), ["COMMENT", "APPROVE"])
+        self.assertEqual(self.record()["earlier"][0]["event"], "COMMENT")
+
+    def test_a_draft_never_gets_an_approval_even_with_every_check_green(self):
+        self.read_answered()
+        with mock.patch.object(GitHubReady, "ready", side_effect=pr_github.TaskError("no")):
+            line, = self.watch()
+        self.assertEqual(self.posted_events(), ["COMMENT"])
+        self.assertIn("not ready: no", line)
+
+    def test_a_blocker_is_a_hold_and_no_ready(self):
+        self.read_answered([blocker()])
+        line, = self.watch()
+        self.assertEqual(self.posted_events(), ["REQUEST_CHANGES"])
+        self.assertNotIn("ready", line)
+        self.assertEqual(self.fake.readied, [])
+
+    def test_a_hand_hold_is_no_ready(self):
+        self.read_answered()
+        pr_watch.hold(self.board, "demo", 5, "owner reads it first")
+        line, = self.watch()
+        self.assertEqual(line, "#5 held: owner reads it first")
+        self.assertEqual((self.posted_events(), self.fake.readied), ([], []))
+
+    def test_the_zero_writes_stop_blocks_the_ready_until_it_is_off(self):
+        self.read_answered()
+        self.light("scope", "cited-tests")
+        self.assertIn("not ready: light check workflow-check has not run", self.watch()[0])
+        records = self.tmp / "records"
+        stop_writes.set_switch(True, None, "pause", records)
+        self.light("scope", "cited-tests", "workflow-check")
+        with mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(records)}):
+            line, = self.watch()
+        self.assertIn("; not ready: writes stopped: pr ready refused", line)
+        self.assertEqual(self.fake.readied, [])
+        self.assertEqual(self.watch()[0].count("ready: made ready"), 1)
+
+    def assert_not_ready(self, arrange):
+        self.read_answered()
+        arrange()
+        line, = self.watch()
+        self.assertIn("; not ready: ", line)
+        self.assertEqual(self.fake.readied, [])
+
+    def test_a_push_while_the_checks_are_read_stops_the_ready(self):
+        self.assert_not_ready(lambda: setattr(self.fake, "move_to", "f" * 40))
+
+    def test_a_light_check_missing_stops_the_ready(self):
+        self.assert_not_ready(lambda: self.light("scope", "cited-tests"))
+
+    def test_a_light_check_red_stops_the_ready(self):
+        self.assert_not_ready(lambda: self.fake.status["statuses"][0].update(state="failure"))
+
+    def test_a_check_pending_stops_the_ready(self):
+        self.assert_not_ready(lambda: self.fake.status["statuses"].append(
+            {"context": "win-build", "state": "pending"}))
+
+    def test_a_skipped_light_check_passes_only_where_configured(self):
+        self.light("scope")
+        self.fake.runs["check_runs"] = [run("cited-tests", "skipped", suite=2),
+                                        run("workflow-check", "skipped", suite=3)]
+        self.read_answered()
+        line, = self.watch()
+        self.assertIn("light check cited-tests is skipped", line)
+        self.light("scope", "cited-tests")
+        self.fake.runs["check_runs"] = [run("workflow-check", "skipped", suite=3)]
+        self.assertIn("; ready: made ready", self.watch()[0])
+
+    def test_ready_that_github_does_not_take_is_no_ready_and_is_tried_again(self):
+        self.fake.ready_took = False
+        self.read_answered()
+        self.assertIn("did not take #5 out of draft", self.watch()[0])
+        self.assertNotIn("made_ready", self.record())
+
+    def test_a_push_to_a_draft_is_read_again_and_not_reapproved_from_an_earlier_approval(self):
+        self.read_answered()
+        self.watch()
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
+        self.fake.pull["head"]["sha"], self.fake.pull["draft"] = fix, True
+        line, = self.watch()
+        self.assertRegex(line, rf"^#5 submitted: read {TASK} at {fix[:12]}")
+        self.assertEqual(self.posted_events(), ["COMMENT", "APPROVE"])
+
+    def test_the_approval_a_refused_text_withdrew_is_not_posted_again_on_a_draft(self):
+        self.configure(refuse_pr_text=["Generated with"])
+        self.read_answered()
+        self.watch()
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.fake.pull["body"] = "Counts ticks.\n\nGenerated with a tool"
+        self.assertIn("posted: REQUEST_CHANGES", self.watch()[0])
+        self.fake.pull.update(body="Counts ticks.", draft=True)
+        line, = self.watch()
+        self.assertIn("is a draft, which gets no approval", line)
+        self.assertEqual(self.posted_events(), ["COMMENT", "APPROVE", "REQUEST_CHANGES"])
+
+    def test_a_project_without_the_flag_still_skips_a_draft(self):
+        self.configure(drafts=None, light_checks=[])
+        self.assertEqual(self.watch(), ["#5 skipped: a draft"])
+
+
+GitHubReady = pr_github.GitHub
+
+
+if __name__ == "__main__":
+    unittest.main()

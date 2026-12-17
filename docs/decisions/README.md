@@ -166,6 +166,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - Every Common ci Call Shape Answers (0071)
 - A Dispatched Run Has Its Own CI Waiter, Registered by the Session That Dispatched It (0100)
 - A Project Can Get One Inbox Line for Each Finished Workflow Run of Its Repository, From the Webhook (0134)
+- A Project's Pull Requests Stay Draft Until a Review at the Head Holds Nothing (0135)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
