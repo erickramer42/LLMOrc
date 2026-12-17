@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, List, Mapping, Optional, Tuple
 
-from tasks import main_ci, pr_ci, pr_notify, pr_review, pr_service, pr_watch
+from tasks import ci_line, main_ci, pr_ci, pr_notify, pr_review, pr_service, pr_watch
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
 from tasks.projects import ProjectError
@@ -24,6 +24,7 @@ HOST = "127.0.0.1"
 PORT = 8775
 Action = Tuple[str, Optional[object]]
 MAIN_CI, PR_CI, PRECHECK, WATCH, REGISTER = "main_ci", "pr_ci", "precheck", "watch", "register"
+CI_LINE = "ci_line"
 BRANCH_REF = "refs/heads/"
 REVIEW_ACTIONS = {"submitted", "edited", "dismissed"}
 
@@ -74,8 +75,12 @@ def _push_actions(payload: dict) -> List[Action]:
     return [(REGISTER, (branch, sha))]
 
 
-def route(event: str, payload: dict) -> List[Action]:
-    """The hooks an event asks for, as (name, argument): [] for an event no hook reads."""
+def route(event: str, payload: dict, line_only: bool = False) -> List[Action]:
+    """The hooks an event asks for, as (name, argument): [] for an event no hook reads; a
+    project that tells one line per run (line_only) reads only a finished workflow run."""
+    if line_only:
+        run = ci_line.run_of(payload) if event == "workflow_run" else None
+        return [(CI_LINE, run)] if run else []
     action = str(payload.get("action") or "")
     if event == "workflow_run":
         return _run_actions(action, payload.get("workflow_run") or {})
@@ -119,6 +124,8 @@ def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, a
         return main_ci.precheck(board, project, github, arg)
     if name == REGISTER:
         return _register(board, project, github, *arg)
+    if name == CI_LINE:
+        return ci_line.announce(board, project, github, arg)
     return _watch(board, project, arg, github)
 
 
@@ -145,6 +152,7 @@ class Receiver:
                  redact: str = ""):
         self.board, self.project, self.github = board, project, github
         self.secret, self.redact = secret, redact
+        self.line_only = pr_notify.ci_line_on(board, project)
         self.repo = pr_review.github_project(board, project).github.lower()
         self.done: List[str] = [str(d) for d in pr_ci.read_json(state_path(board, project)).get("delivered") or []]
         self.pending: dict = {}
@@ -169,7 +177,7 @@ class Receiver:
             if delivery in self.done or delivery in self.pending:
                 return 200, "duplicate"
             repo = str((payload.get("repository") or {}).get("full_name") or "").lower()
-            actions = route(event, payload) if repo == self.repo else []
+            actions = route(event, payload, self.line_only) if repo == self.repo else []
             if not actions:
                 return 200, "ignored"
             self.pending[delivery] = event
