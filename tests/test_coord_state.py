@@ -1,5 +1,11 @@
 import json
+import os
+import stat
+import subprocess
+import sys
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from plugin.hooks import ci_inbox, state_check
 from tasks import projects
@@ -162,6 +168,58 @@ class CiInboxTests(CoordCase):
         self.assertEqual(code, 0)
         self.assertIn("CLAUDE_CODE_MESSAGING_SOCKET", err)
         self.assertFalse(self.mine("none").exists())
+
+    def test_a_shared_inbox_another_tool_has_locked_is_left_alone_and_the_session_inbox_still_written(self):
+        self.block()
+        self.shared.parent.mkdir()
+        self.shared.write_text('{"socket": "held", "token": "t"}', encoding="utf-8")
+        os.chmod(self.shared, stat.S_IREAD)
+        self.addCleanup(os.chmod, self.shared, stat.S_IWRITE | stat.S_IREAD)
+        self.assertEqual(self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": "held"})[::2], (0, ""))
+        self.assertEqual(self.saved(self.shared), {"socket": "held", "token": "t"})
+        self.assertEqual(self.saved(self.mine())["socket"], "held")
+        self.assertEqual([p.name for p in self.shared.parent.iterdir()], ["box.json"])
+
+    def test_a_write_the_system_refuses_leaves_no_partial_file(self):
+        self.block()
+        real = os.replace
+
+        def refuse(src, dst):
+            if Path(dst) == self.shared:
+                raise PermissionError("locked")
+            return real(src, dst)
+
+        with mock.patch("os.replace", refuse):
+            self.assertEqual(self.run_as()[::2], (0, ""))
+        self.assertFalse(self.shared.exists())
+        self.assertEqual(list(self.shared.parent.iterdir()), [])
+        self.assertTrue(self.mine().exists())
+
+
+class ImportTests(CoordCase):
+    PROBE = ("import json, runpy, sys\n"
+             "sys.argv = sys.argv[1:]\n"
+             "try:\n    runpy.run_path(sys.argv[0], run_name='__main__')\n"
+             "except SystemExit:\n    pass\n"
+             "print(json.dumps(sorted(m for m in sys.modules if m.split('.')[0] not in sys.stdlib_module_names)))\n")
+    ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
+               "tasks.router", "tasks.pipe_inbox"}
+
+    def test_each_hook_script_runs_under_isolated_mode_importing_only_the_standard_library_and_the_light_modules(self):
+        self.configure(notify={"inbox_file": str(self.tmp / "box.json")})
+        (self.state / "coordination.md").write_text("| lane2 | cleared |\n", encoding="utf-8")
+        env = {**os.environ, "HOME": str(self.tmp), "USERPROFILE": str(self.tmp), "CLAUDE_CODE_MESSAGING_SOCKET": "s",
+               "CLAUDE_CODE_MESSAGING_TOKEN": "t"}
+        for script in ("start_gate", "deny_commands", "state_check", "ci_inbox"):
+            with self.subTest(script):
+                path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / f"{script}.py"
+                done = subprocess.run([sys.executable, "-I", "-c", self.PROBE, str(path), *self.argv()], input="{}",
+                                      capture_output=True, text=True, env=env, cwd=self.tmp)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                loaded = set(json.loads(done.stdout.splitlines()[-1]))
+                self.assertEqual(loaded - self.ALLOWED, set(), script)
+        self.assertTrue((self.tmp / "box.json").exists())
+        self.assertEqual(len(list((self.tmp / ".claude" / "demo-inbox").glob("*.json"))), 1)
 
 
 if __name__ == "__main__":
