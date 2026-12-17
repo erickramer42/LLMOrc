@@ -197,11 +197,12 @@ class CiInboxTests(CoordCase):
 
 
 class ImportTests(CoordCase):
+    PRINT = "print(json.dumps(sorted(m for m in sys.modules if m.split('.')[0] not in sys.stdlib_module_names)))\n"
+    BASELINE = "import json, sys\n" + PRINT
     PROBE = ("import json, runpy, sys\n"
              "sys.argv = sys.argv[1:]\n"
              "try:\n    runpy.run_path(sys.argv[0], run_name='__main__')\n"
-             "except SystemExit:\n    pass\n"
-             "print(json.dumps(sorted(m for m in sys.modules if m.split('.')[0] not in sys.stdlib_module_names)))\n")
+             "except SystemExit:\n    pass\n" + PRINT)
     ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
                "tasks.router", "tasks.pipe_inbox"}
 
@@ -210,6 +211,10 @@ class ImportTests(CoordCase):
         (self.state / "coordination.md").write_text("| lane2 | cleared |\n", encoding="utf-8")
         env = {**os.environ, "HOME": str(self.tmp), "USERPROFILE": str(self.tmp), "CLAUDE_CODE_MESSAGING_SOCKET": "s",
                "CLAUDE_CODE_MESSAGING_TOKEN": "t"}
+        started = subprocess.run([sys.executable, "-I", "-c", self.BASELINE], capture_output=True, text=True, env=env,
+                                 cwd=self.tmp)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        baseline = set(json.loads(started.stdout.splitlines()[-1]))
         for script in ("start_gate", "deny_commands", "state_check", "ci_inbox"):
             with self.subTest(script):
                 path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / f"{script}.py"
@@ -217,7 +222,7 @@ class ImportTests(CoordCase):
                                       capture_output=True, text=True, env=env, cwd=self.tmp)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 loaded = set(json.loads(done.stdout.splitlines()[-1]))
-                self.assertEqual(loaded - self.ALLOWED, set(), script)
+                self.assertEqual(loaded - baseline - self.ALLOWED, set(), script)
         self.assertTrue((self.tmp / "box.json").exists())
         self.assertEqual(len(list((self.tmp / ".claude" / "demo-inbox").glob("*.json"))), 1)
 
