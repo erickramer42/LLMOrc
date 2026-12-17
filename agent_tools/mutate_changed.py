@@ -22,6 +22,7 @@ WARNING = re.compile(r"^::warning file=(.+?),line=(\d+)::")
 VERDICT = re.compile(r"^\d+ lines planned, ")
 DRIVE = re.compile(r"^([A-Za-z]):/(.*)$")
 TAIL = 6
+INCOMPLETE = 3
 
 
 class MutateError(Exception):
@@ -42,7 +43,7 @@ class Config:
     jobs: int = 4
     cap: int = 40
     timeout: int = 120
-    stop_after: int = 1200
+    stop_after: int = 4800
 
 
 @dataclass
@@ -52,6 +53,7 @@ class Report:
     survivors: list
     verdict: str
     rc: int
+    unjudged: list
 
 
 def load_config(proj) -> Config:
@@ -166,11 +168,14 @@ def _locked(root: Path, tplan, top: str, env: dict, argv: list) -> int:
 
 
 def _judge(cfg: Config, top: str, plan: Path, out: Path, planned: int, over: list) -> Report:
+    try:
+        res = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise MutateError(f"the verdicts file cannot be read: {exc}") from None
     code, text = _scripts(cfg, top, "mut_gate", "judge", str(plan), str(out))
-    if code not in (0, 1):
+    if code not in (0, 1) or not isinstance(res, dict):
         raise MutateError(f"mut_gate judge failed: {_tail(text)}")
-    res = json.loads(out.read_text(encoding="utf-8"))
-    lines, survivors, verdict = list(over), [], ""
+    lines, survivors, unjudged, verdict = list(over), [], [], ""
     for line in text.splitlines():
         hit, warn = SURVIVED.match(line), WARNING.match(line)
         if hit:
@@ -179,10 +184,16 @@ def _judge(cfg: Config, top: str, plan: Path, out: Path, planned: int, over: lis
                               "cases_run": cases})
             lines.append(f"survived {hit.group(1)}:{hit.group(2)}: {hit.group(3)} ({cases} cases ran)")
         elif warn and "not judged" in line:
-            lines.append(f"not judged inside the time cap: {warn.group(1)}:{warn.group(2)}")
+            unjudged.append(f"{warn.group(1)}:{warn.group(2)}")
+            lines.append(f"not judged inside the time cap: {unjudged[-1]}")
         elif VERDICT.match(line):
             verdict = line.strip()
-    return Report(planned, lines, survivors, verdict, code)
+    if code == 1 and not survivors:
+        raise MutateError(f"mut_gate judge exited 1 without naming a survivor: {_tail(text)}")
+    if code == 0 and unjudged:
+        lines.append(f"incomplete: {len(unjudged)} of {planned} lines not judged; raise mutate.stop_after or run again")
+        code = INCOMPLETE
+    return Report(planned, lines, survivors, verdict, code, unjudged)
 
 
 def _run(args, proj, cfg: Config, top: str, work: Path) -> Report:
@@ -190,7 +201,7 @@ def _run(args, proj, cfg: Config, top: str, work: Path) -> Report:
     plan, out, log = work / "plan.json", work / "mut-gate.json", work / "mut-lines.log"
     count, over = _plan(cfg, top, _range(top, base), plan)
     if count == 0:
-        return Report(0, over, [], "", 0)
+        return Report(0, over, [], "", 0, [])
     root, tplan = turn.load(proj, cfg.queue)
     where = turn.places(top, turn.main_tree(top), tempfile.gettempdir())
     env = {**os.environ, **{k: turn.expand(v, where) for k, v in tplan.env.items()}}
@@ -209,12 +220,12 @@ def _run(args, proj, cfg: Config, top: str, work: Path) -> Report:
 
 
 def show(report: Report) -> str:
-    verdict = report.verdict or ("clean" if report.rc == 0 else "a mutant survived")
+    verdict = report.verdict or {0: "clean", 1: "a mutant survived", INCOMPLETE: "incomplete"}[report.rc]
     return "\n".join([f"plan: {report.planned} lines", *report.lines, *([verdict] if report.planned else [])])
 
 
 def command(args, proj) -> int:
-    """Exit 0 when no mutant survives, 1 when the judge finds a survivor, 2 (raised) when the run cannot be made, 130 when interrupted."""
+    """Exit 0 when every planned line is judged and none survives, 1 a judged survivor, 2 (raised) the run cannot be made, 3 a planned line is not judged, 130 interrupted."""
     cfg = load_config(proj)
     repo = args.repo or precheck.checkout_here(proj.root, proj.github or "")
     code, top = _git(repo, "rev-parse", "--show-toplevel")
@@ -230,7 +241,7 @@ def command(args, proj) -> int:
         shutil.rmtree(work, ignore_errors=True)
     if args.json:
         print(json.dumps({"version": VERSION, "planned": report.planned, "survivors": report.survivors,
-                          "lines": report.lines, "verdict": report.verdict, "rc": report.rc}, indent=1))
+                          "unjudged": report.unjudged, "lines": report.lines, "verdict": report.verdict, "rc": report.rc}, indent=1))
     else:
         print(show(report))
     return report.rc

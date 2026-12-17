@@ -35,7 +35,7 @@ raise SystemExit(ctl.get("judge", 0))
 """
 MUT_LINES = HEAD + """note("mut_lines", os.getcwd(), os.path.isdir(ctl["lock"]), *sys.argv[1:])
 if "out" in ctl:
-    pathlib.Path(sys.argv[sys.argv.index("--out") + 1]).write_text(json.dumps(ctl["out"]), encoding="utf-8")
+    pathlib.Path(sys.argv[sys.argv.index("--out") + 1]).write_text(ctl.get("out_raw") or json.dumps(ctl["out"]), encoding="utf-8")
 print(ctl.get("lines_log", ""))
 raise SystemExit(ctl.get("lines_rc", 0))
 """
@@ -133,7 +133,7 @@ class RunTests(MutateCase):
         rest = lines[5:]
         self.assertEqual(rest[0], ".")
         flags = dict(zip(rest[1::2], rest[2::2]))
-        self.assertEqual((flags["--timeout"], flags["--jobs"], flags["--stop-after"]), ("120", "3", "1200"))
+        self.assertEqual((flags["--timeout"], flags["--jobs"]), ("120", "3"))
         self.assertNotIn("--shard", rest)
         self.assertTrue(flags["--plan"].endswith("plan.json") and flags["--out"].endswith("mut-gate.json"))
         self.assertEqual(calls[5][:2], ["mut_gate", "judge"])
@@ -160,15 +160,40 @@ class RunTests(MutateCase):
         self.assertEqual((status, data["rc"], data["planned"]), (1, 1, 2))
         self.assertEqual(data["survivors"], [{"file": "core/src/a.cpp", "line": 3, "mutant": "y", "cases_run": 7}])
 
-    def test_lines_past_the_cap_and_unjudged_lines_are_listed_and_do_not_fail(self):
-        warn = "::warning file=core/src/b.cpp,line=9::not judged inside the gate's time cap"
-        self.ctl(**CLEAN | {"plan_out": ["::warning file=core/src/c.cpp,line=4::past the gate's cap of 40 lines: not mutated"],
-                            "judge_out": [warn, "2 lines planned, 1 judged, 0 survived"]})
+    def test_lines_past_the_cap_are_listed_and_do_not_fail(self):
+        self.ctl(**CLEAN | {"plan_out": ["::warning file=core/src/c.cpp,line=4::past the gate's cap of 40 lines: not mutated"]})
         status, out, _ = self.mutate()
         self.assertEqual(status, 0)
-        self.assertEqual(out.splitlines(), [
-            "plan: 2 lines", "not mutated, past the cap of 40: core/src/c.cpp:4",
-            "not judged inside the time cap: core/src/b.cpp:9", "2 lines planned, 1 judged, 0 survived"])
+        self.assertEqual(out.splitlines(), ["plan: 2 lines", "not mutated, past the cap of 40: core/src/c.cpp:4",
+                                            "2 lines planned, 2 judged, 0 survived"])
+
+    def test_a_planned_line_the_judge_did_not_judge_is_incomplete_exit_3_never_clean(self):
+        warn = "::warning file=core/src/b.cpp,line=9::not judged inside the gate's time cap"
+        self.ctl(**CLEAN | {"judge_out": [warn, "2 lines planned, 1 judged, 0 survived"]})
+        status, out, _ = self.mutate("--json")
+        data = json.loads(out)
+        self.assertEqual((status, data["rc"], data["unjudged"]), (3, 3, ["core/src/b.cpp:9"]))
+        status, out, _ = self.mutate()
+        self.assertEqual((status, out.splitlines()), (3, [
+            "plan: 2 lines", "not judged inside the time cap: core/src/b.cpp:9",
+            "incomplete: 1 of 2 lines not judged; raise mutate.stop_after or run again",
+            "2 lines planned, 1 judged, 0 survived"]))
+
+    def test_a_survivor_with_unjudged_lines_is_still_exit_1(self):
+        warn = "::warning file=core/src/b.cpp,line=9::not judged inside the gate's time cap"
+        self.ctl(**SURVIVOR | {"judge_out": [warn, *SURVIVOR["judge_out"]]})
+        self.assertEqual(self.mutate()[0], 1)
+
+    def test_the_time_cap_defaults_to_ci_four_shards_of_1200_seconds(self):
+        self.ctl(**CLEAN)
+        self.mutate()
+        rest = next(c for c in self.calls() if c[0] == "mut_lines")[5:]
+        self.assertEqual(dict(zip(rest[1::2], rest[2::2]))["--stop-after"], "4800")
+        self.lanes(stop_after=900)
+        self.calls_file.unlink()
+        self.mutate()
+        rest = next(c for c in self.calls() if c[0] == "mut_lines")[5:]
+        self.assertEqual(dict(zip(rest[1::2], rest[2::2]))["--stop-after"], "900")
 
     def test_base_is_the_flag_else_the_projects_setting(self):
         self.ctl(**CLEAN)
@@ -206,6 +231,19 @@ class CannotRunTests(MutateCase):
                 if self.calls_file.is_file():
                     self.calls_file.unlink()
                 self.fails(ctl, says, ran)
+
+    def test_a_corrupt_verdicts_file_exits_2_with_the_reason_not_a_traceback(self):
+        self.ctl(**CLEAN | {"out_raw": "{broken"})
+        status, out, err = self.mutate()
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("verdicts file cannot be read", err)
+        self.assertEqual(self.names()[-1], "mut_lines")
+
+    def test_a_judge_that_exits_1_without_naming_a_survivor_is_a_failure_to_judge(self):
+        self.ctl(**CLEAN | {"judge": 1, "judge_out": ["Traceback (most recent call last):", "ValueError: boom"]})
+        status, _, err = self.mutate()
+        self.assertEqual(status, 2)
+        self.assertIn("without naming a survivor: Traceback", err)
 
     def test_no_verdicts_file_is_never_judged_clean(self):
         self.ctl(lines=2, judge_out=["2 lines planned, 0 judged, 0 survived"])
