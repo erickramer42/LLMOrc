@@ -280,7 +280,7 @@ class MarkerTest(Case):
             seen.append(json.loads(where.read_text(encoding="utf-8")))
             return []
 
-        def hook(*_):
+        def hook(*_, **__):
             seen.append(json.loads(where.read_text(encoding="utf-8")))
             return 0, []
 
