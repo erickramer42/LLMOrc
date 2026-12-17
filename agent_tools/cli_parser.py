@@ -270,6 +270,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     ft.add_argument("--file", metavar="FILE", help="the stored index (default: features/<project>.json beside the records)")
     ft.add_argument("--write", action="store_true", help="store the index as JSON")
     ft.add_argument("--check", action="store_true", help="exit 1 when the stored index differs from the ref's tree")
+    ft.add_argument("--touching", nargs="+", metavar="PATH", help="print the features whose files or core files include these paths, own files first")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "

@@ -1,4 +1,4 @@
-"""A project's user-facing entry points read from its tree: command table, pages, controls, tests and docs, no model."""
+"""A project's user-facing entry points read from its tree: command table, pages, controls, core files, tests and docs, no model."""
 
 import json
 import re
@@ -9,6 +9,12 @@ CPP_SUFFIXES = (".cpp", ".cc", ".c", ".h", ".hpp")
 TABLE_ROW = re.compile(r'\{\s*"([A-Za-z][\w-]*)"\s*,\s*([A-Za-z_]\w*)\s*\}')
 LITERAL = re.compile(r'\bcommand\s*(?:==|!=)\s*"([A-Za-z][\w-]*)"')
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
+REACH = re.compile(r'^\s*#\s*include\s+[<"]([^">]+)[">]', re.M)
+SOURCES = (".cpp", ".cc", ".c")
+CORE_DEPTH = 3
+CORE_IMPL = 8
+CORE_HUB = 30
+CORE_CAP = 60
 TEST_NAME = re.compile(r"\b([A-Z][A-Za-z0-9]*Test)\b(?:\.[\w*]+)?")
 TEST_PATH = re.compile(r"\b(tests/[\w./-]*\w)")
 ADR = re.compile(r"\bADR-(\d{4})\b")
@@ -28,12 +34,15 @@ class Layout:
     tests_dir: str = "tests"
     cli_binary: str = "havne-cli"
     cli_tests: str = "cli_{name}"
+    core_dirs: tuple = ("core/src", "core/include")
 
 
 class Tree(Protocol):
     paths: list[str]
 
     def read(self, path: str) -> str: ...
+
+    def preload(self, paths: list[str]) -> None: ...
 
     def mentions(self, prefix: str, needles: list[str], word: bool) -> list[tuple[str, str]]: ...
 
@@ -49,6 +58,7 @@ class Feature:
     docs: list[str] = field(default_factory=list)
     adrs: list[str] = field(default_factory=list)
     controls: list[str] = field(default_factory=list)
+    core: list[str] = field(default_factory=list)
 
 
 def header(text: str) -> str:
@@ -99,7 +109,7 @@ def defining(tree: Tree, directory: str, handlers: list[str]) -> str:
     for handler in handlers:
         pattern = re.compile(rf"^[A-Za-z_][\w:<>\s*&]*\b{re.escape(handler)}\(", re.M)
         for path in tree.paths:
-            if path.startswith(directory + "/") and path.endswith((".cpp", ".cc", ".c")) and pattern.search(tree.read(path)):
+            if path.startswith(directory + "/") and path.endswith(SOURCES) and pattern.search(tree.read(path)):
                 return path
     return ""
 
@@ -149,9 +159,53 @@ def sibling(tree: Tree, header_path: str) -> list[str]:
     return [p for p in (f"{stem}.cpp", f"{stem}.cc") if p in tree.paths]
 
 
+def include_graph(layout: Layout, tree: Tree) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Who includes whom among the C++ files of the command and core directories: (forward, reverse), both sorted."""
+    roots = (layout.cli_dir, *layout.core_dirs)
+    known = set(tree.paths)
+    tree.preload([p for p in tree.paths if p.endswith(CPP_SUFFIXES) and p.startswith(tuple(f"{r}/" for r in roots))])
+    forward: dict[str, list[str]] = {}
+    reverse: dict[str, list[str]] = {}
+    for path in tree.paths:
+        if not (path.endswith(CPP_SUFFIXES) and path.startswith(tuple(f"{r}/" for r in roots))):
+            continue
+        hits = set()
+        for name in REACH.findall(tree.read(path)):
+            hit = next((c for c in (f"{b}/{name}" for b in (path.rsplit("/", 1)[0], *roots)) if c in known), "")
+            if hit:
+                hits.add(hit)
+        forward[path] = sorted(hits)
+        for hit in forward[path]:
+            reverse.setdefault(hit, []).append(path)
+    return forward, reverse
+
+
+def reach(layout: Layout, tree: Tree, graph: tuple[dict[str, list[str]], dict[str, list[str]]], start: list[str], common: set[str]) -> list[str]:
+    """The core files within CORE_DEPTH include hops of the start files, nearest first, at most CORE_CAP."""
+    forward, reverse = graph
+    core = tuple(f"{d}/" for d in layout.core_dirs)
+    seen = {p: 0 for p in start}
+    frontier = sorted(start)
+    for depth in range(1, CORE_DEPTH + 1):
+        found: set[str] = set()
+        for path in frontier:
+            for hit in forward.get(path, ()):
+                if hit in common or len(reverse.get(hit, ())) > CORE_HUB:
+                    continue
+                found.update([hit, *sibling(tree, hit)])
+                if len(reverse.get(hit, ())) <= CORE_IMPL:
+                    found.update(p for p in reverse.get(hit, ()) if p.endswith(SOURCES) and p.startswith(core))
+        found -= seen.keys()
+        seen.update({p: depth for p in found})
+        frontier = sorted(found)
+    near = sorted((d, p) for p, d in seen.items() if d and p.startswith(core))[:CORE_CAP]
+    return sorted(p for _, p in near)
+
+
 def command_features(layout: Layout, tree: Tree) -> list[Feature]:
     rows = [(name, defining(tree, layout.cli_dir, handlers)) for name, handlers in commands(layout, tree)]
     common = shared_includes(tree, [home for _, home in rows if home], layout.cli_dir)
+    graph = include_graph(layout, tree)
     out = []
     for name, home in rows:
         flat = name.replace("-", "_")
@@ -168,9 +222,11 @@ def command_features(layout: Layout, tree: Tree) -> list[Feature]:
             classes, paths, adrs = classes + c, paths + p, adrs + a
         stem = f"{layout.tests_dir}/{layout.cli_tests.format(name=flat)}"
         paths += [p for p in tree.paths if p.rsplit(".", 1)[0] == stem]
-        out.append(Feature(f"cli:{name}", name, "cli", f"{layout.cli_binary} {name}", sorted(set(group)),
+        files = sorted(set(group))
+        out.append(Feature(f"cli:{name}", name, "cli", f"{layout.cli_binary} {name}", files,
                            resolve_tests(tree, layout, sorted(set(classes)), sorted(set(paths))),
-                           doc_mentions(tree, layout, f"{layout.cli_binary} {name}"), sorted(set(adrs))))
+                           doc_mentions(tree, layout, f"{layout.cli_binary} {name}"), sorted(set(adrs)),
+                           core=reach(layout, tree, graph, files, common)))
     return out
 
 
