@@ -230,6 +230,9 @@ class StateTest(Case):
         self.assertIn("| verify: test lock ", self.find("havne2")[1])
         self.assertIn("| verify: build slot 1 ", self.find("havne3")[1])
         self.assertIn("| verify: none (test lock: wt-pushed) |", self.find("havne8")[1])
+        (self.verify / "build.lock").mkdir()
+        (self.verify / "build.lock" / "tree").write_text(f"{msys(self.repo.trees / 'wt-pushed')}\n", encoding="utf-8")
+        self.assertRegex(self.find("havne2")[1], r"\| verify: test lock \S+, build lock \S+ \|")
 
     def test_no_slot_held_no_state_folder_and_no_config(self):
         self.assertIn("| verify: none |", self.find("havne2")[1])

@@ -310,15 +310,17 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     pc.add_argument("--pre-push", action="store_true",
                     help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
     tu = sub.add_parser("turn", help="A project's verify commands through its per-machine test lock: the build "
-                                     "in a build slot, then the test command locked, first come first served")
+                                     "in the machine's build slot, then the test command locked, first come first served")
     tu.add_argument("--queue", help="the turn.queues entry in lanes.json (default: the first)")
     tu.add_argument("--project", help="the projects.json project (default: the one with github)")
     tu.add_argument("--repo", help="the tree to verify (default: the current folder)")
     tm = tu.add_mutually_exclusive_group()
     for flag, mode, text in (("--whole", "whole", "the whole command (else test) under the lock"),
-                             ("--build-only", "build", "the build command in a build slot"),
+                             ("--build-only", "build", "the build command in the machine's build slot"),
                              ("--tests-only", "tests", "the test command under the lock"),
-                             ("--run", "run", "the command after -- under the lock")):
+                             ("--run", "run", "the command after -- under the lock"),
+                             ("--build-lock", "build-lock", "the command after -- alone in the machine's build slot, "
+                                                            "passing through inside a held one")):
         tm.add_argument(flag, dest="mode", action="store_const", const=mode, help=text)
     tu.add_argument("--result", help="write sha, tree, dirty, mode, status, rc and steps here, key=value a line")
     tu.add_argument("extra", nargs=argparse.REMAINDER, help="-- then arguments added to each command, or "

@@ -258,6 +258,9 @@ def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: 
         found = _holder(slot)
         if found and native(found[0]) == mine:
             held.append(f"build slot {slot.parent.name} {age(now - found[1])}")
+    build = _holder(verify_dir / "build.lock" / "tree")
+    if build and native(build[0]) == mine:
+        held.append(f"build lock {age(now - build[1])}")
     queued = place(verify_dir, tree_path)
     if queued is not None:
         held.append(f"queued {queued} of {len(waiting(verify_dir))}")

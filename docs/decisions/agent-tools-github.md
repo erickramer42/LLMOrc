@@ -187,3 +187,19 @@ Each review-fix push supersedes the CI run in flight, so a project whose full CI
 - **After ready.** A pull request out of draft sets the draft COMMENT aside (kept in `earlier`) and the read at the head is reviewed again by the ordinary rules, so a green full CI gets its APPROVE and the owner merges it.
 
 Tests pin the draft read and COMMENT, the ready at no hold, no ready for a blocker, a hand hold, a stopped switch, a stale head, a missing, red, skipped and pending check, the once-only move, a mutation GitHub refuses, the APPROVE after ready, and the config checks.
+
+## ADR-0139: One Machine-Wide Build Slot Keeps Builds From Running Beside Each Other
+
+Status: Accepted
+Date: 2026-12-17
+
+On 12-16, parallel lane builds were killed for low memory three times with seven lanes running and an Ollama model loaded. Each queue had its own build slot, so builds of different queues and a priority build ran at once. Now every configure and build takes one slot per machine, `build.lock` beside the test lock; the test lock stays as it is.
+
+- **Who takes it.** The build step of every turn queue; `--whole` (it builds) and mutate-changed's mutation run (ADR-0136), each after the test lock; a pre-land rebuild (ADR-0113); a repro or verify run's build command in its throwaway worktree (ADR-0105, ADR-0111), before the GPU guard. A run whose project has no turn section or state folder takes nothing.
+- **A line, never a refusal.** `build.queue` holds FIFO tickets named as the test lock's, `0` first for a priority run (the queue's `.priority` rule on the branch). A priority run goes first in line but never runs beside another build. A dead holder is cleared as for the test lock. A waiter prints `waiting for the build lock (N in line, held by <tree> <command> since HH:MM)` when the line or the holder changes, not on each poll. The holder writes `pid`, `winpid`, `tree` and `cmd`; the shell turn scripts keep this layout (`build.lock`, `build.queue`, the ticket and file names) so one line serves both.
+- **Nested runs pass through.** A holder's command runs with `AGENT_TOOLS_BUILD_LOCK` set to the lock folder's path. A run that finds the variable naming a lock folder still present takes nothing and runs at once, so a build started inside a held command cannot wait on its own holder; a variable left after the slot was released is ignored. A shell script that takes the slot exports the same variable.
+- **Shell entry point.** `python -m agent_tools turn --build-lock -- <cmd>` runs the command alone under the slot (no test lock); exit is the command's.
+- **A memory floor.** `turn.min_free_gb` in lanes.json (0, off, by default): after taking the slot, the run waits while free memory (Windows `GlobalMemoryStatusEx`, Linux `MemAvailable`; none elsewhere) is below it, holding the slot, so the builds behind it wait too. The line names the biggest holder: a loaded Ollama model from `ollama ps`, else the largest process. Nothing is killed or unloaded.
+- **The queues' own slots are gone.** `Q.build/0` and `Q.build/1` are no longer taken; `lanes` shows `build lock` for the tree holding the slot, and still shows a shell script's old slot until it moves to the new files.
+
+Tests: two queues contending (the second waits while the first builds, then runs), priority ahead of a plain ticket and not beside a running build, the nested marker and a stale one, a dead holder, the line printed on change only, the memory wait with fake readers, each mode's locks, the pid marks, `--build-lock`, the project slot's priority, and the slot around a pre-land rebuild, a repro build and the mutation; each was seen to fail with its rule reverted.

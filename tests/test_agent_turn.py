@@ -136,14 +136,6 @@ class LockTests(LockCase):
         self.queue().take_lock(True, "", self.said.append)
         self.assertTrue((self.root / "verify.lock").is_dir())
 
-    def test_a_plain_run_takes_slot_1_and_a_priority_run_slot_0_first(self):
-        q = self.queue()
-        q.take_slot(False, self.said.append)
-        self.assertEqual(q.slot.name, "1")
-        p = self.queue()
-        p.take_slot(True, self.said.append)
-        self.assertEqual(p.slot.name, "0")
-
 
 class TurnTests(LockCase):
     def plan(self, **commands) -> turn.Plan:
@@ -154,8 +146,7 @@ class TurnTests(LockCase):
         rcs = dict(rcs or {})
 
         def popen(argv, cwd, env):
-            seen.append((argv, (self.root / "verify.lock").exists(), sorted(
-                p.name for p in (self.root / "verify.build").glob("*"))))
+            seen.append((argv, (self.root / "verify.lock").exists(), (self.root / "build.lock").exists()))
             return Child(rcs.get(argv[0], 0), marks, self.root / "verify.lock")
 
         q = self.queue()
@@ -164,12 +155,12 @@ class TurnTests(LockCase):
         self.marks = marks
         return done, seen
 
-    def test_split_builds_in_a_slot_unlocked_then_seeds_and_tests_under_the_lock(self):
+    def test_split_builds_in_the_build_slot_unlocked_then_seeds_and_tests_under_the_lock(self):
         done, seen = self.run_turn("split", self.plan(), ["--no-devices", "--suite", "x"])
         self.assertEqual(done.rc, 0)
-        self.assertEqual(seen, [(["b", "--no-devices", "--suite", "x"], False, ["1"]),
-                                (["seed"], True, []),
-                                (["t", "--no-devices", "--suite", "x"], True, [])])
+        self.assertEqual(seen, [(["b", "--no-devices", "--suite", "x"], False, True),
+                                (["seed"], True, False),
+                                (["t", "--no-devices", "--suite", "x"], True, False)])
         self.assertEqual(self.marks, ["", "4242", "4242"])
         self.assertEqual(done.steps, ["b --no-devices --suite x rc=0", "seed rc=0", "t --no-devices --suite x rc=0"])
 
@@ -227,7 +218,9 @@ class ConfigTests(ProjectCase):
                  ({"queues": {"verify": {"test": ["t"], "whole": []}}}, "whole is a non-empty list"),
                  ({"queues": {"verify": {"test": ["{lane}"]}}}, r"names \{lane\}"),
                  ({"queues": {"verify": {"test": ["t"], "env": {"A": 1}}}}, "env is an object of strings"),
-                 (good | {"stale_hours": 0}, "stale_hours is a number above 0")]
+                 (good | {"stale_hours": 0}, "stale_hours is a number above 0"),
+                 (good | {"min_free_gb": -1}, "min_free_gb is a number of GB"),
+                 (good | {"min_free_gb": True}, "min_free_gb is a number of GB")]
         for section, says in cases:
             with self.subTest(says):
                 self.lanes(section)

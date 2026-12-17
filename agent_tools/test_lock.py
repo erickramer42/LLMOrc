@@ -1,10 +1,11 @@
-"""A per-machine queue, test lock and build slots, shared with the shell turn scripts through one state folder."""
+"""A per-machine queue and lock, one pair for the tests and one for the machine-wide build slot, shared with the shell turn scripts through one state folder."""
 
 import os
 import re
 import shutil
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from agent_tools import lane_status
@@ -72,7 +73,7 @@ def ticket_alive(path: Path, me: Who, now: float, is_alive=lane_status.alive, wi
 
 @dataclass
 class Queue:
-    """One named queue's folders: `<name>.lock`, `<name>.queue`, `<name>.build`, `<name>.priority` and `<name>.hold`."""
+    """One named queue's folders: `<name>.lock`, `<name>.queue`, `<name>.priority` and `<name>.hold`."""
     root: Path
     name: str
     me: Who
@@ -82,7 +83,6 @@ class Queue:
     windows: bool = WINDOWS
     ticket: Path | None = None
     held: Path | None = None
-    slot: Path | None = None
     said: list = field(default_factory=list)
 
     @property
@@ -92,10 +92,6 @@ class Queue:
     @property
     def queue(self) -> Path:
         return self.root / f"{self.name}.queue"
-
-    @property
-    def slots(self) -> Path:
-        return self.root / f"{self.name}.build"
 
     @property
     def hold(self) -> Path:
@@ -133,8 +129,9 @@ class Queue:
         (folder / "tree").write_text(f"{self.me.tree}{label}\n", encoding="utf-8")
         return True
 
-    def take_lock(self, priority: bool, label: str = "", say=print) -> None:
-        """Waits for the ticket's turn and the lock, held runs out first unless this run is a priority one."""
+    def take_lock(self, priority: bool, label: str = "", say=print, what: str = "test lock", command: str = "") -> None:
+        """Waits for the ticket's turn and the lock, held runs out first unless this run is a priority one. A
+        command is recorded with the holder and named in the waiting line, which repeats when the line changes."""
         self.queue.mkdir(parents=True, exist_ok=True)
         stamp = time.time_ns()
         self.ticket = self.queue / f"{'0' if priority else ''}{stamp}-w{self.me.winpid}-{self.me.pid}"
@@ -142,52 +139,50 @@ class Queue:
         while True:
             os.utime(self.ticket)
             if not priority and self.hold.exists():
-                self._say(say, "hold", f"held for a priority run ({_text(self.hold)})")
+                self.say_once(say, "hold", f"held for a priority run ({_text(self.hold)})")
             elif self.first_ticket() == self.ticket and self._take(self.lock, label):
+                if command:
+                    (self.lock / "cmd").write_text(f"{command}\n", encoding="utf-8")
                 self.held = self.lock
                 self.ticket.unlink(missing_ok=True)
                 self.ticket = None
                 return
             else:
                 line = len(list(self.queue.iterdir())) if self.queue.is_dir() else 0
-                self._say(say, "lock", f"waiting for the test lock ({line} in line, held by "
-                                       f"{_text(self.lock / 'tree') or 'nobody'})")
+                holder = self.holder_text(detail=bool(command))
+                self.say_once(say, f"lock {line} {holder}" if command else "lock",
+                          f"waiting for the {what} ({line} in line, held by {holder})")
             (self.sleep or time.sleep)(POLL_S)
 
-    def take_slot(self, priority: bool, say=print) -> None:
-        names = ("0", "1") if priority else ("1",)
-        while True:
-            for name in names:
-                if self._take(self.slots / name, ""):
-                    self.slot = self.slots / name
-                    return
-            self._say(say, "slot", "waiting for a build slot")
-            (self.sleep or time.sleep)(POLL_S)
+    def holder_text(self, detail: bool = False) -> str:
+        """The lock's holder: its tree, and with detail its command and the time it took the lock."""
+        tree = _text(self.lock / "tree") or "nobody"
+        if not detail or tree == "nobody":
+            return tree
+        command = _text(self.lock / "cmd")
+        try:
+            since = datetime.fromtimestamp((self.lock / "tree").stat().st_mtime).strftime("%H:%M")
+        except OSError:
+            return tree
+        return f"{tree}{' ' + command if command else ''} since {since}"
 
     def mark(self, pid: int | None) -> None:
         """The running child's pid as the holder's winpid while it runs, ours again after."""
-        for folder in (self.held, self.slot):
-            if folder is not None:
-                (folder / "winpid").write_text(f"{pid or self.me.winpid}\n", encoding="utf-8")
+        if self.held is not None:
+            (self.held / "winpid").write_text(f"{pid or self.me.winpid}\n", encoding="utf-8")
 
     def drop_lock(self) -> None:
         if self.held is not None:
             shutil.rmtree(self.held, ignore_errors=True)
             self.held = None
 
-    def drop_slot(self) -> None:
-        if self.slot is not None:
-            shutil.rmtree(self.slot, ignore_errors=True)
-            self.slot = None
-
     def release(self) -> None:
         if self.ticket is not None:
             self.ticket.unlink(missing_ok=True)
             self.ticket = None
         self.drop_lock()
-        self.drop_slot()
 
-    def _say(self, say, key: str, text: str) -> None:
+    def say_once(self, say, key: str, text: str) -> None:
         if key not in self.said:
             self.said.append(key)
             say(f"turn: {text}")

@@ -1,5 +1,6 @@
 """agent_tools pre-land on real git repositories: the branch's last merge of the trunk, its conflicted files' targets built and their cases run through a fake step."""
 
+import contextlib
 import json
 import subprocess
 import sys
@@ -130,6 +131,30 @@ class BuildTests(RepoCase):
             results = preland.merge_check(str(self.root), *self.heads(), preland.config(section), compile_db,
                                           step=step)
         return results, step
+
+    def test_the_rebuild_alone_takes_the_machine_build_slot_and_passes_its_marker_on(self):
+        self.conflict()
+        events = []
+
+        class Slot:
+            @contextlib.contextmanager
+            def held(self, priority, command, say=print):
+                events.append(("take", command))
+                yield self
+                events.append(("drop", command))
+
+            def child_env(self, env):
+                return {**env, "MARK": "1"}
+
+        class Marked(Step):
+            def __call__(self, argv, cwd, env, timeout):
+                events.append(("step", argv[0], env.get("MARK")))
+                return super().__call__(argv, cwd, env, timeout)
+
+        with mock.patch.object(preland.precheck, "_main_worktree", return_value="/main"):
+            preland.merge_check(str(self.root), *self.heads(), preland.config({"build": ["b"], "test": ["t"]}), "",
+                                step=Marked(), build=Slot())
+        self.assertEqual(events, [("take", "b"), ("step", "b", "1"), ("drop", "b"), ("step", "t", None)])
 
     def test_the_build_then_the_named_cases_with_placeholders_and_env(self):
         self.conflict()
