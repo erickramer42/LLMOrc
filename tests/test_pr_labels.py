@@ -4,6 +4,7 @@ import json
 import re
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -12,7 +13,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_github, pr_labels, pr_review, pr_watch  # noqa: E402
+from tasks import pr_github, pr_labels, pr_review, pr_rules, pr_watch  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import FakeGh, PullTestCase, blocker  # noqa: E402
 from test_pr_watch import TASK  # noqa: E402
@@ -112,9 +113,12 @@ class LabelTests(PullTestCase):
                   "delta", ["core/a.cpp"]),
                  ("the full label", "reread_full", approve, True, "full", None),
                  ("a head that is not a descendant", "reread", approve, False, "full", None),
-                 ("a last review that asks for changes", "reread", ask, True, "full", None)]
-        for name, action, items, descends, kind, files in cases:
-            with self.subTest(name):
+                 ("a last review that asks for changes", "reread", ask, True, "full", None),
+                 ("a change since the approval past the size line", "reread", approve, True,
+                  "full", None, 0)]
+        for name, action, items, descends, kind, files, *size in cases:
+            with self.subTest(name), mock.patch.object(pr_rules, "FULL_LINES",
+                                                       *size or [pr_rules.FULL_LINES]):
                 self.setUp()
                 main2, merge = self.merged_after(items)
                 self.fake.status["statuses"] = PENDING

@@ -107,7 +107,9 @@ def delta_since_approval(board: Board, proj: Project, number: int, pull: dict) -
     posted review gave an ancestor of the head, a merge from the base counted
     as its merge-resolution hunks (the approved head merged with the head's
     merge base with the base branch is what the delta runs from); None when
-    the last review is no such approval, so the plan decides."""
+    the last review is no such approval or the change since it passes the
+    plan's size line (FULL_LINES, half the pull request's lines), so the plan
+    decides."""
     try:
         head = proj.resolve(pull["head"])
         posted = _posted(board, proj.github, number)
@@ -117,7 +119,9 @@ def delta_since_approval(board: Board, proj: Project, number: int, pull: dict) -
             return None
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
         auto = pr_carry.merged_with(proj, prior["head"], base)
-        if not proj.diff(auto, head)[0].strip():
+        text, _, lines, _ = proj.diff(auto, head)
+        if (not text.strip() or lines > pr_rules.FULL_LINES
+                or 2 * lines > proj.diff(base, head)[2] > 0):
             return None
     except (ProjectError, pr_carry.NoCarry):
         return None

@@ -65,7 +65,7 @@ def _reread(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int,
     except ProjectError:
         return f"no read: {head[:12]} is not in the clone"
     exists = pr_review.record_path(board, proj.github, number, head).is_file()
-    since = pr_reapprove.delta_since_approval(board, proj, number, pull)
+    since = None if full else pr_reapprove.delta_since_approval(board, proj, number, pull)
     try:
         record = pr_review.submit(board, proj.name, number, gh, fresh=exists, full=full,
                                   since=since)
