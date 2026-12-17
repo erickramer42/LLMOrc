@@ -15,9 +15,9 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from eval_harness import m60_replay, m60_sample  # noqa: E402
-from tasks import pool_budget, pr_review, worker_pool  # noqa: E402
+from tasks import kinds, pool_budget, pr_review, worker_pool  # noqa: E402
 from tasks.board import Board, TaskError  # noqa: E402
-from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
+from test_pr_review import NEW_LINE, PullTestCase, _git, blocker  # noqa: E402
 from test_worker_pool import LIGHT, NOTE, POOL, STRONG, FakeCli  # noqa: E402
 
 CUT = m60_sample.CUTOFF
@@ -222,6 +222,46 @@ class ReplayTests(PullTestCase):
                          ("standard", 1, 1, 0.5, 1))
         self.assertFalse(got["allowed"])
         self.assertEqual(m60_sample.score([], {}, {}, {})[1]["valid_blockers"], 0)
+
+    def test_a_worktree_made_for_a_replay_is_removed_after_its_read_finished_or_failed(self):
+        head = self.unchecked_out(self.head)
+        self.configure(worktrees="trees")
+        proj = pr_review.github_project(self.board, "demo")
+        keep = proj.add_worktree(head, "original")
+        payload = self.record(self.rec["task_id"])["payload"]
+        orig = self.board.submit(kinds.LARGE_DIFF_READ, "demo", head, payload, caller="pr-6")["task_id"]
+        self.answer(orig, [])
+        proj.remove_worktree(keep, head)
+        row = {**self.row, "pr": 6, "head": head, "task_id": orig}
+        tree = proj.root / "trees" / f"board-pr6-{head[:12]}"
+        failing = FakeCli(OSError("the model command is gone"))
+        out = m60_replay.run_reads(self.board, "demo", m60_replay.LIGHT, [row], 5.0, failing)
+        self.assertIn("error", out["notes"][0])
+        self.assertFalse(tree.exists())
+        self.assertEqual(m60_replay.load_manifest(self.board, "light")["rows"][0].get("worktree"), None)
+        out = m60_replay.run_reads(self.board, "demo", m60_replay.LIGHT, [row], 5.0,
+                                   FakeCli({"items": [], "note": NOTE}))
+        self.assertEqual((out["spent_usd"] > 0, out["notes"]), (True, []))
+        self.assertFalse(tree.exists())
+        self.assertNotIn(str(tree.resolve()).replace("\\", "/"), _git(proj.root, "worktree", "list").replace("\\", "/"))
+
+    def test_the_lumo_replays_worktree_stays_until_its_task_is_over(self):
+        head = self.unchecked_out(self.head)
+        self.configure(worktrees="trees")
+        proj = pr_review.github_project(self.board, "demo")
+        keep = proj.add_worktree(head, "original")
+        payload = self.record(self.rec["task_id"])["payload"]
+        orig = self.board.submit(kinds.LARGE_DIFF_READ, "demo", head, payload, caller="pr-6")["task_id"]
+        proj.remove_worktree(keep, head)
+        row = {**self.row, "pr": 6, "head": head, "task_id": orig}
+        m60_replay.run_reads(self.board, "demo", m60_replay.LUMO, [row], 0.0)
+        tree = proj.root / "trees" / f"board-pr6-{head[:12]}"
+        self.assertTrue(tree.is_dir())
+        replay = m60_replay.load_manifest(self.board, "lumo")["rows"][0]["replay_task"]
+        self.board.withdraw(replay, "test")
+        self.board.withdraw(orig, "test")
+        m60_replay.run_reads(self.board, "demo", m60_replay.LUMO, [row], 0.0)
+        self.assertFalse(tree.exists())
 
     def test_the_command_posts_and_reads_nothing_without_go_and_lists_the_plan_with_dry_run(self):
         def command(*args):

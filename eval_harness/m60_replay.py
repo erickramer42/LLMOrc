@@ -10,7 +10,7 @@ from typing import Callable, List, Optional, Tuple
 
 from eval_harness import m60_sample
 from tasks import kinds, pool_budget, pr_escapes, pr_review, worker_pool
-from tasks.board import Board, TaskError, records_dir
+from tasks.board import CLAIMED, OPEN, Board, TaskError
 from tasks.projects import ProjectError, load_project
 
 REGISTRATION = "79d9b7f"
@@ -112,10 +112,47 @@ def spent(board: Board, project: str, manifest: dict) -> float:
     return sum(m60_sample.costs(ledger, [r.get("replay_task") for r in manifest["rows"]]).values())
 
 
+def busy(board: Board, row: dict) -> bool:
+    """Whether another open or claimed task is at the row's commit, so its worktree stays."""
+    return any(t["commit"][:12] == row["head"][:12] and t["task_id"] != row.get("replay_task")
+               for state in (OPEN, CLAIMED) for t in board.list(state, 10 ** 6))
+
+
+def release(board: Board, project: str, row: dict, extra: Optional[Path] = None) -> Optional[str]:
+    """Removes the worktree the replay's posting made, and one made to read it again, once no other task is at the
+    commit; None when it is gone or kept for a task, else why it stayed."""
+    paths = [Path(p) for p in (row.get("worktree"), extra) if p]
+    if not paths:
+        return None
+    if busy(board, row):
+        row.setdefault("worktree", str(paths[0]))
+        return None
+    proj = load_project(project, board.projects_file)
+    try:
+        for path in dict.fromkeys(paths):
+            proj.remove_worktree(path, row["head"])
+    except ProjectError as exc:
+        return f"kept {paths[0]}: {exc}"
+    row.pop("worktree", None)
+    return None
+
+
+def read_and_release(board: Board, project: str, row: dict, run: Callable) -> dict:
+    """The light read of one posted replay, in a worktree remade if the posting's is gone, removed after the read
+    whether it finished or failed; a failed read stays open for a rerun."""
+    proj = load_project(project, board.projects_file)
+    made = pr_review._checkout(proj, row["pr"], row["head"])
+    try:
+        return read_light(board, project, row, run)
+    finally:
+        row["why_kept"] = release(board, project, row, made)
+
+
 def run_reads(board: Board, project: str, reader: str, rows: List[dict], max_usd: float,
               run: Callable = subprocess.run) -> dict:
     """Posts each head's shadow read once, kept in the reader's manifest, and for the light model answers each
-    open one until max_usd is spent; the Lumo worker answers its own. Resumes a manifest, never re-posts a head."""
+    open one until max_usd is spent; the Lumo worker answers its own. Resumes a manifest, never re-posts a head.
+    A worktree made for a replay is removed once its task is over."""
     manifest = load_manifest(board, reader) or {"registration": REGISTRATION, "reader": reader, "rows": []}
     have = {r["head"] for r in manifest["rows"]}
     manifest["rows"] += [dict(r) for r in rows if r["head"] not in have]
@@ -136,9 +173,15 @@ def run_reads(board: Board, project: str, reader: str, rows: List[dict], max_usd
             if spent(board, project, manifest) >= max_usd:
                 notes.append(f"stopped at ${max_usd:g}: the rest wait for a later run")
                 break
-            got = read_light(board, project, row, run)
+            got = read_and_release(board, project, row, run)
+            save_manifest(board, reader, manifest)
             if got["outcome"] != "done":
                 notes.append(f"#{row['pr']} {row['head'][:12]}: {got['outcome']}: {got.get('why', '')}")
+    for row in manifest["rows"]:
+        if row.get("worktree") and m60_sample.outcome(board, row.get("replay_task"))["state"] not in (OPEN, CLAIMED):
+            row["why_kept"] = release(board, project, row)
+    save_manifest(board, reader, manifest)
+    notes += [f"#{r['pr']} {r['head'][:12]}: {r['why_kept']}" for r in manifest["rows"] if r.get("why_kept")]
     return {"reader": reader, "posted": sum(bool(r.get("replay_task")) for r in manifest["rows"]),
             "of": len(manifest["rows"]), "spent_usd": round(spent(board, project, manifest), 4), "notes": notes}
 
