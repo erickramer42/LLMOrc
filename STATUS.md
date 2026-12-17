@@ -42,8 +42,9 @@ Each is registered in ADR-0002 with its prediction before any sample.
   ([M-61](docs/decisions/measurements-61-on.md#m-61-prompt-cache-ordering-of-the-pools-reads-cost-per-read)).
 - **60th:** replaying stored Havne heads with a cheaper reader (the light
   model, Lumo later) in `standard` and `labeled`; allowed at 90% of the valid
-  blockers recovered and no escape-linked miss; registered 2026-12-16,
-  no sample until the cost is approved
+  blockers recovered and no escape-linked miss; run 2026-12-16 for
+  `standard`: 2 of 23 recovered, 8 escape-linked misses, not allowed
+  (`labeled` and Lumo not run)
   ([M-60](docs/decisions/measurements-55-60.md#m-60-replaying-stored-heads-with-a-cheaper-reader-recall-of-the-valid-blockers)).
 - **59th:** `agent_tools unslop`'s five code patterns in Python and in
   C and C++ on the newest 50 merged commits of Havne and of this
