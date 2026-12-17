@@ -38,6 +38,97 @@
     "verify_dir": "{tmp}/verify-turn",
     "log_dir": "{tmp}/havne-logs/{tree}"
   },
+  "precheck": {
+    "generated": {
+      "fail": false,
+      "files": [
+        {
+          "name": "ecuio",
+          "inputs": [
+            "core/include/ecuio/*.h",
+            "scripts/ctypes_gen.py"
+          ],
+          "outputs": [
+            "python/havne/_ecuio.py"
+          ],
+          "check": [
+            "python3",
+            "scripts/ctypes_gen.py",
+            "--check"
+          ],
+          "fix": "python3 scripts/ctypes_gen.py"
+        },
+        {
+          "name": "docs-ref-windows",
+          "inputs": [
+            "cli/usage.cpp",
+            "schema/plugin-*.schema.json",
+            "scripts/docs_ref.py"
+          ],
+          "outputs": [
+            "docs/reference/cli.md",
+            "docs/reference/plugin-manifest.md"
+          ],
+          "check": [
+            "python3",
+            "-I",
+            "scripts/docs_ref.py",
+            "check",
+            "build/cli/Release/havne-cli.exe"
+          ],
+          "fix": "python3 -P scripts/docs_ref.py write build/cli/Release/havne-cli.exe",
+          "requires": [
+            "build/cli/Release/havne-cli.exe"
+          ]
+        },
+        {
+          "name": "docs-ref-linux",
+          "inputs": [
+            "cli/usage.cpp",
+            "schema/plugin-*.schema.json",
+            "scripts/docs_ref.py"
+          ],
+          "outputs": [
+            "docs/reference/cli.md",
+            "docs/reference/plugin-manifest.md"
+          ],
+          "check": [
+            "python3",
+            "-I",
+            "scripts/docs_ref.py",
+            "check",
+            "build/cli/havne-cli"
+          ],
+          "fix": "python3 -P scripts/docs_ref.py write build/cli/havne-cli",
+          "requires": [
+            "build/cli/havne-cli"
+          ]
+        },
+        {
+          "name": "dtc-selftest",
+          "inputs": [
+            "scripts/dtc_titles.py"
+          ],
+          "check": [
+            "python3",
+            "scripts/dtc_titles.py",
+            "--selftest"
+          ]
+        },
+        {
+          "name": "vpic-selftest",
+          "inputs": [
+            "scripts/vpic_wmi.py"
+          ],
+          "check": [
+            "python3",
+            "scripts/vpic_wmi.py",
+            "--selftest"
+          ]
+        }
+      ]
+    }
+  },
   "turn": {
     "queues": {
       "verify": {
