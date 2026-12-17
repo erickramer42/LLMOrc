@@ -122,6 +122,22 @@ class RemoteAndWorkflow(Base):
                 mock.patch.object(seed.shutil, "which", return_value="/bin/ruff"):
             self.assertEqual(seed.detect_checks(["a.py"])[0]["argv"][0], "ruff")
 
+    def test_a_test_script_pytest_cannot_collect_is_seeded_as_its_own_check(self):
+        files = ["a.py", "test_a.py", "tests/test_diffcheck.py"]
+        with mock.patch.object(seed.importlib.util, "find_spec", return_value=None),                 mock.patch.object(seed.shutil, "which", return_value=None),                 mock.patch.object(seed, "collects", side_effect=lambda root, rel: rel != "tests/test_diffcheck.py"):
+            found = seed.detect_checks(files, self.repo)
+            only = seed.detect_checks(["tests/test_diffcheck.py"], self.repo)
+            self.assertEqual(seed.detect_checks(files), [{"name": "pytest", "argv": ["python", "-m", "pytest", "-q"]}])
+        self.assertEqual(found, [{"name": "pytest", "argv": ["python", "-m", "pytest", "-q"]},
+                                 {"name": "script tests/test_diffcheck.py", "argv": ["python", "tests/test_diffcheck.py"]}])
+        self.assertEqual([c["name"] for c in only], ["script tests/test_diffcheck.py"])
+
+    def test_the_probe_calls_a_file_uncollectable_only_on_pytest_exit_5(self):
+        for code, want in ((5, False), (0, True), (1, True)):
+            with mock.patch.object(seed.subprocess, "run", return_value=subprocess.CompletedProcess([], code, "", "")) as run:
+                self.assertIs(seed.collects(self.repo, "t.py"), want, code)
+            self.assertEqual(run.call_args.args[0][-4:], ["pytest", "--collect-only", "-q", "t.py"])
+
     def test_a_workflow_seeds_nothing(self):
         (self.repo / ".github/workflows").mkdir(parents=True)
         (self.repo / ".github/workflows/ci.yml").write_text("jobs: {}\n", encoding="utf-8")

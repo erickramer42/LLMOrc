@@ -131,6 +131,16 @@ class WithoutWorkflow(unittest.TestCase):
                                              precheck.Result, ["README.md"])
         self.assertEqual((skipped[0].status, len(seen)), ("skipped", 1))
 
+    def test_pytest_exit_5_is_a_failure_that_names_the_fix(self):
+        found = precheck_checks.run_checks(str(self.root), [{"name": "pytest", "argv": ["python", "-m", "pytest", "-q"]}],
+                                           lambda argv, cwd, env: (5, "no tests ran"), precheck.Result, [])
+        self.assertEqual(found[0].status, "fail")
+        self.assertIn("collected no tests", found[0].detail[0])
+        self.assertIn("python <file>", found[0].detail[0])
+        other = precheck_checks.run_checks(str(self.root), [{"name": "lint", "argv": ["lint", "x"]}],
+                                           lambda argv, cwd, env: (5, "boom"), precheck.Result, [])
+        self.assertEqual(other[0].detail, ["boom"])
+
     def test_a_workflow_keeps_its_own_lines_and_ignores_the_checks(self):
         (self.root / ".github/workflows").mkdir(parents=True)
         (self.root / ".github/workflows/ci.yml").write_text("jobs:\n  scope:\n    steps: []\n", encoding="utf-8")

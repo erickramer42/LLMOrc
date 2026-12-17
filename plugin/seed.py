@@ -4,6 +4,8 @@ import importlib.util
 import json
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path, PurePosixPath
 from typing import List, Optional
 
@@ -11,14 +13,29 @@ from tasks import profile_init
 
 WORKFLOW = ".github/workflows/ci.yml"
 TEST_FILE = re.compile(r"(test_.*|.*_test)\.py")
+NO_TESTS = 5
+TIMEOUT_S = 120
 
 
-def detect_checks(files: List[str]) -> List[dict]:
-    """pytest when the repository has test files; ruff, else pyflakes, when one is installed and it has Python files; a linter reads the range's changed files."""
+def collects(root: Path, rel: str) -> bool:
+    """False when pytest finds no test in the file (exit 5), as for a plain script; any other outcome counts as collectable."""
+    try:
+        done = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", rel], cwd=root,
+                              capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return done.returncode != NO_TESTS
+
+
+def detect_checks(files: List[str], root: Optional[Path] = None) -> List[dict]:
+    """pytest when the repository has test files it can collect, and each test file it cannot (a plain script) as its own `python <file>` check; ruff, else pyflakes, when one is installed and it has Python files; a linter reads the range's changed files."""
     names = [PurePosixPath(f) for f in files]
+    tests = [p.as_posix() for p in names if TEST_FILE.fullmatch(p.name)]
+    scripts = [t for t in tests if root is not None and not collects(root, t)]
     found = []
-    if any(TEST_FILE.fullmatch(p.name) for p in names):
+    if len(scripts) < len(tests):
         found.append({"name": "pytest", "argv": ["python", "-m", "pytest", "-q"]})
+    found += [{"name": f"script {t}", "argv": ["python", t]} for t in scripts]
     if any(p.suffix == ".py" for p in names):
         if importlib.util.find_spec("ruff"):
             found.append({"name": "ruff", "argv": ["python", "-m", "ruff", "check", "{changed_py}"]})

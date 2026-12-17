@@ -6,6 +6,8 @@ from typing import Callable, List, Optional
 from agent_tools import unslop
 
 CHANGED = "{changed_py}"
+NO_TESTS = 5
+NO_TESTS_FIX = "pytest collected no tests (exit 5), which is a failure, not a pass: add a pytest test, or list each test script as its own check, python <file>"
 
 
 def problem(checks) -> str:
@@ -35,7 +37,10 @@ def run_checks(repo: str, checks: List[dict], run: Callable, make: Callable, cha
         argv = [sys.executable if word in ("python", "python3") else word
                 for word in sum(([*python] if word == CHANGED else [word] for word in item["argv"]), [])]
         code, text = run(argv, repo, None)
-        out.append(make(item["name"], "pass" if code == 0 else "fail", [] if code == 0 else _lines(text, argv, code)))
+        lines = [] if code == 0 else _lines(text, argv, code)
+        if code == NO_TESTS and "pytest" in item["argv"]:
+            lines = [NO_TESTS_FIX] + lines
+        out.append(make(item["name"], "pass" if code == 0 else "fail", lines))
     return out
 
 

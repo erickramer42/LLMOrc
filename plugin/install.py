@@ -255,7 +255,7 @@ def _extras(spec: dict, root: Path, names: List[str], llmorch: str, project: str
             state: RepoState, settings: dict) -> Tuple[dict, List[Path]]:
     """Seeds the precheck commands, merges the base permissions and drafts the instructions file; (what happened, paths written or planned)."""
     folder = _profile_folder(project, projects_file)
-    found = seed.detect_checks(state.files) if not state.workflow else []
+    found = seed.detect_checks(state.files, root) if not state.workflow else []
     checks = seed.seed_checks(folder, found) if not state.workflow else "skipped: the repository has a CI workflow"
     rules = {_rel(root, p): settings_hooks.apply(p, before, after) for p, (before, after, _) in settings.items()}
     drafted = {}
