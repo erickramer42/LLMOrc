@@ -185,6 +185,54 @@ class TakeDoneTests(RoadmapCase):
         self.assertEqual(failures, [])
         self.assertEqual([i["state"] for i in self.items()][:3], ["doing"] * 3)
 
+    def test_a_take_and_a_done_at_once_both_land(self):
+        roadmap.take(self.cfg, "two", "lane-two")
+        real = roadmap.write
+
+        def slow(path, items):
+            time.sleep(0.05)
+            real(path, items)
+
+        failures = []
+
+        def worker(act):
+            try:
+                act()
+            except roadmap.RoadmapError as exc:
+                failures.append(str(exc))
+
+        acts = [lambda: roadmap.take(self.cfg, "one", "lane-one"),
+                lambda: roadmap.done(self.cfg, "two", self.landed)]
+        with mock.patch.object(roadmap, "write", slow):
+            threads = [threading.Thread(target=worker, args=(a,)) for a in acts]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(failures, [])
+        self.assertEqual([i["state"] for i in self.items()][:2], ["doing", "done"])
+
+    def test_a_replace_the_os_refuses_is_retried_then_succeeds_or_names_the_fix(self):
+        real = os.replace
+        calls = []
+
+        def held(source, target):
+            calls.append(source)
+            if len(calls) < 3:
+                raise PermissionError(13, "in use")
+            real(source, target)
+
+        with mock.patch.object(roadmap.os, "replace", held):
+            roadmap.take(self.cfg, "one", "L1")
+        self.assertGreaterEqual(len(calls), 3)
+        self.assertEqual(self.items()[0]["state"], "doing")
+        with mock.patch.object(roadmap.os, "replace", side_effect=PermissionError(13, "in use")),                 mock.patch.object(roadmap, "REPLACE_WAIT_S", 0.1):
+            status, _, err = self.run_cmd("take", "two", "--lane", "L2")
+        self.assertEqual(status, 1)
+        self.assertIn("close what holds it, then retry", err)
+        self.assertEqual(self.items()[1]["state"], "open")
+        self.assertEqual([p.name for p in self.file.parent.iterdir() if p.name.startswith(".")], [])
+
     def test_a_lock_held_by_a_live_lane_refuses_and_a_dead_one_is_taken_over(self):
         lock = self.file.with_name(self.file.name + ".lock")
         lock.write_text("", encoding="utf-8")

@@ -19,6 +19,7 @@ LANE_FIELDS = ("state", "lane", "sha", "taken_utc", "done_utc")
 SIZES = ("S", "S-M", "M", "M-L", "L")
 LOCK_WAIT_S = 15.0
 LOCK_STALE_S = 120.0
+REPLACE_WAIT_S = 5.0
 ASK = "ask the coordinator"
 
 
@@ -81,7 +82,23 @@ def write(path: Path, items: list[dict]) -> None:
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=path.parent, delete=False,
                                      prefix=f".{path.name}.") as handle:
         handle.write(dump(items))
-    os.replace(handle.name, path)
+    replace(handle.name, path)
+
+
+def replace(source: str, path: Path) -> None:
+    """os.replace, retried while Windows refuses it because a reader or scanner holds the target open."""
+    deadline = time.monotonic() + REPLACE_WAIT_S
+    while True:
+        try:
+            os.replace(source, path)
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                with contextlib.suppress(OSError):
+                    os.unlink(source)
+                raise RoadmapError(f"{path.name} stayed open in another process for {REPLACE_WAIT_S:g}s, so nothing "
+                                   f"was changed: close what holds it, then retry") from None
+            time.sleep(0.05)
 
 
 @contextlib.contextmanager
@@ -94,7 +111,7 @@ def locked(path: Path):
         try:
             os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError):
             with contextlib.suppress(OSError):
                 if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
                     lock.unlink()
