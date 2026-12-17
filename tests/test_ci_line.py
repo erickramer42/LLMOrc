@@ -11,7 +11,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import ci_line, gh_webhook, gh_webhook_service, pr_notify  # noqa: E402
+from tasks import gh_webhook, gh_webhook_service, pr_notify  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
 from test_main_ci import A, MainCiTestCase, job  # noqa: E402
