@@ -123,7 +123,7 @@ heading lines, so "owner" refuses a heading, not CODEOWNERS).
   record keeps the first approval as `review`, later ones in `attribution_reviews`, and the open match as
   `attribution_hold`.
 
-**Classifying a read's findings** (`pr_rules`, `review_rules` `r14`). The verdict still comes from checked items and these rules.
+**Classifying a read's findings** (`pr_rules`, `review_rules` `r16`). The verdict still comes from checked items and these rules.
 
 - *Full and delta reads.* A first read is full; a later one is full or delta by ADR-0024. A delta read is the diff from
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
@@ -296,5 +296,5 @@ once as `#<n> <head8> | merge-ready: approved and green | <pass line>`.
   inbox, and a copy no pipe takes is retried (ADR-0082).
 - The poller is its own command: the five-minute service pass asks about every pull request, so one a minute there multiplies calls.
 
-**Versions.** `review_rules` `r14`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld13` (ADR-0117; the board keeps
-earlier instructions for reads in flight); the pool's prompt `wp7`. No rule here changes `JUDGE_VERSION`.
+**Versions.** `review_rules` `r16`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld14` (ADR-0117, ADR-0137; the board keeps
+earlier instructions for reads in flight); the pool's prompt `wp9`. No rule here changes `JUDGE_VERSION`.

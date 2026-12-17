@@ -245,9 +245,10 @@ def _build_and_test(repo, head, files, cfg: Config, compile_db: str, step) -> Li
 
 
 def check(repo: str, base_ref: str, cfg: Optional[Config], compile_db: str = "", run=precheck.run_process,
-          step=run_step, extra=None, test_paths: Tuple[str, ...] = ()) -> List[Result]:
+          step=run_step, extra=None, test_paths: Tuple[str, ...] = (), generated: Optional[dict] = None) -> List[Result]:
     """Precheck of base..HEAD, then, when it passes, the merge's rebuild; never pushes, polls or merges."""
-    results = precheck.check(repo, f"{base_ref}..HEAD", run, compile_db=compile_db, test_paths=test_paths)
+    results = precheck.check(repo, f"{base_ref}..HEAD", run, compile_db=compile_db, test_paths=test_paths,
+                              generated=generated)
     results += extra(repo, f"{base_ref}..HEAD") if extra else []
     if precheck.failed(results):
         return results + [Result("merge", "skipped", ["the precheck failed: fix it first"])]
@@ -264,6 +265,7 @@ def command(args, proj) -> int:
     shown = Path(repo).resolve().as_posix()
     with lane_status.marked(repo, "pre-land", f"{args.base}..HEAD"):
         results = check(repo, args.base, cfg, compile_db, test_paths=tuple(section.get("test_paths", ())),
+                        generated=section.get("generated"),
                         extra=lambda r, spec: open_claims.precheck_results(r, spec, proj.github or r))
     status = 1 if precheck.failed(results) else 0
     if args.json:

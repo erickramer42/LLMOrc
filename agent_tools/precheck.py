@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import stale_pins, weakened_tests
+from agent_tools import generated_files, stale_pins, weakened_tests
 
 WORKFLOW = ".github/workflows/ci.yml"
 TIDY_SCRIPT = "scripts/tidy.sh"
@@ -476,8 +476,33 @@ def weakened_check(repo: str, base: str, head: str, run: Runner, test_paths: Tup
     return Result("weakened-tests", "note" if reasons else "warn", weakened_tests.describe(found, reasons))
 
 
+def generated_check(repo: str, base: str, head: str, run: Runner, generated: dict) -> List[Result]:
+    """One result per generated file the range touches: its check command passes, or the file is stale (a warning,
+    a failure when the project sets generated.fail), or cannot be checked here (a warning or a skip)."""
+    files = changed_files(run, repo, base, head) if generated.get("files") else []
+    return [_generated_result(repo, spec, generated.get("fail", False), run)
+            for spec in generated_files.touched(files, generated.get("files", []))]
+
+
+def _generated_result(repo: str, spec: dict, strict: bool, run: Runner) -> Result:
+    name = f"generated-{spec['name']}"
+    missing = [p for p in spec.get("requires", ()) if not (Path(repo) / p).exists()]
+    if missing:
+        return Result(name, "skipped", [f"needs {missing[0]}: build it, then rerun"])
+    argv = [sys.executable if word == "python3" else word for word in spec["check"]]
+    code, out = run(argv, repo, None)
+    if code == 0:
+        return Result(name, "pass", [])
+    fix = [f"regenerate with: {spec['fix']}"] if "fix" in spec else []
+    if code in (124, 127):
+        return Result(name, "warn", [f"cannot run {spec['check'][0]}: {(_first_lines(out) or ['no output'])[0]}"])
+    return Result(name, "fail" if strict else "warn",
+                  [f"{spec['name']} is stale against its generator"] + fix + _first_lines(out))
+
+
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
-          compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = ()) -> List[Result]:
+          compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = (),
+          generated: Optional[dict] = None) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -494,6 +519,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     weakened = weakened_check(repo, base, head, run, test_paths)
     if weakened:
         results.append(weakened)
+    results += generated_check(repo, base, head, run, generated or {})
     if tidy:
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
     return results

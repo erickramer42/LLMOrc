@@ -113,8 +113,8 @@ class SplitTests(SplitTestCase):
         seen = [([f["path"] for f in b["files"]], [f["path"] for f in b.get("shared", [])],
                  b["kind_version"]) for b in bundles]
         self.assertEqual(seen, [
-            (["core/a.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld13"),
-            (["core/b.cpp", "rules/core.md"], ["README.md"], "ld13"),
+            (["core/a.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld14"),
+            (["core/b.cpp", "rules/core.md"], ["README.md"], "ld14"),
             (["core/c.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld8")])
         self.assertEqual(bundles[2]["instructions"], kinds.LD8_INSTRUCTIONS)
         self.assertIn("=== FILE README.md ===\nA counter.", worker_pool.prompt(bundles[1], ""))

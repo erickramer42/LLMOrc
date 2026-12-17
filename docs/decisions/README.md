@@ -121,6 +121,7 @@ How a large pull request read is split into parts for a worker that reads in par
 - A Pool Read Shows the Index Context Marked as Context (0076)
 - A Mostly-Moved Pull Request Is Read by Its Unmatched Lines (0102)
 - The Pool Can Order a Read's Prompt and Run a Commit's Reads in Turn So Later Reads Hit the Prompt Cache (0130)
+- A Split Read's Part Lists the Other Parts' Files, and a Claim That the Change Lacks What Another Part Has Is a Follow-Up (0137)
 
 ## [Task Board Workers](task-board-workers.md)
 
@@ -170,6 +171,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Project Can Get One Inbox Line for Each Finished Workflow Run of Its Repository, From the Webhook (0134)
 - A Project's Pull Requests Stay Draft Until a Review at the Head Holds Nothing (0135)
 - A Range That Deletes a Test Case or Loosens an Assertion Is a Warning in Precheck (0140)
+- A Range That Touches a Generated File's Inputs Runs the Project's Own Check for It in Precheck (0141)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 

@@ -163,6 +163,9 @@ class IndexReadTests(BoardTestCase):
         self.assertEqual(self.record(read)["split"]["by"], "connection")
         self.assertEqual([p["payload"]["whole"] for p in parts],
                          [["core/a.cpp"], ["core/b.cpp", "core/c.cpp"], ["core/d.cpp"]])
+        self.assertEqual([p["payload"]["elsewhere"] for p in parts],
+                         [["core/b.cpp", "core/c.cpp", "core/d.cpp"], ["core/a.cpp", "core/d.cpp"],
+                          ["core/a.cpp", "core/b.cpp", "core/c.cpp"]])
         self.assertEqual(first["index_context"]["clamp_ticks"]["called_from"],
                          ["core/user.cpp:2"])
         self.assertNotIn("clamp_ticks", parts[1]["context"]["names"])

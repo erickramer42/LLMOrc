@@ -17,8 +17,8 @@ from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ
 from tasks.projects import ProjectError
 
-POOL_PROMPT_VERSION = "wp7"
-CACHE_ORDER_PROMPT_VERSION = "wp8-diff-first"
+POOL_PROMPT_VERSION = "wp9"
+CACHE_ORDER_PROMPT_VERSION = "wp9-diff-first"
 TOKEN_KEYS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
 MAX_CONTEXT_NAMES = 40
 MAX_READS = 2
@@ -217,6 +217,11 @@ def prompt(bundle: dict, diff: Optional[str], diff_first: bool = False) -> str:
                                                  ensure_ascii=False), "=== REPLIES ==="]
         parts += [f"{r['author']} at {r['created_utc']}:\n{r['text']}"
                   for r in bundle.get("replies") or []]
+    if bundle.get("elsewhere"):
+        parts += ["=== ALSO CHANGED IN OTHER PARTS (not shown here) ===",
+                  "The change also touches these files, which other readers cover; "
+                  "that they are not shown here does not mean they are not in the change."]
+        parts += bundle["elsewhere"]
     parts += _index_lines(bundle.get("index_context"))
     for f in bundle["files"] + bundle.get("shared", []):
         mark = " (context: defines or calls a changed name, not changed here)" if f.get(

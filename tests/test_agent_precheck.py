@@ -516,7 +516,7 @@ class CommandLine(unittest.TestCase):
             os.chdir(old)
 
     def run_default(self, root):
-        def check(repo, spec, compile_db="", test_paths=()):
+        def check(repo, spec, compile_db="", test_paths=(), generated=None):
             over = (Path(repo) / SURROGATE).is_file()
             return [precheck.Result("docs-size", "fail" if over else "pass", [SURROGATE] if over else [])]
         proj = SimpleNamespace(root=root, github="o/r", name="havne", profile=None)
