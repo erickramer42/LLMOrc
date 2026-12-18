@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -152,6 +153,72 @@ class MutantsTest(unittest.TestCase):
                          ["bash", "-c", "cmake --target test_core && echo ${HOME} -R '^S\\.C$'"])
         self.assertEqual(mutants._fill(["ctest", "-R", "{kill}"], m, []),
                          ["ctest", "-R", "^S\\.C$"])
+
+
+class GitBashTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.git = self.base / "Git"
+        self.wsl = self.base / "System32"
+        for folder in (self.git / "bin", self.wsl, self.git / "mingw64" / "libexec" / "git-core"):
+            folder.mkdir(parents=True)
+        (self.git / "bin" / "bash.exe").write_bytes(b"")
+        (self.wsl / "bash.exe").write_bytes(b"")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def runner(self, exec_path=None):
+        def run(argv, **kw):
+            if exec_path is None:
+                raise FileNotFoundError("git")
+            return subprocess.CompletedProcess(argv, 0, stdout=exec_path + "\n", stderr="")
+        return run
+
+    def test_git_bash_beats_the_system32_bash_on_path(self):
+        exec_path = str(self.git / "mingw64" / "libexec" / "git-core")
+        env = {"PATH": str(self.wsl)}
+        self.assertEqual(mutants.git_bash("win32", env, self.runner(exec_path)),
+                         str(self.git / "bin" / "bash.exe"))
+        self.assertEqual(mutants.git_bash("win32", dict(env, ProgramFiles=str(self.base)),
+                                          self.runner()),
+                         str(self.git / "bin" / "bash.exe"))
+
+    def test_a_missing_git_bash_names_the_fix_and_never_falls_back_to_path(self):
+        env = {"PATH": str(self.wsl), "ProgramFiles": str(self.base / "nowhere")}
+        with self.assertRaises(mutants.PlanError) as ctx:
+            mutants.git_bash("win32", env, self.runner())
+        self.assertIn("Git Bash not found", str(ctx.exception))
+        self.assertIn('"shell"', str(ctx.exception))
+
+    def test_off_windows_the_shell_is_bash(self):
+        self.assertEqual(mutants.git_bash("linux", {}, self.runner()), "bash")
+
+    def test_a_plan_with_string_commands_resolves_the_shell_and_a_list_plan_does_not(self):
+        root = self.base / "wt"
+        root.mkdir()
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True, capture_output=True)
+        plan_file = self.base / "plan.json"
+        mutant = {"file": "a.py", "line": 1, "old": "a", "new": "b", "kill": "k"}
+        for build, shell, called in ((["x"], None, False), ("make", None, True),
+                                     ("make", ["sh", "-c"], False)):
+            plan_file.write_text(json.dumps({"build": build, "test": ["t"], "mutants": [mutant],
+                                             **({"shell": shell} if shell else {})}),
+                                 encoding="utf-8")
+            with mock.patch.object(mutants, "git_bash", return_value="GB") as resolver:
+                plan = mutants.load_plan(plan_file, root)
+            self.assertEqual(resolver.called, called)
+            self.assertEqual(plan.shell, ["GB", "-c"] if called else shell)
+        with mock.patch.object(mutants, "git_bash", side_effect=mutants.PlanError("no Git Bash")):
+            plan_file.write_text(json.dumps({"build": "make", "test": ["t"],
+                                             "mutants": [mutant]}), encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                status = cli.mutants_command(mock.Mock(recover=False, plan=str(plan_file),
+                                                       worktree=str(root), step=None))
+        self.assertEqual(status, 2)
+        self.assertIn("cannot run mutants: no Git Bash", err.getvalue())
 
 
 if __name__ == "__main__":

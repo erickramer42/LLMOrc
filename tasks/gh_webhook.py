@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, List, Mapping, Optional, Tuple
 
-from tasks import ci_line, main_ci, pr_ci, pr_notify, pr_review, pr_service, pr_watch
+from tasks import ci_line, land_event, main_ci, pr_ci, pr_notify, pr_review, pr_service, pr_watch
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
 from tasks.projects import ProjectError
@@ -125,7 +125,7 @@ def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, a
     if name == REGISTER:
         return _register(board, project, github, *arg)
     if name == CI_LINE:
-        return ci_line.announce(board, project, github, arg)
+        return ci_line.announce(board, project, github, arg) + land_event.fire(board, project, github, arg)
     return _watch(board, project, arg, github)
 
 

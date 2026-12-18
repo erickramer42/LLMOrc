@@ -1,0 +1,202 @@
+"""The dispatcher's config, tag grammar, queue order and holds, prompt, command line and state files."""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tasks import dispatch_config, dispatch_job, dispatch_queue, dispatch_state  # noqa: E402
+from tasks.dispatch_env import Files  # noqa: E402
+from tests.dispatch_fakes import make_config  # noqa: E402
+
+GOOD = [
+    ("- Cache the index [ready: sonnet high]", "cache-the-index", "sonnet", "high", False, None),
+    ("- [ready: opus xhigh safety area=core slug=big] Rework the core", "big", "opus", "xhigh", True, "core"),
+    ("- Fix a flaky test in the long suite today [ready: sonnet-5-5 medium]", "fix-a-flaky-test-in-the", "sonnet-5-5", "medium", False, None),
+]
+BAD = [
+    ("- no tag at all", None),
+    ("- one [ready: sonnet]", "model alias and an effort"),
+    ("- one [ready: gpt high]", "unknown model 'gpt'"),
+    ("- one [ready: sonnet huge]", "unknown effort 'huge'"),
+    ("- one [ready: sonnet high safety safety]", "cannot read 'safety'"),
+    ("- one [ready: sonnet high area=A!]", "cannot read 'area=A!'"),
+    ("- one [ready: sonnet high] [ready: opus low]", "exactly one"),
+    ("- one [ready sonnet high]", "exactly one"),
+]
+
+
+def rec(item, state="running", pr=None, area=None, pid=1):
+    return {"item": item, "state": state, "pr": pr, "area": area, "runner_pid": pid, "round": 0}
+
+
+class TagGrammar(unittest.TestCase):
+    def test_good_tags_read_into_items(self):
+        for line, ident, model, effort, safety, area in GOOD:
+            with self.subTest(line=line):
+                item, problem = dispatch_queue.parse_line(1, line)
+                self.assertIsNone(problem)
+                self.assertEqual((item.id, item.model, item.effort, item.safety, item.area),
+                                 (ident, model, effort, safety, area))
+                self.assertNotIn("[ready", item.text)
+
+    def test_bad_tags_name_the_line_and_the_fix(self):
+        for line, why in BAD:
+            with self.subTest(line=line):
+                item, problem = dispatch_queue.parse_line(4, line)
+                self.assertIsNone(item)
+                if why is None:
+                    self.assertIsNone(problem)
+                else:
+                    self.assertEqual(problem.line, 4)
+                    self.assertIn(why, problem.fix)
+
+    def test_order_is_the_files_and_a_repeated_id_is_refused(self):
+        lines = ["- b [ready: sonnet low]", "- a [ready: sonnet low]", "- b [ready: sonnet low]",
+                 "- c [ready: sonnet low slug=b]"]
+        items, problems = dispatch_queue.parse(lines)
+        self.assertEqual([i.id for i in items], ["b", "a"])
+        self.assertEqual([p.line for p in problems], [3, 4])
+        self.assertIn("slug=<word>", problems[0].fix)
+
+
+class Holds(unittest.TestCase):
+    def setUp(self):
+        self.items, _ = dispatch_queue.parse([
+            "- one [ready: sonnet low area=x]", "- two [ready: sonnet low area=x]", "- three [ready: sonnet low]",
+            "- four [ready: sonnet low]"])
+
+    def blockers(self, records, **kw):
+        args = dict(max_jobs=3, max_open=4, free_gb=None, min_free_gb=0.0)
+        args.update(kw)
+        entries, have = dispatch_queue.plan(self.items, records, **args)
+        return {e.item.id: e.blocker for e in entries}, have
+
+    def test_an_item_with_a_record_is_never_queued_twice(self):
+        got, have = self.blockers([rec("one", state="merged")])
+        self.assertNotIn("one", got)
+        self.assertEqual(have, ["one"])
+
+    def test_the_same_area_is_held_while_running_or_open_and_within_the_fill(self):
+        got, _ = self.blockers([])
+        self.assertIsNone(got["one"])
+        self.assertIn("area x", got["two"])
+        got, _ = self.blockers([rec("old", state="armed", pr=3, area="x", pid=None)])
+        self.assertIn("area x", got["one"])
+        got, _ = self.blockers([rec("old", state="merged", pr=3, area="x")])
+        self.assertIsNone(got["one"])
+
+    def test_slots_open_prs_and_memory(self):
+        got, _ = self.blockers([rec("r1"), rec("r2")], live=lambda r: True)
+        self.assertIsNone(got["one"])
+        self.assertIn("job slots", got["three"])
+        got, _ = self.blockers([rec("r1", state="draft", pr=1), rec("r2", state="armed", pr=2)], max_open=2)
+        self.assertIn("max_open 2", got["one"])
+        got, _ = self.blockers([], free_gb=3.0, min_free_gb=8.0)
+        self.assertIn("min_free_gb", got["one"])
+
+    def test_a_running_record_with_a_dead_runner_holds_no_slot(self):
+        entries, _ = dispatch_queue.plan(self.items, [rec("r1"), rec("r2")], 2, 4, live=lambda r: False)
+        self.assertIsNone(entries[0].blocker)
+
+
+class Prompt(unittest.TestCase):
+    def test_the_silent_rule_is_first_with_or_without_the_briefs_own(self):
+        own = "Silent terminal: say nothing.\n\nTask: x"
+        self.assertEqual(dispatch_job.prompt(own), own)
+        other = "You are dispatch1.\n\nTask: x"
+        out = dispatch_job.prompt(other)
+        self.assertTrue(out.startswith(dispatch_job.SILENT))
+        self.assertTrue(out.endswith(other))
+
+    def test_the_task_ends_with_the_draft_stop_line(self):
+        self.assertTrue(dispatch_job.task_with_land("do it").endswith(dispatch_job.LAND))
+
+
+class CommandLine(unittest.TestCase):
+    def test_argv_and_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = make_config(Path(tmp), allowed_tools=("Read", "Bash(git:*)"), budgets=(("max_cost_usd", 3.0),))
+            files = Files(Path(tmp) / "s.json", Path(tmp) / ".mcp.json", Path(tmp) / "d.json")
+            cfg = cfg._replace(mcp_flag="--mcp-config")
+            argv = dispatch_job.argv(cfg, {"model": "sonnet", "effort": "high"}, files)
+            self.assertEqual(argv[:2], ["agent", "-p"])
+            for pair in (("--model", "sonnet"), ("--effort", "high"), ("--output-format", "stream-json"),
+                         ("--permission-mode", "dontAsk"), ("--max-budget-usd", "3"), ("--settings", str(files.settings)),
+                         ("--mcp-config", str(files.mcp))):
+                self.assertEqual(argv[argv.index(pair[0]) + 1], pair[1])
+            self.assertIn("Bash(gh pr merge:*)", argv[argv.index("--disallowed-tools"):])
+            self.assertIn("Bash(gh pr ready:*)", argv)
+            env = dispatch_job.env(cfg, "dispatch3", files, {"A": "1"})
+            self.assertEqual((env["DEMO_ROLE"], env[dispatch_job.DENY_ENV]), ("dispatch3", str(files.deny)))
+
+    def test_usage_reads_the_result_event(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "s.log"
+            log.write_text("not json\n" + json.dumps({"type": "result", "total_cost_usd": 1.5, "usage": {
+                "input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100}}) + "\n", encoding="utf-8")
+            self.assertEqual(dispatch_job.usage(log), (115, 1.5, True))
+            log.write_text("{}\n", encoding="utf-8")
+            self.assertEqual(dispatch_job.usage(log), (0, 0.0, False))
+
+
+class State(unittest.TestCase):
+    def test_records_round_trip_and_a_dead_runner_becomes_lost(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            first = dispatch_state.new_record("a", "task", "t", "sonnet", "low", False, None)
+            first["runner_pid"] = 11
+            second = dispatch_state.new_record("b", "task", "t", "sonnet", "low", False, None)
+            second["runner_pid"] = 22
+            for r in (first, second):
+                dispatch_state.write(state, r)
+            records = dispatch_state.read_all(state)
+            lost = dispatch_state.reap_lost(state, records, alive=lambda pid: pid == 22)
+            self.assertEqual([r["item"] for r in lost], ["a"])
+            self.assertEqual({r["item"]: r["state"] for r in dispatch_state.read_all(state)},
+                             {"a": "lost", "b": "running"})
+            self.assertEqual(list((state / "jobs").glob("*.tmp")), [])
+
+    def test_a_stale_start_lock_is_taken_over_and_a_live_one_times_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            (state / "start.lock").write_text("99", encoding="utf-8")
+            with dispatch_state.start_lock(state, alive=lambda pid: False):
+                self.assertTrue((state / "start.lock").exists())
+            self.assertFalse((state / "start.lock").exists())
+            (state / "start.lock").write_text("99", encoding="utf-8")
+            with self.assertRaises(TimeoutError):
+                with dispatch_state.start_lock(state, wait_s=0.1, alive=lambda pid: True):
+                    pass
+
+
+class ConfigBlock(unittest.TestCase):
+    def test_refusals_name_the_fix(self):
+        proj = mock.Mock(github="o/p", coordination=None)
+        proj.name = "p"
+        base = Path(".")
+        ok = {"client": "c", "settings_flag": "--s", "worktree_root": "w"}
+        for entry, why in (({}, "dispatch takes client, settings_flag"),
+                           ({**ok, "settings_flag": "settings"}, "dispatch.settings_flag"),
+                           ({**ok, "mcp_flag": "mcp"}, "dispatch.mcp_flag"),
+                           ({**ok, "client": "two words"}, "dispatch.client"),
+                           ({**ok, "max_jobs": 0}, "dispatch.max_jobs"),
+                           ({**ok, "extra": 1}, "dispatch takes"),
+                           ({**ok, "budgets": {"bogus": 1}}, "dispatch.budgets"),
+                           ({**ok, "lane_name": "Bad Name"}, "dispatch.lane_name")):
+            with self.subTest(entry=entry), self.assertRaises(dispatch_config.DispatchError) as ctx:
+                dispatch_config.parse(entry, proj, base, Path("rec"))
+            self.assertIn(why, str(ctx.exception))
+        cfg = dispatch_config.parse(ok, proj, base, Path("rec"))
+        self.assertEqual((cfg.max_jobs, cfg.fix_rounds, cfg.max_open, cfg.lane_name, cfg.mcp_flag, cfg.coordinated),
+                         (2, 2, 4, "dispatch", None, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

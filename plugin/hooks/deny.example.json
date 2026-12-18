@@ -1,0 +1,28 @@
+{
+  "rules": [
+    {
+      "id": "force-push",
+      "tools": ["shell"],
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?<![\\w-])(?:--force(?:-with-lease)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
+      "message": "no force push; rebase or merge instead"
+    },
+    {
+      "id": "push-main-or-tags",
+      "tools": ["shell"],
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|]|$)|--tags|--follow-tags|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
+      "message": "no push of main, tags or a deleted main: those are the owner's"
+    },
+    {
+      "id": "no-verify",
+      "tools": ["shell"],
+      "match": "\\bgit\\b[^;&|\\n]*--no-verify\\b",
+      "message": "never --no-verify; fix what the hook refused"
+    },
+    {
+      "id": "generated-files",
+      "tools": ["edit"],
+      "match": "(?:^|/)generated/",
+      "message": "generated file: change its generator and rerun it"
+    }
+  ]
+}

@@ -267,6 +267,14 @@ class Hook(unittest.TestCase):
         lines = lines or [f"refs/heads/x {HEAD} refs/heads/x {BASE}"]
         return precheck_hook.pre_push(str(repo.path), lines, run=fake, env={"CLANG_TIDY": str(repo.tidy)}, **kw)
 
+    def test_the_generated_section_reaches_the_check_of_each_pushed_range(self):
+        repo = Repo()
+        self.addCleanup(repo.close)
+        seen = []
+        section = {"files": []}
+        self.run_hook(repo, FakeRun(), check=lambda *a, **kw: seen.append(kw["generated"]) or [], generated=section)
+        self.assertEqual(seen, [section])
+
     def test_a_failed_cheap_check_blocks_the_push(self):
         repo = Repo()
         self.addCleanup(repo.close)
@@ -349,7 +357,11 @@ class Config(unittest.TestCase):
         self.assertEqual(self.section({"template": []}), {})
         self.assertEqual(self.section({"precheck": {"compile_db": "b/compile_commands.json"}}),
                          {"compile_db": "b/compile_commands.json"})
-        for bad in ({"precheck": {"compile_db": ""}}, {"precheck": {"other": "x"}}, {"precheck": []}):
+        self.assertEqual(self.section({"precheck": {"test_paths": ["spec/**", "**/*_spec.rb"]}}),
+                         {"test_paths": ["spec/**", "**/*_spec.rb"]})
+        for bad in ({"precheck": {"compile_db": ""}}, {"precheck": {"other": "x"}}, {"precheck": []},
+                    {"precheck": {"test_paths": "spec/**"}}, {"precheck": {"test_paths": []}},
+                    {"precheck": {"test_paths": ["spec/**", ""]}}):
             with self.subTest(bad), self.assertRaises(lane_config.LaneConfigError):
                 self.section(bad)
 

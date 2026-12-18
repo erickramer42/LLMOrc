@@ -11,6 +11,7 @@ from pathlib import Path
 from profiles import ProfileError
 from tasks import (
     board_handoff,
+    dispatch,
     gh_webhook,
     gh_webhook_service,
     keeper,
@@ -53,6 +54,7 @@ def _parser() -> argparse.ArgumentParser:
     _pr_parsers(sub)
     _watch_parsers(sub)
     _session_parsers(sub)
+    dispatch.add_parser(sub)
     _pool_parsers(sub)
     _hand_off_parsers(sub)
     pi = sub.add_parser("profile-init", help="Draft a profile, its index and its projects.json "
@@ -458,7 +460,8 @@ def _ci_watch(board: Board, project: str) -> int:
 
     def github() -> GitHub:
         return GitHub(pr_review.github_project(board, project).github, secret)
-    lines, skipped = [], []
+    told = gh_webhook_service.tell_outage(board, project, began)
+    lines, skipped = [told] if told else [], []
     for poll in (pr_ci.poll, main_ci.poll):
         try:
             lines += [pr_service.redact(line, secret) for line in poll(board, project, github)]
@@ -608,6 +611,8 @@ def main(argv=None) -> int:
 
     if args.command == "stop-writes":
         return _stop_writes(args)
+    if args.command == "dispatch":
+        return dispatch.command(args)
 
     board = Board()
     if args.command == "pr-watch":

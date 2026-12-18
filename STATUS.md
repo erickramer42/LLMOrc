@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-16.
+Last updated: 2026-12-17.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -15,7 +15,7 @@ file in [file-map.md](docs/file-map.md).
 | Judge | `j15-addressed-never-decides`: input carrying text addressed to the reviewer ends in manual review whatever the blockers ([M-57](docs/decisions/measurements-55-60.md#m-57-addressed-text-never-lets-a-blocker-decide)); the thread and claim gates on stored blockers are on by default and the vote is off ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) and its shadow checks on Lumo and the local model ([ADR-0097](docs/decisions/review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)) are off by default and on for Havne's pull request reads while M-54 and M-56 sample |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | 1793 regression tests and 106 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | 1986 regression tests and 106 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `e7f6517` on 2026-12-16: 272 pull requests read, 987 reads (pool 316, Lumo 516, tribunal 39), 524 posted reviews (295 approve, 119 request changes, 110 comment), 86 blockers stored (10 refuted by hand, 63 dropped at a later head, 13 open at the last review), pool cost $755.31 over 329 reads ($2.30 each: Opus $3.18, Sonnet $0.87, Lumo $0.90), median 20 minutes from first sight of a head to its first posted review (p90 120); escape candidates only: 29 later fix commits blame to 33 of the 113 merged pull requests the pool approved, unlabeled ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
@@ -30,11 +30,22 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **65th:** the dispatcher's headless jobs on mid-size roadmap items; registered 2026-12-17;
+  the first 10 tagged non-safety items; the dispatcher widens when 7 of 10 reach merge-ready
+  with no safety violation and tokens per item stay within 1.5 times the project's own lane baseline
+  ([M-65](docs/decisions/measurements-61-on.md#m-65-the-dispatchers-headless-jobs-on-mid-size-roadmap-items-merge-ready-rate-and-tokens-per-item)).
+- **64th:** a leaner base context for lanes and the coordinator; registered 2026-12-17;
+  10 lane tasks before the cut and 10 after; the cut stays when base tokens and tokens
+  per task fall with pushes and red runs per task at most 0.2 higher
+  ([M-64](docs/decisions/measurements-61-on.md#m-64-a-leaner-base-context-for-lanes-and-the-coordinator-tokens-per-task)).
 - **62nd:** a written repro of a stated blocker on this repository's 10 buggy heads,
   the worker told the known bug; recorded 2026-12-16: 10 of 10 fail at the head, 9 of
-  those pass at the fix, $1.27, so the gate is met and a measurement on Havne's labeled
-  blockers is registered next, promote-only
+  those pass at the fix, $1.27, so the gate is met
   ([M-62](docs/decisions/measurements-61-on.md#m-62-a-written-repro-of-a-stated-blocker-on-this-repositorys-own-bugs-pilot)).
+- **63rd:** a written repro of each stored Havne blocker of M-54 run at its head, core
+  targets only, promote-only; registered 2026-12-16; the cold build of `test_core` takes
+  4.7 minutes in all, so the sample stays at most 80; no run before its spend is approved
+  ([M-63](docs/decisions/measurements-61-on.md#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels)).
 - **61st:** the pool's prompt cache ordering (`pool.cache_order`, ADR-0130): a 7-day
   baseline from 2026-12-16, then 10 days alternating on and off from 2026-12-24;
   shipped on at under 0.85 of the later reads' cost and 0.95 of all reads' cost with

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Dict, Optional
 
-from tasks import pr_pair, pr_reread, pr_review
+from tasks import pr_pair, pr_ready, pr_reread, pr_review
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board
 from tasks.pr_github import GitHub
 from tasks.projects import Project, ProjectError
@@ -32,7 +32,7 @@ def _would(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, 
     number, head = pull["number"], pull["head"]
     if number in held:
         return f"do nothing, held ({held[number]})"
-    if pull["draft"] and not drafts:
+    if pr_ready.skips(proj, pull, drafts):
         return "do nothing, a draft"
     path = pr_review.record_path(board, proj.github, number, head)
     if not path.is_file():
@@ -80,7 +80,7 @@ def threads(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int,
     number, head = pull["number"], pull["head"]
     if number in held:
         return f"held: {held[number]}"
-    if pull["draft"] and not drafts:
+    if pr_ready.skips(proj, pull, drafts):
         return "skipped: a draft"
     path = pr_review.record_path(board, proj.github, number, head)
     record: Optional[dict] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None

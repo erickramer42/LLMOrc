@@ -11,7 +11,7 @@ from agent_tools.feature_sources import Layout, build
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
-FORMAT = 1
+FORMAT = 2
 KEYS = {f.name for f in fields(Layout)}
 FIX = "python -m agent_tools features --project {name} --write"
 
@@ -39,6 +39,24 @@ class GitTree:
         if path not in self.cache:
             self.cache[path] = self.git("show", f"{self.commit}:{path}")
         return self.cache[path]
+
+    def preload(self, paths: list[str]) -> None:
+        todo = [p for p in paths if p not in self.cache]
+        cmd = ["git", "-C", str(self.root), "cat-file", "--batch"]
+        wanted = "".join(f"{self.commit}:{p}\n" for p in todo).encode("utf-8")
+        done = subprocess.run(cmd, input=wanted, capture_output=True, check=False)
+        if done.returncode != 0:
+            raise FeaturesError(f"git cat-file failed in {self.root}: {done.stderr.decode('utf-8', 'replace').strip()[:200]}")
+        data, at = done.stdout, 0
+        for path in todo:
+            end = data.index(b"\n", at)
+            head = data[at:end].split()
+            if len(head) != 3 or head[1] != b"blob":
+                at = end + 1
+                continue
+            size = int(head[2])
+            self.cache[path] = data[end + 1:end + 1 + size].decode("utf-8", "replace")
+            at = end + 1 + size + 1
 
     def mentions(self, prefix: str, needles: list[str], word: bool) -> list[tuple[str, str]]:
         if not needles:
@@ -105,6 +123,23 @@ def stale(stored: dict, fresh: dict) -> list[str]:
     return lines
 
 
+def touching(report: dict, paths: list[str]) -> list[dict]:
+    """Each feature that holds one of the paths, as its own file or as a core file it reaches, own files first."""
+    wanted = {p.replace("\\", "/").removeprefix("./") for p in paths}
+    out = []
+    for row in report["features"]:
+        own = sorted(wanted & set(row["files"]))
+        near = sorted(wanted & set(row.get("core", [])) - set(own))
+        if own or near:
+            out.append({"id": row["id"], "entry": row["entry"], "files": own, "core": near})
+    return sorted(out, key=lambda r: (not r["files"], r["id"]))
+
+
+def touching_text(found: list[dict], paths: list[str]) -> str:
+    rows = [f"{r['id']}: {r['entry']} | files {', '.join(r['files']) or '-'} | core {', '.join(r['core']) or '-'}" for r in found]
+    return "\n".join([*rows, f"{len(found)} features touch {len(paths)} paths"])
+
+
 def summary(report: dict) -> str:
     rows = report["features"]
     kinds = {k: sum(1 for r in rows if r["kind"] == k) for k in sorted({r["kind"] for r in rows})}
@@ -116,7 +151,8 @@ def summary(report: dict) -> str:
 def text(report: dict) -> str:
     out = []
     for row in report["features"]:
-        out.append(f"{row['id']}: {row['entry']} | {len(row['files'])} files, {len(row['tests'])} tests, {len(row['docs'])} docs")
+        out.append(f"{row['id']}: {row['entry']} | {len(row['files'])} files, {len(row['core'])} core, "
+                   f"{len(row['tests'])} tests, {len(row['docs'])} docs")
     return "\n".join([*out, summary(report)])
 
 
@@ -137,6 +173,11 @@ def main(args) -> int:
             return 1 if found else 0
         if args.write:
             print(f"wrote {write(report, target)}", file=sys.stderr)
+        if args.touching:
+            found = touching(report, args.touching)
+            print(json.dumps({"version": VERSION, "project": report["project"], "commit": report["commit"], "touching": found}, indent=1)
+                  if args.json else touching_text(found, args.touching))
+            return 0
     except (FeaturesError, review.ReviewError, ProjectError) as exc:
         print(f"cannot build the feature index: {exc}", file=sys.stderr)
         return 2

@@ -48,6 +48,20 @@ SCRIPTS = {
                 "threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
                 "print(urllib.request.urlopen(f'http://127.0.0.1:{srv.server_port}/', timeout=10).status)\n"),
     "sub/inner.py": "import os\nprint(os.path.basename(os.getcwd()))\n",
+    "argv.py": "import sys\nprint('ARGS', *sys.argv[1:])\n",
+    "make.py": "open('built.txt', 'w').write('x')\n",
+    "check.py": "import os, sys\nsys.exit(0 if os.path.exists('built.txt') else 1)\n",
+    "sibling.py": ("import sys\n"
+                   "print('1/2 Test #1: Suite.Named ........   Passed    0.01 sec')\n"
+                   "print('2/2 Test #2: Suite.Named2 .......***Failed    0.02 sec')\n"
+                   "print('The following tests FAILED:')\n"
+                   "print('\\t  2 - Suite.Named2 (Failed)')\n"
+                   "sys.exit(8)\n"),
+    "none.py": "print('No tests were found!!!')\n",
+    "word.py": ("import sys\n"
+                "word = sys.argv[2]\n"
+                "print('1/1 Test #1: Suite.Named ......' + ('' if word == 'Passed' else '***') + word + '   0.10 sec')\n"
+                "sys.exit(0 if word == 'Passed' else 8)\n"),
 }
 RULE = ReproRule(allow=(("python",),), build=(("python", "ok.py"),), timeout_s=30)
 
@@ -237,6 +251,84 @@ class BuildTests(RunnerCase):
             with repro_runner._guarded():
                 pass
         self.assertEqual(guard.call_args.kwargs, {"patient": False, "quiet_exit": False})
+
+
+class HostTests(RunnerCase):
+
+    def test_a_program_runs_by_the_rules_path_and_a_matching_command_gets_the_rules_arguments(self):
+        mapped = ReproRule(allow=(("tool", "ok.py"),), programs=(("tool", sys.executable),), timeout_s=30)
+        got = self.run_it("tool ok.py", rule=mapped)
+        self.assertEqual((got["status"], got["log_tail"].strip()), (repro_runner.PASSES, "fine"), got)
+        self.assertEqual(self.run_it("tool ok.py", rule=mapped._replace(programs=()))["status"], repro_runner.ERROR)
+        added = ReproRule(allow=(("python",),), args=((("python", "argv.py"), ("-D{root}/x", "last")),), timeout_s=30)
+        root = self.proj.root.resolve().as_posix()
+        self.assertEqual(self.run_it("python argv.py one", rule=added)["log_tail"].strip(),
+                         f"ARGS one -D{root}/x last")
+        self.assertEqual(self.run_it("python argv.py", rule=added._replace(args=()))["log_tail"].strip(), "ARGS")
+        other = added._replace(args=((("python", "nomatch.py"), ("-Dnever",)),))
+        self.assertEqual(self.run_it("python argv.py one", rule=other)["log_tail"].strip(), "ARGS one")
+        self.assertEqual(self.run_it("python ok.py", rule=added)["log_tail"].strip(), "fine")
+
+    def test_the_rule_reads_programs_and_added_arguments_from_projects_json_and_refuses_a_malformed_one(self):
+        good = projects._repro_rule({"allow": ["a"], "programs": {"bash": "C:/Git/bin/bash.exe"},
+                                     "args": [{"after": "cmake -B", "add": ["-DX={root}/y"]}]}, "x")
+        self.assertEqual((good.programs, good.args),
+                         ((("bash", "C:/Git/bin/bash.exe"),), ((("cmake", "-B"), ("-DX={root}/y",)),)))
+        for name, entry in (("programs as a list", {"programs": ["bash"]}), ("an empty path", {"programs": {"a": ""}}),
+                            ("args as an object", {"args": {"after": "a", "add": ["b"]}}),
+                            ("an entry with no add", {"args": [{"after": "a"}]}),
+                            ("an extra key", {"args": [{"after": "a", "add": ["b"], "x": 1}]}),
+                            ("an empty add item", {"args": [{"after": "a", "add": [" "]}]})):
+            with self.subTest(name), self.assertRaises(ProjectError):
+                projects._repro_rule({"allow": ["a"], **entry}, "x")
+
+
+class StepsTests(RunnerCase):
+
+    def steps(self, commands, **kw):
+        return repro_runner.run_steps(self.proj, RULE, self.head, commands, guarded=quiet, **kw)
+
+    def test_the_commands_share_one_worktree_stop_at_the_first_that_does_not_pass_and_leave_none_behind(self):
+        got = self.steps(["python make.py", "python check.py"])
+        self.assertEqual((got["status"], [s["status"] for s in got["steps"]]), (repro_runner.PASSES, ["passes", "passes"]), got)
+        self.assertEqual(self.trees(), 1)
+        got = self.steps(["python bad.py", "python make.py"])
+        self.assertEqual((got["status"], len(got["steps"]), got["steps"][0]["exit"]), (repro_runner.FAILS, 1, 3))
+        self.assertEqual(self.steps(["python check.py"])["status"], repro_runner.FAILS)
+
+    def test_a_command_the_rule_refuses_refuses_them_all_before_a_worktree_is_made(self):
+        for name, commands in (("one off the list", ["python ok.py", "rm -rf x"]), ("shell syntax", ["python ok.py; ls"]),
+                               ("none", [])):
+            with self.subTest(name):
+                got = self.steps(commands)
+                self.assertEqual((got["status"], got["steps"]), (repro_runner.REFUSED, []), got)
+                self.assertEqual(self.trees(), 1)
+
+    def test_a_build_step_needs_the_quiet_gpu_before_any_step_runs(self):
+        got = repro_runner.run_steps(self.proj, RULE, self.head, ["python bad.py", "python ok.py"], guarded=busy)
+        self.assertEqual((got["status"], got["retry"], got["steps"]), (repro_runner.REFUSED, True, []))
+
+    def test_a_ctest_step_counts_only_the_named_cases_own_result(self):
+        for name, command, case, status in (
+                ("a sibling fails and the named case passes", "python sibling.py ctest", "Suite.Named", repro_runner.PASSES),
+                ("the failing case is the named one", "python sibling.py ctest", "Suite.Named2", repro_runner.FAILS),
+                ("the named case is not in the output", "python sibling.py ctest", "Suite.Other", repro_runner.ERROR),
+                ("no test ran and the exit is 0", "python none.py ctest", "Suite.Named", repro_runner.ERROR)):
+            with self.subTest(name):
+                got = self.steps([command], case=case)
+                self.assertEqual(got["status"], status, got)
+        for word, status in (("Passed", repro_runner.PASSES), ("Failed", repro_runner.FAILS),
+                             ("Exception: SegFault", repro_runner.FAILS), ("Timeout", repro_runner.TIMEOUT),
+                             ("Not Run", repro_runner.ERROR), ("Disabled", repro_runner.ERROR),
+                             ("Something New", repro_runner.ERROR)):
+            with self.subTest(word):
+                got = self.steps([f"python word.py ctest '{word}'"], case="Suite.Named")
+                self.assertEqual(got["status"], status, got)
+                if status != repro_runner.PASSES and status != repro_runner.FAILS:
+                    self.assertIn(word, got["steps"][0]["reason"])
+        plain = self.steps(["python sibling.py ctest"])
+        self.assertEqual(plain["status"], repro_runner.FAILS)
+        self.assertEqual(self.steps(["python sibling.py"], case="Suite.Named")["status"], repro_runner.FAILS)
 
 
 if __name__ == "__main__":

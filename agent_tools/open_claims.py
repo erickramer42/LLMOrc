@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import ci
+from agent_tools import ci, trunk
 from agent_tools.precheck import PrecheckError, Result, Runner, changed_files, resolve_range, run_process
 
 ADR_DIR = "docs/adr/"
@@ -206,6 +206,8 @@ def cap_collisions(repo: str, changed: List[str], pulls: List[Pull], rule: CapRu
 
 def precheck_results(repo: str, spec: str, github: str, run: Runner = run_process, gh=None) -> List[Result]:
     """The docs-cap warning precheck prints, or one note saying the open pull requests were not read."""
+    if not (Path(repo) / DOCS_SIZE).is_file():
+        return []
     try:
         base, head, _ = resolve_range(run, repo, spec)
         rule = cap_rule(repo)
@@ -213,6 +215,8 @@ def precheck_results(repo: str, spec: str, github: str, run: Runner = run_proces
         if not changed:
             return []
         code, branch = run(["git", "-C", repo, "symbolic-ref", "--short", "-q", "HEAD"], repo, None)
+        if gh is None and not trunk.has_remote(run, repo):
+            raise ClaimsError("no origin remote")
         pulls = open_pulls(gh or ci.Gh(github), changed.__contains__)
         found = cap_collisions(repo, changed, pulls, rule, (head, branch.strip() if code == 0 else ""))
     except (PrecheckError, ClaimsError, ci.CiError, ValueError, KeyError, TypeError) as exc:

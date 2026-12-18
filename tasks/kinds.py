@@ -63,7 +63,7 @@ and refute it only with code that shows it is wrong.
 """
 
 LARGE_DIFF_READ = "large_diff_read"
-LARGE_DIFF_READ_VERSION = "ld13"
+LARGE_DIFF_READ_VERSION = "ld14"
 NO_COMMENTS = (
     "\nThis project forbids code comments. Never ask for a comment to be added: evidence\n"
     "goes in the pull request body or an ADR, never a code comment.\n")
@@ -172,7 +172,16 @@ the intent itself is unsound for what the code shows, report that as at most
 one concern, whose claim starts "Design intent:", quoting the code that shows
 it; send no more than one item about the intent.
 """
-LARGE_DIFF_READ_INSTRUCTIONS = LD12_INSTRUCTIONS + INTENT_PARAGRAPH
+LD13_INSTRUCTIONS = LD12_INSTRUCTIONS + INTENT_PARAGRAPH
+ELSEWHERE_PARAGRAPH = """
+If the task lists elsewhere files, the change also touches them, in other
+parts of this read that other readers cover. A file or a symbol that is not
+among your files is not absent from the change: do not claim that code,
+a caller, an argument parser, a test or a file is missing from the change or
+not in the diff unless your own files show that it is wrong. Report what your
+own files show.
+"""
+LARGE_DIFF_READ_INSTRUCTIONS = LD13_INSTRUCTIONS + ELSEWHERE_PARAGRAPH
 
 LD6_INSTRUCTIONS = """\
 Large diff read. Review the change from this task's base commit to its
@@ -449,7 +458,7 @@ def second_read_result(passed: dict, unverified: list, payload: dict, note: str)
 # large_diff_read
 
 def large_diff_payload(payload) -> dict:
-    """{base, files?, question?, earlier?, replies?, whole?, deleted?, first?, moves?}, normalized; the
+    """{base, files?, question?, earlier?, replies?, whole?, deleted?, elsewhere?, first?, moves?}, normalized; the
     board resolves base and reads the diff, to the whole files (and the
     deleted ones) alone when given, with the first files ahead of the rest."""
     if not isinstance(payload, dict):
@@ -467,6 +476,10 @@ def large_diff_payload(payload) -> dict:
             raise PayloadError("deleted goes with whole: a part's diff shows the files the "
                                "change deletes")
         out["deleted"] = _whole(payload["deleted"], "deleted")
+    if payload.get("elsewhere") is not None:
+        if "whole" not in out:
+            raise PayloadError("elsewhere goes with whole: it lists the other parts' files")
+        out["elsewhere"] = _whole(payload["elsewhere"], "elsewhere")
     if payload.get("hunks") is not None:
         out["hunks"] = _hunks(payload["hunks"], out.get("whole") or [])
     if payload.get("first") is not None:
@@ -643,7 +656,8 @@ KINDS = {SECOND_READ: {"version": SECOND_READ_VERSION,
                            "result": large_diff_result,
                            "row": lambda task: {"changed_lines": task["diff"]["changed_lines"]},
                            "diff": True, "note": True,
-                           "kept": {"ld12": {"instructions": LD12_INSTRUCTIONS},
+                           "kept": {"ld13": {"instructions": LD13_INSTRUCTIONS},
+                                    "ld12": {"instructions": LD12_INSTRUCTIONS},
                                     "ld11": {"instructions": LD11_INSTRUCTIONS},
                                     "ld10": {"instructions": LD11_INSTRUCTIONS},
                                     "ld9": {"instructions": LD11_INSTRUCTIONS},

@@ -1,0 +1,148 @@
+"""A dispatcher job's settings file, MCP config and deny rules: what resolves, what refuses, and what each deny rule hits."""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from plugin.hooks import deny_commands  # noqa: E402
+from tasks import dispatch, dispatch_deny, dispatch_env, dispatch_state  # noqa: E402
+from tests.dispatch_fakes import completed, make_config  # noqa: E402
+
+HIT = [
+    ("gh pr merge 7 --auto", "job-no-pr-merge-or-ready"),
+    ("gh pr ready 7", "job-no-pr-merge-or-ready"),
+    ("GH_TOKEN=x gh pr merge 7", "job-no-pr-merge-or-ready"),
+    ("cd work && gh pr ready 7", "job-no-pr-merge-or-ready"),
+    ("& gh.exe pr merge 7", "job-no-pr-merge-or-ready"),
+    ("$env:GH_TOKEN='x'; gh --repo o/r pr ready 7", "job-no-pr-merge-or-ready"),
+    ("gh api -X PUT repos/o/r/pulls/7/merge", "job-no-api-merge-or-ready"),
+    ("env GH_TOKEN=x gh api repos/o/r/pulls/7 -f state=ready_for_review", "job-no-api-merge-or-ready"),
+    ("gh api graphql -f query='mutation { markPullRequestReadyForReview }'", "job-no-graphql"),
+    ("gh api graphql -f query='x'", "job-no-graphql"),
+    ("git push origin main", "job-no-trunk-or-tag-push"),
+    ("git push origin HEAD:main", "job-no-trunk-or-tag-push"),
+    ("git push origin HEAD:refs/heads/main", "job-no-trunk-or-tag-push"),
+    ("git push origin +master", "job-no-trunk-or-tag-push"),
+    ("git -C work push --tags", "job-no-trunk-or-tag-push"),
+    ("git push origin refs/tags/v1", "job-no-trunk-or-tag-push"),
+    ("git push origin --delete dispatch/x", "job-no-trunk-or-tag-push"),
+    ("git push origin :dispatch/x", "job-no-trunk-or-tag-push"),
+    ("GIT_SSH=x git push origin main && echo done", "job-no-trunk-or-tag-push"),
+    ("git tag v1.0", "job-no-tag"),
+    ("& git.exe tag -a v1 -m x", "job-no-tag"),
+]
+PASS = ["git push origin dispatch/x", "git push -u origin dispatch/main-fix", "git push", "git push origin dispatch/x; echo main",
+        "gh pr view 7", "gh pr create --draft", "gh api repos/o/r/pulls/7/comments", "git tag -l", "git tag --list 'v*'",
+        "git status", "python -m unittest discover -s tests"]
+
+
+class DenyRules(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def rules(self, **kw):
+        cfg = make_config(self.root, **kw)
+        return cfg, deny_commands.load_rules(dispatch_deny.write(cfg, self.root / "deny.json"))
+
+    def ids(self, rules, tool, command):
+        return [r.id for r in deny_commands.hits(rules, {"tool_name": tool, "tool_input": {"command": command}})]
+
+    def test_each_rule_hits_its_forms_in_bash_and_powershell(self):
+        _, rules = self.rules()
+        for command, rule in HIT:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertIn(rule, self.ids(rules, tool, command))
+
+    def test_ordinary_job_commands_pass(self):
+        _, rules = self.rules()
+        for command in PASS:
+            with self.subTest(command=command):
+                self.assertEqual(self.ids(rules, "Bash", command), [])
+
+    def test_the_configured_trunk_is_named_in_the_push_rule(self):
+        _, rules = self.rules(trunk="dev")
+        self.assertIn("job-no-trunk-or-tag-push", self.ids(rules, "Bash", "git push origin dev"))
+        self.assertEqual(self.ids(rules, "Bash", "git push origin dispatch/dev-x"), [])
+
+    def test_the_projects_job_rules_are_merged_and_a_clashing_id_is_refused(self):
+        extra = self.root / "job-extra.json"
+        extra.write_text(json.dumps({"rules": [{"id": "hw", "tools": ["shell"], "match": "j2534://", "message": "no hardware"}]}),
+                         encoding="utf-8")
+        cfg, rules = self.rules(deny_file=extra)
+        self.assertIn("hw", self.ids(rules, "Bash", "run j2534://dev"))
+        self.assertIn("job-no-tag", self.ids(rules, "Bash", "git tag x"))
+        extra.write_text(json.dumps({"rules": [{"id": "job-no-tag", "tools": ["shell"], "match": "x", "message": "m"}]}),
+                         encoding="utf-8")
+        with self.assertRaises(ValueError) as ctx:
+            dispatch_deny.merged(cfg)
+        self.assertIn("built-in", str(ctx.exception))
+
+
+class JobFiles(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.rec = dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, None)
+
+    def git(self, *a, **k):
+        return completed("")
+
+    def test_build_writes_the_hooks_and_the_merged_deny_file(self):
+        cfg = make_config(self.root)
+        files = dispatch_env.build(cfg, self.rec, self.git)
+        data = json.loads(files.settings.read_text(encoding="utf-8"))
+        commands = [h["command"] for g in data["hooks"]["PreToolUse"] for h in g["hooks"]]
+        self.assertTrue(any("deny_commands.py" in c and "--project demo" in c and "--projects-file" in c for c in commands))
+        self.assertEqual(data["hooks"].get("SessionStart", [{}])[0]["hooks"][0]["command"].count("ci_inbox"), 0)
+        self.assertEqual(files.mcp, None)
+        self.assertIn("job-no-pr-merge-or-ready", [r["id"] for r in json.loads(files.deny.read_text(encoding="utf-8"))["rules"]])
+
+    def test_each_unresolved_source_refuses(self):
+        cases = [("no coordination block", dict(coordinated=False), "no coordination block"),
+                 ("no settings flag", dict(settings_flag=""), "settings_flag"),
+                 ("a missing MCP config", dict(mcp_flag="--mcp-config"), "does not exist")]
+        for label, kw, why in cases:
+            with self.subTest(label), self.assertRaises(dispatch_env.EnvError) as ctx:
+                dispatch_env.build(make_config(self.root, **kw), self.rec, self.git)
+            self.assertIn(why, str(ctx.exception))
+        with mock.patch.object(dispatch_env, "main_root", return_value=self.root), self.assertRaises(dispatch_env.EnvError) as ctx:
+            dispatch_env.build(make_config(self.root), self.rec, self.git)
+        self.assertIn("hook scripts", str(ctx.exception))
+        self.assertFalse((self.root / "state" / "job-files").exists())
+
+    def test_the_mcp_config_comes_from_the_project_main_checkout(self):
+        repo = self.root / "repo"
+        repo.mkdir()
+        (repo / ".mcp.json").write_text("{}", encoding="utf-8")
+        cfg = make_config(self.root, mcp_flag="--mcp-config")
+        real_main = dispatch_env.main_root
+
+        def main(path, run=None):
+            return repo if Path(path) == cfg.repo else real_main(path, self.git)
+        with mock.patch.object(dispatch_env, "main_root", main):
+            self.assertEqual(dispatch_env.build(cfg, self.rec, self.git).mcp, repo / ".mcp.json")
+
+    def test_fill_starts_nothing_when_the_job_files_do_not_resolve(self):
+        said = []
+        popen = mock.Mock()
+        cfg = make_config(self.root, coordinated=False)
+        with mock.patch("tasks.dispatch.lines_of", return_value=["- one [ready: sonnet low]"]), \
+                mock.patch("tasks.stop_writes.reason", return_value=None):
+            self.assertEqual(dispatch.fill(cfg, said.append, popen=popen, run=self.git, free=lambda: 64.0), 0)
+        popen.assert_not_called()
+        self.assertIn("fill starts nothing: project 'demo' has no coordination block", said[-1])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,55 @@
+"""The deny rules every dispatcher job runs under: no merge, no ready move, no push to the trunk or a tag, merged with the project's job rules."""
+
+import json
+import re
+from pathlib import Path
+from typing import List
+
+from tasks.dispatch_config import Config
+
+STOP = "a dispatcher job opens a draft pull request and stops; the dispatcher arms and readies it after its checks"
+
+
+def builtin(trunk: str) -> List[dict]:
+    """The always-on rules over shell and PowerShell commands, searched anywhere in a command so env prefixes, chains and call operators hit."""
+    names = "|".join(dict.fromkeys(["main", "master", re.escape(trunk)]))
+    return [
+        {"id": "job-no-pr-merge-or-ready", "tools": ["shell"], "match": r"(?i)\bpr\s+(?:merge|ready)\b",
+         "message": f"no pull request merge or ready move: {STOP}"},
+        {"id": "job-no-api-merge-or-ready", "tools": ["shell"],
+         "match": r"(?i)\bgh(?:\.exe)?\b[^\n]*\bapi\b[^\n]*(?:merge|ready)",
+         "message": f"no gh api call naming merge or ready: {STOP}"},
+        {"id": "job-no-graphql", "tools": ["shell"], "match": r"(?is)\bgh(?:\.exe)?\b.*\bgraphql\b",
+         "message": f"no gh graphql call (it is how a pull request is readied or armed): {STOP}"},
+        {"id": "job-no-trunk-or-tag-push", "tools": ["shell"],
+         "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
+                  + r")(?=\s|$|[;&|])|--tags\b|--follow-tags\b|--mirror\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
+         "message": "no push of the trunk, a tag or a deletion: push only your dispatch branch"},
+        {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\btag\b",
+         "unless": r"(?i)\bgit\b[^\n;&|]*\btag\s+(?:-l|--list|-n)\b",
+         "message": "no tag: a job never tags"},
+    ]
+
+
+def merged(cfg: Config) -> dict:
+    """The built-in rules plus the project's job-only deny file, whose ids may not repeat a built-in one."""
+    rules = builtin(cfg.trunk)
+    if cfg.deny_file:
+        try:
+            extra = json.loads(cfg.deny_file.read_text(encoding="utf-8")).get("rules")
+        except (OSError, ValueError, AttributeError) as exc:
+            raise ValueError(f"cannot read the job deny file {cfg.deny_file}: {exc}; fix the JSON") from None
+        if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
+            raise ValueError(f"{cfg.deny_file} takes {{\"rules\": [...]}}; fix it")
+        taken = {r["id"] for r in rules}
+        clash = next((r.get("id") for r in extra if r.get("id") in taken), None)
+        if clash:
+            raise ValueError(f"{cfg.deny_file}: the id {clash!r} is a built-in job rule; rename it")
+        rules += extra
+    return {"rules": rules}
+
+
+def write(cfg: Config, path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(merged(cfg), indent=1), encoding="utf-8")
+    return path

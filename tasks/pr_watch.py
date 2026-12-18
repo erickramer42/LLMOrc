@@ -17,6 +17,7 @@ from tasks import (
     pr_notify,
     pr_owner_approval,
     pr_pair,
+    pr_ready,
     pr_reapprove,
     pr_repro,
     pr_reread,
@@ -203,12 +204,14 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
     after = f" (withdrew {', '.join(gone)})" if gone else ""
     if number in held:
         return f"held: {held[number]}{after}"
-    if pull["draft"] and not drafts:
+    if pr_ready.skips(proj, pull, drafts):
         return f"skipped: a draft{after}"
+    pr_ready.after_ready(board, proj, pull)
     try:
         line = _next(board, proj, gh, number, head)
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
+    line += pr_ready.step(board, proj, gh, pull)
     return (line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
             + _signed(board, proj, gh, pull))
 

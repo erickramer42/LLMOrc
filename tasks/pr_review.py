@@ -37,6 +37,7 @@ DELTA_WHOLE = "every changed file (the read was a delta)"
 CHECKS_POLL_S = 30.0
 WORKTREE = "board-pr{n}-{head}"
 FRESH_READS = 2
+DRAFT_REASON = "this pull request is a draft, and it is approved after it is ready for review."
 MERGE_FIELDS = ("allow_merge_commit", "allow_rebase_merge", "squash_merge_commit_title",
                 "squash_merge_commit_message")
 SQUASH_MESSAGES_WITHOUT_COMMITS = ("PR_BODY", "BLANK")
@@ -181,6 +182,8 @@ def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
         return f"posted: REQUEST_CHANGES at {head[:12]}, refused text in {where} after the approval"
     if not hold:
         return None
+    if gh.pull(number)["draft"]:
+        return f"blocked: #{number} is a draft, which gets no approval, so none is posted again"
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
         raise NotGreen(head, got)
@@ -343,7 +346,8 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
 
 
 def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
-           pair: Optional[bool] = None, fresh: bool = False, full: bool = False) -> dict:
+           pair: Optional[bool] = None, fresh: bool = False, full: bool = False,
+           since: Optional[dict] = None) -> dict:
     """Posts a large_diff_read of the pull request's change at its head, or a
     COMMENT when the change is over the kind's cap. A pair (pr_pair.sides)
     keeps side A's copy as the record's task and side B's as pair_task: two
@@ -351,7 +355,9 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     under a rule without first_read. With fresh,
     a read at the head that failed or was withdrawn before any review, or is
     done but unanswered, is replaced, at most FRESH_READS times, and kept in
-    earlier_reads. With full, the read is a full one, whatever the plan."""
+    earlier_reads. With full, the read is a full one, whatever the plan. With
+    since (pr_reapprove.delta_since_approval), the plan's read fields are
+    those of a delta from an approved ancestor head, unless the read is full."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -369,12 +375,12 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head and base into the clone") from None
     records = [r for _, r in pr_records(board, proj.github, number)]
+    forced = full or bool(FULL_READ_LABELS.intersection(pull["labels"]))
+    plan = pr_rules.plan(proj, records, head, lambda r: pr_pair.state(board, r), lines, forced)
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
               **({"design_intent": pull["intent"]} if pull.get("intent") else {}),
-              **pr_rules.plan(proj, records, head,
-                              lambda r: pr_pair.state(board, r), lines,
-                              full or bool(FULL_READ_LABELS.intersection(pull["labels"])))}
+              **({**since, "round": plan["round"]} if since and not forced else plan)}
     record.update(pr_rules.frozen(board, proj, records, head,
                                   lambda r: pr_pair.view(board, proj, r)))
     record.update(pr_rules.carried(records, head))
@@ -731,7 +737,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     if read_by_hand is not None:
         pr_rules.refuse_hand_read(bool(labels), view, event == APPROVE, event, why, unnamed)
     event, why, escalated = _escalated(board, proj.github, number, record,
-                                       *_lowered(event, why, comment))
+                                       *_lowered(event, why, comment, pull["draft"]))
     _known_readers(proj, number, view)
     note = check_attribution(gh, proj, number) if event == APPROVE else ""
     if event == APPROVE and require_checks:
@@ -765,8 +771,16 @@ def _at_head(board: Board, proj: Project, gh: GitHub, number: int) -> Tuple[dict
     return pull, path, json.loads(path.read_text(encoding="utf-8"))
 
 
-def _lowered(event: str, why: str, comment: Optional[str]) -> Tuple[str, str]:
-    """A comment reason turns an APPROVE into a COMMENT that states it."""
+def draft_clean(review: Optional[dict]) -> bool:
+    """Whether the review is the COMMENT a draft's would-be APPROVE became."""
+    return bool(review) and review["event"] == COMMENT and DRAFT_REASON in review["body"]
+
+
+def _lowered(event: str, why: str, comment: Optional[str],
+             draft: bool = False) -> Tuple[str, str]:
+    """A comment reason turns an APPROVE into a COMMENT that states it; a draft gets no APPROVE."""
+    if comment is None and draft and event == APPROVE:
+        comment = DRAFT_REASON
     if comment is None:
         return event, why
     return (COMMENT if event == APPROVE else event,

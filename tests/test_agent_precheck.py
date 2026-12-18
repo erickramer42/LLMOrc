@@ -476,8 +476,8 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("cannot precheck", err)
 
-    def test_the_range_defaults_to_origin_main_to_head(self):
-        self.assertEqual(cli.parse(["precheck"]).range, "origin/main..HEAD")
+    def test_the_range_has_no_default_until_the_trunk_is_read(self):
+        self.assertIsNone(cli.parse(["precheck"]).range)
 
     def test_with_no_repo_the_checkout_here_is_read_when_it_is_the_projects(self):
         tmp = Path(tempfile.mkdtemp()).resolve()
@@ -516,10 +516,10 @@ class CommandLine(unittest.TestCase):
             os.chdir(old)
 
     def run_default(self, root):
-        def check(repo, spec, compile_db=""):
+        def check(repo, spec, compile_db="", test_paths=(), generated=None, checks=None):
             over = (Path(repo) / SURROGATE).is_file()
             return [precheck.Result("docs-size", "fail" if over else "pass", [SURROGATE] if over else [])]
-        proj = SimpleNamespace(root=root, github="o/r", name="havne")
+        proj = SimpleNamespace(root=root, github="o/r", name="havne", profile=None)
         with mock.patch.object(cli.review, "project", return_value=proj), \
                 mock.patch.object(cli.precheck, "check", side_effect=check), \
                 mock.patch.object(cli.open_claims, "precheck_results", return_value=[]):

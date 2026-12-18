@@ -270,6 +270,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     ft.add_argument("--file", metavar="FILE", help="the stored index (default: features/<project>.json beside the records)")
     ft.add_argument("--write", action="store_true", help="store the index as JSON")
     ft.add_argument("--check", action="store_true", help="exit 1 when the stored index differs from the ref's tree")
+    ft.add_argument("--touching", nargs="+", metavar="PATH", help="print the features whose files or core files include these paths, own files first")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "
@@ -296,8 +297,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
         p.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
                                          "and clang-tidy on its changed C++")
-    pc.add_argument("range", nargs="?", default="origin/main..HEAD",
-                    help="base..head; head is the checkout's HEAD (default origin/main..HEAD)")
+    pc.add_argument("range", nargs="?", default=None,
+                    help="base..head; head is the checkout's HEAD (default: the trunk to HEAD, origin/main, "
+                         "else the local main or master when there is no origin)")
     pc.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc.add_argument("--repo", help="a clone or worktree of the project (default: the one here, else the "
                                      "project's root)")
@@ -308,6 +310,8 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     pc.add_argument("--apply", action="store_true", help="write the hook")
     pc.add_argument("--pre-push", action="store_true",
                     help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
+    pc.add_argument("--parity-report", action="store_true",
+                    help="each logged local parity result beside CI's for the same sha, and how many agree")
     tu = sub.add_parser("turn", help="A project's verify commands through its per-machine test lock: the build "
                                      "in a build slot, then the test command locked, first come first served")
     tu.add_argument("--queue", help="the turn.queues entry in lanes.json (default: the first)")
@@ -322,10 +326,17 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     tu.add_argument("--result", help="write sha, tree, dirty, mode, status, rc and steps here, key=value a line")
     tu.add_argument("extra", nargs=argparse.REMAINDER, help="-- then arguments added to each command, or "
                                                             "--run's command")
+    mc = sub.add_parser("mutate-changed", help="A project's CI mutation gate on the branch's changed lines before a push: "
+                                               "its own mut_gate and mut_lines scripts, the mutation in WSL under the "
+                                               "test lock; exit 0 clean, 1 a judged survivor, 2 cannot run")
+    mc.add_argument("--project", help="the projects.json project (default: the one with github)")
+    mc.add_argument("--repo", help="the checkout to mutate (default: the one here, else the project's root)")
+    mc.add_argument("--base", help="the trunk ref the branch's merge base is taken against (default: lanes.json mutate.base)")
     pl = sub.add_parser("pre-land", help="Before a land: precheck against the trunk, then the branch's last merge "
                                           "of it rebuilt (its conflicted files' targets, through the project's "
                                           "build command) and the cases those files name run; never pushes")
-    pl.add_argument("--base", default="origin/main", help="the trunk ref (default origin/main)")
+    pl.add_argument("--base", help="the trunk ref (default origin/main, else the local main or master when there "
+                                   "is no origin)")
     pl.add_argument("--project", help="the projects.json project (default: the one with github)")
     pl.add_argument("--repo", help="the checkout to land (default: the one here, else the project's root)")
     pl.add_argument("--compile-db", help="a compile_commands.json naming each source's target (default: the "

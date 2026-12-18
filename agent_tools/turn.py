@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import VERSION, lane_status, test_lock
+from agent_tools import VERSION, lane_status, mutants, test_lock
 
 KEYS = ("build", "test", "whole", "before_test")
 PLACE = re.compile(r"\{(\w+)\}")
@@ -111,8 +111,8 @@ def _priority(q: test_lock.Queue, branch: str, env: dict) -> bool:
 def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, popen=subprocess.Popen) -> int:
     """The command run with the lock or slot marked as its pid, its line and exit added to the run's steps."""
     try:
-        child = popen(argv, cwd=cwd, env=env)
-    except OSError as exc:
+        child = popen(mutants.with_git_bash(argv), cwd=cwd, env=env)
+    except (OSError, mutants.PlanError) as exc:
         print(f"turn: {argv[0]} could not start: {exc}", file=sys.stderr)
         run.steps.append(f"{' '.join(argv)[:STEP_CHARS]} rc=127")
         return 127
@@ -195,7 +195,7 @@ def write_result(path: str, cwd: str, run: Run) -> None:
         print(f"turn: the result file {path} could not be written: {exc}", file=sys.stderr)
 
 
-def _main_tree(cwd: str) -> str:
+def main_tree(cwd: str) -> str:
     listed = _git(cwd, "worktree", "list", "--porcelain")
     return next((ln[len("worktree "):] for ln in listed.splitlines() if ln.startswith("worktree ")), cwd)
 
@@ -212,7 +212,7 @@ def command(args, proj) -> int:
     extra = extra[1:] if extra[:1] == ["--"] else extra
     if mode == "run" and not extra:
         raise TurnError("--run needs a command after --")
-    where = places(top, _main_tree(top), tempfile.gettempdir())
+    where = places(top, main_tree(top), tempfile.gettempdir())
     plan.commands = {k: [expand(w, where) for w in v] for k, v in plan.commands.items()}
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")

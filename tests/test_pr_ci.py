@@ -318,8 +318,18 @@ class ResultTests(CiTestCase):
         self.gh.runs[2] = run(12, 1, conclusion="failure", event="workflow_dispatch",
                               created="2026-12-04T11:59:00Z")
         self.gh.jobs[12] = [{"name": "mutants", "conclusion": "failure", "status": "completed"}]
-        self.assertEqual(self.poll(3), [f"sent: CI 12 dev@{SHA[:12]}: red: mutants"])
+        self.assertEqual(self.poll(3), [f"sent: CI 11,12 dev@{SHA[:12]}: red: mutants"])
         self.assertEqual([w["sha"] for w in self.waiting()], [NEXT])
+
+    def test_a_dispatch_waiter_is_red_when_the_commits_pull_request_run_failed(self):
+        dispatched = dict(event="workflow_dispatch", created="2026-12-04T11:59:00Z")
+        gating = run(11, 1, conclusion="failure", event="pull_request")
+        self.gh.jobs[11] = [{"name": "diff-coverage", "conclusion": "failure", "status": "completed"}]
+        self.gh.runs = [gating, run(13, 2, status="in_progress", event="pull_request"), run(12, 1, **dispatched)]
+        self.wait(dispatch=True)
+        self.assertEqual(self.poll(1), [])
+        self.gh.runs[1] = run(13, 2, event="pull_request")
+        self.assertEqual(self.poll(2), [f"sent: CI 11,12,13 dev@{SHA[:12]}: red: diff-coverage"])
 
     def test_a_superseded_commit_is_dropped_unsent(self):
         self.gh.runs = [run(11, 1, status="in_progress")]
