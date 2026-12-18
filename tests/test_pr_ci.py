@@ -18,7 +18,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import lane_route, pr_ci, pr_notify  # noqa: E402
+from tasks import infra_rerun, lane_route, pr_ci, pr_notify  # noqa: E402
 from tasks.__main__ import main  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
@@ -233,6 +233,21 @@ class ResultTests(CiTestCase):
                 got = self.poll(1)
                 self.assertEqual(self.gh.reruns, [])
                 self.assertEqual(got, [f"sent: CI 11 dev@{SHA[:12]}: red: {', '.join(j['name'] for j in jobs)}"])
+
+    def test_a_run_another_watcher_reran_is_waited_on_and_not_rerun_again(self):
+        infra = "\n".join(["2026-12-14T01:00:00.0000000Z ##[group]Run ./gradlew build",
+                           "2026-12-14T01:00:00.0000000Z ##[endgroup]",
+                           "2026-12-14T01:00:01.0000000Z > Could not resolve all artifacts for configuration ':a'.",
+                           "2026-12-14T01:00:02.0000000Z ##[error]Process completed with exit code 1."])
+        failed = [{"id": 501, "name": "android", "status": "completed", "conclusion": "failure",
+                   "steps": [{"name": "Build", "conclusion": "failure"}]}]
+        self.gh.runs, self.gh.jobs, self.gh.logs = [run(11, 1, conclusion="failure")], {11: failed}, {501: infra}
+        infra_rerun.Reran(pr_ci._file(self.board, "demo", "reran.json")).claim([run(11, 1, conclusion="failure")])
+        self.wait()
+        self.assertEqual((self.poll(1), self.gh.reruns, self.sent, len(self.waiting())), ([], [], [], 1))
+        self.gh.runs = [dict(run(11, 1, conclusion="failure"), run_attempt=2)]
+        self.assertEqual(self.poll(2), [f"sent: CI 11 dev@{SHA[:12]}: red after one infra rerun: android"])
+        self.assertEqual(self.gh.reruns, [])
 
     def test_a_roll_up_whose_log_is_not_yet_readable_waits_for_it_and_is_red_once_the_grace_passes(self):
         cancelled = {"id": 501, "name": "win-build-prune", "status": "completed", "conclusion": "cancelled",

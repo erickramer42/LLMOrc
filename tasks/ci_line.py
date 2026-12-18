@@ -1,8 +1,6 @@
 """One inbox line for each finished workflow run of a project's repository, from the webhook event and one jobs read when red (ADR-0134); no model."""
 
-import json
-from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from tasks import infra_rerun, pr_ci, pr_notify
 from tasks.board import Board, TaskError
@@ -52,12 +50,8 @@ def text(github: Callable[[], GitHub], run: Run, again: bool = False) -> str:
     return f"{head}red ({conclusion}{note}): {culprit(github, number)}"
 
 
-def _state(board: Board, project: str) -> Path:
-    return pr_ci._file(board, project, "ci_line.json")
-
-
-def _reran(board: Board, project: str) -> Dict[str, int]:
-    return {str(k): int(v) for k, v in (pr_ci.read_json(_state(board, project)).get("reran") or {}).items()}
+def _reran(board: Board, project: str) -> infra_rerun.Reran:
+    return infra_rerun.Reran(pr_ci._file(board, project, "reran.json"))
 
 
 def rerun(board: Board, project: str, github: Callable[[], GitHub], run: Run) -> bool:
@@ -69,14 +63,8 @@ def rerun(board: Board, project: str, github: Callable[[], GitHub], run: Run) ->
     reran, runs = _reran(board, project), [{"id": number, "conclusion": conclusion, "run_attempt": attempt}]
     if infra_rerun.waiting(reran, runs):
         return True
-    where = _state(board, project)
-
-    def save() -> None:
-        where.parent.mkdir(parents=True, exist_ok=True)
-        pr_ci.write_file(where, json.dumps({"reran": reran}, indent=2))
-
     try:
-        got = infra_rerun.try_rerun(infra_rerun.Cached(github()), reran, runs, save)
+        got = infra_rerun.try_rerun(infra_rerun.Cached(github()), reran, runs)
     except (TaskError, OSError):
         return False
     return got == infra_rerun.STARTED

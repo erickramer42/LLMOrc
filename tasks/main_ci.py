@@ -266,42 +266,38 @@ def unreported(decided: list, state: dict) -> List[int]:
     return list(range(min(1 if at is None else at, CATCH_UP) - 1, -1, -1))
 
 
-def _rerun(gh: GitHub, state: dict, decided: list, i: int, where: Path) -> str:
+def _rerun(gh: GitHub, state: dict, decided: list, i: int) -> str:
     """Reruns the failed jobs of decided[i] once when it is red on infrastructure alone and
     counts it told, its result to come; STARTED when it did, WAIT when a log is not yet readable."""
     sha, said, newest = decided[i]
-
-    def save() -> None:
-        pr_ci.write_file(where, json.dumps(state, indent=2, ensure_ascii=False))
-
-    got = infra_rerun.try_rerun(gh, state.setdefault("reran", {}), newest, save) if said == RED else ""
+    got = infra_rerun.try_rerun(gh, state["reran"], newest) if said == RED else ""
     if got == infra_rerun.STARTED:
         state.setdefault("rerun_wait", []).append(sha)
         state["reported"], state["told"] = sha, RED
     return got
 
 
-def _rerun_cancelled(gh: GitHub, state: dict, runs: List[dict], marked: List[dict], where: Path) -> None:
+def _rerun_cancelled(gh: GitHub, state: dict, runs: List[dict], marked: List[dict]) -> None:
     """Reruns once the newest push's failed run that had only canceled jobs,
     the case decide leaves out."""
     top, now = commits(runs), dict(commits(marked))
     if top and verdict(top[0][1]) == RED and verdict(now[top[0][0]]) is None:
-        _rerun(gh, state, [(top[0][0], RED, top[0][1])], 0, where)
+        _rerun(gh, state, [(top[0][0], RED, top[0][1])], 0)
 
 
-def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path], where: Path) -> List[str]:
+def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path]) -> List[str]:
     """Updates the state from main's runs and sends a line for each push
     decided since the last told, stopping at the first one unsent. A red push
     that failed on infrastructure alone is rerun once instead; its result is told
     when it ends, whatever was told since. A failed run whose jobs were all
     canceled is no red: it decides nothing."""
     marked = mark(gh, state, runs)
-    _rerun_cancelled(gh, state, runs, marked, where)
+    _rerun_cancelled(gh, state, runs, marked)
     runs = marked
     decided = decide(runs)
     if not decided:
         return []
-    reran, wait = state.setdefault("reran", {}), state.setdefault("rerun_wait", [])
+    reran, wait = state["reran"], state.setdefault("rerun_wait", [])
     todo = unreported(decided, state)
     held = [i for i, (sha, _, _) in enumerate(decided) if sha in wait and i not in todo]
     lines = []
@@ -309,7 +305,7 @@ def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path], where
         sha, said, newest = decided[i]
         if infra_rerun.waiting(reran, newest):
             continue
-        got = _rerun(gh, state, decided, i, where) if i in todo else ""
+        got = _rerun(gh, state, decided, i) if i in todo else ""
         if got == infra_rerun.WAIT:
             break
         if got:
@@ -359,17 +355,19 @@ def poll(board: Board, project: str, github: Callable[[], GitHub]) -> List[str]:
     with pr_service.lock(_file(board, project, "main_ci.lock")):
         where = state_path(board, project)
         state = pr_ci.read_json(where)
+        state["reran"] = infra_rerun.Reran(_file(board, project, "reran.json"), state.get("reran"))
         try:
             gh, inbox = infra_rerun.Cached(github()), pr_notify.inbox_file(board, project)
         except (TaskError, ProjectError) as exc:
             return [f"error: main: {exc}"]
         try:
             runs = _runs(gh, state)
-            lines = step(gh, state, runs, inbox, where)
+            lines = step(gh, state, runs, inbox)
             lines += _precheck(board, project, github, state, runs, inbox)
         except TaskError as exc:
             lines = [f"error: main: {exc}"]
-        pr_ci.write_file(where, json.dumps(state, indent=2, ensure_ascii=False))
+        pr_ci.write_file(where, json.dumps({k: v for k, v in state.items() if k != "reran"},
+                                           indent=2, ensure_ascii=False))
     return lines
 
 

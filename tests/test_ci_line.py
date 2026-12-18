@@ -3,6 +3,7 @@
 import json
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -11,10 +12,11 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import gh_webhook, gh_webhook_service, pr_notify  # noqa: E402
+from tasks import gh_webhook, gh_webhook_service, main_ci, pr_notify  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
-from test_main_ci import INFRA_LOG, LOG, A, MainCiTestCase, job  # noqa: E402
+from test_main_ci import INFRA_LOG, LOG, A, B, MainCiTestCase, job  # noqa: E402
+from test_main_ci import run as main_run  # noqa: E402
 
 REPO = "o/demo"
 
@@ -132,6 +134,37 @@ class DispatchTests(LineCase):
                 self.assertTrue(self.sent[0].startswith(f"CI 11 feat/x@{A[:12]}: red (failure): "))
                 self.deliver(payload())
                 self.assertEqual((self.gh.reruns, len(self.sent)), (reruns, 1))
+
+    def test_a_run_one_watcher_reran_is_not_rerun_by_another(self):
+        self.gh.logs[501] = INFRA_LOG
+
+        def main_pass():
+            with mock.patch.object(pr_notify, "send", side_effect=self.send):
+                return main_ci.poll(self.board, "demo", self.github)
+
+        for first in ("the line hook", "the main pass"):
+            with self.subTest(first):
+                self.setUp()
+                self.__dict__.pop("_receiver", None)
+                self.gh.logs[501] = INFRA_LOG
+                self.gh.jobs[12] = [job(501, "android")]
+                self.gh.runs = [main_run(11, A, 1), main_run(12, B, 2, "failure")]
+                for step in (("the line hook", "the main pass") if first == "the line hook"
+                             else ("the main pass", "the line hook")) * 2:
+                    if step == "the line hook":
+                        self.deliver(payload(rid=12, branch="main", sha=B))
+                    else:
+                        self.assertEqual(main_pass(), [])
+                    self.assertEqual((self.gh.reruns, self.sent), ([12], []))
+
+    def test_a_red_whose_log_is_not_yet_readable_is_told_by_the_line_hook_and_not_rerun(self):
+        done = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.gh.jobs = {11: [dict(job(1, "tests"), completed_at=done), job(3, "docs", "cancelled")]}
+        self.gh.logs = {}
+        self.gh.not_ready = 99
+        self.deliver(payload())
+        self.assertEqual((self.gh.reruns, len(self.sent)), ([], 1))
+        self.assertTrue(self.sent[0].startswith(f"CI 11 feat/x@{A[:12]}: red (failure): "))
 
     def test_a_red_run_whose_jobs_cannot_be_read_still_tells_the_inbox(self):
         with mock.patch.object(GitHub, "red_jobs", side_effect=TaskError("gh api failed")):
