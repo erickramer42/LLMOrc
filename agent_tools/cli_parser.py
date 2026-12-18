@@ -2,7 +2,7 @@
 
 import argparse
 
-from agent_tools import ci, conflicts, flake_history, fuzz_rerun, usage_log
+from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log
 
 
 def _leaves(parent):
@@ -161,6 +161,8 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                       "(default: the one with github)")
     mi.add_argument("--since", metavar="DATE", help="only mistakes on or after this local date, YYYY-MM-DD")
     mi.add_argument("--min", type=int, help="the repeats a group needs (default: the block's min, else 3)")
+    mi.add_argument("--limit", type=int, default=mistakes.DEFAULT_LIMIT,
+                    help=f"the groups the text lists, biggest first (default {mistakes.DEFAULT_LIMIT}); --json lists all")
     b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file "
                                      "or a pull request")
     b.add_argument("--lane", required=True, help="the lane's name, one word")

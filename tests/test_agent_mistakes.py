@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -184,7 +185,26 @@ class CommitsTest(MistakesCase):
         self.assertRegex(out.strip(), r"^3x commits core journal slot \(\d{4}-\d\d-\d\d\.\.\d{4}-\d\d-\d\d, e\.g\. \w+, \w+\): propose .*$")
 
 
+class LimitTest(MistakesCase):
+    def test_the_text_lists_the_top_limit_groups_and_counts_the_rest_while_json_lists_all(self):
+        for scope in ("a", "b", "c"):
+            for word in ("one", "two", "three"):
+                self.commit(f"fix({scope}): journal slot {word}")
+        self.block(sources=["commits"])
+        status, out, _ = call("mistakes", "--project", "proj", "--limit", "2")
+        self.assertEqual((status, len(out.splitlines())), (0, 3))
+        self.assertTrue(out.splitlines()[-1] == "1 more groups (--limit or --json)")
+        self.assertEqual(len(self.mine("--limit", "2")["groups"]), 3)
+        self.assertNotIn("more groups", call("mistakes", "--project", "proj", "--limit", "3")[1])
+        self.assertEqual(call("mistakes", "--project", "proj", "--limit", "0")[0], 2)
+
+
 class PhraseTest(unittest.TestCase):
+    def test_a_utc_stamp_just_after_midnight_dates_to_the_local_day_before_in_a_zone_behind_utc(self):
+        behind = timezone(timedelta(hours=-6))
+        self.assertEqual(mistakes._utc_day("2026-12-18T03:00:00Z", behind), date(2026, 12, 17))
+        self.assertEqual(mistakes._utc_day("2026-12-18T03:00:00Z", timezone.utc), date(2026, 12, 18))
+
     def test_phrases_are_backticked_names_then_pairs_then_words_without_the_anchor_or_stop_words(self):
         got = mistakes._phrases("The `Foo_Bar` journals the slot in core", "core")
         self.assertEqual(got, ["foo_bar", "foo_bar journal", "journal", "slot"])

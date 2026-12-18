@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 from collections import Counter, defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional
 
@@ -16,6 +16,7 @@ from tasks.projects import ProjectError, load_project, projects_path
 HAND_CHECKS, REFUTATIONS, CI, COMMITS, FOLLOWUPS = "hand_checks", "refutations", "ci", "commits", "followups"
 SOURCES = (HAND_CHECKS, REFUTATIONS, CI, COMMITS, FOLLOWUPS)
 DEFAULT_MIN = 3
+DEFAULT_LIMIT = 20
 DEFAULT_PATTERN = r"^(fix|revert)"
 DEFAULT_IGNORE = ("ci-result",)
 BLOCK_KEYS = {"min", "trunk", "sources", "commit_pattern", "ignore_jobs", "checks"}
@@ -115,8 +116,9 @@ def load(name: Optional[str]):
     return proj, check_block(entry["mistakes"])
 
 
-def _utc_day(stamp: str) -> date:
-    return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").astimezone().date()
+def _utc_day(stamp: str, zone: Optional[tzinfo] = None) -> date:
+    """The local date of a UTC stamp, in zone (default: this machine's)."""
+    return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(zone).date()
 
 
 def _lines(where: Path) -> List[dict]:
@@ -262,9 +264,11 @@ def mine(proj, cfg: Config, since: Optional[date], minimum: int):
     return group(items, cfg._replace(minimum=minimum)), notes
 
 
-def describe(groups: List[Group], notes: List[str]) -> List[str]:
+def describe(groups: List[Group], notes: List[str], limit: int = DEFAULT_LIMIT) -> List[str]:
     out = [f"{g.count}x {g.source} {g.key} ({g.first}..{g.last}, e.g. {', '.join(g.ids)}): propose {g.proposal}"
-           for g in groups]
+           for g in groups[:limit]]
+    if len(groups) > limit:
+        out.append(f"{len(groups) - limit} more groups (--limit or --json)")
     return [*(out or ["no repeated mistake at that count"]), *notes]
 
 
@@ -279,8 +283,8 @@ def main(args) -> int:
         proj, cfg = load(args.project)
         since = date.fromisoformat(args.since) if args.since else None
         minimum = args.min if args.min is not None else cfg.minimum
-        if minimum < 2:
-            raise MistakesError("--min is 2 or more")
+        if minimum < 2 or args.limit < 1:
+            raise MistakesError("--min is 2 or more and --limit 1 or more")
     except (MistakesError, ValueError) as exc:
         print(f"cannot mine the mistakes: {exc}", file=sys.stderr)
         return 2
@@ -288,5 +292,5 @@ def main(args) -> int:
     if args.json:
         print(json.dumps(as_json(groups, notes), indent=1))
     else:
-        print("\n".join(describe(groups, notes)))
+        print("\n".join(describe(groups, notes, args.limit)))
     return 1 if notes else 0
