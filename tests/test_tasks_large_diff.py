@@ -46,24 +46,30 @@ class LargeDiffTestCase(BoardTestCase):
 
 class IdTests(LargeDiffTestCase):
 
+    def submit_drawing(self, kind, payload, draws):
+        ids, real = iter(draws), secrets.token_hex
+
+        def draw(n):
+            return next(ids) if n == 3 else real(n)
+        ids_made = []
+        with mock.patch("tasks.board.secrets.token_hex", draw),                 mock.patch("tasks.board.datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 18, 4, 6, 59)
+            for caller in ("cli", "other"):
+                ids_made.append(self.board.submit(kind, "demo", self.head, payload,
+                                                  caller=caller)["task_id"])
+        return ids_made
+
     def test_a_drawn_id_that_is_taken_is_drawn_again_and_the_earlier_task_stands(self):
         second = {"findings": [{"claim": "c", "file": "core/a.cpp"}]}
         for kind, payload, one, two in ((LD, {"base": self.base}, "aaaaaa", "bbbbbb"),
                                         ("second_read", second, "cccccc", "dddddd")):
             with self.subTest(kind=kind):
-                ids = iter([one, one, two])
-                real = secrets.token_hex
-
-                def draw(n):
-                    return next(ids) if n == 3 else real(n)
-                with mock.patch("tasks.board.secrets.token_hex", draw),                         mock.patch("tasks.board.datetime") as clock:
-                    clock.now.return_value = datetime(2026, 12, 18, 4, 6, 59)
-                    first = self.board.submit(kind, "demo", self.head, payload)["task_id"]
-                    again = self.board.submit(kind, "demo", self.head, payload, caller="other")["task_id"]
+                first, again = self.submit_drawing(kind, payload, [one, one, two])
                 self.assertEqual((first[-6:], again[-6:]), (one, two))
                 self.assertEqual(self.record(first)["caller"], "cli")
                 self.assertEqual(self.record(again)["caller"], "other")
                 self.assertEqual((self.board.dir / first).is_dir(), kind == LD)
+
 
 
 class NoCommentsTests(LargeDiffTestCase):
