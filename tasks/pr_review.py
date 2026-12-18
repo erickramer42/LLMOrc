@@ -303,7 +303,7 @@ def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: s
         raise TaskError(f"the review matches {proj.name}'s denylist; nothing was posted")
     review_id = gh.post_review(number, head, event, body)
     posted = {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
-    slop = [{"line": n, "text": word} for n, word, _ in prose_tells.prose_hits(body)]
+    slop = [{"line": f.line, "rule": f.rule, "text": f.text} for f in prose_tells.check_review(body)]
     if slop:
         posted["slop"] = slop
     return posted

@@ -200,7 +200,7 @@ reaches the cases a subject leaves unstated, registered on its own.
 
 ## M-59: Unslop's Code Patterns on Merged Commits, False-Hit Rate
 
-Status: Run 2026-12-16; no pattern has 10 labeled hits, so none is kept and the code patterns stay off by default.
+Status: Run 2026-12-16; no pattern has 10 labeled hits, so none is kept and the code patterns are removed (ADR-0150).
 Registered: ffed5d166cf0a830fd16919ff25540709032a7c7
 
 Question: which of `agent_tools unslop`'s code patterns (ADR-0121) hit lines a reviewer would leave alone less than one time in ten, so
@@ -249,11 +249,11 @@ named one (Python `swallowed-exception` 1 against 10 or more, Python `forwarding
 against 10 to 40, C and C++ `debug-print` 0 against 10 or more); the false rates, where a pattern has hits, are at or above the predicted
 bands, and "at most 1 of 10 kept" holds with 0 kept.
 
-Decision: every pattern is unmeasured (fewer than 10 labeled hits), so `SHIPPED` is empty and `unslop` runs only its prose words by default;
-`--rules all` runs the code patterns. Two follow-ups, each on its own registration: a wider sample (the newest 300 commits per project, or
-every commit since a date) so that a pattern can reach 10 hits, and a rewrite of the Python `debug-print` check so that a field label
-before a value is not the `{x=}` form. The hit counts say that the 100 newest commits of both repositories, written under a no-comment
-rule, rarely carry these tells.
+Decision: every pattern is unmeasured (fewer than 10 labeled hits), so none ran by default. The two follow-ups (a wider sample, a
+rewrite of the Python `debug-print` check) are not run: the code patterns, their scorer and their tests are removed (ADR-0150), and git
+holds them (the code under test is `2d14b52`). The sample, hits and labels stay as the record (`docs/fixtures/m59_commits.json`,
+`docs/fixtures/m59_hits.json`, `eval_harness/m59_labels.json`). The hit counts say that the 100 newest commits of both repositories,
+written under a no-comment rule, rarely carry these tells; `comment_check.py` holds the comment rule.
 
 ## M-60: Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers
 

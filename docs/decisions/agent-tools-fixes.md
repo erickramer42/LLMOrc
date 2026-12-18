@@ -140,21 +140,14 @@ Tests build fixture record directories and break one file at a time: each servic
 
 ## ADR-0121: Unslop Checks a Range's Added Lines for Generated-Text Tells
 
-Status: Accepted
+Status: Superseded by ADR-0150 in its code patterns, removed after M-59; the rest stands
 Date: 2026-12-16
 
-`python -m agent_tools unslop <base>..<head> [--repo R] [--rules all|a,b] [--json]` reads only the lines a range adds, with no model, and prints each hit as `file:line: rule: fix` and the line. It exits 0 with no hits, 1 with hits and 2 when the range cannot be read. It is report only: no precheck, pre-land or land step runs it.
+`python -m agent_tools unslop <base>..<head> [--repo R] [--json]` reads only the lines a range adds, with no model, and prints each hit as `file:line: rule: fix` and the line. It exits 0 with no hits, 1 with hits and 2 when the range cannot be read. It is report only: no precheck, pre-land or land step fails on it.
 
-- **Prose.** The words of generated prose and marketing copy are one list in `agent_tools/prose_tells.py`. The docs lint reads it (its output is unchanged), unslop reads it over the added lines of Markdown files and the range's commit messages (fenced blocks, code spans and quoted lines are skipped), and pr-watch reads it over each review body it posts: the hits go under `slop` in the review record, and the post is never refused, because a body quotes code.
-- **Code.** Five patterns, chosen by extension: Python through its tokens and syntax tree, C and C++ (`.c .cc .cpp .cxx .h .hh .hpp .hxx`) by regular expressions. A hit counts when any line of its span is added; a language without patterns gives none.
-  - `restating-comment`: a comment alone on its line, with no comment line beside it, whose content words (three letters or more, minus a short stop list) are two or more and all appear in the next line or are what its symbol says (`increment` and `+=`, `return` and `return`). A directive, a `trap:` line and a note with extra words are not hits.
-  - `swallowed-exception`: a bare `except`, `except Exception` or `BaseException` (also in a tuple) in Python, or `catch (...)` or `catch (std::exception)` in C++, whose body neither raises, nor logs or prints, nor uses the bound name.
-  - `debug-print`: `breakpoint()`, `pdb.set_trace()`, a `print` whose text opens with debug, here, hello, a bare number or similar, or holds an f-string `{x=}` (with an optional conversion or format spec; a label and a field such as `file={path}` does not count); in C++, `qDebug`, `OutputDebugString` and `cout`, `cerr` or `printf` of such a text.
-  - `todo-without-issue`: a TODO, FIXME, XXX or HACK note with no `#N`, issue or pull request URL, ticket key (`ABC-12`) or measurement number.
-  - `forwarding-wrapper`: an undecorated function whose body, after a docstring, is one call that passes its parameters unchanged and in order (`*args` and `**kwargs` included; at least one parameter); in C++, a one-call body with the same parameter names.
-- **The gate.** A pattern runs by default only when M-59 measured its false-hit rate on 50 merged Havne and 50 merged commits of this repository under 10%, with at least 10 hits labeled. `SHIPPED` in `agent_tools/unslop.py` lists those patterns by rule and language; `--rules` runs any rule in every language, `all` runs them all, and the prose words always run. A pattern that fails or has too few hits is rewritten and measured again under its own registration, never tuned on the sample that failed it.
-- **M-59's numbers** (hits in the 100 commits, of them false): Python `debug-print` 4, 4; Python `swallowed-exception` 1, 1; Python `forwarding-wrapper` 1, 1; C and C++ `swallowed-exception` 2, 2; C and C++ `forwarding-wrapper` 1, 0; no hit for `restating-comment` or `todo-without-issue` in either language, or for C and C++ `debug-print`. Every pattern has fewer than 10 labeled hits, so `SHIPPED` is empty and only the prose words run by default. The next step is a wider sample. Python `debug-print` reads only a real `{x=}` field, not a label before a field such as `file={path}`.
-- **Tests.** One table gives each pattern's hits and its near misses by language, a temporary repository checks that a line the range does not add is never read (a multi-line hit counts when any of its lines is added), commit messages, deleted files, the default against `--rules`, and the exit codes, and a review post's `slop` record is pinned; each was seen to fail with its code removed.
+- **Prose.** The added lines of Markdown files (evidence and licenses skipped, records read with their own rules) and each non-merge commit message in the range, through the shared prose rules (ADR-0150).
+- **Code patterns.** Five patterns in Python and C and C++ were measured on 100 merged commits ([M-59](measurements-55-60.md#m-59-unslops-code-patterns-on-merged-commits-false-hit-rate)): 9 hits, none with 10 labeled, so none ran by default, and the code is removed.
+- **Tests.** A temporary repository checks that a line the range does not add is never read, that code files, records, evidence and deleted files are skipped, a repository's own rules, the messages and the exit codes; each was seen to fail with its code removed.
 
 ## ADR-0123: A Rule-to-Enforcer Map Shows Which Rules Only Prose Holds
 

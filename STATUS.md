@@ -61,7 +61,7 @@ Each is registered in ADR-0002 with its prediction before any sample.
   C and C++ on the newest 50 merged commits of Havne and of this
   repository; kept at under 10% false hits with 10 or more hits labeled;
   recorded 2026-12-16 (ADR-0121): 9 hits, no pattern has 10, none kept,
-  the code patterns run with `--rules all`
+  the code patterns are removed (ADR-0150)
   ([M-59](docs/decisions/measurements-55-60.md#m-59-unslops-code-patterns-on-merged-commits-false-hit-rate)).
 - **58th:** an executable verifier (build, affected tests, one probe
   test by a worker) on this repository's 10 buggy heads and 10 clean

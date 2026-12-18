@@ -1,9 +1,9 @@
-"""The checks a repository without a CI workflow runs in its place: lanes.json precheck.checks, and unslop on the range."""
+"""The checks a repository without a CI workflow runs in its place (lanes.json precheck.checks, unslop on the range) and the prose check every repository gets."""
 
 import sys
 from typing import Callable, List, Optional
 
-from agent_tools import unslop
+from agent_tools import prose_check, prose_tells, unslop
 
 CHANGED = "{changed_py}"
 NO_TESTS = 5
@@ -50,13 +50,32 @@ def _lines(text: str, argv: List[str], code: int) -> List[str]:
     return head or [f"{argv[0]} exited {code} with no output"]
 
 
+def _warn(name: str, heads: List[str], body: List[str], make: Callable) -> object:
+    return make(name, "warn", heads + body[:12] + ([f"... {len(body) - 12} more lines"] if len(body) > 12 else []))
+
+
 def unslop_check(repo: str, base: str, head: str, make: Callable) -> Optional[object]:
-    """A warning listing the generated-text tells the range adds; None when it adds none or the range cannot be read."""
+    """A warning listing the generated-text tells the range adds to documents; None when it adds none or the range cannot be read."""
     try:
-        answer = unslop.find(repo, f"{base}..{head}")
+        answer = unslop.find(repo, f"{base}..{head}", messages=False)
     except unslop.UnslopError as exc:
         return make("unslop", "note", [f"not read: {exc}"])
     if not answer.hits:
         return None
-    heads, body = unslop.describe(answer)
-    return make("unslop", "warn", heads + body[:12] + ([f"... {len(body) - 12} more lines"] if len(body) > 12 else []))
+    return _warn("unslop", *unslop.describe(answer), make)
+
+
+def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Callable) -> Optional[object]:
+    """A warning, never a failure, listing the prose-rule findings in the range's commit messages and in the current
+    branch's pull request title and body; None when there are none or an input cannot be read."""
+    try:
+        extra = prose_tells.load_extra(repo)
+    except prose_tells.ProseError as exc:
+        return make("prose", "note", [f"not read: {exc}"])
+    code, out = run(["git", "--no-optional-locks", "-C", repo, *prose_check.log_args(base, head)], repo, None)
+    hits = prose_check.commit_hits(out, extra) if code == 0 else []
+    pull = prose_check.pull_text(run, repo)
+    hits += prose_check.pull_hits(pull[0], pull[1], extra) if pull else []
+    if not hits:
+        return None
+    return _warn("prose", *prose_check.describe(hits, f"{base[:12]}..{head[:12]}"), make)

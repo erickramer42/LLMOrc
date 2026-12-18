@@ -286,3 +286,15 @@ Every session loads text before its first turn: the agent doc and what it import
 - **Stable.** The sizes are file bytes and a command's stdout bytes, with no time or run state read by the tool, so two runs on one tree print the same lines; a command source is stable when its command is.
 
 Tests build a tree and pin the order, the total and the named estimate, a shared file counted once per role, each unread cause with its exit status, imports (a fence, a code span, a missing target, a cycle through a relative path), a skill's listing bytes, a command's stdout, each bad config and the project block as the default; the import cycle and the unnormalized relative path were seen to fail before the path was normalized.
+
+## ADR-0150: One Shared Prose-Rule Module Serves the Docs Lint, Unslop, Commit Messages, Pull Request Text and Posted Reviews
+
+Status: Accepted
+Date: 2026-12-18
+Supersedes: ADR-0121
+
+`agent_tools/prose_tells.py` holds the general prose rules once: marketing words, history wording, review labels, US spelling, the em dash, characters a US keyboard cannot type, and the Conventional Commits subject. The docs lint (local, untracked) overrides its own tables with these when the module has them and keeps its local tables otherwise. The rules that name tools, sessions, models, local files or paths, and personal data stay in that local lint, because tracked code must not hold them; a repository's own list extends the shared one (below). Model-facing text is never edited by it, and nothing here blocks beyond what the docs lint already blocks.
+- **Readers.** `unslop` reads a range's added Markdown lines with the doc rules (ADR-0121); `check_message` reads a commit message or pull request text (no history rule, since a message describes a change; a Conventional Commits subject with a verb for a commit and a title); `check_review` reads a review body pr-watch posts, skipping fences, quotes and code spans, and records the findings under `slop` in the review record; the post is never refused.
+- **Prose check.** `python -m agent_tools prose-check [--repo R] [--range base..head] [--pr N] [--title T] [--body-file F|-] [--json]` reports commit messages and a pull request's title and body and always exits 0 with findings, 2 when an input cannot be read, so a land script can call it without blocking. `precheck` adds a `prose` warning for the range's messages and the current branch's pull request (read through gh, absent when there is none) for every project; a warning never fails the run.
+- **Extension.** A repository's `prose_rules.json` adds rules (`pattern`, `name`, `fix`) and spelling allowances (`allow`) to the shared set and cannot remove one; a malformed file exits 2 and names the fix. Havne's own rules live there, not in a copy of the module.
+- **Tests.** Each rule family's hit and near miss, the record and evidence policies and quoted dashes, the extension file and its refusals, the command's inputs and exit codes, gh's text, precheck's warning and its cut, and the recorded review findings; each was seen to fail with its code removed.
