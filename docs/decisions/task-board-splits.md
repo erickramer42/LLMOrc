@@ -248,7 +248,11 @@ The row's why reads "the claim says <token> is missing from the change, but part
 has it". It applies to a concern only: a token in another part's added lines does not refute a
 blocker such as "the change adds no test for `candidate_line`", since the definition line matches
 too. A blocker stays held, and the same reason is kept on the record as `review.split_notes`
-(finding, file, quote, why) for the hand check. A read that is not split, and a claim whose token
+(finding, file, quote, why) for the hand check. The hand check sees it beside the blocker: the
+held row `pr-hand-check-waiting` lists carries it as `split_note`, and the line pr-watch tells
+the hand-check inbox adds `finding <n> (split read): <why>` for each blocker it names that has
+one, the reason verbatim. A blocker with no note shows nothing extra; the posted review and the
+judge are unchanged. A read that is not split, and a claim whose token
 is in no other part's file, change nothing.
 
 **What it leaves.** A claim of a producer that no part adds (the `HAVNE_CLI_DUMP_CANCEL_AT`

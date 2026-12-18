@@ -4,7 +4,7 @@ import json
 import os
 import socket
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from tasks import pipe_inbox, pr_actions, pr_hand_check, stop_writes
 from tasks.board import Board
@@ -114,16 +114,20 @@ def note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, 
     return f"noted: {text}"
 
 
-def hand_check(board: Board, project: str, number: int, head: str, findings: List[int]) -> str:
+def hand_check(board: Board, project: str, number: int, head: str, findings: List[int],
+               notes: Optional[Dict[int, str]] = None) -> str:
     """Tells hand_check_inbox's session once per blocker and head that the
     findings wait on a hand check there, the ones told before left out
-    (ADR-0106); the pass's line from note, or ""."""
+    (ADR-0106), each split-read reason (ADR-0137) after its finding; the
+    pass's line from note, or ""."""
     keys = {f: f"hand-check #{number} {head} finding {f}" for f in findings}
     new = [f for f in findings if not told(board, project, keys[f])]
     if not new:
         return ""
     text = (f"pr-watch {project}: #{number} {head[:8]} waits on a hand check of findings "
-            f"{', '.join(map(str, new))} (pr-hand-check-waiting)")
+            f"{', '.join(map(str, new))} (pr-hand-check-waiting)"
+            + "".join(f"; finding {f} (split read): {(notes or {})[f]}"
+                      for f in new if f in (notes or {})))
     return note(board, project, keys[new[0]], text, tuple(keys[f] for f in new[1:]),
                 hand_check_inbox)
 
@@ -131,7 +135,9 @@ def hand_check(board: Board, project: str, number: int, head: str, findings: Lis
 def hand_waiting(board: Board, project: str, number: int, head: str, waits: List[dict]) -> str:
     """The pass's line for blockers held for a hand check at head, with
     hand_check's line when it has one."""
-    told = hand_check(board, project, number, head, [b["finding"] for b in waits])
+    told = hand_check(board, project, number, head, [b["finding"] for b in waits],
+                      {b["finding"]: b[pr_hand_check.NOTE] for b in waits
+                       if b.get(pr_hand_check.NOTE)})
     return pr_hand_check.waiting_line(waits, head) + (f"; {told}" if told else "")
 
 
