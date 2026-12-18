@@ -276,7 +276,7 @@ Tests fake git, gh and the inboxes with one scripted runner: the order of two ch
 ## ADR-0145: A Session's Fixed Context Is Counted From Its Sources, With No Model
 
 Status: Proposed
-Date: 2026-12-18
+Date: 2026-12-17
 
 Every session loads text before its first turn: the agent doc and what it imports, the memory index, skill descriptions, tool schemas, the output style and hook output. Cutting that text is only measurable against a count that does not move between runs on the same tree, so the count is a command and not a reading of a transcript.
 
