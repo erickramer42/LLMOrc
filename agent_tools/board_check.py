@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from agent_tools import board_rows, lane_config, lane_status
+from agent_tools import board_rows, bounded, lane_config, lane_status
 
 DATE = re.compile(r"\((\d{4}-\d{2}-\d{2})")
 SUFFIX = re.compile(r"\s*\(.*\)$")
@@ -146,8 +146,12 @@ def _column_problems(lines: list[str], r: Rules) -> list[str]:
 
 
 def _git(root, args: list[str], run) -> int:
-    done = (run or subprocess.run)(["git", "--no-optional-locks", "-C", str(root), *args],
-                                   capture_output=True, check=False)
+    try:
+        done = (run or bounded.run)(["git", "--no-optional-locks", "-C", str(root), *args],
+                                    capture_output=True, check=False, timeout=bounded.GIT_SECS)
+    except subprocess.TimeoutExpired:
+        raise lane_status.LaneStatusError(
+            bounded.gave_no_answer(f"git {args[0]} in {root}", bounded.GIT_SECS, "git")) from None
     return done.returncode
 
 

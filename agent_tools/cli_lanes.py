@@ -57,7 +57,7 @@ def board_command(args) -> int:
         edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text)
         if args.apply or not (args.dry_run or edit.tracked):
             board_rows.write(edit)
-    except (lane_config.LaneConfigError, OSError, UnicodeDecodeError) as exc:
+    except (lane_config.LaneConfigError, lane_status.LaneStatusError, OSError, UnicodeDecodeError) as exc:
         what = "set the row" if args.board_command == "set-row" else f"{args.board_command} the board"
         print(f"cannot {what}: {exc}", file=sys.stderr)
         return 2

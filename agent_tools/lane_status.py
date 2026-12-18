@@ -120,7 +120,7 @@ def marked(repo, kind: str, spec: str, run=None):
             path.write_text(json.dumps({"pid": os.getpid(), "kind": kind, "range": spec,
                                         "started": datetime.now(timezone.utc).isoformat(timespec="seconds")}),
                             encoding="utf-8")
-    except OSError:
+    except (OSError, LaneStatusError):
         path = None
     try:
         yield
