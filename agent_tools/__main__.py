@@ -810,11 +810,12 @@ def precheck_command(args) -> int:
             def extra(r, spec, prior):
                 return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
         if args.pre_push:
+            client = push_notice.client_pid()
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
                                                        test_paths=test_paths, generated=generated,
                                                        checks=section.get("checks"), extra=extra)
-            push_notice.after(proj.name, repo, status, lines)
+            push_notice.after(proj.name, repo, status, lines, client)
             return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
         with lane_status.marked(repo, "range", spec):

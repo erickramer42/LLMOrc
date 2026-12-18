@@ -23,7 +23,6 @@ from tasks import pipe_inbox, pr_notify  # noqa: E402
 from tasks.board import Board  # noqa: E402
 
 SHA = "a" * 40
-ENV = {push_notice.CLIENT_ENV: "4242"}
 
 
 def git_says(code=0, out=f"feat/x\n{SHA}\n"):
@@ -54,13 +53,12 @@ class Case(unittest.TestCase):
         pipe_inbox.write_inbox(self.shared, {pipe_inbox.SOCKET_VAR: "pipe-project", pipe_inbox.TOKEN_VAR: "tok2"},
                                datetime.now())
 
-    def after(self, status=0, lines=(), env=ENV, alive=lambda pid: False, run=None):
+    def after(self, status=0, lines=(), client=4242, alive=lambda pid: False, run=None):
         def send(address, data):
             self.sent.append((address, json.loads(data.splitlines()[1])["message"]["content"]))
 
-        with mock.patch.object(pr_notify, "send", send), \
-                mock.patch.object(pr_notify, "inbox_file", lambda board, project: inbox):
-            return push_notice.after("llmorch", str(self.repo), status, list(lines), env=env, alive=alive,
+        with mock.patch.object(pr_notify, "send", send):
+            return push_notice.after("llmorch", str(self.repo), status, list(lines), client, alive=alive,
                                      home=self.home, board=self.board, run=run or git_says())
 
 
@@ -81,15 +79,14 @@ class After(Case):
         self.after(1, ["repo: x", "docs-lint: fail", "  bad link", "tidy: pass", "diff-coverage: fail"])
         self.assertIn("precheck refused (docs-lint, diff-coverage)", self.sent[0][1])
 
-    def test_a_running_client_and_a_hook_that_passed_no_pid_send_nothing(self):
+    def test_a_running_client_and_no_pid_send_nothing(self):
         self.lane_file()
-        for name, env, alive in (("running", ENV, lambda pid: True), ("no pid", {}, lambda pid: False),
-                                 ("not a number", {push_notice.CLIENT_ENV: "x"}, lambda pid: False)):
+        for name, client, alive in (("running", 4242, lambda pid: True), ("no pid", 0, lambda pid: False)):
             with self.subTest(name):
-                self.assertEqual(self.after(env=env, alive=alive), "")
+                self.assertEqual(self.after(client=client, alive=alive), "")
         self.assertEqual(self.sent, [])
 
-    def test_the_client_pid_checked_is_the_one_the_hook_passed(self):
+    def test_the_pid_checked_is_the_one_found(self):
         seen = []
         self.lane_file()
         self.after(alive=lambda pid: seen.append(pid) or True)
@@ -118,6 +115,59 @@ class After(Case):
         self.assertEqual(self.sent, [])
 
 
+class Client(unittest.TestCase):
+    TABLE = {10: (1, "shell-host.exe"), 20: (10, "bash.exe"), 30: (20, "C:\\Program Files\\Git\\cmd\\git.exe"),
+             40: (30, "git.exe"), 50: (40, "sh.exe"), 60: (50, "python.exe")}
+
+    def test_the_nearest_git_above_the_precheck_is_the_push_command(self):
+        self.assertEqual(push_notice.client_pid(self.TABLE, 60), 40)
+        self.assertEqual(push_notice.client_pid({**self.TABLE, 40: (30, "GIT")}, 60), 40)
+
+    def test_no_git_above_it_a_cycle_and_an_unknown_start_give_no_pid(self):
+        for name, table, start in (("none", {k: v for k, v in self.TABLE.items() if k not in (30, 40)}, 60),
+                                   ("only a helper", {1: (0, "init"), 2: (1, "git-remote-https.exe"), 3: (2, "python")}, 3),
+                                   ("cycle", {1: (2, "a"), 2: (1, "b")}, 1), ("unknown", self.TABLE, 999),
+                                   ("empty", {}, 5)):
+            with self.subTest(name):
+                self.assertEqual(push_notice.client_pid(table, start), 0)
+
+    def test_the_process_table_holds_this_process_under_its_parent(self):
+        table = push_notice.process_table()
+        if not table:
+            self.skipTest("no process reader on this platform")
+        self.assertEqual(table[os.getpid()][0], os.getppid())
+        self.assertIn("python", table[os.getpid()][1].lower())
+
+    def test_a_hook_run_by_a_real_git_push_finds_the_live_push_and_sends_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            remote, work, out = root / "remote.git", root / "work", root / "out.txt"
+            subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+            subprocess.run(["git", "init", "-q", str(work)], check=True)
+            script = root / "probe.py"
+            script.write_text(
+                "import sys\n"
+                f"sys.path.insert(0, {REPO_ROOT.as_posix()!r})\n"
+                "from agent_tools import lane_status, push_notice\n"
+                "pid = push_notice.client_pid()\n"
+                "sent = push_notice.after('p', '.', 0, [], pid, send=lambda *a, **k: 'SENT')\n"
+                f"open({out.as_posix()!r}, 'w').write(f'{{pid}} {{lane_status.alive(pid)}} {{sent!r}}')\n",
+                encoding="utf-8")
+            hook = work / ".git" / "hooks" / "pre-push"
+            hook.write_text(f'#!/bin/sh\n"{Path(sys.executable).as_posix()}" "{script.as_posix()}"\n',
+                            encoding="utf-8", newline="\n")
+            hook.chmod(0o755)
+            env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                   "GIT_COMMITTER_EMAIL": "t@t"}
+            for argv in (["git", "commit", "-q", "--allow-empty", "-m", "x"],
+                         ["git", "push", "-q", str(remote), "HEAD:refs/heads/x"]):
+                done = subprocess.run(argv, cwd=work, env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(done.returncode, 0, done.stderr)
+            pid, alive, sent = out.read_text(encoding="utf-8").split(" ", 2)
+            self.assertGreater(int(pid), 1)
+            self.assertEqual((alive, sent), ("True", "''"))
+
+
 class Wiring(Case):
     def run_main(self, status=0, write=None):
         out = mock.Mock()
@@ -126,16 +176,17 @@ class Wiring(Case):
         with mock.patch.object(cli.precheck, "checkout_here", return_value=str(self.repo)), \
                 mock.patch.object(precheck_hook, "pre_push", lambda *a, **k: (status, ["docs-lint: fail"])), \
                 mock.patch.object(precheck_hook, "main_stdin", lambda: []), \
+                mock.patch.object(cli.push_notice, "client_pid", return_value=77), \
                 mock.patch.object(cli.push_notice, "after") as after, \
                 mock.patch.object(cli, "_precheck_project", return_value=SimpleNamespace(root=self.repo, github="", name="llmorch")), \
                 mock.patch.object(cli.lane_config, "precheck", return_value={}), \
                 contextlib.redirect_stdout(out if write else io.StringIO()):
             return cli.main(["precheck", "--pre-push", "--project", "llmorch"]), after
 
-    def test_the_pre_push_run_tells_the_notice_its_result(self):
+    def test_the_pre_push_run_tells_the_notice_its_result_and_the_pid_found_first(self):
         status, after = self.run_main(1)
         self.assertEqual(status, 1)
-        after.assert_called_once_with("llmorch", str(self.repo), 1, ["docs-lint: fail"])
+        after.assert_called_once_with("llmorch", str(self.repo), 1, ["docs-lint: fail"], 77)
 
     def test_a_closed_output_does_not_change_the_exit_status(self):
         def closed(text):
@@ -143,26 +194,6 @@ class Wiring(Case):
 
         status, after = self.run_main(1, write=closed)
         self.assertEqual((status, after.call_count), (1, 1))
-
-
-class HookText(unittest.TestCase):
-    def test_the_hook_passes_the_push_commands_pid_to_the_precheck(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            tool = root / "tool" / "agent_tools"
-            tool.mkdir(parents=True)
-            for name in ("__init__", "precheck", "precheck_hook"):
-                (tool / f"{name}.py").write_text("", encoding="utf-8")
-            (tool / "__main__.py").write_text(
-                f"import os, sys\nopen(sys.argv[0] + '.pid', 'w').write(os.environ.get({push_notice.CLIENT_ENV!r}, 'unset'))\n",
-                encoding="utf-8")
-            (root / "pre-push").write_text(precheck_hook.hook_text("havne", (root / "tool").as_posix()),
-                                           encoding="utf-8", newline="\n")
-            env = {k: v for k, v in os.environ.items() if k != "LLMORC_DIR"}
-            done = subprocess.run(["sh", str(root / "pre-push"), "origin", "url"], input="", text=True,
-                                  capture_output=True, env=env, cwd=tmp, check=False)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertRegex((tool / "__main__.py.pid").read_text(encoding="utf-8"), r"^\d+$")
 
 
 if __name__ == "__main__":
