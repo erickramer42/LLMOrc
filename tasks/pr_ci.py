@@ -339,7 +339,7 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             keep.append(w)
             continue
         if verdict == RED and (infra_rerun.waiting(reran, chosen)
-                               or infra_rerun.try_rerun(gh, reran, chosen, save)):
+                               or infra_rerun.try_rerun(gh, reran, chosen, save, now)):
             keep.append(w)
             continue
         try:

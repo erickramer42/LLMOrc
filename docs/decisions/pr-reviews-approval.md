@@ -115,7 +115,14 @@ main is also told to the project's session.
 - **One infra rerun** (2026-12-14). A red commit whose failed jobs are all infra by agent_tools `ci`'s classifier has them
   rerun once for each run id: `rerun --failed`, the one GitHub write the watchers make. The id and attempt are saved in
   `reran` of `<name>.main_ci.json` first, so a restart never reruns twice. No line goes for it; its result goes when it
-  ends, red with `, after one infra rerun`.
+  ends, red with `, after one infra rerun`. Every failed job must be infra (a canceled, timed out or never started job,
+  a checkout or setup step, a network, apt or runner-shortage text, a dependency fetch that failed in CMake's FetchContent
+  populate step) or the roll-up of those, and one at least infra; a job that is real, other or whose log gh cannot read,
+  a run that was canceled as a whole and a run of more than 20 failed jobs are never rerun. A roll-up job whose log is
+  unreadable and finished under 10 minutes ago holds the decision: the waiter or the commit stays untold and the next pass
+  reads again; past that it is read as unreadable and the red goes. A project with `notify.ci_line` (ADR-0134) takes the
+  same rerun in its line hook, with the record in `<name>.ci_line.json`: the infra attempt tells nothing, and a red
+  attempt after the rerun reads `red (<conclusion>, after one infra rerun)`.
 - **Lane results are copied.** Each waiter's `CI <run ids> <branch>@<sha12>: ...` result (ADR-0013) that its own session
   took is also sent to the project's inbox as `for <inbox file name>: <result>`, unless that session is the project's
   inbox. A copy no pipe takes stays in `<name>.ci_runs.json` (the newest 50) and is retried on every pass.

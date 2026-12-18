@@ -234,6 +234,30 @@ class ResultTests(CiTestCase):
                 self.assertEqual(self.gh.reruns, [])
                 self.assertEqual(got, [f"sent: CI 11 dev@{SHA[:12]}: red: {', '.join(j['name'] for j in jobs)}"])
 
+    def test_a_roll_up_whose_log_is_not_yet_readable_waits_for_it_and_is_red_once_the_grace_passes(self):
+        cancelled = {"id": 501, "name": "win-build-prune", "status": "completed", "conclusion": "cancelled",
+                     "completed_at": "2026-12-04T12:00:20Z",
+                     "steps": [{"name": "Run actions/checkout", "conclusion": "cancelled"}]}
+        gate = {"id": 502, "name": "ci-result", "status": "completed", "conclusion": "failure",
+                "completed_at": "2026-12-04T12:00:30Z", "steps": [{"name": "Judge", "conclusion": "failure"}]}
+        rollup = "\n".join(["2026-12-04T12:00:30.0000000Z ##[group]Run python3 scripts/ci_result.py",
+                            "2026-12-04T12:00:30.0000000Z ##[endgroup]",
+                            "2026-12-04T12:00:31.0000000Z FAILED   win-build-prune: completed cancelled",
+                            "2026-12-04T12:00:32.0000000Z ##[error]Process completed with exit code 1."])
+        self.gh.runs, self.gh.jobs = [run(11, 1, conclusion="failure")], {11: [cancelled, gate]}
+        with self.subTest("readable in a later pass"):
+            self.wait()
+            self.assertEqual((self.poll(1), self.gh.reruns, self.sent, len(self.waiting())), ([], [], [], 1))
+            self.gh.logs = {502: rollup}
+            self.assertEqual((self.poll(2), self.gh.reruns, self.sent, len(self.waiting())), ([], [11], [], 1))
+        with self.subTest("never readable"):
+            self.setUp()
+            self.gh.runs, self.gh.jobs = [run(11, 1, conclusion="failure")], {11: [cancelled, gate]}
+            self.wait()
+            self.assertEqual((self.poll(1), self.gh.reruns), ([], []))
+            self.assertEqual(self.poll(15), [f"sent: CI 11 dev@{SHA[:12]}: red: win-build-prune, ci-result"])
+            self.assertEqual(self.gh.reruns, [])
+
     def test_a_failed_run_whose_jobs_were_all_canceled_is_told_once_and_red_when_it_repeats(self):
         def job(jid, name, conclusion):
             return {"id": jid, "name": name, "status": "completed", "conclusion": conclusion,

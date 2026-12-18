@@ -266,19 +266,19 @@ def unreported(decided: list, state: dict) -> List[int]:
     return list(range(min(1 if at is None else at, CATCH_UP) - 1, -1, -1))
 
 
-def _rerun(gh: GitHub, state: dict, decided: list, i: int, where: Path) -> bool:
+def _rerun(gh: GitHub, state: dict, decided: list, i: int, where: Path) -> str:
     """Reruns the failed jobs of decided[i] once when it is red on infrastructure alone and
-    counts it told, its result to come; whether it did."""
+    counts it told, its result to come; STARTED when it did, WAIT when a log is not yet readable."""
     sha, said, newest = decided[i]
 
     def save() -> None:
         pr_ci.write_file(where, json.dumps(state, indent=2, ensure_ascii=False))
 
-    if said != RED or not infra_rerun.try_rerun(gh, state.setdefault("reran", {}), newest, save):
-        return False
-    state.setdefault("rerun_wait", []).append(sha)
-    state["reported"], state["told"] = sha, RED
-    return True
+    got = infra_rerun.try_rerun(gh, state.setdefault("reran", {}), newest, save) if said == RED else ""
+    if got == infra_rerun.STARTED:
+        state.setdefault("rerun_wait", []).append(sha)
+        state["reported"], state["told"] = sha, RED
+    return got
 
 
 def _rerun_cancelled(gh: GitHub, state: dict, runs: List[dict], marked: List[dict], where: Path) -> None:
@@ -307,7 +307,12 @@ def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path], where
     lines = []
     for i in sorted(set(todo + held), reverse=True):
         sha, said, newest = decided[i]
-        if infra_rerun.waiting(reran, newest) or (i in todo and _rerun(gh, state, decided, i, where)):
+        if infra_rerun.waiting(reran, newest):
+            continue
+        got = _rerun(gh, state, decided, i, where) if i in todo else ""
+        if got == infra_rerun.WAIT:
+            break
+        if got:
             continue
         got, done = _commit(gh, state, decided, i, runs, inbox)
         lines += got
