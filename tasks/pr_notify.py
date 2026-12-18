@@ -66,16 +66,18 @@ def texts(token: str, contents: List[str]) -> bytes:
                     for line in lines)
 
 
+def _write(address: str, data: bytes, failed: List[BaseException]) -> None:
+    try:
+        stop_writes.check("notify send")
+        with open(address, "r+b") as pipe:
+            pipe.write(data)
+    except BaseException as exc:
+        failed.append(exc)
+
+
 def _write_pipe(address: str, data: bytes) -> None:
     failed: List[BaseException] = []
-
-    def write() -> None:
-        try:
-            with open(address, "r+b") as pipe:
-                pipe.write(data)
-        except BaseException as exc:
-            failed.append(exc)
-    worker = threading.Thread(target=write, daemon=True)
+    worker = threading.Thread(target=_write, args=(address, data, failed), daemon=True)
     worker.start()
     worker.join(CONNECT_TIMEOUT_S)
     if worker.is_alive():
