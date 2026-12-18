@@ -1,7 +1,7 @@
 """Generated-text and style tells in the lines a git range adds: Markdown files and commit messages, through the shared prose rules; no model."""
 
 from pathlib import PurePosixPath
-from typing import Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Dict, List, NamedTuple, Set, Tuple
 
 from agent_tools import affected, moves, prose_check, prose_tells, where
 from agent_tools.prose_check import Hit

@@ -125,6 +125,9 @@ class Extra(NamedTuple):
     allow: frozenset = frozenset()
 
 
+NO_EXTRA = Extra()
+
+
 def compiled(rules: Iterable[Tuple[str, str]]) -> List[Tuple["re.Pattern", str]]:
     return [(re.compile(rx) if name.startswith("old ") else re.compile(rx, re.IGNORECASE), name) for rx, name in rules]
 
@@ -249,7 +252,7 @@ def doc_rules(path: str, strict: bool = False) -> Optional[List[Tuple[str, str]]
     return HISTORY + (STRICT_HISTORY if strict else []) + REVIEW_LABELS + SLOP
 
 
-def check_markdown(text: str, path: str = "doc.md", extra: Extra = Extra(),
+def check_markdown(text: str, path: str = "doc.md", extra: Extra = NO_EXTRA,
                    lines: Optional[Set[int]] = None) -> List[Finding]:
     """The doc rules over a Markdown file's text, as the docs lint reads it: the rules on lines outside fences, quotes
     and code spans, and only the numbered lines when `lines` is given."""
@@ -275,7 +278,7 @@ def check_markdown(text: str, path: str = "doc.md", extra: Extra = Extra(),
     return out
 
 
-def check_message(text: str, subject: bool = True, git_comments: bool = True, extra: Extra = Extra()) -> List[Finding]:
+def check_message(text: str, subject: bool = True, git_comments: bool = True, extra: Extra = NO_EXTRA) -> List[Finding]:
     """The message rules over a commit message or a pull request's text; with `git_comments`, git's comment lines and
     everything below a scissors line are skipped; the first line must be a Conventional Commits subject when `subject`
     is set."""
@@ -296,7 +299,7 @@ def check_message(text: str, subject: bool = True, git_comments: bool = True, ex
     return out
 
 
-def check_review(text: str, extra: Extra = Extra()) -> List[Finding]:
+def check_review(text: str, extra: Extra = NO_EXTRA) -> List[Finding]:
     """The review rules over a posted review body, skipping fences, quotes and code spans."""
     chosen = compiled(REVIEW_RULES) + list(extra.rules)
     out: List[Finding] = []
