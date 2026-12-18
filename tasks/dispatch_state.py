@@ -105,7 +105,7 @@ def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S, alive: Callable[[in
                     path.unlink()
                 continue
             if time.monotonic() > deadline:
-                raise TimeoutError(f"{path} is held: another start is running; run again in a minute")
+                raise TimeoutError(f"{path} is held: another start is running; run again in a minute") from None
             time.sleep(0.2)
     try:
         yield

@@ -1,7 +1,6 @@
 """The dispatcher's end check, safety check, arming and disarming, fix route, runner and fill, with GitHub, git and the client faked."""
 
 import json
-import subprocess
 import sys
 import tempfile
 import unittest
