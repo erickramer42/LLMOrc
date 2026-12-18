@@ -16,8 +16,7 @@ for _p in (str(ROOT), str(Path(__file__).resolve().parent)):
 import main_pull  # noqa: E402
 
 from tasks import land_queue as lq  # noqa: E402
-from tasks import pipe_inbox  # noqa: E402
-from tasks import pr_notify  # noqa: E402
+from tasks import pipe_inbox, pr_notify  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.pr_github import PASSED_CHECKS  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
