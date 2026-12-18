@@ -3,12 +3,13 @@
 import json
 import re
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import lane_config, lane_status, owner
+from agent_tools import bounded, lane_config, lane_status, owner
 from agent_tools.logtext import shorten
 
 MAX_PULLS = 100
@@ -53,7 +54,9 @@ def open_pulls(github: str, run=None) -> list[dict]:
     args = ["gh", "pr", "list", "--repo", github, "--state", "open", "--limit", str(MAX_PULLS),
             "--json", "number,headRefName,statusCheckRollup"]
     try:
-        out = (run or subprocess.run)(args, capture_output=True, check=False)
+        out = (run or bounded.run)(args, capture_output=True, check=False, timeout=bounded.GH_SECS)
+    except subprocess.TimeoutExpired:
+        raise owner.OwnerError(bounded.gave_no_answer("gh pr list", bounded.GH_SECS, "gh")) from None
     except OSError as exc:
         raise owner.OwnerError(f"gh could not run: {exc}") from None
     if out.returncode != 0:
@@ -112,12 +115,16 @@ def _pull_of(status: lane_status.Status, by_branch: dict, by_number: dict, prima
     return None
 
 
-def _detail(proj, row: Row, run, now: float, is_alive, refs) -> Row:
-    if row.status.tree is None:
+def _detail(proj, row: Row, run, now: float, is_alive, refs, halted: threading.Event) -> Row:
+    if row.status.tree is None or halted.is_set():
         return row
-    lane_status.fill(proj, row.status, run, now, is_alive, refs, name_lock=False)
     path = row.status.tree.path
-    row.changes = changes(path, run)
+    try:
+        lane_status.fill(proj, row.status, run, now, is_alive, refs, name_lock=False)
+        row.changes = changes(path, run)
+    except lane_status.LaneStatusError:
+        halted.set()
+        raise
     row.queued = lane_status.place(lane_status.verify_dir(proj), path)
     folder = lane_status.configured_dir(proj, "log_dir", KEY_CHARS.sub("_", path))
     row.log_dir = folder.as_posix() if folder else ""
@@ -177,8 +184,10 @@ def read(proj, run=None, pulls=None, now: float | None = None, is_alive=lane_sta
     by_branch = {p["headRefName"]: p for p in found}
     groups, spare = _groups(proj, table, trees, {n: p["headRefName"] for n, p in by_number.items()}.get, run)
     refs = lane_status.read_refs(proj.root, run)
+    halted = threading.Event()
     with ThreadPoolExecutor(WORKERS) as pool:
-        list(pool.map(lambda r: _detail(proj, r, run, now, is_alive, refs), [r for g in groups for r in g] + spare))
+        list(pool.map(lambda r: _detail(proj, r, run, now, is_alive, refs, halted),
+                      [r for g in groups for r in g] + spare))
     answer.unnamed = len(spare)
     hours = float(lane_config.status(proj).get("quiet_hours", QUIET_HOURS))
     top = lane_status.trunk_name(proj.root, run)

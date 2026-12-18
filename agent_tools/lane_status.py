@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agent_tools import board_rows, lane_config, owner
+from agent_tools import board_rows, bounded, lane_config, owner
 
 MARKER = "agent_tools-precheck.json"
 LANE_FILE = "agent_tools-lane"
@@ -95,8 +95,10 @@ def age(secs: float) -> str:
 
 def _git(path, args: list[str], run=None) -> tuple[int, str]:
     try:
-        done = (run or subprocess.run)(["git", "--no-optional-locks", "-C", str(path), *args],
-                                       capture_output=True, check=False)
+        done = (run or bounded.run)(["git", "--no-optional-locks", "-C", str(path), *args],
+                                    capture_output=True, check=False, timeout=bounded.GIT_SECS)
+    except subprocess.TimeoutExpired:
+        raise LaneStatusError(bounded.gave_no_answer(f"git {args[0]} in {path}", bounded.GIT_SECS, "git")) from None
     except OSError:
         return 1, ""
     return done.returncode, (done.stdout or b"").decode("utf-8", "replace").strip()
@@ -118,7 +120,7 @@ def marked(repo, kind: str, spec: str, run=None):
             path.write_text(json.dumps({"pid": os.getpid(), "kind": kind, "range": spec,
                                         "started": datetime.now(timezone.utc).isoformat(timespec="seconds")}),
                             encoding="utf-8")
-    except OSError:
+    except (OSError, LaneStatusError):
         path = None
     try:
         yield

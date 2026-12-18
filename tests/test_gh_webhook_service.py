@@ -470,20 +470,22 @@ class CoverTests(ServiceCase):
     def test_ci_watch_tells_the_inbox_of_an_outage_once_while_the_fallback_runs(self):
         env = {"LLMORCH_RECORDS_DIR": str(self.tmp / "records"),
                "LLMORCH_PROJECTS_FILE": str(self.projects), "LLMORC_GH_TOKEN": "tok"}
-        self.fakes.now = datetime.now().astimezone() - timedelta(minutes=20)
         self.tick()
         self.fakes.last(svc.FORWARDER).code = 1
         self.tick(1)
-        self.sup._write(datetime.now().astimezone())
+        later = self.fakes.now + timedelta(minutes=20)
+        self.sup._write(later)
         lines = []
         for _ in range(2):
             out = io.StringIO()
             with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
+                    mock.patch.object(cli, "datetime", wraps=datetime) as clock, \
                     mock.patch.object(cli, "GitHub", lambda repo, tok: GitHub(repo, tok, run=self.gh)), \
                     mock.patch.object(pr_notify, "send", side_effect=self.send):
+                clock.now.return_value = later
                 cli.main(["ci-watch", "--project", "demo"])
             lines.append(json.loads(out.getvalue())["lines"])
-        self.assertIn("noted: gh webhook demo: the gh webhook forwarder has been down 1", lines[0][0])
+        self.assertIn("noted: gh webhook demo: the gh webhook forwarder has been down 20 minutes (since", lines[0][0])
         self.assertEqual([x for x in lines[1] if x.startswith("noted:")], [])
         self.assertEqual(len(self.sent), 1)
 
