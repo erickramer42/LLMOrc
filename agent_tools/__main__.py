@@ -83,6 +83,7 @@ from agent_tools.cli_lanes import (  # noqa: E402
 from agent_tools.cli_parser import build_parser  # noqa: E402
 from agent_tools.cli_prose import prose_check_command  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
+from agent_tools.weekly_cleanup import main as weekly_cleanup_command  # noqa: E402
 from tasks import pr_watch  # noqa: E402
 from tasks.board import Board, records_dir  # noqa: E402
 
@@ -904,7 +905,7 @@ def dispatch(args) -> int:
             "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
             "review": review_command,
             "affected": affected_command, "moves": moves_command, "unslop": unslop_command,
-            "prose-check": prose_check_command,
+            "prose-check": prose_check_command, "weekly-cleanup": weekly_cleanup_command,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command,

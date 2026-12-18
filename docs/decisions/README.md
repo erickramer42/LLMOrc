@@ -184,7 +184,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
-The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run, check a range's added lines for generated-text tells and check a measurement's registration.
+The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run, check a range's added lines for generated-text tells, check a measurement's registration and gather a project's weekly cleanup.
 
 - A Merge's Conflicts, Dry-Run (0047)
 - Pre-Land: Precheck Against the Trunk, Then the Merge's Conflicts Rebuilt (0113)
@@ -205,6 +205,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - Prose Rules Get Deterministic Checks Where Their Text Allows (0127)
 - A Router Picks the Reader per Class From Measured Cells, in Shadow (0128)
 - A Feature Index Is Read From a Ref by Rule, Never by a Model (0132)
+- A Weekly No-Model Cleanup Gathers a Project's Deterministic Findings Into One Branch and One Pull Request Body (0152)
 
 ## [Review Pipeline](review-pipeline.md)
 

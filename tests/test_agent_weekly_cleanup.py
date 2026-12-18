@@ -1,0 +1,203 @@
+"""agent_tools weekly-cleanup on a temp git project: the three finders, the mechanical fixes on one branch, the pull request body and each refusal (ADR-0152)."""
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import __main__ as cli  # noqa: E402
+from agent_tools import prose_tells, weekly_cleanup  # noqa: E402
+
+OLD_DATE = "2026-01-01T00:00:00"
+EM, LQ, RQ, DOTS, ARROW = (chr(c) for c in (0x2014, 0x201C, 0x201D, 0x2026, 0x2192))
+OLD_FILES = {"README.md": "# Doc\n", "scripts/real.py": "x = 1\n", "src/limits.py": 'MESSAGE = "retry limit reached"\n',
+             "tests/test_limits.py": 'EXPECTED = "retry limit reached" + "' + chr(0xE9) + '"\n'}
+README = "\r\n".join(["# Doc", f"She said {LQ}hi{RQ} and `{LQ}keep{RQ}` stays.", "A robust step.", f"Wait{EM}what.",
+                      "See `scripts/gone.py`.", f"Trailing{DOTS}{ARROW}", ""])
+RECENT_FILES = {"README.md": README, "src/limits.py": 'MESSAGE = "retry cap reached"\n'}
+TODAY = date.today().isoformat()
+BRANCH = f"cleanup/weekly/{TODAY}"
+
+
+def git(cwd, *args, when: str = "") -> str:
+    env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when} if when else None
+    done = subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", *args],
+                          capture_output=True, check=True, env=env)
+    return done.stdout.decode("utf-8", "replace").strip()
+
+
+def commit(root: Path, files: dict, message: str, when: str = "") -> str:
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(text.encode("utf-8"))
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", message, when=when)
+    return git(root, "rev-parse", "HEAD")
+
+
+class Project(unittest.TestCase):
+    entry = {"root": "proj", "worktrees": ".wt", "weekly_cleanup": {"trunk": "main"}, "doc_check": {"docs": ["*.md"]}}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.root = self.dir / "proj"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "main")
+        self.base = commit(self.root, OLD_FILES, "feat(x): start", OLD_DATE)
+        self.head = commit(self.root, RECENT_FILES, "feat(x): recent work")
+        self.configure(self.entry)
+
+    def configure(self, entry: dict):
+        (self.dir / "projects.json").write_text(json.dumps({"projects": {"p": entry}}), encoding="utf-8")
+        patch = mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(self.dir / "projects.json")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.dispatch(cli.parse(["weekly-cleanup", "p", *argv]))
+        return code, out.getvalue(), err.getvalue()
+
+    def worktrees(self) -> int:
+        return git(self.root, "worktree", "list").count("\n") + 1
+
+
+class FindingsTests(Project):
+    def test_a_dry_run_reports_each_finder_and_changes_nothing(self):
+        code, out, _ = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[:2], [
+            f"weekly-cleanup p {self.base[:12]}..{self.head[:12]} (7 days): 6 prose, 1 stale pins, 1 doc-check",
+            "dry run: --apply makes the branch"])
+        self.assertIn("### Prose rules (6)", out)
+        self.assertIn("`README.md:3` marketing or generated-prose word", out)
+        self.assertIn("### Stale pins (1)", out)
+        self.assertIn("tests/test_limits.py:1: old 'retry limit reached' is still here", out)
+        self.assertIn("### Doc check (1)", out)
+        self.assertIn("README.md:5: path: `scripts/gone.py`", out)
+        self.assertEqual((self.worktrees(), git(self.root, "rev-parse", "main"), git(self.root, "branch", "--list", "cleanup/*")),
+                         (1, self.head, ""))
+
+    def test_the_window_is_the_days_given(self):
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "feat(x): older", when="2026-06-01T00:00:00")
+        code, out, _ = self.run_cli("--days", "1")
+        self.assertEqual(code, 0)
+        self.assertIn(f"{git(self.root, 'rev-list', '-1', '--before=2026-06-02', 'main')[:12]}..", out)
+
+    def test_a_project_without_a_doc_check_block_skips_it_and_says_so(self):
+        self.configure({k: v for k, v in self.entry.items() if k != "doc_check"})
+        code, out, _ = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertIn("(doc check not configured)", out)
+        self.assertIn("Did not run: add a doc_check block", out)
+
+    def test_the_body_passes_the_message_rules_though_the_findings_hold_odd_characters(self):
+        _, out, _ = self.run_cli("--json")
+        text = json.loads(out)["body"]
+        self.assertIn("U+00E9", text)
+        self.assertEqual(prose_tells.check_message(text, subject=False, git_comments=False), [])
+
+    def test_a_long_list_is_cut_and_says_how_many_more(self):
+        many = "".join(f"A robust line {n}.\n" for n in range(weekly_cleanup.LIST_CAP + 5))
+        commit(self.root, {"more.md": many}, "docs(x): add lines")
+        _, out, _ = self.run_cli("--body-file", str(self.dir / "body.md"))
+        text = (self.dir / "body.md").read_text(encoding="utf-8")
+        self.assertIn(f"### Prose rules ({6 + weekly_cleanup.LIST_CAP + 5})", text)
+        self.assertIn(f"- ... {11} more: run the command with --json for each", text)
+        self.assertNotIn("Prose rules", out)
+
+
+class ApplyTests(Project):
+    def test_apply_commits_the_mechanical_fixes_on_a_branch_and_leaves_the_rest_for_the_body(self):
+        code, out, _ = self.run_cli("--apply", "--json")
+        data = json.loads(out)
+        wt = Path(data["worktree"])
+        self.assertEqual((code, data["branch"], data["fixed"]), (0, BRANCH, {"README.md": 2}))
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), data["sha"])
+        self.assertEqual(git(wt, "rev-parse", "HEAD~"), self.head)
+        self.assertEqual(git(wt, "log", "-1", "--format=%B"), weekly_cleanup.MESSAGE)
+        self.assertEqual(prose_tells.check_message(weekly_cleanup.MESSAGE), [])
+        self.assertEqual(git(self.root, "rev-parse", "main"), self.head)
+        text = (wt / "README.md").read_bytes().decode("utf-8")
+        self.assertEqual(text.split("\r\n")[1], f'She said "hi" and `{LQ}keep{RQ}` stays.')
+        self.assertEqual(text.split("\r\n")[5], f"Trailing...{ARROW}")
+        self.assertEqual(text.count("\r\n"), 6)
+        self.assertEqual(git(wt, "diff", "--name-only", "HEAD~", "HEAD"), "README.md")
+        self.assertIn("2 lines in 1 files", data["body"])
+        self.assertIn("### Prose rules (3)", data["body"])
+        self.assertNotIn("README.md:2", data["body"])
+
+    def test_apply_without_a_mechanical_fix_makes_no_branch_and_removes_its_worktree(self):
+        commit(self.root, {"README.md": "# Doc\nA robust step.\n"}, "docs(x): plain")
+        code, out, _ = self.run_cli("--apply")
+        self.assertEqual(code, 0)
+        self.assertIn("no branch: no finding had a mechanical fix", out)
+        self.assertIn("Nothing: no finding had a mechanical fix.", out)
+        self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
+
+    def test_a_branch_of_the_day_is_refused_and_leaves_no_worktree(self):
+        git(self.root, "branch", BRANCH)
+        code, _, err = self.run_cli("--apply")
+        self.assertEqual(code, 2)
+        self.assertIn(f"branch {BRANCH} exists", err)
+        self.assertIn("set weekly_cleanup.branch to another prefix", err)
+        self.assertEqual(self.worktrees(), 1)
+
+    def test_the_code_span_stays_when_a_line_has_both(self):
+        self.assertEqual(weekly_cleanup.mechanical(f"{LQ}a{RQ} `{LQ}b{RQ}` {DOTS}"), '"a" `' + LQ + "b" + RQ + '` ...')
+
+
+class RefusalTests(Project):
+    def refuses(self, entry: dict, *argv: str) -> str:
+        self.configure(entry)
+        code, out, err = self.run_cli(*argv)
+        self.assertEqual((code, out), (2, ""))
+        return err
+
+    def test_each_missing_or_bad_setting_is_refused_with_its_fix(self):
+        full = self.entry
+        cases = [("no block", {k: v for k, v in full.items() if k != "weekly_cleanup"}, "add \"weekly_cleanup\": {\"trunk\": \"origin/main\"}"),
+                 ("an empty block", {**full, "weekly_cleanup": {}}, "has no weekly_cleanup.trunk"),
+                 ("no worktrees folder", {k: v for k, v in full.items() if k != "worktrees"}, "add \"worktrees\": \"<folder>\""),
+                 ("an unknown key", {**full, "weekly_cleanup": {"trunk": "main", "since": 3}}, "takes only branch, days, trunk"),
+                 ("days of zero", {**full, "weekly_cleanup": {"trunk": "main", "days": 0}}, "whole number of days"),
+                 ("days as true", {**full, "weekly_cleanup": {"trunk": "main", "days": True}}, "whole number of days"),
+                 ("a bad branch prefix", {**full, "weekly_cleanup": {"trunk": "main", "branch": "a b"}}, "branch-name prefix"),
+                 ("a trunk that is no ref", {**full, "weekly_cleanup": {"trunk": "origin/main"}}, "run git fetch there, or fix weekly_cleanup.trunk")]
+        for name, entry, fix in cases:
+            with self.subTest(name):
+                self.assertIn(fix, self.refuses(entry))
+
+    def test_a_trunk_with_no_commit_older_than_the_window_is_refused(self):
+        self.assertIn("pass --days with a smaller number", self.refuses(self.entry, "--days", "100000"))
+
+    def test_a_leftover_worktree_is_refused(self):
+        (self.root / ".wt" / f"cleanup-{TODAY}").mkdir(parents=True)
+        (self.root / ".wt" / f"cleanup-{TODAY}" / "x").write_text("x", encoding="utf-8")
+        self.assertIn("remove a leftover worktree of that name", self.refuses(self.entry))
+
+    def test_an_unknown_project_is_refused(self):
+        self.configure(self.entry)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.dispatch(cli.parse(["weekly-cleanup", "nope"]))
+        self.assertEqual((code, out.getvalue()), (2, ""))
+        self.assertIn("no project 'nope'", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

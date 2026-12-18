@@ -7,6 +7,7 @@
       "rules_map": {"agent_doc": "AGENTS.md", "map": "docs/rules/rules-map.json"},
       "context_cost": {"shared": [{"name": "agent doc", "kind": "file", "path": "AGENTS.md", "imports": true}], "roles": {"lane": [{"name": "skills", "kind": "skills", "glob": ".claude/skills/*/SKILL.md"}], "coordinator": [{"name": "memory index", "kind": "file", "path": "~/.claude/memory/MEMORY.md"}]}},
       "rule_checks": "profiles/example/rule_checks.py",
+      "weekly_cleanup": {"trunk": "origin/main", "days": 7, "branch": "cleanup/weekly"},
       "roadmap": {"file": "docs/roadmap.json", "trunk": "origin/main"},
       "always": ["README.md", "docs/architecture.md"],
       "denylist": "local/denylist.txt",

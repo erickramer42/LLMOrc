@@ -1,6 +1,6 @@
 # Agent Tools: Merges, Fixes and Releases
 
-The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run, check a range's added lines for generated-text tells and check a measurement's registration.
+The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run, check a range's added lines for generated-text tells, check a measurement's registration and gather a project's weekly cleanup.
 
 ## ADR-0047: A Merge's Conflicts, Dry-Run
 
@@ -136,8 +136,6 @@ The review loop is several services (pr-watch, the worker pool, the tribunal wor
 - **Verdict.** A stale pr-watch or pool, or a reached cap, is a FAIL; every other problem is a WARN. Each problem line names the file to read and the fix. The last line is `OK`, or `WARN`/`FAIL` with the count. Exit status 0, 1 or 2 to match.
 - **Config.** A project's optional `health` block: `service_minutes` (by service; defaults 20, 20, 60, 20, 5, 30), `read_minutes`, `skip` (services not run here), `routes` and `mcp_http_url`. An unknown key or a bad value is refused.
 
-Tests build fixture record directories and break one file at a time: each service past its period, a failed pass and three in a row, a missing record, reads past the limit and held for a down route, the keeper STOP and its route, each budget stage, the holds, the config's overrides and refusals, and the exit codes; each was seen to fail with its code changed.
-
 ## ADR-0121: Unslop Checks a Range's Added Lines for Generated-Text Tells
 
 Status: Superseded by ADR-0150 in its code patterns, removed after M-59; the rest stands
@@ -159,8 +157,6 @@ An agent is told its rules in an agent doc and a rules folder, and nothing says 
 - **Check.** Exit 1 when a rule has no entry (or an entry with no enforcer), or a `prose` entry has no reason; each line names the rule's file and line and the entry to add. A broken enforcer and a map id that matches no rule are notes with their fix and do not fail the check. `list` prints every rule with its enforcer, `BROKEN` or `UNMAPPED`, the stale ids, and a count line: rules, enforced, prose, unmapped, prose without a reason, broken, stale.
 - **Seed.** LLM Orchestrator's map holds 16 enforced and 44 prose of 60 rules, from `comment_check.py`, `docs_lint.py`, `docs_size.py`, `adr_check.py` and the tests that pin fail-closed adjudication, the hedge check, the prompt fingerprint, the module boundaries and the model settings. Havne's map holds 9 enforced and 274 prose of 283 rules, from `source_rules.py`, `abi-check.sh`, `filelength_check.py`, `changelog.py`, `rules_check.py`, `vendored_check.py`, a gtest case and the CI workflow. Each prose entry names why no check holds it.
 
-Tests build a project with an agent doc, a rules folder and scripts, and cover what is a rule and what is not, the id's stability under markup and its change under words and file, each enforcer form present and gone (scripts, modules, programs, chains, Python and gtest names), each check failure and its fix line, the notes, the JSON, the config refusals and a malformed map; each was seen to fail with its code removed.
-
 ## ADR-0122: One Session-Start Check Before New Work
 
 Status: Accepted
@@ -176,8 +172,6 @@ A session that starts on stale state does the wrong work: a notes file that name
 - **Config.** The project's `lanes.json` `start` block, else `.agent_tools/start.json` in the worktree or else the main checkout. The file is git-ignored, since it names a project's own notes and projects; `.agent_tools/start.example.json` is the tracked template, and with neither found the command warns `no start config`. The keys: `notes`, `section`, `smoke`, `smoke_seconds`, `trunk`, `branch_prefixes`, `health_project`, `github`. The project is `--project`, else the `projects.json` entry whose root is this repository. A key left out skips its part; an unknown key or a bad value is refused naming the key.
 - **Verdict.** FAIL for a smoke failure; WARN for every other problem; the last line is `OK`, or `WARN`/`FAIL` with the count. Exit 0, 1 or 2 to match, and `--json` carries the same verdict and problems.
 
-Tests build temp git repositories: the branch, counts, changes and a linked worktree, a directory outside a repository, a missing trunk and failed fetch, each kind of stale claim beside a live one (a sha off the trunk or missing, a gone branch, a missing path, a pull request claimed open that is merged or the reverse, a number after "since", a path that is not a branch), a missing section and file, a failed `gh`, the main checkout's notes file and config, a missing config, each bad config key, the smoke's exit code and timeout, the health verdict capped at a WARN, and the text, JSON and exit code agreeing; each was seen to fail with its code changed.
-
 ## ADR-0124: The Open-Work List Is Data That Lanes Take and Finish and Cannot Reword
 
 Status: Accepted
@@ -191,8 +185,6 @@ A ranked queue in prose is an item an agent can reword, drop or reorder, and not
 - **Lock.** Every write takes a sibling `.lock` file made with exclusive create, writes through a temporary file and an atomic replace, and refreshes the snapshot. A lock older than two minutes is a dead holder's and is taken over; a live one makes a lane wait up to 15 seconds, then refuse.
 - **Check.** Exit 1 when two items share an id or a rank, a field has the wrong type, a state's fields disagree (an open item with a lane or sha, a doing item with no lane, a done item with no sha), or the file differs from its reference beyond a lane's own fields: an item vanished without being done, a title, rank, size, tags or detail changed, a done item changed, an item not in the reference. The reference is the file at `HEAD` when git tracks it, else the snapshot beside it (`<name>.snapshot.json`); with neither, the check fails and names `snapshot`. A done item may leave the file. A lane's `take` and `done` also run the check first and change nothing when it finds a problem, so a hand edit is never built on.
 - **Seed.** This repository's file holds the former Ranked queue of the local roadmap, 17 items with the details the markdown no longer carries; the markdown's section is one line naming the command.
-
-Tests build a temporary repository with a landed and an unlanded commit and cover the list order and filters, each take and done path and refusal, a sha the trunk does not hold, only the lane fields changing, two lanes taking at once, a live and a dead lock, each way a check fails (and a removed done item that does not), the committed and the snapshot reference, a hand-edited file refused by `take`, the coordinator gate, rank shifting, a configured trunk, the config refusals and broken files; each was seen to fail with its code removed.
 
 ## ADR-0126: Quality Grades per Area From Data Alone
 
@@ -208,8 +200,6 @@ A review loop that grades its own code by asking a model for a score grades what
 - **Grade.** `agent_tools/grades.json` (or `--config`) sets `window_days` (the default window, 30), `min_commits` and, for each of valid blockers, escapes and reverts per 100 commits and for churn lines, three bounds: the highest value that still earns A, B and C, and D above. An area's grade is its worst letter. An area under `min_commits` commits is `n/a` with the reason, and its counts still show. A bound is a starting value, not a calibrated one; changing it regrades the same data.
 - **Explain.** `--explain AREA` prints each metric's value, letter and bounds, then each blocker (record file, pull request, file, how it ended), each escape candidate (fix, pull request, paths) and each commit with its lines. `--json` carries the same trace.
 - **Nightly file.** `--write` stores the rows (no trace) as `grades/<project>.json` beside the records, replaced whole, for the router to read: `project`, `repo`, `ref`, `since`, `generated_utc`, `thresholds`, `approved_by_pool` and `areas`, each with `grade`, counts, `rates` and `letters`. The command refreshes `origin/<branch>` first unless `--no-fetch`, and says so when the fetch fails.
-
-Tests build a temp repository with a pull request, a fix, a revert and an older commit, and a records folder with a dropped and a refuted blocker; they cover each count landing in its area, the window, named areas against top folders, the bound edges, the worst-letter rule, `min_commits`, the config refusals, `explain`, the written file and the command's exit codes; each was seen to fail with its code changed.
 
 ## ADR-0125: A Doc Check Finds Claims the Code and Records No Longer Back
 
@@ -298,3 +288,12 @@ Supersedes: ADR-0121
 `agent_tools/prose_tells.py` holds the general prose rules once: marketing words, history wording, review labels, US spelling, the em dash, characters a US keyboard cannot type, and the Conventional Commits subject. The docs lint (local, untracked) overrides its own tables with these when the module has them and keeps its local tables otherwise. The rules that name tools, sessions, models, local files or paths, and personal data stay in that local lint, because tracked code must not hold them. Model-facing text is never edited by it, and nothing here blocks beyond what the docs lint already blocks.
 - **Readers.** `unslop` reads a range's added Markdown lines with the doc rules; `check_message` reads a commit message or pull request text (no history rule, since a message describes a change); `check_review` reads a review body pr-watch posts, skipping fences, quotes and code spans, and records the findings under `slop` in the review record, and the post is never refused. `python -m agent_tools prose-check [--repo R] [--range base..head] [--pr N] [--title T] [--body-file F|-] [--json]` reports commit messages and a pull request's title and body, exits 0 with findings and 2 when an input cannot be read, so a land script can call it; `precheck` adds a `prose` warning for the range's messages and the current branch's pull request (read through gh) for every project, and a warning never fails the run.
 - **Extension and tests.** A repository's `prose_rules.json` adds rules (`pattern`, `name`, `fix`) and spelling allowances (`allow`) and cannot remove one; a malformed file exits 2 and names the fix. Tests pin each rule family's hit and near miss, the record and evidence policies, the extension file, the command's inputs and exit codes, gh's text, precheck's warning and the recorded review findings; each was seen to fail with its code removed.
+
+## ADR-0152: A Weekly No-Model Cleanup Gathers a Project's Deterministic Findings Into One Branch and One Pull Request Body
+
+Status: Accepted
+Date: 2026-12-18
+
+`python -m agent_tools weekly-cleanup <project> [--days N] [--apply] [--body-file F] [--json]` reads a detached worktree of the project's trunk and runs the existing finders: `unslop`'s prose rules over the lines the last N days added, `stale_pins` over the same range, and `doc-check` over the whole tree. No new detector runs and no model. It prints a digest and the pull request body (`--body-file` writes it instead); it exits 0 whatever it finds and 2 when the project or checkout cannot be used.
+- **Settings.** The project's `weekly_cleanup` block takes `trunk` (required: the ref to read, such as `origin/main`), `days` (default 7) and `branch` (the prefix, default `cleanup/weekly`); the entry must name `worktrees`. A missing or bad setting, a trunk that is not a ref, a trunk with no commit older than the window, a branch or worktree of the day already there: each is a refusal whose message names the fix. A project with no `doc_check` block skips that finder and the body says so. Nothing is hard-coded to one project.
+- **Branch.** Only a character with one keyboard form (ellipsis, curly quotes, odd spaces, minus sign) is rewritten, on the lines the prose rule flagged and outside code spans, with line endings kept. `--apply` commits that on `<prefix>/<date>` in the kept worktree and prints the push command; it never pushes, never opens the pull request and never changes the main checkout's files or the trunk. With no such fix it makes no branch. Every other finding is judgment and goes to the body, each with its place, rule and fix, never the quoted line (a quoted tell would fail the body's own message rules). The body lists what is left after the commit, 40 rows per finder at most.
