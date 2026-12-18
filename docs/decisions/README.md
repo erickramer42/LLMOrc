@@ -22,6 +22,7 @@ How this repository records decisions, checks its comments and Markdown, lints i
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
 - A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
+- A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

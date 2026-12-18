@@ -233,7 +233,7 @@ class ImportTests(CoordCase):
                                  cwd=self.tmp)
         self.assertEqual(started.returncode, 0, started.stderr)
         baseline = set(json.loads(started.stdout.splitlines()[-1]))
-        for script in ("start_gate", "deny_commands", "state_check", "ci_inbox"):
+        for script in ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop"):
             with self.subTest(script):
                 path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / f"{script}.py"
                 done = subprocess.run([sys.executable, "-I", "-c", self.PROBE, str(path), *self.argv()], input="{}",
