@@ -1,6 +1,6 @@
 # Agent Tools: Pull Requests and CI
 
-The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list and a test's CI history, and the CI waiter a dispatched run registers. The commands use `gh` with GET requests only.
+The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list, a pull request's CI cost and a test's CI history, and the CI waiter a dispatched run registers. The commands use `gh` with GET requests only.
 
 ## ADR-0027: A Pull Request's Failing CI Jobs for Agents
 
@@ -237,3 +237,24 @@ A pull request sat red for hours on the diff-coverage job, which runs last in CI
 - **Havne.** `steps` both, `mode auto` since 2026-12-17 with `min_pairs` 10 and `max_false_alarms` 1; `build` is CI's core-sanitizers configure (Debug, `-fsanitize=address,undefined --coverage`, core only, CLI test seams) in `build-cov`, the affected cases, then `diff_cover.py gcov build-cov <report>`; `ci_jobs` maps `diff-coverage` to the job of that name. Linux GCC's gcov is the source CI's pull request judge reads, so a WSL pass is the same measure for the suites it ran.
 
 Tests pin the config checks and the lanes.json refusal, the auto window's edges, blocking at 10 pairs with 1 false alarm and staying `warn` at 9 pairs, at 2 false alarms, on a failed CI read and on an empty log, the two numbers read from the section, the log not read inside the window, only `diff-coverage` pairs counted, one `gh` read per sha with an unreadable cache ignored, the generated checks' strictness by mode, the lock's script with the affected regex and the judge's arguments, a judge failure and a judge that cannot start, a failed build's log tail, a run with no report, no judged file and no suite building nothing, a dirty tree and a failed copy as warnings, each mutation outcome, the mode applied to a failure and the log's outcomes, the report's agreements and misses, an empty log and an unreadable CI, the hook refusing on an extra failure, and the precheck command's wiring; each was seen failing with its code reverted.
+
+
+## ADR-0148: A Pull Request's CI Cost on One Read
+
+Status: Accepted
+Date: 2026-12-18
+
+A pull request's CI cost is spread over runs, jobs and review rounds: a red run at an old head, a run a push canceled, a job that waited for a runner, a head that was green long before anyone could merge it. `python -m agent_tools ci-cost <pr> [--repo OWNER/NAME | --project P] [--json]` reads those from GitHub with no model, and `--since DATE` summarizes the pull requests merged since.
+
+- **GitHub, read only.** The same `gh api -X GET` client as `ci` (ADR-0027, ADR-0049) and the same targets (ADR-0071): a number, `#N`, a pull request URL or a workflow run's id or URL; a sha is refused. Per pull request: its commits, the branch's workflow runs, each run's jobs (`filter=all`, so a rerun's jobs count) and timing, and its reviews. A call is made per run, so a pull request with many runs takes seconds; `--since` reads the newest `--limit` (default 20, at most 100) merged pull requests and says when more were left.
+- **Which runs.** A branch run that lists the pull request, or ran one of its commits (a push-event run before the pull request opened). Runs of other pull requests on a reused branch name are left out.
+- **Minutes.** Billable minutes come from the run's timing, per job rounded up to a minute, with no runner multiplier; a public repository's runs bill zero, so runtime minutes (each job's start to end, rounded up) are given beside them. Both are printed per workflow, with its four costliest jobs, and `--json` lists every job.
+- **Queue wait.** A job's wait is its creation to its start (to its end when it never started, as a canceled job); a run's is its slowest job's. The pull request's is the sum over its runs and the longest.
+- **Wasted runs.** Canceled runs, and superseded runs (any run at a head other than the pull request's final head), each with its count and runtime minutes. The two overlap when a push canceled a run.
+- **Red runs.** A completed run that neither passed nor was canceled, with its first failed job and that job's first non-passing step, and whether a later head superseded it.
+- **Review rounds.** The heads first run after the first non-pending review. The first push is the earliest of the pull request's creation and its runs.
+- **Merge-ready.** The time every workflow's newest run at the final head had passed, by the rule `prs` uses for the head's checks (ADR-0049: only a workflow's pull request runs decide where it has them), read as the last of those runs' update times, and its span from the first push. It is not ready when a workflow is running or red at the head, when no run exists, or, for an open pull request, when the project's board holds it (ADR-0049's hold); GitHub keeps no hold, so a merged pull request's is not read. Required-check settings are not read, so a passing nightly or dispatch run at the head counts like the rest.
+- **The summary.** The median of billable and runtime minutes, queue wait, canceled, superseded and red runs, review rounds and time to merge-ready over the pull requests (those with a value), and the five worst by billable then runtime minutes and by time to merge-ready.
+- **Exit status.** 0, or 2 when gh, the date or the target cannot answer, with the fix named.
+
+Tests pin the run filter, minutes from timing against runtime from the jobs, queue wait for a started and a never started job, the canceled and superseded counts, the red run's job and step, the review rounds, merge-ready for a pass, a red run, a running run, a hold and no run, the costliest-jobs cut, the merged listing's date edge, early stop and limit, the medians and the five worst, the JSON, GET-only calls and each refusal; each was seen failing with its code reverted.

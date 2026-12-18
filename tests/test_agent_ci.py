@@ -34,7 +34,7 @@ def fixture(name: str) -> bytes:
 def recorded_job(run: str, job_id: int) -> tuple[dict, list[str]]:
     jobs = json.loads(fixture(f"jobs_{run}.json"))["jobs"]
     job = next(j for j in jobs if j["id"] == job_id)
-    return job, [j["name"] for j in jobs if ci._failing(j) and j["id"] != job_id]
+    return job, [j["name"] for j in jobs if ci.failing(j) and j["id"] != job_id]
 
 
 class FakeGh:

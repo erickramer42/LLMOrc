@@ -72,6 +72,15 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                    help="also read the jobs of a red run a newer run superseded")
     g.add_argument("--errors", action="store_true",
                    help="each failed job's step and a few lines around its first error")
+    cc = sub.add_parser("ci-cost", help="A pull request's CI cost, or a summary of merged ones, through gh, read-only")
+    cc.add_argument("pr", nargs="?", help="a pull request as N, #N or its URL, or a workflow run's id or URL")
+    cc.add_argument("--since", help="summarize the pull requests merged since this local date (YYYY-MM-DD)")
+    cc.add_argument("--limit", type=int, default=20, help="with --since, the newest merged pull requests to read, "
+                                                           "1 to 100 (default 20)")
+    named = cc.add_mutually_exclusive_group()
+    named.add_argument("--repo", help="a checkout, or OWNER/NAME (default: a URL's, else here, "
+                                      "then the default project's)")
+    named.add_argument("--project", help="the projects.json project")
     fz = sub.add_parser("fuzz", help="A pull request's fuzz crash from CI's artifact, through gh, read-only")
     fz.add_argument("pr", help=ci.FORMS)
     fz.add_argument("--project", help="the projects.json project (default: the one with github)")

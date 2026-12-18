@@ -212,7 +212,7 @@ def locate_commit(ghs: list[Gh], tgt: Target) -> tuple[Gh, str, list[str]]:
                   "OWNER/NAME or --project NAME, or run from the project's checkout")
 
 
-def _failed_step(job: dict) -> str | None:
+def failed_step(job: dict) -> str | None:
     return next((s.get("name") for s in job.get("steps") or []
                  if s.get("conclusion") not in PASSED_CHECKS | {None}), None)
 
@@ -335,7 +335,7 @@ def read_kind(job: dict, text: str | None, other_failing: list[str]) -> str:
 
 
 def digest_job(job: dict, text: str | None, other_failing: list[str]) -> Job:
-    step = _failed_step(job)
+    step = failed_step(job)
     lines = clean_lines(text, markers=True) if text else []
     context = []
     if lines:
@@ -353,20 +353,20 @@ def digest_job(job: dict, text: str | None, other_failing: list[str]) -> Job:
                [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in ci_found.failing_lines(plain)])
 
 
-def _failing(job: dict) -> bool:
+def failing(job: dict) -> bool:
     return job.get("status") == "completed" and job.get("conclusion") not in PASSED_CHECKS
 
 
 def run_jobs(gh: Gh, run: dict) -> tuple[list[Job], int]:
     data = gh.json(f"actions/runs/{int(run['id'])}/jobs?per_page=100") or {}
-    failing = [j for j in data.get("jobs") or [] if _failing(j)]
-    names = [j.get("name") or "" for j in failing]
+    red = [j for j in data.get("jobs") or [] if failing(j)]
+    names = [j.get("name") or "" for j in red]
     out = []
-    for job in failing[:MAX_JOBS]:
+    for job in red[:MAX_JOBS]:
         raw = gh.get(f"actions/jobs/{int(job['id'])}/logs", log=True)
         text = raw.decode("utf-8", "replace") if raw else None
         out.append(digest_job(job, text, [n for n in names if n != job.get("name")]))
-    return out, max(0, len(failing) - MAX_JOBS)
+    return out, max(0, len(red) - MAX_JOBS)
 
 
 def _red(run: dict) -> bool:
