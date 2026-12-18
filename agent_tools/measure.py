@@ -292,7 +292,7 @@ def main(args) -> int:
             lines = [f"FAIL {p}" for p in found] + [f"{args.id}: {len(found)} problem(s)" if found else
                                                       f"{args.id}: OK (registered {payload['registered'][:10]}, "
                                                       f"{payload['file']})"]
-    except MeasureError as exc:
+    except (MeasureError, lane_status.LaneStatusError) as exc:
         print(f"cannot {args.action}: {exc}", file=sys.stderr)
         return 2
     if args.json:

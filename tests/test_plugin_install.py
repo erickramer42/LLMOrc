@@ -203,6 +203,23 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(self.snapshot(), before)
                 self.assertEqual(list((self.tmp / "profiles").iterdir()), [])
 
+    def test_a_name_whose_entry_points_nowhere_says_where_and_names_the_fix_and_a_real_clash_keeps_its_message(self):
+        for label, root in (("a copied file's relative root", "../gone/toy-repo"), ("another repo", "other")):
+            with self.subTest(label):
+                self.setUp()
+                _git_repo(self.tmp / "other")
+                self.projects.write_text(json.dumps({"projects": {"toy-repo": {"root": root}}}), encoding="utf-8")
+                (self.tmp / "profiles" / "toy-repo").mkdir()
+                with self.assertRaises(install.UsageError) as cm:
+                    self.install()
+                text = str(cm.exception)
+                if root == "other":
+                    self.assertIn("pick another name", text)
+                    continue
+                self.assertIn(f"resolves to {(self.tmp.parent / 'gone' / 'toy-repo').resolve()}, not {self.repo.resolve()}", text)
+                self.assertIn("use the real projects file", text)
+                self.assertNotIn("pick another name", text)
+
     def test_a_folder_outside_git_is_a_usage_error(self):
         plain = self.tmp / "plain"
         plain.mkdir()

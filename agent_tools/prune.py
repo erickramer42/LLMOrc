@@ -97,7 +97,10 @@ def _rows(proj) -> list[tuple[str, str]]:
 def _protected(root, trees: list[owner.Tree], pulls: list[dict], run) -> set[str]:
     kept = set(ALWAYS_KEPT) | {p["baseRefName"] for p in pulls}
     kept |= {t.branch for t in trees[:1] if t.branch}
-    top = lane_status.trunk_name(root, run)
+    try:
+        top = lane_status.trunk_name(root, run)
+    except lane_status.LaneStatusError as exc:
+        raise PruneError(str(exc)) from None
     if top:
         kept.add(top.removeprefix("origin/"))
     return kept
