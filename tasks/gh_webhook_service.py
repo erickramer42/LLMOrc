@@ -10,9 +10,10 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
-from tasks import gh_webhook, pr_ci, pr_notify, pr_review, pr_service
+from tasks import gh_webhook, pr_ci, pr_notify, pr_review, pr_service, stop_writes
 from tasks.board import Board, TaskError
 
 EVENTS = "workflow_run,check_suite,pull_request,pull_request_review,push"
@@ -23,6 +24,9 @@ STEADY = 120
 BEAT = 30
 TAIL = 1200
 STALE_HOOK = "Hook already exists on this repository"
+HOOK_NAME = "cli"
+HOOK_HOST = "webhook-forwarder.github.com"
+GH_TIMEOUT = 30
 DOWN_MINUTES = 15
 REPEAT_MINUTES = 10
 FALLBACK_MINUTES = 15
@@ -82,6 +86,40 @@ class Child:
     restarts: int = 0
     last_exit: Optional[int] = None
     since: Optional[datetime] = None
+    outage: Optional[datetime] = None
+
+
+def repo_of(argv: List[str]) -> str:
+    return next((a.split("=", 1)[1] for a in argv if a.startswith("--repo=")), "")
+
+
+def stale_hook_ids(hooks: object) -> List[int]:
+    """The ids of the hooks a gh webhook forward made: name cli, config.url on the forwarder's host, and no other."""
+    ids = []
+    for hook in hooks if isinstance(hooks, list) else []:
+        if not isinstance(hook, dict) or hook.get("name") != HOOK_NAME or type(hook.get("id")) is not int:
+            continue
+        url = (hook.get("config") or {}).get("url")
+        try:
+            host = urlsplit(url).hostname if isinstance(url, str) else None
+        except ValueError:
+            host = None
+        if host == HOOK_HOST:
+            ids.append(hook["id"])
+    return ids
+
+
+def forwarder_pids(listing: str, repo: str, own: int) -> List[int]:
+    """The ids of the gh webhook forward processes for the repository in a listing of `pid command line` rows."""
+    pids = []
+    for row in listing.splitlines():
+        head, _, line = row.strip().partition(" ")
+        words = line.split()
+        if not head.isdigit() or int(head) == own or "forward" not in words:
+            continue
+        if any("webhook" in w.lower() for w in words[:3]) and f"--repo={repo}".lower() in (w.lower() for w in words):
+            pids.append(int(head))
+    return pids
 
 
 class Supervisor:
@@ -91,9 +129,10 @@ class Supervisor:
     def __init__(self, children: List[Child], state: Path, log: Path, redact: List[str],
                  popen: Callable = subprocess.Popen,
                  now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
-                 job: Optional[Callable[[object], None]] = None):
+                 job: Optional[Callable[[object], None]] = None,
+                 run: Callable = subprocess.run):
         self.children, self.state, self.log, self.redact = children, state, log, redact
-        self.popen, self.now, self.job = popen, now, job
+        self.popen, self.now, self.job, self.sh = popen, now, job, run
         self.beat: Optional[datetime] = None
 
     def _say(self, now: datetime, line: str) -> None:
@@ -110,7 +149,7 @@ class Supervisor:
         if "Usage:" in lines:
             lines = lines[:len(lines) - lines[::-1].index("Usage:") - 1]
         tail = " | ".join(x.strip() for x in lines if x.strip())[-TAIL:]
-        repo = next((a.split("=", 1)[1] for a in child.argv if a.startswith("--repo=")), "")
+        repo = repo_of(child.argv)
         if repo and STALE_HOOK in tail:
             tail += (f" (a stale cli hook from an earlier forwarder holds {repo}: find its id with gh api repos/{repo}/hooks"
                      f" and delete it with gh api -X DELETE repos/{repo}/hooks/<id>)")
@@ -139,6 +178,7 @@ class Supervisor:
     def _down(self, child: Child, now: datetime, code: Optional[int], line: str) -> None:
         ran = (now - child.started).total_seconds() if child.started else 0
         child.failures = 0 if ran >= STEADY else child.failures
+        child.outage = now if ran >= STEADY or child.outage is None else child.outage
         delay = min(BACKOFF_FIRST * 2 ** child.failures, BACKOFF_MAX)
         child.failures += 1
         child.restarts += 1
@@ -146,7 +186,66 @@ class Supervisor:
         child.due, child.since = now + timedelta(seconds=delay), now
         tail = self._tail(child)
         self._say(now, f"{line}; restart in {delay}s" + (f": {tail}" if tail else ""))
+        if child.name == FORWARDER and STALE_HOOK in tail and self._clear_stale_hooks(child, now):
+            child.due = now
         self._write(now)
+
+    def _gh(self, child: Child, args: List[str]):
+        return self.sh([child.argv[0], *args], env=child.env, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=GH_TIMEOUT, stdin=subprocess.DEVNULL)
+
+    def _clear_stale_hooks(self, child: Child, now: datetime) -> bool:
+        """Deletes the repository's own stale forwarder hooks through gh with the forwarder's login (ADR-0085); True when one was deleted and the forwarder can start at once."""
+        repo = repo_of(child.argv)
+        if not repo:
+            return False
+        try:
+            stop_writes.check("webhook stale hook delete", repo=repo)
+            got = self._gh(child, ["api", f"repos/{repo}/hooks?per_page=100"])
+            if got.returncode:
+                raise OSError((got.stderr or got.stdout or "gh failed").strip()[:200])
+            ids = stale_hook_ids(json.loads(got.stdout or "[]"))
+            if not ids:
+                self._say(now, f"no stale {HOOK_NAME} hook on {repo} to delete")
+                return False
+            for hook in ids:
+                gone = self._gh(child, ["api", "-X", "DELETE", f"repos/{repo}/hooks/{hook}"])
+                if gone.returncode:
+                    raise OSError((gone.stderr or gone.stdout or "gh failed").strip()[:200])
+                self._say(now, f"deleted stale {HOOK_NAME} hook {hook} on {repo}; restart forwarder now")
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self._say(now, f"delete of the stale {HOOK_NAME} hook on {repo} failed, retried at the backoff: {exc}")
+            return False
+        return True
+
+    def end_orphans(self) -> None:
+        """Ends each gh webhook forward process for a repository of this supervisor's forwarders, left by a killed supervisor, before the first start."""
+        now = self.now()
+        for child in self.children:
+            repo = repo_of(child.argv) if child.name == FORWARDER else ""
+            if not repo:
+                continue
+            for pid in self._orphans(repo):
+                try:
+                    ended = self.sh(["taskkill", "/F", "/PID", str(pid)] if WINDOWS else ["kill", "-9", str(pid)],
+                                    capture_output=True, text=True, timeout=GH_TIMEOUT, stdin=subprocess.DEVNULL)
+                    said = "ended" if not ended.returncode else f"could not end ({(ended.stderr or ended.stdout).strip()[:120]})"
+                except (OSError, subprocess.SubprocessError) as exc:
+                    said = f"could not end ({exc})"
+                self._say(now, f"orphan forwarder pid {pid} for {repo} {said}")
+
+    def _orphans(self, repo: str) -> List[int]:
+        argv = (["powershell", "-NoProfile", "-Command",
+                 "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*forward*' } | "
+                 "ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"]
+                if WINDOWS else ["ps", "-eo", "pid=,args="])
+        try:
+            got = self.sh(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=GH_TIMEOUT, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as exc:
+            self._say(self.now(), f"process list for orphan forwarders failed: {exc}")
+            return []
+        return forwarder_pids(got.stdout or "", repo, os.getpid()) if not got.returncode else []
 
     def step(self) -> None:
         """Notices each exit and starts each child that is due; writes the state every BEAT seconds."""
@@ -155,6 +254,8 @@ class Supervisor:
             if child.proc is not None:
                 code = child.proc.poll()
                 if code is None:
+                    if child.outage and child.started and (now - child.started).total_seconds() >= STEADY:
+                        child.outage = None
                     continue
                 ran = int((now - child.started).total_seconds()) if child.started else 0
                 self._down(child, now, code, f"exit {child.name} code {code} after {ran}s")
@@ -166,7 +267,8 @@ class Supervisor:
     def _write(self, now: datetime) -> None:
         self.beat = now
         kids = {c.name: {"state": "up" if c.proc is not None else "down", "since": _stamp(c.since or now),
-                         "restarts": c.restarts, "last_exit": c.last_exit} for c in self.children}
+                         "restarts": c.restarts, "last_exit": c.last_exit,
+                         "outage": _stamp(c.outage) if c.outage else None} for c in self.children}
         self.state.parent.mkdir(parents=True, exist_ok=True)
         pr_ci.write_file(self.state, json.dumps({"supervisor": _stamp(now), "pid": os.getpid(),
                                                  "children": kids}, indent=2))
@@ -188,6 +290,7 @@ class Supervisor:
 
     def run(self, sleep: Callable[[float], None] = time.sleep) -> None:
         try:
+            self.end_orphans()
             while True:
                 self.step()
                 sleep(1.0)
@@ -239,8 +342,9 @@ def serve(board: Board, project: str, port: int) -> int:
     return 0
 
 
-def forwarder_problem(board: Board, project: str, now: datetime, minutes: float = DOWN_MINUTES) -> Optional[str]:
-    """Why the forwarder has been down more than the minutes, with the fix, else None; None when no supervisor ever ran."""
+def forwarder_outage(board: Board, project: str, now: datetime,
+                     minutes: float = DOWN_MINUTES) -> Optional[Tuple[str, str]]:
+    """The outage's key (its start) and why the forwarder has been down more than the minutes, with the fix, else None; None when no supervisor ever ran."""
     state = pr_ci.read_json(state_path(board, project))
     if not state:
         return None
@@ -248,17 +352,33 @@ def forwarder_problem(board: Board, project: str, now: datetime, minutes: float 
     try:
         beat = datetime.fromisoformat(str(state.get("supervisor")))
         fwd = (state.get("children") or {}).get(FORWARDER) or {}
-        went = datetime.fromisoformat(str(fwd.get("since")))
+        began = fwd.get("outage") or (fwd.get("since") if fwd.get("state") == "down" else None)
+        went = datetime.fromisoformat(str(began)) if began else None
     except ValueError:
-        return f"{state_path(board, project).name} is unreadable: delete it and run python -m tasks gh-webhook-service --project {project}"
+        return "unreadable", (f"{state_path(board, project).name} is unreadable: delete it and run "
+                              f"python -m tasks gh-webhook-service --project {project}")
     if now - beat > timedelta(minutes=minutes):
-        return (f"the webhook supervisor wrote nothing for {int((now - beat).total_seconds() // 60)} minutes "
-                f"(last at {_stamp(beat)}), so the gh webhook forwarder is down: start it with "
-                f"python -m tasks gh-webhook-service --project {project}")
-    if fwd.get("state") == "down" and now - went > timedelta(minutes=minutes):
-        return (f"the gh webhook forwarder has been down {int((now - went).total_seconds() // 60)} minutes "
-                f"(since {_stamp(went)}, last exit {fwd.get('last_exit')}); {where} says why")
+        return f"supervisor silent since {_stamp(beat)}", (
+            f"the webhook supervisor wrote nothing for {int((now - beat).total_seconds() // 60)} minutes "
+            f"(last at {_stamp(beat)}), so the gh webhook forwarder is down: start it with "
+            f"python -m tasks gh-webhook-service --project {project}")
+    if went is not None and now - went > timedelta(minutes=minutes):
+        return f"forwarder down since {_stamp(went)}", (
+            f"the gh webhook forwarder has been down {int((now - went).total_seconds() // 60)} minutes "
+            f"(since {_stamp(went)}, last exit {fwd.get('last_exit')}); {where} says why")
     return None
+
+
+def forwarder_problem(board: Board, project: str, now: datetime, minutes: float = DOWN_MINUTES) -> Optional[str]:
+    """Why the forwarder has been down more than the minutes, with the fix, else None; None when no supervisor ever ran."""
+    found = forwarder_outage(board, project, now, minutes)
+    return found[1] if found else None
+
+
+def tell_outage(board: Board, project: str, now: datetime) -> str:
+    """Tells the project's notify.inbox_file session once per outage that the forwarder is down (pr_notify.note); the pass's line, or "" when none was due."""
+    found = forwarder_outage(board, project, now)
+    return pr_notify.note(board, project, found[0], f"gh webhook {project}: {found[1]}") if found else ""
 
 
 def pass_path(board: Board, project: str) -> Path:

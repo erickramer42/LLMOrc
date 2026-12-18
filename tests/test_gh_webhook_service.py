@@ -70,6 +70,36 @@ class Fakes:
         return self.procs[name][-1]
 
 
+class Shell:
+    """The supervisor's gh, process list and kill calls: hooks as the repository lists them, rows as the process list shows them."""
+
+    def __init__(self):
+        self.hooks, self.rows, self.calls, self.fail = [], "", [], set()
+
+    def __call__(self, argv, **kw):
+        self.calls.append(argv)
+        out = subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[1:2] == ["api"] and "DELETE" in argv:
+            out.returncode = 1 if "delete" in self.fail else 0
+            out.stderr = "HTTP 403" if out.returncode else ""
+        elif argv[1:2] == ["api"]:
+            out.returncode = 1 if "list" in self.fail else 0
+            out.stdout, out.stderr = (json.dumps(self.hooks), "") if not out.returncode else ("", "HTTP 401")
+        elif argv[0] in ("ps", "powershell"):
+            out.stdout = self.rows
+        return out
+
+    def deleted(self):
+        return [a[-1] for a in self.calls if "DELETE" in a]
+
+    def ended(self):
+        return [a[-1] for a in self.calls if a[0] in ("taskkill", "kill")]
+
+
+def hook(ident, name="cli", url="https://webhook-forwarder.github.com/hook/abc"):
+    return {"id": ident, "name": name, "config": {"url": url}}
+
+
 class ServiceCase(MainCiTestCase):
 
     def setUp(self):
@@ -77,8 +107,9 @@ class ServiceCase(MainCiTestCase):
         self.fakes = Fakes()
         self.key = "k" * 64
         kids = svc.children(self.board, "demo", "o/demo", 8775, self.key, "gh")
+        self.sh = Shell()
         self.sup = svc.Supervisor(kids, svc.state_path(self.board, "demo"), svc.log_path(self.board, "demo"),
-                                  [self.key], self.fakes.popen, self.fakes.clock)
+                                  [self.key], self.fakes.popen, self.fakes.clock, run=self.sh)
 
     def tick(self, seconds=0):
         self.fakes.now += timedelta(seconds=seconds)
@@ -164,11 +195,76 @@ class SuperviseTests(ServiceCase):
         self.tick()
         self.fakes.last(svc.FORWARDER).code = 1
         self.tick(1)
+        exit_line = [x for x in self.log() if "exit forwarder" in x][-1]
         self.assertIn("restart in 5s: Error: error creating webhook: HTTP 422: Validation Failed "
                       "(https://api.github.com/repos/o/demo/hooks) | Hook already exists on this repository (a stale cli hook",
-                      self.log()[-1])
-        self.assertIn("gh api -X DELETE repos/o/demo/hooks/<id>", self.log()[-1])
-        self.assertNotIn("--url string", self.log()[-1])
+                      exit_line)
+        self.assertIn("gh api -X DELETE repos/o/demo/hooks/<id>", exit_line)
+        self.assertNotIn("--url string", exit_line)
+
+    def exits(self, said="Hook already exists on this repository\n"):
+        self.fakes.said[svc.FORWARDER] = said
+        self.tick()
+        self.fakes.last(svc.FORWARDER).code = 1
+        self.tick(1)
+
+    def test_a_422_deletes_the_repos_own_stale_cli_hook_then_restarts_the_forwarder_at_once(self):
+        self.sh.hooks = [hook(7), hook(8, "web"), hook(9, url="https://example.com/hook"),
+                         hook(10, url="https://webhook-forwarder.github.com.evil.test/x"),
+                         hook(11, url="https://other.github.com/hook"), hook("12")]
+        self.exits()
+        self.assertEqual(self.sh.deleted(), ["repos/o/demo/hooks/7"])
+        self.assertEqual(len(self.fakes.procs[svc.FORWARDER]), 2)
+        said = self.log()[-3:]
+        self.assertIn("exit forwarder", said[0])
+        self.assertIn("deleted stale cli hook 7 on o/demo; restart forwarder now", said[1])
+        self.assertIn("start forwarder", said[2])
+
+    def test_no_hook_but_the_stale_cli_one_is_deleted_and_the_forwarder_waits_its_backoff(self):
+        self.sh.hooks = [hook(8, "web"), hook(9, url="https://example.com/hook"), hook(10, "cli", "")]
+        self.exits()
+        self.assertEqual(self.sh.deleted(), [])
+        self.assertIn("no stale cli hook on o/demo to delete", self.log()[-1])
+        self.tick()
+        self.assertEqual(len(self.fakes.procs[svc.FORWARDER]), 1)
+        self.tick(5)
+        self.assertEqual(len(self.fakes.procs[svc.FORWARDER]), 2)
+
+    def test_a_failed_list_or_delete_is_logged_and_retried_at_the_backoff(self):
+        for failing in ("list", "delete"):
+            self.sh.hooks, self.sh.fail = [hook(7)], {failing}
+            self.exits()
+            before = len(self.fakes.procs[svc.FORWARDER])
+            self.assertIn("delete of the stale cli hook on o/demo failed, retried at the backoff: HTTP", self.log()[-1])
+            self.tick()
+            self.assertEqual(len(self.fakes.procs[svc.FORWARDER]), before)
+            self.tick(300)
+            self.assertEqual(len(self.fakes.procs[svc.FORWARDER]), before + 1)
+
+    def test_another_exit_never_touches_a_hook(self):
+        self.sh.hooks = [hook(7)]
+        self.exits("error: HTTP 401\n")
+        self.assertEqual(self.sh.calls, [])
+
+    def test_a_stopped_write_switch_keeps_the_hook(self):
+        self.sh.hooks = [hook(7)]
+        with mock.patch.object(svc.stop_writes, "check", side_effect=svc.stop_writes.WritesStopped("stopped")):
+            self.exits()
+        self.assertEqual(self.sh.calls, [])
+        self.assertIn("failed, retried at the backoff: stopped", self.log()[-1])
+
+    def test_the_start_ends_each_forward_process_for_its_own_repo_and_no_other(self):
+        self.sh.rows = "\n".join([
+            "4100 C:/gh/gh-webhook.exe forward --events=push --repo=o/demo --url=http://127.0.0.1:8775/ --secret=zzz",
+            "4101 gh webhook forward --events=push --repo=o/other --url=http://127.0.0.1:8776/",
+            "4102 gh webhook forward --events=push --repo=o/demo-two --url=http://127.0.0.1:8777/",
+            "4103 python run_tasks.py gh-webhook --project demo --port 8775",
+            "4104 gh webhook forward --events=push --repo=O/Demo --url=http://127.0.0.1:8778/",
+            f"{os.getpid()} gh webhook forward --repo=o/demo"])
+        self.sup.run(sleep=mock.Mock(side_effect=KeyboardInterrupt))
+        self.assertEqual(self.sh.ended(), ["4100", "4104"])
+        self.assertEqual(len([x for x in self.log() if "orphan forwarder pid" in x]), 2)
+        self.assertNotIn("zzz", "\n".join(self.log()))
 
     def test_the_delay_doubles_to_a_cap_and_a_steady_run_resets_it(self):
         delays = []
@@ -257,6 +353,44 @@ class HealthTests(ServiceCase):
         self.assertIn("supervisor wrote nothing for 16 minutes", got)
         self.assertIn("python -m tasks gh-webhook-service --project demo", got)
 
+    def flap(self, rounds):
+        for _ in range(rounds):
+            self.fakes.last(svc.FORWARDER).code = 1
+            self.tick(1)
+            self.tick(300)
+
+    def told(self):
+        with mock.patch.object(pr_notify, "send", side_effect=self.send):
+            return svc.tell_outage(self.board, "demo", self.fakes.now)
+
+    def test_a_forwarder_that_keeps_restarting_is_one_outage_and_the_alert_goes_once(self):
+        self.tick()
+        self.flap(2)
+        began = self.state()["children"]["forwarder"]["outage"]
+        self.assertEqual(self.told(), "")
+        self.flap(2)
+        self.assertEqual(self.state()["children"]["forwarder"]["outage"], began)
+        self.assertIn("noted: gh webhook demo: the gh webhook forwarder has been down 20 minutes", self.told())
+        self.flap(1)
+        self.assertEqual(self.told(), "")
+        self.assertEqual(len(self.sent), 1)
+        self.tick(svc.STEADY)
+        self.assertIsNone(self.state()["children"]["forwarder"]["outage"])
+        self.assertEqual(self.told(), "")
+        self.fakes.last(svc.FORWARDER).code = 1
+        self.tick(1)
+        self.tick(16 * 60)
+        self.assertIn("noted: gh webhook demo", self.told())
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_supervisor_that_went_silent_is_one_outage_told_once(self):
+        self.tick()
+        self.fakes.now += timedelta(minutes=16)
+        self.assertIn("supervisor wrote nothing for 16 minutes", self.told())
+        self.fakes.now += timedelta(minutes=5)
+        self.assertEqual(self.told(), "")
+        self.assertEqual(len(self.sent), 1)
+
     def test_pr_watch_health_reports_it(self):
         self.tick()
         self.fakes.last(svc.FORWARDER).code = 1
@@ -331,6 +465,27 @@ class CoverTests(ServiceCase):
         third = watch()
         self.assertGreater(third[2], first[2])
         self.assertNotIn("skipped", third[1])
+
+
+    def test_ci_watch_tells_the_inbox_of_an_outage_once_while_the_fallback_runs(self):
+        env = {"LLMORCH_RECORDS_DIR": str(self.tmp / "records"),
+               "LLMORCH_PROJECTS_FILE": str(self.projects), "LLMORC_GH_TOKEN": "tok"}
+        self.fakes.now = datetime.now().astimezone() - timedelta(minutes=20)
+        self.tick()
+        self.fakes.last(svc.FORWARDER).code = 1
+        self.tick(1)
+        self.sup._write(datetime.now().astimezone())
+        lines = []
+        for _ in range(2):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
+                    mock.patch.object(cli, "GitHub", lambda repo, tok: GitHub(repo, tok, run=self.gh)), \
+                    mock.patch.object(pr_notify, "send", side_effect=self.send):
+                cli.main(["ci-watch", "--project", "demo"])
+            lines.append(json.loads(out.getvalue())["lines"])
+        self.assertIn("noted: gh webhook demo: the gh webhook forwarder has been down 1", lines[0][0])
+        self.assertEqual([x for x in lines[1] if x.startswith("noted:")], [])
+        self.assertEqual(len(self.sent), 1)
 
 
 class InstallTests(unittest.TestCase):
