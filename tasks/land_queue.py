@@ -57,6 +57,9 @@ def waits_for(head: dict, branch: str, sha: str) -> bool:
     return branch == on and sha == head["want"]
 
 
-def pending(board: Board, project: str, branch: str, sha: str) -> bool:
-    rows = read(folder(board, project))["queue"]
-    return bool(rows) and waits_for(rows[0], branch, sha)
+def waiting(board: Board, project: str) -> bool:
+    return bool(read(folder(board, project))["queue"])
+
+
+def log_path(board: Board, project: str) -> Path:
+    return folder(board, project) / "land.log"

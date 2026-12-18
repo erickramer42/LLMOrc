@@ -1,7 +1,9 @@
-"""Hands a CI line to the land step (ADR-0144): runs scripts/land.py event when the line is the one the queue's head waits on; no model."""
+"""Hands a CI line to the land step (ADR-0144): starts scripts/land.py event detached while the queue has an entry, and never waits for it; no model."""
 
+import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -10,26 +12,41 @@ from tasks.board import Board
 from tasks.pr_github import GitHub
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "land.py"
-TIMEOUT_S = 900
-Exec = Callable[[List[str]], subprocess.CompletedProcess]
+Spawn = Callable[[List[str], Path], object]
 
 
-def _exec(args: List[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S)
+def _spawn(args: List[str], log: Path) -> object:
+    """Starts the command with its output appended to the log; the caller never waits for it."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    flags = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" \
+        else {"start_new_session": True}
+    with open(log, "a", encoding="utf-8") as out:
+        return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **flags)
 
 
-def fire(board: Board, project: str, github: Callable[[], GitHub], run: ci_line.Run, execute: Optional[Exec] = None) -> List[str]:
-    """The step's output lines for the run's line, or none when the queue's head does not wait on it."""
+def _note(log: Path, text: str) -> None:
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as out:
+        out.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} {text}\n")
+
+
+def fire(board: Board, project: str, github: Callable[[], GitHub], run: ci_line.Run,
+         spawn: Optional[Spawn] = None) -> List[str]:
+    """Starts the land step for the run's line when the queue has an entry; returns a line only when the start failed."""
     _, branch, sha, conclusion, _ = run
-    if not land_queue.pending(board, project, branch, sha):
+    if not land_queue.waiting(board, project):
         return []
+    log = land_queue.log_path(board, project)
     args = [sys.executable, str(SCRIPT), "event", "--project", project, "--conclusion", conclusion,
             "--line", ci_line.text(github, run), branch, sha]
     try:
-        done = (execute or _exec)(args)
+        _note(log, f"event {branch}@{sha[:12]} {conclusion}")
+        (spawn or _spawn)(args, log)
     except (OSError, subprocess.SubprocessError) as exc:
-        return [f"error: land event {branch}@{sha[:12]}: {exc}"]
-    lines = [x for x in (done.stdout or "").splitlines() if x.strip()]
-    if done.returncode != 0:
-        lines.append(f"error: land event {branch}@{sha[:12]} exited {done.returncode}")
-    return lines
+        text = f"land event {branch}@{sha[:12]} did not start: {exc}"
+        try:
+            _note(log, text)
+        except OSError:
+            pass
+        return [f"error: {text}"]
+    return []

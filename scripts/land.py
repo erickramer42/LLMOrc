@@ -85,12 +85,12 @@ class Lander:
         rows = self.out(["git", "ls-remote", "origin", f"refs/heads/{branch}"]).splitlines()
         return next((r.split()[0] for r in rows if r.endswith(f"\trefs/heads/{branch}")), "")
 
-    def ci_state(self, head: dict) -> Tuple[str, str]:
-        """(green, red or pending, detail) of the newest CI run at the head's want sha on its branch."""
-        rows = main_pull._json(self.run, ["gh", "run", "list", "--commit", head["want"], "--branch", head["branch"],
+    def ci_state(self, branch: str, want: str) -> Tuple[str, str]:
+        """(green, red or pending, detail) of the newest CI run at the sha on the branch."""
+        rows = main_pull._json(self.run, ["gh", "run", "list", "--commit", want, "--branch", branch,
                                           "--workflow", main_pull.WORKFLOW, "--json",
                                           "databaseId,status,conclusion,headSha", "--limit", "20"])
-        rows = [r for r in rows if r.get("headSha") == head["want"]]
+        rows = [r for r in rows if r.get("headSha") == want]
         if not rows:
             return "pending", "no run yet"
         newest = max(rows, key=lambda r: r["databaseId"])
@@ -143,6 +143,8 @@ class Lander:
         """Works the head as far as it goes; True when it is finished (landed or refused), False when it waits."""
         branch, want = head["branch"], head["want"]
         if head["stage"] == lq.DEV:
+            if known is None:
+                known, line = self.ci_state(lq.TRUNK, want)
             if known == "green":
                 summary = self.pull()
                 self.report(head, f"land: {branch}@{short(want)} landed on dev, main checkout pulled",
@@ -152,7 +154,7 @@ class Lander:
                 self.report(head, f"land: {branch}@{short(want)} is on dev and dev CI is red ({line}); the main checkout is not pulled")
                 return True
             return False
-        state, detail = (known, line) if known else self.ci_state(head)
+        state, detail = (known, line) if known else self.ci_state(branch, want)
         if state == "pending":
             return False
         if state == "red":
@@ -210,6 +212,8 @@ class Lander:
             queue = self.state["queue"]
             if queue and lq.waits_for(queue[0], branch, sha):
                 self.advance("green" if conclusion in PASSED_CHECKS else "red", line)
+            else:
+                self.advance()
         self.locked(work)
 
     def drop(self, branch: str) -> None:

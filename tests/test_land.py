@@ -204,6 +204,31 @@ class LandTests(LandCase):
         self.assertEqual(self.git.pushes(), [])
         self.assertEqual(self.git.pushes("refs/heads/feat/a"), ["e1".ljust(40, "e")])
 
+    def test_a_missed_ci_line_is_healed_by_the_next_event_of_any_branch(self):
+        self.git.runs[("feat/a", A)] = [row(1, None, "in_progress")]
+        self.check()
+        self.event("feat/other", C)
+        self.assert_nothing_landed()
+        self.git.runs[("feat/a", A)] = [row(1, "success")]
+        self.event("feat/other", C)
+        self.assertEqual(self.git.pushes(), [A])
+        self.assertEqual(self.queue()[0]["stage"], "dev")
+        self.event("feat/other", C)
+        self.assertEqual(self.pulled, [])
+        self.git.runs[("dev", A)] = [row(2, "success")]
+        self.event("feat/other", C)
+        self.assertEqual(self.pulled, [A])
+        self.assertEqual(self.queue(), [])
+
+    def test_a_missed_red_dev_run_is_reported_by_the_next_event_and_a_check_reads_it_too(self):
+        self.check()
+        self.event("feat/a", A)
+        self.git.runs[("dev", A)] = [row(2, "failure")]
+        self.check("feat/b", B, "llmorc3", "lane3.json")
+        self.assertEqual(self.pulled, [])
+        self.assertIn("dev CI is red", self.sent[0][1])
+        self.assertEqual([r["branch"] for r in self.queue()], ["feat/b"])
+
     def test_lane_inbox_is_remembered_and_a_lane_without_one_is_refused_naming_the_flag(self):
         rc, out = self.check(inbox=None)
         self.assertEqual(rc, 1)
@@ -333,26 +358,54 @@ class HookTests(LandCase):
     def run_of(self, branch="feat/a", sha=A, conclusion="success"):
         return (5, branch, sha, conclusion, 1)
 
-    def test_a_line_the_head_does_not_wait_on_starts_nothing(self):
+    def log(self):
+        where = land_queue.log_path(self.board, "demo")
+        return where.read_text(encoding="utf-8") if where.exists() else ""
+
+    def test_an_empty_queue_starts_nothing(self):
         calls = []
-        self.assertEqual(land_event.fire(self.board, "demo", None, self.run_of(), lambda a: calls.append(a)), [])
-        self.check()
-        self.assertEqual(land_event.fire(self.board, "demo", None, self.run_of("feat/b", B), lambda a: calls.append(a)), [])
+        self.assertEqual(land_event.fire(self.board, "demo", None, self.run_of(), lambda *a: calls.append(a)), [])
         self.assertEqual(calls, [])
 
-    def test_the_head_s_line_runs_the_step_and_its_output_is_the_webhook_lines(self):
+    def test_any_line_while_the_queue_has_an_entry_starts_the_step_and_never_waits_for_it(self):
         self.check()
+        started = mock.Mock()
+        for name in ("wait", "communicate", "poll"):
+            getattr(started, name).side_effect = AssertionError(f"fire called {name}")
         calls = []
 
-        def execute(args):
-            calls.append(args)
-            return done(out="land: x\n")
-        got = land_event.fire(self.board, "demo", None, self.run_of(), execute)
-        self.assertEqual(got, ["land: x"])
-        self.assertEqual(calls[0][2:4], ["event", "--project"])
-        self.assertEqual(calls[0][-2:], ["feat/a", A])
-        self.assertEqual(land_event.fire(self.board, "demo", None, self.run_of(), lambda a: done(rc=1)),
-                         [f"error: land event feat/a@{A[:12]} exited 1"])
+        def spawn(args, log):
+            calls.append((args, log))
+            return started
+        for run in (self.run_of(), self.run_of("feat/other", B)):
+            with self.subTest(run=run[1]):
+                self.assertEqual(land_event.fire(self.board, "demo", None, run, spawn), [])
+        self.assertEqual([c[0][2:4] for c in calls], [["event", "--project"]] * 2)
+        self.assertEqual(calls[0][0][-2:], ["feat/a", A])
+        self.assertEqual(calls[1][0][-2:], ["feat/other", B])
+        self.assertEqual(calls[0][1], land_queue.log_path(self.board, "demo"))
+        self.assertEqual(started.method_calls, [])
+
+    def test_a_start_that_fails_is_returned_and_recorded_in_the_land_log(self):
+        self.check()
+
+        def spawn(args, log):
+            raise FileNotFoundError(2, "python gone")
+        got = land_event.fire(self.board, "demo", None, self.run_of(), spawn)
+        self.assertEqual(len(got), 1)
+        self.assertIn(f"land event feat/a@{A[:12]} did not start", got[0])
+        self.assertIn("did not start", self.log())
+
+    def test_the_real_start_is_detached_and_appends_the_output_to_the_log(self):
+        self.check()
+        with mock.patch.object(land_event.subprocess, "Popen") as popen:
+            self.assertEqual(land_event.fire(self.board, "demo", None, self.run_of()), [])
+        kwargs = popen.call_args.kwargs
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["stderr"], subprocess.STDOUT)
+        self.assertTrue("start_new_session" in kwargs or "creationflags" in kwargs)
+        self.assertEqual(popen.call_args.args[0][2], "event")
+        self.assertIn(f"event feat/a@{A[:12]} success", self.log())
 
     def test_the_webhook_runs_the_land_event_after_the_ci_line(self):
         self.check()
