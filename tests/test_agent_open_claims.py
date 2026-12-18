@@ -15,7 +15,6 @@ if str(REPO_ROOT) not in sys.path:
 from agent_tools import ci, open_claims, precheck  # noqa: E402
 
 FIXTURES = REPO_ROOT / "docs" / "fixtures" / "agent_claims"
-HAVNE_DOCS_SIZE = REPO_ROOT.parent / "qttune" / "scripts" / "docs_size.py"
 MAIN = "a6a55bef246917875eaf7ce68228398d15572964"
 HEAD = "e" * 40
 
@@ -135,8 +134,11 @@ class DocsCapTest(unittest.TestCase):
         rule = open_claims.cap_rule(str(self.repo))
         self.assertEqual((rule.lines, rule.exempt), (300, ("third_party/",)))
         self.assertEqual(open_claims.cap_rule(str(REPO_ROOT)).lines, 300)
-        if HAVNE_DOCS_SIZE.is_file():
-            self.assertEqual(open_claims.cap_rule(str(HAVNE_DOCS_SIZE.parent.parent)).exempt, ("third_party/",))
+        (self.repo / "scripts" / "docs_size.py").write_text(
+            'LINES = 250\nEXEMPT = ("third_party/", "vendor/")\nRATCHET = {"docs/big.md": 400}\n', encoding="utf-8")
+        rule = open_claims.cap_rule(str(self.repo))
+        self.assertEqual((rule.lines, rule.exempt, rule.ratchet),
+                         (250, ("third_party/", "vendor/"), {"docs/big.md": 400}))
         (self.repo / "scripts" / "docs_size.py").write_text("FILES = 42\n", encoding="utf-8")
         with self.assertRaises(open_claims.ClaimsError):
             open_claims.cap_rule(str(self.repo))
