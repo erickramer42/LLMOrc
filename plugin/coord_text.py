@@ -32,9 +32,25 @@ LANDING = {
         "check_rule": "Review comes from the project's review path, not from you: read its result, and check the diff only for what it does not cover.",
         "land_rule": "The lane opens its pull request and arms auto-merge on it unless it is a safety pull request; you arm no merge, write no code and never edit a lane's branch. Send each red, held or conflicted pull request to the lane that owns it.",
         "lane_land_rule": "Open the pull request yourself and arm auto-merge on it unless it is a safety pull request. Fix your own red checks, review holds and conflicts; do not merge by hand.",
-        "lane_end_rule": "A task that opens or fixes a pull request ends when the pull request has merged (a safety pull request: when it is ready to merge, with green checks and no review hold). Its own red checks, review holds and conflicts stay in the task.",
+        "lane_end_rule": "A task that opens or fixes a pull request ends when the pull request is ready to merge: green checks, no review hold; it does not wait for the merge. Its own red checks, review holds and conflicts stay in the task.",
         "lane_status_rule": "Send {coordinator} one status line per push: the branch and commit, and whether checks are pending, green or red. Beyond that, send one only when you are blocked or have waited more than 15 minutes on something outside you, once per wait.",
     },
+}
+
+
+HAND_CHECK = {
+    "check_rule": "Hand-check every diff before it lands, whatever the project's review path reports: read the changed code and every changed doc claim against the code, and run the targeted checks the change calls for.",
+    "lane_land_note": " {coordinator} hand-checks every diff before it lands.",
+}
+
+HAND_CHECK_THEN_ARM = {
+    "land_rule": "The lane opens its pull request and arms auto-merge on it unless it is a safety pull request, but only after you reply that your hand-check of its diff is OK; send that reply when the diff passes, and never before. You write no code and never edit a lane's branch. Send each red, held or conflicted pull request to the lane that owns it.",
+    "lane_land_rule": "Open the pull request yourself and arm auto-merge on it unless it is a safety pull request, but only after {coordinator} replies that its hand-check of your diff is OK; until then leave it unarmed. Fix your own red checks, review holds and conflicts; do not merge by hand.",
+}
+
+ARMS_NON_SAFETY = {
+    "land_rule": "The lane opens its pull request and does not arm it. During your pull request sweep, arm auto-merge on each approved pull request that is not a safety pull request; you write no code and never edit a lane's branch. Send each red, held or conflicted pull request to the lane that owns it.",
+    "lane_land_rule": "Open the pull request yourself and do not arm its merge: {coordinator} arms auto-merge on an approved pull request that is not a safety pull request during its sweep. Fix your own red checks, review holds and conflicts; do not merge by hand.",
 }
 
 
@@ -71,12 +87,30 @@ def values(rule: CoordinationRule, board: str, scratch: Optional[str] = None) ->
     given = {"lane_prefix": rule.lane_prefix, "coordinator": rule.coordinator, "board": board,
              "report_lines": str(rule.report_lines)}
     given.update({k: v.replace("{coordinator}", rule.coordinator) for k, v in LANDING[rule.landing].items()})
+    given.update(knob_rules(rule, given))
     given.update(safety_rules(rule, given))
     given["drafts_rule"] = (f"Write no brief, note, plan or draft file, tracked or local, except in `{scratch}`; keep that folder pruned and delete a file when its task ends."
                             if scratch else "Write no brief, note, plan or draft file, tracked or local.")
     given["answer_rule"] = ("When the owner asks for an explanation or detail, give it in full; the terminal rule limits what you volunteer, never what you are asked."
                             if rule.explain_in_full else "When the owner asks a question, answer it first and briefly, then stop.")
     return given
+
+
+def knob_rules(rule: CoordinationRule, given: Dict[str, str]) -> Dict[str, str]:
+    """The coordinator knobs' rules, replacing the landing's: hand-checking every diff, and arming auto-merge on approved non-safety pull requests in the sweep."""
+    out = {}
+    lane = given["lane_land_rule"]
+    if rule.coordinator_arms_non_safety:
+        out["land_rule"], lane = ARMS_NON_SAFETY["land_rule"], ARMS_NON_SAFETY["lane_land_rule"]
+    if rule.coordinator_hand_check:
+        out["check_rule"] = HAND_CHECK["check_rule"]
+        if rule.landing == "merge_ready" and not rule.coordinator_arms_non_safety:
+            out["land_rule"], lane = HAND_CHECK_THEN_ARM["land_rule"], HAND_CHECK_THEN_ARM["lane_land_rule"]
+        elif rule.landing != "lane":
+            lane += HAND_CHECK["lane_land_note"]
+    if lane != given["lane_land_rule"]:
+        out["lane_land_rule"] = lane.replace("{coordinator}", rule.coordinator)
+    return out
 
 
 def safety_rules(rule: CoordinationRule, given: Dict[str, str]) -> Dict[str, str]:

@@ -121,7 +121,10 @@ class CoordinationRule(NamedTuple):
     variable read then, that gives the folder), safety_globs and
     safety_label (what marks a safety pull request: a changed file matching
     a glob, or the label) and explain_in_full (an asked-for explanation is
-    not cut short)."""
+    not cut short), coordinator_hand_check (the coordinator hand-checks every
+    diff before it lands) and coordinator_arms_non_safety (under merge_ready,
+    the coordinator arms auto-merge on approved non-safety pull requests in
+    its sweep and the lane does not)."""
     lane_prefix: str
     coordinator: str
     state_dir: Path
@@ -143,6 +146,8 @@ class CoordinationRule(NamedTuple):
     scratch_env: Optional[str] = None
     safety_globs: Tuple[str, ...] = ()
     safety_label: Optional[str] = None
+    coordinator_hand_check: bool = False
+    coordinator_arms_non_safety: bool = False
 
     def allows(self, rel: str) -> bool:
         return any(_glob(a).fullmatch(rel) for a in self.allowed)
@@ -840,11 +845,13 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     if entry is None:
         return None
     keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
-            "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label")
+            "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label",
+            "coordinator_hand_check", "coordinator_arms_non_safety")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
                            "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
-                           "scratch_dir and explain_in_full")
+                           "scratch_dir, explain_in_full, safety_globs, safety_label, coordinator_hand_check and "
+                           "coordinator_arms_non_safety")
     lines = entry.get("report_lines", 6)
     if isinstance(lines, bool) or not isinstance(lines, int) or lines < 1:
         raise ProjectError(f"project {name!r}: coordination.report_lines takes a whole number, 1 or more, "
@@ -878,7 +885,21 @@ def _coordination_text_options(entry: dict, name: str) -> dict:
                            "(the lane opens the pull request and arms auto-merge on a non-safety one)")
     if not isinstance(full, bool):
         raise ProjectError(f"project {name!r}: coordination.explain_in_full takes true or false")
-    return {"landing": landing, "explain_in_full": full, **_scratch_option(scratch, name), **_safety_options(entry, name)}
+    return {"landing": landing, "explain_in_full": full, **_scratch_option(scratch, name), **_safety_options(entry, name),
+            **_coordinator_knobs(entry, landing, name)}
+
+
+def _coordinator_knobs(entry: dict, landing: str, name: str) -> dict:
+    out = {}
+    for key in ("coordinator_hand_check", "coordinator_arms_non_safety"):
+        value = entry.get(key, False)
+        if not isinstance(value, bool):
+            raise ProjectError(f"project {name!r}: coordination.{key} takes true or false")
+        out[key] = value
+    if out["coordinator_arms_non_safety"] and landing != "merge_ready":
+        raise ProjectError(f"project {name!r}: coordination.coordinator_arms_non_safety takes true only with "
+                           "landing \"merge_ready\"; set landing to \"merge_ready\" or leave the knob out")
+    return out
 
 
 def _scratch_option(scratch, name: str) -> dict:

@@ -110,7 +110,10 @@ false-positive class has resisted every lever tried. Details:
 pip install -r requirements.txt
 python -m unittest discover -s tests      # no model needed
 python -m agent_tools ctest path/to/ctest.log
-python plugin install path/to/repo         # skills and MCP entry into another repository
+
+# from this checkout (plugin/ lives here, not in the target repository):
+python plugin install path/to/repo --adopt # skills, MCP entry, checks; --adopt takes over older skill files
+python plugin check path/to/repo           # proves the wiring, no model
 
 # with Ollama running and the models from config.py pulled:
 python orchestrator.py --proposal "Describe the change" --diff path/to/change.diff
