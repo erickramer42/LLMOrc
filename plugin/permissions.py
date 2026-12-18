@@ -1,7 +1,7 @@
 """Merges the base permissions into a client's settings.json: the plugin's commands and read-only git allowed, secret files unreadable; entries already there stay."""
 
 import copy
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from plugin import settings_hooks
 
@@ -18,12 +18,23 @@ def _list(data: dict, key: str) -> List[str]:
     return found
 
 
-def merge(data: dict, llmorch: str) -> Tuple[dict, Dict[str, List[str]]]:
-    """The settings with each wanted rule present, and the rules added under allow and deny; no rule is removed or reordered."""
+def _allow(llmorch: str, absolute: Optional[str]) -> List[str]:
+    forms = [llmorch] if absolute is None or absolute == llmorch else [llmorch, absolute]
+    out: List[str] = []
+    for rule in ALLOW:
+        for made in [rule.replace("{llmorch}", f) for f in forms] if "{llmorch}" in rule else [rule]:
+            if made not in out:
+                out.append(made)
+    return out
+
+
+def merge(data: dict, llmorch: str, absolute: Optional[str] = None) -> Tuple[dict, Dict[str, List[str]]]:
+    """The settings with each wanted rule present, and the rules added under allow and deny; no rule is removed or reordered.
+    The agent_tools rule is written for llmorch (relative to the target) and, when given, for absolute (a forward-slash path)."""
     if not isinstance(data.get("permissions", {}), dict):
         raise settings_hooks.SettingsError("settings permissions must be an object; fix it, then rerun")
     out, added = copy.deepcopy(data), {}
-    for key, wanted in (("allow", [r.replace("{llmorch}", llmorch) for r in ALLOW]), ("deny", list(DENY))):
+    for key, wanted in (("allow", _allow(llmorch, absolute)), ("deny", list(DENY))):
         have = _list(data, key)
         added[key] = [r for r in wanted if r not in have]
         if added[key]:
