@@ -19,6 +19,7 @@ from tasks.projects import REPO_ROOT, CoordinationRule, ProjectError, load_proje
 PLUGIN_DIR = Path(__file__).resolve().parent
 MANIFEST = PLUGIN_DIR / "plugin.json"
 GIT_TIMEOUT_S = 60
+SKILL_MARKER = "Installed by `python plugin install`; a rerun replaces edits to this file."
 
 
 class InstallError(ValueError):
@@ -149,9 +150,9 @@ def planned_files(spec: dict, root: Path, llmorch: str, project: str, names: Opt
     """Each skill file's target path and rendered text, in the folders of the chosen clients."""
     out = {}
     for skill in spec["skills"]:
-        text = render((PLUGIN_DIR / skill["source"]).read_text(encoding="utf-8"), llmorch, project, state)
+        text = render((PLUGIN_DIR / skill["source"]).read_text(encoding="utf-8"), llmorch, project, state).rstrip("\n")
         for folder in skills_dirs(spec, names):
-            out[root / folder / skill["name"] / "SKILL.md"] = text
+            out[root / folder / skill["name"] / "SKILL.md"] = f"{text}\n\n{SKILL_MARKER}\n"
     return out
 
 
@@ -183,17 +184,30 @@ def _write(path: Path, text: str) -> None:
         f.write(text)
 
 
-def _place(files: Dict[Path, str], root: Path) -> Dict[str, List[str]]:
-    done: Dict[str, List[str]] = {"created": [], "unchanged": [], "kept": []}
+def _place(files: Dict[Path, str], root: Path, adopt: bool = False) -> Dict[str, List[str]]:
+    """Writes each file that is missing or that the plugin wrote (it holds the marker line) and differs; keeps any
+    other, unless adopt rewrites it with the marker (the files are the plugin's own skill paths)."""
+    done: Dict[str, List[str]] = {"created": [], "updated": [], "adopted": [], "unchanged": [], "kept": []}
     for path, text in files.items():
         rel = path.relative_to(root).as_posix()
-        if not path.exists():
+        have = path.read_text(encoding="utf-8", errors="replace") if path.exists() else None
+        state = ("created" if have is None else "unchanged" if have == text
+                 else "updated" if SKILL_MARKER in have else "adopted" if adopt else "kept")
+        if state in ("created", "updated", "adopted"):
             _write(path, text)
-            done["created"].append(rel)
-        else:
-            same = path.read_text(encoding="utf-8", errors="replace") == text
-            done["unchanged" if same else "kept"].append(rel)
+        done[state].append(rel)
     return done
+
+
+def stale_skills(root: Path, spec: dict, project: str, names: List[str]) -> Tuple[List[str], List[str]]:
+    """The skill files at the plugin's paths that differ from its copy now: (marked, unmarked)."""
+    planned = planned_files(spec, root, _relative(REPO_ROOT, root), project, names, repo_state(root))
+    marked, unmarked = [], []
+    for path, text in planned.items():
+        have = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else text
+        if have != text:
+            (marked if SKILL_MARKER in have else unmarked).append(_rel(root, path))
+    return marked, unmarked
 
 
 def _profile(root: Path, name: Optional[str], projects_file: Path, profiles_dir: Optional[Path],
@@ -273,9 +287,10 @@ def _rel(root: Path, path: Path) -> str:
 def install(repo: str, name: Optional[str] = None, projects_file: Optional[Path] = None,
             profiles_dir: Optional[Path] = None, client_names: Optional[List[str]] = None,
             commit: bool = False, local_review: bool = True, apply: bool = False,
-            user_attribution_off: bool = False, user_settings: Optional[Path] = None) -> dict:
+            user_attribution_off: bool = False, user_settings: Optional[Path] = None, adopt: bool = False) -> dict:
     """Names the repository in projects.json (drafting its profile when no entry names it), then
-    writes each skill and each client's MCP entry that is missing; keeps every file and entry that exists.
+    writes each skill and each client's MCP entry that is missing; refreshes a skill file it wrote (marked) that differs;
+    keeps every other file and entry that exists, except that adopt rewrites an unmarked file at a skill path of its own.
     Without commit the written paths go into .git/info/exclude, so nothing shows in git status; with apply a
     commit-msg hook refusing attribution trailers is written, an existing one kept and run first (ADR-0119)."""
     root = git_root(repo)
@@ -292,7 +307,7 @@ def install(repo: str, name: Optional[str] = None, projects_file: Optional[Path]
     plans = _client_plans(spec, root, names, mcp_entry(spec, llmorch, project, projects_file))
     state = repo_state(root)
     placed = planned_files(spec, root, llmorch, project, names, state)
-    files = _place(placed, root)
+    files = _place(placed, root, adopt)
     for path, text, _ in plans.values():
         if text is not None:
             _write(path, text)
@@ -304,10 +319,14 @@ def install(repo: str, name: Optional[str] = None, projects_file: Optional[Path]
     attribution = _user_apply(user) if user else None
     return {"repo": root.as_posix(), "project": project, "projects_file": projects_file.as_posix(),
             **entry, "mode": "commit" if commit else "local", "remote": state.remote, "trunk": state.base,
-            "workflow": state.workflow, "skills": files, "mcp": mcp, **extras, "exclude": hidden,
+            "workflow": state.workflow, "skills": files, **_kept_note(files), "mcp": mcp, **extras, "exclude": hidden,
             "commit_msg_hook": _hook_answer(hook, apply),
             **({"user_attribution": attribution} if attribution else {}),
             "next": next_step(project, llmorch, entry.get("edit") or [])}
+
+
+def _kept_note(files: Dict[str, List[str]]) -> dict:
+    return {"skills_note": "kept: a skill file without the marker line is the repository's own; rerun install --adopt to rewrite it with the marker"} if files["kept"] else {}
 
 
 def user_settings_path() -> Path:
