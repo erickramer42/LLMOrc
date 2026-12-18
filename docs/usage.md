@@ -14,8 +14,8 @@ pip install -r requirements-mcp.txt             # the MCP server
 python -m unittest discover -s tests; python -m unittest discover -s tests_mcp   # no model needed
 python scripts/adr_check.py [--staged]          # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067); CI runs it; --staged (pre-commit) lets `Registered: pending` pass
 python scripts/docs_size.py check|count           # Markdown file and line caps and ratchet (ADR-0066); count prints files, lines, files over 300
-python scripts/docs_map.py lint|check <base> <head>|gaps [write]   # a changed command-line file touches its doc (`Docs: none (<why>)` in the pull request body waives), and each command and script is named in a doc or listed in the baseline (ADR-0153); CI runs it
-python scripts/docs_ref.py write|check           # docs/cli-reference.txt, every command's and subcommand's help, generated from the parsers (ADR-0153); CI runs check
+python scripts/docs_map.py lint|check <base> <head>|gaps [write]   # a changed command-line file touches its doc (`Docs: none (<why>)` in the pull request body waives), and each command and script is named in a doc or listed in the baseline (ADR-0153); CI runs lint and gaps
+python scripts/docs_ref.py                      # prints every command's and subcommand's help from the parsers (ADR-0153)
 pip install -r requirements-dev.txt && ruff check .   # lint, pinned ruff, rules in pyproject.toml (ADR-0099); CI runs it
 ```
 

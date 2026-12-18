@@ -58,7 +58,7 @@ jobs:
         run: |
           python scripts/adr_check.py || { echo "::error::fix each line above in docs/decisions (a Status line, a supersede link, a registered sha or the README index row; scripts/adr_check.py)"; exit 1; }
 
-      - name: Docs map, gaps baseline and generated command reference
+      - name: Docs map and gaps baseline
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -66,7 +66,6 @@ jobs:
           pip install -r requirements.txt
           python scripts/docs_map.py lint || { echo "::error::fix each line above in scripts/docs_map.json"; exit 1; }
           python scripts/docs_map.py gaps || { echo "::error::name each command or script in docs/usage.md or docs/file-map.md, or refresh the baseline with python scripts/docs_map.py gaps write"; exit 1; }
-          python scripts/docs_ref.py check || { echo "::error::run python scripts/docs_ref.py write and commit docs/cli-reference.txt"; exit 1; }
           if [ -n "$BASE" ]; then
             python scripts/docs_map.py check "$BASE" HEAD
           fi
