@@ -218,6 +218,15 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                           "prose entry with no reason")
     rm.add_argument("action", nargs="?", choices=("list", "check"), default="list")
     rm.add_argument("--project", help="the projects.json project (default: the one with github)")
+    cc = sub.add_parser("context-cost", help="The bytes and estimated tokens a session loads before its first turn, per role "
+                                              "and source, biggest first, then the total; a source it cannot read is "
+                                              "unread, never zero; no model")
+    cc.add_argument("--project", help="the projects.json project whose context_cost block sets the sources "
+                                      "(default: the one with github)")
+    cc.add_argument("--config", metavar="FILE", help="a JSON file with the same object instead of the project's block")
+    cc.add_argument("--root", help="the folder relative paths start from (default: the project's root, with --config "
+                                   "the current folder)")
+    cc.add_argument("--role", help="one role only (default: every role in the config)")
     rc = sub.add_parser("rule-check", help="A deterministic check for a rule the agent docs only state in prose, run "
                                            "on a checkout with no model: list names them, all runs each, exit 1 "
                                            "on a finding (each line names the fix)")
