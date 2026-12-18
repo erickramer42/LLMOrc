@@ -71,6 +71,16 @@ def existing_entry(projects: dict, root: Path, projects_file: Path) -> Optional[
     return None
 
 
+def _stray_root(projects: dict, name: str, projects_file: Path) -> Optional[Path]:
+    """Where entry `name` points when that folder does not exist (a copied projects file), else None."""
+    entry = projects.get(name)
+    where = entry.get("root") if isinstance(entry, dict) else None
+    if not isinstance(where, str):
+        return None
+    target = (projects_file.parent / where).resolve()
+    return None if target.is_dir() else target
+
+
 def default_name(root: Path) -> str:
     name = re.sub(r"[^a-z0-9_-]+", "-", root.name.lower()).strip("-_")[:40]
     if not profile_init.NAME.fullmatch(name):
@@ -218,6 +228,10 @@ def _profile(root: Path, name: Optional[str], projects_file: Path, profiles_dir:
     if found:
         return found, {"entry": "unchanged"}
     name = name or default_name(root)
+    stray = _stray_root(projects, name, projects_file)
+    if stray is not None:
+        raise UsageError(f"{projects_file} names {name!r} with a root that resolves to {stray}, not {root}: "
+                         f"use the real projects file (LLMORCH_PROJECTS_FILE) or correct that root")
     try:
         made = profile_init.init(str(root), name, profiles_dir=profiles_dir, projects_file=projects_file,
                                  local_review=local_review)
