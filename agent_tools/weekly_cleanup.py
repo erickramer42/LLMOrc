@@ -150,6 +150,8 @@ def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str]) -> 
         proj.git("add", "--", *files, cwd=wt)
         proj.git("commit", "-q", "-m", MESSAGE, cwd=wt, timeout=COMMIT_TIMEOUT_S)
     except ProjectError as exc:
+        proj.git("checkout", "-q", "--detach", cwd=wt)
+        proj.git("branch", "-D", branch)
         raise CleanupError(f"the cleanup commit failed ({exc}): set git user.name and user.email in {proj.root}, "
                            f"or fix what its commit hooks report") from None
     return branch, proj.git("rev-parse", "HEAD", cwd=wt).strip()

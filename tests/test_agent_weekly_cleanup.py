@@ -163,7 +163,9 @@ class ApplyTests(Project):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("the cleanup commit failed", err)
         self.assertIn("set git user.name and user.email", err)
-        self.assertEqual(self.worktrees(), 1)
+        self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
+        hook.unlink()
+        self.assertEqual(self.run_cli("--apply")[0], 0)
 
     def test_a_branch_of_the_day_is_refused_and_leaves_no_worktree(self):
         git(self.root, "branch", BRANCH)
