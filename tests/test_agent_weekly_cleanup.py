@@ -56,6 +56,8 @@ class Project(unittest.TestCase):
         self.root = self.dir / "proj"
         self.root.mkdir()
         git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "config", "user.name", "t")
+        git(self.root, "config", "user.email", "t@t")
         self.base = commit(self.root, OLD_FILES, "feat(x): start", OLD_DATE)
         self.head = commit(self.root, RECENT_FILES, "feat(x): recent work")
         self.configure(self.entry)
@@ -126,7 +128,8 @@ class FindingsTests(Project):
 
 class ApplyTests(Project):
     def test_apply_commits_the_mechanical_fixes_on_a_branch_and_leaves_the_rest_for_the_body(self):
-        code, out, _ = self.run_cli("--apply", "--json")
+        code, out, err = self.run_cli("--apply", "--json")
+        self.assertEqual((code, err), (0, ""))
         data = json.loads(out)
         wt = Path(data["worktree"])
         self.assertEqual((code, data["branch"], data["fixed"]), (0, BRANCH, {"README.md": 2}))
@@ -151,6 +154,16 @@ class ApplyTests(Project):
         self.assertIn("no branch: no finding had a mechanical fix", out)
         self.assertIn("Nothing: no finding had a mechanical fix.", out)
         self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
+
+    def test_a_failing_commit_is_refused_with_the_fix_and_leaves_no_worktree(self):
+        hook = self.root / ".git" / "hooks" / "pre-commit"
+        hook.write_bytes(b"#!/bin/sh\necho hook says no\nexit 1\n")
+        hook.chmod(0o755)
+        code, out, err = self.run_cli("--apply")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("the cleanup commit failed", err)
+        self.assertIn("set git user.name and user.email", err)
+        self.assertEqual(self.worktrees(), 1)
 
     def test_a_branch_of_the_day_is_refused_and_leaves_no_worktree(self):
         git(self.root, "branch", BRANCH)

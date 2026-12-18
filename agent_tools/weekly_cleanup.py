@@ -146,8 +146,12 @@ def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str]) -> 
         proj.git("checkout", "-q", "-b", branch, cwd=wt)
     except ProjectError:
         raise CleanupError(f"branch {branch} exists in {proj.root}: delete it or set weekly_cleanup.branch to another prefix") from None
-    proj.git("add", "--", *files, cwd=wt)
-    proj.git("commit", "-q", "-m", MESSAGE, cwd=wt, timeout=COMMIT_TIMEOUT_S)
+    try:
+        proj.git("add", "--", *files, cwd=wt)
+        proj.git("commit", "-q", "-m", MESSAGE, cwd=wt, timeout=COMMIT_TIMEOUT_S)
+    except ProjectError as exc:
+        raise CleanupError(f"the cleanup commit failed ({exc}): set git user.name and user.email in {proj.root}, "
+                           f"or fix what its commit hooks report") from None
     return branch, proj.git("rev-parse", "HEAD", cwd=wt).strip()
 
 
