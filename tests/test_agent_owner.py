@@ -111,7 +111,7 @@ class Case(unittest.TestCase):
     def run_owner(self, *argv, fake=None):
         fake = fake or Fake()
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(owner.subprocess, "run", fake), contextlib.redirect_stdout(out), \
+        with mock.patch.object(owner.bounded, "run", fake), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
             status = cli.main(["owner", *(argv or ("254",)), "--project", "havne"])
         return status, out.getvalue(), err.getvalue(), fake

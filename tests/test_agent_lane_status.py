@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import lane_status, lanes, owner, precheck_hook  # noqa: E402
+from agent_tools import bounded, lane_status, lanes, owner, precheck_hook  # noqa: E402
 
 DATE = "2026-12-13T10:00:00+00:00"
 STAMP = int(datetime.fromisoformat(DATE).timestamp())
@@ -529,6 +529,30 @@ class CommandTest(Case):
         status, out, _ = self.lanes_call(failing)
         self.assertEqual(status, 0)
         self.assertIn("; pull requests not read (gh pr list failed: HTTP 502); ", out.splitlines()[0])
+
+    @staticmethod
+    def hangs_on(word: str):
+        def run(args, **kw):
+            if word not in args:
+                return subprocess.run(args, **{k: v for k, v in kw.items() if k != "timeout"})
+            if kw.get("timeout") is None:
+                raise AssertionError(f"{' '.join(args[:4])} was started with no timeout and would hang")
+            raise subprocess.TimeoutExpired(args, kw["timeout"])
+        return run
+
+    def test_a_git_call_that_never_returns_is_stopped_and_the_refusal_names_it_and_the_fix(self):
+        with mock.patch.object(bounded, "run", self.hangs_on("status")):
+            status, out, err = self.lanes_call(mock.Mock(return_value=[]))
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("cannot read the lanes: git status in ", err)
+        self.assertIn(f" gave no answer in {bounded.GIT_SECS} s and was stopped: wait for the disk to go idle", err)
+
+    def test_a_gh_pr_list_that_never_returns_is_stopped_and_named(self):
+        with mock.patch.object(bounded, "run", self.hangs_on("gh")):
+            with self.assertRaises(owner.OwnerError) as caught:
+                lanes.open_pulls("o/p")
+        self.assertEqual(str(caught.exception), f"gh pr list gave no answer in {bounded.GH_SECS} s and was stopped: "
+                         "check the network and `gh auth status`, then rerun")
 
     def lanes_call(self, listed, *argv: str) -> tuple:
         out, err = io.StringIO(), io.StringIO()

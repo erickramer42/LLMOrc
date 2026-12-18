@@ -5,7 +5,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 
-from agent_tools import board_rows, lane_config
+from agent_tools import board_rows, bounded, lane_config
 from agent_tools.logtext import shorten
 
 GIT_READS = (("worktree", "list", "--porcelain"), ("status", "--porcelain"))
@@ -49,9 +49,11 @@ class Answer:
     title: str = ""
 
 
-def _run(run, args: list[str], what: str):
+def _run(run, args: list[str], what: str, secs: float = bounded.GIT_SECS):
     try:
-        out = run(args, capture_output=True, check=False)
+        out = run(args, capture_output=True, check=False, timeout=secs)
+    except subprocess.TimeoutExpired:
+        raise OwnerError(bounded.gave_no_answer(what, secs, args[0])) from None
     except OSError as exc:
         raise OwnerError(f"{what} could not run: {exc}") from None
     if out.returncode != 0:
@@ -64,14 +66,14 @@ def git_read(root, args: tuple[str, ...], run=None) -> str:
     """One of the two git reads this tool makes, and nothing else."""
     if tuple(args) not in GIT_READS:
         raise OwnerError(f"owner only reads: refused git {' '.join(args[:3])}")
-    return _run(run or subprocess.run, ["git", "-C", str(root), *args], f"git {args[0]}")
+    return _run(run or bounded.run, ["git", "-C", str(root), *args], f"git {args[0]}")
 
 
 def pull(github: str, number: int, run=None) -> dict:
     """The pull request's head branch, head commit, state and whether it comes from a fork."""
     args = ["gh", "pr", "view", str(number), "--repo", github, "--json",
             "headRefName,headRefOid,state,isCrossRepository,title"]
-    return json.loads(_run(run or subprocess.run, args, f"gh pr view {number}"))
+    return json.loads(_run(run or bounded.run, args, f"gh pr view {number}", bounded.GH_SECS))
 
 
 def parse_trees(text: str) -> list[Tree]:
