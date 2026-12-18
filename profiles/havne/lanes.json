@@ -143,6 +143,7 @@
       ],
       "queue": "linux",
       "src_env": "HAVNE_WSL_SRC",
+      "jobs": 4,
       "sync": [
         "bash",
         "{main}/.claude/skills/linux/linux.sh",
@@ -154,7 +155,7 @@
         "bash",
         "-lc"
       ],
-      "build": "SAN=\"-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer --coverage\" && cmake -B build-cov -DCMAKE_BUILD_TYPE=Debug -DHAVNE_BUILD_CORE_ONLY=ON -DHAVNE_CLI_TEST_SEAMS=ON -DCMAKE_C_FLAGS=\"$SAN\" -DCMAKE_CXX_FLAGS=\"$SAN\" -DCMAKE_EXE_LINKER_FLAGS=\"-fsanitize=address,undefined --coverage\" && cmake --build build-cov && find build-cov -name \"*.gcda\" -delete && ctest --test-dir build-cov --output-on-failure --no-tests=error -R {ctest} && python3 -P scripts/diff_cover.py gcov build-cov {report}",
+      "build": "SAN=\"-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer --coverage\" && cmake -B build-cov -DCMAKE_BUILD_TYPE=Debug -DHAVNE_BUILD_CORE_ONLY=ON -DHAVNE_CLI_TEST_SEAMS=ON -DCMAKE_C_FLAGS=\"$SAN\" -DCMAKE_CXX_FLAGS=\"$SAN\" -DCMAKE_EXE_LINKER_FLAGS=\"-fsanitize=address,undefined --coverage\" && cmake --build build-cov -j {jobs} && find build-cov -name \"*.gcda\" -delete && ctest --test-dir build-cov --output-on-failure --no-tests=error -R {ctest} && python3 -P scripts/diff_cover.py gcov build-cov {report}",
       "judge": [
         "python3",
         "-P",

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
-from . import precheck
+from . import precheck, push_notice
 
 MARKER = ": agent_tools precheck pre-push hook"
 LOCAL = "pre-push.local"
@@ -50,7 +50,8 @@ def hook_text(project: str, root: str) -> str:
         '    echo "llmOrchestrator checkout broken: cannot import precheck from $LLMORC_DIR: $(printf %s "$WHY" | tail -n 1); push refused" >&2',
         "    status=1",
         "else",
-        f'    PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --project {project} < "$IN" || status=$?',
+        '    CLIENT=$(cat "/proc/$PPID/winpid" 2>/dev/null || echo "$PPID")',
+        f'    {push_notice.CLIENT_ENV}="$CLIENT" PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --project {project} < "$IN" || status=$?',
         "fi",
         'exit "$status"',
         ""])
