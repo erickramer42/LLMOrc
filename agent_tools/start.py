@@ -265,6 +265,9 @@ def _notes(report: Report, roots: tuple, cfg: dict, proj, trunk: str, gh: Callab
 
 
 def describe(report: Report) -> list:
+    """The report's lines; none when every part is OK, so a clean start adds nothing to a session's context."""
+    if report.verdict == OK:
+        return []
     w = report.where
     kind = f"linked worktree of {w.main_checkout}" if w.linked else "main checkout"
     trunk = f"{w.trunk} {w.trunk_sha}, {w.ahead} ahead {w.behind} behind" if w.trunk_sha else f"{w.trunk} missing"
@@ -285,7 +288,7 @@ def describe(report: Report) -> list:
         lines.append(f"health {h['project']}: " + (f"{h['verdict']}, {h['problems']} problems" if h.get("verdict") else f"not read ({h['error']})"))
     lines += [f"{p.level} {p.where}: {p.text} | look: {p.file} | fix: {p.fix}" for p in report.problems]
     n = len(report.problems)
-    lines.append(OK if not n else f"{report.verdict}: {n} problem{'' if n == 1 else 's'}")
+    lines.append(f"{report.verdict}: {n} problem{'' if n == 1 else 's'}")
     return lines
 
 

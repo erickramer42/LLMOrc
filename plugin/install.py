@@ -458,10 +458,11 @@ def _coordination(root: Path, project: Optional[str], projects_file: Path) -> Tu
 
 
 def coord(repo: str, project: Optional[str] = None, projects_file: Optional[Path] = None,
-          apply: bool = False, uninstall: bool = False) -> dict:
+          apply: bool = False, uninstall: bool = False, role: Optional[str] = None) -> dict:
     """Writes the coordinator and lane skills and the silent-terminal output style, rendered from the
     project's coordination block; writes only with apply. A file the plugin wrote is refreshed when it
-    differs, a file it did not write is kept, and uninstall removes only the files it wrote (ADR-0138)."""
+    differs, a file it did not write is kept, and uninstall removes only the files it wrote (ADR-0138). With a
+    role, the other role's skill the plugin wrote is removed and one it did not write is kept (ADR-0146)."""
     root = git_root(repo)
     projects_file = Path(projects_file or projects_path()).resolve()
     _, rule = _coordination(root, project, projects_file)
@@ -470,10 +471,12 @@ def coord(repo: str, project: Optional[str] = None, projects_file: Optional[Path
         scratch = coord_text.scratch_folder(rule, root)
     except ValueError as exc:
         raise InstallError(str(exc)) from None
-    files = coord_text.planned(manifest(), root, coord_text.values(rule, board, scratch))
+    given = coord_text.values(rule, board, scratch)
+    files = coord_text.planned(manifest(), root, given)
+    mine = coord_text.planned(manifest(), root, given, role) if role else files
     rows = []
     for path, text in files.items():
-        found = coord_text.state(path, text, uninstall)
+        found = coord_text.state(path, text, uninstall or path not in mine)
         rows.append({"file": path.relative_to(root).as_posix(), "state": found})
         if apply and found in ("created", "updated"):
             _write(path, text)

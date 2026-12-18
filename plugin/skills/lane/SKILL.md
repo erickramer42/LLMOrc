@@ -1,6 +1,6 @@
 ---
 name: llmorch-lane
-description: Work as a lane of agents on this repository: one task per context, report to {coordinator} in {report_lines} lines, push without landing on your own, and stop for a clear. Use when a message opens "You are {lane_prefix}" and a number, or when you are about to take a second task.
+description: Work as a lane: one task per context, report to {coordinator} in {report_lines} lines, stop for a clear. Use when a message opens "You are {lane_prefix}" and a number.
 ---
 
 # Work as a lane

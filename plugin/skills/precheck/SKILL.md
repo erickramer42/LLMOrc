@@ -1,6 +1,6 @@
 ---
 name: llmorch-precheck
-description: Run this repository's cheap CI checks locally on a git range before a push, with no model. Use before pushing a branch or when asked whether a branch would pass CI.
+description: Run the repository's cheap CI checks locally on a git range, no model. Use before a push.
 ---
 
 # Precheck a branch

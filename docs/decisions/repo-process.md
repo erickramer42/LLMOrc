@@ -286,3 +286,15 @@ Every session loads text before its first turn: the agent doc and what it import
 - **Stable.** The sizes are file bytes and a command's stdout bytes, with no time or run state read by the tool, so two runs on one tree print the same lines; a command source is stable when its command is.
 
 Tests build a tree and pin the order, the total and the named estimate, a shared file counted once per role, each unread cause with its exit status, imports (a fence, a code span, a missing target, a cycle through a relative path), a skill's listing bytes, a command's stdout, each bad config and the project block as the default; the import cycle and the unnormalized relative path were seen to fail before the path was normalized.
+
+## ADR-0146: The Base Context Drops Text a Role Never Uses
+
+Status: Proposed
+Date: 2026-12-18
+
+The count of a session's fixed context (ADR-0145) puts about 5,000 estimated tokens in what a project controls: the agent doc, the memory index, skill listings, the output style and a first-turn command; M-64 measures what cutting it saves.
+
+- **Per role.** `python plugin coord <repo> --role coordinator|lane` writes that role's skill and the style, and removes the other role's skill when the plugin wrote it (a file it did not write is kept); without `--role` both skills are written. The manifest names each coordination skill's `role`.
+- **Less text.** A plugin skill's `description` is one line of at most 200 characters: what it does and when to use it, the body keeping the rest. `agent_tools start` prints nothing when every part is OK; a problem prints the whole report as before, and `--json` is unchanged.
+
+Tests pin each role's files and the removal and the keeping, the description cap over every plugin skill and the silent OK start; each was seen to fail with its change reverted.
