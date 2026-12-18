@@ -460,7 +460,8 @@ def _ci_watch(board: Board, project: str) -> int:
 
     def github() -> GitHub:
         return GitHub(pr_review.github_project(board, project).github, secret)
-    lines, skipped = [], []
+    told = gh_webhook_service.tell_outage(board, project, began)
+    lines, skipped = [told] if told else [], []
     for poll in (pr_ci.poll, main_ci.poll):
         try:
             lines += [pr_service.redact(line, secret) for line in poll(board, project, github)]
