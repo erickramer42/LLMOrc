@@ -27,9 +27,9 @@ from tasks.board import records_dir
 from tasks.projects import ProjectError
 
 
-def _lane_project(name):
+def _lane_project(name, github=True):
     try:
-        return review.project(name)
+        return review.project(name, github)
     except review.ReviewError as exc:
         raise lane_config.LaneConfigError(str(exc)) from None
 
@@ -57,7 +57,7 @@ def board_command(args) -> int:
         edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text)
         if args.apply or not (args.dry_run or edit.tracked):
             board_rows.write(edit)
-    except (lane_config.LaneConfigError, OSError, UnicodeDecodeError) as exc:
+    except (lane_config.LaneConfigError, lane_status.LaneStatusError, OSError, UnicodeDecodeError) as exc:
         what = "set the row" if args.board_command == "set-row" else f"{args.board_command} the board"
         print(f"cannot {what}: {exc}", file=sys.stderr)
         return 2

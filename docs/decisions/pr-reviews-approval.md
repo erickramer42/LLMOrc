@@ -154,11 +154,7 @@ Date: 2026-12-12
 
 `ci-watch` and `pr-watch` find a result by asking GitHub on a timer, so a finished run, a review or a new main waits for the
 next tick. `tasks/gh_webhook.py` receives the events `gh webhook forward` delivers to a local port and calls the standalone
-hooks at once, with no model and no change to what each hook decides. The `ci-watch` poll runs only as a fallback (slice 2): the
-log of the first day of events (12-13 01:00 to 13:54 local, 403 deliveries) shows each kind arriving and its hook running,
-`workflow_run` and `check_suite` (main red and green lines, waiters' CI results), `pull_request_review` (reviewed and
-settling lines), `pull_request` closed with the merge (each merge of the day, within a minute of its `mergedAt`) and
-`pull_request` dirty (`conflicts #270`, the inbox message).
+hooks at once, with no model and no change to what each hook decides. The `ci-watch` poll runs only as a fallback.
 
 - **The listener** is `python -m tasks gh-webhook --project <name> [--port 8775] [--secret-env GH_WEBHOOK_SECRET]`, an HTTP
   server on 127.0.0.1 only, port 8775 by default (the MCP server takes 8765); a port in use stops it with a message naming `--port`. It answers at once and works the hooks in one thread, one delivery at a time, so a slow hook
@@ -179,7 +175,7 @@ settling lines), `pull_request` closed with the merge (each merge of the day, wi
   hook (ADR-0078, ADR-0084), so one merge decides whether a pull request conflicts, and the Markdown-only merge and the
   message to the inbox are the ones the poll's pass makes. A `push` to a branch other than `main` (not a delete or a tag)
   asks for a CI registration: the hook lists the open pull requests and, when one has that branch at the pushed commit,
-  adds the project's `notify.inbox_file` as the `ci_waiters` line for the branch and commit, so a lane gets its CI result
+  adds the inbox of the lane whose worktree holds the branch (ADR-0134), else the project's `notify.inbox_file`, as the `ci_waiters` line for the branch and commit, so a lane gets its CI result
   with no `pr-ci` call. It adds nothing when a line for that branch and commit is kept, and the poll drops the inbox's
   line beside a session's line for the same pair (the session's result is copied to the inbox), so each head has one
   registration whichever comes first. A push with no open pull request at that commit, to `main`, of a tag or a delete is
@@ -191,10 +187,10 @@ settling lines), `pull_request` closed with the merge (each merge of the day, wi
   `skipped` and asks GitHub nothing: a complete pass began under 15 minutes ago, the supervisor wrote its state within 2
   minutes, the listener and the forwarder are both up and started before that pass, and no waiter registered after it
   (`<name>.ci_watch.json` keeps the last complete pass; one that errored or was skipped for a lock is not recorded). Any
-  other pass runs in full, so the poll comes back at once when the service is down, stale or restarted and a full pass
-  at least every 15 minutes covers what an event can lose: a delivery GitHub or the forwarder dropped, a hook another pass
-  held (`skipped:` lines), a hook that failed (not retried), a result sent to a closed pipe and retried, a log not yet
-  readable and read again on the next passes, a waiter's 12-hour expiry. `pr-watch`'s five-minute pass is unchanged.
+  other pass runs in full, so the poll comes back at once when the service is down, stale or restarted, and a full pass
+  at least every 15 minutes covers what an event can lose: a dropped delivery, a hook another pass held (`skipped:`
+  lines) or that failed (not retried), a result sent to a closed pipe, a log not yet readable, a waiter's 12-hour expiry.
+  `pr-watch`'s five-minute pass is unchanged.
 - **Logging.** Each delivery's hook lines go to `<name>.ci.log` as `webhook <event> <delivery id 8>: <line>`, the token
   redacted as in `ci-watch`.
 - **The service** is `python -m tasks gh-webhook-service --project <name> [--port 8775]`, one supervisor kept to a single
@@ -204,33 +200,37 @@ settling lines), `pull_request` closed with the merge (each merge of the day, wi
   after 5 seconds, doubling to 300 while the child keeps exiting within 2 minutes of its start and back to 5 after a longer
   run. `<name>.webhook_service.log` takes a line for each start (pid) and each exit (code, run time, delay, the child's
   output before gh's usage text, joined, at most 1,200 characters, with the fix for a stale cli hook), the secret and token redacted; each child's output goes to `<name>.webhook_<child>.out`, rewritten at each
-  start. Killing the supervisor hard leaves its children running, so the next listener exits with the port message until the
-  old one is ended.
+  start. Killing the supervisor hard leaves its children running: the next listener exits with the port message until the old one is ended.
 - **The secret** is 32 random bytes in hex, written once to `<name>.webhook.secret` beside the other `pr_watch` files in the
   records directory (git-ignored with it) and reused at every restart. The listener gets it as `GH_WEBHOOK_SECRET` in its own
-  environment and the forwarder as `--secret`, so nothing is set up by hand; the forwarder's command line shows it to this
-  user's other processes.
+  environment and the forwarder as `--secret`, which its command line shows to this user's other processes.
 - **Install.** `--install` prints, and with `--apply` runs, three `schtasks` commands: `llmorch gh-webhook <name>` at logon,
   `llmorch gh-webhook-repeat <name>` every 10 minutes (a no-op while the lock is held, so it also revives a dead supervisor),
   and one run of the repeating task. Each runs `conhost.exe --headless` on the project's command as the logged-on user, whose
   `gh` login the forwarder uses. The logon trigger needs an elevated prompt on some systems; the command that fails is named
-  after the others ran, and the repeating task alone starts the service within 10 minutes of logon. A command over
-  schtasks' 261 characters is refused.
-- **Health.** The supervisor writes `<name>.webhook_service.json` (its heartbeat every 30 seconds, each child's state, since,
-  restarts and last exit); a clean stop removes it. `pr-watch-health` reports a forwarder down more than 15 minutes, or a
-  supervisor that wrote nothing for 15 minutes, naming the log; with no file it says nothing.
+  after the others ran, and the repeating task alone starts the service within 10 minutes of logon. A command over 261
+  characters is refused.
+- **Health.** The supervisor writes `<name>.webhook_service.json` (heartbeat every 30 seconds; each child's state, since,
+  restarts, last exit and outage start, kept across restarts until a run lasts two minutes); a clean stop removes it.
+  `pr-watch-health` reports a forwarder in an outage over 15 minutes, or a supervisor silent that long, naming the log;
+  `ci-watch` (every minute, a full pass while the forwarder is down) sends that text once per outage to `notify.inbox_file`.
+- **A stale hook and an orphan.** A forwarder exit saying `Hook already exists` makes the supervisor list the repository's
+  hooks through `gh` (the forwarder's own login) and delete each named `cli` whose `config.url` host is exactly
+  `webhook-forwarder.github.com`, no other, then restart the forwarder at once, both steps logged; a failed list or delete,
+  or the stop-writes switch (ADR-0103), is logged and retried at the backoff. It is the one `gh` write of
+  `tasks/gh_webhook_service.py`, beside `rerun_failed` (ADR-0082). Before its first start the supervisor ends each
+  `webhook forward` process with `--repo=` its own repository, which a killed supervisor leaves holding the hook.
 - **Not done by the code.** Installing `gh webhook` (`gh extension install cli/gh-webhook`) and the admin rights on the
   repository that creating the forward needs are the owner's.
 
-The tests replay the payload fixtures in `docs/fixtures/webhook/`, written to the documented shape of each event and not yet
-recorded from GitHub; the first day's log is the check that real deliveries route as these do. Each of the signature
+The tests replay the payload fixtures in `docs/fixtures/webhook/`, written to the documented shape of each event. Each of the signature
 rules, the dedupe (queued, worked, restarted, trimmed), the routing of every event and its exclusions, the other-repository
 rule, the skipped and error lines, the lock and conflict hook of `precheck`, the single-pull-request step, the size cap, the port
 in use, the one inbox line beside the poll in either order, the push registration (an open pull request at the commit; none, another branch, another head, main, a delete, a tag and a project with no inbox register nothing; one line per head beside a lane's) and the command's wiring is seen to fail with its code removed.
-The service's tests run fake processes and a fake clock: the single instance, the stored secret across restarts, each
-start and exit line, the doubling and cap of the delay and its reset, the child that cannot start, the secret kept out of
-the log, the clean stop, the three install commands and their failure and refusal cases, and the health problem for a
-forwarder down 16 minutes and not 14 are each seen to fail with their code removed.
+The service's tests run fake processes, a fake clock and a fake `gh`: the single instance, the stored secret, each start and
+exit line, the delay and its reset, the secret kept out of the log, the install commands, the health problem at 16 minutes and
+not 14, the hook delete and immediate restart, the hooks never deleted, a failed delete, the orphan kill, and the alert once
+per outage are each seen to fail with their code removed.
 
 ## ADR-0094: A Settled Comment Settles a Blocker With No Session Online, Only When Code Verifies It
 

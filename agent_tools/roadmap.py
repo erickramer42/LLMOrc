@@ -414,7 +414,7 @@ def main(args) -> int:
         if missing:
             raise RoadmapError(f"roadmap {args.action} needs {', '.join(missing)}")
         payload, lines = _run(args, cfg)
-    except RoadmapError as exc:
+    except (RoadmapError, lane_status.LaneStatusError) as exc:
         print(f"cannot {args.action} the roadmap: {exc}", file=sys.stderr)
         return 1 if args.action in ("take", "done", "add", "intake", "rank") else 2
     if args.json:

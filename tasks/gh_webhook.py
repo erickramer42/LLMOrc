@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, List, Mapping, Optional, Tuple
 
-from tasks import ci_line, main_ci, pr_ci, pr_notify, pr_review, pr_service, pr_watch
+from tasks import ci_line, land_event, lane_route, main_ci, pr_ci, pr_notify, pr_review, pr_service, pr_watch
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
 from tasks.projects import ProjectError
@@ -102,14 +102,16 @@ def _watch(board: Board, project: str, number: int, github: Callable[[], GitHub]
 
 
 def _register(board: Board, project: str, github: Callable[[], GitHub], branch: str, sha: str) -> List[str]:
-    """Registers the project's inbox as the waiter of a pushed commit when an open pull request has it
-    as its head; nothing when none does or a waiter for it is kept."""
+    """Registers the inbox of the lane whose worktree holds the branch, else the project's inbox, as the
+    waiter of a pushed commit when an open pull request has it as its head; nothing when none does or a
+    waiter for it is kept."""
     inbox = pr_notify.inbox_file(board, project)
     if inbox is None:
         return [f"error: webhook register {branch}: project {project!r} has no notify.inbox_file"]
     if not any(p["branch"] == branch and p["head"] == sha for p in github().pulls()):
         return []
-    line = pr_ci.waiter(str(inbox), branch, sha, None, datetime.now())
+    lane = lane_route.inbox_of(board, project)(branch)
+    line = pr_ci.waiter(str(lane if lane and lane.is_file() else inbox), branch, sha, None, datetime.now())
     if not pr_ci.register_once(board, project, line):
         return []
     return [f"registered: CI of {branch}@{sha[:12]}"]
@@ -125,7 +127,7 @@ def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, a
     if name == REGISTER:
         return _register(board, project, github, *arg)
     if name == CI_LINE:
-        return ci_line.announce(board, project, github, arg)
+        return ci_line.announce(board, project, github, arg) + land_event.fire(board, project, github, arg)
     return _watch(board, project, arg, github)
 
 

@@ -8,9 +8,14 @@ description: Before landing a branch on the trunk, run the precheck against the 
 Run from this repository's root, after rebasing onto or merging the trunk:
 
 ```sh
-python {llmorch}/agent_tools pre-land --project {project} --repo .                    # trunk origin/main
-python {llmorch}/agent_tools pre-land --base origin/<trunk> --project {project} --repo .
+python {llmorch}/agent_tools pre-land --project {project} --repo .                    # trunk {base}
+python {llmorch}/agent_tools pre-land --base <trunk> --project {project} --repo .
 ```
+{{if not remote}}
+
+This repository has no `origin` remote: the trunk is the local `{base}`, and
+the open pull request check is unavailable.
+{{end}}
 
 It runs the precheck against the trunk, then rebuilds the targets of the
 files the branch's last merge of the trunk conflicted on and runs the test

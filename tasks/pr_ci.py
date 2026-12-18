@@ -8,8 +8,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import infra_rerun, pr_notify, pr_service
+from tasks import infra_rerun, lane_route, pr_notify, pr_service
 from tasks.board import STAMP, Board, TaskError
+from tasks.lane_route import LaneOf
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
 from tasks.projects import ProjectError
 
@@ -135,7 +136,9 @@ def judge(w: dict, runs: List[dict], now: datetime) -> Tuple[str, List[dict]]:
     after it registered; green or red once the newest run of each workflow
     at its commit (only its run_id when given; for a dispatch waiter only the
     workflow_dispatch runs created up to DISPATCH_LEAD_S before it registered
-    or after, never superseded) finished; stale after WAIT_HOURS without that."""
+    or after, never superseded, and once one exists the newest run of each
+    workflow of any other event at the commit too) finished; stale after
+    WAIT_HOURS without that."""
     ours = [r.get("created_at") or "" for r in runs if r.get("head_sha") == w["sha"]]
     if not w.get("dispatch") and ours and any(r.get("head_sha") != w["sha"]
                     and (r.get("created_at") or "") > max(ours + [w["registered_utc"]])
@@ -143,11 +146,14 @@ def judge(w: dict, runs: List[dict], now: datetime) -> Tuple[str, List[dict]]:
         return SUPERSEDED, []
     since = _registered(w)
     floor = _stamp(since - timedelta(seconds=DISPATCH_LEAD_S))
-    mine = [r for r in runs if r.get("head_sha") == w["sha"]
-            and ("run_id" not in w or r.get("id") == w["run_id"])
+    at = [r for r in runs if r.get("head_sha") == w["sha"]]
+    mine = [r for r in at if ("run_id" not in w or r.get("id") == w["run_id"])
             and (not w.get("dispatch") or (r.get("event") == DISPATCH
                                            and (r.get("created_at") or "") >= floor))]
-    newest = sorted(newest_workflow_runs(mine).values(), key=lambda r: r.get("id") or 0)
+    newest = list(newest_workflow_runs(mine).values())
+    if w.get("dispatch") and newest:
+        newest += newest_workflow_runs([r for r in at if r.get("event") != DISPATCH]).values()
+    newest.sort(key=lambda r: r.get("id") or 0)
     if newest and all(r.get("status") == "completed" for r in newest):
         red = any(r.get("conclusion") not in PASSED_CHECKS for r in newest)
         return (RED if red else GREEN), newest
@@ -246,27 +252,54 @@ def _gone(w: dict) -> Optional[str]:
     return "cleared" if str(inbox.get("written_utc") or "") > w["registered_utc"] else None
 
 
+def _by_lane(spill: List[Tuple[dict, str, str]], lane_of: Optional[LaneOf], fallback: Optional[Path],
+             lines: List[str], copies: Optional[List[str]]) -> List[Tuple[dict, str]]:
+    """Sends each (waiter, text, why the session was passed over) to the inbox of the lane whose worktree
+    holds the branch; returns what no lane took as (waiter, text) for the project's inbox, the lane
+    file named beside the session when it too was gone."""
+    left, groups = [], {}
+    for w, said, why in spill:
+        lane = lane_of(w["branch"]) if lane_of else None
+        if lane is None or lane == Path(w["session"]) or lane == fallback:
+            left.append((w, f"for {Path(w['session']).name} ({why}): {said}"))
+        else:
+            groups.setdefault(lane, []).append((w, said, why))
+    for lane, group in groups.items():
+        if send_texts(lane, [t for _, t, _ in group]):
+            left += [(w, f"for {Path(w['session']).name} ({why}), {lane.name} (gone): {t}") for w, t, why in group]
+            continue
+        lines += [f"sent: {t}" for _, t, _ in group]
+        if copies is not None:
+            copies += [f"for {lane.name} ({Path(w['session']).name} {why}): {t}" for w, t, why in group]
+    return left
+
+
 def deliver(outbox: List[Tuple[dict, str]], fallback: Optional[Path],
-            copies: Optional[List[str]] = None) -> Tuple[List[str], List[dict], str]:
-    """Sends each text to its waiter's session, else to fallback with the
+            copies: Optional[List[str]] = None,
+            lane_of: Optional[LaneOf] = None) -> Tuple[List[str], List[dict], str]:
+    """Sends each text to its waiter's session, else to the inbox of the lane
+    whose worktree holds the branch (lane_of), else to fallback with the
     session named. Returns the lines to log, the waiters left unsent and why.
-    Each text a waiter's own session took is added to copies, named for that
-    session, unless the session is the fallback itself."""
-    lines, spill = [], []
+    Each text a waiter's own session or a lane took is added to copies, named
+    for that inbox, unless it is the fallback itself."""
+    lines, passed = [], []
     own: Dict[str, List[Tuple[dict, str]]] = {}
     for w, said in outbox:
         why = _gone(w)
+        if why == "cleared" and lane_of and lane_of(w["branch"]) == Path(w["session"]):
+            why = None
         if why:
-            spill.append((w, f"for {Path(w['session']).name} ({why}): {said}"))
+            passed.append((w, said, why))
         else:
             own.setdefault(w["session"], []).append((w, said))
     for session, group in own.items():
         if send_texts(Path(session), [t for _, t in group]):
-            spill += [(w, f"for {Path(session).name} (gone): {t}") for w, t in group]
+            passed += [(w, t, "gone") for w, t in group]
         else:
             lines += [f"sent: {t}" for _, t in group]
             if copies is not None and Path(session) != fallback:
                 copies += [f"for {Path(session).name}: {t}" for _, t in group]
+    spill = _by_lane(passed, lane_of, fallback, lines, copies)
     if not spill:
         return lines, [], ""
     why = send_texts(fallback, [t for _, t in spill]) if fallback else "no notify.inbox_file"
@@ -376,7 +409,7 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
         keep, outbox, settled = _settle(gh, waiters, branches, now(), reran, lambda: write_file(
             state_file, json.dumps({**state, "reran": reran}, indent=2)), told, told_now)
         made: List[str] = []
-        sent, unsent, why = deliver(outbox, fallback, made)
+        sent, unsent, why = deliver(outbox, fallback, made, lane_route.inbox_of(board, project))
         copies, copy_why = send_copies(fallback, pending + made)
         why = why or copy_why
         lines += settled + sent + ([why] if why and why != state.get("unsent") else [])

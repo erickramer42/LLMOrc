@@ -248,6 +248,12 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(called.call_args.args[1], "origin/main..HEAD")
         self.assertEqual(results[-1], Result("merge", "skipped", ["the precheck failed: fix it first"]))
 
+    def test_the_generated_section_reaches_the_precheck(self):
+        section = {"files": []}
+        with mock.patch.object(preland.precheck, "check", return_value=[Result("x", "fail", [])]) as called:
+            preland.check("/r", "origin/main", None, run=lambda *a: (0, ""), step=Step(), generated=section)
+        self.assertIs(called.call_args.kwargs["generated"], section)
+
     def test_each_bad_config_is_refused_with_the_fix(self):
         for section, says in (({}, "preland.build is a non-empty list"),
                               ({"build": ["b"], "test": []}, "preland.test is a non-empty list"),

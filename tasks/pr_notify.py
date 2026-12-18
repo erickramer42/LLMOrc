@@ -3,34 +3,25 @@
 import json
 import os
 import socket
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import pr_actions, pr_hand_check, stop_writes
-from tasks.board import STAMP, Board
+from tasks import pipe_inbox, pr_actions, pr_hand_check, stop_writes
+from tasks.board import Board
+from tasks.pipe_inbox import SOCKET_VAR, TOKEN_VAR, read_inbox, write_inbox  # noqa: F401
 from tasks.projects import ProjectError, projects_path
 
-SOCKET_VAR, TOKEN_VAR = "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN"
 CONNECT_TIMEOUT_S = 5.0
 
 
 def _entry(board: Board, project: str) -> Optional[dict]:
-    path = Path(board.projects_file or projects_path())
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))["projects"][project].get("notify")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
+    return pipe_inbox.notify_entry(Path(board.projects_file or projects_path()), project)
 
 
 def inbox_file(board: Board, project: str) -> Optional[Path]:
     """The project's notify.inbox_file, or None when it has no notify entry;
     raises ProjectError when the entry is malformed."""
-    entry = _entry(board, project)
-    where = entry.get("inbox_file") if isinstance(entry, dict) else None
-    if entry is not None and not (isinstance(where, str) and where.strip()):
-        raise ProjectError(f"project {project!r}: notify takes {{\"inbox_file\": <path>}}")
-    return Path(where).expanduser() if entry is not None else None
+    return pipe_inbox.inbox_path(Path(board.projects_file or projects_path()), project)
 
 
 def ci_line_on(board: Board, project: str) -> bool:
@@ -49,21 +40,6 @@ def hand_check_inbox(board: Board, project: str) -> Optional[Path]:
     if not (isinstance(own, str) and own.strip()):
         raise ProjectError(f"project {project!r}: notify.hand_check_inbox takes a path")
     return Path(own).expanduser()
-
-
-def write_inbox(where: Path, env: Dict[str, str], now: datetime) -> None:
-    """Saves the session's socket and token where pr-watch reads them; the file
-    is the owner's alone on POSIX, and inherits its folder's access on Windows."""
-    if not env.get(SOCKET_VAR) or not env.get(TOKEN_VAR):
-        raise ProjectError(f"{SOCKET_VAR} and {TOKEN_VAR} must both be set: run this from "
-                           "an agent session's hook")
-    where.parent.mkdir(parents=True, exist_ok=True)
-    part = where.with_name(where.name + ".part")
-    handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(handle, "w", encoding="utf-8") as out:
-        json.dump({"socket": env[SOCKET_VAR], "token": env[TOKEN_VAR],
-                   "written_utc": now.astimezone(timezone.utc).strftime(STAMP)}, out)
-    os.replace(part, where)
 
 
 MERGE_READY = "merge-ready: approved and green"
@@ -138,16 +114,20 @@ def note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, 
     return f"noted: {text}"
 
 
-def hand_check(board: Board, project: str, number: int, head: str, findings: List[int]) -> str:
+def hand_check(board: Board, project: str, number: int, head: str, findings: List[int],
+               notes: Optional[Dict[int, str]] = None) -> str:
     """Tells hand_check_inbox's session once per blocker and head that the
     findings wait on a hand check there, the ones told before left out
-    (ADR-0106); the pass's line from note, or ""."""
+    (ADR-0106), each split-read reason (ADR-0137) after its finding; the
+    pass's line from note, or ""."""
     keys = {f: f"hand-check #{number} {head} finding {f}" for f in findings}
     new = [f for f in findings if not told(board, project, keys[f])]
     if not new:
         return ""
     text = (f"pr-watch {project}: #{number} {head[:8]} waits on a hand check of findings "
-            f"{', '.join(map(str, new))} (pr-hand-check-waiting)")
+            f"{', '.join(map(str, new))} (pr-hand-check-waiting)"
+            + "".join(f"; finding {f} (split read): {(notes or {})[f]}"
+                      for f in new if f in (notes or {})))
     return note(board, project, keys[new[0]], text, tuple(keys[f] for f in new[1:]),
                 hand_check_inbox)
 
@@ -155,7 +135,9 @@ def hand_check(board: Board, project: str, number: int, head: str, findings: Lis
 def hand_waiting(board: Board, project: str, number: int, head: str, waits: List[dict]) -> str:
     """The pass's line for blockers held for a hand check at head, with
     hand_check's line when it has one."""
-    told = hand_check(board, project, number, head, [b["finding"] for b in waits])
+    told = hand_check(board, project, number, head, [b["finding"] for b in waits],
+                      {b["finding"]: b[pr_hand_check.NOTE] for b in waits
+                       if b.get(pr_hand_check.NOTE)})
     return pr_hand_check.waiting_line(waits, head) + (f"; {told}" if told else "")
 
 
@@ -186,19 +168,6 @@ def _keep(where: Path, keys: List[str]) -> None:
     part = where.with_name(where.name + ".part")
     part.write_text(json.dumps({"sent": sorted(keys)}, indent=2), encoding="utf-8")
     os.replace(part, where)
-
-
-def read_inbox(where: Path) -> Tuple[Optional[dict], str]:
-    try:
-        inbox = json.loads(where.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None, f"no inbox file at {where}"
-    except (OSError, ValueError) as exc:
-        return None, f"inbox file {where} unreadable ({type(exc).__name__})"
-    if not (isinstance(inbox, dict) and isinstance(inbox.get("socket"), str)
-            and isinstance(inbox.get("token"), str)):
-        return None, f"inbox file {where} lacks socket or token"
-    return inbox, ""
 
 
 def notify(board: Board, project: str,

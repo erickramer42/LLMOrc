@@ -6,15 +6,19 @@ import re
 import shlex
 import subprocess
 import sys
-from pathlib import Path
-from typing import Dict, List, Optional
+from pathlib import Path, PurePosixPath
+from typing import Dict, List, Optional, Tuple
 
-from plugin import clients, install
+import profiles
+from agent_tools import precheck
+from plugin import clients, commit_msg_hook, install, settings_hooks
+from tasks.projects import ProjectError, load_project
 
 FIXTURE = install.PLUGIN_DIR / "check_fixture.json"
 SHELL_COMMAND = re.compile(r"^\s*python (\S+/agent_tools) ([a-z][a-z-]*)", re.MULTILINE)
 PYTHONS = ("python", "python3")
 STEP_TIMEOUT_S = 120
+LIST_LIMIT = 30
 
 
 class CheckFailed(RuntimeError):
@@ -25,8 +29,9 @@ def _python(word: str) -> str:
     return sys.executable if word in PYTHONS else word
 
 
-def installed_skills(root: Path, spec: dict) -> List[Path]:
-    paths = [root / folder / s["name"] / "SKILL.md" for folder in spec["install"]["skills_dirs"] for s in spec["skills"]]
+def installed_skills(root: Path, spec: dict, names: Optional[List[str]] = None) -> List[Path]:
+    """Each skill's file in the folders of the clients (named, else every client's); a missing one fails the check."""
+    paths = [root / folder / s["name"] / "SKILL.md" for folder in install.skills_dirs(spec, names) for s in spec["skills"]]
     missing = [p.relative_to(root).as_posix() for p in paths if not p.is_file()]
     if missing:
         raise CheckFailed(f"skills not installed: {', '.join(missing)}; run the install")
@@ -105,9 +110,10 @@ def check(repo: str, project: Optional[str] = None, fixture_path: Path = FIXTURE
 
     root = install.git_root(repo)
     spec = install.manifest()
-    texts = [p.read_text(encoding="utf-8") for p in installed_skills(root, spec)]
     entries = client_entries(root, spec)
-    project = project or _project(root, next(iter(entries.values())))
+    texts = [p.read_text(encoding="utf-8") for p in installed_skills(root, spec, list(entries))]
+    projects_file = Path(next(iter(entries.values())).get("env", {}).get("LLMORCH_PROJECTS_FILE") or install.projects_path())
+    project = project or _project(root, projects_file)
     shell = [run_shell(root, argv) for argv in shell_commands(texts)]
     fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
     sessions = {}
@@ -124,11 +130,69 @@ def check(repo: str, project: Optional[str] = None, fixture_path: Path = FIXTURE
     got = next(iter(sessions.values()))
     return {"repo": root.as_posix(), "project": project, "shell": shell,
             "mcp_tools": {n: s["tools"] for n, s in sessions.items()},
-            "verify": got["verify"]["counts"], "unmatched": got["rules"].get("unmatched", [])}
+            "verify": got["verify"]["counts"], "unmatched": got["rules"].get("unmatched", []),
+            "unlayered": unlayered(root, project, projects_file), "commit_msg_hook": _hook(root),
+            "attribution": attribution(root, install.manifest()),
+            "skills": skills(root, install.manifest(), project, list(entries))}
 
 
-def _project(root: Path, entry: dict) -> str:
-    projects_file = Path(entry.get("env", {}).get("LLMORCH_PROJECTS_FILE") or install.projects_path())
+def attribution(root: Path, spec: dict, user: Optional[Path] = None) -> Dict[str, object]:
+    """Whether the project's or the user's settings set `attribution`; a report with the fix when neither does."""
+    where = [root / spec["clients"]["mcp-json"]["settings"], user or install.user_settings_path()]
+    try:
+        found = {name: "attribution" in settings_hooks.read(path)
+                 for name, path in zip(("project", "user"), where)}
+    except settings_hooks.SettingsError as exc:
+        raise CheckFailed(str(exc)) from None
+    return {**found, **({} if any(found.values()) else {
+        "note": "neither the project's settings nor yours set attribution: run install, or install --user-attribution-off"})}
+
+
+def skills(root: Path, spec: dict, project: str, names: List[str]) -> Dict[str, object]:
+    """The skill files at the plugin's paths that differ from its copy, marked (stale) and unmarked; a report with the fix when any does."""
+    stale, unmarked = install.stale_skills(root, spec, project, names)
+    return {"stale": stale, "unmarked": unmarked,
+            **({"note": "an installed skill differs from the plugin's copy: rerun plugin install"} if stale else {}),
+            **({"unmarked_note": "an unmarked skill file differs from the plugin's copy: rerun plugin install --adopt"} if unmarked else {})}
+
+
+def _hook(root: Path) -> Dict[str, str]:
+    """Whether the commit-msg hook that refuses attribution trailers is in place; a report, not a failure."""
+    try:
+        found = commit_msg_hook.state(root)
+    except commit_msg_hook.HookError as exc:
+        raise CheckFailed(str(exc)) from None
+    note = {"installed": "", "outdated": "the hook differs from the plugin's: run install --apply",
+            "missing": "no commit-msg hook that refuses attribution trailers: run install --apply"}[found]
+    return {"state": found, **({"note": note} if note else {})}
+
+
+def unlayered(root: Path, project: str, projects_file: Path) -> Dict[str, object]:
+    """The tracked source files no layer pattern of the project's profile matches, which get the fallback layer's note."""
+    try:
+        folder = load_project(project, projects_file).profile
+        profile = profiles.load(folder, drafts=True) if folder else None
+    except (ProjectError, profiles.ProfileError, OSError, ValueError) as exc:
+        raise CheckFailed(f"the profile of {project}: {exc}") from None
+    if profile is None:
+        return {"profile": None}
+    code, out = precheck.run_process(["git", "-C", str(root), "ls-files", "-z"], str(root), None)
+    if code != 0:
+        raise CheckFailed(f"git ls-files failed in {root}: {out.strip()[:200]}")
+    exts = _extensions(profile.index)
+    real = [p for p in out.split("\0") if p and PurePosixPath(p).suffix in exts]
+    loose = [p for p in real if profile.layer_of(p) is profile.fallback]
+    return {"profile": profile.name, "source_files": len(real), "files": loose[:LIST_LIMIT],
+            "more": max(0, len(loose) - LIST_LIMIT)}
+
+
+def _extensions(language: Optional[str]) -> Tuple[str, ...]:
+    from indexer import LANGUAGES
+    chosen = [LANGUAGES[language]] if language else list(LANGUAGES.values())
+    return tuple(e for spec in chosen for e in spec.extensions)
+
+
+def _project(root: Path, projects_file: Path) -> str:
     name = install.existing_entry(install.read_projects(projects_file), root, projects_file)
     if not name:
         raise CheckFailed(f"no project in {projects_file.name} has its root at {root.as_posix()}; "

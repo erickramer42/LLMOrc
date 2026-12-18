@@ -198,6 +198,11 @@ class AdrCheckTests(unittest.TestCase):
                 for part in want:
                     self.assertTrue(any(part in line for line in got), (part, got))
 
+        with self.subTest("a commit of the branch being merged in"):
+            git("merge", "-q", "--no-commit", "--no-ff", "side")
+            (root / MEAS).write_text(area(measurement("01", registered=side)), encoding="utf-8")
+            self.assertEqual(adr_check.measurement_problems(root, True), [])
+
     def test_main_passes_staged_only_to_the_measurement_check(self):
         pending = {MEAS: area(measurement("01", registered="pending")), INDEX: section("measurements", "Title (M-01)")}
         no_status = {MEAS: area("## M-01: T\n\nRegistered: pending\n"), INDEX: section("measurements", "T (M-01)")}

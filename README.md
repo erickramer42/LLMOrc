@@ -27,36 +27,40 @@ my C++/Qt OBD-II scan tool, on one 12 GB GPU.
   bugs, Opus's mean recall per bug is 0.58 (27 runs) and the local
   reviewer's 0.16
   ([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
-- 59 measurements, each with its prediction and ship rule written
+- 64 measurements, each with its prediction and ship rule written
   before the first sample ([measurements](docs/decisions/README.md)).
-- No-model tools for coding agents: session start, loop health, a
-  rule-to-enforcer map, a work list lanes cannot reword, quality grades
-  ([usage](docs/usage.md)).
+- No-model tools for coding agents (session start, loop health, quality
+  grades) and one command that wires them, the tribunal and a lane kit
+  of hooks into another repository ([usage](docs/usage.md),
+  [ADR-0119](docs/decisions/repo-process.md#adr-0119-one-command-installs-llm-orchestrator-into-another-repository)).
 
 ## How it works
 
-Four parts; pull request reviews run on the task board:
+A model drafts; code routes the work, checks the answer and decides. Review
+is the hardest workload on the harness, not the whole of it:
 
 ```
-1. Task board: shared reads
-   a session posts files to read --> a free cloud model (Lumo) or a hosted
-     worker (budget-capped) claims them
+The harness: the task board
+   a read is posted --> a worker claims it: Lumo (free cloud), the hosted
+     pool (daily budget) or the local tribunal
      --> it answers with a quote per item --> the board checks every quote
-     --> the checked answer goes back to the session
+     --> the checked answer goes back; a failing item goes back once
 
-2. Pull request reviews (pr-watch, every 5 minutes)
-   new head on a pull request --> CI goes green --> a read of the diff on the task board
-     --> a GitHub review by fixed rules: approve, request changes or comment
+Workloads on it
+1. Pull request reviews for Havne (pr-watch, every 5 minutes)
+   new head --> a read on the board --> blockers stored, each held for a hand check
+     --> a GitHub review by fixed rules; an approval only after green CI
 
-3. Review tribunal (CLI or MCP server)
+2. Review tribunal (CLI or MCP server)
    diff --> reviewer and engineer (two local models) debate
-     --> schema check --> evidence check --> hedge check --> rule-based judge
+     --> schema, evidence, gate and hedge checks --> rule-based judge
      --> merge, open questions, another round or manual review
 
-4. Agent tools (no model)
-   test logs, stale build files, findings, mutants --> short answers for a session;
-   ci-watch tells a waiting session its CI result;
-   start, health, rules-map, roadmap, grades --> session-start, loop and rule checks
+3. Agent tools and the plugin (no model)
+   test logs, stale builds, findings, mutants --> short answers for a session
+   start, health, rules-map, roadmap, grades --> session, loop and rule checks
+   plugin install --> skills, MCP entry and coordination hooks in another repository
+   a recorded hand check --> its green CI line lands the branch on dev
 ```
 
 - A malformed reply, a timeout or oversized input ends in manual
@@ -110,7 +114,10 @@ false-positive class has resisted every lever tried. Details:
 pip install -r requirements.txt
 python -m unittest discover -s tests      # no model needed
 python -m agent_tools ctest path/to/ctest.log
-python plugin install path/to/repo         # skills and MCP entry into another repository
+
+# from this checkout (plugin/ lives here, not in the target repository):
+python plugin install path/to/repo --adopt # skills, MCP entry, checks; --adopt takes over older skill files
+python plugin check path/to/repo           # proves the wiring, no model
 
 # with Ollama running and the models from config.py pulled:
 python orchestrator.py --proposal "Describe the change" --diff path/to/change.diff

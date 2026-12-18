@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import stale_pins
+from agent_tools import generated_files, mutants, precheck_checks, stale_pins, weakened_tests
 
 WORKFLOW = ".github/workflows/ci.yml"
 TIDY_SCRIPT = "scripts/tidy.sh"
@@ -50,10 +50,12 @@ def run_process(argv: List[str], cwd: str, env: Optional[dict] = None) -> Tuple[
     """Exit status (127 when the program is missing, 124 on a timeout) and stdout and stderr together."""
     full = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}
     try:
-        done = subprocess.run(argv, cwd=cwd, env=full, stdin=subprocess.DEVNULL, capture_output=True,
+        done = subprocess.run(mutants.with_git_bash(argv), cwd=cwd, env=full, stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=TIMEOUT, check=False)
     except FileNotFoundError:
         return 127, f"{argv[0]}: not found"
+    except mutants.PlanError as exc:
+        return 127, str(exc)
     except subprocess.TimeoutExpired:
         return 124, f"{' '.join(argv[:3])}: no answer in {TIMEOUT} s"
     return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
@@ -463,24 +465,79 @@ def stale_check(repo: str, base: str, head: str, run: Runner) -> Optional[Result
     return Result("stale-pins", "warn", stale_pins.describe(stale)) if stale.hits else None
 
 
+def weakened_check(repo: str, base: str, head: str, run: Runner, test_paths: Tuple[str, ...] = ()) -> Optional[Result]:
+    """A warning for each test case the range deletes or assertion it loosens, a note when a Tests-pruned trailer
+    accepts them; None when there is none."""
+    def git(args: List[str]) -> Tuple[int, str]:
+        return run(["git", "--no-optional-locks", "-C", repo, *args], repo, None)
+
+    found = weakened_tests.find(git, base, head, test_paths)
+    if not found:
+        return None
+    reasons = weakened_tests.pruned(git, base, head)
+    return Result("weakened-tests", "note" if reasons else "warn", weakened_tests.describe(found, reasons))
+
+
+def generated_check(repo: str, base: str, head: str, run: Runner, generated: dict) -> List[Result]:
+    """One result per generated file the range touches: its check command passes, or the file is stale (a warning,
+    a failure when the project sets generated.fail), or cannot be checked here (a warning or a skip)."""
+    files = changed_files(run, repo, base, head) if generated.get("files") else []
+    return [_generated_result(repo, spec, generated.get("fail", False), run)
+            for spec in generated_files.touched(files, generated.get("files", []))]
+
+
+def _generated_result(repo: str, spec: dict, strict: bool, run: Runner) -> Result:
+    name = f"generated-{spec['name']}"
+    missing = [p for p in spec.get("requires", ()) if not (Path(repo) / p).exists()]
+    if missing:
+        return Result(name, "skipped", [f"needs {missing[0]}: build it, then rerun"])
+    argv = [sys.executable if word == "python3" else word for word in spec["check"]]
+    code, out = run(argv, repo, None)
+    if code == 0:
+        return Result(name, "pass", [])
+    fix = [f"regenerate with: {spec['fix']}"] if "fix" in spec else []
+    if code in (124, 127):
+        return Result(name, "warn", [f"cannot run {spec['check'][0]}: {(_first_lines(out) or ['no output'])[0]}"])
+    return Result(name, "fail" if strict else "warn",
+                  [f"{spec['name']} is stale against its generator"] + fix + _first_lines(out))
+
+
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
-          compile_db: str = "", soft: bool = False) -> List[Result]:
+          compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = (),
+          generated: Optional[dict] = None, checks: Optional[List[dict]] = None) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
-    if not workflow:
-        raise PrecheckError(f"no {WORKFLOW} in {repo}: pass the project's checkout with --repo")
-    commands, results = ci_commands(workflow, base, head)
-    results = [Result("range", "note", [n]) for n in notes] + results
-    for name, argv in commands:
-        code, out = run(argv, repo, None)
-        results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
+    results = [Result("range", "note", [n]) for n in notes]
+    if workflow:
+        commands, lost = ci_commands(workflow, base, head)
+        results += lost
+        for name, argv in commands:
+            code, out = run(argv, repo, None)
+            results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
+    else:
+        results += _without_workflow(repo, base, head, run, checks)
     pins = stale_check(repo, base, head, run)
     if pins:
         results.append(pins)
-    if tidy:
+    weakened = weakened_check(repo, base, head, run, test_paths)
+    if weakened:
+        results.append(weakened)
+    results += generated_check(repo, base, head, run, generated or {})
+    if tidy and (workflow or _read(repo, TIDY_SCRIPT)):
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
     return results
+
+
+def _without_workflow(repo: str, base: str, head: str, run: Runner, checks: Optional[List[dict]]) -> List[Result]:
+    """The project's precheck.checks, and unslop on the range, in place of ci.yml's lines; a warning when there are no checks."""
+    if checks:
+        found = precheck_checks.run_checks(repo, checks, run, Result, changed_files(run, repo, base, head))
+    else:
+        found = [Result("checks", "warn", [f"no {WORKFLOW} and no precheck.checks in the project's lanes.json: only "
+                                           "the checks that need neither ran; add checks, a list of {name, argv}"])]
+    tells = precheck_checks.unslop_check(repo, base, head, Result)
+    return found + ([tells] if tells else [])
 
 
 def failed(results: List[Result]) -> bool:
@@ -492,6 +549,7 @@ def describe(results: List[Result]) -> List[str]:
     for r in results:
         if r.status == "note":
             out.append(f"{r.name}: {r.detail[0]}")
+            out += [f"  {line}" for line in r.detail[1:]]
             continue
         if r.status == "skipped":
             out.append(f"{r.name}: skipped ({r.detail[0]})")

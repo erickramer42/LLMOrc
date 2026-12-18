@@ -98,3 +98,5 @@ The pool's measurements from M-61: each prediction as registered, the result and
 - Prompt Cache Ordering of the Pool's Reads, Cost per Read (M-61)
 - A Written Repro of a Stated Blocker, on This Repository's Own Bugs, Pilot (M-62)
 - A Written Repro of a Stored Havne Blocker, Run at Its Head, on M-54's Labels (M-63)
+- A Leaner Base Context for Lanes and the Coordinator, Tokens per Task (M-64)
+- The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item (M-65)

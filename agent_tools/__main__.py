@@ -19,6 +19,7 @@ from agent_tools import (  # noqa: E402
     build_log,
     ci,
     conflicts,
+    context_cost,
     ctest_log,
     doc_check,
     features,
@@ -39,6 +40,8 @@ from agent_tools import (  # noqa: E402
     mutate_changed,
     ninja_state,
     open_claims,
+    parity,
+    parity_config,
     precheck,
     precheck_hook,
     preland,
@@ -53,6 +56,7 @@ from agent_tools import (  # noqa: E402
     rule_checks,
     rules_map,
     runlog,
+    trunk,
     unittest_log,
     unslop,
     usage_log,
@@ -741,16 +745,37 @@ def precheck_command(args) -> int:
         repo = args.repo or precheck.checkout_here(proj.root, proj.github or "")
         if args.install_hook:
             return _install_hook(args, repo, proj.name)
-        compile_db = args.compile_db or (lane_config.precheck(proj).get("compile_db", "") if proj else "")
+        section = lane_config.precheck(proj) if proj else {}
+        compile_db = args.compile_db or section.get("compile_db", "")
+        test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
+        parity_section = section.get("parity")
+        if args.parity_report:
+            print("\n".join(parity.describe_rows(parity.rows(parity_section or {}, proj.github or "", _gh))))
+            return 0
+        generated = section.get("generated")
+        extra = None
+        if parity_section:
+            mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
+                parity_section, proj.github or "", _gh))
+            generated = parity_config.generated_for(generated or {}, mode)
+
+            def extra(r, spec, prior):
+                return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
         if args.pre_push:
             with lane_status.marked(repo, "push", ""):
-                status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db)
+                status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
+                                                       test_paths=test_paths, generated=generated,
+                                                       checks=section.get("checks"), extra=extra)
             print("\n".join([f"repo: {shown}"] + lines))
             return status
-        with lane_status.marked(repo, "range", args.range):
-            results = precheck.check(repo, args.range, compile_db=compile_db)
-            results += open_claims.precheck_results(repo, args.range, proj.github if proj else repo)
+        spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
+        with lane_status.marked(repo, "range", spec):
+            results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
+            results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
+                                      generated=generated, checks=section.get("checks"))
+            results += extra(repo, spec, results) if extra else []
+            results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)
         return 2
@@ -761,9 +786,13 @@ def precheck_command(args) -> int:
     return status
 
 
+def _gh(argv):
+    return precheck.run_process(argv, ".")
+
+
 def _precheck_project(args):
     try:
-        return _lane_project(args.project)
+        return _lane_project(args.project, github=False)
     except lane_config.LaneConfigError:
         if args.repo and not (args.install_hook or args.pre_push):
             return None
@@ -823,10 +852,10 @@ def dispatch(args) -> int:
             "flake-history": flake_history_command, "restack": restack_command,
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
-            "precheck": precheck_command, "pre-land": lambda a: preland.main(a, _lane_project), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
+            "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
             "round": round_command, "turn": turn_command, "health": health_command,
-            "rules-map": rules_map.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "features": features.main,
+            "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "features": features.main,
             "start": start_command}[args.command](args)
 
 

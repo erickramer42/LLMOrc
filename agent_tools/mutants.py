@@ -35,7 +35,6 @@ from pathlib import Path
 from agent_tools import build_log, ctest_log, runlog
 from agent_tools.logtext import clean_lines, shorten
 
-DEFAULT_SHELL = ["bash", "-c"]
 _PLACEHOLDER = re.compile(r"\{(target|kill|file)\}")
 BUILD_TIMEOUT = 3600
 TEST_TIMEOUT = 900
@@ -84,14 +83,48 @@ def _mutant(i: int, item: dict) -> Mutant:
                   item["kill"], item.get("target", ""))
 
 
+def git_bash(platform=None, env=None, run=subprocess.run) -> str:
+    """Git Bash by full path on Windows, never the System32 bash (WSL) a PATH lookup finds first."""
+    if (platform or sys.platform) != "win32":
+        return "bash"
+    env = os.environ if env is None else env
+    roots = []
+    try:
+        done = run(["git", "--exec-path"], capture_output=True, text=True, timeout=30)
+        if done.returncode == 0 and done.stdout.strip():
+            roots += Path(done.stdout.strip()).parents
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for var in ("ProgramFiles", "ProgramFiles(x86)"):
+        if env.get(var):
+            roots.append(Path(env[var]) / "Git")
+    if env.get("LOCALAPPDATA"):
+        roots.append(Path(env["LOCALAPPDATA"]) / "Programs" / "Git")
+    for root in roots:
+        found = root / "bin" / "bash.exe"
+        if found.is_file():
+            return str(found)
+    raise PlanError("Git Bash not found (the System32 bash is WSL, not used): install Git for "
+                    "Windows, or name a shell in the plan's \"shell\", e.g. "
+                    "[\"C:/Program Files/Git/bin/bash.exe\", \"-c\"]")
+
+
+def with_git_bash(argv: list) -> list:
+    """A project's argv whose first word is bare bash, run as Git Bash on Windows; any other argv as it is."""
+    return [git_bash(), *argv[1:]] if argv and argv[0] == "bash" else argv
+
+
 def load_plan(path, worktree) -> Plan:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     for key in ("build", "test", "mutants"):
         if key not in data:
             raise PlanError(f"plan has no {key!r}")
+    shell = data.get("shell")
+    if not shell and any(isinstance(data[k], str) for k in ("build", "test")):
+        shell = [git_bash(), "-c"]
     plan = Plan(Path(worktree).resolve(), data["build"], data["test"],
                 [_mutant(i, m) for i, m in enumerate(data["mutants"], 1)],
-                data.get("lock"), data.get("shell") or DEFAULT_SHELL)
+                data.get("lock"), shell)
     plan.state = state_dir(plan.worktree)
     return plan
 

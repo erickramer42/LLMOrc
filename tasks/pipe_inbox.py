@@ -1,0 +1,107 @@
+"""Where a session's messaging pipe is saved and read back (ADR-0013); standard library and tasks.projects only, so a hook run with python -I can import it."""
+
+import json
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, Optional, Tuple
+
+from tasks.projects import ProjectError
+
+SOCKET_VAR, TOKEN_VAR = "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN"
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+LANE_FILE = "agent_tools-lane"
+
+
+def notify_entry(projects_file: Path, project: str) -> Optional[dict]:
+    try:
+        return json.loads(Path(projects_file).read_text(encoding="utf-8"))["projects"][project].get("notify")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def inbox_path(projects_file: Path, project: str) -> Optional[Path]:
+    """The project's notify.inbox_file, or None when it has no notify entry;
+    raises ProjectError when the entry is malformed."""
+    entry = notify_entry(projects_file, project)
+    where = entry.get("inbox_file") if isinstance(entry, dict) else None
+    if entry is not None and not (isinstance(where, str) and where.strip()):
+        raise ProjectError(f"project {project!r}: notify takes {{\"inbox_file\": <path>}}")
+    return Path(where).expanduser() if entry is not None else None
+
+
+def inbox_dir(project: str, home: Path) -> Path:
+    return home / ".claude" / f"{project}-inbox"
+
+
+def inbox_name(name: str) -> str:
+    return re.sub(r"[^\w.-]", "_", name) + ".json"
+
+
+def session_inbox(project: str, session: str, home: Path) -> Path:
+    return inbox_dir(project, home) / inbox_name(session)
+
+
+def lane_inbox(project: str, lane: str, home: Path) -> Path:
+    """The file a lane's live session saves its pipe to, under the lane's name."""
+    return inbox_dir(project, home) / inbox_name(lane)
+
+
+def git_dir(path: Path) -> Optional[Path]:
+    """The git directory of the checkout holding path, read from its .git folder or file without running git."""
+    for folder in (path, *path.parents):
+        where = folder / ".git"
+        if where.is_dir():
+            return where
+        try:
+            text = where.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text.startswith("gitdir:"):
+            found = Path(text.removeprefix("gitdir:").strip())
+            return found if found.is_absolute() else folder / found
+        return None
+    return None
+
+
+def lane_name(path: Path) -> str:
+    """The lane the worktree holding path is marked with (its git directory's agent_tools-lane file), or ""."""
+    where = git_dir(path)
+    try:
+        text = (where / LANE_FILE).read_text(encoding="utf-8") if where else ""
+    except OSError:
+        return ""
+    return text.splitlines()[0].strip() if text.strip() else ""
+
+
+def write_inbox(where: Path, env: Dict[str, str], now: datetime) -> None:
+    """Saves the session's socket and token where pr-watch reads them; the file
+    is the owner's alone on POSIX, and inherits its folder's access on Windows."""
+    if not env.get(SOCKET_VAR) or not env.get(TOKEN_VAR):
+        raise ProjectError(f"{SOCKET_VAR} and {TOKEN_VAR} must both be set: run this from "
+                           "an agent session's hook")
+    where.parent.mkdir(parents=True, exist_ok=True)
+    part = where.with_name(where.name + ".part")
+    try:
+        handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump({"socket": env[SOCKET_VAR], "token": env[TOKEN_VAR],
+                       "written_utc": now.astimezone(timezone.utc).strftime(STAMP)}, out)
+        os.replace(part, where)
+    except OSError:
+        part.unlink(missing_ok=True)
+        raise
+
+
+def read_inbox(where: Path) -> Tuple[Optional[dict], str]:
+    try:
+        inbox = json.loads(where.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, f"no inbox file at {where}"
+    except (OSError, ValueError) as exc:
+        return None, f"inbox file {where} unreadable ({type(exc).__name__})"
+    if not (isinstance(inbox, dict) and isinstance(inbox.get("socket"), str)
+            and isinstance(inbox.get("token"), str)):
+        return None, f"inbox file {where} lacks socket or token"
+    return inbox, ""

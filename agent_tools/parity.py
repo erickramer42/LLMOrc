@@ -1,0 +1,237 @@
+"""A project's CI-first checks run before a push: affected suites with coverage, the diff-coverage judge, the mutation gate, a warn-then-block mode and a log of each local result beside CI's."""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
+
+from agent_tools import affected, mutate_changed, precheck, turn
+from agent_tools.parity_config import COMPARED, STEPS, Evidence
+from agent_tools.precheck import Result
+
+PLACE = re.compile(r"\{(\w+)\}")
+TAIL = 8
+Gh = Callable[[List[str]], Tuple[int, str]]
+
+
+class Row(NamedTuple):
+    sha: str
+    check: str
+    local: str
+    ci: str
+
+
+def _expand(text: str, where: Dict[str, str]) -> str:
+    return PLACE.sub(lambda m: where.get(m.group(1), m.group(0)), text)
+
+
+def _tail(out: str) -> List[str]:
+    return [ln.rstrip()[:precheck.LINE_CHARS] for ln in out.splitlines() if ln.strip()][-TAIL:]
+
+
+def judged_files(files: List[str], paths: List[str]) -> List[str]:
+    patterns = [re.compile(p) for p in paths]
+    return [f for f in files if any(p.search(f) for p in patterns)]
+
+
+def coverage_checks(proj, repo: str, base: str, head: str, section: dict, run: precheck.Runner,
+                    locked: Optional[Callable] = None) -> List[Result]:
+    """affected-suites and diff-coverage: the suites the range names built with coverage under the machine's lock,
+    then the project's judge on the changed lines, as CI's diff-coverage job does."""
+    files = judged_files(precheck.changed_files(run, repo, base, head), section["paths"])
+    if not files:
+        return [Result("diff-coverage", "skipped", ["no changed file under the paths CI judges"])]
+    names = affected.find(repo, f"{base}..{head}").ctest
+    regex = affected.ctest_regex(names)
+    if not regex:
+        return [Result("diff-coverage", "skipped", ["no ctest suite named by the changed files: run the suite by hand"])]
+    try:
+        mutate_changed._range(repo, base)
+    except mutate_changed.MutateError as exc:
+        return [Result("diff-coverage", "warn", [str(exc)])]
+    work = Path(tempfile.mkdtemp(prefix="parity-"))
+    try:
+        built = _build(proj, repo, section, regex, work, locked)
+        if built.status != "pass":
+            return [built, Result("diff-coverage", "skipped", ["the suites did not run"])]
+        return [built, _judge(repo, base, head, section, work / "report.json", run)]
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _build(proj, repo: str, section: dict, regex: str, work: Path, locked: Optional[Callable]) -> Result:
+    name = "affected-suites"
+    root, plan = turn.load(proj, section["queue"])
+    where = turn.places(repo, turn.main_tree(repo), tempfile.gettempdir())
+    env = {**os.environ, **{k: turn.expand(v, where) for k, v in plan.env.items()}}
+    if section["src_env"] not in plan.env:
+        return Result(name, "warn", [f"turn.queues.{section['queue']}.env has no {section['src_env']}: the WSL tree's path"])
+    report, log = work / "report.json", work / "build.log"
+    code, out = precheck.run_process([turn.expand(w, where) for w in section["sync"]], repo, env)
+    if code:
+        return Result(name, "warn", [f"the copy to WSL failed: {' | '.join(_tail(out))}"])
+    src = turn.expand(plan.env[section["src_env"]], where)
+    body = _expand(section["build"], {"ctest": shlex.quote(regex), "report": shlex.quote(mutate_changed.wsl_path(report)),
+                                      "main": where["main"], "tree": where["tree"], "tmp": where["tmp"]})
+    script = f'cd "{src}" && ( {body} ) > {shlex.quote(mutate_changed.wsl_path(log))} 2>&1'
+    try:
+        code = (locked or mutate_changed._locked)(root, plan, repo, env, section["wsl"] + [script])
+    except (turn.TurnError, OSError) as exc:
+        return Result(name, "warn", [f"cannot run: {exc}"])
+    if code or not report.is_file():
+        text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else "no log"
+        return Result(name, "fail", [f"ctest -R '{regex}'" + (f" exit {code}" if code else " wrote no coverage report")]
+                      + _tail(text))
+    return Result(name, "pass", [f"ctest -R '{regex}'"])
+
+
+def _judge(repo: str, base: str, head: str, section: dict, report: Path, run: precheck.Runner) -> Result:
+    where = {"base": base, "head": head, "report": str(report)}
+    argv = [sys.executable if w == "python3" else _expand(w, where) for w in section["judge"]]
+    code, out = run(argv, repo, None)
+    if code in (124, 127):
+        return Result("diff-coverage", "warn", [f"cannot run {section['judge'][0]}: {(_tail(out) or ['no output'])[0]}"])
+    return Result("diff-coverage", "pass" if code == 0 else "fail", _tail(out) if code else [_tail(out)[-1] if out.strip() else "judged"])
+
+
+def mutate_check(proj, repo: str, base: str, section: dict) -> Result:
+    """The project's mutation gate on the range's changed lines (ADR-0136): a survivor fails, an unjudged line warns."""
+    try:
+        cfg = mutate_changed.load_config(proj)
+        work = Path(tempfile.mkdtemp(prefix="parity-mut-"))
+        try:
+            report = mutate_changed._run(SimpleNamespace(base=base), proj, cfg, repo, work)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    except (mutate_changed.MutateError, turn.TurnError, OSError) as exc:
+        return Result("mutate", "warn", [f"cannot mutate: {exc}"])
+    if report.rc == 0:
+        return Result("mutate", "pass", [f"plan: {report.planned} lines"] if report.planned else ["plan: 0 lines"])
+    return Result("mutate", "fail" if report.rc == 1 else "warn", [mutate_changed.show(report)])
+
+
+def results(proj, repo: str, base: str, head: str, section: dict, run: precheck.Runner, mode: str, why: str,
+            prior: Optional[List[Result]] = None) -> List[Result]:
+    """Each parity step's results with the mode applied (a failure warns while the mode warns), each local outcome
+    logged beside the earlier checks' (the generated ones in `prior`)."""
+    found: List[Result] = []
+    steps = section.get("steps", list(STEPS))
+    if "coverage" in steps:
+        found += coverage_checks(proj, repo, base, head, section, run)
+    if "mutate" in steps:
+        found.append(mutate_check(proj, repo, base, section))
+    log(section, head, mode, [r for r in (prior or []) if r.name.startswith("generated-")] + found)
+    note = Result("parity", "note", [f"mode {mode}" + (f": {why}" if why else "")])
+    return [note] + [r._replace(status="warn", detail=[f"would fail ({mode} mode):"] + r.detail)
+                     if r.status == "fail" and mode == "warn" else r for r in found]
+
+
+def for_range(proj, repo: str, spec: str, section: dict, prior: List[Result], mode: str, why: str,
+              run: precheck.Runner = precheck.run_process) -> List[Result]:
+    """The parity results of base..head, for a project that has the section."""
+    base, head, _ = precheck.resolve_range(run, repo, spec)
+    return results(proj, repo, base, head, section, run, mode, why, prior)
+
+
+def log_path(section: dict) -> Path:
+    where = {"tmp": tempfile.gettempdir()}
+    return Path(_expand(section.get("log", "{tmp}/parity-log.jsonl"), where))
+
+
+def log(section: dict, sha: str, mode: str, found: List[Result]) -> None:
+    """One line per check that ran to a pass or fail: when, the sha, the check, the local outcome, the mode."""
+    lines = [json.dumps({"ts": datetime.now().astimezone().isoformat(timespec="seconds"), "sha": sha, "check": r.name,
+                         "local": "fail" if _stale(r) else r.status, "mode": mode})
+             for r in found if r.status in ("pass", "fail") or _stale(r)]
+    if not lines:
+        return
+    path = log_path(section)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
+def _stale(r: Result) -> bool:
+    return r.status == "warn" and r.name.startswith("generated-") and "is stale" in r.detail[0]
+
+
+def ci_result(gh: Gh, github: str, sha: str, job: str) -> str:
+    """pass, fail, or the reason there is none, for the named CI job on the commit."""
+    code, out = gh(["gh", "api", f"repos/{github}/commits/{sha}/check-runs?per_page=100"])
+    if code:
+        return "unread"
+    try:
+        runs = json.loads(out).get("check_runs", [])
+    except (ValueError, AttributeError):
+        return "unread"
+    hit = [r for r in runs if r.get("name") == job]
+    if not hit:
+        return "no run"
+    conclusion = hit[-1].get("conclusion")
+    return {"success": "pass", "failure": "fail", None: "running"}.get(conclusion, str(conclusion))
+
+
+def _cache(section: dict) -> Path:
+    return log_path(section).with_suffix(".ci.json")
+
+
+def _cached(path: Path) -> Dict[str, str]:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def rows(section: dict, github: str, gh: Gh) -> List[Row]:
+    """The latest logged result of each sha and check beside CI's; a pass or fail CI gave is kept in a file beside
+    the log, so a sha costs one read."""
+    path = log_path(section)
+    try:
+        entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return []
+    jobs = section.get("ci_jobs", {})
+    cache = _cached(_cache(section))
+    latest = {(e["sha"], e["check"]): e for e in entries}
+    found, fresh = [], {}
+    for (sha, check), e in latest.items():
+        key = f"{sha}|{jobs.get(check, '')}"
+        ci = "no job" if check not in jobs else cache.get(key) or ci_result(gh, github, sha, jobs[check])
+        if ci in ("pass", "fail") and key not in cache:
+            fresh[key] = ci
+        found.append(Row(sha, check, e["local"], ci))
+    if fresh:
+        _cache(section).write_text(json.dumps({**cache, **fresh}), encoding="utf-8")
+    return found
+
+
+def tally(found: List[Row]) -> Tuple[int, int, int]:
+    """(compared pairs, locally missed failures, false alarms) of the rows that hold a local and a CI pass or fail."""
+    pairs = [(r.local, r.ci) for r in found if r.ci in ("pass", "fail") and r.local in ("pass", "fail")]
+    return (len(pairs), sum(1 for p in pairs if p == ("pass", "fail")), sum(1 for p in pairs if p == ("fail", "pass")))
+
+
+def evidence(section: dict, github: str, gh: Gh) -> Evidence:
+    """What the log says about blocking: the diff-coverage rows' tally, and whether a CI read failed."""
+    found = [r for r in rows(section, github, gh) if r.check == COMPARED]
+    pairs, _, alarms = tally(found)
+    return Evidence(pairs, alarms, any(r.ci == "unread" for r in found))
+
+
+def describe_rows(found: List[Row]) -> List[str]:
+    """The local result beside CI's for each logged sha, then what the pairs say."""
+    if not found:
+        return ["no local parity result logged yet"]
+    out = [f"{r.sha[:10]} {r.check}: local {r.local}, CI {r.ci}" for r in found]
+    compared, missed, alarm = tally(found)
+    out.append(f"{compared} compared: {compared - missed - alarm} agree, {missed} missed locally (local pass, CI fail), "
+               f"{alarm} false alarms (local fail, CI pass)")
+    return out

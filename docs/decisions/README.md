@@ -4,7 +4,7 @@
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository and scores a codebase's legibility to agents.
+How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository (with its coordination hooks), scores a codebase's legibility to agents and runs queued roadmap items as headless jobs.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
@@ -18,6 +18,10 @@ How this repository records decisions, checks its comments and Markdown, lints i
 - One Switch Stops Every Outward Write (0103)
 - A Codebase's Legibility to Agents in Seven Pass or Fail Metrics (0109)
 - One Command Installs LLM Orchestrator Into Another Repository (0119)
+- The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
+- A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
+- A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
+- A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -120,6 +124,7 @@ How a large pull request read is split into parts for a worker that reads in par
 - A Pool Read Shows the Index Context Marked as Context (0076)
 - A Mostly-Moved Pull Request Is Read by Its Unmatched Lines (0102)
 - The Pool Can Order a Read's Prompt and Run a Commit's Reads in Turn So Later Reads Hit the Prompt Cache (0130)
+- A Split Read's Part Lists the Other Parts' Files, and a Claim That the Change Lacks What Another Part Has Is a Follow-Up (0137)
 
 ## [Task Board Workers](task-board-workers.md)
 
@@ -169,6 +174,9 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Project Can Get One Inbox Line for Each Finished Workflow Run of Its Repository, From the Webhook (0134)
 - A Project's Pull Requests Stay Draft Until a Review at the Head Holds Nothing (0135)
 - One Machine-Wide Build Slot Keeps Builds From Running Beside Each Other (0139)
+- A Range That Deletes a Test Case or Loosens an Assertion Is a Warning in Precheck (0140)
+- A Range That Touches a Generated File's Inputs Runs the Project's Own Check for It in Precheck (0141)
+- A Push Goes Out Only When What CI Checks First Passed Locally: Suites With Coverage, the Diff-Coverage Judge, the Mutation Gate (0142)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 

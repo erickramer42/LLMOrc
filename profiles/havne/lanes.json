@@ -38,6 +38,138 @@
     "verify_dir": "{tmp}/verify-turn",
     "log_dir": "{tmp}/havne-logs/{tree}"
   },
+  "precheck": {
+    "generated": {
+      "fail": false,
+      "files": [
+        {
+          "name": "ecuio",
+          "inputs": [
+            "core/include/ecuio/*.h",
+            "scripts/ctypes_gen.py"
+          ],
+          "outputs": [
+            "python/havne/_ecuio.py"
+          ],
+          "check": [
+            "python3",
+            "scripts/ctypes_gen.py",
+            "--check"
+          ],
+          "fix": "python3 scripts/ctypes_gen.py"
+        },
+        {
+          "name": "docs-ref-windows",
+          "inputs": [
+            "cli/usage.cpp",
+            "schema/plugin-*.schema.json",
+            "scripts/docs_ref.py"
+          ],
+          "outputs": [
+            "docs/reference/cli.md",
+            "docs/reference/plugin-manifest.md"
+          ],
+          "check": [
+            "python3",
+            "-I",
+            "scripts/docs_ref.py",
+            "check",
+            "build/cli/Release/havne-cli.exe"
+          ],
+          "fix": "python3 -P scripts/docs_ref.py write build/cli/Release/havne-cli.exe",
+          "requires": [
+            "build/cli/Release/havne-cli.exe"
+          ]
+        },
+        {
+          "name": "docs-ref-linux",
+          "inputs": [
+            "cli/usage.cpp",
+            "schema/plugin-*.schema.json",
+            "scripts/docs_ref.py"
+          ],
+          "outputs": [
+            "docs/reference/cli.md",
+            "docs/reference/plugin-manifest.md"
+          ],
+          "check": [
+            "python3",
+            "-I",
+            "scripts/docs_ref.py",
+            "check",
+            "build/cli/havne-cli"
+          ],
+          "fix": "python3 -P scripts/docs_ref.py write build/cli/havne-cli",
+          "requires": [
+            "build/cli/havne-cli"
+          ]
+        },
+        {
+          "name": "dtc-selftest",
+          "inputs": [
+            "scripts/dtc_titles.py"
+          ],
+          "check": [
+            "python3",
+            "scripts/dtc_titles.py",
+            "--selftest"
+          ]
+        },
+        {
+          "name": "vpic-selftest",
+          "inputs": [
+            "scripts/vpic_wmi.py"
+          ],
+          "check": [
+            "python3",
+            "scripts/vpic_wmi.py",
+            "--selftest"
+          ]
+        }
+      ]
+    },
+    "parity": {
+      "mode": "auto",
+      "since": "2026-12-17",
+      "warn_days": 7,
+      "min_pairs": 10,
+      "max_false_alarms": 1,
+      "steps": [
+        "coverage",
+        "mutate"
+      ],
+      "paths": [
+        "^(core|cli|app|surrogate)/.+\\.(c|cc|cpp|h|hpp)$"
+      ],
+      "queue": "linux",
+      "src_env": "HAVNE_WSL_SRC",
+      "sync": [
+        "bash",
+        "{main}/.claude/skills/linux/linux.sh",
+        "sync"
+      ],
+      "wsl": [
+        "wsl.exe",
+        "-e",
+        "bash",
+        "-lc"
+      ],
+      "build": "SAN=\"-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer --coverage\" && cmake -B build-cov -DCMAKE_BUILD_TYPE=Debug -DHAVNE_BUILD_CORE_ONLY=ON -DHAVNE_CLI_TEST_SEAMS=ON -DCMAKE_C_FLAGS=\"$SAN\" -DCMAKE_CXX_FLAGS=\"$SAN\" -DCMAKE_EXE_LINKER_FLAGS=\"-fsanitize=address,undefined --coverage\" && cmake --build build-cov && find build-cov -name \"*.gcda\" -delete && ctest --test-dir build-cov --output-on-failure --no-tests=error -R {ctest} && python3 -P scripts/diff_cover.py gcov build-cov {report}",
+      "judge": [
+        "python3",
+        "-P",
+        "scripts/diff_cover.py",
+        "judge",
+        "{base}",
+        "{head}",
+        "{report}"
+      ],
+      "log": "{tmp}/havne-logs/parity.jsonl",
+      "ci_jobs": {
+        "diff-coverage": "diff-coverage"
+      }
+    }
+  },
   "turn": {
     "queues": {
       "verify": {
