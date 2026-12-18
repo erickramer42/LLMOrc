@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import generated_files, precheck_checks, stale_pins, weakened_tests
+from agent_tools import generated_files, mutants, precheck_checks, stale_pins, weakened_tests
 
 WORKFLOW = ".github/workflows/ci.yml"
 TIDY_SCRIPT = "scripts/tidy.sh"
@@ -50,10 +50,12 @@ def run_process(argv: List[str], cwd: str, env: Optional[dict] = None) -> Tuple[
     """Exit status (127 when the program is missing, 124 on a timeout) and stdout and stderr together."""
     full = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}
     try:
-        done = subprocess.run(argv, cwd=cwd, env=full, stdin=subprocess.DEVNULL, capture_output=True,
+        done = subprocess.run(mutants.with_git_bash(argv), cwd=cwd, env=full, stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=TIMEOUT, check=False)
     except FileNotFoundError:
         return 127, f"{argv[0]}: not found"
+    except mutants.PlanError as exc:
+        return 127, str(exc)
     except subprocess.TimeoutExpired:
         return 124, f"{' '.join(argv[:3])}: no answer in {TIMEOUT} s"
     return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")

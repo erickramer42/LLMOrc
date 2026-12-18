@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import VERSION, lane_status, test_lock
+from agent_tools import VERSION, lane_status, mutants, test_lock
 
 KEYS = ("build", "test", "whole", "before_test")
 PLACE = re.compile(r"\{(\w+)\}")
@@ -111,8 +111,8 @@ def _priority(q: test_lock.Queue, branch: str, env: dict) -> bool:
 def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, popen=subprocess.Popen) -> int:
     """The command run with the lock or slot marked as its pid, its line and exit added to the run's steps."""
     try:
-        child = popen(argv, cwd=cwd, env=env)
-    except OSError as exc:
+        child = popen(mutants.with_git_bash(argv), cwd=cwd, env=env)
+    except (OSError, mutants.PlanError) as exc:
         print(f"turn: {argv[0]} could not start: {exc}", file=sys.stderr)
         run.steps.append(f"{' '.join(argv)[:STEP_CHARS]} rc=127")
         return 127
