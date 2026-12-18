@@ -116,8 +116,8 @@ python scripts/run_tasks.py ci-watch --project <name>                         # 
 python scripts/run_tasks.py gh-webhook --project <name> [--port 8775]          # listen on 127.0.0.1 for the events gh webhook forward delivers; each runs its hook at once, a push to an open pull request's branch registers its CI waiter, signed by GH_WEBHOOK_SECRET when set (ADR-0085); a project whose notify entry has "ci_line": true gets one inbox line per finished workflow run instead (ADR-0134)
 python scripts/run_tasks.py gh-webhook-service --project <name> [--install [--apply]]   # keep the listener and gh webhook forward running with a stored secret, on Windows in one job that ends with the service; --install prints the schtasks commands, --apply runs them (ADR-0085)
 python -m tasks pr-notify-inbox --project <name> [--to <inbox>]              # a session's SessionStart hook
-python scripts/main_pull.py                                                   # CI-gated pull of the serving checkout
-python scripts/main_pull.py --when-green --session <inbox>                  # detached: wait on CI, pull if green and unclaimed, tell the session
+python scripts/main_pull.py [--when-green --session <inbox>]   # CI-gated pull of the serving checkout; --when-green detaches: wait on CI, pull if green and unclaimed, tell the session
+python scripts/land.py check <branch> <sha> --project <name> --lane <lane> [--lane-inbox <file>]  # record a hand check; its CI line lands the branch on dev and pulls (ADR-0144)
 sh scripts/main_ref_guard.sh install [--apply]                           # dry run, or write the main checkout's ref guard hook (ADR-0086)
 python -m tasks pr-hand-check --project <name> --pr <n> --head <sha> --body-file <f> [--blocker "..."]   # record a hand check
 python scripts/approve_at_green.py <n> --head <sha> --body-file <f> --session <inbox>   # detached, after a recorded hand check: approve at green under the signed rule (ADR-0063)

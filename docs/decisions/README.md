@@ -20,6 +20,7 @@ How this repository records decisions, checks its comments and Markdown, lints i
 - One Command Installs LLM Orchestrator Into Another Repository (0119)
 - The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
+- A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
