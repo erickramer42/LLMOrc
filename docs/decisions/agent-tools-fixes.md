@@ -143,11 +143,8 @@ Tests build fixture record directories and break one file at a time: each servic
 Status: Superseded by ADR-0150 in its code patterns, removed after M-59; the rest stands
 Date: 2026-12-16
 
-`python -m agent_tools unslop <base>..<head> [--repo R] [--json]` reads only the lines a range adds, with no model, and prints each hit as `file:line: rule: fix` and the line. It exits 0 with no hits, 1 with hits and 2 when the range cannot be read. It is report only: no precheck, pre-land or land step fails on it.
-
-- **Prose.** The added lines of Markdown files (evidence and licenses skipped, records read with their own rules) and each non-merge commit message in the range, through the shared prose rules (ADR-0150).
+`python -m agent_tools unslop <base>..<head> [--repo R] [--json]` reads only the lines a range adds, with no model, and prints each hit as `file:line: rule: fix` and the line. It exits 0 with no hits, 1 with hits and 2 when the range cannot be read. It is report only: no precheck, pre-land or land step fails on it. It reads the added lines of Markdown files and each non-merge commit message through the shared prose rules (ADR-0150).
 - **Code patterns.** Five patterns in Python and C and C++ were measured on 100 merged commits ([M-59](measurements-55-60.md#m-59-unslops-code-patterns-on-merged-commits-false-hit-rate)): 9 hits, none with 10 labeled, so none ran by default, and the code is removed.
-- **Tests.** A temporary repository checks that a line the range does not add is never read, that code files, records, evidence and deleted files are skipped, a repository's own rules, the messages and the exit codes; each was seen to fail with its code removed.
 
 ## ADR-0123: A Rule-to-Enforcer Map Shows Which Rules Only Prose Holds
 
@@ -291,3 +288,13 @@ The rule that a prediction and its ship rule are committed before the first samp
 - **`roadmap intake`.** The coordinator's `add` from an owner's ask: `--title`, `--size` and `--tags` are required, the id comes from the title (its first four words with the filler and a leading item number dropped) unless given, and the rank is the last unless given. A title the same as another item's in any state, ignoring case, punctuation and a leading number, is refused naming that item, as is an id in use; nothing is written on a refusal.
 
 Tests build temp repositories and commit a registration, then break one thing at a time: another file, a second or rewritten index line, no bullet, no Prediction or no Ship rule, a rewritten line of another entry, a cited commit that did not touch the entry, each bad `Registered:` value, a sha off the branch, a sample file before and after, each result and decision gap, a diff line that looks like a header, a full file and a ranged name; and for intake the id, the rank, each refusal and the unchanged file. Each was seen to fail with its code removed. On the repository's own records, M-57 to M-60 and M-62 pass. M-56's registration commit rewrote a line of another entry; M-61's changed two other measurement files' names and lines, the index's heading and four other files beside the entry, because it split a file in the same commit. Both are reported, not excused: a split goes in its own commit before the registration.
+
+## ADR-0150: One Shared Prose-Rule Module Serves the Docs Lint, Unslop, Commit Messages, Pull Request Text and Posted Reviews
+
+Status: Accepted
+Date: 2026-12-18
+Supersedes: ADR-0121
+
+`agent_tools/prose_tells.py` holds the general prose rules once: marketing words, history wording, review labels, US spelling, the em dash, characters a US keyboard cannot type, and the Conventional Commits subject. The docs lint (local, untracked) overrides its own tables with these when the module has them and keeps its local tables otherwise. The rules that name tools, sessions, models, local files or paths, and personal data stay in that local lint, because tracked code must not hold them. Model-facing text is never edited by it, and nothing here blocks beyond what the docs lint already blocks.
+- **Readers.** `unslop` reads a range's added Markdown lines with the doc rules; `check_message` reads a commit message or pull request text (no history rule, since a message describes a change); `check_review` reads a review body pr-watch posts, skipping fences, quotes and code spans, and records the findings under `slop` in the review record, and the post is never refused. `python -m agent_tools prose-check [--repo R] [--range base..head] [--pr N] [--title T] [--body-file F|-] [--json]` reports commit messages and a pull request's title and body, exits 0 with findings and 2 when an input cannot be read, so a land script can call it; `precheck` adds a `prose` warning for the range's messages and the current branch's pull request (read through gh) for every project, and a warning never fails the run.
+- **Extension and tests.** A repository's `prose_rules.json` adds rules (`pattern`, `name`, `fix`) and spelling allowances (`allow`) and cannot remove one; a malformed file exits 2 and names the fix. Tests pin each rule family's hit and near miss, the record and evidence policies, the extension file, the command's inputs and exit codes, gh's text, precheck's warning and the recorded review findings; each was seen to fail with its code removed.

@@ -22,7 +22,7 @@ How this repository records decisions, checks its comments and Markdown, lints i
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
 - A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
-- One Shared Prose-Rule Module Serves the Docs Lint, Unslop, Commit Messages, Pull Request Text and Posted Reviews (0150)
+- A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -194,6 +194,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - A Per-Machine Test Lock Runs a Project's Verify Commands (0116)
 - One Read-Only Health Digest of the Review Loop (0120)
 - Unslop Checks a Range's Added Lines for Generated-Text Tells (0121)
+- One Shared Prose-Rule Module Serves the Docs Lint, Unslop, Commit Messages, Pull Request Text and Posted Reviews (0150)
 - A Rule-to-Enforcer Map Shows Which Rules Only Prose Holds (0123)
 - One Session-Start Check Before New Work (0122)
 - The Open-Work List Is Data That Lanes Take and Finish and Cannot Reword (0124)
