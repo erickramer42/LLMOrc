@@ -236,6 +236,41 @@ class Settings(Base):
         self.assertEqual(self.install()["permissions"], {SETTINGS: "unchanged"})
         self.assertEqual(self.read(SETTINGS), before)
 
+    def tools_rules(self):
+        allow = json.loads(self.read(SETTINGS))["permissions"]["allow"]
+        return [a for a in allow if a.endswith("/agent_tools:*)")]
+
+    def llmorch_beside_the_repo(self):
+        root = self.tmp / "llmorch"
+        patch = mock.patch.object(install, "REPO_ROOT", root)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return "Bash(python ../llmorch/agent_tools:*)", f"Bash(python {root.as_posix()}/agent_tools:*)"
+
+    def test_local_mode_allows_agent_tools_by_the_relative_and_the_absolute_path_and_a_rerun_adds_nothing(self):
+        relative, absolute = self.llmorch_beside_the_repo()
+        self.install()
+        self.assertEqual(self.tools_rules(), [relative, absolute])
+        before = self.read(SETTINGS)
+        self.assertEqual(self.install()["permissions"], {SETTINGS: "unchanged"})
+        self.assertEqual(self.read(SETTINGS), before)
+
+    def test_commit_mode_allows_agent_tools_by_the_relative_path_only(self):
+        relative, absolute = self.llmorch_beside_the_repo()
+        self.install(commit=True)
+        self.assertEqual(self.tools_rules(), [relative])
+        self.assertNotIn(self.tmp.as_posix(), self.read(SETTINGS))
+
+    def test_a_settings_file_with_the_relative_rule_gains_the_absolute_one_and_keeps_its_order(self):
+        relative, absolute = self.llmorch_beside_the_repo()
+        (self.repo / ".claude").mkdir()
+        (self.repo / SETTINGS).write_text(json.dumps({"permissions": {"allow": [relative, "Bash(make:*)"]}}), encoding="utf-8")
+        self.install()
+        allow = json.loads(self.read(SETTINGS))["permissions"]["allow"]
+        self.assertEqual(allow[:2], [relative, "Bash(make:*)"])
+        self.assertEqual(allow.count(relative), 1)
+        self.assertIn(absolute, allow)
+
     def test_a_denied_secret_stays_denied_and_no_existing_rule_is_removed(self):
         merged, added = permissions.merge({"permissions": {"deny": ["Read(**/.env)", "Read(x)"]}}, "../llmorch")
         self.assertEqual(merged["permissions"]["deny"], ["Read(**/.env)", "Read(x)", "Read(**/*.sqlite)"])

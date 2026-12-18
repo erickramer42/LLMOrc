@@ -71,6 +71,16 @@ def existing_entry(projects: dict, root: Path, projects_file: Path) -> Optional[
     return None
 
 
+def _stray_root(projects: dict, name: str, projects_file: Path) -> Optional[Path]:
+    """Where entry `name` points when that folder does not exist (a copied projects file), else None."""
+    entry = projects.get(name)
+    where = entry.get("root") if isinstance(entry, dict) else None
+    if not isinstance(where, str):
+        return None
+    target = (projects_file.parent / where).resolve()
+    return None if target.is_dir() else target
+
+
 def default_name(root: Path) -> str:
     name = re.sub(r"[^a-z0-9_-]+", "-", root.name.lower()).strip("-_")[:40]
     if not profile_init.NAME.fullmatch(name):
@@ -218,6 +228,10 @@ def _profile(root: Path, name: Optional[str], projects_file: Path, profiles_dir:
     if found:
         return found, {"entry": "unchanged"}
     name = name or default_name(root)
+    stray = _stray_root(projects, name, projects_file)
+    if stray is not None:
+        raise UsageError(f"{projects_file} names {name!r} with a root that resolves to {stray}, not {root}: "
+                         f"use the real projects file (LLMORCH_PROJECTS_FILE) or correct that root")
     try:
         made = profile_init.init(str(root), name, profiles_dir=profiles_dir, projects_file=projects_file,
                                  local_review=local_review)
@@ -228,7 +242,7 @@ def _profile(root: Path, name: Optional[str], projects_file: Path, profiles_dir:
     return name, {"entry": "created", "profile": made["profile"], "edit": made["edit"]}
 
 
-def _settings_plans(spec: dict, root: Path, names: List[str], llmorch: str) -> Dict[Path, Tuple[dict, dict, Dict[str, List[str]]]]:
+def _settings_plans(spec: dict, root: Path, names: List[str], llmorch: str, commit: bool) -> Dict[Path, Tuple[dict, dict, Dict[str, List[str]]]]:
     """Each chosen client's settings file with the base permissions merged in: (before, after, rules added)."""
     out = {}
     for n in names:
@@ -236,7 +250,7 @@ def _settings_plans(spec: dict, root: Path, names: List[str], llmorch: str) -> D
         if where and root / where not in out:
             try:
                 before = settings_hooks.read(root / where)
-                merged, added = permissions.merge(before, llmorch)
+                merged, added = permissions.merge(before, llmorch, None if commit else REPO_ROOT.as_posix())
                 merged, added["attribution"] = permissions.with_attribution(merged)
                 out[root / where] = (before, merged, added)
             except settings_hooks.SettingsError as exc:
@@ -300,7 +314,7 @@ def install(repo: str, name: Optional[str] = None, projects_file: Optional[Path]
     llmorch = _relative(REPO_ROOT, root)
     probe = existing_entry(read_projects(projects_file), root, projects_file) or name or default_name(root)
     _client_plans(spec, root, names, mcp_entry(spec, llmorch, probe, projects_file))
-    settings = _settings_plans(spec, root, names, llmorch)
+    settings = _settings_plans(spec, root, names, llmorch, commit)
     hook = _hook_plan(root)
     user = _user_plan(user_settings or user_settings_path()) if user_attribution_off else None
     project, entry = _profile(root, name, projects_file, profiles_dir, local_review)
