@@ -48,6 +48,7 @@ from agent_tools import (  # noqa: E402
     precheck_hook,
     preland,
     prs,
+    push_notice,
     pytest_log,
     release,
     release_plan,
@@ -809,12 +810,13 @@ def precheck_command(args) -> int:
             def extra(r, spec, prior):
                 return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
         if args.pre_push:
+            client = push_notice.client_pid()
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
                                                        test_paths=test_paths, generated=generated,
                                                        checks=section.get("checks"), extra=extra)
-            print("\n".join([f"repo: {shown}"] + lines))
-            return status
+            push_notice.after(proj.name, repo, status, lines, client)
+            return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
         with lane_status.marked(repo, "range", spec):
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
@@ -829,6 +831,14 @@ def precheck_command(args) -> int:
     if args.json:
         return _json({"repo": shown} | precheck.as_json(results), status)
     print("\n".join([f"repo: {shown}"] + precheck.describe(results)))
+    return status
+
+
+def _print_unless_closed(text: str, status: int) -> int:
+    try:
+        print(text)
+    except OSError:
+        pass
     return status
 
 

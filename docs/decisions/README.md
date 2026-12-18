@@ -22,7 +22,7 @@ How this repository records decisions, checks its comments and Markdown, lints i
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
 - A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
-- A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
+- A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -180,6 +180,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Push Goes Out Only When What CI Checks First Passed Locally: Suites With Coverage, the Diff-Coverage Judge, the Mutation Gate (0142)
 - A Project's Repeated Mistakes Are Mined From Its Own Records, Each as a Proposed Check (0147)
 - A Pull Request's CI Cost on One Read (0148)
+- A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 

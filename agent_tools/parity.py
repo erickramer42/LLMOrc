@@ -79,7 +79,8 @@ def _build(proj, repo: str, section: dict, regex: str, work: Path, locked: Optio
         return Result(name, "warn", [f"the copy to WSL failed: {' | '.join(_tail(out))}"])
     src = turn.expand(plan.env[section["src_env"]], where)
     body = _expand(section["build"], {"ctest": shlex.quote(regex), "report": shlex.quote(mutate_changed.wsl_path(report)),
-                                      "main": where["main"], "tree": where["tree"], "tmp": where["tmp"]})
+                                      "main": where["main"], "tree": where["tree"], "tmp": where["tmp"],
+                                      "jobs": str(section["jobs"]) if "jobs" in section else "$(nproc)"})
     script = f'cd "{src}" && ( {body} ) > {shlex.quote(mutate_changed.wsl_path(log))} 2>&1'
     try:
         code = (locked or mutate_changed._locked)(root, plan, repo, env, section["wsl"] + [script])
