@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from agent_tools import affected, lane_config, lane_status, open_claims, precheck, trunk
+from agent_tools import affected, lane_config, lane_status, mutants, open_claims, precheck, trunk
 from agent_tools.precheck import PrecheckError, Result
 
 PLACE = re.compile(r"\{(\w+)\}")
@@ -167,10 +167,12 @@ def expand(argv: List[str], where: Dict[str, str]) -> List[str]:
 def run_step(argv: List[str], cwd: str, env: Dict[str, str], timeout: int) -> Tuple[int, str]:
     full = {**os.environ, **env}
     try:
-        done = subprocess.run(argv, cwd=cwd, env=full, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
-                              check=False)
+        done = subprocess.run(mutants.with_git_bash(argv), cwd=cwd, env=full, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=timeout, check=False)
     except FileNotFoundError:
         return 127, f"{argv[0]}: not found"
+    except mutants.PlanError as exc:
+        return 127, str(exc)
     except subprocess.TimeoutExpired:
         return 124, f"{' '.join(argv[:3])}: no answer in {timeout} s"
     return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")

@@ -83,9 +83,9 @@ def _mutant(i: int, item: dict) -> Mutant:
                   item["kill"], item.get("target", ""))
 
 
-def git_bash(platform=sys.platform, env=None, run=subprocess.run) -> str:
+def git_bash(platform=None, env=None, run=subprocess.run) -> str:
     """Git Bash by full path on Windows, never the System32 bash (WSL) a PATH lookup finds first."""
-    if platform != "win32":
+    if (platform or sys.platform) != "win32":
         return "bash"
     env = os.environ if env is None else env
     roots = []
@@ -107,6 +107,11 @@ def git_bash(platform=sys.platform, env=None, run=subprocess.run) -> str:
     raise PlanError("Git Bash not found (the System32 bash is WSL, not used): install Git for "
                     "Windows, or name a shell in the plan's \"shell\", e.g. "
                     "[\"C:/Program Files/Git/bin/bash.exe\", \"-c\"]")
+
+
+def with_git_bash(argv: list) -> list:
+    """A project's argv whose first word is bare bash, run as Git Bash on Windows; any other argv as it is."""
+    return [git_bash(), *argv[1:]] if argv and argv[0] == "bash" else argv
 
 
 def load_plan(path, worktree) -> Plan:
