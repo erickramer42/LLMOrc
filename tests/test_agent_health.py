@@ -120,6 +120,34 @@ class VerdictTests(HealthCase):
         self.assertEqual((one.level, one.where), ("WARN", "webhook"))
         self.assertIn("forwarder down, 9 restarts, last exit 1", one.text)
 
+    def test_a_forwarder_that_reads_up_but_exits_at_each_start_is_a_warn_naming_the_log(self):
+        pr = self.records / "pr_watch"
+        put(pr / "demo.webhook_service.log", "".join(
+            f"{ago(m)} exit forwarder code 1 after 2s; restart in 5s: Hook already exists\n" for m in (14, 9, 4)))
+        put(pr / "demo.webhook_service.json", {"supervisor": ago(0.5), "children": {
+            "listener": {"state": "up", "since": ago(900)}, "forwarder": {"state": "up", "since": ago(0.1), "restarts": 3}}})
+        report = self.report()
+        [one] = report.problems
+        self.assertEqual((one.level, one.where), ("WARN", "webhook"))
+        self.assertIn("exited 3 times", one.text)
+        self.assertIn("demo.webhook_service.log", one.file)
+        self.assertEqual(next(r for r in report.rows if r.service == "webhook").result, "restarting")
+        put(pr / "demo.webhook_service.json", {"supervisor": ago(0.5), "children": {
+            "listener": {"state": "up", "since": ago(900)}, "forwarder": {"state": "up", "since": ago(3), "restarts": 3}}})
+        self.assertEqual(self.report().problems, [])
+
+    def test_a_supervisor_older_than_the_last_webhook_code_commit_is_a_warn_with_the_restart_command(self):
+        put(self.records / "pr_watch" / "demo.webhook_service.json", {"supervisor": ago(0.5), "started": ago(600), "pid": 7, "children": {
+            "listener": {"state": "up", "since": ago(600)}, "forwarder": {"state": "up", "since": ago(600)}}})
+        for changed, want in ((NOW - timedelta(minutes=60), 1), (NOW - timedelta(minutes=700), 0)):
+            with self.subTest(want), mock.patch.object(health.gh_webhook_service, "code_changed", return_value=(changed, "abc1234")):
+                found = self.report().problems
+                self.assertEqual(len(found), want)
+                if want:
+                    self.assertEqual((found[0].level, found[0].where), ("WARN", "webhook"))
+                    self.assertIn("runs old code", found[0].text)
+                    self.assertIn("gh-webhook-service --project demo", found[0].fix)
+
     def test_a_pass_that_failed_warns_and_three_failures_in_a_row_fail(self):
         pr = self.records / "pr_watch"
         for failed, level in ((1, "WARN"), (3, "FAIL")):
