@@ -9,6 +9,7 @@ from typing import Callable, Dict, List, Optional
 import config
 from tasks import (
     pr_actions,
+    pr_armed_approval,
     pr_dismiss,
     pr_full_read,
     pr_labels,
@@ -213,7 +214,7 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
         line = _attributed(board, proj, gh, number, head, exc.matches)
     line += pr_ready.step(board, proj, gh, pull)
     return (line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
-            + _signed(board, proj, gh, pull))
+            + _signed(board, proj, gh, pull) + _armed(board, proj, gh, pull))
 
 
 def _signed(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
@@ -221,6 +222,13 @@ def _signed(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         return pr_owner_approval.step(board, proj, gh, pull)
     except TaskError as exc:
         return f"; owner approval not read: {exc}"
+
+
+def _armed(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
+    try:
+        return pr_armed_approval.step(board, proj, gh, pull)
+    except TaskError as exc:
+        return f"; owner-armed approval not posted: {exc}"
 
 
 def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:

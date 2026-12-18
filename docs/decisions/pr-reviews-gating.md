@@ -267,6 +267,13 @@ approves nothing.
 - **Fail closed.** A wrong key or namespace, an edited line, another repository, pull request or commit, a head that
   moved since signing, an `ssh-keygen` that is missing or fails, and a comment with no signature block record nothing.
   One approval per head: a later comment changes no record, and a new head needs a new signature.
+- **Armed auto-merge.** The owner arming auto-merge on a head the read left a COMMENT at (a `safety` or `abi` hold
+  included) is the same approval for that one head: `pr-watch` posts an APPROVE at it and records it as above, with
+  `via` set to `auto-merge`, when all four hold: GitHub's `auto_merge.enabled_by` is the project's `owner`; no blocker
+  stands (no REQUEST_CHANGES, escalation, refused-text hold or blocker among the record's standing items, and the read
+  is done); every check at the head passed; and the pull request's head, read again just before the post, is still
+  that head and still armed by the owner. Otherwise nothing posts and the pass line names the condition. A pass says
+  nothing with no `owner`, no arming or no review at the head yet. An arming never reads a model's label.
 - **Nothing else moves.** The standing rule, the hand check and `approve_at_green.py` read no record yet (ADR-0063).
 
-The tests sign with a throwaway keypair, and each refusal is seen to fail with its check removed.
+The tests sign with a throwaway keypair, and each refusal, signed or armed, is seen to fail with its check removed.
