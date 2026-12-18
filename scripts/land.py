@@ -16,6 +16,7 @@ for _p in (str(ROOT), str(Path(__file__).resolve().parent)):
 import main_pull  # noqa: E402
 
 from tasks import land_queue as lq  # noqa: E402
+from tasks import pipe_inbox  # noqa: E402
 from tasks import pr_notify  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.pr_github import PASSED_CHECKS  # noqa: E402
@@ -51,8 +52,9 @@ class Lander:
 
     def __init__(self, board: Board, project: str, run: Run = main_pull._run,
                  pull: Callable[[], str] = main_pull.pull, send: Send = tell,
-                 say: Callable[[str], None] = print):
+                 say: Callable[[str], None] = print, home: Optional[Path] = None):
         self.board, self.project, self.run, self.pull, self.send, self.say = board, project, run, pull, send, say
+        self.home = home or Path.home()
         self.where = lq.folder(board, project)
         self.state: dict = {"queue": [], "lanes": {}}
         self.outbox: List[Tuple[str, str, str]] = []
@@ -67,6 +69,12 @@ class Lander:
             return None
         return str(where) if where else None
 
+    def lane_inbox(self, lane: str) -> Optional[str]:
+        """The inbox a check gave the lane, else the lane's own file its session saved (ci_inbox), when there is one."""
+        given = self.state["lanes"].get(lane)
+        own = pipe_inbox.lane_inbox(self.project, lane, self.home)
+        return given or (str(own) if own.is_file() else None)
+
     def tell_lane(self, head: dict, text: str) -> None:
         self.outbox.append(("lane", head["lane"], text))
 
@@ -76,7 +84,7 @@ class Lander:
 
     def flush(self) -> None:
         for kind, lane, text in self.outbox:
-            inbox = self.state["lanes"].get(lane) if kind == "lane" else self.coordinator()
+            inbox = self.lane_inbox(lane) if kind == "lane" else self.coordinator()
             why = self.send(inbox, text)
             self.say(text if not why else f"{text} (not sent to {kind} {lane}: {why})")
         self.outbox = []
@@ -200,8 +208,10 @@ class Lander:
         def work() -> None:
             if lane_inbox:
                 self.state["lanes"][lane] = lane_inbox
-            if lane not in self.state["lanes"]:
-                raise Refused(f"no inbox is known for lane {lane}: pass --lane-inbox <the file it saved with pr-notify-inbox --to>")
+            if not self.lane_inbox(lane):
+                raise Refused(f"no inbox is known for lane {lane}: start its session in a worktree marked with the lane "
+                              f"(the ci_inbox hook saves {pipe_inbox.lane_inbox(self.project, lane, self.home)}) "
+                              f"or pass --lane-inbox <the file it saved with pr-notify-inbox --to>")
             self.state["queue"] = lq.record(self.state["queue"], lq.entry(branch, sha, lane, checked))
             self.say(f"check OK {branch} {sha}")
             self.advance()
@@ -229,7 +239,7 @@ class Lander:
 
 
 def main(argv: Optional[List[str]] = None, run: Run = main_pull._run, pull: Callable[[], str] = main_pull.pull,
-         send: Send = tell, board: Optional[Board] = None) -> int:
+         send: Send = tell, board: Optional[Board] = None, home: Optional[Path] = None) -> int:
     parser = argparse.ArgumentParser(description="Land a hand-checked branch on dev once its CI is green (ADR-0144).")
     sub = parser.add_subparsers(dest="action", required=True)
     for name in ("check", "event", "status", "drop"):
@@ -246,7 +256,7 @@ def main(argv: Optional[List[str]] = None, run: Run = main_pull._run, pull: Call
             p.add_argument("--conclusion", required=True)
             p.add_argument("--line", default="")
     args = parser.parse_args(argv)
-    lander = Lander(board or Board(), args.project, run, pull, send)
+    lander = Lander(board or Board(), args.project, run, pull, send, home=home)
     try:
         if args.action == "check":
             lander.check(args.branch, args.sha, args.lane, args.lane_inbox,

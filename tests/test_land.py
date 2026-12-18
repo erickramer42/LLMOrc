@@ -118,7 +118,7 @@ class LandCase(unittest.TestCase):
     def main(self, *argv):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = land.main(["%s" % a for a in argv], self.git, self.pull, self.send, self.board)
+            rc = land.main(["%s" % a for a in argv], self.git, self.pull, self.send, self.board, self.tmp)
         return rc, out.getvalue()
 
     def check(self, branch="feat/a", sha=A, lane="llmorc4", inbox="lane4.json"):
@@ -238,6 +238,23 @@ class LandTests(LandCase):
         self.git.branch("feat/b", B)
         self.check("feat/b", B, inbox=None)
         self.assertEqual([r["branch"] for r in self.queue()], ["feat/a", "feat/b"])
+
+    def test_a_lane_with_no_given_inbox_is_told_at_the_file_its_session_saved_and_a_given_one_overrides_it(self):
+        saved = self.tmp / ".claude" / "demo-inbox" / "llmorc4.json"
+        rc, out = self.check(inbox=None)
+        self.assertEqual((rc, self.queue()), (1, []))
+        self.assertIn(str(saved), out)
+        saved.parent.mkdir(parents=True)
+        saved.write_text("{}", encoding="utf-8")
+        self.assertEqual(self.check(inbox=None)[0], 0)
+        self.event("feat/a", A, "failure")
+        self.assertIn(str(saved), {i for i, _ in self.sent})
+        self.sent.clear()
+        self.git.branch("feat/b", B)
+        self.check("feat/b", B, inbox="given.json")
+        self.event("feat/b", B, "failure")
+        self.assertIn("given.json", {i for i, _ in self.sent})
+        self.assertNotIn(str(saved), {i for i, _ in self.sent})
 
     def test_the_queue_is_written_before_any_line_is_sent(self):
         seen = []

@@ -289,8 +289,8 @@ once as `#<n> <head8> | merge-ready: approved and green | <pass line>`.
   by GitHub's runs. After 12 hours with no finished run the session gets `CI <run ids> <branch>@<sha12>: no finished run
   in 12 h; no longer waited on`.
 - The result goes to the waiter's session unless its inbox file is missing (`gone`), was rewritten after the waiter
-  registered (`cleared`, as a session start or `/clear` does) or its pipe is closed (`gone`); then to the project's
-  `notify.inbox_file` as `for <inbox file name> (<why>): <result>`. If that pipe is closed too, the waiter stays and one
+  registered (`cleared`, as a session start or `/clear` does) or its pipe is closed (`gone`); then to the inbox of the lane
+  holding the branch (ADR-0134), else the project's `notify.inbox_file` as `for <inbox file name> (<why>): <result>`. If that pipe is closed too, the waiter stays and one
   `ci: N unsent, <why>` line is logged per change of reason. `<name>.ci.log` takes `sent: `, `dropped: ` and `error: ci:
   ` (a `gh` failure keeps the waiter and exits 1). Each result its own session took is also copied to the project's
   inbox, and a copy no pipe takes is retried (ADR-0082).

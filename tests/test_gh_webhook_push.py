@@ -3,6 +3,7 @@
 import json
 import sys
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -11,7 +12,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import gh_webhook, pr_ci, pr_notify  # noqa: E402
+from tasks import gh_webhook, lane_route, pr_ci, pr_notify  # noqa: E402
 from test_gh_webhook import ReceiverCase, event_of, fixture  # noqa: E402
 from test_main_ci import T0, A, C  # noqa: E402
 
@@ -56,6 +57,18 @@ class PushRegisterTests(ReceiverCase):
         self.assertEqual(self.push(receiver, delivery="d-2"), [])
         [line] = self.waiters()
         self.assertEqual((line["session"], line["branch"], line["sha"]), (str(self.inbox), "feat/x", C))
+
+    def test_a_push_registers_the_lane_holding_the_branch_when_its_file_exists_else_the_project_inbox(self):
+        for what, saved in (("a lane file", True), ("a lane whose file is gone", False)):
+            with self.subTest(what):
+                self.setUp()
+                lane = self.tmp / "havne4.json"
+                want = lane if saved else self.inbox
+                if saved:
+                    pr_notify.write_inbox(lane, {pr_notify.SOCKET_VAR: "pipe-lane", pr_notify.TOKEN_VAR: "tok"}, T0)
+                with mock.patch.object(lane_route, "inbox_of", return_value={"feat/x": lane}.get):
+                    self.push(self.receiver())
+                self.assertEqual([w["session"] for w in self.waiters()], [str(want)])
 
     def test_a_push_nothing_waits_on_registers_nothing(self):
         cases = [

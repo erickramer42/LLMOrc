@@ -17,7 +17,7 @@ from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 
 def session_inbox(project: str, session: str, home: Path) -> Path:
-    return home / ".claude" / f"{project}-inbox" / (re.sub(r"[^\w.-]", "_", session) + ".json")
+    return pipe_inbox.session_inbox(project, session, home)
 
 
 def env_name(project: str) -> str:
@@ -52,12 +52,20 @@ def main(argv=None, environ: Optional[Dict[str, str]] = None, home: Optional[Pat
         mine = session_inbox(ns.project, session, home or Path.home())
         pipe_inbox.write_inbox(mine, env, datetime.now())
         export(mine, ns.project, env)
+        write_lane(ns.project, common.text(data.get("cwd")) or os.getcwd(), env, home or Path.home())
         where = pipe_inbox.inbox_path(common.projects_file(ns), ns.project)
         if where is not None and may_write_shared(where, rule, env):
             write_shared(where, env)
     except (ProjectError, OSError) as exc:
         print(f"ci_inbox: the session's pipe was not saved: {exc}", file=sys.stderr)
     return 0
+
+
+def write_lane(project: str, cwd: str, env: Dict[str, str], home: Path) -> None:
+    """Writes the lane's own inbox when the session's worktree is marked with a lane; no mark, no file."""
+    lane = pipe_inbox.lane_name(Path(cwd))
+    if lane:
+        pipe_inbox.write_inbox(pipe_inbox.lane_inbox(project, lane, home), env, datetime.now())
 
 
 def write_shared(where: Path, env: Dict[str, str]) -> None:

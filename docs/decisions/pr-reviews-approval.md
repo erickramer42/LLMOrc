@@ -175,7 +175,7 @@ hooks at once, with no model and no change to what each hook decides. The `ci-wa
   hook (ADR-0078, ADR-0084), so one merge decides whether a pull request conflicts, and the Markdown-only merge and the
   message to the inbox are the ones the poll's pass makes. A `push` to a branch other than `main` (not a delete or a tag)
   asks for a CI registration: the hook lists the open pull requests and, when one has that branch at the pushed commit,
-  adds the project's `notify.inbox_file` as the `ci_waiters` line for the branch and commit, so a lane gets its CI result
+  adds the inbox of the lane whose worktree holds the branch (ADR-0134), else the project's `notify.inbox_file`, as the `ci_waiters` line for the branch and commit, so a lane gets its CI result
   with no `pr-ci` call. It adds nothing when a line for that branch and commit is kept, and the poll drops the inbox's
   line beside a session's line for the same pair (the session's result is copied to the inbox), so each head has one
   registration whichever comes first. A push with no open pull request at that commit, to `main`, of a tag or a delete is
