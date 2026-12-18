@@ -86,10 +86,9 @@ def read_input(path: str) -> str:
     return Path(path).read_text(encoding="utf-8", errors="replace")
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    """Parse the command line, run the chosen mode and return the exit
-    status (see the module docstring)."""
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        prog="python orchestrator.py",
         description="Multi-agent code review of diffs on local models")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--golden", action="store_true",
@@ -117,7 +116,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--project", type=str, required=False, metavar="NAME",
                         help="Review or index with the profile projects.json names "
                              "for NAME (default: profiles/havne)")
+    return parser
 
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Parse the command line, run the chosen mode and return the exit
+    status (see the module docstring)."""
+    parser = build_parser()
     args = parser.parse_args(argv)
 
     if not args.proposal and (args.diff or args.context or args.header):
