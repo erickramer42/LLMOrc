@@ -205,6 +205,25 @@ class ScorecardTests(unittest.TestCase):
                                             "m2": {"reads": 1, "usd": 2.0, "usd_per_read": 2.0}})
         self.assertEqual(self.card(None)["cost"]["spent_usd"], 56.0)
 
+    def test_routed_rows_are_reported_apart_from_live_reads(self):
+        rows = [{"day": "2026-12-06", "pr": 1, "model": "m1", "outcome": "done", "cost_usd": 4.0,
+                 "route": "m60"},
+                {"day": "2026-12-06", "pr": 4, "model": "m1", "outcome": "done", "cost_usd": 1.5,
+                 "route": "m60"},
+                {"day": "2026-12-06", "pr": 2, "model": "m3", "outcome": "done", "cost_usd": 0.5,
+                 "route": "mystery"}]
+        pool_budget.append(pool_budget.ledger_path(self.board, "demo"), rows)
+        cost = self.card()["cost"]
+        self.assertEqual((cost["pool_reads"], cost["spent_usd"], cost["prs_with_cost"]), (3, 6.0, 2))
+        self.assertEqual(sorted(cost["by_model"]), ["m1", "m2"])
+        self.assertEqual(cost["routed"], {
+            "reads": 3, "spent_usd": 6.0, "unknown_routes": ["mystery"],
+            "by_route": {"m60": {"reads": 2, "usd": 5.5}, "mystery": {"reads": 1, "usd": 0.5}}})
+        text = "\n".join(pr_scorecard.show(self.card()))
+        self.assertIn("routed reads, not in the live figures above: 3 reads, $6.00: "
+                      "m60 2 ($5.50), mystery 1 ($0.50)", text)
+        self.assertIn("routes this scorecard does not know: mystery", text)
+
     def test_hand_checks_are_counted_not_matched_to_items(self):
         self.assertEqual(self.card()["hand_checks"], {"records": 1, "blockers_listed": 2})
 

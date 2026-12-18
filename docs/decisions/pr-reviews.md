@@ -17,7 +17,7 @@ Each line ends with the source it came from, so a reader can recount it.
 - **Blockers and concerns** are the items on posted reviews, one per pull
   request, file and quote. Each ends one way, by the same walk the open-items
 check makes over a pull request's records oldest first: refuted by hand (a `refuted` row, its item taken from the row or from the finding in the read's result), dropped at a later head (a later read was handed the item, or read in full, and did not keep it: fixed, or not found again), or still open (it stands on the pull request's last posted review; the merge state is not stored). A refuted row whose item no record holds is counted apart.
-- **Cost** is the pool ledger by read, by pull request (mean and median) and by model. Reads by stdio clients and the tribunal are counted by the board and are not metered.
+- **Cost** is the pool ledger by read, by pull request (mean and median) and by model, over ledger rows with no route. Rows with a route (replay, side route, merge review) get a separate line with their count and cost; a route the scorecard does not know is named there. Reads by stdio clients and the tribunal are counted by the board and are not metered.
 - **Waits** are minutes from the board first holding a head to the first claim
   of any read of it and to the first posted review of that head: median and
   p90, with the heads never claimed or never reviewed.
