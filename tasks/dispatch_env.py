@@ -1,0 +1,79 @@
+"""What a job's client run is given outside its worktree: a settings file with the project's hooks, its MCP config and the merged deny file."""
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Callable, NamedTuple, Optional
+
+from plugin import settings_hooks
+from tasks import dispatch_deny
+from tasks.dispatch_config import Config
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+GIT_TIMEOUT_S = 20
+
+
+class EnvError(RuntimeError):
+    """The job's hooks, settings or MCP config cannot be resolved; the message names the fix and nothing was started."""
+
+
+class Files(NamedTuple):
+    settings: Path
+    mcp: Optional[Path]
+    deny: Path
+
+
+def main_root(path: Path, run: Callable = subprocess.run) -> Path:
+    """The repository's main checkout, which a worktree shares a git common directory with."""
+    try:
+        out = run(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                  capture_output=True, text=True, encoding="utf-8", timeout=GIT_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        return path
+    return Path(out.stdout.strip()).parent.resolve() if out.returncode == 0 and out.stdout.strip() else path
+
+
+def paths(cfg: Config, rec: dict) -> Files:
+    """Where a job's files are written; nothing is read or written."""
+    folder = cfg.state_dir / "job-files" / f"{rec['item']}-{rec['round']}"
+    mcp = main_root(cfg.repo) / ".mcp.json" if cfg.mcp_flag else None
+    return Files(folder / "settings.json", mcp, folder / "deny.json")
+
+
+def resolve(cfg: Config, run: Callable = subprocess.run) -> Path:
+    """The orchestrator's main checkout holding the hook scripts, or EnvError naming what is missing."""
+    if not cfg.coordinated:
+        raise EnvError(f"project {cfg.project!r} has no coordination block: a job runs under its hooks, so add the block "
+                       "(lane_prefix, coordinator, state_dir) to projects.json")
+    root = main_root(REPO_ROOT, run)
+    if not (root / "plugin" / "hooks" / "deny_commands.py").is_file():
+        raise EnvError(f"the hook scripts are not under {root}: run the dispatcher from the orchestrator's checkout")
+    return root
+
+
+def check(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
+    """Everything a job needs resolves: hooks, settings flag, MCP config and deny rules; EnvError names the first that does not."""
+    resolve(cfg, run)
+    files = paths(cfg, rec)
+    if not cfg.settings_flag:
+        raise EnvError("dispatch.settings_flag is not set: name the flag that gives the client a settings file")
+    if cfg.mcp_flag and not (files.mcp and files.mcp.is_file()):
+        raise EnvError(f"dispatch.mcp_flag is set but {files.mcp} does not exist: put the project's MCP config in its "
+                       "main checkout or remove mcp_flag")
+    try:
+        dispatch_deny.merged(cfg)
+    except ValueError as exc:
+        raise EnvError(str(exc)) from None
+    return files
+
+
+def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
+    """The job's settings file (the coordination hooks from the main checkout) and merged deny file, written; the files to pass."""
+    files = check(cfg, rec, run)
+    root = resolve(cfg, run)
+    args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
+    data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False))
+    files.settings.parent.mkdir(parents=True, exist_ok=True)
+    files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    dispatch_deny.write(cfg, files.deny)
+    return files

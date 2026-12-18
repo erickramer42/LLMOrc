@@ -4,6 +4,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from plugin.hooks import deny_commands, start_gate
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
@@ -283,6 +284,18 @@ class DenyFileTests(CoordCase):
         self.assertEqual((code, json.loads(out)["hookSpecificOutput"]["permissionDecision"]), (0, "ask"))
         code, out, err = self.call("Bash", command="rm -rf x")
         self.assertEqual((code, out, err), (2, "", "denied: never\n"))
+
+    def test_a_dispatcher_jobs_extra_rules_hold_with_or_without_the_projects_own(self):
+        job = self.tmp / "job-deny.json"
+        job.write_text(json.dumps({"rules": [{"id": "hw", "tools": ["shell"], "match": "j2534://", "message": "no real hardware"}]}),
+                       encoding="utf-8")
+        self.configure()
+        with mock.patch.dict(os.environ, {"LLMORCH_JOB_DENY_FILE": str(job)}):
+            self.assertEqual(self.call("Bash", command="run j2534://dev")[2], "denied: no real hardware" + chr(10))
+            self.assertEqual(self.call("Bash", command="run mock://dev")[0], 0)
+            job.write_text("{", encoding="utf-8")
+            self.assertEqual(self.call("Bash", command="ls")[0], 2)
+        self.assertEqual(self.call("Bash", command="run j2534://dev")[0], 0)
 
     def test_a_project_without_a_deny_file_denies_nothing(self):
         self.configure()
