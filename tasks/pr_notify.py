@@ -3,6 +3,7 @@
 import json
 import os
 import socket
+import threading
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -65,12 +66,32 @@ def texts(token: str, contents: List[str]) -> bytes:
                     for line in lines)
 
 
+def _write(address: str, data: bytes, failed: List[BaseException]) -> None:
+    try:
+        stop_writes.check("notify send")
+        with open(address, "r+b") as pipe:
+            pipe.write(data)
+    except BaseException as exc:
+        failed.append(exc)
+
+
+def _write_pipe(address: str, data: bytes) -> None:
+    failed: List[BaseException] = []
+    worker = threading.Thread(target=_write, args=(address, data, failed), daemon=True)
+    worker.start()
+    worker.join(CONNECT_TIMEOUT_S)
+    if worker.is_alive():
+        raise TimeoutError(f"{address} took no write in {CONNECT_TIMEOUT_S:g} s: its session is not reading; "
+                           "start the session again so its ci_inbox hook saves a fresh inbox file")
+    if failed:
+        raise failed[0]
+
+
 def send(address: str, data: bytes) -> None:
     """Writes the bytes over one connection and closes it; raises OSError (WritesStopped while the switch is on)."""
     stop_writes.check("notify send")
     if os.name == "nt":
-        with open(address, "r+b") as pipe:
-            pipe.write(data)
+        _write_pipe(address, data)
         return
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(CONNECT_TIMEOUT_S)

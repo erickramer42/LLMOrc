@@ -19,6 +19,8 @@ from tasks.projects import projects_path  # noqa: E402
 
 BRANCH = "dev"
 WORKFLOW = "ci.yml"
+RUN_TIMEOUT_S = 300
+WATCH = ["gh", "run", "watch"]
 BOARD_CODE = ("tasks/board.py", "tasks/board_split.py", "tasks/board_records.py",
               "tasks/board_files.py", "tasks/board_context.py", "tasks/board_moves.py",
               "tasks/kinds.py",
@@ -46,7 +48,8 @@ class Refused(Exception):
 
 def _run(args: List[str], env: Optional[dict] = None) -> subprocess.CompletedProcess:
     return subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
+                          encoding="utf-8", errors="replace",
+                          timeout=None if args[:3] == WATCH else RUN_TIMEOUT_S)
 
 
 def _name(args: List[str]) -> str:
@@ -58,6 +61,9 @@ def _call(run: Run, args: List[str], env: Optional[dict] = None) -> subprocess.C
         return run(args, env)
     except OSError as exc:
         raise Refused(f"{_name(args)} could not run: {exc}") from None
+    except subprocess.TimeoutExpired:
+        raise Refused(f"{_name(args)} gave no answer in {RUN_TIMEOUT_S} s: check the network and gh auth "
+                      "(gh auth status), then run it again") from None
 
 
 def _out(run: Run, args: List[str], env: Optional[dict] = None) -> str:

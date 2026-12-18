@@ -46,6 +46,17 @@ class WireTests(unittest.TestCase):
             got = self._through_socket(data)
         self.assertEqual(got, data)
 
+    @unittest.skipUnless(os.name == "nt", "a pipe that never reads blocks a write only on Windows")
+    def test_a_pipe_whose_session_never_reads_is_refused_with_the_fix(self):
+        import _winapi
+        address = rf"\\.\pipe\llmorch-test-stuck-{os.getpid()}"
+        handle = _winapi.CreateNamedPipe(address, _winapi.PIPE_ACCESS_DUPLEX, _winapi.PIPE_WAIT, 1, 0, 0, 0, _winapi.NULL)
+        self.addCleanup(_winapi.CloseHandle, handle)
+        with mock.patch.object(pr_notify, "CONNECT_TIMEOUT_S", 0.5):
+            with self.assertRaises(TimeoutError) as caught:
+                pr_notify.send(address, b"x" * 200)
+        self.assertIn("start the session again", str(caught.exception))
+
     def _through_socket(self, data: bytes) -> bytes:
         folder = tempfile.mkdtemp()
         address = os.path.join(folder, "s")
