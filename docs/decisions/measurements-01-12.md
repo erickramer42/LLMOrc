@@ -64,8 +64,8 @@ Question: does injecting the retrieved pack remove the thread-safety FP class? S
 models, N=3, round 1 only; controls 014257 (M-02) and 170208 (M-03).
 
 Prediction: per class, N=3, as (v1 / control): thread-safety FPs (4 / 1) 0-2, median 1; real defect, the
-8-byte decode (1 / 0), 0-1; layer-rule FPs 0; hedge FPs 0. The row "Deletion-consistency FPs (new class) 0-4"
-was added in `a0b665d` on 2026-10-13, after an unscored pilot, before any scored run.
+8-byte decode (1 / 0), 0-1; layer-rule FPs 0; hedge FPs 0. The row "Deletion-consistency FPs (new class) 0-4
+(emerging; pilot suggested 3)" was added in `a0b665d` on 2026-10-13, after an unscored pilot, before any scored run.
 
 Result: 2026-10-13, `decision_debate_20261013_203802_276bd0`, `_204845_e4d1b3`, `_210548_6ce6c0`. Round-1
 blockers 3, 6, 1 (10). Thread-safety FPs 0 in 3 of 3 (hit). Deletion-consistency FPs 2, 6, 0 (8, missed

@@ -27,8 +27,9 @@ fixture's diff and the `post_rev` file text, and never the run id, the recall or
 Prediction (2026-12-13, before any sample): mean recall, stored, 0.10 to 0.40 (M-41 on Havne: 0.158 over 11 bugs, two of them
 carrying it); `check_runs_name_collision` 0.2 to 0.8 of runs (the smallest diff, 3k characters); each other bug 0 to 0.4; at least 2
 of the six stored in at least one run; valid share of stored blockers 25 to 55% (M-41: 31%); stored blockers per run 0.5 to 2.0;
-first attempts at the cap under 15% (M-41: 9%); input refusals 0; 25 runs take 0.7 to 1.7 h (M-41's 315 records took a median 101 s
-per record), inside one night (23:00 to 04:00).
+first attempts at the cap under 15% (M-41: 9%); input refusals 0. Time: M-41's 315 records took a median 101 s and a mean 124 s per record (10.9 h in
+all, 1.11 attempts per record), so 25 runs take 0.7 to 1.2 h, up to 1.7 h with larger diffs and the model load, inside one night
+(23:00 to 04:00).
 
 Ship rule (25 runs resolve recall in steps of 0.2 per bug: the pilot screens and does not rank): go to option B when mean recall
 (stored) is at least 0.25, at least 3 of the six bugs are stored in at least one run, and the valid share is at least 35%. Fix the
