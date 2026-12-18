@@ -12,6 +12,11 @@ FULL_SHA = re.compile(r"[0-9a-f]{40}")
 CONFIRMED, REFUTED = "confirmed", "refuted"
 WAITING = "waiting: hand check of "
 HELD_KEYS = ("finding", "file", "quote", "claim")
+NOTE = "split_note"
+
+
+def _own(blocker: dict) -> dict:
+    return {k: blocker[k] for k in HELD_KEYS}
 
 
 def path(board: Board, repo: str, number: int, head: str) -> Path:
@@ -81,8 +86,8 @@ def _hold(board: Board, repo: str, record: dict, check: Optional[dict],
     its number with another file or quote is replaced, and its check dropped."""
     out = check or {"repo": repo, "pr": record["pr"], "head": record["head"]}
     held = {b["finding"]: b for b in out.get("held") or []}
-    new = {b["finding"]: {k: b[k] for k in HELD_KEYS} for b in waiting
-           if held.get(b["finding"]) != {k: b[k] for k in HELD_KEYS}}
+    new = {b["finding"]: {**_own(b), **({NOTE: b[NOTE]} if b.get(NOTE) else {})} for b in waiting
+           if held.get(b["finding"]) is None or _own(held[b["finding"]]) != _own(b)}
     if new:
         out["held"] = sorted({**held, **new}.values(), key=lambda b: b["finding"])
         out["findings"] = [r for r in out.get("findings") or [] if r["finding"] not in new]
@@ -96,10 +101,11 @@ def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict) -> N
     settled row; a hand check's own row for it stays."""
     check = read(board, repo, record["pr"], record["head"]) or {
         "repo": repo, "pr": record["pr"], "head": record["head"]}
-    mine = {k: blocker[k] for k in HELD_KEYS}
+    mine = _own(blocker)
     held = {b["finding"]: b for b in check.get("held") or []}
     prior = rows(check).get(blocker["finding"])
-    if held.get(blocker["finding"]) == mine and prior and "settled" not in prior:
+    if blocker["finding"] in held and _own(held[blocker["finding"]]) == mine and prior \
+            and "settled" not in prior:
         return
     held[blocker["finding"]] = mine
     check["held"] = sorted(held.values(), key=lambda b: b["finding"])
@@ -124,6 +130,10 @@ def gate(board: Board, repo: str, record: dict, view: dict, checks: dict,
     blockers = [b for b in result["blockers"] if done.get(b["finding"], {}).get("verdict")
                 != REFUTED]
     waiting = [b for b in blockers if b["finding"] not in done] if on else []
+    notes = {(n["finding"], n["file"], n["quote"]): n["why"]
+             for n in checks.get("split_notes") or []}
+    waiting = [{**b, NOTE: notes[key]} if (key := (b["finding"], b["file"], b["quote"])) in notes
+               else b for b in waiting]
     if waiting:
         _hold(board, repo, record, check, waiting)
     hand = [{"finding": b["finding"], "file": b["file"], "quote": b["quote"],
