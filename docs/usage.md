@@ -11,10 +11,11 @@ Python 3.11+, a Bash-style shell, and for model runs
 ```sh
 pip install -r requirements.txt                 # core: requests
 pip install -r requirements-mcp.txt             # the MCP server
-python -m unittest discover -s tests            # no model needed
-python -m unittest discover -s tests_mcp
+python -m unittest discover -s tests; python -m unittest discover -s tests_mcp   # no model needed
 python scripts/adr_check.py [--staged]          # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067); CI runs it; --staged (pre-commit) lets `Registered: pending` pass
 python scripts/docs_size.py check|count           # Markdown file and line caps and ratchet (ADR-0066); count prints files, lines, files over 300
+python scripts/docs_map.py lint|check <base> <head>|gaps [write]   # a changed command-line file touches its doc (`Docs: none (<why>)` in the pull request body waives), and each command and script is named in a doc or listed in the baseline (ADR-0153); CI runs lint and gaps
+python scripts/docs_ref.py                      # prints every command's and subcommand's help from the parsers (ADR-0153)
 pip install -r requirements-dev.txt && ruff check .   # lint, pinned ruff, rules in pyproject.toml (ADR-0099); CI runs it
 ```
 
@@ -69,9 +70,7 @@ Tools: `review_diff`, `get_decision`, `list_decisions`, `cancel_review`,
 `submit_result`, `rules_for_paths`, `new_worker_name`. Over HTTP the server adds
 `/metrics`, `/healthz`, `/readyz`, a REST API under `/api`, and the
 dashboard at `/ui/` (build it with `cd web && npm ci && npm run build`; the server logs a warning when `web/dist` is older than `web/src`). `python -m mcp_server token add <id> --scope admin` prints how to paste the token into the dashboard's token box; the Costs page needs the `admin` scope.
-Limits, scopes, tenants and the audit log are in
-[ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits) and
-[ADR-0012](decisions/mcp-server.md#adr-0012-tenancy-for-the-mcp-server); clients tried are in [mcp-clients.md](mcp-clients.md).
+Limits, scopes, tenants and the audit log are in [ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits) and [ADR-0012](decisions/mcp-server.md#adr-0012-tenancy-for-the-mcp-server); clients tried are in [mcp-clients.md](mcp-clients.md).
 
 ## Task board
 
@@ -121,7 +120,8 @@ python scripts/land.py check <branch> <sha> --project <name> --lane <lane> [--la
 sh scripts/main_ref_guard.sh install [--apply]                           # dry run, or write the main checkout's ref guard hook (ADR-0086)
 python -m tasks pr-hand-check --project <name> --pr <n> --head <sha> --body-file <f> [--blocker "..."]   # record a hand check
 python scripts/approve_at_green.py <n> --head <sha> --body-file <f> --session <inbox>   # detached, after a recorded hand check: approve at green under the signed rule (ADR-0063)
-scripts/aag_launch.ps1 <n> <sha> <body-file> <inbox> [-Project <name>]   # start approve_at_green from a fresh worktree of origin/main; `python scripts/sign_approval.py --repo R --pr N --head SHA --key K` prints a signed approval comment that pr-watch records (ADR-0108)```
+scripts/aag_launch.ps1 <n> <sha> <body-file> <inbox> [-Project <name>]   # start approve_at_green from a fresh worktree of origin/main; `python scripts/sign_approval.py --repo R --pr N --head SHA --key K` prints a signed approval comment that pr-watch records (ADR-0108)
+```
 
 Finding numbers in `--refuted` are 0-based; a delta read's earlier
 findings start at 100, side B of two first readers at 200, a scoped full
@@ -206,7 +206,7 @@ Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-determ
 [ADR-0046](decisions/agent-tools.md#adr-0046-whether-a-change-only-moves-lines) for `moves`,
 [ADR-0047](decisions/agent-tools-fixes.md#adr-0047-a-merges-conflicts-dry-run) for `conflicts`,
 [ADR-0121](decisions/agent-tools-fixes.md#adr-0121-unslop-checks-a-ranges-added-lines-for-generated-text-tells) for `unslop`,
-[ADR-0150](decisions/agent-tools-fixes.md#adr-0150-one-shared-prose-rule-module-serves-the-docs-lint-unslop-commit-messages-pull-request-text-and-posted-reviews) for `prose-check`,
+[ADR-0150](decisions/agent-tools-fixes.md#adr-0150-one-shared-prose-rule-module-serves-the-docs-lint-unslop-commit-messages-pull-request-text-and-posted-reviews) for `prose-check`, [ADR-0152](decisions/agent-tools-fixes.md#adr-0152-a-weekly-no-model-cleanup-gathers-a-projects-deterministic-findings-into-one-branch-and-one-pull-request-body) for `weekly-cleanup`,
 [ADR-0049](decisions/agent-tools-github.md#adr-0049-every-open-pull-request-on-one-line) for `prs`, [ADR-0057](decisions/agent-tools-fixes.md#adr-0057-a-releases-trigger-and-steps-dry-run-first) for `release`,
 [ADR-0058](decisions/agent-tools-fixes.md#adr-0058-a-pull-requests-fix-plan-dry-run-first) and [ADR-0059](decisions/agent-tools-fixes.md#adr-0059-a-pull-requests-fix-applied) for `fix-pr`,
 [ADR-0060](decisions/agent-tools-github.md#adr-0060-a-tests-or-jobs-ci-history-on-a-branch) for `flake-history`,
@@ -219,8 +219,7 @@ Short answers with no model ([ADR-0007](decisions/agent-tools.md#adr-0007-determ
 ```sh
 python -m agent_tools ctest <log>        # what failed, where, and whether its binary is stale
 python -m agent_tools build <log>; python -m agent_tools tests <log>   # each failed step's first error; a pytest or unittest log
-python -m agent_tools stale --build-dir <dir>
-python -m agent_tools findings <file> --repo <clone> [--commit <sha>]
+python -m agent_tools stale --build-dir <dir>; python -m agent_tools findings <file> --repo <clone> [--commit <sha>]
 python -m agent_tools mutants <plan.json> --worktree <dir>   # --recover after a run that died
 python -m agent_tools where <symbol> [--repo <clone>] [--commit <sha>]
 python -m agent_tools why <file:line> [--repo <clone>] [--at <rev>]   # one line's history, read only: its blame commit, that commit's pull request through gh, the recorded review and its blockers, the ADRs cited and the later commits that rewrote the line
@@ -239,6 +238,7 @@ python -m agent_tools affected <base>..<head> [--repo <clone>]   # the ctest -R 
 python -m agent_tools moves <base>..<head> [--repo <clone>] [--ignore-whitespace] [--max-new N]   # whether every removed line is added back, and the new lines, about 1 KB
 python -m agent_tools unslop <base>..<head> [--repo <clone>] [--json]   # prose-rule findings in the added lines of Markdown files and in each commit message of the range, each as file:line, its rule and its fix (the rules of `prose_tells.py`, plus the repository's `prose_rules.json`); no model, report only
 python -m agent_tools prose-check [--repo <clone>] [--range <base>..<head>] [--pr N | --title T --body-file F|-] [--json]   # the same rules over commit messages and a pull request's title and body (read through gh for --pr); exits 0 with findings, so a land script can call it; `precheck` adds the same as a `prose` warning
+python -m agent_tools weekly-cleanup <project> [--days N] [--apply] [--body-file F] [--json]   # the project's trunk read in a worktree: prose, stale-pin and doc-check findings of the last N days (weekly_cleanup.trunk, days, branch; needs worktrees); --apply commits the keyboard-character fixes on a new branch and prints the push command, never pushing; the pull request body is printed or written
 python -m agent_tools conflicts <pr|branch> [--onto main] [--repo <clone>] [--resolve-changelog]   # a merge's conflicts, dry-run, one line a file; a CHANGELOG union file
 python -m agent_tools prs [--repo OWNER/NAME | --project <name>]   # one line per open pull request: head, whose move, merge state, red and pending checks, last review, hold
 python -m agent_tools release [--project <name>] [--version X.Y.Z]   # a release's trigger and each step, a dry run: nothing written to git or GitHub
@@ -275,7 +275,7 @@ Exit status, by tool (an unreadable input, repository, range or `gh` answer is 2
 - `where`: 1 when nothing at the commit defines the symbol; `why`: 1 when no pull request lists the line's commit; `legibility`: 1 when a metric fails; `affected`: 1 when a changed file names no test; `ci`: 1 when a workflow's newest run is red; 3 when the branch has no workflow runs yet.
 - `run`: 1 when the command failed or timed out or the digest names a failure; 2 when it cannot start. `review`: 1 when an open item holds at the head; 2 when no review is posted. `turn`: the failing command's status, 130 when interrupted.
 - `precheck`: 1 when a check fails or cannot run (clang-tidy missing or another version included; no compile database, or a file a borrowed one cannot build, is a skip), 2 when the repository or range cannot be read; the docs-cap warning never fails it. `adr-next`: 1 on a collision or an ADR diff GitHub sent no patch for, 2 when the clone lacks GitHub's main. `pre-land`: 1 when the precheck, the merge's build or a named case fails.
-- `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows; `unslop`: 1 when a rule hits, 2 when the range cannot be read; `prose-check`: 0, or 2 when an input cannot be read; `conflicts`: 1 when the merge conflicts; `prs`, `followups`, `lanes`: 0, or 2 when `gh`, the records, the roadmap or the project cannot answer; `prune`: the same, and 1 when an action failed; `roadmap`: 1 when a take, done, add or rank is refused or check finds a problem, 2 when the config or file cannot be read; `rule-check`: 1 on a finding, 2 for an unknown name, a project with no `rule_checks`, a missing folder or an unreadable commit range; `mistakes`: 1 when a source is unread, 2 when the block or an option cannot be used; `context-cost`: 1 when a source is unread, 2 when the config cannot be used; `rules-map check`: 1 when a rule has no entry or a prose entry has no reason, 2 when the config or map cannot be read; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.
+- `moves`: 1 when a removed line is not added back or more lines are new than `--max-new` allows; `unslop`: 1 when a rule hits, 2 when the range cannot be read; `prose-check`: 0, or 2 when an input cannot be read; `weekly-cleanup`: 0, or 2 when a setting or the checkout cannot be used; `conflicts`: 1 when the merge conflicts; `prs`, `followups`, `lanes`: 0, or 2 when `gh`, the records, the roadmap or the project cannot answer; `prune`: the same, and 1 when an action failed; `roadmap`: 1 when a take, done, add or rank is refused or check finds a problem, 2 when the config or file cannot be read; `rule-check`: 1 on a finding, 2 for an unknown name, a project with no `rule_checks`, a missing folder or an unreadable commit range; `mistakes`: 1 when a source is unread, 2 when the block or an option cannot be used; `context-cost`: 1 when a source is unread, 2 when the config cannot be used; `rules-map check`: 1 when a rule has no entry or a prose entry has no reason, 2 when the config or map cannot be read; `lane-status`: 1 when the row names no worktree, 2 for an unknown lane.
 - `release`, `fix-pr`, `flake-history`, `restack`: ADR-0057, 0058, 0059, 0060 and 0061 give each one's. Every call but `usage` appends one line to the local usage log, naming its caller.
 
 Output is short text on stdout, about 2,000 tokens at most, and says what it left out; `--json` gives JSON.

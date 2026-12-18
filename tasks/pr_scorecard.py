@@ -19,6 +19,8 @@ READERS = (POOL, LUMO, TRIBUNAL, OTHER)
 TRIBUNAL_PREFIX = "tribunal-"
 CALLER = re.compile(r"(shadow-)?pr-(\d+)")
 EVENTS = ("APPROVE", "REQUEST_CHANGES", "COMMENT")
+LIVE_ROUTES = (pool_budget.ROUTE, pool_budget.MERGE_ROUTE)
+KNOWN_ROUTES = (pool_budget.REPLAY_ROUTE, *LIVE_ROUTES)
 ENDINGS = ("refuted_by_hand", "dropped_at_later_head", "still_open")
 NOT_DERIVABLE = {
     "bugs_escaped_review": "later fix commits are listed as candidates; an escape needs a hand "
@@ -198,8 +200,25 @@ def _lapsed(tasks: List[dict], since: Optional[datetime]) -> dict:
     return {"task_states": dict(sorted(states.items())), "withdrawn_because_the_pr_moved_on": moved}
 
 
+def _split(rows: List[dict]) -> Dict[str, dict]:
+    by_route: Dict[str, List[float]] = {}
+    for r in rows:
+        by_route.setdefault(str(r["route"]), []).append(r["cost_usd"])
+    return {n: {"reads": len(v), "usd": round(sum(v), 2)} for n, v in sorted(by_route.items())}
+
+
+def _routed(rows: List[dict]) -> dict:
+    by_route = _split(rows)
+    return {"reads": len(rows), "spent_usd": round(sum(r["cost_usd"] for r in rows), 2),
+            "by_route": by_route,
+            "unknown_routes": [n for n in by_route if n not in KNOWN_ROUTES]}
+
+
 def _cost(rows: List[dict], day: Optional[str]) -> dict:
     rows = [r for r in rows if day is None or r["day"] >= day]
+    apart = _routed([r for r in rows if r.get("route") and r["route"] not in LIVE_ROUTES])
+    rows = [r for r in rows if not r.get("route") or r["route"] in LIVE_ROUTES]
+    live_routes = _split([r for r in rows if r.get("route")])
     per_pr: Dict[int, float] = {}
     models: Dict[str, List[float]] = {}
     for r in rows:
@@ -214,6 +233,7 @@ def _cost(rows: List[dict], day: Optional[str]) -> dict:
             "prs_with_cost": len(per_pr),
             "usd_per_pr_mean": round(sum(costs) / len(costs), 2) if costs else None,
             "usd_per_pr_median": round(median(costs), 2) if costs else None,
+            "live_routes": live_routes, "routed": apart,
             "by_model": {m: {"reads": len(v), "usd": round(sum(v), 2),
                              "usd_per_read": round(sum(v) / len(v), 2)}
                          for m, v in sorted(models.items())}}
@@ -329,6 +349,7 @@ def show(card: dict) -> List[str]:
                  f"median per PR over {c['prs_with_cost']} PRs  [pool ledger]")
     lines += [f"  {m}: {v['reads']} reads, ${v['usd']:.2f}, ${v['usd_per_read']:.2f} each"
               for m, v in c["by_model"].items()]
+    lines += _routed_lines(c["live_routes"], c["routed"])
     for label, key in (("to first claim", "to_first_claim"),
                        ("to first posted review", "to_first_posted_review")):
         s = w[key]
@@ -342,6 +363,20 @@ def show(card: dict) -> List[str]:
                  + f"; withdrawn as the PR moved on {la['withdrawn_because_the_pr_moved_on']}  [board]")
     lines += _escape_lines(card["escape_candidates"])
     lines += [f"not derivable, {k.replace('_', ' ')}: {why}" for k, why in card["not_derivable"].items()]
+    return lines
+
+
+def _routed_lines(live_routes: dict, routed: dict) -> List[str]:
+    lines = []
+    if live_routes:
+        lines.append("  of which by route: " + ", ".join(
+            f"{n} {v['reads']} (${v['usd']:.2f})" for n, v in live_routes.items()))
+    if routed["reads"]:
+        parts = ", ".join(f"{n} {v['reads']} (${v['usd']:.2f})" for n, v in routed["by_route"].items())
+        lines.append(f"replay and unclassified reads, not in the live figures above: "
+                     f"{routed['reads']} reads, ${routed['spent_usd']:.2f}: {parts}  [pool ledger]")
+    if routed["unknown_routes"]:
+        lines.append("routes this scorecard does not know: " + ", ".join(routed["unknown_routes"]))
     return lines
 
 

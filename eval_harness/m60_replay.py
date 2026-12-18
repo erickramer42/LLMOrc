@@ -18,7 +18,7 @@ LIGHT, LUMO = "light", "lumo"
 READERS = (LIGHT, LUMO)
 PATTERNS = {LIGHT: "m60-light-*", LUMO: "stdio*"}
 CALLER = "m60-replay-{pr}"
-ROUTE = "m60"
+ROUTE = pool_budget.REPLAY_ROUTE
 PROJECT = "havne"
 
 

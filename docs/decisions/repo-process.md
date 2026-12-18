@@ -1,6 +1,6 @@
 # Repo Process
 
-How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository (with its coordination hooks), scores a codebase's legibility to agents and runs queued roadmap items as headless jobs.
+How this repository records decisions, checks its comments and Markdown (size, command-to-doc map, gaps), lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository (with its coordination hooks), scores a codebase's legibility to agents and runs queued roadmap items as headless jobs.
 
 ## ADR-0067: ADRs Are Entries in Area Files, and One Check Accepts Both Forms
 
@@ -8,40 +8,19 @@ Status: Accepted
 Date: 2026-12-11
 Supersedes: ADR-0018
 
-A decision is an entry in an area file under `docs/decisions/`, not a file of
-its own. `scripts/adr_check.py` accepts a numbered file as well as an area
-entry.
+A decision is an entry in an area file under `docs/decisions/`, not a file of its own. `scripts/adr_check.py` accepts a numbered file as well as an area entry.
 
-The format is the header of `docs/decisions/README.md`. An area file is
-`# <Area>`, one scope line, then entries `## ADR-NNNN: <title>`, each with a
-`Status:` line and a `Date:` line. A changed decision is rewritten in place;
-git holds the old text. Measurements live in `measurements*.md` as
-`## M-NN: <title>` with a `Registered: <full sha>` line.
+The format is the header of `docs/decisions/README.md`. An area file is `# <Area>`, one scope line, then entries `## ADR-NNNN: <title>`, each with a `Status:` line and a `Date:` line. A changed decision is rewritten in place; git holds the old text. Measurements live in `measurements*.md` as `## M-NN: <title>` with a `Registered: <full sha>` line.
 
 `adr_check.py` fails, and each message names the fix, when:
 
-- **Number.** An ADR or measurement number appears more than once across the
-  numbered files and the area entries.
+- **Number.** An ADR or measurement number appears more than once across the numbered files and the area entries.
 - **Status.** An entry or numbered file has no `Status:` line.
-- **Supersede link.** A `Supersedes: ADR-NNNN` line has no matching
-  `Status: Superseded by ADR-NNNN` on the old ADR, or the reverse, or names an
-  ADR that does not exist. The two sides may be in either form.
-- **Registration.** A measurement's `Registered:` sha is not a full sha, is not
-  a commit, or is not an ancestor of HEAD (`git merge-base --is-ancestor`).
-  That commit is the proof the prediction came before the first sample, so the
-  CI jobs that run the tests fetch full history. A registration is two commits:
-  the prediction with `Registered: pending`, then the commit that fills in the
-  first commit's full sha. The pre-commit hook runs `adr_check.py --staged`,
-  where a line reading exactly `Registered: pending` passes and every other
-  check is unchanged; without `--staged` (CI), pending fails and the message
-  says to fill in the registration commit's full sha before pushing.
-- **Index.** A numbered file lacks its table row, an area file lacks its
-  section, an entry lacks its bullet, or an index row, section or bullet names
-  something that does not exist. A row's Status matches the file's.
+- **Supersede link.** A `Supersedes: ADR-NNNN` line has no matching `Status: Superseded by ADR-NNNN` on the old ADR, or the reverse, or names an ADR that does not exist. The two sides may be in either form.
+- **Registration.** A measurement's `Registered:` sha is not a full sha, is not a commit, or is not an ancestor of HEAD (`git merge-base --is-ancestor`). That commit is the proof the prediction came before the first sample, so the CI jobs that run the tests fetch full history. A registration is two commits: the prediction with `Registered: pending`, then the commit that fills in the first commit's full sha. The pre-commit hook runs `adr_check.py --staged`, where a line reading exactly `Registered: pending` passes and every other check is unchanged; without `--staged` (CI), pending fails and the message says to fill in the registration commit's full sha before pushing.
+- **Index.** A numbered file lacks its table row, an area file lacks its section, an entry lacks its bullet, or an index row, section or bullet names something that does not exist. A row's Status matches the file's.
 
-The 200-line cap and its ratchet in ADR-0018 are gone: `scripts/docs_size.py`
-owns sizes, at 300 lines per Markdown file (ADR-0066). The supersede-link rule
-of ADR-0018 holds as above.
+The 200-line cap and its ratchet in ADR-0018 are gone: `scripts/docs_size.py` owns sizes, at 300 lines per Markdown file (ADR-0066). The supersede-link rule of ADR-0018 holds as above.
 
 ## ADR-0018: ADR Size Cap
 
@@ -298,3 +277,16 @@ On a Havne pull request the low-memory reaper killed a lane's push call, but the
 - **The build.** The parity build runs as a `--run` turn in the machine build slot (ADR-0139, ADR-0142). `precheck.parity.jobs` (a whole number, 1 or more) fills `{jobs}` in `build`, so `cmake --build build-cov -j {jobs}` is capped; without the key `{jobs}` is `$(nproc)`, and a `jobs` that `build` never takes is refused with the fix. Havne sets 4.
 
 Tests pin the line for a pass and a refusal with the failed checks named, none for a running client or no pid, the pid found being the one checked, the nearest git above a precheck (a wrapper git, a helper that is not git, a cycle, an unknown start), a hook run by a real `git push` finding that live push, the lane file, the project inbox with the lane named, a worktree with no mark, no inbox anywhere and an unreadable head, one line per sha, the precheck command's call and a closed output, the job cap in the script and its default, the config refusals, and the slot around the build; each was seen failing with its code reverted.
+
+## ADR-0153: A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand
+
+Status: Accepted
+Date: 2026-12-18
+
+Docs drift because a command gains a flag or a script appears and no doc is touched, and no check says so. `scripts/docs_map.py` gates and baselines the docs, and `scripts/docs_ref.py` prints the command reference; each failure names the fix.
+
+- **Map gate.** `scripts/docs_map.json` maps each file that builds a command line (`orchestrator.py`, `agent_tools/cli_parser.py`, `tasks/__main__.py` and `tasks/dispatch.py`, `mcp_server/__main__.py` and `tracing_prs.py`) to its heading in `docs/usage.md`. `lint` fails on an entry with no tracked path, doc or heading anchor, and on a tracked file that holds `ArgumentParser(` or `.add_parser(` in the root or one of those packages and is in no entry. `check <base> <head>` fails a pull request that changes a mapped path and none of that entry's doc files; a line `Docs: none (<why>)` in the pull request body waives it and the reason is printed.
+- **Gaps baseline.** `gaps` lists each `agent_tools` and `tasks` subcommand that no user doc names (as `python -m <cli> <word>` or a backticked word), and each top-level module and script whose file name no user doc names. User docs are the tracked Markdown outside `docs/decisions/`, `docs/fixtures/` and the plugin's skills. `scripts/docs_gaps_baseline.txt` records the known gaps: a gap not in it fails, and a line that is no longer a gap fails, so the file only shrinks until `gaps write` is run on purpose.
+- **Reference.** `python scripts/docs_ref.py` prints every parser's and subparser's `--help` at a fixed width of 80, from `orchestrator.build_parser()`, `agent_tools.cli_parser.build_parser()` and `tasks.__main__._parser()`. Nothing is committed: a generated copy would restate the code, and its layout differs across Python minor versions. The parsers' names also feed the gaps check, which imports the core modules, so CI installs `requirements.txt` first.
+
+Tests pin the pattern and anchor rules, each lint refusal, the gate with a doc touched, untouched, waived and waived without a reason, the gap kinds and the baseline's new and stale sides, the reference's fixed width, trailing space and walk of every subcommand, and that the committed map lints. Each rule was seen to fail with its code removed.
