@@ -444,13 +444,13 @@ class CodeStaleTests(ServiceCase):
         data["started"] = when.isoformat()
         svc.state_path(self.board, "demo").write_text(json.dumps(data), encoding="utf-8")
 
-    def test_a_supervisor_that_started_before_the_last_webhook_code_commit_is_told_the_restart_command(self):
+    def test_a_supervisor_that_started_before_the_webhook_code_changed_on_disk_is_told_the_restart_command(self):
         self.started(T0)
-        with mock.patch.object(svc, "code_changed", return_value=(T0 + timedelta(hours=1), "abc1234")):
+        with mock.patch.object(svc, "code_changed", return_value=(T0 + timedelta(hours=1), "gh_webhook_service.py")):
             got = svc.code_stale(self.board, "demo")
-        self.assertIn("before commit abc1234 changed tasks/gh_webhook*.py", got)
+        self.assertIn("before gh_webhook_service.py changed on disk", got)
         self.assertIn("python -m tasks gh-webhook-service --project demo", got)
-        with mock.patch.object(svc, "code_changed", return_value=(T0 - timedelta(hours=1), "abc1234")):
+        with mock.patch.object(svc, "code_changed", return_value=(T0 - timedelta(hours=1), "gh_webhook_service.py")):
             self.assertIsNone(svc.code_stale(self.board, "demo"))
 
     def test_a_state_from_before_the_start_stamp_takes_the_start_from_its_pid(self):
@@ -465,26 +465,35 @@ class CodeStaleTests(ServiceCase):
             asked.append(argv)
             stamp = T0.isoformat() if svc.WINDOWS else T0.astimezone().strftime("%a %b %d %H:%M:%S %Y")
             return subprocess.CompletedProcess(argv, 0, stamp, "")
-        with mock.patch.object(svc, "code_changed", return_value=(T0 + timedelta(hours=1), "abc1234")):
+        with mock.patch.object(svc, "code_changed", return_value=(T0 + timedelta(hours=1), "gh_webhook_service.py")):
             self.assertIn("pid 4242", svc.code_stale(self.board, "demo", run=ps))
         self.assertIn("4242", " ".join(asked[0]))
-        with mock.patch.object(svc, "code_changed", return_value=(T0 + timedelta(hours=1), "abc1234")):
+        with mock.patch.object(svc, "code_changed", return_value=(T0 + timedelta(hours=1), "gh_webhook_service.py")):
             self.assertIsNone(svc.code_stale(self.board, "demo", run=lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "no")))
 
-    def test_the_last_commit_touching_the_webhook_files_is_read_from_git(self):
+    def test_the_code_change_is_the_newest_mtime_of_the_webhook_files_not_a_commit_date(self):
         repo = self.tmp / "r"
-        repo.mkdir()
-        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]):
-            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+        (repo / "tasks").mkdir(parents=True)
         self.assertIsNone(svc.code_changed(repo))
-        (repo / "tasks").mkdir()
-        (repo / "tasks" / "gh_webhook_service.py").write_text("x", encoding="utf-8")
-        for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "y"]):
-            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
-        when, sha = svc.code_changed(repo)
-        self.assertTrue(sha)
-        self.assertLess(abs((datetime.now(timezone.utc) - when).total_seconds()), 300)
-        self.assertIsNone(svc.code_changed(repo / "missing"))
+        for name, at in (("gh_webhook.py", T0 - timedelta(hours=3)), ("gh_webhook_service.py", T0 + timedelta(hours=1)),
+                         ("other.py", T0 + timedelta(hours=9))):
+            path = repo / "tasks" / name
+            path.write_text("x", encoding="utf-8")
+            os.utime(path, (at.timestamp(), at.timestamp()))
+        when, name = svc.code_changed(repo)
+        self.assertEqual((name, when), ("gh_webhook_service.py", T0 + timedelta(hours=1)))
+
+    def test_a_service_started_after_the_commit_but_before_the_file_changed_warns_and_one_started_after_does_not(self):
+        repo = self.tmp / "r"
+        (repo / "tasks").mkdir(parents=True)
+        path = repo / "tasks" / "gh_webhook_service.py"
+        path.write_text("x", encoding="utf-8")
+        os.utime(path, ((T0 + timedelta(hours=2)).timestamp(),) * 2)
+        self.started(T0 + timedelta(hours=1))
+        got = svc.code_stale(self.board, "demo", repo)
+        self.assertIn("before gh_webhook_service.py changed on disk", got)
+        self.started(T0 + timedelta(hours=3))
+        self.assertIsNone(svc.code_stale(self.board, "demo", repo))
 
 
 class CoverTests(ServiceCase):

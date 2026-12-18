@@ -430,19 +430,22 @@ def process_started(pid: object, run: Callable = subprocess.run) -> Optional[dat
     return when if when.tzinfo else when.astimezone()
 
 
-def code_changed(repo: Optional[Path] = None, run: Callable = subprocess.run) -> Optional[Tuple[datetime, str]]:
-    """The commit time and short sha of the last commit touching the webhook code, else None."""
-    try:
-        got = run(["git", "-C", str(repo or REPO), "log", "-1", "--format=%cI %h", "--", CODE_GLOB], capture_output=True,
-                  text=True, encoding="utf-8", errors="replace", timeout=GH_TIMEOUT, stdin=subprocess.DEVNULL)
-        stamp, sha = (got.stdout or "").split()
-        return datetime.fromisoformat(stamp), sha
-    except (OSError, ValueError, subprocess.SubprocessError):
+def code_changed(repo: Optional[Path] = None) -> Optional[Tuple[datetime, str]]:
+    """When the newest webhook code file in the checkout last changed on disk, and its name, else None."""
+    stamps = []
+    for path in (repo or REPO).glob(CODE_GLOB):
+        try:
+            stamps.append((path.stat().st_mtime, path.name))
+        except OSError:
+            continue
+    if not stamps:
         return None
+    when, name = max(stamps)
+    return datetime.fromtimestamp(when).astimezone(), name
 
 
 def code_stale(board: Board, project: str, repo: Optional[Path] = None, run: Callable = subprocess.run) -> Optional[str]:
-    """Why a running supervisor holds code older than the last commit touching the webhook code, with the restart command, else None when it is current or its start is unknown."""
+    """Why a running supervisor holds code older than the webhook code on disk, with the restart command, else None when it is current or its start is unknown."""
     state = pr_ci.read_json(state_path(board, project))
     if not state:
         return None
@@ -450,11 +453,11 @@ def code_stale(board: Board, project: str, repo: Optional[Path] = None, run: Cal
         began = datetime.fromisoformat(str(state["started"])) if state.get("started") else process_started(state.get("pid"), run)
     except ValueError:
         began = None
-    changed = code_changed(repo, run) if began else None
+    changed = code_changed(repo) if began else None
     if began is None or changed is None or began >= changed[0]:
         return None
     pid = state.get("pid")
-    return (f"the webhook supervisor (pid {pid}) started {_stamp(began)}, before commit {changed[1]} changed {CODE_GLOB} "
+    return (f"the webhook supervisor (pid {pid}) started {_stamp(began)}, before {changed[1]} changed on disk "
             f"({_stamp(changed[0])}), so it runs old code: end it (taskkill /F /T /PID {pid}) and run "
             f"python -m tasks gh-webhook-service --project {project} (the repeating task also starts it within {REPEAT_MINUTES} minutes)")
 
