@@ -236,7 +236,8 @@ def main(args) -> int:
     lines = digest(result, args.apply)
     if args.json:
         payload = {"version": VERSION, "project": result.name, "branch": result.branch, "sha": result.sha,
-                   "worktree": result.worktree, "fixed": result.fixed, "digest": lines, "body": text}
+                   "worktree": result.worktree, "fixed": result.fixed, "digest": lines, "body": text,
+                   "prose": rows(result.report)[0], "pins": rows(result.report)[1], "docs": rows(result.report)[2]}
         print(json.dumps(payload, indent=1))
         return 0
     print("\n".join(lines if args.body_file else lines + ["", text.rstrip("\n")]))

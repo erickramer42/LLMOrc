@@ -119,6 +119,9 @@ class FindingsTests(Project):
         self.assertIn(f"### Prose rules ({6 + weekly_cleanup.LIST_CAP + 5})", text)
         self.assertIn(f"- ... {11} more: run the command with --json for each", text)
         self.assertNotIn("Prose rules", out)
+        full = json.loads(self.run_cli("--json")[1])
+        self.assertEqual((len(full["prose"]), len(full["pins"]), len(full["docs"])), (6 + weekly_cleanup.LIST_CAP + 5, 1, 1))
+        self.assertIn("more.md:45", full["prose"][-1])
 
 
 class ApplyTests(Project):
