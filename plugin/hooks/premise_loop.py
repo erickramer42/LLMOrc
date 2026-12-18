@@ -191,14 +191,14 @@ def main(argv=None, home: Optional[Path] = None, now: Optional[float] = None) ->
     data = common.stdin_json()
     if common.text(data.get("tool_name")) not in ("Bash", "PowerShell"):
         return 0
+    cwd = common.text(data.get("cwd")) or os.getcwd()
+    found = events(data, cwd)
+    if not found:
+        return 0
     try:
         rule = common.load(ns)
     except ProjectError as exc:
         print(f"premise_loop: {exc}", file=sys.stderr)
-        return 0
-    cwd = common.text(data.get("cwd")) or os.getcwd()
-    found = events(data, cwd)
-    if not found:
         return 0
     here = branch_of(cwd)
     head, files = fingerprint(cwd) if any(f[2] for f in found) else ("", {})

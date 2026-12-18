@@ -195,6 +195,12 @@ class PremiseLoopTests(PremiseCase):
         self.assertEqual((code, out), (0, ""))
         self.assertIn("no coordination block", err)
 
+    def test_a_call_that_is_no_check_never_reads_the_project_file(self):
+        self.projects.write_text("{", encoding="utf-8")
+        for data in ({"tool_input": {"command": "ls"}, "tool_response": {"stdout": "a.py\n"}}, {"tool_input": {"command": "ls"}}):
+            self.assertEqual(self.hook(data), (0, "", ""))
+        self.assertIn("cannot read", self.ran()[2])
+
 
 class PremiseConfigTests(CoordCase):
 
