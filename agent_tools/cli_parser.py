@@ -154,6 +154,13 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     fu.add_argument("--project", help="the projects.json project (default: the one with github)")
     fu.add_argument("--config", help="the followups config (default: profiles/<project>/followups.json)")
     fu.add_argument("--no-fetch", action="store_true", help="read the clone's own trunk without asking the remote")
+    mi = sub.add_parser("mistakes", help="Repeated mistakes mined from the project's records (refuted blockers, red "
+                                         "CI causes, fix and revert subjects, review follow-ups), grouped by cause, "
+                                         "each with a proposed check; no model, nothing written")
+    mi.add_argument("--project", help="the projects.json project whose mistakes block names the sources "
+                                      "(default: the one with github)")
+    mi.add_argument("--since", metavar="DATE", help="only mistakes on or after this local date, YYYY-MM-DD")
+    mi.add_argument("--min", type=int, help="the repeats a group needs (default: the block's min, else 3)")
     b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file "
                                      "or a pull request")
     b.add_argument("--lane", required=True, help="the lane's name, one word")

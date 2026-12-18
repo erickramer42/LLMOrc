@@ -176,6 +176,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Range That Deletes a Test Case or Loosens an Assertion Is a Warning in Precheck (0140)
 - A Range That Touches a Generated File's Inputs Runs the Project's Own Check for It in Precheck (0141)
 - A Push Goes Out Only When What CI Checks First Passed Locally: Suites With Coverage, the Diff-Coverage Judge, the Mutation Gate (0142)
+- A Project's Repeated Mistakes Are Mined From Its Own Records, Each as a Proposed Check (0147)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
