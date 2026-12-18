@@ -17,7 +17,7 @@ SYNC = ["bash", "{main}/scripts/linux.sh", "sync"]
 EXPANDED = [turn.expand(w, WHERE) for w in SYNC]
 
 
-def spawned(call):
+def spawned(call, *args):
     seen = []
 
     def run(argv, **kw):
@@ -25,7 +25,7 @@ def spawned(call):
         return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
 
     with mock.patch.object(subprocess, "run", run):
-        call()
+        call(*args)
     return seen[0]
 
 
@@ -56,7 +56,7 @@ class GitBashArgvTests(unittest.TestCase):
                     resolved = mock.patch.object(mutants, "git_bash", return_value=GB) if platform == "win32" \
                         else mock.patch.object(sys, "platform", "linux")
                     with resolved:
-                        argv = spawned(lambda: spawn(EXPANDED))
+                        argv = spawned(spawn, EXPANDED)
                     self.assertEqual(argv, [first, *EXPANDED[1:]])
 
     def test_the_turn_command_runs_a_bare_bash_argv_as_git_bash_on_windows_and_as_bash_elsewhere(self):
