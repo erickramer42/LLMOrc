@@ -116,6 +116,11 @@ def git_status(root: Path, *args) -> int:
         return 128
 
 
+def tips(root: Path) -> list:
+    merging = git_status(root, "rev-parse", "-q", "--verify", "MERGE_HEAD") == 0
+    return ["HEAD", "MERGE_HEAD"] if merging else ["HEAD"]
+
+
 def measurement_problems(root: Path, staged: bool = False) -> list:
     out = []
     for ident, name, text in measurements(root):
@@ -131,7 +136,7 @@ def measurement_problems(root: Path, staged: bool = False) -> list:
         elif git_status(root, "cat-file", "-e", f"{sha}^{{commit}}") != 0:
             out.append(f"{ident} in {name} registers {sha[:12]}, which isn't a commit here: "
                        f"fix the sha, or fetch full history (git fetch --unshallow)")
-        elif git_status(root, "merge-base", "--is-ancestor", sha, "HEAD") != 0:
+        elif not any(git_status(root, "merge-base", "--is-ancestor", sha, tip) == 0 for tip in tips(root)):
             out.append(f"{ident} in {name} registers {sha[:12]}, which isn't an ancestor of HEAD: "
                        f"register the prediction on this branch before its first sample")
     return out

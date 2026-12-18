@@ -11,7 +11,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_tools import VERSION, lane_config, precheck, test_lock, turn
+from agent_tools import VERSION, build_lock, lane_config, precheck, test_lock, turn
 
 REQUIRED = ("queue", "src_env", "sync", "wsl", "vcan_check", "vcan_fix")
 STRINGS = ("queue", "src_env", "vcan_check", "vcan_fix", "python", "base", "scripts")
@@ -162,7 +162,7 @@ def _locked(root: Path, tplan, top: str, env: dict, argv: list) -> int:
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")[1]
     q = test_lock.Queue(root, tplan.queue, test_lock.who(top, tplan.stale_hours))
     try:
-        return turn.turn(q, tplan, "run", argv, top, branch, env, say=lambda t: print(t, file=sys.stderr)).rc
+        return turn.turn(q, tplan, "run", argv, top, branch, env, say=build_lock.say_stderr, with_build=True).rc
     finally:
         q.release()
 

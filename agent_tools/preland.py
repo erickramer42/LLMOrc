@@ -1,5 +1,6 @@
 """The checks before a land: precheck against the trunk, then a merge of it rebuilt and its conflicted files' cases run; never a push."""
 
+import contextlib
 import fnmatch
 import json
 import os
@@ -10,7 +11,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from agent_tools import affected, lane_config, lane_status, mutants, open_claims, precheck, trunk
+from agent_tools import affected, build_lock, lane_config, lane_status, mutants, open_claims, precheck, trunk, turn
 from agent_tools.precheck import PrecheckError, Result
 
 PLACE = re.compile(r"\{(\w+)\}")
@@ -195,8 +196,13 @@ def _tail(out: str) -> List[str]:
     return lines[-TAIL:]
 
 
+def _slot(build, argv: List[str]):
+    """The machine-wide build slot around the rebuild, a no-op when the project has none."""
+    return contextlib.nullcontext() if build is None else build.held(False, " ".join(argv)[:100], build_lock.say_stderr)
+
+
 def merge_check(repo: str, base: str, head: str, cfg: Optional[Config], compile_db: str, run=precheck.run_process,
-                step=run_step) -> List[Result]:
+                step=run_step, build=None) -> List[Result]:
     """The branch's last merge of the base: its conflicted files' targets built and their named cases run."""
     found = find_merge(run, repo, base, head)
     if found is None:
@@ -214,10 +220,10 @@ def merge_check(repo: str, base: str, head: str, cfg: Optional[Config], compile_
     if cfg is None:
         return [head_line, Result("build", "fail", ["no preland section in the project's lanes.json: add build "
                                                     "(and target_args, test) so a merge's conflicts are rebuilt"])]
-    return [head_line] + _build_and_test(repo, head, built, cfg, compile_db, step)
+    return [head_line] + _build_and_test(repo, head, built, cfg, compile_db, step, build)
 
 
-def _build_and_test(repo, head, files, cfg: Config, compile_db: str, step) -> List[Result]:
+def _build_and_test(repo, head, files, cfg: Config, compile_db: str, step, build=None) -> List[Result]:
     main = precheck._main_worktree(precheck.run_process, repo) or repo
     where = {"main": main, "tree": Path(repo).name, "tmp": tempfile.gettempdir()}
     env = {k: v for k, v in zip(cfg.env, expand(list(cfg.env.values()), where))}
@@ -231,7 +237,8 @@ def _build_and_test(repo, head, files, cfg: Config, compile_db: str, step) -> Li
             notes.append(f"targets {', '.join(names)}")
         else:
             notes.append(f"whole build: no compile database target for {', '.join(lost[:4]) or 'any file'}")
-    code, why = judge(*step(argv, repo, env, cfg.timeout), cfg)
+    with _slot(build, argv):
+        code, why = judge(*step(argv, repo, env if build is None else build.child_env(env), cfg.timeout), cfg)
     results = [Result("build", "pass" if code == 0 else "fail", notes + why)]
     ctest, pytest = cases(repo, head, files)
     regex = affected.ctest_regex(ctest)
@@ -248,7 +255,7 @@ def _build_and_test(repo, head, files, cfg: Config, compile_db: str, step) -> Li
 
 def check(repo: str, base_ref: str, cfg: Optional[Config], compile_db: str = "", run=precheck.run_process,
           step=run_step, extra=None, test_paths: Tuple[str, ...] = (), generated: Optional[dict] = None,
-          checks: Optional[List[dict]] = None) -> List[Result]:
+          checks: Optional[List[dict]] = None, build=None) -> List[Result]:
     """Precheck of base..HEAD, then, when it passes, the merge's rebuild; never pushes, polls or merges."""
     results = precheck.check(repo, f"{base_ref}..HEAD", run, compile_db=compile_db, test_paths=test_paths,
                               generated=generated, checks=checks)
@@ -256,7 +263,7 @@ def check(repo: str, base_ref: str, cfg: Optional[Config], compile_db: str = "",
     if precheck.failed(results):
         return results + [Result("merge", "skipped", ["the precheck failed: fix it first"])]
     base, head, _ = precheck.resolve_range(run, repo, f"{base_ref}..HEAD")
-    return results + merge_check(repo, base, head, cfg, compile_db, run, step)
+    return results + merge_check(repo, base, head, cfg, compile_db, run, step, build)
 
 
 def command(args, proj) -> int:
@@ -270,8 +277,9 @@ def command(args, proj) -> int:
     with lane_status.marked(repo, "pre-land", f"{base}..HEAD"):
         results = [Result("trunk", "note", [n]) for n in notes]
         results += check(repo, base, cfg, compile_db, test_paths=tuple(section.get("test_paths", ())),
-                        generated=section.get("generated"), checks=section.get("checks"),
-                        extra=lambda r, spec: open_claims.precheck_results(r, spec, proj.github or r))
+                         generated=section.get("generated"), checks=section.get("checks"),
+                         build=turn.project_build_lock(proj, repo),
+                         extra=lambda r, spec: open_claims.precheck_results(r, spec, proj.github or r))
     status = 1 if precheck.failed(results) else 0
     if args.json:
         print(json.dumps({"repo": shown} | precheck.as_json(results), indent=1))

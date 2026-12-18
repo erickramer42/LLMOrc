@@ -2,7 +2,7 @@
 
 import argparse
 
-from agent_tools import ci, conflicts, flake_history, fuzz_rerun, usage_log
+from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log
 
 
 def _leaves(parent):
@@ -163,6 +163,15 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     fu.add_argument("--project", help="the projects.json project (default: the one with github)")
     fu.add_argument("--config", help="the followups config (default: profiles/<project>/followups.json)")
     fu.add_argument("--no-fetch", action="store_true", help="read the clone's own trunk without asking the remote")
+    mi = sub.add_parser("mistakes", help="Repeated mistakes mined from the project's records (refuted blockers, red "
+                                         "CI causes, fix and revert subjects, review follow-ups), grouped by cause, "
+                                         "each with a proposed check; no model, nothing written")
+    mi.add_argument("--project", help="the projects.json project whose mistakes block names the sources "
+                                      "(default: the one with github)")
+    mi.add_argument("--since", metavar="DATE", help="only mistakes on or after this local date, YYYY-MM-DD")
+    mi.add_argument("--min", type=int, help="the repeats a group needs (default: the block's min, else 3)")
+    mi.add_argument("--limit", type=int, default=mistakes.DEFAULT_LIMIT,
+                    help=f"the groups the text lists, biggest first (default {mistakes.DEFAULT_LIMIT}); --json lists all")
     b = sub.add_parser("brief", help="A lane's start footer from the project's lanes.json and a task file "
                                      "or a pull request")
     b.add_argument("--lane", required=True, help="the lane's name, one word")
@@ -331,15 +340,17 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     pc.add_argument("--parity-report", action="store_true",
                     help="each logged local parity result beside CI's for the same sha, and how many agree")
     tu = sub.add_parser("turn", help="A project's verify commands through its per-machine test lock: the build "
-                                     "in a build slot, then the test command locked, first come first served")
+                                     "in the machine's build slot, then the test command locked, first come first served")
     tu.add_argument("--queue", help="the turn.queues entry in lanes.json (default: the first)")
     tu.add_argument("--project", help="the projects.json project (default: the one with github)")
     tu.add_argument("--repo", help="the tree to verify (default: the current folder)")
     tm = tu.add_mutually_exclusive_group()
     for flag, mode, text in (("--whole", "whole", "the whole command (else test) under the lock"),
-                             ("--build-only", "build", "the build command in a build slot"),
+                             ("--build-only", "build", "the build command in the machine's build slot"),
                              ("--tests-only", "tests", "the test command under the lock"),
-                             ("--run", "run", "the command after -- under the lock")):
+                             ("--run", "run", "the command after -- under the lock"),
+                             ("--build-lock", "build-lock", "the command after -- alone in the machine's build slot, "
+                                                            "passing through inside a held one")):
         tm.add_argument(flag, dest="mode", action="store_const", const=mode, help=text)
     tu.add_argument("--result", help="write sha, tree, dirty, mode, status, rc and steps here, key=value a line")
     tu.add_argument("extra", nargs=argparse.REMAINDER, help="-- then arguments added to each command, or "

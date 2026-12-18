@@ -33,7 +33,7 @@ if cmd == "plan":
 print("\\n".join(ctl.get("judge_out", [])))
 raise SystemExit(ctl.get("judge", 0))
 """
-MUT_LINES = HEAD + """note("mut_lines", os.getcwd(), os.path.isdir(ctl["lock"]), *sys.argv[1:])
+MUT_LINES = HEAD + """note("mut_lines", os.getcwd(), [os.path.isdir(ctl["lock"]), os.path.isdir(ctl["build"])], *sys.argv[1:])
 if "out" in ctl:
     pathlib.Path(sys.argv[sys.argv.index("--out") + 1]).write_text(ctl.get("out_raw") or json.dumps(ctl["out"]), encoding="utf-8")
 print(ctl.get("lines_log", ""))
@@ -93,7 +93,8 @@ class MutateCase(ProjectCase):
         self.write_lanes(LANES | {"turn": turn, "status": {"verify_dir": str(self.state)}, "mutate": mutate})
 
     def ctl(self, **change):
-        data = {"calls": str(self.calls_file), "lock": str(self.state / "linux.lock")} | change
+        data = {"calls": str(self.calls_file), "lock": str(self.state / "linux.lock"),
+                "build": str(self.state / "build.lock")} | change
         self.ctl_file.write_text(json.dumps(data), encoding="utf-8")
 
     def calls(self):
@@ -139,12 +140,13 @@ class RunTests(MutateCase):
         self.assertEqual(calls[5][:2], ["mut_gate", "judge"])
         self.assertEqual([Path(x).as_posix() for x in calls[5][2:]], [flags["--plan"], flags["--out"]])
 
-    def test_the_mutation_runs_inside_the_machines_test_lock_and_frees_it(self):
+    def test_the_mutation_runs_inside_the_machines_test_lock_and_build_slot_and_frees_them(self):
         self.ctl(**CLEAN)
         self.assertEqual(self.mutate()[0], 0)
         ran = next(c for c in self.calls() if c[0] == "mut_lines")
-        self.assertIs(ran[2], True)
+        self.assertEqual(ran[2], [True, True])
         self.assertFalse((self.state / "linux.lock").exists())
+        self.assertFalse((self.state / "build.lock").exists())
 
     def test_a_judged_survivor_exits_1_with_its_line_mutant_and_cases_run(self):
         self.ctl(**SURVIVOR)
