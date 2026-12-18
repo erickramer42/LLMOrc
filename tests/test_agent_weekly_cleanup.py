@@ -60,6 +60,11 @@ class Project(unittest.TestCase):
         git(self.root, "config", "user.email", "t@t")
         self.base = commit(self.root, OLD_FILES, "feat(x): start", OLD_DATE)
         self.head = commit(self.root, RECENT_FILES, "feat(x): recent work")
+        self.records = self.dir / "records"
+        self.records.mkdir()
+        records = mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.records)})
+        records.start()
+        self.addCleanup(records.stop)
         self.configure(self.entry)
 
     def configure(self, entry: dict):
@@ -166,6 +171,13 @@ class ApplyTests(Project):
         self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
         hook.unlink()
         self.assertEqual(self.run_cli("--apply")[0], 0)
+
+    def test_the_stop_writes_switch_refuses_the_branch_and_leaves_nothing(self):
+        (self.records / "STOP_WRITES").write_text("", encoding="utf-8")
+        code, out, err = self.run_cli("--apply")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("weekly-cleanup branch refused: STOP_WRITES is set", err)
+        self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
 
     def test_a_branch_of_the_day_is_refused_and_leaves_no_worktree(self):
         git(self.root, "branch", BRANCH)

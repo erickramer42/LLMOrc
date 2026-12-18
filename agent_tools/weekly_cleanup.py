@@ -9,6 +9,7 @@ from typing import Dict, List, NamedTuple, Set, Tuple
 
 from agent_tools import VERSION, doc_check, precheck, prose_check, stale_pins, unslop
 from agent_tools.doc_claims import Ctx, Finding
+from tasks import stop_writes
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
 KEYS = {"trunk", "days", "branch"}
@@ -141,6 +142,7 @@ def apply_fixes(wt: Path, hits: List[prose_check.Hit]) -> Dict[str, int]:
 
 def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str]) -> Tuple[str, str]:
     """(branch, sha): one commit of the files on a new branch in the worktree."""
+    stop_writes.check("weekly-cleanup branch", proj.name)
     branch = f"{cfg.branch}/{today}"
     try:
         proj.git("checkout", "-q", "-b", branch, cwd=wt)
