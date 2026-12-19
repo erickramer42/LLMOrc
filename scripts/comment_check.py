@@ -271,7 +271,7 @@ def long_doc(path, text, before=None):
 
 
 def added_lines(base, head):
-    args = ["diff", "--unified=0", "--find-renames=100%", "--diff-filter=AM"]
+    args = ["diff", "--unified=0", "--find-renames", "--break-rewrites", "--diff-filter=AMRC"]
     args += ["--cached", base] if head is None else [base, head]
     files, cur = {}, None
     for row in git(*args).decode("utf-8", "replace").split("\n"):
@@ -286,6 +286,13 @@ def added_lines(base, head):
     return files
 
 
+def renamed(base, head):
+    args = ["diff", "--name-status", "--find-renames", "--break-rewrites", "--diff-filter=RC"]
+    args += ["--cached", base] if head is None else [base, head]
+    rows = (row.split("	") for row in git(*args).decode("utf-8", "replace").splitlines())
+    return {new: old for _, old, new in rows}
+
+
 def content(path, head):
     return git("show", f":{path}" if head is None else f"{head}:{path}").decode("utf-8", "replace")
 
@@ -296,6 +303,7 @@ def show(t):
 
 def cmd_check(base, head):
     bad = {"comment": 0, "ascii": 0, "doc": 0}
+    moved = renamed(base, head)
     for path, wanted in sorted(added_lines(base, head).items()):
         if kind(path) is None or not wanted:
             continue
@@ -307,7 +315,7 @@ def cmd_check(base, head):
             print(f"{path}:{no}: non-ASCII character in a comment: {show(t)}")
             bad["ascii"] += 1
         try:
-            before = content(path, base)
+            before = content(moved.get(path, path), base)
         except subprocess.CalledProcessError:
             before = None
         found = long_doc(path, text, before)
@@ -443,6 +451,11 @@ def selftest_git():
             run("mv", "d.py", "pkg/d.py")
             if added_lines("HEAD", None).get("pkg/d.py"):
                 print("selftest exact rename:", added_lines("HEAD", None))
+                bad += 1
+            write("pkg/d.py", "# old\nd = 1\nd = 2\n")
+            run("add", "-A")
+            if added_lines("HEAD", None).get("pkg/d.py") != {3} or renamed("HEAD", None) != {"pkg/d.py": "d.py"}:
+                print("selftest edited rename:", added_lines("HEAD", None), renamed("HEAD", None))
                 bad += 1
         finally:
             os.chdir(cwd)
