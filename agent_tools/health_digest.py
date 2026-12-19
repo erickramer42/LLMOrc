@@ -1,4 +1,4 @@
-"""One digest of every project's health, sent to one session inbox only when a verdict or problem set changes, with each service's restart path checked (ADR-0155)."""
+"""One digest of every project's health, sent to one session inbox only when a verdict or problem set changes and holds for two runs (a FAIL at once), with each service's restart path checked (ADR-0155)."""
 
 import csv
 import io
@@ -17,10 +17,12 @@ from tasks import pipe_inbox, pr_notify, stop_writes
 from tasks.projects import ProjectError
 
 STATE_NAME = "health_digest.json"
+LOG_NAME = "health_digest.log.jsonl"
 HOST = "host"
 GLOBAL = (health.KEEPER, health.MCP)
 PREFIX = "llmorch "
 PER_ENTRY = 6
+HEX_ID = re.compile(r"(?<![0-9a-z])(?=[0-9a-f]*[0-9])[0-9a-f]{6,}(?![0-9a-z])", re.I)
 TASKS = {
     health.PR_WATCH: ("pr-watch {p}",),
     health.POOL: ("worker-pool {p}",),
@@ -54,8 +56,8 @@ class Entry:
 
 
 def fingerprint(problem: Problem) -> str:
-    """The problem with its numbers (ages, counts, ids) blanked, so a growing age is not a change."""
-    return f"{problem.level} {problem.where} {re.sub(r'[0-9]+', '#', problem.text)}"
+    """The problem with its numbers and hex ids blanked, so a growing age or a new task id is not a change."""
+    return f"{problem.level} {problem.where} {re.sub(r'[0-9]+', '#', HEX_ID.sub('#', problem.text))}"
 
 
 def registered_tasks(run: Callable = subprocess.run) -> Optional[set]:
@@ -118,30 +120,52 @@ def state_path(records: Path) -> Path:
     return Path(records) / STATE_NAME
 
 
+def log_path(records: Path) -> Path:
+    return Path(records) / LOG_NAME
+
+
+def snapshot(entry: Entry) -> dict:
+    return {"verdict": entry.verdict, "keys": entry.keys}
+
+
 def read_state(records: Path) -> dict:
+    """{"sent": the state of the last send per entry, "seen": each entry's state on the previous run}."""
     try:
         state = json.loads(state_path(records).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-    return state if isinstance(state, dict) else {}
+        return {"sent": {}, "seen": {}}
+    if not isinstance(state, dict):
+        return {"sent": {}, "seen": {}}
+    if isinstance(state.get("sent"), dict) and isinstance(state.get("seen"), dict):
+        return state
+    return {"sent": state, "seen": {}}
 
 
-def write_state(records: Path, entries: List[Entry]) -> None:
+def write_state(records: Path, state: dict) -> None:
     where = state_path(records)
     where.parent.mkdir(parents=True, exist_ok=True)
     tmp = where.with_suffix(".tmp")
-    tmp.write_text(json.dumps({e.name: {"verdict": e.verdict, "keys": e.keys} for e in entries}, indent=1), encoding="utf-8")
+    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
     os.replace(tmp, where)
 
 
+def log_send(records: Path, moves: List[tuple], now: datetime) -> None:
+    line = {"time": now.isoformat(timespec="seconds"), "entries": [{"name": e.name, **snapshot(e)} for e, _ in moves]}
+    where = log_path(records)
+    where.parent.mkdir(parents=True, exist_ok=True)
+    with where.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(line) + "\n")
+
+
 def changed(entries: List[Entry], state: dict) -> List[tuple]:
-    """Each entry whose verdict or problem keys differ from the last sent state, with its old verdict; an OK entry never sent is no change."""
+    """Each entry whose state differs from the last sent one and matches the previous run's (a FAIL needs no second run), with its old verdict; an OK entry never sent is no change."""
     out = []
     for e in entries:
-        old = state.get(e.name)
+        old = state["sent"].get(e.name)
+        now = snapshot(e)
         if old is None and e.verdict == OK:
             continue
-        if old != {"verdict": e.verdict, "keys": e.keys}:
+        if old != now and (e.verdict == FAIL or state["seen"].get(e.name) == now):
             out.append((e, old.get("verdict", "?") if isinstance(old, dict) else "new"))
     return out
 
@@ -176,16 +200,19 @@ def send(projects_file: Path, to: str, text: str) -> str:
 
 def run(records: Path, projects_file: Path, to: str, now: datetime, probe: Optional[Callable] = None,
         registered: Optional[set] = None, dry_run: bool = False, deliver: Callable = send) -> List[str]:
-    """The lines to print: none when nothing changed, the digest once it is sent (state saved), the reason too when it was not."""
+    """The lines to print: none when nothing changed, the digest once it is sent (state and log saved), the reason too when it was not; each run records the problem set it saw."""
     entries = collect(records, projects_file, now, probe, registered)
-    moves = changed(entries, read_state(records))
-    if not moves:
-        return []
-    text = message(moves, now)
-    if dry_run:
-        return [text]
-    why = deliver(projects_file, to, text)
+    state = read_state(records)
+    moves = changed(entries, state)
+    text = message(moves, now) if moves else ""
+    why = deliver(projects_file, to, text) if moves and not dry_run else ""
+    if not dry_run:
+        sent = state["sent"]
+        if moves and not why:
+            sent = {**sent, **{e.name: snapshot(e) for e in entries if e.name not in sent and e.verdict == OK},
+                    **{e.name: snapshot(e) for e, _ in moves}}
+            log_send(records, moves, now)
+        write_state(records, {"sent": sent, "seen": {e.name: snapshot(e) for e in entries}})
     if why:
         return [f"health digest unsent: {why}", text]
-    write_state(records, entries)
-    return [text]
+    return [text] if moves else []
