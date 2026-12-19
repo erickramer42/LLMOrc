@@ -175,18 +175,17 @@ in the `pool` entry, its own ledger key; it posts nothing, keeps a record per
 merge and a dated digest, and sends one inbox line when it finds anything
 ([ADR-0080](decisions/task-board-workers.md#adr-0080-each-commit-merged-to-the-main-line-gets-one-cold-read-through-the-side-route)).
 
-Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
-`conhost.exe --headless` to hide the window):
+Scheduled tasks on Windows (from `cmd.exe`):
 
 ```bat
-schtasks /Create /TN "llmorch pr-watch <name>" /SC MINUTE /MO 5 /RU %USERNAME% /RP * /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" pr-watch-service --project <name> --drafts"
-schtasks /Create /TN "llmorch worker-pool <name>" /SC MINUTE /MO 2 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" worker-pool --project <name>"
-schtasks /Create /TN "llmorch merge-review <name>" /SC DAILY /ST 02:30 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" merge-review --project <name>"
-schtasks /Create /TN "llmorch ci-watch <name>" /SC MINUTE /MO 1 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" ci-watch --project <name>"
+schtasks /Create /TN "llmorch pr-watch <name>" /SC MINUTE /MO 5 /RU %USERNAME% /RP * /F /TR "conhost.exe --headless \"<python.exe>\" \"<repo>\scripts\run_tasks.py\" pr-watch-service --project <name> --drafts"
+schtasks /Create /TN "llmorch worker-pool <name>" /SC MINUTE /MO 2 /F /TR "conhost.exe --headless \"<python.exe>\" \"<repo>\scripts\run_tasks.py\" worker-pool --project <name>"
+schtasks /Create /TN "llmorch merge-review <name>" /SC DAILY /ST 02:30 /F /TR "conhost.exe --headless \"<python.exe>\" \"<repo>\scripts\run_tasks.py\" merge-review --project <name>"
+schtasks /Create /TN "llmorch ci-watch <name>" /SC MINUTE /MO 1 /F /TR "conhost.exe --headless \"<python.exe>\" \"<repo>\scripts\run_tasks.py\" ci-watch --project <name>"
 schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F /TR "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"<repo>\scripts\pr_watch_alert.ps1\" -Project <name> -Python \"<python.exe>\""
-schtasks /Create /TN "llmorch escape-loop nightly <name>" /SC DAILY /ST 03:30 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" escape-loop nightly --project <name>"
-schtasks /Create /TN "llmorch escape-loop weekly <name>" /SC WEEKLY /D SUN /ST 04:00 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" escape-loop weekly --project <name>"
-schtasks /Create /TN "llmorch prune <name>" /SC DAILY /ST 05:15 /F /TR "\"<python.exe>\" \"<repo>\agent_tools\" prune --project <name> --apply"
+schtasks /Create /TN "llmorch escape-loop nightly <name>" /SC DAILY /ST 03:30 /F /TR "conhost.exe --headless \"<python.exe>\" \"<repo>\scripts\run_tasks.py\" escape-loop nightly --project <name>"
+schtasks /Create /TN "llmorch escape-loop weekly <name>" /SC WEEKLY /D SUN /ST 04:00 /F /TR "conhost.exe --headless \"<python.exe>\" \"<repo>\scripts\run_tasks.py\" escape-loop weekly --project <name>"
+schtasks /Create /TN "llmorch prune <name>" /SC DAILY /ST 05:15 /F /TR "conhost.exe --headless \"<python.exe>\" \"<repo>\agent_tools\" prune --project <name> --apply"
 ```
 
 `/RP *` lets the pr-watch task run while logged off; new tasks start only
