@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-from agent_tools import lane_config, lane_status, prune
+from agent_tools import lane_config, lane_status, prune, tidy_orphans
 from tasks import root_files, stop_writes
 
 DAYS = 7
@@ -176,6 +176,11 @@ def _worktree_items(proj, days: int, force: bool, now: float, run, pulls, client
     return items, base.note
 
 
+def _orphan_items(proj, days: int, now: float, run) -> list[Item]:
+    return [Item(kind, name, path, act, reason, "orphan", old=builds)
+            for kind, name, path, act, reason, builds in tidy_orphans.scan(proj.root, days, now, run)]
+
+
 def out_folders(proj, tmp: str | None = None) -> list[Path]:
     """The project's out folders: tidy.out_dirs in lanes.json, else status.log_dir cut before {tree}; {tmp} is the temp folder."""
     section = lane_config.tidy(proj)
@@ -235,7 +240,7 @@ def plan(proj, run=None, now: float | None = None, days: int | None = None, forc
         answer = Plan(proj.name, proj.root, int(days or section.get("days", DAYS)), int(section.get("out_days", OUT_DAYS)))
         answer.items += _root_items(proj, answer.days, prune._rows(proj), now, run)
         trees, answer.note = _worktree_items(proj, answer.days, force, now, run, pulls, client_dir)
-        answer.items += trees + _out_items(proj, answer.out_days, now, tmp)
+        answer.items += trees + _orphan_items(proj, answer.days, now, run) + _out_items(proj, answer.out_days, now, tmp)
     except (prune.PruneError, lane_config.LaneConfigError) as exc:
         raise TidyError(str(exc)) from None
     answer.items.sort(key=lambda i: (not i.act, i.kind, i.name))
@@ -249,9 +254,10 @@ def line(item: Item) -> str:
 
 def describe(answer: Plan, apply: bool = False) -> list[str]:
     acts = sum(i.act for i in answer.items)
-    kinds = {k: sum(1 for i in answer.items if i.act and i.kind == k) for k in ("file", "folder", "worktree", "out")}
+    kinds = {k: sum(1 for i in answer.items if i.act and i.kind == k) for k in ("file", "folder", "worktree", "out", "orphan", "loose")}
     head = (f"tidy of {answer.project}: {acts} to remove ({kinds['file']} files, {kinds['folder']} folders, "
-            f"{kinds['worktree']} worktrees, {kinds['out']} out folders with expired files), "
+            f"{kinds['worktree']} worktrees, {kinds['out']} out folders with expired files, "
+            f"{kinds['orphan']} orphan worktree folders, {kinds['loose']} loose worktree files), "
             f"{len(answer.items) - acts} kept; {answer.days} days, out folders {answer.out_days} days "
             f"({'applying' if apply else 'dry run, --apply acts'})")
     kept: dict[tuple[str, str], list[str]] = {}
@@ -357,7 +363,8 @@ def apply_worktrees(answer: Plan, run=None, now: float | None = None, client_dir
 
 def apply(answer: Plan, run=None, now: float | None = None, client_dir: Path | None = None) -> tuple[list[str], int]:
     lines, failed = [], 0
-    for got, bad in (apply_root(answer, run), apply_out(answer, now), apply_worktrees(answer, run, now, client_dir)):
+    for got, bad in (apply_root(answer, run), apply_out(answer, now), apply_worktrees(answer, run, now, client_dir),
+                     tidy_orphans.apply(answer, run)):
         lines += got
         failed += bad
     return lines, failed
