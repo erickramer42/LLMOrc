@@ -178,7 +178,7 @@ class Wiring(Case):
                 mock.patch.object(precheck_hook, "main_stdin", lambda: []), \
                 mock.patch.object(cli.push_notice, "client_pid", return_value=77), \
                 mock.patch.object(cli.push_notice, "after") as after, \
-                mock.patch.object(cli, "_precheck_project", return_value=SimpleNamespace(root=self.repo, github="", name="llmorch")), \
+                mock.patch.object(cli, "_precheck_project", return_value=SimpleNamespace(root=self.repo, github="", name="llmorch", profile=None)), \
                 mock.patch.object(cli.lane_config, "precheck", return_value={}), \
                 contextlib.redirect_stdout(out if write else io.StringIO()):
             return cli.main(["precheck", "--pre-push", "--project", "llmorch"]), after
