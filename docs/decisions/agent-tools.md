@@ -286,3 +286,16 @@ A project's dead-code, dedupe, prune-tests, sweep-guardrails and workflow skills
 - **Sweeps.** The three sweep skills read `llmorch-sweep-guardrails` (branch, gate, never-touch list, notes, exit); `prune-tests` carries the earn-its-place rule itself. Phone, vehicle, run, release, linux and docs skills stay with the project that has them.
 
 Tests pin the skipped and the rendered skill, the refusal for a missing key and for a bad block, the rerun that changes no byte and the removal of a dropped block's file, and that no source names a project; each was seen to fail with its change reverted.
+
+## ADR-0162: The Prose Rules Also Read the Strings a Project's User-Facing Sources Hold
+
+Status: Proposed
+Date: 2026-12-19
+
+Consent and confirmation text grew into legal jargon and nothing caught it, because the prose checks read only Markdown, commit messages and pull request text (ADR-0150).
+
+- **Sources.** A project's lanes.json `prose.ui_sources` is a list of `{glob, kind}`; `*` stays in one folder and `**` crosses folders. `kind` is `cpp` (string literals outside comments, character literals, raw strings and `#include` lines, adjacent literals joined, escapes decoded), `qml` (the text of each `qsTr(...)`, literals joined with `+`) or `python` (string constants that are not docstrings, found with the parser; a file that does not parse holds none). A malformed value is refused when the project loads, naming the shape.
+- **Extraction.** `agent_tools/ui_copy.py` returns each source file's strings as `Copy(path, line, end, text)`, grouped by file in path order and in line order within a file, whole-file and independent of any range, so a later budget or legalese rule reads the same lists.
+- **Rules.** A string on a line the range adds or changes (any line of a joined literal) is read with the review-label, marketing-word, US-spelling, em-dash and keyboard-character rules and the repository's `prose_rules.json`; the history rules are left out, since copy may say "used to". `unslop` prints each hit as `path:line` after the Markdown hits, reading the sources of `--project` (default: the project with github); `precheck` adds a `ui-copy` warning for every project that configures sources, never a failure.
+
+Tests pin each kind's extraction, the glob, the config refusal, a string outside the added lines, and the warning; each was seen to fail with its change reverted.

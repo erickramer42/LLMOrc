@@ -3,7 +3,7 @@
 import json
 import re
 
-from agent_tools import generated_files, parity_config, precheck_checks
+from agent_tools import generated_files, parity_config, precheck_checks, ui_copy
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 KNOWN = ("lane", "task", "tools_dir")
@@ -78,6 +78,15 @@ def precheck(proj) -> dict:
     if bad:
         raise LaneConfigError(f"lanes.json: precheck.{bad}")
     return section
+
+
+def ui_sources(proj) -> list:
+    """The project's prose.ui_sources, the {glob, kind} files whose user-facing strings the prose rules read (ui_copy.py); empty when absent."""
+    section = _paths(proj, "prose", raw=("ui_sources",))
+    bad = ui_copy.problem(section["ui_sources"]) if "ui_sources" in section else ""
+    if bad:
+        raise LaneConfigError(f"lanes.json: prose.{bad}")
+    return section.get("ui_sources", [])
 
 
 def status(proj) -> dict:

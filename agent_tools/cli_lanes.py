@@ -37,6 +37,17 @@ def _lane_project(name, github=True):
         raise lane_config.LaneConfigError(str(exc)) from None
 
 
+def project_ui_sources(name):
+    """The project's prose.ui_sources; none when no project is named and none is the default."""
+    try:
+        proj = _lane_project(name, github=False)
+    except lane_config.LaneConfigError:
+        if name:
+            raise
+        return []
+    return lane_config.ui_sources(proj)
+
+
 def brief_command(args) -> int:
     try:
         footer = brief.build(_lane_project(args.project), args.lane, args.task_file, args.pr)
