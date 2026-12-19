@@ -107,7 +107,8 @@ class PrCreateTest(unittest.TestCase):
 
     def test_a_stopped_writes_switch_refuses_and_a_gh_failure_is_exit_1(self):
         run = mock.Mock()
-        with mock.patch.object(stop_writes, "reason", return_value="the switch is set"),                 contextlib.redirect_stderr(io.StringIO()):
+        with mock.patch.object(stop_writes, "reason", return_value="the switch is set"), \
+                mock.patch.object(stop_writes, "_append"), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(pr_create.create(str(REPO_ROOT), TITLE, CLEAN, [], run=run), 1)
         run.assert_not_called()
         with contextlib.redirect_stderr(io.StringIO()):

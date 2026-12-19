@@ -209,6 +209,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - A Weekly No-Model Cleanup Gathers a Project's Deterministic Findings Into One Branch and One Pull Request Body (0152)
 - One Health Digest of Every Project Reaches an Inbox Only When It Changes (0155)
 - Agent Clutter Is Tidied by Age and Owner, and Kept Out of Repository Roots (0156)
+- A Shell Search for a Symbol Gets One Line Naming the Where Call That Answers It (0157)
 
 ## [Review Pipeline](review-pipeline.md)
 
