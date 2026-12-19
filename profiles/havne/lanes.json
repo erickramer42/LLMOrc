@@ -177,6 +177,7 @@
   },
   "turn": {
     "min_free_gb": 10,
+    "min_free_wait_s": 900,
     "queues": {
       "verify": {
         "build": [
