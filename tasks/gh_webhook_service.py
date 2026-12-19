@@ -141,6 +141,7 @@ class Supervisor:
         self.popen, self.now, self.job, self.sh = popen, now, job, run
         self.beat: Optional[datetime] = None
         self.began = self.now()
+        self.code = loaded_code()
 
     def _say(self, now: datetime, line: str) -> None:
         for text in self.redact:
@@ -278,7 +279,7 @@ class Supervisor:
                          "outage": _stamp(c.outage) if c.outage else None} for c in self.children}
         self.state.parent.mkdir(parents=True, exist_ok=True)
         pr_ci.write_file(self.state, json.dumps({"supervisor": _stamp(now), "pid": os.getpid(),
-                                                 "started": _stamp(self.began), "children": kids}, indent=2))
+                                                 "started": _stamp(self.began), "code": self.code, "children": kids}, indent=2))
 
     def stop(self) -> None:
         """Ends each running child, kills one that ignores it, and removes the state file: a clean stop is a deliberate one."""
@@ -444,6 +445,37 @@ def code_changed(repo: Optional[Path] = None) -> Optional[Tuple[datetime, str]]:
     return datetime.fromtimestamp(when).astimezone(), name
 
 
+def loaded_code(repo: Optional[Path] = None) -> dict:
+    """The repo modules this process has loaded, as paths relative to the repo, and the mtime and path of the newest."""
+    root = (repo or REPO).resolve()
+    stamps = {}
+    for module in list(sys.modules.values()):
+        try:
+            path = Path(module.__file__).resolve()
+            stamps[path.relative_to(root).as_posix()] = path.stat().st_mtime
+        except (AttributeError, TypeError, ValueError, OSError):
+            continue
+    if not stamps:
+        return {}
+    path = max(stamps, key=stamps.__getitem__)
+    return {"files": sorted(stamps), "newest": stamps[path], "path": path}
+
+
+def loaded_code_changed(state: dict, repo: Optional[Path] = None) -> Optional[Tuple[datetime, str]]:
+    """When a module the supervisor loaded changed on disk after the newest one it loaded, with that file's path, else None."""
+    code = state.get("code")
+    if not isinstance(code, dict) or not isinstance(code.get("newest"), (int, float)):
+        return None
+    stamps = []
+    for name in code.get("files") or []:
+        try:
+            stamps.append((((repo or REPO) / str(name)).stat().st_mtime, str(name)))
+        except OSError:
+            continue
+    when, name = max(stamps, default=(0.0, ""))
+    return (datetime.fromtimestamp(when).astimezone(), name) if when > code["newest"] else None
+
+
 def code_stale(board: Board, project: str, repo: Optional[Path] = None, run: Callable = subprocess.run) -> Optional[str]:
     """Why a running supervisor holds code older than the webhook code on disk, with the restart command, else None when it is current or its start is unknown."""
     state = pr_ci.read_json(state_path(board, project))
@@ -453,13 +485,18 @@ def code_stale(board: Board, project: str, repo: Optional[Path] = None, run: Cal
         began = datetime.fromisoformat(str(state["started"])) if state.get("started") else process_started(state.get("pid"), run)
     except ValueError:
         began = None
+    pid = state.get("pid")
+    fix = (f"end it (taskkill /F /T /PID {pid}) and run python -m tasks gh-webhook-service --project {project} "
+           f"(the repeating task also starts it within {REPEAT_MINUTES} minutes)")
+    loaded = loaded_code_changed(state, repo)
+    if loaded:
+        return (f"the webhook supervisor (pid {pid}) loaded {loaded[1]} before it changed on disk "
+                f"({_stamp(loaded[0])}), so it runs old code: {fix}")
     changed = code_changed(repo) if began else None
     if began is None or changed is None or began >= changed[0]:
         return None
-    pid = state.get("pid")
     return (f"the webhook supervisor (pid {pid}) started {_stamp(began)}, before {changed[1]} changed on disk "
-            f"({_stamp(changed[0])}), so it runs old code: end it (taskkill /F /T /PID {pid}) and run "
-            f"python -m tasks gh-webhook-service --project {project} (the repeating task also starts it within {REPEAT_MINUTES} minutes)")
+            f"({_stamp(changed[0])}), so it runs old code: {fix}")
 
 
 def forwarder_problem(board: Board, project: str, now: datetime, minutes: float = DOWN_MINUTES) -> Optional[str]:

@@ -148,6 +148,15 @@ class VerdictTests(HealthCase):
                     self.assertIn("runs old code", found[0].text)
                     self.assertIn("gh-webhook-service --project demo", found[0].fix)
 
+    def test_a_project_whose_ci_line_covers_ci_has_no_ci_watch_warning_for_a_missing_pass_record(self):
+        (self.records / "pr_watch" / "demo.ci_watch.json").unlink()
+        self.entry["notify"] = {"inbox_file": "inbox.md", "ci_line": True}
+        self.write_projects()
+        self.assertNotIn(("WARN", "ci-watch"), self.found())
+        self.entry["notify"]["ci_line"] = False
+        self.write_projects()
+        self.assertIn(("WARN", "ci-watch"), self.found())
+
     def test_a_pass_that_failed_warns_and_three_failures_in_a_row_fail(self):
         pr = self.records / "pr_watch"
         for failed, level in ((1, "WARN"), (3, "FAIL")):

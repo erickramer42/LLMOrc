@@ -11,6 +11,7 @@ from tasks import (
     gh_webhook_service,
     keeper,
     pool_budget,
+    pr_notify,
     pr_service,
     pr_watch,
     stop_writes,
@@ -169,7 +170,9 @@ def _pool_row(board: Board, project: str, now: datetime, period: float) -> Row:
 def _ci_row(board: Board, project: str, now: datetime, period: float) -> Row:
     when = gh_webhook_service.last_pass(board, project)
     if when is None:
-        return Row(CI_WATCH, STATE_ABSENT, period=period, detail="no pass has been recorded")
+        covered = pr_notify.ci_line_on(board, project)
+        return Row(CI_WATCH, STATE_IDLE if covered else STATE_ABSENT, period=period,
+                   detail="webhook events cover CI (ci_line)" if covered else "no pass has been recorded")
     stale = (_age(now, when) or 0) > period
     return Row(CI_WATCH, STATE_STALE if stale else STATE_OK, when, "ran", period)
 

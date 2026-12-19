@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import types
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -494,6 +495,42 @@ class CodeStaleTests(ServiceCase):
         self.assertIn("before gh_webhook_service.py changed on disk", got)
         self.started(T0 + timedelta(hours=3))
         self.assertIsNone(svc.code_stale(self.board, "demo", repo))
+
+    def loaded(self, repo, newest, at):
+        for name, when in (("tasks/pr_notify.py", newest), ("tasks/ci_line.py", at)):
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x", encoding="utf-8")
+            os.utime(path, (when.timestamp(),) * 2)
+        self.started(T0 + timedelta(hours=3))
+        data = self.state()
+        data["code"] = {"files": ["tasks/pr_notify.py", "tasks/ci_line.py"], "newest": newest.timestamp(), "path": "tasks/pr_notify.py"}
+        svc.state_path(self.board, "demo").write_text(json.dumps(data), encoding="utf-8")
+
+    def test_a_loaded_module_outside_the_webhook_files_that_changed_after_the_start_warns_naming_it_and_the_restart(self):
+        repo = self.tmp / "r"
+        self.loaded(repo, T0 + timedelta(hours=1), T0 + timedelta(hours=2))
+        got = svc.code_stale(self.board, "demo", repo)
+        self.assertIn("tasks/ci_line.py", got)
+        self.assertIn("python -m tasks gh-webhook-service --project demo", got)
+        self.loaded(repo, T0 + timedelta(hours=1), T0 + timedelta(hours=1))
+        self.assertIsNone(svc.code_stale(self.board, "demo", repo))
+
+    def test_the_supervisor_records_its_loaded_repo_modules_and_the_newest_one_in_its_state(self):
+        repo = self.tmp / "r"
+        (repo / "tasks").mkdir(parents=True)
+        for name, at in (("old.py", T0), ("new.py", T0 + timedelta(hours=1))):
+            path = repo / "tasks" / name
+            path.write_text("x", encoding="utf-8")
+            os.utime(path, (at.timestamp(),) * 2)
+        stub = {f"m{i}": types.SimpleNamespace(__file__=str(repo / "tasks" / f"{n}.py")) for i, n in enumerate(("old", "new"))}
+        stub["outside"] = types.SimpleNamespace(__file__=str(self.tmp / "elsewhere.py"))
+        with mock.patch.dict(sys.modules, stub):
+            got = svc.loaded_code(repo)
+        self.assertEqual(got, {"files": ["tasks/new.py", "tasks/old.py"], "newest": (T0 + timedelta(hours=1)).timestamp(),
+                               "path": "tasks/new.py"})
+        self.tick()
+        self.assertTrue(self.state()["code"]["files"])
 
 
 class CoverTests(ServiceCase):
