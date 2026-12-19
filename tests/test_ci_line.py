@@ -24,6 +24,7 @@ from tasks import (  # noqa: E402
 )
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
+from tasks.projects import ProjectError  # noqa: E402
 from test_main_ci import INFRA_LOG, LOG, A, B, MainCiTestCase, job  # noqa: E402
 from test_main_ci import run as main_run  # noqa: E402
 
@@ -243,6 +244,13 @@ class LaneRouteTests(LineCase):
         with mock.patch.object(pr_notify, "send", side_effect=pick):
             got = ci_line.to_lane(self.board, "demo", (11, "feat/x", A, "success", 1), "L")
         self.assertEqual((got, self.where), ("noted: for llmorc4 (its inbox is gone): L", ["pipe-havne1"]))
+
+    def test_a_failed_lane_lookup_falls_back_to_the_project_inbox(self):
+        for exc in (ProjectError("x"), OSError("x"), TypeError("x"), ValueError("x")):
+            self.where.clear()
+            with mock.patch.object(lane_route, "inbox_of", side_effect=exc):
+                self.deliver(payload(rid=20 + len(self.sent), conclusion="success"))
+            self.assertEqual(self.where, ["pipe-havne1"], repr(exc))
 
     def test_a_merge_ready_item_still_reaches_the_coordinator(self):
         item = {"pr": 5, "head": A, "need": pr_actions.MERGE_IT, "state": "s", "move": pr_actions.OWNER, "what": "pull"}

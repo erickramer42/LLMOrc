@@ -1,11 +1,13 @@
 """One inbox line for each finished workflow run of a project's repository, from the webhook event and one jobs read when red (ADR-0134); no model."""
 
+from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from tasks import dispatch_event, infra_rerun, lane_route, pr_ci, pr_notify
 from tasks.board import Board, TaskError
 from tasks.pr_ci import SHA
 from tasks.pr_github import PASSED_CHECKS, GitHub
+from tasks.projects import ProjectError
 
 SKIPPED = {"cancelled", "stale"}
 TRUNKS = {"main", "dev"}
@@ -83,11 +85,18 @@ def attempt_after_rerun(board: Board, project: str, run: Run) -> bool:
     return run[4] > 1 and str(run[0]) in _reran(board, project)
 
 
+def _lane_of(board: Board, project: str, branch: str) -> Optional[Path]:
+    try:
+        return lane_route.inbox_of(board, project)(branch)
+    except (ProjectError, OSError, TypeError, ValueError):
+        return None
+
+
 def to_lane(board: Board, project: str, run: Run, said: str) -> str:
     """Sends the line to the inbox of the lane holding the run's branch; to the project's inbox, headed
     "for <lane> (its inbox is gone): ", when that inbox is missing or closed; to the project's inbox
     alone for trunk or a branch no lane holds."""
-    lane = None if run[1] in TRUNKS else lane_route.inbox_of(board, project)(run[1])
+    lane = None if run[1] in TRUNKS else _lane_of(board, project, run[1])
     if lane is None:
         return pr_notify.note(board, project, key(run), said)
     got = pr_notify.note(board, project, key(run), said, to=lambda _b, _p: lane)
