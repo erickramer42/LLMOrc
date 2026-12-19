@@ -17,8 +17,7 @@ KNOWN = ("main", "tree", "tmp")
 STEP_CHARS = 100
 
 
-class TurnError(Exception):
-    """The turn section is missing or cannot be used; the message names the fix."""
+TurnError = build_lock.TurnError
 
 
 @dataclass
@@ -75,7 +74,7 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     wait = section.get("min_free_wait_s", build_lock.DEFAULT_MEMORY_WAIT_S)
     if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
         raise TurnError("turn.min_free_wait_s is a number of seconds, 0 or more: how long a build waits for "
-                        "free memory before it builds anyway")
+                        "free memory before the build is refused")
     root = lane_status.configured_dir(proj, "verify_dir")
     if root is None:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
