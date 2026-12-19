@@ -134,18 +134,19 @@ ROLES = ("coordinator", "lane")
 
 
 def skill_text(item: dict, given: Dict[str, str], config: Dict[str, Dict[str, str]]) -> Optional[str]:
-    """A skill's rendered text; None for a config skill whose project gave no block, ValueError naming the keys a block lacks."""
+    """A skill's rendered text, its optional `extra` value closing it as a paragraph; None for a config skill whose project gave no block, ValueError naming the keys a block lacks."""
     text = (PLUGIN_DIR / item["source"]).read_text(encoding="utf-8")
     key = item.get("config")
     if key is None:
         return render(text, given).rstrip("\n")
     if key not in config:
         return None
-    filled = {**config[key], **given}
+    extra = config[key].get("extra", "")
+    filled = {**{k: v for k, v in config[key].items() if k != "extra"}, **given}
     lacking = sorted(set(PLACEHOLDER.findall(text)) - set(filled))
     if lacking:
         raise ValueError(f"skills.{key} lacks {', '.join(lacking)}; add each as text under \"skills\" in the projects file (docs/usage.md)")
-    return render(text, filled).rstrip("\n")
+    return render(text, filled).rstrip("\n") + (f"\n\n{extra}" if extra else "")
 
 
 def planned(spec: dict, root: Path, given: Dict[str, str], role: Optional[str] = None,

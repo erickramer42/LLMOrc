@@ -7,14 +7,14 @@ Trunk is `{trunk}`. The project's own steps, labels and gates are in `{project_s
 
 ## A topic, from branch to trunk
 - **One related batch, one topic branch, one pull request**, sized by the topic; a large topic is a stack of pull requests, each readable alone. Unrelated changes never share one.
-- **Worktree:** `{worktree_cmd}` makes it from the remote trunk.
+- **Worktree:** {worktree_cmd} makes it from the remote trunk.
 - **Unfinished work merges behind a flag that is off by default.**
-- **While working:** run the targeted checks only (`{check_cmd}`); CI is the verify.
-- **Push:** `{push_cmd}`. One CI run per branch at a time; cancel the older run on a new push.
+- **While working:** run the targeted checks only ({check_cmd}); CI is the verify.
+- **Push:** {push_cmd}. One CI run per branch at a time; cancel the older run on a new push.
 - **Before the pull request:** a personal-data check of the diff, `git diff --check`, and the project's lints on the files you touched.
-- **Open it:** `{pr_cmd}`. The body says what changed, why, what verified it, and a "Look at:" line for the reviewer. Public text never names or addresses a person.
+- **Open it:** {pr_cmd}. The body says what changed, why, what verified it, and a "Look at:" line for the reviewer. Public text never names or addresses a person.
 - **Merge:** {merge_rule}
-- **After the merge:** remove the worktree, the local branch and the remote branch (`{cleanup_cmd}`); never the trunk.
+- **After the merge:** remove the worktree, the local branch and the remote branch ({cleanup_cmd}); never the trunk.
 
 ## CI
 - One API budget for every session: no polling loops and no watchers; check a run once when its answer is needed.

@@ -17,14 +17,15 @@ FILES = [".agents/skills/llmorch-coordinator/SKILL.md", ".agents/skills/llmorch-
          f"{CLIENT}/output-styles/llmorch-silent-terminal.md", f"{CLIENT}/skills/llmorch-coordinator/SKILL.md",
          f"{CLIENT}/skills/llmorch-lane/SKILL.md"]
 SKILL_CONFIG = {
-    "sweep-guardrails": {"gate": "make turn.", "push_cmd": "make push", "never_touch": "public headers", "pins": "Safety pins are folded, never cut.",
-                         "notes_dir": "out/sweeps", "leftovers": "the roadmap", "pr_cmd": "make pr", "tools": "vulture"},
-    "dead-code": {"entry_points": "the CLI and the library", "coverage_cmd": "make cover"},
-    "dedupe": {"keep": "golden fixtures", "find_cmd": "make dupes"},
+    "sweep-guardrails": {"gate": "make turn.", "push_cmd": "`make push`", "never_touch": "public headers", "pins": "Safety pins are folded, never cut.",
+                         "notes_dir": "out/sweeps", "leftovers": "the roadmap", "pr_cmd": "`make pr`", "tools": "vulture"},
+    "dead-code": {"entry_points": "the CLI and the library", "coverage_cmd": "`make cover`"},
+    "dedupe": {"keep": "golden fixtures", "find_cmd": "`make dupes`"},
     "prune-tests": {"target": "tests stay under half the code", "fix_proofs": "Cases named in the fix log are never cut.",
-                    "safety_pins": "Consent and write checks.", "measure_cmd": "make size", "cover_cmd": "make next-area"},
-    "workflow": {"trunk": "main", "project_steps": "docs/process.md", "worktree_cmd": "make tree", "check_cmd": "make turn", "push_cmd": "make push",
-                 "pr_cmd": "make pr", "merge_rule": "squash only.", "cleanup_cmd": "make clean"},
+                    "safety_pins": "Consent and write checks.", "measure_cmd": "`make size`", "cover_cmd": "`make next-area`",
+                    "ratio": "0.5", "slow_cmd": "`make slow`"},
+    "workflow": {"trunk": "main", "project_steps": "docs/process.md", "worktree_cmd": "`make tree`", "check_cmd": "`make turn`", "push_cmd": "`make push`",
+                 "pr_cmd": "`make pr`", "merge_rule": "squash only.", "cleanup_cmd": "`make clean`"},
 }
 NAMES_OF_ONE_PROJECT = r"(?i)havne|qttune|lumo|" + "llm" + r"orc[0-9]|[^" + chr(0) + "-" + chr(127) + "]"
 
@@ -325,6 +326,24 @@ class CoordTextTests(unittest.TestCase):
         for rel in self.config_files():
             with self.subTest(rel=rel):
                 self.assertNotRegex(self.read(rel), r"(?i)\{[a-z_]+\}|havne|qttune")
+
+    def test_an_extra_value_closes_the_skill_as_a_paragraph_and_its_absence_leaves_no_blank(self):
+        extra = {**SKILL_CONFIG, "dedupe": {**SKILL_CONFIG["dedupe"], "extra": "Tell the lead in 6 lines."}}
+        self.configure(skills=extra)
+        self.coord(apply=True)
+        with_extra = self.read(f"{CLIENT}/skills/llmorch-dedupe/SKILL.md")
+        self.assertIn("\n\nTell the lead in 6 lines.\n\n", with_extra)
+        self.assertNotIn("{extra}", with_extra)
+        self.configure(skills=SKILL_CONFIG)
+        self.coord(apply=True)
+        self.assertNotRegex(self.read(f"{CLIENT}/skills/llmorch-dedupe/SKILL.md"), r"\n\n\n|Tell the lead")
+
+    def test_prune_tests_renders_its_budget_ratio_and_slow_command(self):
+        self.configure(skills=SKILL_CONFIG)
+        self.coord(apply=True)
+        text = self.read(f"{CLIENT}/skills/llmorch-prune-tests/SKILL.md")
+        self.assertIn("test lines - 0.5 x product lines", text)
+        self.assertIn("`make slow` lists the slowest cases", text)
 
     def test_a_block_missing_a_key_is_refused_naming_the_key_and_nothing_is_written(self):
         self.configure(skills={"dead-code": {"entry_points": "the CLI"}})

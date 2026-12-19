@@ -36,13 +36,14 @@ A new case states in its pull request what it pins that nothing else does. A fix
 
 ## A pass
 
-1. **Measure:** `{measure_cmd}`; record test lines, product lines, case count and seconds.
-2. **Budget:** split the lines to cut across areas by each area's share of test lines; write each target before cutting.
-3. **Cut an area:** `{cover_cmd}` names the next area and its redundant cases; skip an area an open branch or lane owns. One area per pull request, under the review cap; what is left goes in the report.
-4. **Stop rule:** keep cutting until the area meets its target, or every remaining case over the target has a written reason (what it alone pins).
-5. **Gate:** the `llmorch-sweep-guardrails` gate; a failing cut goes back in, named in the report. Measure again.
-6. **Open the pull request** by the project's workflow. Never merge it.
+1. **Measure:** {measure_cmd}; record test lines, product lines, case count and seconds.
+2. **Budget:** lines to cut = test lines - {ratio} x product lines. Split it across areas by each area's share of test lines; write each target before cutting.
+3. **Time:** {slow_cmd} lists the slowest cases; take those no open branch owns. Fake the wait, fold or cut; record seconds before and after per case.
+4. **Cut an area:** {cover_cmd} names the next area and its redundant cases; skip an area an open branch or lane owns. Coverage is the union over every test tier: a case outside the coverage run (another tier, a script test) that covers a line keeps it, and a case only those cover stays. One area per pull request, under the review cap; what is left goes in the report.
+5. **Stop rule:** keep cutting until the area meets its target, or every remaining case over the target has a written reason (what it alone pins).
+6. **Gate:** the `llmorch-sweep-guardrails` gate; a failing cut goes back in, named in the report. Measure again.
+7. **Open the pull request** by the project's workflow. Never merge it.
 
 ## Report
 
-Lead with test lines, product lines and their ratio, case count and seconds, before and after, and the distance to the target. Then per area: target, lines and cases cut or folded, coverage kept, time cuts, fix proofs and safety pins folded (mutants rerun), anything put back. Comment strips, time cuts, cuts and folds are separate commits.
+Lead with test lines, product lines and their ratio, case count and seconds, before and after, and the distance to the target ratio. Then per area: target, lines and cases cut or folded, coverage kept, time cuts, fix proofs and safety pins folded (mutants rerun), anything put back. Comment strips, time cuts, cuts and folds are separate commits.
