@@ -8,6 +8,7 @@ from typing import Callable, Dict, List, Optional
 
 import config
 from tasks import (
+    dispatch_event,
     pr_actions,
     pr_armed_approval,
     pr_dismiss,
@@ -214,7 +215,8 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
         line = _attributed(board, proj, gh, number, head, exc.matches)
     line += pr_ready.step(board, proj, gh, pull)
     return (line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
-            + _signed(board, proj, gh, pull) + _armed(board, proj, gh, pull))
+            + _signed(board, proj, gh, pull) + _armed(board, proj, gh, pull)
+            + dispatch_event.step(board, proj.name, number))
 
 
 def _signed(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
