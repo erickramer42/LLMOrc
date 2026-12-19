@@ -72,6 +72,7 @@ from agent_tools.cli_lanes import (  # noqa: E402
     board_command,
     brief_command,
     health_command,
+    health_digest_command,
     lane_status_command,
     lanes_command,
     owner_command,
@@ -914,7 +915,7 @@ def dispatch(args) -> int:
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
-            "round": round_command, "turn": turn_command, "health": health_command,
+            "round": round_command, "turn": turn_command, "health": health_command, "health-digest": health_digest_command,
             "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "features": features.main,
             "start": start_command}[args.command](args)
 

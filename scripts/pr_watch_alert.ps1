@@ -5,6 +5,13 @@ param(
 )
 
 $runner = Join-Path $Repo "scripts\run_tasks.py"
+try {
+    Push-Location $Repo
+    & $Python -m agent_tools health-digest --to $Project 2>&1 | Out-Null
+} catch {
+} finally {
+    Pop-Location
+}
 $out = & $Python $runner pr-watch-health --project $Project 2>&1 | Out-String
 if ($LASTEXITCODE -eq 0) { exit 0 }
 

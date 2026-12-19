@@ -1,0 +1,209 @@
+"""The health digest across projects: sent once per change, never as a repeat, with each service's restart path checked (ADR-0155)."""
+
+import contextlib
+import io
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TESTS = Path(__file__).resolve().parent
+for folder in (REPO_ROOT, TESTS):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import test_agent_health as base  # noqa: E402
+from agent_tools import __main__ as cli  # noqa: E402
+from agent_tools import health_digest  # noqa: E402
+from tasks import pr_notify, stop_writes  # noqa: E402
+
+ALL = {"llmorch pr-watch demo", "llmorch worker-pool demo", "llmorch tribunal-worker demo", "llmorch ci-watch demo",
+       "llmorch gh-webhook demo", "llmorch gh-webhook-repeat demo", "llmorch lumo-keeper", "llmorch mcp-http"}
+
+
+class Sink:
+    def __init__(self, why=""):
+        self.why, self.texts = why, []
+
+    def __call__(self, projects_file, to, text):
+        self.texts.append(text)
+        return self.why
+
+
+class DigestCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.records = Path(self.tmp.name) / "mcp_records"
+        self.projects = Path(self.tmp.name) / "projects.json"
+        self.entry = {"root": ".", "github": "o/demo", "pool": base.POOL, "tribunal_task": "llmorch tribunal-worker demo", "watch_task": "llmorch pr-watch demo"}
+        self.up = True
+        self.registered = set(ALL)
+        self.write_projects()
+        base.HealthCase.fresh(self)
+
+    def write_projects(self, **more):
+        base.put(self.projects, {"projects": {"demo": self.entry, **more}})
+
+    def run_digest(self, sink, **kw):
+        return health_digest.run(self.records, self.projects, "demo", base.NOW, lambda url: self.up,
+                                 kw.pop("registered", self.registered), deliver=sink, **kw)
+
+
+class SendOnlyOnChange(DigestCase):
+    def test_a_healthy_loop_sends_nothing_and_a_problem_is_sent_once(self):
+        sink = Sink()
+        self.assertEqual(self.run_digest(sink), [])
+        self.up = False
+        [text] = self.run_digest(sink)
+        self.assertIn("host WARN (was new): 1 problem", text)
+        self.assertIn("WARN mcp-http: does not answer", text)
+        self.assertEqual(self.run_digest(sink), [])
+        self.assertEqual(len(sink.texts), 1)
+
+    def test_a_growing_age_is_not_a_change_but_a_new_service_or_a_recovery_is(self):
+        sink = Sink()
+        base.put(self.records / "pr_watch" / "demo.ci_watch.json", {"last": base.ago(40)})
+        [text] = self.run_digest(sink)
+        self.assertIn("demo WARN (was new): 1 problem", text)
+        base.put(self.records / "pr_watch" / "demo.ci_watch.json", {"last": base.ago(50)})
+        self.assertEqual(self.run_digest(sink), [])
+        self.up = False
+        [text] = self.run_digest(sink)
+        self.assertNotIn("demo ", text)
+        self.assertIn("host WARN (was OK): 1 problem", text)
+        base.HealthCase.fresh(self)
+        self.up = True
+        [text] = self.run_digest(sink)
+        self.assertIn("demo OK (was WARN): no problems", text)
+        self.assertIn("host OK (was WARN): no problems", text)
+        self.assertEqual(self.run_digest(sink), [])
+        self.assertEqual(len(sink.texts), 3)
+
+    def test_an_unsent_digest_keeps_no_state_so_the_next_run_sends_it(self):
+        self.up = False
+        failing = Sink("no inbox file at x")
+        [why, text] = self.run_digest(failing)
+        self.assertEqual(why, "health digest unsent: no inbox file at x")
+        self.assertFalse(health_digest.state_path(self.records).exists())
+        working = Sink()
+        self.assertEqual(self.run_digest(working), [text])
+        self.assertEqual(self.run_digest(working), [])
+
+    def test_a_dry_run_sends_and_saves_nothing(self):
+        self.up = False
+        sink = Sink()
+        self.assertEqual(len(self.run_digest(sink, dry_run=True)), 1)
+        self.assertEqual(sink.texts, [])
+        self.assertFalse(health_digest.state_path(self.records).exists())
+
+    def test_the_keeper_and_mcp_problems_are_one_host_entry_not_one_per_project(self):
+        self.write_projects(two={"root": ".", "github": "o/two", "watch_task": "llmorch pr-watch two"})
+        self.up = False
+        entries = {e.name: e for e in health_digest.collect(self.records, self.projects, base.NOW, lambda url: False, self.registered)}
+        self.assertEqual([p.where for p in entries["host"].problems], ["mcp-http"])
+        for name in ("demo", "two"):
+            self.assertNotIn("mcp-http", [p.where for p in entries[name].problems])
+
+    def test_a_project_with_no_github_repository_is_left_out(self):
+        self.write_projects(local={"root": "."})
+        names = [e.name for e in health_digest.collect(self.records, self.projects, base.NOW, None, self.registered)]
+        self.assertEqual(names, ["host", "demo"])
+
+
+class RestartPaths(DigestCase):
+    def found(self, registered):
+        entries = health_digest.collect(self.records, self.projects, base.NOW, lambda url: True, registered)
+        return sorted((e.name, p.where, p.text) for e in entries for p in e.problems)
+
+    def test_a_service_with_no_scheduled_task_gets_an_alert_naming_the_task_and_fix(self):
+        self.registered.discard("llmorch worker-pool demo")
+        self.assertEqual(self.found(self.registered),
+                         [("demo", "worker-pool", "no restart path: scheduled task 'llmorch worker-pool demo' is not registered")])
+        report = base.health_report.analyze(base.health.build("demo", self.records, self.projects, base.NOW, lambda url: True))
+        [one] = health_digest.restart_problems("demo", self.entry, report, self.registered)
+        self.assertEqual((one.level, one.file), ("WARN", "Task Scheduler"))
+        self.assertIn("docs/usage.md", one.fix)
+
+    def test_either_webhook_task_is_a_path_and_the_keeper_and_mcp_fixes_name_their_installer(self):
+        self.registered -= {"llmorch gh-webhook demo"}
+        self.assertEqual(self.found(self.registered), [])
+        self.registered -= {"llmorch gh-webhook-repeat demo", "llmorch lumo-keeper", "llmorch mcp-http"}
+        report = base.health_report.analyze(base.health.build("demo", self.records, self.projects, base.NOW, lambda url: True))
+        fixes = {p.where: p.fix for p in health_digest.restart_problems("demo", self.entry, report, self.registered)}
+        self.assertEqual(set(fixes), {"webhook", "lumo-keeper", "mcp-http"})
+        self.assertIn("--project demo --install --apply", fixes["webhook"])
+        self.assertIn("services-install --apply", fixes["mcp-http"])
+
+    def test_the_configured_task_name_wins_and_an_off_row_needs_no_task(self):
+        self.entry["watch_task"] = "custom watch"
+        self.write_projects()
+        self.assertEqual(health_digest.task_names("pr-watch", "demo", self.entry), ["custom watch"])
+        self.assertEqual(self.found(self.registered), [("demo", "pr-watch", "no restart path: scheduled task 'custom watch' is not registered")])
+        self.registered.add("custom watch")
+        self.assertEqual(self.found(self.registered), [])
+        del self.entry["watch_task"]
+        (self.records / "pr_watch" / "demo.health.json").unlink()
+        self.write_projects()
+        self.assertEqual(self.found(self.registered), [])
+
+    def test_tasks_that_cannot_be_listed_raise_no_alert(self):
+        self.assertEqual(self.found(None), [])
+
+    def test_the_task_list_is_read_from_schtasks_csv_and_none_when_it_fails(self):
+        out = '"\\llmorch pr-watch demo","N/A","Ready"\n"\\Other\\Thing","N/A","Ready"\n'
+        with mock.patch.object(health_digest.os, "name", "nt"):
+            ok = mock.Mock(return_value=mock.Mock(returncode=0, stdout=out))
+            self.assertEqual(health_digest.registered_tasks(ok), {"llmorch pr-watch demo", "other\\thing"})
+            bad = mock.Mock(return_value=mock.Mock(returncode=1, stdout=""))
+            self.assertIsNone(health_digest.registered_tasks(bad))
+            self.assertIsNone(health_digest.registered_tasks(mock.Mock(side_effect=OSError)))
+
+
+class Delivery(DigestCase):
+    def setUp(self):
+        super().setUp()
+        self.inbox = Path(self.tmp.name) / "inbox.json"
+        base.put(self.inbox, {"socket": "pipe", "token": "t"})
+        self.entry["notify"] = {"inbox_file": str(self.inbox)}
+        self.write_projects()
+        env = {"LLMORCH_RECORDS_DIR": str(self.records), "LLMORCH_PROJECTS_FILE": str(self.projects)}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        stop_writes._said.clear()
+
+    def test_a_send_writes_one_user_message_to_the_inbox_pipe(self):
+        with mock.patch.object(pr_notify, "send") as sent:
+            self.assertEqual(health_digest.send(self.projects, "demo", "hello"), "")
+        address, data = sent.call_args.args
+        self.assertEqual(address, "pipe")
+        self.assertIn(b'"content":"hello"', data)
+
+    def test_a_stop_writes_switch_stops_the_send_and_a_missing_inbox_is_named(self):
+        base.put(self.records / "STOP_WRITES", "paused")
+        with mock.patch.object(pr_notify, "send") as sent, mock.patch.object(stop_writes.log, "warning"):
+            self.assertIn("STOP_WRITES is set: paused", health_digest.send(self.projects, "demo", "hello"))
+        sent.assert_not_called()
+        (self.records / "STOP_WRITES").unlink()
+        self.assertIn("no notify inbox_file", health_digest.send(self.projects, "other", "hello"))
+        self.inbox.unlink()
+        self.assertIn("no inbox file at", health_digest.send(self.projects, "demo", "hello"))
+
+    def test_the_command_prints_the_digest_and_exits_zero(self):
+        out = io.StringIO()
+        self.up = False
+        with mock.patch.object(base.health, "http_probe", lambda url: False), \
+                mock.patch.object(health_digest, "registered_tasks", lambda: set(ALL)), \
+                contextlib.redirect_stdout(out):
+            code = cli.main(["health-digest", "--to", "demo", "--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertIn("health digest ", out.getvalue())
+        self.assertIn("host WARN (was new)", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

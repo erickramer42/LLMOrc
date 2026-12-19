@@ -31,7 +31,7 @@ DEMAND = (TRIBUNAL, KEEPER)
 READ_MINUTES = 45
 MCP_URL = "http://127.0.0.1:8765"
 UNCAPPED_USD = 100_000
-STATE_OK, STATE_STALE, STATE_STOPPED, STATE_ABSENT, STATE_IDLE = "ok", "stale", "stopped", "absent", "idle"
+STATE_OK, STATE_STALE, STATE_STOPPED, STATE_ABSENT, STATE_IDLE, STATE_OFF = "ok", "stale", "stopped", "absent", "idle", "off"
 KNOWN = {"service_minutes", "read_minutes", "skip", "routes", "mcp_http_url"}
 
 
@@ -155,8 +155,11 @@ def _pass_row(service: str, health: Optional[dict], now: datetime, period: float
     return Row(service, STATE_STALE if stale else STATE_OK, when, str(last.get("result")), period, detail)
 
 
-def _pr_watch_row(board: Board, project: str, now: datetime, period: float) -> Row:
-    health = pr_service.read_health(pr_service.paths(board, project).health)
+def _pr_watch_row(board: Board, project: str, now: datetime, period: float, entry: dict) -> Row:
+    where = pr_service.paths(board, project).health
+    if not entry.get("watch_task") and not where.exists():
+        return Row(PR_WATCH, STATE_OFF, period=period, detail="no watch_task in projects.json and no pass has run")
+    health = pr_service.read_health(where)
     row = _pass_row(PR_WATCH, health, now, period)
     found = pr_service.problems(health, now, period, expiry_days=0) if health else []
     row.detail = row.detail or "; ".join(found)
@@ -276,7 +279,7 @@ def budget(board: Board, project: str, now: datetime) -> Optional[dict]:
 
 def _services(board: Board, project: str, now: datetime, cfg: Config, entry: dict, probe) -> list:
     p = cfg.periods
-    rows = [_pr_watch_row(board, project, now, p[PR_WATCH]),
+    rows = [_pr_watch_row(board, project, now, p[PR_WATCH], entry),
             _pool_row(board, project, now, p[POOL]) if entry.get("pool") else None,
             _tribunal_row(board, project, now, p[TRIBUNAL]) if entry.get("tribunal_task") else None,
             _ci_row(board, project, now, p[CI_WATCH]), _webhook_row(board, project, now, p[WEBHOOK]),

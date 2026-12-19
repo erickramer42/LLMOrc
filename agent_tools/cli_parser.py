@@ -225,6 +225,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     hl = sub.add_parser("health", help="Is the review loop working: each service's last pass, the reads waiting, "
                                        "the keeper STOP, the pool budget and the holds; exit 0 OK, 1 WARN, 2 FAIL")
     hl.add_argument("--project", help="the projects.json project (default: the one with github)")
+    hd = sub.add_parser("health-digest", help="The health of every project with a github repository, sent to one project's "
+                                              "session inbox only when a verdict or problem set changed since the last "
+                                              "send; also checks that each running service has a scheduled task to restart it")
+    hd.add_argument("--to", required=True, help="the projects.json project whose notify inbox_file takes the digest")
+    hd.add_argument("--dry-run", action="store_true", help="print what would be sent; send nothing and keep no state")
     gr = sub.add_parser("grades", help="One quality grade per area from the stored records and git, fixed "
                                        "thresholds, no model: blockers refuted or dropped, escape candidates, "
                                        "churn and reverts; --explain AREA lists the records and commits")

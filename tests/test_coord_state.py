@@ -222,7 +222,7 @@ class ImportTests(CoordCase):
              "try:\n    runpy.run_path(sys.argv[0], run_name='__main__')\n"
              "except SystemExit:\n    pass\n" + PRINT)
     ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
-               "tasks.router", "tasks.pipe_inbox", "plugin.coord_text"}
+               "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files"}
 
     def test_each_hook_script_runs_under_isolated_mode_importing_only_the_standard_library_and_the_light_modules(self):
         self.configure(notify={"inbox_file": str(self.tmp / "box.json")})

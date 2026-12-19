@@ -1,4 +1,4 @@
-"""PreToolUse hook on Write and shell redirects: refuses a new untracked, non-ignored log, draft or scratch file at a repository's root, naming the out folder it belongs in (ADR-0155)."""
+"""PreToolUse hook on Write and shell redirects: refuses a new untracked, non-ignored log, draft or scratch file at a repository's root, naming the out folder it belongs in (ADR-0156)."""
 
 import os
 import re
@@ -13,6 +13,7 @@ sys.path.insert(0, str(_HERE.parents[1]))
 
 from plugin import coord_text  # noqa: E402
 from plugin.hooks import common  # noqa: E402
+from tasks import root_files  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 
 SHELL_TOOLS = ("Bash", "PowerShell")
@@ -24,7 +25,7 @@ SKIP = re.compile(r"[$`*?]|^/dev/|^nul$|^\$null$", re.I)
 
 
 def clutter(name: str) -> bool:
-    return Path(name).suffix.lower() in CLUTTER_EXT or bool(CLUTTER_NAME.match(name))
+    return not root_files.kept(name) and (Path(name).suffix.lower() in CLUTTER_EXT or bool(CLUTTER_NAME.match(name)))
 
 
 def targets(data: dict) -> List[str]:

@@ -26,6 +26,8 @@ class RootClutterTests(CoordCase):
     def test_a_new_log_draft_or_scratch_file_at_the_root_is_refused_naming_the_out_folder(self):
         for tool, given in (("Write", {"file_path": str(self.repo / "vt-1.log")}),
                             ("Write", {"file_path": str(self.repo / "pr-body.md")}),
+                            ("Write", {"file_path": str(self.repo / "contributing.md")}),
+                            ("Write", {"file_path": str(self.repo / "PR_BODY.md")}),
                             ("Write", {"file_path": str(self.repo / "tmp_fix.py")}),
                             ("Bash", {"command": "python run.py > build-1.log 2>&1"}),
                             ("Bash", {"command": "echo hi >> notes.txt"}),
@@ -44,6 +46,9 @@ class RootClutterTests(CoordCase):
                             ("Write", {"file_path": str(self.repo / "old.log")}),
                             ("Write", {"file_path": str(self.repo / "build.o")}),
                             ("Write", {"file_path": str(self.repo / "module.py")}),
+                            ("Write", {"file_path": str(self.repo / "CONTRIBUTING.md")}),
+                            ("Write", {"file_path": str(self.repo / "CHANGELOG.md")}),
+                            ("Bash", {"command": "echo x > NOTES.local.md"}),
                             ("Write", {"file_path": str(self.tmp / "elsewhere.log")}),
                             ("Write", {"file_path": str(self.repo / "nodir" / "x.log")}),
                             ("Edit", {"file_path": str(self.repo / "vt-1.log")}),

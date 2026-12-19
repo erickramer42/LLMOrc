@@ -1,4 +1,4 @@
-"""The clutter agents leave behind: stale untracked files at a repository's root, idle worktrees and expired files in the project's out folders (ADR-0155)."""
+"""The clutter agents leave behind: stale untracked files at a repository's root, idle worktrees and expired files in the project's out folders (ADR-0156)."""
 
 import os
 import re
@@ -12,14 +12,14 @@ from functools import partial
 from pathlib import Path
 
 from agent_tools import lane_config, lane_status, prune
-from tasks import stop_writes
+from tasks import root_files, stop_writes
 
 DAYS = 7
 OUT_DAYS = 14
 LIVE_SECONDS = 86400
 WALK_LIMIT = 20000
+CASE_BLIND = os.name == "nt"
 KEPT_NAMES = 3
-KEPT_NAME = re.compile(r"^(\.|[A-Z]+(\.[a-z]+)*$)")
 SCRATCH_FOLDER = re.compile(r"^(tmp|temp|scratch)([-_.]|$)", re.I)
 
 
@@ -90,12 +90,19 @@ def _client_projects(client_dir: Path | None) -> Path:
     return client_dir or (Path(home) if home else Path.home() / ".claude") / "projects"
 
 
+def _under(name: str, key: str) -> bool:
+    """Whether a client project folder is the key's or one below it; the client names it from the session's own path, whose case Windows does not fix."""
+    if CASE_BLIND:
+        name, key = name.lower(), key.lower()
+    return name == key or name.startswith(key + "-")
+
+
 def live_session(path: str, now: float, client_dir: Path | None = None) -> str | None:
     """A reason when a coding-agent session wrote a transcript for this folder or one below it in the last day, else None."""
     key = re.sub(r"[^A-Za-z0-9]", "-", str(path).rstrip("/\\"))
     base = _client_projects(client_dir)
     try:
-        folders = [f for f in base.iterdir() if f.name == key or f.name.startswith(key + "-")]
+        folders = [f for f in base.iterdir() if _under(f.name, key)]
     except OSError:
         return None
     for folder in folders:
@@ -125,7 +132,7 @@ def _root_items(proj, days: int, rows, now: float, run) -> list[Item]:
 
         verdict = partial(_root_item, folder, name, path)
         named = next((k for k, text in rows if lane_status._token(name).search(text)), None)
-        if KEPT_NAME.match(name):
+        if root_files.kept(name):
             items.append(verdict(False, "a dotfile or an all-caps project file stays"))
         elif named:
             items.append(verdict(False, f"the Sessions row {named} names it"))

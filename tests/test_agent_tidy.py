@@ -183,6 +183,14 @@ class WorktreeTests(TidyCase):
         age(lane_file, 1)
         self.assertEqual(self.kept(self.plan())["feat/old"], "its lane file names havne3")
 
+    def test_the_client_folder_is_found_whatever_the_case_of_the_path_on_windows_only(self):
+        folder = self.dir / "Mixed-Case"
+        put(self.client / re.sub(r"[^A-Za-z0-9]", "-", folder.as_posix()).swapcase() / "s.jsonl", 0.5)
+        with mock.patch.object(tidy, "CASE_BLIND", True):
+            self.assertIsNotNone(tidy.live_session(str(folder), LATER, self.client))
+        with mock.patch.object(tidy, "CASE_BLIND", False):
+            self.assertIsNone(tidy.live_session(str(folder), LATER, self.client))
+
     def test_a_dirty_tree_stays_unless_force_and_a_live_session_is_read_again_at_apply(self):
         dirty_dir, _ = self.branch("feat/dirty")
         (dirty_dir / "wip.txt").write_text("x", encoding="utf-8")
