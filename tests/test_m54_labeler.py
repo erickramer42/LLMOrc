@@ -95,6 +95,11 @@ class ExtractTests(Fixture):
         out = m54_items.extract(self.records(), self.tasks, show, limit=1)
         self.assertEqual((out["counts"]["arm_a"], out["counts"]["arm_b"]), (1, 2))
 
+    def test_the_head_of_a_blocker_past_the_limit_is_not_reached(self):
+        found, _, heads = m54_items.arm_a(self.records(), limit=2)
+        self.assertEqual(len(found), 2)
+        self.assertEqual(heads, {(5, HEAD1)})
+
     def test_arm_b_takes_finished_copies_only_and_shares_an_item_with_the_same_text(self):
         out = m54_items.extract(self.records(), self.tasks, show)
         self.assertEqual(out["counts"]["arm_b"], 2)
@@ -217,6 +222,17 @@ class LabelTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             more = m54_labeler.run_all(blob, out, 10.0, Calls(cli(GOOD)), say=lambda s: None)
             self.assertEqual(sorted(r["id"] for r in more), ["i0", "i1", "i2"])
+
+    def test_a_failed_rows_cost_counts_toward_the_cap_on_resume(self):
+        blob = {"items": [{**ITEM, "id": f"i{n}"} for n in range(2)], "code": {"k1": CODE}}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "rows.jsonl"
+            failed = {"id": "i0", "status": "failed", "label": None, "cost_usd": 0.30}
+            out.write_text(json.dumps(failed) + "\n", encoding="utf-8")
+            lines = []
+            rows = m54_labeler.run_all(blob, out, 0.25, Calls(), say=lines.append)
+            self.assertEqual(rows, [])
+            self.assertIn("stopped", lines[0])
 
     def test_the_label_file_is_keyed_by_blind_id_and_the_keyed_file_by_record(self):
         rows = [{"id": "i1", "status": "answered", "label": "valid", "quote": "q", "reason": "r"},

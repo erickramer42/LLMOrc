@@ -69,7 +69,6 @@ def arm_a(records: List[dict], limit: int = LIMIT) -> Tuple[List[dict], dict, se
             if row["verdict"] not in FINAL:
                 left["not_final"] += 1
                 continue
-            heads.add((record["pr"], record["head"]))
             parts = parse_text(row["blocker"])
             if parts is None:
                 left["unparsed"] += 1
@@ -80,6 +79,7 @@ def arm_a(records: List[dict], limit: int = LIMIT) -> Tuple[List[dict], dict, se
             if len(out) >= limit:
                 return out, left, heads
             seen.add((record["pr"], same(parts)))
+            heads.add((record["pr"], record["head"]))
             out.append({**parts, "pr": record["pr"], "head": record["head"],
                         "task_id": source_id(record, row["finding"]),
                         "arm": ARM_A, "route": record["route"].get("reader"),

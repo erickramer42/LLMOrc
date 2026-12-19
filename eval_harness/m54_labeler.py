@@ -163,13 +163,21 @@ def done_rows(out: Path) -> Dict[str, dict]:
     return {r["id"]: r for r in rows if r.get("status") == "answered"}
 
 
+def spent_usd(out: Path) -> float:
+    """The cost of every row in out, failed ones too."""
+    if not out.is_file():
+        return 0.0
+    return sum(json.loads(ln).get("cost_usd") or 0.0
+               for ln in out.read_text(encoding="utf-8").splitlines() if ln.strip())
+
+
 def run_all(blob: dict, out: Path, cap_usd: float, runner: Runner = run_cli,
             say: Callable[[str], None] = print) -> List[dict]:
     """Labels each item with no answered row in out, appending its row; no call starts once the rows'
     cost reaches cap_usd."""
     rows = list(done_rows(out).values())
     seen = {r["id"] for r in rows}
-    spent = sum(r.get("cost_usd") or 0.0 for r in rows)
+    spent = spent_usd(out)
     for item in blob["items"]:
         if item["id"] in seen:
             continue
@@ -299,7 +307,7 @@ def main(argv=None) -> int:
             print("ERROR: M-54 has not stopped; pass --m54-stopped when it has", file=sys.stderr)
             return 2
         rows = run_all(blob, args.out, args.cap_usd)
-        print(json.dumps({"rows": len(rows), "spent_usd": round(sum(r["cost_usd"] for r in rows), 2)}))
+        print(json.dumps({"rows": len(rows), "spent_usd": round(spent_usd(args.out), 2)}))
         return 0
     rows = list(done_rows(args.rows).values())
     out = label_file(rows, len(blob["items"]))
