@@ -39,6 +39,7 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 - Pull Request Labels Ask pr-watch for a Read or a Hold (0101)
 - A Label Picks How Far pr-watch Drives a Pull Request (0129)
 - A pr-watch Pass Builds No Index, Logs Each Step, and Is Ended When Silent (0106)
+- A Project's Decided Rules Travel With Every Cold Read as Fenced Data (0158)
 
 ## [Pull Request Review Flow](pr-reviews-flow.md)
 

@@ -82,7 +82,8 @@ def shadow(board: Board, proj: Project, number: int, head: str) -> Tuple[str, Op
     base = proj.git("merge-base", records[-1]["base"], head).strip()
     intent = next((r["design_intent"] for r in reversed(records) if r.get("design_intent")), None)
     payload = {"base": base, "files": [], "earlier": [],
-               "question": pr_intent.question(pr_review.QUESTION, number, intent)}
+               "question": pr_intent.question(pr_review.QUESTION, number, intent,
+                                              pr_intent.decided(proj, {}))}
     made = pr_review._checkout(proj, number, head)
     try:
         out = board.submit(kinds.LARGE_DIFF_READ, proj.name, head, payload,

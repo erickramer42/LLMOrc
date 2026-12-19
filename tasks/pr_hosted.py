@@ -4,6 +4,7 @@ import time
 from typing import Callable, List, Optional, Tuple
 
 from llmorch import config, hosted_check
+from llmorch.decisions import Decisions
 from tasks.board import DONE, TaskError
 from tasks.projects import Project, ProjectError
 
@@ -49,10 +50,11 @@ def waiting(entry: dict, blockers: List[dict]) -> List[dict]:
 def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str, str]],
          save: Callable[[], None], runner: Optional[hosted_check.Runner] = None,
          clock: Callable[[], float] = time.monotonic,
-         budget_s: Optional[float] = None) -> List[dict]:
+         budget_s: Optional[float] = None, decided: Optional[Decisions] = None) -> List[dict]:
     """Check each blocker with no row, then retry each failed or skipped row
     with tries left, one call each, saving the record after each; the caller
-    reads the setting. source gives a blocker's diff and pack. A blocker
+    reads the setting. decided is the project's decisions every check carries, named
+    in the entry. source gives a blocker's diff and pack. A blocker
     whose material cannot be read, or whose check fails or is cut off by
     the cap, gets a row that keeps it a blocker. No blocker starts once
     budget_s (the setting by default) is spent since the step began, so a
@@ -61,9 +63,12 @@ def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str,
     entry = record.setdefault("hosted", {"version": hosted_check.HOSTED_CHECK_VERSION,
                                          "items": [], "spent_usd": 0.0})
     entry["cap_usd"] = config.HOSTED_CHECK_CAP_USD
+    decided = decided or Decisions()
+    if decided.report:
+        entry["decisions"] = decided.report
     budget = config.HOSTED_CHECK_STEP_BUDGET_S if budget_s is None else budget_s
     started = clock()
-    checker = hosted_check.Checker(entry["cap_usd"], runner, entry["spent_usd"])
+    checker = hosted_check.Checker(entry["cap_usd"], runner, entry["spent_usd"], decisions=decided.text)
     rows = {i["finding"]: i for i in entry["items"]}
     for b in sorted(waiting(entry, blockers), key=lambda b: b["finding"] in rows):
         if clock() - started >= budget:

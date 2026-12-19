@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from llmorch import profiles
+from llmorch import decisions, profiles
 from llmorch.adjudication import APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS, MAX_ROUNDS_VERDICT
 from llmorch.debate import run_debate
 from llmorch.golden_tests import print_summary, run_golden_tests
@@ -77,7 +77,8 @@ def project_profile(name: Optional[str]) -> Profile:
     if not name:
         return profiles.load(None)
     found = load_project(name)
-    return dataclasses.replace(profiles.load(found.profile), repo=found.root)
+    return dataclasses.replace(profiles.load(found.profile), repo=found.root,
+                               decisions=decisions.load(found.decisions))
 
 
 def read_input(path: str) -> str:

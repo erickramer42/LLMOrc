@@ -11,7 +11,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from llmorch import config, hosted_check  # noqa: E402
+from llmorch import config, decisions, hosted_check  # noqa: E402
 from tasks import pr_hosted, pr_review, pr_watch  # noqa: E402
 from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
 from test_hosted_check import CLI_ERROR, GARBLED, REASON, TIMEOUT, Runner, cli  # noqa: E402
@@ -113,6 +113,16 @@ class HostedCheckTests(PullTestCase):
             pr_hosted.step(record, [blocker()], lambda b: ("+" + NEW_LINE, ""),
                            lambda: saved.append(1), runner)
         self.assertEqual((len(runner.calls), len(record["hosted"]["items"]), len(saved)), (1, 1, 1))
+
+    def test_the_projects_decisions_ride_in_each_check_and_are_named_in_the_entry(self):
+        section = decisions.SECTION.format(fence="f", body="[a] b", note="")
+        runner, record = Runner(cli("refuted", quote=NEW_LINE)), {}
+        pr_hosted.step(record, [blocker()], lambda b: ("+" + NEW_LINE, ""), lambda: None, runner,
+                       decided=decisions.Decisions(section, {"shown": 1}))
+        self.assertTrue(runner.calls[0][0].endswith(section))
+        self.assertEqual(record["hosted"]["decisions"], {"shown": 1})
+        self.assertEqual(record["hosted"]["items"][0]["version"],
+                         hosted_check.HOSTED_CHECK_VERSION + decisions.SUFFIX)
 
 
 class Clock:

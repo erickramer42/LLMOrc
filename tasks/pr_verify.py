@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from llmorch import config
+from llmorch import config, decisions
 from llmorch.diff_reader import diff_paths
 from tasks import board as boards
 from tasks import kinds, pool_budget, pr_hand_check, pr_hosted, pr_rules, pr_shadow
@@ -186,7 +186,8 @@ def step(board: Board, proj: Project, record: dict, view: dict,
     if view["state"] == DONE and config.HOSTED_CHECK:
         blockers = due(board, proj, record, view)
         left = pr_hosted.step(record, blockers,
-                              functools.partial(_hosted_source, board, proj, record), save)
+                              functools.partial(_hosted_source, board, proj, record), save,
+                              decided=decisions.load(proj.decisions))
         pr_shadow.step(record, blockers, save, lumo(board, proj, record))
     return _checks_step(board, proj, record, view, spec, save) or (
         f"waiting: hosted check of {len(left)} blockers at {record['head'][:12]}" if left else None)

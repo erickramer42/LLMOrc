@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
+from llmorch import decisions as decided
 from tasks import route_rules, router
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
@@ -245,6 +246,7 @@ class Project:
     route: Optional[RouteRule] = None
     router: Optional[RouterRule] = None
     coordination: Optional[CoordinationRule] = None
+    decisions: Optional[decided.Rule] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -536,7 +538,26 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    repro=_repro_rule(entry.get("repro"), name),
                    route=_route_rule(entry.get("route"), name),
                    router=_router_rule(entry.get("router"), name),
-                   coordination=_coordination_rule(entry.get("coordination"), name, path.parent))
+                   coordination=_coordination_rule(entry.get("coordination"), name, path.parent),
+                   decisions=_decisions_rule(entry.get("decisions"), name, path.parent))
+
+
+def _decisions_rule(entry, name: str, base: Path) -> Optional[decided.Rule]:
+    """The project's decided rules (ADR-0158): a source file, read as sections or lines or as the
+    board's Owner section, and the byte cap of what a read carries; None sends none."""
+    if entry is None:
+        return None
+    why = (f"project {name!r}: decisions takes source (a file path), kind ({', '.join(decided.KINDS)}), "
+           f"max_bytes ({decided.MIN_MAX_BYTES} or more) and, for a board, section")
+    if not isinstance(entry, dict) or not isinstance(entry.get("source"), str) or not entry["source"]:
+        raise ProjectError(why)
+    kind, size, section = entry.get("kind", "file"), entry.get("max_bytes", decided.DEFAULT_MAX_BYTES),         entry.get("section", decided.BOARD_SECTION)
+    if (set(entry) - {"source", "kind", "max_bytes", "section"} or kind not in decided.KINDS
+            or not isinstance(size, int) or isinstance(size, bool) or size < decided.MIN_MAX_BYTES
+            or not isinstance(section, str) or not section):
+        raise ProjectError(why)
+    source = Path(entry["source"])
+    return decided.Rule(source if source.is_absolute() else base / source, kind, size, section)
 
 
 def _route_rule(value, name: str) -> Optional[RouteRule]:

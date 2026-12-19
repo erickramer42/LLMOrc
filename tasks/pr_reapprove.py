@@ -312,7 +312,8 @@ def submit_resolution(board: Board, project: str, number: int, gh: GitHub,
     try:
         out = board.submit(kinds.LARGE_DIFF_READ, proj.name, head,
                            {"base": auto, "files": pr_settled.rule_files(proj, record),
-                            "question": pr_intent.question(QUESTION, number, record.get("design_intent")),
+                            "question": pr_intent.question(QUESTION, number, record.get("design_intent"),
+                                                          pr_intent.decided(proj, record)),
                             "earlier": earlier,
                             **({"moves": cut["payload"]} if cut else {})},
                            caller=f"pr-{number}", ahead=True)

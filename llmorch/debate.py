@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from llmorch import blocker_gates, config, hosted_check, profiles, step_journal
+from llmorch import blocker_gates, config, decisions, hosted_check, profiles, step_journal
 from llmorch.adjudication import (
     AGENT_FAILURE_VERDICT,
     INPUT_TOO_LARGE_VERDICT,
@@ -322,7 +322,7 @@ def _prepare(code_diff: str, code_context: str, header_artifact: bool,
     layer, layer_note = found.name, found.note
     if pack_text:
         static_section += REPO_CONTEXT_TEMPLATE.format(pack=pack_text)
-    static_section = f"{static_section}\n{layer_note}\n"
+    static_section = f"{static_section}{profile.decisions.text}\n{layer_note}\n"
     gates = (blocker_gates.from_settings(code_diff, _load_repo_index(
         Path(index_path or profile.index_file)) if profile.index else {}, profile.repo)
         if blocker_gates.enabled_gates() else None)
@@ -443,6 +443,7 @@ def _run_settings(setup: _Setup, mode: str, max_rounds: int,
         **({"hosted_check": hosted_check.settings()}
            if config.HOSTED_CHECK and mode == DEBATE_MODE else {}),
         "profile": setup.profile.name,
+        **({"decisions": setup.profile.decisions.report} if setup.profile.decisions.report else {}),
         "prompt_fingerprint": _prompt_fingerprint(
             setup.reviewer_prompt, setup.profile.engineer, STATIC_TEMPLATE,
             TRUNCATION_NOTE,
@@ -452,7 +453,8 @@ def _run_settings(setup: _Setup, mode: str, max_rounds: int,
             setup.layer_note,
             CRITIQUES_TEMPLATE,
             # the pack's template and format, not its input-derived text
-            REPO_CONTEXT_TEMPLATE + PACK_FORMAT_VERSION if setup.pack_text else ""),
+            REPO_CONTEXT_TEMPLATE + PACK_FORMAT_VERSION if setup.pack_text else "",
+            *([decisions.SECTION] if setup.profile.decisions.text else [])),
     }
 
 
@@ -492,7 +494,8 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
         record_id, _record_inputs(setup, proposal, code_diff, code_context, header_artifact),
         verdict, rounds, settings, failures,
         round2_arms=arms if mode == PAIR_MODE else None, output_dir=records_dir,
-        prompt_version=setup.profile.prompt_version + PROMPT_SUFFIX)
+        prompt_version=setup.profile.prompt_version + PROMPT_SUFFIX
+        + (decisions.SUFFIX if setup.profile.decisions.text else ""))
     return _Run(setup, check, rounds, arms, failures, verdict, record)
 
 
@@ -563,7 +566,8 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
         final_verdict = None
         critiques = _critiques_section(round_history[-1]) if round_history else ""
         checker = (hosted_check.Checker(journal=step_journal.Journal(config.HOSTED_CHECK_JOURNAL)
-                                        if config.HOSTED_CHECK_JOURNAL else None)
+                                        if config.HOSTED_CHECK_JOURNAL else None,
+                                        decisions=setup.profile.decisions.text)
                    if config.HOSTED_CHECK else None)
         for round_num in range(len(round_history) + 1, MAX_DEBATE_ROUNDS + 1):
             entry = _run_round(setup, proposal, round_num, critiques=critiques,

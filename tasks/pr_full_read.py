@@ -68,10 +68,12 @@ def _post(board: Board, proj: Project, number: int, path: Path, record: dict,
           files: List[str], before: bool = False) -> str:
     head, intent = record["head"], record.get("design_intent")
     payload = {"base": record.get("delta_from", record["base"]), "files": [], "whole": files,
-               "question": pr_intent.question(QUESTION, number, intent)}
+               "question": pr_intent.question(QUESTION, number, intent,
+                                              pr_intent.decided(proj, record))}
     if record.get("read") == "delta":
         payload = {"base": record["base"], "files": [], "earlier": [],
-                   "question": pr_intent.question(pr_review.QUESTION, number, intent)}
+                   "question": pr_intent.question(pr_review.QUESTION, number, intent,
+                                                  pr_intent.decided(proj, record))}
     cut = pr_moves.over_cap(proj, payload["base"], head, payload.get("whole"))
     if cut:
         payload["moves"] = cut["payload"]

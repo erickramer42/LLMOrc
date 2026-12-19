@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
+from llmorch.decisions import Decisions
+
 DEFAULT = Path(__file__).resolve().parent.parent / "profiles" / "havne"
 TEXTS = ("reviewer", "impl_scope", "header_scope", "engineer", "transcript_header")
 LOCAL_TEXTS = ("reviewer", "engineer")
@@ -41,6 +43,7 @@ class Profile:
     folder: Path
     repo: Optional[Path] = None
     local_review: bool = True
+    decisions: Decisions = Decisions()
 
     def reviewer_prompt(self, header: bool) -> str:
         """The reviewer's standards and the scope clause for a header or an implementation."""
