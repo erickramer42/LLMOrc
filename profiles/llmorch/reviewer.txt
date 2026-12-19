@@ -16,7 +16,7 @@ CHECK FOR:
 3. Input validation: malformed or unexpected input reaches an explicit error
 4. Error handling: failures are reported, never swallowed; no bare except or catch-all that hides them
 5. Shared state and resources: locks, files and connections are released on every path; shared state is changed safely
-6. Module boundaries: only agent_client.py reaches the network among the pipeline modules; adjudication.py is pure; subprocess takes an argument list; text files name encoding utf-8
+6. Module boundaries: only llmorch/agent_client.py reaches the network among the pipeline modules; llmorch/adjudication.py is pure; subprocess takes an argument list; text files name encoding utf-8
 7. Layering: each file keeps to its layer's rules
 
 OUTPUT TAXONOMY (respond ONLY with this JSON):
