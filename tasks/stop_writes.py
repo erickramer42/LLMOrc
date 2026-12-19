@@ -34,13 +34,18 @@ def _projects_of(repo: str) -> Optional[List[str]]:
         return None
 
 
+def _switch_files(root: Path) -> List[Path]:
+    """The exact-case STOP_WRITES.<name> files in root, never the case-insensitive match of stop_writes.log."""
+    return sorted(p for p in root.iterdir() if p.name.startswith(f"{NAME}."))
+
+
 def _project_flags(root: Path, project: Optional[str], repo: Optional[str]) -> List[Path]:
     if project:
         return [root / f"{NAME}.{project}"]
     if not repo:
         return []
     names = _projects_of(repo)
-    return [root / f"{NAME}.{n}" for n in names] if names else sorted(root.glob(f"{NAME}.*"))
+    return [root / f"{NAME}.{n}" for n in names] if names else _switch_files(root)
 
 
 def reason(project: Optional[str] = None, repo: Optional[str] = None, records: Optional[Path] = None) -> Optional[str]:
@@ -95,7 +100,7 @@ def status(records: Optional[Path] = None) -> List[str]:
     """One line per switch file set, or a single line saying writes are on."""
     root = Path(records) if records else records_dir()
     try:
-        files = [root / NAME] + sorted(root.glob(f"{NAME}.*")) if root.is_dir() else []
+        files = [root / NAME] + _switch_files(root) if root.is_dir() else []
         lines = [f"{p.name}: set" + (f" ({_flag(p)})" if _flag(p) else "") for p in files if p.is_file()]
     except OSError as exc:
         return [f"the records directory {root} is unreadable ({type(exc).__name__}): writes count as stopped"]

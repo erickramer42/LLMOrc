@@ -80,6 +80,14 @@ class SwitchFiles(Switch):
                 else:
                     stop_writes.check("site", **scope)
 
+    def test_the_refusal_log_is_never_a_switch(self):
+        (self.records / stop_writes.LOG_NAME).write_text("pr-create: the switch is set\n", encoding="utf-8")
+        self.assertIsNone(stop_writes.reason(repo="acme/unknown"))
+        self.assertEqual(stop_writes.status(), ["no switch is set: writes are allowed"])
+        stop_writes.check("site", repo="acme/unknown")
+        self.stop("STOP_WRITES.other")
+        self.assertEqual(stop_writes.reason(repo="acme/unknown"), "STOP_WRITES.other is set")
+
     def test_an_unreadable_records_directory_counts_as_stopped(self):
         (self.records / stop_writes.NAME).mkdir()
         self.assertIn("unreadable", stop_writes.reason())
