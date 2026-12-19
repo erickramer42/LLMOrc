@@ -141,6 +141,10 @@
       "paths": [
         "^(core|cli|app|surrogate)/.+\\.(c|cc|cpp|h|hpp)$"
       ],
+      "mutate_paths": [
+        "^core/src/.+\\.(c|cc|cpp|h|hpp)$"
+      ],
+      "mutate_stop_after": 1800,
       "queue": "linux",
       "src_env": "HAVNE_WSL_SRC",
       "jobs": 4,
