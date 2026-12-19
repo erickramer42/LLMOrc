@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PACKAGES = ("agent_tools", "eval_harness", "mcp_server", "plugin", "scripts", "tasks", "tests", "tests_mcp")
+PACKAGES = ("agent_tools", "eval_harness", "llmorch", "mcp_server", "plugin", "scripts", "tasks", "tests", "tests_mcp")
 SMOKE = (
     "test_judge.SchemaValidationTests",
     "test_judge.VerdictTests",

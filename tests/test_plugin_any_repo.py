@@ -15,8 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import orchestrator  # noqa: E402
-import profiles  # noqa: E402
+from llmorch import orchestrator, profiles  # noqa: E402
 from plugin import check, commit_msg_hook, exclude, install, permissions, seed, settings_hooks  # noqa: E402
 from tasks import profile_init, tribunal_worker  # noqa: E402
 

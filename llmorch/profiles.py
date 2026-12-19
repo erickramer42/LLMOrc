@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
-DEFAULT = Path(__file__).resolve().parent / "profiles" / "havne"
+DEFAULT = Path(__file__).resolve().parent.parent / "profiles" / "havne"
 TEXTS = ("reviewer", "impl_scope", "header_scope", "engineer", "transcript_header")
 LOCAL_TEXTS = ("reviewer", "engineer")
 INDEX_LANGUAGES = ("c", "python")

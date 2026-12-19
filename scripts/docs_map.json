@@ -1,5 +1,5 @@
 {"entries": [
- {"paths": ["orchestrator.py"], "docs": ["docs/usage.md#reviews"]},
+ {"paths": ["llmorch/orchestrator.py"], "docs": ["docs/usage.md#reviews"]},
  {"paths": ["agent_tools/cli_parser.py"], "docs": ["docs/usage.md#agent-tools"]},
  {"paths": ["tasks/__main__.py", "tasks/dispatch.py"], "docs": ["docs/usage.md#task-board"]},
  {"paths": ["mcp_server/__main__.py", "mcp_server/tracing_prs.py"], "docs": ["docs/usage.md#mcp-server"]}

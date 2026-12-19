@@ -24,8 +24,7 @@ from mcp import Client  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
 from mcp_types import Implementation  # noqa: E402
 
-import agent_client  # noqa: E402
-import debate  # noqa: E402
+from llmorch import agent_client, debate  # noqa: E402
 from mcp_server import __version__  # noqa: E402
 from mcp_server.guard import AuditLog, HttpRefusals, RateLimiter, redact  # noqa: E402
 from mcp_server.http_server import HttpOptions, build_app, check_options  # noqa: E402

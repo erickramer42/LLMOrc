@@ -30,14 +30,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-import adjudication
-from debate import text_sha256
-from diff_reader import diff_paths, read_diff
 from eval_harness import raw_call
 from eval_harness.common import load_records
 from eval_harness.corpus import LABELS_PATH as CORPUS_LABELS_PATH
 from eval_harness.corpus import MANIFEST_V2, load_manifest, select
-from gpu_run import live_run
+from llmorch import adjudication
+from llmorch.debate import text_sha256
+from llmorch.diff_reader import diff_paths, read_diff
+from llmorch.gpu_run import live_run
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RECORDS_DIR = REPO_ROOT / "coach_artifacts"

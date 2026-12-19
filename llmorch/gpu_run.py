@@ -6,10 +6,8 @@ import threading
 from datetime import datetime
 from typing import Callable, Iterator, Optional
 
-import agent_client
-import gpu_guard
-import gpu_task
 from eval_harness import raw_call
+from llmorch import agent_client, gpu_guard, gpu_task
 
 
 @contextlib.contextmanager

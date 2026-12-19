@@ -27,9 +27,9 @@ from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
 from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-import adjudication
-import debate
-from config import MAX_DEBATE_ROUNDS
+from llmorch import adjudication, debate
+from llmorch.config import MAX_DEBATE_ROUNDS
+from llmorch.retrieval import CONTEXT_PATH
 from mcp_server import __version__
 from mcp_server.board_code import BoardCode
 from mcp_server.guard import (
@@ -62,7 +62,6 @@ from mcp_server.metrics import Metrics
 from mcp_server.task_tools import register as register_task_tools
 from mcp_server.tokens import LOCAL_TENANT, StaticTokenVerifier, TokenStore
 from mcp_server.tracing import JobTracer, exporter_from_env
-from retrieval import CONTEXT_PATH
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MAX_FIELD_CHARS = 200_000  # per text field; the input check refuses far less

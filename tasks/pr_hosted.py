@@ -3,8 +3,7 @@
 import time
 from typing import Callable, List, Optional, Tuple
 
-import config
-import hosted_check
+from llmorch import config, hosted_check
 from tasks.board import DONE, TaskError
 from tasks.projects import Project, ProjectError
 

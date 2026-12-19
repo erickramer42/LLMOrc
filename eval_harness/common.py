@@ -16,15 +16,10 @@ import time
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-import blocker_gates
-import config
-import profiles
-import retrieval
-import reviewer_prompt
-import step_journal
-from adjudication import JUDGE_VERSION
-from diff_reader import IDENT, code_like
-from gpu_run import live_run
+from llmorch import blocker_gates, config, profiles, retrieval, reviewer_prompt, step_journal
+from llmorch.adjudication import JUDGE_VERSION
+from llmorch.diff_reader import IDENT, code_like
+from llmorch.gpu_run import live_run
 
 # Inputs and records
 
@@ -263,7 +258,7 @@ def agent_model(role: str, model: Optional[str]) -> Iterator[str]:
     'auto_engineer' (the bake-offs, ADR-0002): sets config.MODELS[role],
     which debate.py reads and every record stamps under models_used, and
     restores it on exit. None keeps the configured model."""
-    from config import MODELS
+    from llmorch.config import MODELS
     old = MODELS[role]
     MODELS[role] = model or old
     try:

@@ -13,7 +13,7 @@ HEADER = "Each command's and subcommand's help, from its argparse parser."
 
 def load_parsers():
     sys.path.insert(0, str(ROOT))
-    orchestrator = importlib.import_module("orchestrator")
+    orchestrator = importlib.import_module("llmorch.orchestrator")
     agent_tools = importlib.import_module("agent_tools.cli_parser")
     tasks = importlib.import_module("tasks.__main__")
     return [orchestrator.build_parser(), agent_tools.build_parser()[0], tasks._parser()]

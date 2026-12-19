@@ -102,7 +102,7 @@ def projects(board: Board) -> dict:
         rows = [{"name": name, "pool": isinstance(e, dict) and isinstance(e.get("pool"), dict)}
                 for name, e in sorted(entries.items())]
     except (OSError, ValueError, KeyError, AttributeError):
-        raise TaskError(f"{path.name} is not a projects file: copy projects.example.json "
+        raise TaskError(f"{path.name} is not a projects file: copy examples/projects.example.json "
                         "and name your projects") from None
     return {"projects": rows, "default": next((r["name"] for r in rows if r["pool"]),
                                               rows[0]["name"] if rows else None)}

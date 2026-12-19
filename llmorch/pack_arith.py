@@ -4,7 +4,7 @@ import ast
 import re
 from typing import Dict, List, Optional, Tuple
 
-from diff_reader import Hunk
+from llmorch.diff_reader import Hunk
 
 INT_MAX = {"uint8_t": 255, "quint8": 255, "unsigned char": 255, "uchar": 255,
            "uint16_t": 65535, "quint16": 65535, "unsigned short": 65535, "ushort": 65535,

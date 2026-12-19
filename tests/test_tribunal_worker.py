@@ -15,10 +15,7 @@ for p in (TESTS.parent, TESTS):
 
 import requests  # noqa: E402
 
-import agent_client  # noqa: E402
-import debate  # noqa: E402
-import gpu_guard  # noqa: E402
-import indexer  # noqa: E402
+from llmorch import agent_client, debate, gpu_guard, indexer  # noqa: E402
 from support import ENGINEER_CLEAN, REVIEWER_CLEAN, NoSleep, fake_ollama  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
 from tasks import kinds, tribunal_worker  # noqa: E402

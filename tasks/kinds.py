@@ -16,7 +16,7 @@ import hashlib
 import re
 from typing import Dict, List, Optional, Tuple
 
-from adjudication import normalize_repro
+from llmorch.adjudication import normalize_repro
 
 MAX_FINDINGS = 100
 MAX_FILES = 50  # files a submitter adds beyond the findings' own

@@ -1,7 +1,6 @@
 """Havne's agent prompts and PROMPT_VERSION, read from profiles/havne (ADR-0016); an edit to a text there bumps the profile's prompt_version."""
 
-import pack_facts
-import profiles
+from llmorch import pack_facts, profiles
 
 # v5.1 (2026-10-21): same templates as v5; the retrieved pack changed
 # (all identifiers matched, full typedef declarations + doc comments,

@@ -68,7 +68,7 @@
     {
       "layer": "core",
       "patterns": [
-        "^[^/]+\\.py$"
+        "^(llmorch/)?[^/]+\\.py$"
       ],
       "note": "layer_core.txt"
     }

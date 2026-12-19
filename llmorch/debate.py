@@ -16,12 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-import blocker_gates
-import config
-import hosted_check
-import profiles
-import step_journal
-from adjudication import (
+from llmorch import blocker_gates, config, hosted_check, profiles, step_journal
+from llmorch.adjudication import (
     AGENT_FAILURE_VERDICT,
     INPUT_TOO_LARGE_VERDICT,
     JUDGE_VERSION,
@@ -39,9 +35,9 @@ from adjudication import (
     hunk_identifiers,
     normalize_agent_output,
 )
-from adjudication import index_symbols as _index_symbols
-from agent_client import call_agent, failure_result, max_inflight
-from config import (
+from llmorch.adjudication import index_symbols as _index_symbols
+from llmorch.agent_client import call_agent, failure_result, max_inflight
+from llmorch.config import (
     CALL_TIMEOUT_S,
     CHARS_PER_TOKEN_FLOOR,
     MAX_DEBATE_ROUNDS,
@@ -52,11 +48,11 @@ from config import (
     TEMPERATURE_EXPLORATION,
     TEMPERATURE_RETRY,
 )
-from diff_reader import diff_paths
-from pack_facts import PROMPT_SUFFIX
-from profiles import Profile
-from retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
-from reviewer_prompt import PROMPT_VERSION
+from llmorch.diff_reader import diff_paths
+from llmorch.pack_facts import PROMPT_SUFFIX
+from llmorch.profiles import Profile
+from llmorch.retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
+from llmorch.reviewer_prompt import PROMPT_VERSION
 
 log = logging.getLogger(__name__)
 
@@ -230,10 +226,13 @@ def _recorded_index_path(path: Path) -> str:
     """The index path a record stores: repo-relative with forward slashes for
     an index inside the repo, so committed records carry no local path; any
     other path as given."""
-    try:
-        return Path(path).resolve().relative_to(Path(__file__).resolve().parent).as_posix()
-    except ValueError:
-        return str(path)
+    here = Path(__file__).resolve().parent
+    for base in (here, here.parent):
+        try:
+            return Path(path).resolve().relative_to(base).as_posix()
+        except ValueError:
+            continue
+    return str(path)
 
 
 def _retrieve_pack(code_diff: str,

@@ -14,13 +14,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import blocker_gates as bg  # noqa: E402
-import debate  # noqa: E402
-import orchestrator  # noqa: E402
-import thread_roles  # noqa: E402
-from adjudication import normalize_agent_output  # noqa: E402
-from diff_reader import hunks, post_image  # noqa: E402
 from eval_harness.common import demoted_tail  # noqa: E402
+from llmorch import blocker_gates as bg  # noqa: E402
+from llmorch import debate, orchestrator, thread_roles  # noqa: E402
+from llmorch.adjudication import normalize_agent_output  # noqa: E402
+from llmorch.diff_reader import hunks, post_image  # noqa: E402
 from support import REVIEWER_CLEAN, NoSleep, fake_ollama, quoted  # noqa: E402
 from tasks.tribunal_worker import profile_of  # noqa: E402
 

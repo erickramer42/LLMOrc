@@ -14,9 +14,8 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Callable, ContextManager, Dict, Iterator, List, Optional, Tuple
 
-import gpu_guard
-import gpu_run
 from agent_tools import build_lock, turn
+from llmorch import gpu_guard, gpu_run
 from tasks import repro_ctest
 from tasks.projects import Project, ProjectError, ReproRule
 

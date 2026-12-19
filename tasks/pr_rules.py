@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from diff_reader import IDENT, code_like
+from llmorch.diff_reader import IDENT, code_like
 from tasks import kinds, pr_split_claims
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob

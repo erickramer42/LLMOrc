@@ -13,7 +13,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from diff_reader import diff_paths  # noqa: E402
+from llmorch.diff_reader import diff_paths  # noqa: E402
 from tasks import kinds, pr_actions, pr_hand_check, pr_notify, pr_pair, pr_review, pr_rules, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_rules import SCOPED  # noqa: E402

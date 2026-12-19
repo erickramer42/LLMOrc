@@ -17,15 +17,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import adjudication  # noqa: E402
-import agent_client  # noqa: E402
-import debate  # noqa: E402
-import retrieval  # noqa: E402
-from agent_client import failure_result  # noqa: E402
 from eval_harness import common, outside, raw_call, replay, round1, round2, runaway  # noqa: E402
 from eval_harness.bakeoff import tally  # noqa: E402
 from eval_harness.probe import summarize  # noqa: E402
-from golden_tests import score_fixture  # noqa: E402
+from llmorch import adjudication, agent_client, debate, retrieval  # noqa: E402
+from llmorch.agent_client import failure_result  # noqa: E402
+from llmorch.golden_tests import score_fixture  # noqa: E402
 from support import ENGINEER_CLEAN, GATE_LINE, REPLAY_DIFF, REVIEWER_CLEAN, ROUND1_DIFF, FakeResp, fake_ollama  # noqa: E402
 
 REPRO_PROMPT_GROWTH = 780

@@ -15,7 +15,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import gpu_guard  # noqa: E402
+from llmorch import gpu_guard  # noqa: E402
 from tasks import projects, repro_runner  # noqa: E402
 from tasks.projects import ProjectError, ReproRule  # noqa: E402
 

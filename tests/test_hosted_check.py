@@ -13,9 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import config  # noqa: E402
-import debate  # noqa: E402
-import hosted_check  # noqa: E402
+from llmorch import config, debate, hosted_check  # noqa: E402
 from support import ENGINEER_CLEAN, QUOTE, QUOTED_DIFF, REVIEWER_CLEAN, NoSleep, fake_ollama, quoted  # noqa: E402
 
 REASON = "memcpy copies msg->len bytes into buf with no bound on the length."

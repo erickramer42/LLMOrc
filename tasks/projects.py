@@ -490,7 +490,7 @@ def _glob(pattern: str) -> re.Pattern:
 def load_project(name: str, path: Optional[Path] = None) -> Project:
     path = Path(path or projects_path())
     if not path.is_file():
-        raise ProjectError(f"no {path.name}: copy projects.example.json and name your projects")
+        raise ProjectError(f"no {path.name}: copy examples/projects.example.json and name your projects")
     entry = json.loads(path.read_text(encoding="utf-8")).get("projects", {}).get(name)
     if not isinstance(entry, dict) or "root" not in entry:
         raise ProjectError(f"no project {name!r} in {path.name}")

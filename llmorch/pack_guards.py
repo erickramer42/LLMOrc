@@ -3,7 +3,7 @@
 import re
 from typing import List, NamedTuple, Optional, Tuple
 
-from diff_reader import Hunk
+from llmorch.diff_reader import Hunk
 
 _IF = re.compile(r"^\s*(?:\}\s*)?(?P<else>else\s+)?if\s*\((?P<cond>.*)\)\s*\{?\s*$")
 _TEST = re.compile(r"\b(?:if|while|switch)\s*\(|\?")

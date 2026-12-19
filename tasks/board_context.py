@@ -4,8 +4,8 @@ import re
 from collections import Counter
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-import index_symbols
 from agent_tools import where
+from llmorch import index_symbols
 from tasks.projects import Project, ProjectError
 
 PART_LINES = 400

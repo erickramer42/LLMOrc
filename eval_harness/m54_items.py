@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-import hosted_check
+from llmorch import hosted_check
 from tasks import pr_hosted, pr_rules
 from tasks.board import records_dir
 

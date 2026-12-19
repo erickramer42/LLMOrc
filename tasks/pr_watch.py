@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-import config
+from llmorch import config
 from tasks import (
     dispatch_event,
     pr_actions,

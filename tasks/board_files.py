@@ -3,7 +3,7 @@
 import json
 from typing import TYPE_CHECKING, Dict, List, Optional
 
-import adjudication
+from llmorch import adjudication
 from tasks import board_context, board_moves, board_split, kinds
 from tasks.board_records import TaskError
 from tasks.projects import Project, ProjectError

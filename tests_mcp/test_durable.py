@@ -5,7 +5,7 @@ import threading
 
 import anyio
 
-import debate
+from llmorch import debate
 from mcp_server.jobs import MAX_STARTS, ReviewQueue, versions
 from mcp_server.metrics import Metrics, MetricsEndpoint, attempt_class
 from mcp_server.tokens import TokenStore

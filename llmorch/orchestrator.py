@@ -28,12 +28,12 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-import profiles
-from adjudication import APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS, MAX_ROUNDS_VERDICT
-from debate import run_debate
-from golden_tests import print_summary, run_golden_tests
-from gpu_run import live_run
-from profiles import Profile, ProfileError
+from llmorch import profiles
+from llmorch.adjudication import APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS, MAX_ROUNDS_VERDICT
+from llmorch.debate import run_debate
+from llmorch.golden_tests import print_summary, run_golden_tests
+from llmorch.gpu_run import live_run
+from llmorch.profiles import Profile, ProfileError
 from tasks.projects import ProjectError, load_project
 
 EXIT_APPROVED = 0
@@ -58,7 +58,7 @@ def run_index(target: str, use_llm: bool, out_path: str = None,
     (profiles/havne by default), to out_path or the profile's index file.
     Imported here, so a debate never loads the indexer or its summary
     prompt."""
-    from indexer import build_index, save_index
+    from llmorch.indexer import build_index, save_index
 
     profile = profile or profiles.load()
     try:

@@ -7,11 +7,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional
 
-import blocker_gates as bg
-from debate import text_sha256
 from eval_harness.common import load_records, parse_blocker, read_input, reviewer_status
 from eval_harness.corpus import MANIFEST_V2, load_manifest
-from pack_facts import git_reader
+from llmorch import blocker_gates as bg
+from llmorch.debate import text_sha256
+from llmorch.pack_facts import git_reader
 
 CONFIGS = {"none": (), "G1": ("thread",), "G2": ("claim",), "G3": ("vote",),
            "G1+G2": ("thread", "claim"), "G1+G2+G3": ("thread", "claim", "vote")}

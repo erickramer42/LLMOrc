@@ -5,9 +5,9 @@ import argparse
 import time
 
 from eval_harness.raw_call import review
-from gpu_run import live_run
-from review_fixtures import ABI_TYPE_LEAK, CANFD_BUFFER_OVERFLOW, CLEAN_ABI_HEADER
-from reviewer_prompt import HEADER_SCOPE_CLAUSE, IMPL_SCOPE_CLAUSE, PROMPT_VERSION, REVIEWER_SYSTEM
+from llmorch.gpu_run import live_run
+from llmorch.review_fixtures import ABI_TYPE_LEAK, CANFD_BUFFER_OVERFLOW, CLEAN_ABI_HEADER
+from llmorch.reviewer_prompt import HEADER_SCOPE_CLAUSE, IMPL_SCOPE_CLAUSE, PROMPT_VERSION, REVIEWER_SYSTEM
 
 CASES = [
     # (name, expect_bug, code, is_header)

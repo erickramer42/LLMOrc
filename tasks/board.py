@@ -31,9 +31,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-import adjudication
-import diff_reader
-from diff_reader import diff_paths
+from llmorch import adjudication, diff_reader
+from llmorch.diff_reader import diff_paths
 from tasks import board_split, board_worktrees, kinds
 from tasks.board_files import _deny, _index_context, _read_diff, _Sources
 from tasks.board_records import (

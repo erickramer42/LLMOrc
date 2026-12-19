@@ -9,8 +9,8 @@ import sys
 from pathlib import Path, PurePosixPath
 from typing import Dict, List, Optional, Tuple
 
-import profiles
 from agent_tools import precheck
+from llmorch import profiles
 from plugin import clients, commit_msg_hook, install, settings_hooks
 from tasks.projects import ProjectError, load_project
 
@@ -187,7 +187,7 @@ def unlayered(root: Path, project: str, projects_file: Path) -> Dict[str, object
 
 
 def _extensions(language: Optional[str]) -> Tuple[str, ...]:
-    from indexer import LANGUAGES
+    from llmorch.indexer import LANGUAGES
     chosen = [LANGUAGES[language]] if language else list(LANGUAGES.values())
     return tuple(e for spec in chosen for e in spec.extensions)
 

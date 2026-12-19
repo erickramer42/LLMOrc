@@ -13,9 +13,8 @@ for p in (REPO_ROOT, REPO_ROOT / "tests"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import debate  # noqa: E402
-import profiles  # noqa: E402
 from eval_harness import common, corpus  # noqa: E402
+from llmorch import debate, profiles  # noqa: E402
 
 FOLDER = REPO_ROOT / "profiles" / "llmorch"
 MANIFEST = REPO_ROOT / "docs" / "fixtures" / "corpus_llmorc.json"

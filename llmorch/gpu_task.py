@@ -14,7 +14,7 @@ ENV = "LLMORCH_TAKE_GPU"
 KEY = "tribunal_task"
 TIMEOUT_S = 60
 WINDOWS = os.name == "nt"
-PROJECTS_FILE = Path(__file__).resolve().parent / "projects.json"
+PROJECTS_FILE = Path(__file__).resolve().parent.parent / "projects.json"
 
 
 def task_name(project: str, path: Optional[Path] = None) -> Optional[str]:

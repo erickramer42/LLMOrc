@@ -5,7 +5,7 @@ in CI."""
 import re
 from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
-from diff_reader import DEV_NULL, IDENT, code_like, read_diff
+from llmorch.diff_reader import DEV_NULL, IDENT, code_like, read_diff
 
 # Stamped into every decision record: a judge change alters final verdicts
 # and round counts without touching any prompt, so the prompt fingerprint

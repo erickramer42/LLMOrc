@@ -1,6 +1,6 @@
 """A path's layer and the layer's note, by the default profile (ADR-0016)."""
 
-import profiles
+from llmorch import profiles
 
 
 def identify_layer(file_path: str) -> str:

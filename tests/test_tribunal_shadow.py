@@ -11,8 +11,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import debate  # noqa: E402
-import indexer  # noqa: E402
+from llmorch import debate, indexer  # noqa: E402
 from tasks import pool_budget, pr_actions, pr_github, pr_review, pr_service, pr_watch, tribunal_worker, worker_pool  # noqa: E402
 from tasks.board import OPEN, TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402

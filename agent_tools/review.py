@@ -49,7 +49,7 @@ def project(name: str | None, github: bool = True):
         else:
             path = projects_path()
             if not path.is_file():
-                raise ReviewError(f"no {path.name}: copy projects.example.json and name "
+                raise ReviewError(f"no {path.name}: copy examples/projects.example.json and name "
                                   "your projects")
             entries = json.loads(path.read_text(encoding="utf-8")).get("projects", {})
             names = [n for n, e in entries.items() if isinstance(e, dict) and e.get("github")]

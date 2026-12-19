@@ -12,9 +12,7 @@ TESTS = Path(__file__).resolve().parent
 if str(TESTS.parent) not in sys.path:
     sys.path.insert(0, str(TESTS.parent))
 
-import index_python  # noqa: E402
-import indexer  # noqa: E402
-import profiles  # noqa: E402
+from llmorch import index_python, indexer, profiles  # noqa: E402
 
 MODULE = '''"""Settings and shapes.
 

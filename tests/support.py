@@ -14,13 +14,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import agent_client  # noqa: E402
+from llmorch import agent_client  # noqa: E402
 
 os.environ["LLMORCH_GPU_GUARD"] = "off"
 
 # The client's retry notes are warnings on its logger; keep them out of
 # the test output. assertLogs still sees them.
-logging.getLogger("agent_client").addHandler(logging.NullHandler())
+logging.getLogger("llmorch.agent_client").addHandler(logging.NullHandler())
 
 
 REVIEWER_CLEAN = {"verdict": "approve", "blockers": [], "questions": [], "nits": []}

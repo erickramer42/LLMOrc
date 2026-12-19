@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from profiles import ProfileError
+from llmorch.profiles import ProfileError
 from tasks import (
     board_handoff,
     dispatch,
@@ -514,8 +514,7 @@ def _inbox(board: Board, project: str, to=None) -> int:
 
 
 def _tribunal(board: Board, project: str) -> int:
-    import gpu_guard
-    import gpu_run
+    from llmorch import gpu_guard, gpu_run
     from tasks import tribunal_worker
     try:
         folder = tribunal_worker.profile_of(board, project).folder

@@ -9,9 +9,8 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-import config
-import step_journal
-from adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS
+from llmorch import config, step_journal
+from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS
 
 HOSTED_CHECK_VERSION = "hc1"
 SUPPORTED, REFUTED, UNCLEAR = "supported", "refuted", "unclear"

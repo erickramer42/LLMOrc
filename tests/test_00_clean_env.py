@@ -14,7 +14,7 @@ import clean_env  # noqa: E402, F401
 PROBE = "\n".join([
     "import os, sys, unittest",
     "unittest.defaultTestLoader.discover(sys.argv[1])",
-    "import config",
+    "from llmorch import config",
     "print(sorted(n for n in os.environ if n.startswith(('LLMORCH_', 'LLMORC_')) and n != 'LLMORCH_GPU_GUARD'))",
     "print(config.HOSTED_CHECK, config.SHADOW_CHECKERS, config.OLLAMA_BASE_URL)"])
 

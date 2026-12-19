@@ -9,17 +9,16 @@ import tempfile
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-import debate
-import profiles
-from adjudication import (
+from llmorch import debate, profiles
+from llmorch.adjudication import (
     APPROVED_FOR_MERGE,
     APPROVED_WITH_OPEN_QUESTIONS,
     MAX_ROUNDS_VERDICT,
     evidence_sources,
     quote_location,
 )
-from config import MODELS
-from diff_reader import diff_paths
+from llmorch.config import MODELS
+from llmorch.diff_reader import diff_paths
 from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ
 from tasks.projects import ProjectError, load_project
@@ -137,7 +136,7 @@ def base_index(board: Board, project: str, task: dict, profile: profiles.Profile
     out = folder / "indexes" / f"{base}.json"
     if out.is_file():
         return out
-    import indexer
+    from llmorch import indexer
     proj = load_project(project, board.projects_file)
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "base"

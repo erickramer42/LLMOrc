@@ -16,8 +16,8 @@ from typing import Callable, List, Optional, Tuple
 
 import requests
 
-import gpu_guard
-from config import (
+from llmorch import gpu_guard
+from llmorch.config import (
     CALL_TIMEOUT_S,
     MAX_INFLIGHT_CALLS,
     MODELS,

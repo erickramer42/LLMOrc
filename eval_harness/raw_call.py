@@ -13,7 +13,7 @@ from typing import Optional, Tuple
 
 import requests
 
-import gpu_guard
+from llmorch import gpu_guard
 
 OLLAMA = "http://localhost:11434/api/chat"
 ATTEMPTS = 3

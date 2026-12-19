@@ -64,7 +64,7 @@ def load(folder: Optional[Path] = None) -> Optional[Guard]:
     default); None when the block is absent or LLMORCH_GPU_GUARD is off."""
     if os.environ.get(ENV_OFF, "").lower() in ("off", "0", "no"):
         return None
-    import profiles
+    from llmorch import profiles
     path = Path(folder or profiles.DEFAULT) / "profile.json"
     try:
         spec = json.loads(path.read_text(encoding="utf-8")).get(BLOCK)

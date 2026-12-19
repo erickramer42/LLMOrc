@@ -24,20 +24,20 @@ WATCH = ["gh", "run", "watch"]
 BOARD_CODE = ("tasks/board.py", "tasks/board_split.py", "tasks/board_records.py",
               "tasks/board_files.py", "tasks/board_context.py", "tasks/board_moves.py",
               "tasks/kinds.py",
-              "tasks/projects.py", "tasks/quotes.py", "adjudication.py", "diff_reader.py")
-RESTART_FILES = ("adjudication.py", "agent_client.py", "agent_tools/__init__.py",
-                 "agent_tools/where.py", "blocker_gates.py", "config.py", "debate.py", "diff_reader.py",
-                 "gpu_guard.py", "hosted_check.py", "index_symbols.py",
+              "tasks/projects.py", "tasks/quotes.py", "llmorch/adjudication.py", "llmorch/diff_reader.py")
+RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/agent_client.py", "agent_tools/__init__.py",
+                 "agent_tools/where.py", "llmorch/blocker_gates.py", "llmorch/config.py", "llmorch/debate.py", "llmorch/diff_reader.py",
+                 "llmorch/gpu_guard.py", "llmorch/hosted_check.py", "llmorch/index_symbols.py",
                  "mcp_server/__init__.py", "mcp_server/__main__.py", "mcp_server/board_code.py",
                  "mcp_server/guard.py", "mcp_server/health.py", "mcp_server/http_server.py",
                  "mcp_server/job_store.py", "mcp_server/jobs.py", "mcp_server/metrics.py",
                  "mcp_server/server.py", "mcp_server/task_tools.py", "mcp_server/tokens.py",
-                 "mcp_server/tracing.py", "mcp_server/web.py", "pack_arith.py", "pack_facts.py",
-                 "pack_guards.py", "profiles.py", "retrieval.py", "reviewer_prompt.py",
-                 "scripts/token_burn.py", "step_journal.py", "tasks/__init__.py", "tasks/board_worktrees.py",
+                 "mcp_server/tracing.py", "mcp_server/web.py", "llmorch/pack_arith.py", "llmorch/pack_facts.py",
+                 "llmorch/pack_guards.py", "llmorch/profiles.py", "llmorch/retrieval.py", "llmorch/reviewer_prompt.py",
+                 "scripts/token_burn.py", "llmorch/step_journal.py", "tasks/__init__.py", "tasks/board_worktrees.py",
                  "tasks/cost_view.py", "tasks/pool_budget.py", "tasks/route_rules.py", "tasks/router.py",
                  "tasks/stop_writes.py",
-                 "thread_roles.py")
+                 "llmorch/thread_roles.py")
 Run = Callable[[List[str], Optional[dict]], subprocess.CompletedProcess]
 Hold = Callable[[], ContextManager[None]]
 

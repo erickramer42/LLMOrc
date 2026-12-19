@@ -9,8 +9,8 @@ import time
 from pathlib import Path, PurePosixPath
 from typing import Callable, List, Optional, Tuple
 
-import config
 from agent_tools import affected
+from llmorch import config
 from tasks import repro_runner
 from tasks.projects import Project, ReproRule
 

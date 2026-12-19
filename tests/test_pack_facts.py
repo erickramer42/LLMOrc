@@ -8,9 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import diff_reader
-import pack_facts
-import retrieval
+from llmorch import diff_reader, pack_facts, retrieval
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "docs" / "fixtures"
@@ -197,7 +195,7 @@ class FixtureCounts(unittest.TestCase):
 
     def test_bridge_fixture(self):
         diff = (FIXTURES / "qttune_bridge_refactor.diff").read_text(encoding="utf-8")
-        index = json.loads((ROOT / "repo_context.json").read_text(encoding="utf-8"))
+        index = json.loads((ROOT / "llmorch" / "repo_context.json").read_text(encoding="utf-8"))
         self.assertEqual(len(facts(diff, index)), 0)
 
 
@@ -256,7 +254,7 @@ class Wiring(unittest.TestCase):
         self.assertEqual(report["sections"]["facts"], 0)
 
     def test_versions_follow_the_flag(self):
-        code = "import retrieval, reviewer_prompt; print(retrieval.PACK_FORMAT_VERSION, reviewer_prompt.PROMPT_VERSION)"
+        code = "from llmorch import retrieval, reviewer_prompt; print(retrieval.PACK_FORMAT_VERSION, reviewer_prompt.PROMPT_VERSION)"
         for flag, expected in (("", "f3-diff-authoritative v11.3-design-intent"),
                                ("1", "f6-diff-facts v11.3-design-intent+diff-facts2")):
             with self.subTest(flag):

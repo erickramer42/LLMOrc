@@ -5,11 +5,16 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Set, Tuple
 
-import index_symbols
-import thread_roles
-from adjudication import HEDGE_PATTERNS, claim_identifiers, demote_unverified_blockers, evidence_sources, quote_location
-from diff_reader import DEV_NULL, IDENT, base_blobs, hunks, post_image, read_diff
-from pack_facts import git_reader
+from llmorch import index_symbols, thread_roles
+from llmorch.adjudication import (
+    HEDGE_PATTERNS,
+    claim_identifiers,
+    demote_unverified_blockers,
+    evidence_sources,
+    quote_location,
+)
+from llmorch.diff_reader import DEV_NULL, IDENT, base_blobs, hunks, post_image, read_diff
+from llmorch.pack_facts import git_reader
 
 GATES_ENV = "LLMORCH_BLOCKER_GATES"
 REPO_ENV = "LLMORCH_GATES_REPO"

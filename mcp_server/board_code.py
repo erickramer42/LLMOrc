@@ -8,11 +8,10 @@ from pathlib import Path
 from types import ModuleType
 from typing import Callable, NamedTuple, Optional
 
-import tasks
 from tasks import board as started_board
 from tasks import projects as started_projects
 
-MODULES = ("diff_reader", "adjudication", "tasks.kinds", "tasks.projects", "tasks.quotes",
+MODULES = ("llmorch.diff_reader", "llmorch.adjudication", "tasks.kinds", "tasks.projects", "tasks.quotes",
            "tasks.board_context", "tasks.board_split", "tasks.board_records",
            "tasks.board_moves", "tasks.board_files", "tasks.board")
 
@@ -36,8 +35,8 @@ def load_fresh() -> dict:
 
 def _swap_and_import() -> dict:
     saved = {name: sys.modules.pop(name, None) for name in MODULES}
-    attrs = {name: vars(tasks).pop(name.split(".")[1], None)
-             for name in MODULES if name.startswith("tasks.")}
+    attrs = {name: vars(sys.modules[name.rpartition(".")[0]]).pop(name.rpartition(".")[2], None)
+             for name in MODULES}
     try:
         importlib.import_module("tasks.board")
         return {name: sys.modules[name] for name in MODULES}
@@ -48,10 +47,11 @@ def _swap_and_import() -> dict:
             else:
                 sys.modules[name] = module
         for name, module in attrs.items():
+            owner, _, short = name.rpartition(".")
             if module is None:
-                vars(tasks).pop(name.split(".")[1], None)
+                vars(sys.modules[owner]).pop(short, None)
             else:
-                setattr(tasks, name.split(".")[1], module)
+                setattr(sys.modules[owner], short, module)
 
 
 class BoardCode:

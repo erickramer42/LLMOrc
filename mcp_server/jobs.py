@@ -13,13 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-import debate
-from adjudication import JUDGE_VERSION
-from config import MODELS, ROLE_PROVIDERS
+from llmorch import debate
+from llmorch.adjudication import JUDGE_VERSION
+from llmorch.config import MODELS, ROLE_PROVIDERS
+from llmorch.retrieval import PACK_FORMAT_VERSION
+from llmorch.reviewer_prompt import PROMPT_VERSION
 from mcp_server.job_store import LEASE_FIELDS, JobStore
 from mcp_server.tokens import LOCAL_TENANT
-from retrieval import PACK_FORMAT_VERSION
-from reviewer_prompt import PROMPT_VERSION
 
 QUEUED, RUNNING, DONE, FAILED, LOST, CANCELED = (
     "queued", "running", "done", "failed", "lost", "canceled")

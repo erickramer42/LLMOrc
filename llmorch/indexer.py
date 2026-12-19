@@ -32,16 +32,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-import index_python
-import index_symbols
-import profiles
-from agent_client import call_agent
-from config import MODELS, TEMPERATURE_RETRY
-from retrieval import CONTEXT_PATH, PURPOSE_LIMIT, QUEUED_CONN_RE, SNIPPET_LIMIT, blank_comments, clip
+from llmorch import index_python, index_symbols, profiles
+from llmorch.agent_client import call_agent
+from llmorch.config import MODELS, TEMPERATURE_RETRY
+from llmorch.retrieval import CONTEXT_PATH, PURPOSE_LIMIT, QUEUED_CONN_RE, SNIPPET_LIMIT, blank_comments, clip
 
 log = logging.getLogger(__name__)
 
-CACHE_PATH = Path(__file__).resolve().parent / "repo_context_cache.json"
+CACHE_PATH = Path(__file__).resolve().parent.parent / "repo_context_cache.json"
 
 # Layer keywords used to hint purpose summaries (fast path when --no-llm)
 _PURPOSE_HINTS = {

@@ -98,14 +98,14 @@ class RunTimeoutTests(unittest.TestCase):
 
 class MainPullTests(unittest.TestCase):
     def test_pulls_only_when_safe(self):
-        mcp_change = (0, "mcp_server/task_tools.py\ndebate.py\nREADME.md")
+        mcp_change = (0, "mcp_server/task_tools.py\nllmorch/debate.py\nREADME.md")
         board_change = (0, "tasks/board.py")
         claimed = (0, json.dumps(CLAIM))
         cases = [
             ("plain pull", {}, "pulled aaaaaaaaaaaa..bbbbbbbbbbbb (2 files, CI run 7 passed); "
                                "no server restart"),
             ("restart named", {("git", "diff"): mcp_change},
-             "restart the MCP servers for mcp_server/task_tools.py, debate.py"),
+             "restart the MCP servers for mcp_server/task_tools.py, llmorch/debate.py"),
             ("board reloads", {("git", "diff"): board_change},
              "board code changed (tasks/board.py): servers reload it"),
             ("claims ignored for other files", {("tasks", "list"): claimed}, "no server restart"),

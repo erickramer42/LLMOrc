@@ -17,12 +17,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import config  # noqa: E402
-import debate  # noqa: E402
-import file_metadata  # noqa: E402
-import orchestrator  # noqa: E402
-import profiles  # noqa: E402
-import reviewer_prompt  # noqa: E402
+from llmorch import config, debate, file_metadata, orchestrator, profiles, reviewer_prompt  # noqa: E402
 from support import QUOTED_DIFF, REVIEWER_CLEAN, NoSleep, fake_ollama  # noqa: E402
 
 

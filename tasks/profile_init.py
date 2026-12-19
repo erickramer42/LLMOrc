@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-import profiles
+from llmorch import profiles
 from tasks.projects import REPO_ROOT, projects_path
 
 PROFILES_DIR = REPO_ROOT / "profiles"
@@ -100,7 +100,7 @@ def _prose(lines: List[str]) -> List[str]:
 
 def _language(paths: List[str]) -> Optional[str]:
     """The index language with the most files among the paths, or None."""
-    from indexer import LANGUAGES
+    from llmorch.indexer import LANGUAGES
     counts = {lang: sum(Path(p).suffix in spec.extensions for p in paths)
               for lang, spec in LANGUAGES.items()}
     best = max(counts, key=lambda lang: counts[lang])
@@ -109,7 +109,7 @@ def _language(paths: List[str]) -> Optional[str]:
 
 def _source_dirs(paths: List[str], language: Optional[str]) -> List[str]:
     """The top-level directories holding the language's files (any file without one), sorted."""
-    from indexer import LANGUAGES
+    from llmorch.indexer import LANGUAGES
     extensions = LANGUAGES[language].extensions if language else None
     dirs = {Path(p).parts[0] for p in paths
             if len(Path(p).parts) > 1 and (extensions is None or Path(p).suffix in extensions)}
@@ -206,7 +206,7 @@ def _write_atomic(path: Path, text: str) -> None:
 
 def _stage(stage: Path, repo: Path, name: str, local_review: bool = True) -> dict:
     """Writes the draft and its index into the stage folder; the summary init prints."""
-    import indexer
+    from llmorch import indexer
     spec, files = draft(repo, name, indexer.listed_paths(repo), local_review)
     for file, text in files.items():
         (stage / file).write_bytes((text + "\n").encode("utf-8"))

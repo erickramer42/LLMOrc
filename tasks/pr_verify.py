@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-import config
-from diff_reader import diff_paths
+from llmorch import config
+from llmorch.diff_reader import diff_paths
 from tasks import board as boards
 from tasks import kinds, pool_budget, pr_hand_check, pr_hosted, pr_rules, pr_shadow
 from tasks.board import CLAIMED, DONE, OPEN, STAMP, Board, TaskError, _now

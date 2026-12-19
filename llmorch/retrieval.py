@@ -14,14 +14,23 @@ import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-import pack_facts
-from diff_reader import IDENT, base_blobs, code_like, diff_paths, read_diff
+from llmorch import pack_facts
+from llmorch.diff_reader import IDENT, base_blobs, code_like, diff_paths, read_diff
 
 CONTEXT_FILE = "repo_context.json"
 # Module-relative, so --index writes and debates read the same file
 # regardless of the working directory they run from.
 _HERE = Path(__file__).resolve().parent
 CONTEXT_PATH = _HERE / CONTEXT_FILE
+
+
+def recorded_index(index_file: str) -> Path:
+    """The file a record's index_file names: next to this module, else under the repo root."""
+    for base in (_HERE, _HERE.parent):
+        if (base / index_file).is_file():
+            return base / index_file
+    return _HERE.parent / index_file
+
 
 PACK_BUDGET = 6000
 

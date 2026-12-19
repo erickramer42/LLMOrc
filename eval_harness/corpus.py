@@ -7,10 +7,6 @@ import textwrap
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-import debate
-import step_journal
-from debate import run_round1_engineer, run_round1_review, text_sha256
-from diff_reader import diff_paths
 from eval_harness.common import (
     agent_model,
     call_costs,
@@ -22,9 +18,12 @@ from eval_harness.common import (
     read_input,
     reviewer_status,
 )
-from gpu_run import live_run
-from profiles import Profile, ProfileError
-from profiles import load as load_profile
+from llmorch import debate, step_journal
+from llmorch.debate import run_round1_engineer, run_round1_review, text_sha256
+from llmorch.diff_reader import diff_paths
+from llmorch.gpu_run import live_run
+from llmorch.profiles import Profile, ProfileError
+from llmorch.profiles import load as load_profile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = REPO_ROOT / "docs" / "fixtures" / "corpus.json"

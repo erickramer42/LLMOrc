@@ -225,7 +225,7 @@ def main(argv: Optional[List[str]] = None, board: Optional[Board] = None) -> int
     exporter = (ConsoleSpanExporter() if args.console and tracing.available()
                 else tracing.exporter_from_env())
     if exporter is None:
-        print("tracing is off: install requirements-otel.txt and set LLMORCH_OTEL to otlp or "
+        print("tracing is off: install the otel extra (pip install .[otel]) and set LLMORCH_OTEL to otlp or "
               "console, or pass --console", file=sys.stderr)
         return 2
     board = board or Board()

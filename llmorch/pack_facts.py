@@ -5,9 +5,8 @@ import re
 import subprocess
 from typing import Callable, Dict, List, Optional
 
-import pack_arith
-import pack_guards
-from diff_reader import base_blobs, hunks
+from llmorch import pack_arith, pack_guards
+from llmorch.diff_reader import base_blobs, hunks
 
 ENABLED = os.environ.get("LLMORCH_PACK_FACTS", "") == "1"
 REPO_ENV = "LLMORCH_PACK_FACTS_REPO"

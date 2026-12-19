@@ -9,7 +9,9 @@ import sys
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
-from adjudication import (
+from eval_harness.common import demoted_tail, gated_count, load_records, parse_blocker, read_input, reviewer_status
+from eval_harness.corpus import MANIFEST, load_manifest, other_manifest
+from llmorch.adjudication import (
     _ANY_FILE_SOURCES,
     _HUNK_BREAK,
     HEDGE_PATTERNS,
@@ -22,10 +24,8 @@ from adjudication import (
     hunk_identifiers,
     index_symbols,
 )
-from adjudication import claim_identifiers as _judge_claim_identifiers
-from debate import text_sha256
-from eval_harness.common import demoted_tail, gated_count, load_records, parse_blocker, read_input, reviewer_status
-from eval_harness.corpus import MANIFEST, load_manifest, other_manifest
+from llmorch.adjudication import claim_identifiers as _judge_claim_identifiers
+from llmorch.debate import text_sha256
 
 LABELS_PATH = Path(__file__).with_name("labels.json")
 CORPUS_LABELS_PATH = Path(__file__).with_name("corpus_labels.json")
@@ -533,7 +533,7 @@ def main() -> None:
         print_corpus_report(replay_corpus(load_records(args.records), manifest,
                                           label_doc, args.n, args.k))
         return
-    from retrieval import CONTEXT_PATH
+    from llmorch.retrieval import CONTEXT_PATH
     index = json.loads(Path(args.index or CONTEXT_PATH).read_text(encoding="utf-8"))
     print_report(replay(load_records(args.records), read_input(args.diff), label_doc,
                         args.n, args.k, index_symbols(index)))

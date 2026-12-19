@@ -27,9 +27,7 @@ sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from mcp import Client, StdioServerParameters  # noqa: E402
 
-import adjudication  # noqa: E402
-import agent_client  # noqa: E402
-import debate  # noqa: E402
+from llmorch import adjudication, agent_client, debate  # noqa: E402
 from mcp_server import __version__  # noqa: E402
 from mcp_server.board_code import load_fresh  # noqa: E402
 from mcp_server.guard import STDIO_WORKER  # noqa: E402
@@ -40,7 +38,7 @@ from test_tasks import FINDING as TASK_FINDING  # noqa: E402
 from test_tasks import item as task_item  # noqa: E402
 from test_tasks import make_project  # noqa: E402
 
-logging.getLogger("agent_client").addHandler(logging.NullHandler())
+logging.getLogger("llmorch.agent_client").addHandler(logging.NullHandler())
 
 REVIEWER_CLEAN = {"verdict": "approve", "blockers": [], "questions": [], "nits": []}
 ENGINEER_CLEAN = {"verdict": "approve", "blockers": [], "concerns": [], "questions": []}
@@ -258,7 +256,7 @@ class ToolTests(ServerTestCase):
 
     def test_an_index_name_outside_the_index_directory_or_a_field_over_the_cap_is_a_tool_error(self):
         # The files exist, so only the name check can refuse them.
-        index = (REPO_ROOT / "repo_context.json").read_text(encoding="utf-8")
+        index = (REPO_ROOT / "llmorch" / "repo_context.json").read_text(encoding="utf-8")
         (self.tmp / "outside.json").write_text(index, encoding="utf-8")
         (self.indexes / ".hidden.json").write_text(index, encoding="utf-8")
         (self.indexes / "x.txt").write_text(index, encoding="utf-8")
@@ -274,7 +272,7 @@ class ToolTests(ServerTestCase):
         self.assertIn("limit", res.content[0].text)
 
     def test_a_named_index_is_used(self):
-        index = json.loads((REPO_ROOT / "repo_context.json").read_text(encoding="utf-8"))
+        index = json.loads((REPO_ROOT / "llmorch" / "repo_context.json").read_text(encoding="utf-8"))
         (self.indexes / "base.json").write_text(json.dumps(index), encoding="utf-8")
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
             _, final = self.review(self.server(),
@@ -535,7 +533,7 @@ class ListAndResourceTests(ServerTestCase):
         rec, types, info, errors = run(go)
         self.assertEqual(json.loads(rec.contents[0].text)["metadata"]["debate_id"],
                          final["record_id"])
-        index = json.loads((REPO_ROOT / "repo_context.json").read_text(encoding="utf-8"))
+        index = json.loads((REPO_ROOT / "llmorch" / "repo_context.json").read_text(encoding="utf-8"))
         self.assertEqual(json.loads(types.contents[0].text), index["types"])
         self.assertEqual(json.loads(info.contents[0].text)["source_commit"],
                          index["source_commit"])
@@ -757,7 +755,7 @@ class BoardReloadTests(TaskToolTests):
         self.assertIsNot(fresh, started)
         self.assertIs(sys.modules["tasks.board"], started)
         self.assertIs(sys.modules["tasks"].board, started)
-        self.assertIs(sys.modules["adjudication"], adjudication)
+        self.assertIs(sys.modules["llmorch.adjudication"], adjudication)
         self.assertIsNot(fresh.adjudication, adjudication)
 
     def test_the_fresh_copy_loads_under_the_import_lock(self):

@@ -11,7 +11,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import index_symbols  # noqa: E402
+from llmorch import index_symbols  # noqa: E402
 from tasks import board_context, kinds, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.board_context import Hunk  # noqa: E402

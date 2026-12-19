@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
-from diff_reader import DEV_NULL, read_diff
+from llmorch.diff_reader import DEV_NULL, read_diff
 from tasks import board_context, kinds
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, SplitRule, worker_matches
 from tasks.quotes import same

@@ -30,9 +30,9 @@ evidence_demotions (judge j3) and hedge_demotions counts, in that order.
 import textwrap
 from typing import Callable, List, Optional
 
-from debate import run_round1_review, text_sha256
 from eval_harness.common import demoted_tail, m1_hits, m2_candidates, main, reviewer_status
-from retrieval import removed_identifiers
+from llmorch.debate import run_round1_review, text_sha256
+from llmorch.retrieval import removed_identifiers
 
 # Score
 

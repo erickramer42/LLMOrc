@@ -11,8 +11,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import config  # noqa: E402
-import hosted_check  # noqa: E402
+from llmorch import config, hosted_check  # noqa: E402
 from tasks import pr_hosted, pr_review, pr_watch  # noqa: E402
 from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
 from test_hosted_check import CLI_ERROR, GARBLED, REASON, TIMEOUT, Runner, cli  # noqa: E402

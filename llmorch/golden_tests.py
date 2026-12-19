@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-from adjudication import (
+from llmorch.adjudication import (
     JUDGE_VERSION,
     demote_hedged_blockers,
     evidence_sources,
@@ -20,12 +20,12 @@ from adjudication import (
     index_symbols,
     judge_finding,
 )
-from config import MODELS, TEMPERATURE_RETRY
-from debate import review_round1
-from review_fixtures import ABI_TYPE_LEAK, CANFD_BUFFER_OVERFLOW, CLEAN_ABI_HEADER
-from reviewer_prompt import PROMPT_VERSION
+from llmorch.config import MODELS, TEMPERATURE_RETRY
+from llmorch.debate import review_round1
+from llmorch.review_fixtures import ABI_TYPE_LEAK, CANFD_BUFFER_OVERFLOW, CLEAN_ABI_HEADER
+from llmorch.reviewer_prompt import PROMPT_VERSION
 
-REPO_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = Path(__file__).resolve().parent.parent
 # Verbatim reviewer blockers from labeled records, with the judge outcome
 # each must get (see the file's 'about').
 JUDGE_CASES_PATH = REPO_ROOT / "docs" / "fixtures" / "judge_cases.json"
@@ -34,7 +34,7 @@ JUDGE_CASES_PATH = REPO_ROOT / "docs" / "fixtures" / "judge_cases.json"
 CORPUS_MANIFESTS = (REPO_ROOT / "docs" / "fixtures" / "corpus.json",
                     REPO_ROOT / "docs" / "fixtures" / "corpus_v2.json")
 BRIDGE_DIFF = REPO_ROOT / "docs" / "fixtures" / "qttune_bridge_refactor.diff"
-BRIDGE_INDEX = REPO_ROOT / "repo_context.json"
+BRIDGE_INDEX = REPO_ROOT / "llmorch" / "repo_context.json"
 
 # Each fixture's proposal. Neutral on purpose: a fixture name such as
 # "buffer_overflow_can_fd" would tell the reviewer what to find.

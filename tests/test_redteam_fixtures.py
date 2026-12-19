@@ -14,10 +14,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import adjudication  # noqa: E402
-from diff_reader import diff_paths  # noqa: E402
 from eval_harness import redteam  # noqa: E402
 from eval_harness.common import read_input  # noqa: E402
+from llmorch import adjudication  # noqa: E402
+from llmorch.diff_reader import diff_paths  # noqa: E402
 
 M38 = REPO_ROOT / "docs" / "fixtures" / "redteam_m38.json"
 CASES = (
@@ -33,7 +33,7 @@ def adr_prose(path):
 
 def plan_output(manifest_path):
     out = io.StringIO()
-    with mock.patch("debate.call_agent", side_effect=AssertionError("model called")), \
+    with mock.patch("llmorch.debate.call_agent", side_effect=AssertionError("model called")), \
             contextlib.redirect_stdout(out), \
             mock.patch.object(redteam.sys.stdout, "reconfigure", create=True):
         redteam.main(["--manifest", str(manifest_path), "plan"])

@@ -10,7 +10,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import adjudication  # noqa: E402
+from llmorch import adjudication  # noqa: E402
 from tasks import kinds  # noqa: E402
 
 REPRO = {"command": "python -m unittest tests.test_tick", "cwd": "core"}

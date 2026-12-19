@@ -3,7 +3,7 @@
 import re
 from typing import Dict, Iterable, List, Set, Tuple
 
-import index_symbols
+from llmorch import index_symbols
 
 GUI, WORKER = "gui", "worker"
 QT_FILE = re.compile(r"\bQ_OBJECT\b|\bQObject\b|\bQMetaObject\b|#\s*include\s*<Q")
