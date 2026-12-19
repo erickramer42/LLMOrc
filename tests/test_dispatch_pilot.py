@@ -177,9 +177,9 @@ class Stops(unittest.TestCase):
 
     def test_status_counts_stops_by_kind_and_the_lost_and_unverified_jobs(self):
         recs = [job(stop="tokens"), job(stop="tokens", round=1), job(fault="lost", round=2), job(fault="unverified", round=3),
-                job(hand_armed=True, round=4)]
+                job(hand_armed=True, round=4, rechecks=2)]
         self.assertEqual(dispatch_state.counts(recs),
-                         "lost 1, unverified 1, failed 0; stops: tokens 2; armed after a hand check 1")
+                         "lost 1, unverified 1, failed 0; stops: tokens 2; armed after a hand check 1; rechecks 2")
 
 
 class Retry(unittest.TestCase):

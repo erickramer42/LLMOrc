@@ -1,13 +1,16 @@
 """One inbox line for each finished workflow run of a project's repository, from the webhook event and one jobs read when red (ADR-0134); no model."""
 
+from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_event, infra_rerun, pr_ci, pr_notify
+from tasks import dispatch_event, infra_rerun, lane_route, pr_ci, pr_notify
 from tasks.board import Board, TaskError
 from tasks.pr_ci import SHA
 from tasks.pr_github import PASSED_CHECKS, GitHub
+from tasks.projects import ProjectError
 
 SKIPPED = {"cancelled", "stale"}
+TRUNKS = {"main", "dev"}
 Run = Tuple[int, str, str, str, int]
 
 
@@ -82,6 +85,26 @@ def attempt_after_rerun(board: Board, project: str, run: Run) -> bool:
     return run[4] > 1 and str(run[0]) in _reran(board, project)
 
 
+def _lane_of(board: Board, project: str, branch: str) -> Optional[Path]:
+    try:
+        return lane_route.inbox_of(board, project)(branch)
+    except (ProjectError, OSError, TypeError, ValueError):
+        return None
+
+
+def to_lane(board: Board, project: str, run: Run, said: str) -> str:
+    """Sends the line to the inbox of the lane holding the run's branch; to the project's inbox, headed
+    "for <lane> (its inbox is gone): ", when that inbox is missing or closed; to the project's inbox
+    alone for trunk or a branch no lane holds."""
+    lane = None if run[1] in TRUNKS else _lane_of(board, project, run[1])
+    if lane is None:
+        return pr_notify.note(board, project, key(run), said)
+    got = pr_notify.note(board, project, key(run), said, to=lambda _b, _p: lane)
+    if got == "" or got.startswith("noted:"):
+        return got
+    return pr_notify.note(board, project, key(run), f"for {lane.stem} (its inbox is gone): {said}")
+
+
 def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run) -> List[str]:
     """Tells the project's inbox the run's line once per run id and attempt; the pass's line, or none."""
     if pr_notify.told(board, project, key(run)):
@@ -91,5 +114,5 @@ def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run)
     said = text(github, run, attempt_after_rerun(board, project, run))
     got = dispatch_event.report_line(board, project, run[1], key(run), said)
     if got is None:
-        got = pr_notify.note(board, project, key(run), said)
+        got = to_lane(board, project, run, said)
     return [got] if got else []

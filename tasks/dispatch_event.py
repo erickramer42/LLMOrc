@@ -25,11 +25,14 @@ def by_branch(cfg: Config, branch: str) -> Optional[dict]:
 
 def settle(board: Board, cfg: Config, number: int) -> str:
     """The dispatcher's handler for one job pull request, its lines joined; "" when the pull request is not a job's."""
-    if dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number) is None:
+    records = dispatch_state.read_all(cfg.state_dir)
+    if dispatch_state.for_pr(records, number) is None and not any(
+            r["state"] == "unverified" and not r.get("pr") for r in records):
         return ""
     said: List[str] = []
     try:
-        dispatch.handle_pull(cfg, number, said.append, notify=dispatch_notify.notifier(cfg, board))
+        if dispatch.handle_pull(cfg, number, said.append, notify=dispatch_notify.notifier(cfg, board)):
+            return ""
     except (DispatchError, dispatch_job.JobError, HubError, OSError, stop_writes.WritesStopped) as exc:
         said.append(f"error: {exc}")
     return "dispatch " + "; ".join(said)

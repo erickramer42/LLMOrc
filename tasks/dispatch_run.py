@@ -118,6 +118,31 @@ def _raised(effort: str, rnd: int) -> str:
     return EFFORTS[min(index + (rnd >= 2), len(EFFORTS) - 1)]
 
 
+def recheck(cfg: Config, hub: Hub, rec: dict, records: List[dict], others: list, notify: Notify, popen: Callable) -> str:
+    """One more end check of an unverified job at an event for its pull request; at fix_rounds it stays unverified and is told once."""
+    if (rec.get("rechecks") or 0) >= cfg.fix_rounds:
+        if not rec.get("recheck_told"):
+            rec["recheck_told"] = True
+            dispatch_state.write(cfg.state_dir, rec)
+            notify(f"dispatch:{rec['item']}:{rec['round']}:unverified-spent",
+                   f"{rec['item']} stays unverified after {cfg.fix_rounds} end rechecks: read the job log and decide")
+            return f"{rec['item']} unverified after {cfg.fix_rounds} rechecks: reported"
+        return f"{rec['item']} unverified after {cfg.fix_rounds} rechecks"
+    rec["rechecks"] = (rec.get("rechecks") or 0) + 1
+    changes = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else dispatch_end.handle(cfg, hub, rec, others)
+    if changes.get("trouble"):
+        rec["state"] = "held"
+        dispatch_state.write(cfg.state_dir, rec)
+        return start_fix(cfg, hub, rec, records, str(changes["trouble"]), notify, popen)
+    changes.pop("trouble", None)
+    before = rec["state"]
+    dispatch_end.update(cfg.state_dir, rec, changes or {"note": rec.get("note")})
+    if rec["state"] != before:
+        notice(cfg, rec, notify)
+        dispatch_state.write(cfg.state_dir, rec)
+    return f"{rec['item']}: {rec['state']} after end recheck {rec['rechecks']}"
+
+
 def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
               popen: Callable = subprocess.Popen) -> str:
     """One fix job for a job pull request that is red, held or in conflict: what happened, said in a line."""

@@ -12,9 +12,19 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import gh_webhook, gh_webhook_service, land_event, main_ci, pr_notify  # noqa: E402
+from tasks import (  # noqa: E402
+    ci_line,
+    gh_webhook,
+    gh_webhook_service,
+    land_event,
+    lane_route,
+    main_ci,
+    pr_actions,
+    pr_notify,
+)
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
+from tasks.projects import ProjectError  # noqa: E402
 from test_main_ci import INFRA_LOG, LOG, A, B, MainCiTestCase, job  # noqa: E402
 from test_main_ci import run as main_run  # noqa: E402
 
@@ -193,6 +203,61 @@ class DispatchTests(LineCase):
                                         {"name": "Unit tests", "conclusion": "failure"}]
         self.deliver(payload())
         self.assertEqual(self.sent, [f"CI 11 feat/x@{A[:12]}: red (failure): tests, step Unit tests"])
+
+
+class LaneRouteTests(LineCase):
+
+    def setUp(self):
+        super().setUp()
+        self.lane = self.tmp / "llmorc4.json"
+        pr_notify.write_inbox(self.lane, {pr_notify.SOCKET_VAR: "pipe-lane", pr_notify.TOKEN_VAR: "t"}, datetime.now())
+        self.where = []
+        patch = mock.patch.object(lane_route, "inbox_of", return_value=lambda b: self.lane if b != "fix/y" else None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def send(self, address, data):
+        self.where.append(address)
+        super().send(address, data)
+
+    def test_a_lane_branch_line_reaches_its_lane_and_not_the_coordinator(self):
+        self.deliver(payload(conclusion="success"))
+        self.assertEqual((self.where, len(self.sent)), (["pipe-lane"], 1))
+
+    def test_trunk_and_unheld_branch_lines_reach_the_coordinator(self):
+        self.deliver(payload(conclusion="success", branch="dev"))
+        self.deliver(payload(rid=12, conclusion="success", branch="fix/y"))
+        self.assertEqual(self.where, ["pipe-havne1"] * 2)
+        self.assertTrue(all("for " not in s for s in self.sent))
+
+    def test_a_gone_lane_inbox_falls_back_headed_with_the_lane(self):
+        self.lane.unlink()
+        self.deliver(payload(conclusion="success"))
+        self.assertEqual(self.where, ["pipe-havne1"])
+        self.assertEqual(self.sent, [f"for llmorc4 (its inbox is gone): CI 11 feat/x@{A[:12]}: green"])
+
+    def test_a_closed_lane_pipe_falls_back_too(self):
+        def pick(address, data):
+            if address == "pipe-lane":
+                raise FileNotFoundError(2, "gone")
+            self.send(address, data)
+        with mock.patch.object(pr_notify, "send", side_effect=pick):
+            got = ci_line.to_lane(self.board, "demo", (11, "feat/x", A, "success", 1), "L")
+        self.assertEqual((got, self.where), ("noted: for llmorc4 (its inbox is gone): L", ["pipe-havne1"]))
+
+    def test_a_failed_lane_lookup_falls_back_to_the_project_inbox(self):
+        for exc in (ProjectError("x"), OSError("x"), TypeError("x"), ValueError("x")):
+            self.where.clear()
+            with mock.patch.object(lane_route, "inbox_of", side_effect=exc):
+                self.deliver(payload(rid=20 + len(self.sent), conclusion="success"))
+            self.assertEqual(self.where, ["pipe-havne1"], repr(exc))
+
+    def test_a_merge_ready_item_still_reaches_the_coordinator(self):
+        item = {"pr": 5, "head": A, "need": pr_actions.MERGE_IT, "state": "s", "move": pr_actions.OWNER, "what": "pull"}
+        pr_notify.sent_path(self.board, "demo").parent.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(pr_notify, "send", side_effect=self.send):
+            pr_notify.notify(self.board, "demo", {"items": [item]})
+        self.assertEqual(self.where, ["pipe-havne1"])
 
 
 class ServiceTests(LineCase):

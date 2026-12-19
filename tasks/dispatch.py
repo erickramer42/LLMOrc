@@ -150,7 +150,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     hub = hub or Hub(cfg.github)
     notify = notify or notifier(cfg)
     records = dispatch_state.read_all(cfg.state_dir)
-    rec = dispatch_state.for_pr(records, number)
+    rec = dispatch_state.for_pr(records, number) or _unverified_task(hub, records, number)
     if rec is None:
         say(f"#{number} is not a dispatcher job's pull request")
         return 1
@@ -158,6 +158,9 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         say(f"#{number}: its job is still running")
         return 0
     others = _others(hub, records, rec)
+    if rec["state"] == "unverified":
+        say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
+        return 0
     changes = dispatch_end.handle(cfg, hub, rec, others)
     problem = changes.get("trouble")
     if problem:
@@ -173,6 +176,19 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     else:
         say(f"#{number}: nothing to do")
     return 0
+
+
+def _unverified_task(hub: Hub, records: List[dict], number: int) -> Optional[dict]:
+    """The unverified task job with no pull request on record whose branch has this pull request on GitHub."""
+    for rec in records:
+        if rec["state"] == "unverified" and not rec.get("pr"):
+            try:
+                if number in hub.for_branch(rec["branch"]):
+                    rec["pr"] = number
+                    return rec
+            except HubError:
+                continue
+    return None
 
 
 def _others(hub: Hub, records: List[dict], rec: dict) -> list:
