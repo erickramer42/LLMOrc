@@ -12,13 +12,6 @@ sys.path.insert(0, str(_HERE.parents[1]))
 from plugin.hooks import common  # noqa: E402
 from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
-
-def start_name(message: str, rule: CoordinationRule) -> Optional[str]:
-    """The lane a message starts ("You are lane2 ..."), or None for any other message."""
-    found = re.match(rf"\s*You are ({re.escape(rule.lane_prefix)}-?\d+)\b", message)
-    return found.group(1).replace("-", "") if found else None
-
-
 CLEARED = re.compile(r"(?<!\bnot )(?<!n't )\bcleared\b", re.I)
 
 
@@ -55,7 +48,7 @@ def is_cleared(name: str, board: str, rule: CoordinationRule) -> Optional[bool]:
 
 def decide(data: dict, rule: CoordinationRule, board: str) -> Optional[str]:
     """None to let the message go, else the refusal."""
-    name = start_name(common.text(common.tool_input(data).get("message")), rule)
+    name = common.start_name(common.text(common.tool_input(data).get("message")), rule)
     if name is None or name == rule.coordinator:
         return None
     cleared = is_cleared(name, board, rule)

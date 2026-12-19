@@ -1,0 +1,195 @@
+import json
+import os
+import unittest
+
+from plugin.hooks import lane_session, message_shape
+from tasks.projects import ProjectError, load_project
+from tests.coord_support import CoordCase, run_hook
+
+SILENT = "Silent terminal: write to the terminal only what the owner must act on."
+BLOCK = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"}
+
+
+def send(message, to="lane2"):
+    return {"tool_name": "SendMessage", "tool_input": {"to": to, "message": message}}
+
+
+def helper(prompt, **extra):
+    return {"tool_name": "Agent", "tool_input": {"prompt": prompt, **extra}}
+
+
+def row(kind, **fields):
+    return json.dumps({"type": kind, **fields})
+
+
+def said(text):
+    return row("user", message={"role": "user", "content": f"<local-command-stdout>{text}</local-command-stdout>"})
+
+
+def turn(model, effort):
+    return row("assistant", effort=effort, message={"role": "assistant", "model": model, "content": []})
+
+
+class ShapeCase(CoordCase):
+
+    def shape(self, data, **block):
+        self.configure({**BLOCK, **block})
+        return run_hook(message_shape, self.argv(), data)[::2]
+
+    def transcript(self, name, *rows, agent="lane2", age=0):
+        folder = self.tmp / "sessions"
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{name}.jsonl"
+        path.write_text("\n".join([row("agent-name", agentName=agent), *rows]) + "\n", encoding="utf-8")
+        os.utime(path, (path.stat().st_atime - age, path.stat().st_mtime - age))
+        return path
+
+
+class SilentRuleTests(ShapeCase):
+
+    def test_a_start_and_a_helpers_brief_must_open_with_the_silent_terminal_rule(self):
+        for data, code in [
+            (send(f"You are lane2. {SILENT} Task: x"), 0),
+            (send("You are lane2. Task: x"), 2),
+            (send("You are lane2. " + "Task: x. " * 100 + SILENT), 2),
+            (send("You are lane2. Task: x. silent-terminal rule applies"), 0),
+            (send("You are lane1. Task: x"), 0),
+            (send("lane2: do x", to="lane2"), 0),
+            (helper(f"{SILENT} Find where x is defined."), 0),
+            (helper("Find where x is defined."), 2),
+            ({"tool_name": "Task", "tool_input": {"prompt": "Find x"}}, 2),
+            (helper("Find x", subagent_type="fork"), 0),
+        ]:
+            with self.subTest(data):
+                self.assertEqual(self.shape(data)[0], code)
+
+    def test_the_refusal_names_the_fix_and_the_knob_turns_the_check_off(self):
+        code, err = self.shape(send("You are lane2. Task: x"))
+        self.assertEqual(code, 2)
+        self.assertIn("does not open with the silent-terminal rule", err)
+        self.assertEqual(self.shape(send("You are lane2. Task: x"), start_silent=False)[0], 0)
+        self.assertEqual(self.shape(helper("Find x"), start_silent=False)[0], 0)
+
+    def test_a_config_that_cannot_be_read_never_blocks_this_hook(self):
+        self.configure(None)
+        self.assertEqual(run_hook(message_shape, self.argv(), send("You are lane2. x"))[0], 0)
+
+
+class ReportLengthTests(ShapeCase):
+
+    def test_a_message_to_the_coordinator_has_at_most_report_lines_lines(self):
+        six = "\n".join(f"line {n}" for n in range(6))
+        for message, to, code in [
+            (six, "lane1", 0),
+            (six + "\nseven", "lane1", 2),
+            (six + "\n\n\n", "lane1", 0),
+            ("x" * 1300, "lane1", 2),
+            (six + "\nseven", "lane-1", 2),
+            (six + "\nseven", "lane3", 0),
+        ]:
+            with self.subTest(message[:20], to=to):
+                self.assertEqual(self.shape(send(message, to))[0], code)
+
+    def test_the_knob_sets_the_limit_and_the_refusal_names_it(self):
+        text = "a\nb\nc"
+        self.assertEqual(self.shape(send(text, "lane1"), report_lines=3)[0], 0)
+        code, err = self.shape(send(text, "lane1"), report_lines=2)
+        self.assertEqual(code, 2)
+        self.assertIn("at most 2 lines (3 here", err)
+
+
+class LaneModelTests(ShapeCase):
+
+    def lane(self, message, require=False, sessions=True):
+        extra = {"task_tokens": {"transcripts": [str(self.tmp / "sessions")], "coordinator": "lane1"}} if sessions else {}
+        self.configure({**BLOCK, "start_model": require}, **extra)
+        return run_hook(message_shape, self.argv(), send(f"You are lane2. {SILENT} {message}"))[::2]
+
+    def test_a_start_that_names_a_model_or_effort_the_lane_does_not_run_is_refused(self):
+        self.transcript("a", turn("m-sonnet", "high"))
+        for message, code in [
+            ("Model: sonnet, effort: high.", 0),
+            ("Model: Sonnet, Effort: High.", 0),
+            ("Model: opus, effort: high.", 2),
+            ("Model: sonnet, effort: xhigh.", 2),
+            ("Model: sonnet.", 0),
+            ("Effort: medium.", 2),
+            ("Task: x", 0),
+        ]:
+            with self.subTest(message):
+                self.assertEqual(self.lane(message)[0], code)
+
+    def test_the_refusal_says_what_the_lane_runs_and_the_fix(self):
+        self.transcript("a", turn("m-sonnet", "high"))
+        code, err = self.lane("Model: opus, effort: high.")
+        self.assertEqual(code, 2)
+        self.assertIn("model opus, not sonnet", err)
+        self.assertIn("/model and /effort", err)
+
+    def test_the_last_switch_in_a_session_wins_and_a_switch_after_a_clear_counts(self):
+        self.transcript("old", turn("m-opus", "high"), turn("m-opus", "medium"), age=100)
+        self.assertEqual(self.lane("Model: opus, effort: medium.")[0], 0)
+        self.transcript("new", said("Set model to `Sonnet` and saved as your default"),
+                        said("Set effort level to xhigh (saved as your default): deep"), age=0)
+        for message, code in [("Model: sonnet, effort: xhigh.", 0), ("Model: opus, effort: medium.", 2)]:
+            with self.subTest(message):
+                self.assertEqual(self.lane(message)[0], code)
+
+    def test_a_newer_session_that_sets_only_the_model_keeps_the_older_effort(self):
+        self.transcript("old", turn("m-opus", "medium"), age=100)
+        self.transcript("new", said("Set model to `Sonnet` and saved as your default"))
+        for message, code in [("Model: sonnet, effort: medium.", 0), ("Model: sonnet, effort: high.", 2)]:
+            with self.subTest(message):
+                self.assertEqual(self.lane(message)[0], code)
+
+    def test_a_cleared_session_with_no_setting_keeps_the_one_before_it(self):
+        self.transcript("old", turn("m-fable", "max"), age=100)
+        self.transcript("new", row("user", message={"role": "user", "content": "<command-name>/clear</command-name>"}))
+        for message, code in [("Model: fable, effort: max.", 0), ("Model: haiku.", 2)]:
+            with self.subTest(message):
+                self.assertEqual(self.lane(message)[0], code)
+
+    def test_another_lanes_session_and_a_helper_sidechain_are_not_the_lanes(self):
+        self.transcript("other", turn("m-opus", "high"), agent="lane3")
+        self.transcript("mine", turn("m-sonnet", "low"),
+                        row("assistant", isSidechain=True, effort="max", message={"model": "m-opus"}), age=50)
+        self.assertEqual(self.lane("Model: sonnet, effort: low.")[0], 0)
+        self.assertEqual(self.lane("Model: opus.")[0], 2)
+
+    def test_what_cannot_be_read_never_blocks(self):
+        self.assertEqual(self.lane("Model: opus, effort: low.", sessions=False)[0], 0)
+        self.assertEqual(self.lane("Model: opus, effort: low.")[0], 0)
+        self.transcript("a", row("system"), agent="lane9")
+        self.assertEqual(self.lane("Model: opus, effort: low.")[0], 0)
+
+    def test_the_knob_requires_a_start_to_name_both(self):
+        self.transcript("a", turn("m-sonnet", "high"))
+        for message, code in [("Model: sonnet, effort: high.", 0), ("Model: sonnet.", 2), ("Task: x", 2)]:
+            with self.subTest(message):
+                code_got, err = self.lane(message, require=True)
+                self.assertEqual(code_got, code)
+        self.assertIn("Model: <fable|opus|sonnet|haiku>, effort:", self.lane("Task: x", require=True)[1])
+
+    def test_a_session_names_its_lane_by_title_or_agent_name_with_or_without_a_dash(self):
+        path = self.transcript("a", turn("m-haiku", "low"), agent="lane-2")
+        self.assertTrue(lane_session.named(path, "lane2"))
+        self.assertFalse(lane_session.named(path, "lane3"))
+        self.assertEqual(lane_session.family("m-sonnet"), "sonnet")
+        self.assertIsNone(lane_session.family("<synthetic>"))
+
+
+class KnobTests(CoordCase):
+
+    def test_the_start_knobs_default_and_refuse_a_non_boolean(self):
+        self.configure()
+        rule = load_project("demo", self.projects).coordination
+        self.assertEqual((rule.start_silent, rule.start_model), (True, False))
+        for key in ("start_silent", "start_model"):
+            with self.subTest(key):
+                self.configure({**BLOCK, key: "yes"})
+                with self.assertRaisesRegex(ProjectError, f"coordination.{key} takes true or false"):
+                    load_project("demo", self.projects)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -128,7 +128,9 @@ class CoordinationRule(NamedTuple):
     diff before it lands) and coordinator_arms_non_safety (under merge_ready,
     the coordinator arms auto-merge on approved non-safety pull requests in
     its sweep and the lane does not) and premise_after (the failures of one
-    check on one branch before the premise hook speaks, ADR-0151)."""
+    check on one branch before the premise hook speaks, ADR-0151), start_silent
+    (a start and a helper's brief carry the silent-terminal rule) and start_model
+    (a start names its model and effort; ADR-0159)."""
     lane_prefix: str
     coordinator: str
     state_dir: Path
@@ -153,6 +155,8 @@ class CoordinationRule(NamedTuple):
     coordinator_hand_check: bool = False
     coordinator_arms_non_safety: bool = False
     premise_after: int = 3
+    start_silent: bool = True
+    start_model: bool = False
 
     def allows(self, rel: str) -> bool:
         return any(_glob(a).fullmatch(rel) for a in self.allowed)
@@ -872,12 +876,12 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
         return None
     keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
             "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label",
-            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after")
+            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "start_silent", "start_model")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
                            "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
                            "scratch_dir, explain_in_full, safety_globs, safety_label, coordinator_hand_check, "
-                           "coordinator_arms_non_safety and premise_after")
+                           "coordinator_arms_non_safety, premise_after, start_silent and start_model")
     after = entry.get("premise_after", 3)
     if isinstance(after, bool) or not isinstance(after, int) or after < 2:
         raise ProjectError(f"project {name!r}: coordination.premise_after takes a whole number, 2 or more, "
@@ -921,8 +925,9 @@ def _coordination_text_options(entry: dict, name: str) -> dict:
 
 def _coordinator_knobs(entry: dict, landing: str, name: str) -> dict:
     out = {}
-    for key in ("coordinator_hand_check", "coordinator_arms_non_safety"):
-        value = entry.get(key, False)
+    for key, default in (("coordinator_hand_check", False), ("coordinator_arms_non_safety", False),
+                         ("start_silent", True), ("start_model", False)):
+        value = entry.get(key, default)
         if not isinstance(value, bool):
             raise ProjectError(f"project {name!r}: coordination.{key} takes true or false")
         out[key] = value
