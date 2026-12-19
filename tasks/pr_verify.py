@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from llmorch import config, decisions
 from llmorch.diff_reader import diff_paths
 from tasks import board as boards
-from tasks import kinds, pool_budget, pr_hand_check, pr_hosted, pr_rules, pr_shadow
+from tasks import kinds, pool_budget, pr_groups, pr_hand_check, pr_hosted, pr_rules, pr_shadow
 from tasks.board import CLAIMED, DONE, OPEN, STAMP, Board, TaskError, _now
 from tasks.projects import PAIR_WAIT_MINUTES, Project, ProjectError, load_project
 
@@ -99,6 +99,9 @@ def _source(record: dict, finding: int) -> Tuple[str, int]:
     """The task that raised a finding of the read's view, and its number there."""
     tasks = {0: record["task_id"], 1: record.get("pair_task"),
              2: (record.get("full_read") or {}).get("task_id")}
+    group = pr_groups.source_index(finding)
+    if group is not None:
+        return record["group_tasks"][group - 1], finding % pr_rules.SIDE_B
     return tasks[finding // pr_rules.SIDE_B], finding % pr_rules.SIDE_B
 
 

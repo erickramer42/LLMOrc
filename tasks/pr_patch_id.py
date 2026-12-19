@@ -17,7 +17,7 @@ from tasks.projects import Project, ProjectError
 
 PATCH_ID = "patch-id"
 LISTED = {REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED"}
-KEPT = ("labels", "task_id", "pair_task", "worker", "read", "round", "review", "standing",
+KEPT = ("labels", "task_id", "pair_task", "group_tasks", "worker", "read", "round", "review", "standing",
         "earlier", "earlier_reads", "full_read", "frozen_from", "frozen_files",
         "frozen_partial", "delta_from", "earlier_findings", "concern_files")
 

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Tuple
 
 from tasks import board as boards
+from tasks import pr_groups
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, STAMP, WITHDRAWN, Board, TaskError
 from tasks.pr_rules import SCOPED, SIDE_B
 from tasks.projects import Project, ProjectError
@@ -76,7 +77,9 @@ def _settled(record: dict, a: dict, b: dict) -> Tuple[str, List[dict]]:
 
 
 def state(board: Board, record: dict) -> str:
-    """The read's state, both sides' for two first readers."""
+    """The read's state, both sides' for two first readers, every group's for a read in groups."""
+    if record.get("group_tasks"):
+        return pr_groups.state(board, record)
     a = board.peek(record["task_id"])
     if not is_union(record):
         return a["state"]
@@ -91,6 +94,10 @@ def view(board: Board, proj: Project, record: dict,
     answer of the full read of the files it had in part merged in once
     both are done (full_read)."""
     get = get or board.peek
+    if record.get("group_tasks"):
+        return _with_full_read(board, proj, record, pr_groups.view(
+            record, get, lambda results: union(results, _shower(proj, record["head"]),
+                                               board.sent_item, disjoint=True)), get)
     a = get(record["task_id"])
     if not is_union(record):
         return _with_full_read(board, proj, record, a, get)
@@ -149,18 +156,20 @@ def _with_full_read(board: Board, proj: Project, record: dict, read: dict,
 
 
 def union(results: List[Tuple[str, dict, str]], show: Callable[[str], Optional[str]],
-          sent: Callable[[str, int], Optional[dict]]) -> dict:
+          sent: Callable[[str, int], Optional[dict]], disjoint: bool = False) -> dict:
     """One result from each side's (side, result, task): side A's findings
     keep their numbers, side B's are numbered from SIDE_B and a full read's
     (side F) from SCOPED. A finding of one
     side that overlaps one of the other (same) is one finding: the blocker
     of the two, else side A's, with sides naming both and also the other's
     number. Files count as read in full when any side read them in full
-    (partial, unread); partial_any names those some side read in part."""
+    (partial, unread); partial_any names those some side read in part. With disjoint, the
+    results are a read's groups of different files (side Gk numbered from pr_groups.shift(k)):
+    a file is in partial or unread when any group has it so."""
     items: List[dict] = []
     unverified: List[dict] = []
     for side, result, task_id in results:
-        shift = SHIFTS.get(side, 0)
+        shift = pr_groups.shift(int(side[1:])) if disjoint else SHIFTS.get(side, 0)
         for key in ("blockers", "concerns"):
             for item in result.get(key) or []:
                 item = {**item, "finding": item["finding"] + shift, "sides": [side]}
@@ -181,14 +190,18 @@ def union(results: List[Tuple[str, dict, str]], show: Callable[[str], Optional[s
     out = {"blockers": [i for i in items if i["severity"] == "blocker"],
            "concerns": [i for i in items if i["severity"] == "concern"],
            "unverified": unverified,
-           "note": "\n\n".join(f"{NAMES[s]}: {r.get('note') or ''}" for s, r, _ in results)}
+           "note": "\n\n".join(
+               f"{f'Group {int(s[1:]) + 1}' if disjoint else NAMES[s]}: {r.get('note') or ''}"
+               for s, r, _ in results)}
     for key in ("partial", "unread"):
         lists = [r[key] for _, r, _ in results if key in r]
-        if len(lists) == len(results):
+        if disjoint and lists:
+            out[key] = list(dict.fromkeys(p for found in lists for p in found))
+        elif len(lists) == len(results):
             out[key] = [p for p in lists[0] if all(p in other for other in lists[1:])]
     if "partial" in out:
-        out["partial_any"] = sorted({p for _, r, _ in results for p in r["partial"]})
-    if results[0][0] == "A" and "earlier" in results[0][1]:
+        out["partial_any"] = sorted({p for _, r, _ in results for p in r.get("partial", [])})
+    if not disjoint and results[0][0] == "A" and "earlier" in results[0][1]:
         out["earlier"] = results[0][1]["earlier"]
     return out
 
@@ -196,6 +209,8 @@ def union(results: List[Tuple[str, dict, str]], show: Callable[[str], Optional[s
 def wait(board: Board, record: dict, seconds: float) -> None:
     """Waits up to the seconds for the read, both sides of two first readers."""
     board.wait(record["task_id"], seconds)
+    for task_id in record.get("group_tasks") or []:
+        board.wait(task_id, seconds)
     if is_union(record):
         board.wait(record["pair_task"], seconds)
 
@@ -210,6 +225,8 @@ def _workers(view: dict) -> List[Optional[str]]:
 def workers(view: dict) -> List[Optional[str]]:
     """The workers whose answers the review takes, the full read's last."""
     full = _workers(view["full_read"]) if view.get("full_read") else []
+    if "groups" in view:
+        return list(dict.fromkeys(r["worker"] for r in view["groups"])) + full
     if "sides" not in view:
         return _workers(view) + full
     return [r["worker"] for r in view["sides"] if r["state"] == DONE] + full
@@ -228,6 +245,8 @@ def readers(view: dict, name: Callable[[Optional[str]], str]) -> str:
     full = view.get("full_read")
     then = (f", then the files read in part by {_by(full, name)} in full read "
             f"{full['task_id']}" if full else "")
+    if "groups" in view:
+        return pr_groups.readers(view, name) + then
     if "sides" not in view:
         return f"read by {_by(view, name)}{then}"
     done = [r for r in view["sides"] if r["state"] == DONE]

@@ -140,7 +140,8 @@ def reviewed(board: Board, repo: str, pr: Optional[int]) -> Optional[List[dict]]
         return None
     out = []
     for rec in records:
-        for task_id in filter(None, (rec.get("task_id"), rec.get("pair_task"))):
+        for task_id in filter(None, (rec.get("task_id"), rec.get("pair_task"),
+                                     *(rec.get("group_tasks") or []))):
             try:
                 result = board.peek(task_id).get("result") or {}
             except TaskError:
