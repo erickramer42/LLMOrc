@@ -188,6 +188,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Pull Request's CI Cost on One Read (0148)
 - A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 - A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
+- A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 

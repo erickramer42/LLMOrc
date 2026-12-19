@@ -17,6 +17,9 @@ INCLUDE = re.compile(r"[ \t]*#[ \t]*(?:include|import|pragma|line)\b")
 QML_CALL = re.compile(r"\bqsTr\(\s*")
 QML_PART = re.compile(r"\"((?:[^\"\\\n]|\\.)*)\"|'((?:[^'\\\n]|\\.)*)'")
 QML_JOIN = re.compile(r"\s*\+\s*")
+LEGAL_RULES = [(r"\bhereby\b", "legalese: hereby"),
+               (r"\byou (?:acknowledge|agree|understand) that\b", "legalese: you acknowledge that")]
+LEGAL_FIX = "say what happens in plain words; drop the contract phrasing"
 ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)", re.DOTALL)
 
 
@@ -141,7 +144,7 @@ def by_file(texts: Dict[str, str], sources: List[dict]) -> Dict[str, List[Copy]]
 
 def hits(copies: Dict[str, List[Copy]], added: Dict[str, Set[int]], extra: prose_tells.Extra) -> List[Hit]:
     """The prose rules over each string that touches a line the range adds, as path:line findings."""
-    rules = [r for r in prose_tells.compiled(prose_tells.REVIEW_LABELS + prose_tells.SLOP) + list(extra.rules)
+    rules = [r for r in prose_tells.compiled(prose_tells.REVIEW_LABELS + prose_tells.SLOP + LEGAL_RULES) + list(extra.rules)
              if not r[1].startswith(SKIP_HISTORY)]
     out: List[Hit] = []
     for path, found in copies.items():
@@ -152,5 +155,5 @@ def hits(copies: Dict[str, List[Copy]], added: Dict[str, Set[int]], extra: prose
             seen = prose_tells._unique(prose_tells.line_checks(c.text, c.text, rules, allow=extra.allow))
             for rule, text in seen:
                 f = prose_tells._finding(extra, c.line, rule, text)
-                out.append(Hit(path, f.line, f.rule, f.text, f.fix))
+                out.append(Hit(path, f.line, f.rule, f.text, LEGAL_FIX if rule.startswith("legalese") else f.fix))
     return out

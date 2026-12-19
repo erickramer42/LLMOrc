@@ -131,7 +131,8 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
              env: Optional[dict] = None, check: Callable = precheck.check,
              test_paths: Tuple[str, ...] = (), generated: Optional[dict] = None,
              checks: Optional[List[dict]] = None, extra: Optional[Callable] = None,
-             ui_sources: Optional[List[dict]] = None) -> Tuple[int, List[str]]:
+             ui_sources: Optional[List[dict]] = None,
+             ui_flows: Optional[List[dict]] = None) -> Tuple[int, List[str]]:
     """(exit status, output): the cheap checks block, clang-tidy that cannot run is skipped; `extra(repo, spec,
     results)` adds a project's own results to each range's."""
     code, out = run(["git", "--no-optional-locks", "-C", repo, "rev-parse", "--verify", "HEAD^{commit}"], repo, None)
@@ -141,7 +142,7 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
     output, status = list(notes), 0
     for spec in ranges:
         results = check(repo, spec, run, env, compile_db=compile_db, soft=True, test_paths=test_paths,
-                        generated=generated, checks=checks, ui_sources=ui_sources)
+                        generated=generated, checks=checks, ui_sources=ui_sources, ui_flows=ui_flows)
         results += extra(repo, spec, results) if extra else []
         output += precheck.describe(results)
         status = 1 if precheck.failed(results) else status
