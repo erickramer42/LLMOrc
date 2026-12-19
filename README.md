@@ -19,7 +19,7 @@ my C++/Qt OBD-II scan tool, on one 12 GB GPU.
 - Models are faulty parts that never decide: the board checks every
   quote, and a blocker stands only with a verbatim quote and no hedge
   ([ADR-0006](docs/decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents),
-  [adjudication.py](adjudication.py)).
+  [adjudication.py](llmorch/adjudication.py)).
 - In production: Havne's required reviewer since 2026-12-03, 272 pull
   requests and 524 posted reviews by 2026-12-16, $2.30 a worker-pool read
   ([ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)).
@@ -99,7 +99,7 @@ false-positive class has resisted every lever tried. Details:
 
 | To see | Look at |
 |---|---|
-| The judge and guardrails, and the debate protocol | [adjudication.py](adjudication.py), [debate.py](debate.py) |
+| The judge and guardrails, and the debate protocol | [adjudication.py](llmorch/adjudication.py), [debate.py](llmorch/debate.py) |
 | Testing an LLM system without a model | [tests/](tests/) |
 | Measuring the system: replay, corpus, scorers | [eval_harness/](eval_harness/) |
 | Work handed between models, pull request reviews, and no-model tools for coding agents | [tasks/](tasks/), [agent_tools/](agent_tools/) |
@@ -111,7 +111,7 @@ false-positive class has resisted every lever tried. Details:
 ## Quick start
 
 ```sh
-pip install -r requirements.txt
+pip install .
 python -m unittest discover -s tests      # no model needed
 python -m agent_tools ctest path/to/ctest.log
 

@@ -1,22 +1,22 @@
 # Usage
 
-Every command runs from the repo root, and `--help` on each is the reference for its flags. Output goes to `coach_artifacts/`, `probe_logs/`, `gold_tests/` and `mcp_records/` (git-ignored).
+Every command runs from the repo root, and `--help` on each is the reference for its flags. Output goes to `coach_artifacts/`, `probe_logs/`, `gold_tests/` and `mcp_records/` (git-ignored; the few records a doc cites are tracked).
 
 ## Setup
 
 Python 3.11+, a Bash-style shell, and for model runs
 [Ollama](https://ollama.com) with the models in `MODELS` in
-[config.py](../config.py) pulled.
+[config.py](../llmorch/config.py) pulled.
 
 ```sh
-pip install -r requirements.txt                 # core: requests
-pip install -r requirements-mcp.txt             # the MCP server
+pip install .                                   # core: requests
+pip install ".[mcp]"                           # the MCP server; ".[otel]" adds traces, ".[web]" the web API
 python -m unittest discover -s tests; python -m unittest discover -s tests_mcp   # no model needed
 python scripts/adr_check.py [--staged]          # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067); CI runs it; --staged (pre-commit) lets `Registered: pending` pass
 python scripts/docs_size.py check|count           # Markdown file and line caps and ratchet (ADR-0066); count prints files, lines, files over 300
 python scripts/docs_map.py lint|check <base> <head>|gaps [write]   # a changed command-line file touches its doc (`Docs: none (<why>)` in the pull request body waives), and each command and script is named in a doc or listed in the baseline (ADR-0153); CI runs lint and gaps
 python scripts/docs_ref.py                      # prints every command's and subcommand's help from the parsers (ADR-0153)
-pip install -r requirements-dev.txt && ruff check .   # lint, pinned ruff, rules in pyproject.toml (ADR-0099); CI runs it
+pip install ".[dev]" && ruff check .   # lint, pinned ruff, rules in pyproject.toml (ADR-0099); CI runs it
 ```
 
 | Environment | Effect |
@@ -32,7 +32,7 @@ pip install -r requirements-dev.txt && ruff check .   # lint, pinned ruff, rules
 ## Install into another repository
 
 ```sh
-pip install -r requirements-mcp.txt
+pip install ".[mcp]"
 python plugin install <repo> [--name <name>] [--client mcp-json,gemini-settings,codex-toml] [--commit] [--no-local-review] [--apply] [--adopt] [--user-attribution-off]   # --adopt rewrites an unmarked file at a plugin skill path with the marker line, listed under `adopted`; --user-attribution-off merges attribution-off into your user settings (backed up first); --apply also writes a commit-msg hook that refuses attribution trailers; its projects.json entry and drafted profile, skills and MCP entry; local by default (.git/info/exclude), --commit leaves the files showing
 python plugin check <repo>                      # the installed commands and MCP entry on a fixture, no model
 ```
@@ -61,7 +61,7 @@ python <repo>/mcp_server                                  # stdio; register this
 python -m mcp_server token add laptop --scope review      # HTTP tokens: add, list, revoke; --tenant
 python -m mcp_server --http                               # 127.0.0.1:8765/mcp; non-loopback needs --certfile/--keyfile
 LLMORCH_WORKER_ID=a python <repo>/mcp_server              # servers on one records directory share its jobs; without the id each takes a free worker slot, so a restart resumes its jobs at once
-docker compose up -d                                      # server and Ollama; --profile tracing adds Jaeger
+docker compose -f deploy/compose.yaml up -d                 # server and Ollama; --profile tracing adds Jaeger
 python -m mcp_server.tracing_prs havne --console          # demo: the latest reviewed head as a trace; --pr, --head, --new; LLMORCH_OTEL=otlp sends it to Jaeger (without docker: the all-in-one binary, OTLP http on 4318, UI on 16686, and OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318)
 ```
 
@@ -74,7 +74,7 @@ Limits, scopes, tenants and the audit log are in [ADR-0004](decisions/mcp-server
 
 ## Task board
 
-Copy `projects.example.json` to `projects.json` (git-ignored); it names each project's root, rules, `github`, `worktrees`, `pool`, `pair`, `notify`, the claim leases, `pool.stale_minutes` ([ADR-0096](decisions/task-board-claims.md#adr-0096-the-reader-queue-moves-with-no-session-online)), `split` and the review lists ([ADR-0006](decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents), [ADR-0022](decisions/task-board-claims.md#adr-0022-claim-lease-one-claim-per-worker-the-pool-as-fallback)). A local MCP client works as `stdio-<id>`, or as `stdio-<worker>` when the task tools pass `worker`, and a pattern `stdio` matches both ([ADR-0029](decisions/task-board-claims.md#adr-0029-a-worker-name-per-local-client)). `new_worker_name` returns a fresh `stdio-<id>` to pass as `worker` ([ADR-0030](decisions/task-board-claims.md#adr-0030-a-new-worker-name-tool)). With `split`, a claim by a worker it names splits a pull request read past its size line into parts of a few files each ([ADR-0025](decisions/task-board-splits.md#adr-0025-split-reads-for-a-worker-that-reads-large-diffs-in-part)). A pull request over the size cap whose lines mostly move is read by its unmatched lines unless `"moves": false` ([ADR-0102](decisions/task-board-splits.md#adr-0102-a-mostly-moved-pull-request-is-read-by-its-unmatched-lines)). `"index_reads": true` (off by default, the Fortieth Measurement's F1 and F4 in [ADR-0002](decisions/measurements-37-47.md#m-40-do-deterministic-context-claim-checks-and-demonstrated-blockers-fix-the-pull-request-reads)) gives each pull request read the definitions and callers of the names its changed hunks call or define, from the symbol index, as files it may quote (24 at most, listed by name under `index_context` in the claim), and splits a read by connection: hunks that call each other share a part of at most 400 changed lines. `"tribunal_shadow": true` (off by default, [ADR-0056](decisions/pr-reviews.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)) has pr-watch post a copy of each pull request read whose diff passes the debate's input check, held for `tribunal*` as `shadow-pr-<n>`, outside the review. `"shadow_readers": ["tribunal*", "stdio*"]` takes its place and posts one copy per worker pattern, withdrawn when the pull request moves on.
+Copy `examples/projects.example.json` to `projects.json` (git-ignored); it names each project's root, rules, `github`, `worktrees`, `pool`, `pair`, `notify`, the claim leases, `pool.stale_minutes` ([ADR-0096](decisions/task-board-claims.md#adr-0096-the-reader-queue-moves-with-no-session-online)), `split` and the review lists ([ADR-0006](decisions/task-board.md#adr-0006-a-task-board-for-work-between-agents), [ADR-0022](decisions/task-board-claims.md#adr-0022-claim-lease-one-claim-per-worker-the-pool-as-fallback)). A local MCP client works as `stdio-<id>`, or as `stdio-<worker>` when the task tools pass `worker`, and a pattern `stdio` matches both ([ADR-0029](decisions/task-board-claims.md#adr-0029-a-worker-name-per-local-client)). `new_worker_name` returns a fresh `stdio-<id>` to pass as `worker` ([ADR-0030](decisions/task-board-claims.md#adr-0030-a-new-worker-name-tool)). With `split`, a claim by a worker it names splits a pull request read past its size line into parts of a few files each ([ADR-0025](decisions/task-board-splits.md#adr-0025-split-reads-for-a-worker-that-reads-large-diffs-in-part)). A pull request over the size cap whose lines mostly move is read by its unmatched lines unless `"moves": false` ([ADR-0102](decisions/task-board-splits.md#adr-0102-a-mostly-moved-pull-request-is-read-by-its-unmatched-lines)). `"index_reads": true` (off by default, the Fortieth Measurement's F1 and F4 in [ADR-0002](decisions/measurements-37-47.md#m-40-do-deterministic-context-claim-checks-and-demonstrated-blockers-fix-the-pull-request-reads)) gives each pull request read the definitions and callers of the names its changed hunks call or define, from the symbol index, as files it may quote (24 at most, listed by name under `index_context` in the claim), and splits a read by connection: hunks that call each other share a part of at most 400 changed lines. `"tribunal_shadow": true` (off by default, [ADR-0056](decisions/pr-reviews.md#adr-0056-pr-watch-posts-shadow-copies-of-pull-request-reads-for-the-tribunal)) has pr-watch post a copy of each pull request read whose diff passes the debate's input check, held for `tribunal*` as `shadow-pr-<n>`, outside the review. `"shadow_readers": ["tribunal*", "stdio*"]` takes its place and posts one copy per worker pattern, withdrawn when the pull request moves on.
 
 ```sh
 python -m tasks submit --project <name> --kind large_diff_read --commit <sha> --base <sha> [--workers <pattern>]

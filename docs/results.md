@@ -253,8 +253,8 @@ give no flag. 2026-12-14
 
 ## Evidence and reproduction
 
-- **Records:** `coach_artifacts/` holds every debate and measurement
-  record, named `<kind>_<UTC date>_<time>_<hash>.json` (`measurement_round1_*`,
+- **Records:** `coach_artifacts/` holds each debate and measurement
+  record (git-ignored; the ones a doc cites are tracked), named `<kind>_<UTC date>_<time>_<hash>.json` (`measurement_round1_*`,
   `measurement_round2_*`, `measurement_repair_*`, `measurement_engineer_*`)
   and stamped with its prompt version, judge version and prompt fingerprint,
   so a rerun can be matched to the original. A measurement's entry gives its

@@ -29,7 +29,7 @@ and `JUDGE_VERSION`.
 **Projects.** A git-ignored `projects.json` names each project: its root, its rule
 folder (files whose `paths:` frontmatter says what they cover), the files every task
 lists (`always`), its denylist, its `worktrees` folder and its `pool`, `split`,
-`pair` and `tribunal_shadow` entries; `projects.example.json` shows the shape. A
+`pair` and `tribunal_shadow` entries; `examples/projects.example.json` shows the shape. A
 task lists the files its findings cite, the project's always files and the rules
 whose globs match a listed file. `python -m tasks rules` and `rules_for_paths`
 return each rule file matching the given paths, and the paths no rule covers; they

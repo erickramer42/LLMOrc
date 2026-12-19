@@ -14,13 +14,13 @@ reviews are jobs, and the core keeps its standard-library-plus-`requests`
 dependencies.
 
 - **SDK.** The official `mcp` package, pinned exactly (2.3.0) in
-  `requirements-mcp.txt`: the 2.x line speaks specification revision
+  the `mcp` extra of `pyproject.toml`: the 2.x line speaks specification revision
   2026-07-28 and renamed APIs between minors, so an upgrade is a deliberate
   change with its test run. It stays out of the core for its dependency
   weight.
 - **One-way boundary.** `mcp_server/` imports the core; no core module imports
   `mcp` or `mcp_server`, and a test checks it in a subprocess.
-  `requirements-mcp.txt` includes the core's file and adds the pin. The folder
+  The `mcp` extra adds the pin to the core's one dependency. The folder
   is not named `mcp/`, which would shadow the SDK. Server tests live in
   `tests_mcp/`; CI runs `tests/` with the core's requirements only, then both
   folders with both files. Nothing is skipped for a missing package.
@@ -195,7 +195,7 @@ The model counts come from the finished record's telemetry, so they match it.
 Refused input (`INPUT_TOO_LARGE`, `NO_INPUT`) counts as a done review with
 that verdict.
 
-- **Tracing.** Optional (`requirements-otel.txt`, OpenTelemetry 1.45.3), off
+- **Tracing.** Optional (the `otel` extra, OpenTelemetry 1.45.3), off
   unless `LLMORCH_OTEL` is `otlp` or `console`. One trace per job: a `review`
   span with the record id, request id, caller, tenant, state and verdict; a
   span per round; a span per agent call with the model, provider, attempts
