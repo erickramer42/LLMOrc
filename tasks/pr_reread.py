@@ -83,7 +83,7 @@ def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: P
     """pr-watch's step for a head whose review is not an approval: settle the
     latest re-read, or post one for the author's new replies, or None when
     neither applies."""
-    if record["review"]["event"] not in (pr_review.COMMENT, pr_review.REQUEST_CHANGES):
+    if record["review"]["event"] not in (pr_review.COMMENT, pr_review.REQUEST_CHANGES) or not record.get("task_id"):
         return None
     rereads = record.setdefault("rereads", [])
     if rereads and not rereads[-1].get("settled"):
