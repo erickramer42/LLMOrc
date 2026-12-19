@@ -4,16 +4,27 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 from agent_tools import owner, prune
 from tasks import stop_writes
 
 FOLDER = Path(".claude") / "worktrees"
+RMTREE_HANDLER = "onexc" if sys.version_info >= (3, 12) else "onerror"
+
+
+def _junction(path: str) -> bool:
+    if hasattr(os.path, "isjunction"):
+        return os.path.isjunction(path)
+    try:
+        return bool(getattr(os.lstat(path), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    except OSError:
+        return False
 
 
 def _is_link(path: str) -> bool:
-    return os.path.islink(path) or os.path.isjunction(path)
+    return os.path.islink(path) or _junction(path)
 
 
 def _entries(path) -> list[os.DirEntry]:
@@ -103,7 +114,7 @@ def _writable(func, path, _):
 
 def _unlink(path: str) -> None:
     """Removes a file or a link as itself, never its target."""
-    if os.path.isjunction(path):
+    if _junction(path):
         os.rmdir(path)
         return
     try:
@@ -134,7 +145,7 @@ def _remove(item, root: Path, run) -> str:
         _unlink(entry.path)
     os.rmdir(path)
     for found in builds:
-        shutil.rmtree(found, onerror=_writable)
+        shutil.rmtree(found, **{RMTREE_HANDLER: _writable})
     return f"removed orphan {item.name} and {len(builds)} build tree{'s' * (len(builds) != 1)}"
 
 
