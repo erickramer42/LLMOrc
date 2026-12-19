@@ -39,7 +39,7 @@ class HealthCase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.records = Path(self.tmp.name) / "mcp_records"
         self.projects = Path(self.tmp.name) / "projects.json"
-        self.entry = {"root": ".", "github": "o/demo", "pool": POOL, "tribunal_task": "t"}
+        self.entry = {"root": ".", "github": "o/demo", "pool": POOL, "tribunal_task": "t", "watch_task": "llmorch pr-watch demo"}
         self.write_projects()
         self.up = True
         self.fresh()
@@ -112,6 +112,24 @@ class VerdictTests(HealthCase):
                 self.assertIn(file, one.file)
                 self.assertIn(fix, one.fix)
                 self.assertEqual(health_report.describe(report)[-1], f"{level}: 1 problem")
+
+    def test_a_project_with_no_pr_watch_shows_the_row_off_not_failed(self):
+        health_file = self.records / "pr_watch" / "demo.health.json"
+        cases = [("configured, no pass yet", True, False, "absent", {("FAIL", "pr-watch")}),
+                 ("not configured, never run", False, False, "off", set()),
+                 ("not configured, has run", False, True, "ok", set())]
+        for label, configured, ran, state, problems in cases:
+            with self.subTest(label):
+                self.fresh()
+                if not ran:
+                    health_file.unlink()
+                self.entry.pop("watch_task", None)
+                if configured:
+                    self.entry["watch_task"] = "llmorch pr-watch demo"
+                self.write_projects()
+                row = next(r for r in self.report().rows if r.service == "pr-watch")
+                self.assertEqual(row.state, state)
+                self.assertEqual({p for p in self.found() if p[1] == "pr-watch"}, problems)
 
     def test_a_webhook_child_that_is_down_is_a_warn_naming_it(self):
         put(self.records / "pr_watch" / "demo.webhook_service.json", {"supervisor": ago(0.5), "children": {

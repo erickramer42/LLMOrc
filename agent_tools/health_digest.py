@@ -1,0 +1,191 @@
+"""One digest of every project's health, sent to one session inbox only when a verdict or problem set changes, with each service's restart path checked (ADR-0155)."""
+
+import csv
+import io
+import json
+import os
+import re
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+from agent_tools import health, health_report
+from agent_tools.health import FAIL, OK, WARN, Problem
+from tasks import pipe_inbox, pr_notify, stop_writes
+from tasks.projects import ProjectError
+
+STATE_NAME = "health_digest.json"
+HOST = "host"
+GLOBAL = (health.KEEPER, health.MCP)
+PREFIX = "llmorch "
+PER_ENTRY = 6
+TASKS = {
+    health.PR_WATCH: ("pr-watch {p}",),
+    health.POOL: ("worker-pool {p}",),
+    health.TRIBUNAL: ("tribunal-worker {p}",),
+    health.CI_WATCH: ("ci-watch {p}",),
+    health.WEBHOOK: ("gh-webhook {p}", "gh-webhook-repeat {p}"),
+    health.KEEPER: ("lumo-keeper",),
+    health.MCP: ("mcp-http",),
+}
+FIX = {
+    health.WEBHOOK: "python scripts/run_tasks.py gh-webhook-service --project {p} --install --apply",
+    health.KEEPER: "python -m tasks services-install --apply",
+    health.MCP: "python -m tasks services-install --apply",
+}
+FIX_DEFAULT = "register the schtasks line for it in docs/usage.md (Scheduled tasks)"
+
+
+@dataclass
+class Entry:
+    name: str
+    problems: List[Problem]
+
+    @property
+    def verdict(self) -> str:
+        levels = {p.level for p in self.problems}
+        return FAIL if FAIL in levels else WARN if WARN in levels else OK
+
+    @property
+    def keys(self) -> List[str]:
+        return sorted({fingerprint(p) for p in self.problems})
+
+
+def fingerprint(problem: Problem) -> str:
+    """The problem with its numbers (ages, counts, ids) blanked, so a growing age is not a change."""
+    return f"{problem.level} {problem.where} {re.sub(r'[0-9]+', '#', problem.text)}"
+
+
+def registered_tasks(run: Callable = subprocess.run) -> Optional[set]:
+    """The lower-cased names of the registered scheduled tasks, or None when they cannot be listed here."""
+    if os.name != "nt":
+        return None
+    try:
+        got = run(["schtasks", "/Query", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if got.returncode:
+        return None
+    return {row[0].lstrip("\\").lower() for row in csv.reader(io.StringIO(got.stdout)) if row}
+
+
+def task_names(service: str, project: str, entry: dict) -> List[str]:
+    own = entry.get({health.PR_WATCH: "watch_task", health.TRIBUNAL: "tribunal_task"}.get(service, ""))
+    return [own] if isinstance(own, str) and own else [PREFIX + t.format(p=project) for t in TASKS[service]]
+
+
+def restart_problems(project: str, entry: dict, report: health.Report, registered: Optional[set]) -> List[Problem]:
+    """A WARN for each running service that no registered scheduled task starts again; nothing when the tasks cannot be listed."""
+    if registered is None:
+        return []
+    out = []
+    for row in report.rows:
+        if row.state == health.STATE_OFF or (row.service == health.CI_WATCH and row.state == health.STATE_IDLE):
+            continue
+        names = task_names(row.service, project, entry)
+        if any(n.lower() in registered for n in names):
+            continue
+        fix = FIX.get(row.service, FIX_DEFAULT).format(p=project)
+        out.append(Problem(WARN, row.service, f"no restart path: scheduled task {names[0]!r} is not registered",
+                           "Task Scheduler", fix))
+    return out
+
+
+def collect(records: Path, projects_file: Path, now: datetime, probe: Optional[Callable] = None,
+            registered: Optional[set] = None) -> List[Entry]:
+    """The host's entry (the keeper and mcp-http, once) then one entry per project with a github repository."""
+    projects = json.loads(Path(projects_file).read_text(encoding="utf-8"))["projects"]
+    host: Dict[str, Problem] = {}
+    out = []
+    for name, entry in projects.items():
+        if not (isinstance(entry, dict) and entry.get("github")):
+            continue
+        try:
+            report = health_report.analyze(health.build(name, records, projects_file, now, probe))
+        except (ProjectError, OSError, ValueError, KeyError) as exc:
+            out.append(Entry(name, [Problem(FAIL, "health", f"health could not be read: {exc}",
+                                            f"python -m agent_tools health --project {name}", "fix the project's entry or its records")]))
+            continue
+        found = report.problems + restart_problems(name, entry, report, registered)
+        host.update({fingerprint(p): p for p in found if p.where in GLOBAL})
+        out.append(Entry(name, [p for p in found if p.where not in GLOBAL]))
+    return [Entry(HOST, sorted(host.values(), key=lambda p: (p.level != FAIL, p.where)))] + out
+
+
+def state_path(records: Path) -> Path:
+    return Path(records) / STATE_NAME
+
+
+def read_state(records: Path) -> dict:
+    try:
+        state = json.loads(state_path(records).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def write_state(records: Path, entries: List[Entry]) -> None:
+    where = state_path(records)
+    where.parent.mkdir(parents=True, exist_ok=True)
+    tmp = where.with_suffix(".tmp")
+    tmp.write_text(json.dumps({e.name: {"verdict": e.verdict, "keys": e.keys} for e in entries}, indent=1), encoding="utf-8")
+    os.replace(tmp, where)
+
+
+def changed(entries: List[Entry], state: dict) -> List[tuple]:
+    """Each entry whose verdict or problem keys differ from the last sent state, with its old verdict; an OK entry never sent is no change."""
+    out = []
+    for e in entries:
+        old = state.get(e.name)
+        if old is None and e.verdict == OK:
+            continue
+        if old != {"verdict": e.verdict, "keys": e.keys}:
+            out.append((e, old.get("verdict", "?") if isinstance(old, dict) else "new"))
+    return out
+
+
+def message(moves: List[tuple], now: datetime) -> str:
+    lines = [f"health digest {now.strftime('%Y-%m-%d %H:%M')}"]
+    for e, was in moves:
+        n = len(e.problems)
+        lines.append(f"{e.name} {e.verdict} (was {was}): " + (f"{n} problem{'' if n == 1 else 's'}" if n else "no problems"))
+        lines += [f"  {p.level} {p.where}: {p.text} | fix: {p.fix}" for p in e.problems[:PER_ENTRY]]
+        lines += [f"  ... {n - PER_ENTRY} more: python -m agent_tools health" for _ in e.problems[PER_ENTRY:PER_ENTRY + 1]]
+    return "\n".join(lines)
+
+
+def send(projects_file: Path, to: str, text: str) -> str:
+    """Writes the text to the project's session inbox; "" when sent, else why it was not (the next run tries again)."""
+    try:
+        stop_writes.check("health digest send", to)
+        where = pipe_inbox.inbox_path(Path(projects_file), to)
+        if where is None:
+            return f"project {to!r} has no notify inbox_file"
+        inbox, why = pipe_inbox.read_inbox(where)
+        if inbox is None:
+            return why
+        pr_notify.send(inbox["socket"], pr_notify.texts(inbox["token"], [text]))
+    except stop_writes.WritesStopped as exc:
+        return str(exc)
+    except (ProjectError, OSError) as exc:
+        return f"the inbox pipe is closed ({type(exc).__name__}): {exc}"
+    return ""
+
+
+def run(records: Path, projects_file: Path, to: str, now: datetime, probe: Optional[Callable] = None,
+        registered: Optional[set] = None, dry_run: bool = False, deliver: Callable = send) -> List[str]:
+    """The lines to print: none when nothing changed, the digest once it is sent (state saved), the reason too when it was not."""
+    entries = collect(records, projects_file, now, probe, registered)
+    moves = changed(entries, read_state(records))
+    if not moves:
+        return []
+    text = message(moves, now)
+    if dry_run:
+        return [text]
+    why = deliver(projects_file, to, text)
+    if why:
+        return [f"health digest unsent: {why}", text]
+    write_state(records, entries)
+    return [text]
