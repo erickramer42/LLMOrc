@@ -160,6 +160,39 @@ class JobDigestTest(unittest.TestCase):
                 self.assertEqual(ci.digest_job(job, text, []).kind, kind)
 
 
+    def test_a_network_failure_is_infra_in_a_build_or_a_step_and_a_compile_error_stays_real(self):
+        stamp = "2026-12-18T19:59:46.0000000Z "
+        fetch = ["configure   FAIL    20 s  see D:/a/_temp/havne-logs/coverage/configure.log",
+                 "CMake Error at C:/Program Files/CMake/share/cmake-4.5/Modules/FetchContent.cmake:1933 (message):",
+                 "CMake Error at googletest-subbuild/googletest-populate-prefix/tmp/googletest-populate-gitclone.cmake:55 (message):"]
+        cases = [
+            ("infra", "Measure coverage", fetch),
+            ("real", "Measure coverage", [fetch[0], "CMake Error at CMakeLists.txt:12 (message):"]),
+            ("real", "Measure coverage", ["core/src/a.cpp(9): error C2065: 'x': undeclared identifier", fetch[2]]),
+            ("infra", "Install packages", ["E: Failed to fetch http://archive.ubuntu.com/ubuntu/pool/a.deb  403  Forbidden [IP: host 80]"]),
+            ("infra", "Install packages", ["Err:1 http://archive.ubuntu.com/ubuntu jammy InRelease", "  403  Forbidden [IP: host 80]"]),
+            ("infra", "Fetch tools", ["curl: (7) Failed to connect to github.com port 443 after 55 ms: Connection refused"]),
+            ("infra", "Fetch tools", ["fatal: unable to connect", "SSL_ERROR_SYSCALL in connection to objects.githubusercontent.com:443"]),
+            ("infra", "Fetch tools", ["The job was not acquired by Runner of type hosted even after multiple attempts"]),
+            ("other", "Fetch tools", ["error: 403 Forbidden for the signing key"]),
+        ]
+        for kind, step, body in cases:
+            with self.subTest(body=body[-1][:50]):
+                job = {"name": "j", "id": 1, "status": "completed", "conclusion": "failure",
+                       "steps": [{"name": step, "conclusion": "failure"}]}
+                lines = ["##[group]Run ./ci.sh", "##[endgroup]", *body, "##[error]Process completed with exit code 1."]
+                text = "\n".join(stamp + x for x in lines)
+                self.assertEqual(ci.digest_job(job, text, []).kind, kind)
+
+    def test_a_failed_job_that_ran_no_step_is_infra_without_a_log(self):
+        for steps, kind in [([], "infra"), (None, "other"), ([{"name": "Build", "conclusion": "failure"}], "other")]:
+            with self.subTest(steps=steps):
+                job = {"name": "j", "id": 1, "status": "completed", "conclusion": "failure"}
+                if steps is not None:
+                    job["steps"] = steps
+                self.assertEqual(ci.read_kind(job, None, []), kind)
+
+
 class ReportTest(unittest.TestCase):
     def setUp(self):
         self.runs = json.loads(fixture("runs_86.json"))

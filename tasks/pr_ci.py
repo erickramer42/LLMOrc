@@ -320,7 +320,7 @@ def send_copies(fallback: Optional[Path], copies: List[str]) -> Tuple[List[str],
 
 
 def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], now: datetime,
-            reran: Dict[str, int], save: Callable[[], None], told: Optional[Dict[str, int]] = None,
+            reran: "infra_rerun.Reran", told: Optional[Dict[str, int]] = None,
             pending: Optional[Dict[int, str]] = None) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
     """Each waiter kept, each (waiter, text) to send and each line to log. A
     failed run whose jobs were all canceled is told once as not judged and
@@ -339,7 +339,7 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             keep.append(w)
             continue
         if verdict == RED and (infra_rerun.waiting(reran, chosen)
-                               or infra_rerun.try_rerun(gh, reran, chosen, save)):
+                               or infra_rerun.try_rerun(gh, reran, chosen, now)):
             keep.append(w)
             continue
         try:
@@ -403,11 +403,10 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
                 branches[branch] = _runs(gh, branch, cache)
             except TaskError as exc:
                 lines.append(f"error: ci: runs of {branch}: {exc}")
-        reran = {str(k): int(v) for k, v in (state.get("reran") or {}).items()}
+        reran = infra_rerun.Reran(_file(board, project, "reran.json"), state.get("reran"))
         told = {str(k): 1 for k in (state.get("told") or [])}
         told_now: Dict[int, str] = {}
-        keep, outbox, settled = _settle(gh, waiters, branches, now(), reran, lambda: write_file(
-            state_file, json.dumps({**state, "reran": reran}, indent=2)), told, told_now)
+        keep, outbox, settled = _settle(gh, waiters, branches, now(), reran, told, told_now)
         made: List[str] = []
         sent, unsent, why = deliver(outbox, fallback, made, lane_route.inbox_of(board, project))
         copies, copy_why = send_copies(fallback, pending + made)
@@ -421,6 +420,6 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
         write_file(where, "".join(json.dumps(w, separators=(",", ":")) + "\n"
                               for w in kept) + tail)
         write_file(state_file, json.dumps({"branches": cache, "unsent": why or None,
-                                           "copies": copies, "reran": reran,
+                                           "copies": copies,
                                            "told": list(told)[-COPIES_KEPT:]}, indent=2))
     return lines

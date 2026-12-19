@@ -182,12 +182,14 @@ def _webhook_row(board: Board, project: str, now: datetime, period: float) -> Ro
         return Row(WEBHOOK, STATE_ABSENT, period=period, detail=f"{path.name} is missing")
     beat = _when(state.get("supervisor"))
     down = sorted(k for k, v in (state.get("children") or {}).items() if v.get("state") != "up")
-    problem = gh_webhook_service.forwarder_problem(board, project, now, period)
+    flap = gh_webhook_service.forwarder_flap(board, project, now)
+    found = [x for x in (gh_webhook_service.forwarder_problem(board, project, now, period), flap,
+                         gh_webhook_service.code_stale(board, project)) if x]
     stale = beat is None or (_age(now, beat) or 0) > period
-    result = "down: " + ", ".join(down) if down else "up"
+    result = "down: " + ", ".join(down) if down else "restarting" if flap else "up"
     kids = state.get("children") or {}
     named = "; ".join(f"{k} down, {kids[k].get('restarts', 0)} restarts, last exit {kids[k].get('last_exit')}" for k in down)
-    return Row(WEBHOOK, STATE_STALE if stale or problem or down else STATE_OK, beat, result, period, problem or named)
+    return Row(WEBHOOK, STATE_STALE if stale or found or down else STATE_OK, beat, result, period, "; ".join(found) or named)
 
 
 def _tribunal_row(board: Board, project: str, now: datetime, period: float) -> Row:
