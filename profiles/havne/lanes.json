@@ -141,6 +141,10 @@
       "paths": [
         "^(core|cli|app|surrogate)/.+\\.(c|cc|cpp|h|hpp)$"
       ],
+      "mutate_paths": [
+        "^(core/src/.+\\.(c|cc|cpp|h|hpp)|cli/operation_run\\.cpp|cli/write_.+\\.(cpp|h))$"
+      ],
+      "mutate_stop_after": 1800,
       "queue": "linux",
       "src_env": "HAVNE_WSL_SRC",
       "jobs": 4,
@@ -173,6 +177,7 @@
   },
   "turn": {
     "min_free_gb": 10,
+    "min_free_wait_s": 900,
     "queues": {
       "verify": {
         "build": [

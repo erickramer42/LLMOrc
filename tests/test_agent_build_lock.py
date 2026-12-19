@@ -267,10 +267,22 @@ class MemoryTests(BuildCase):
         slot.take(False, "c", self.said.append)
         self.assertEqual(locked, [True, True])
         self.assertEqual(self.said, ["turn: waiting for memory (1.0 GB free, 6 needed; biggest holder: "
-                                     "ollama qwen3:14b 11 GB)"])
+                                     "ollama qwen3:14b 11 GB)",
+                                     "turn: memory freed after 0 s (9.0 GB free); resuming: c"])
         self.assertTrue((self.root / "build.lock").is_dir())
 
-    def test_a_build_waits_for_memory_no_longer_than_the_cap_then_builds_with_a_warning_line(self):
+    def test_a_build_that_waited_for_memory_says_one_resume_line_with_its_command(self):
+        frees = [1.0, 1.0, 9.0]
+        slot = self.build(sleep=lambda _: None, floor=6.0, free_gb=lambda: frees.pop(0), biggest=lambda: "x")
+        slot.take(False, "cmake --build .", self.said.append)
+        self.assertEqual(len(self.said), 2)
+        self.assertRegex(self.said[1], r"^turn: memory freed after \d+ s \(9\.0 GB free\); resuming: cmake --build \.$")
+
+    def test_a_build_that_never_waited_says_no_resume_line(self):
+        self.build(floor=6.0, free_gb=lambda: 9.0).take(False, "c", self.said.append)
+        self.assertEqual(self.said, [])
+
+    def test_a_build_past_the_memory_bound_is_refused_naming_the_holder_and_the_free_memory_and_gives_up_the_slot(self):
         now = [1000.0]
 
         def sleep(_):
@@ -278,11 +290,13 @@ class MemoryTests(BuildCase):
 
         slot = self.build(sleep=sleep, floor=6.0, clock=lambda: now[0], free_gb=lambda: 1.5, biggest=lambda: "java 8.0 GB")
         slot.max_wait_s = 600.0
-        slot.take(False, "c", self.said.append)
-        self.assertEqual(self.said, [
-            "turn: waiting for memory (1.5 GB free, 6 needed; biggest holder: java 8.0 GB)",
-            "turn: memory still low after 600 s (1.5 GB free, 6 needed; biggest holder: java 8.0 GB); building anyway"])
-        self.assertTrue((self.root / "build.lock").is_dir())
+        with self.assertRaisesRegex(build_lock.LowMemory, r"still low after 600 s \(1\.5 GB free, 6 needed; "
+                                                          r"biggest holder: java 8\.0 GB\)"):
+            with slot.held(False, "c", self.said.append):
+                self.fail("the build must not start")
+        self.assertEqual(self.said, ["turn: waiting for memory (1.5 GB free, 6 needed; biggest holder: java 8.0 GB)"])
+        self.assertFalse((self.root / "build.lock").exists())
+        self.assertIsInstance(build_lock.LowMemory("x"), turn.TurnError)
 
     def test_a_whole_run_waits_for_memory_before_it_takes_the_test_lock(self):
         frees, seen = [1.0, 9.0], []

@@ -292,6 +292,6 @@ def main(args, project) -> int:
     """The command, the project found by `project(name)`; 2 with the reason when it or the checkout cannot be read."""
     try:
         return command(args, project(args.project))
-    except (PrecheckError, lane_config.LaneConfigError, OSError) as exc:
+    except (PrecheckError, turn.TurnError, lane_config.LaneConfigError, OSError) as exc:
         print(f"cannot pre-land: {exc}", file=sys.stderr)
         return 2
