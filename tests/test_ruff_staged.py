@@ -19,8 +19,8 @@ class RuffStagedTests(unittest.TestCase):
         out = "a.py\nREADME.md\ntests/b.py\nscripts/x.sh\n"
         self.assertEqual(ruff_staged.staged_python(out), ["a.py", "tests/b.py"])
 
-    def test_pin_is_read_from_the_dev_requirements(self):
-        text = (ROOT / "requirements-dev.txt").read_text(encoding="utf-8")
+    def test_pin_is_read_from_the_dev_extra(self):
+        text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertRegex(ruff_staged.pinned(text), r"^\d+\.\d+\.\d+$")
         self.assertIsNone(ruff_staged.pinned("pytest==1\n"))
 
@@ -28,7 +28,7 @@ class RuffStagedTests(unittest.TestCase):
         calls = []
         rc, msg = ruff_staged.check(["a.py"], None, "0.17.7", lambda f: calls.append(f))
         self.assertEqual(rc, 1)
-        self.assertIn("pip install -r requirements-dev.txt", msg)
+        self.assertIn("pip install .[dev]", msg)
         self.assertEqual(calls, [])
 
     def test_version_mismatch_refuses_with_the_install_line(self):
@@ -36,7 +36,7 @@ class RuffStagedTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("0.1.0", msg)
         self.assertIn("0.17.7", msg)
-        self.assertIn("pip install -r requirements-dev.txt", msg)
+        self.assertIn("pip install .[dev]", msg)
 
     def test_a_hit_prints_ruffs_output_and_the_fix_line(self):
         run = lambda files: result(1, "a.py:1:1: F401 unused import\n")

@@ -15,8 +15,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN apt-get update && apt-get install -y --no-install-recommends git     && rm -rf /var/lib/apt/lists/*     && useradd --create-home --uid 10001 llmorch && mkdir -p /data && chown llmorch /data
 WORKDIR /app
-COPY requirements.txt requirements-mcp.txt requirements-otel.txt requirements-web.txt ./
-RUN pip install --no-cache-dir -r requirements-otel.txt -r requirements-web.txt
+COPY pyproject.toml ./
+RUN pip install --no-cache-dir ".[otel,web]"
 COPY --chown=llmorch . .
 COPY --from=dashboard --chown=llmorch /web/dist web/dist
 

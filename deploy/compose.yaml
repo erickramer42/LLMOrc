@@ -12,7 +12,9 @@ services:
               capabilities: [gpu]
 
   llmorch:
-    build: .
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
     depends_on:
       - ollama
     environment:
