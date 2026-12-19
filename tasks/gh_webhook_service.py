@@ -36,6 +36,7 @@ TR_MAX = 261
 REPO = Path(__file__).resolve().parent.parent
 RUN_TASKS = REPO / "scripts" / "run_tasks.py"
 CODE_GLOB = "tasks/gh_webhook*.py"
+SETTLE = 60
 FLAP_MINUTES = 30
 FLAP_EXITS = 2
 EXIT_LINE = re.compile(r"^(\S+) exit forwarder code (\S+) after (\d+)s")
@@ -130,18 +131,21 @@ def forwarder_pids(listing: str, repo: str, own: int) -> List[int]:
 
 class Supervisor:
     """Starts each child, restarts one that exits after a delay that doubles while it keeps
-    exiting soon, logs every start and exit, and keeps a state file the health check reads."""
+    exiting soon, logs every start and exit, and keeps a state file the health check reads;
+    run returns when a module it loaded has changed on disk and sat unchanged SETTLE seconds
+    with no delivery in hand, so the repeating task starts it on the new code (ADR-0120)."""
 
     def __init__(self, children: List[Child], state: Path, log: Path, redact: List[str],
                  popen: Callable = subprocess.Popen,
                  now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
                  job: Optional[Callable[[object], None]] = None,
-                 run: Callable = subprocess.run):
+                 run: Callable = subprocess.run, busy: Optional[Path] = None, repo: Optional[Path] = None):
         self.children, self.state, self.log, self.redact = children, state, log, redact
         self.popen, self.now, self.job, self.sh = popen, now, job, run
+        self.busy, self.repo = busy, repo
         self.beat: Optional[datetime] = None
         self.began = self.now()
-        self.code = loaded_code()
+        self.code = loaded_code(repo)
 
     def _say(self, now: datetime, line: str) -> None:
         for text in self.redact:
@@ -296,11 +300,26 @@ class Supervisor:
             child.proc = None
         self.state.unlink(missing_ok=True)
 
+    def outdated(self) -> Optional[str]:
+        """The file whose change ends this run, else None: a loaded module is newer than the code loaded, its newest mtime is SETTLE seconds old (an edit under way keeps it fresh), and the listener holds no delivery."""
+        changed = loaded_code_changed({"code": self.code}, self.repo)
+        if changed is None or (self.now() - changed[0]).total_seconds() < SETTLE:
+            return None
+        listener = next((c for c in self.children if c.name == LISTENER), None)
+        if listener is not None and listener.proc is not None and self.busy is not None and self.busy.exists():
+            return None
+        return changed[1]
+
     def run(self, sleep: Callable[[float], None] = time.sleep) -> None:
         try:
             self.end_orphans()
             while True:
                 self.step()
+                name = self.outdated()
+                if name:
+                    self._say(self.now(), f"restart: {name} changed on disk after this supervisor loaded it; "
+                                          f"stopping so the repeating task starts it on the new code")
+                    break
                 sleep(1.0)
         except KeyboardInterrupt:
             pass
@@ -344,7 +363,8 @@ def serve(board: Board, project: str, port: int) -> int:
             print(json.dumps({"supervising": proj.github, "port": port, "log": str(log_path(board, project))}),
                   flush=True)
             Supervisor(children(board, project, proj.github, port, key, gh), state_path(board, project),
-                       log_path(board, project), [key, token] if token else [key], job=_job()).run()
+                       log_path(board, project), [key, token] if token else [key], job=_job(),
+                       busy=gh_webhook.busy_path(board, project)).run()
     except pr_service.Busy as exc:
         print(json.dumps({"skipped": str(exc)}))
     return 0
