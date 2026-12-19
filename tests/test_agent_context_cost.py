@@ -110,6 +110,20 @@ class SkillsCase(CostCase):
         self.assertIsNone(self.roles(config)["lane"]["sources"][0]["bytes"])
 
 
+class RulesCase(CostCase):
+    def test_only_a_rule_without_paths_loads_at_start(self):
+        self.put("r/always.md", size=50)
+        self.put("r/scoped.md", "---\npaths:\n  - 'src/**'\n---\n" + "x" * 500)
+        config = {"roles": {"lane": [{"name": "rules", "kind": "rules", "glob": "r/*.md"}]}}
+        lane = self.roles(config)["lane"]
+        self.assertEqual(lane["total"]["bytes"], 50)
+        self.assertEqual(lane["sources"][0]["name"], "rules (1 of 2 load at start, the rest are path-scoped)")
+
+    def test_a_glob_that_matches_nothing_is_unread(self):
+        config = {"roles": {"lane": [{"name": "rules", "kind": "rules", "glob": "none/*.md"}]}}
+        self.assertEqual(self.run_cost(config)[0], 1)
+
+
 class CommandCase(CostCase):
     def test_a_command_costs_its_stdout_and_a_failure_is_unread(self):
         py = sys.executable

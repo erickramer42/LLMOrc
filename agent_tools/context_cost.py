@@ -14,7 +14,7 @@ from agent_tools import VERSION, review
 from tasks.projects import ProjectError, load_project, projects_path
 
 BYTES_PER_TOKEN = 4
-KINDS = ("file", "skills", "command")
+KINDS = ("file", "skills", "rules", "command")
 SHARED = "shared"
 COMMAND_SECONDS = 30
 IMPORT_DEPTH = 5
@@ -74,7 +74,7 @@ def _check_source(role: str, source) -> None:
     kind, name = source.get("kind"), source["name"]
     if kind not in KINDS:
         raise ContextCostError(f'{role}/{name}: "kind" is one of {", ".join(KINDS)}')
-    key = {"file": "path", "skills": "glob", "command": "argv"}[kind]
+    key = {"file": "path", "skills": "glob", "rules": "glob", "command": "argv"}[kind]
     value = source.get(key)
     ok = (isinstance(value, list) and value and all(isinstance(v, str) for v in value)) if kind == "command" \
         else isinstance(value, str) and value.strip()
@@ -147,6 +147,12 @@ def _frontmatter(text: str) -> dict:
     return {k: " ".join(v) for k, v in fields.items()}
 
 
+def _glob(raw: str, base: Path) -> list[Path]:
+    pattern = os.path.expandvars(os.path.expanduser(raw))
+    pattern = pattern if os.path.isabs(pattern) else str(base / pattern)
+    return sorted(Path(p) for p in glob.glob(pattern, recursive=True))
+
+
 def _read_skills(source: dict, base: Path) -> list[Line]:
     pattern = os.path.expandvars(os.path.expanduser(source["glob"]))
     pattern = pattern if os.path.isabs(pattern) else str(base / pattern)
@@ -167,6 +173,22 @@ def _read_skills(source: dict, base: Path) -> list[Line]:
     return [Line(f"{source['name']} ({len(files)} skills)", total)]
 
 
+def _read_rules(source: dict, base: Path) -> list[Line]:
+    files = _glob(source["glob"], base)
+    if not files:
+        return [Line(source["name"], None, f"no file matches {source['glob']}")]
+    total, loaded = 0, 0
+    for path in files:
+        try:
+            raw = path.read_bytes()
+            scoped = "paths" in _frontmatter(raw.decode("utf-8"))
+        except (OSError, ValueError) as exc:
+            return [Line(source["name"], None, f"{path}: {exc}")]
+        if not scoped:
+            total, loaded = total + len(raw), loaded + 1
+    return [Line(f"{source['name']} ({loaded} of {len(files)} load at start, the rest are path-scoped)", total)]
+
+
 def _read_command(source: dict, base: Path) -> list[Line]:
     cwd = _expand(source["cwd"], base) if source.get("cwd") else base
     try:
@@ -181,6 +203,7 @@ def _read_command(source: dict, base: Path) -> list[Line]:
 def measure(cfg: dict, base: Path) -> dict[str, list[Line]]:
     """Each role's lines, biggest first: the shared sources, then the role's, a source read once per role."""
     reads = {"file": lambda s, seen: _read_file(s, base, seen), "skills": lambda s, seen: _read_skills(s, base),
+             "rules": lambda s, seen: _read_rules(s, base),
              "command": lambda s, seen: _read_command(s, base)}
     out = {}
     for role, sources in cfg["roles"].items():

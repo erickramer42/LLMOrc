@@ -7,12 +7,13 @@ import shlex
 import shutil
 import sys
 import tempfile
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from agent_tools import affected, mutate_changed, precheck, turn
+from agent_tools import affected, build_lock, mutate_changed, precheck, turn
 from agent_tools.parity_config import COMPARED, STEPS, Evidence
 from agent_tools.precheck import Result
 
@@ -102,10 +103,23 @@ def _judge(repo: str, base: str, head: str, section: dict, report: Path, run: pr
     return Result("diff-coverage", "pass" if code == 0 else "fail", _tail(out) if code else [_tail(out)[-1] if out.strip() else "judged"])
 
 
-def mutate_check(proj, repo: str, base: str, section: dict) -> Result:
-    """The project's mutation gate on the range's changed lines (ADR-0136): a survivor fails, an unjudged line warns."""
+def mutate_check(proj, repo: str, base: str, section: dict, head: str = "HEAD", run: precheck.Runner = precheck.run_process,
+                 free_gb: Callable[[], Optional[float]] = build_lock.system_free_gb) -> Result:
+    """The project's mutation gate on the range's changed safety-area files (ADR-0136, ADR-0142): skipped with one line
+    when none changed or free memory is under the floor, bounded by mutate_stop_after; a survivor fails, with the test to
+    add, and an unjudged line warns."""
     try:
         cfg = mutate_changed.load_config(proj)
+        files = judged_files(precheck.changed_files(run, repo, base, head), section.get("mutate_paths", section["paths"]))
+        if not files:
+            return Result("mutate", "skipped", ["no changed file in the safety area (parity.mutate_paths)"])
+        _, plan = turn.load(proj, cfg.queue)
+        free = free_gb()
+        if plan.min_free_gb > 0 and free is not None and free < plan.min_free_gb:
+            return Result("mutate", "skipped", [f"{free:.1f} GB free, {plan.min_free_gb:g} needed (turn.min_free_gb): "
+                                                f"run `python -m agent_tools mutate-changed` when memory is free"])
+        if "mutate_stop_after" in section:
+            cfg = replace(cfg, stop_after=section["mutate_stop_after"])
         work = Path(tempfile.mkdtemp(prefix="parity-mut-"))
         try:
             report = mutate_changed._run(SimpleNamespace(base=base), proj, cfg, repo, work)
@@ -115,7 +129,10 @@ def mutate_check(proj, repo: str, base: str, section: dict) -> Result:
         return Result("mutate", "warn", [f"cannot mutate: {exc}"])
     if report.rc == 0:
         return Result("mutate", "pass", [f"plan: {report.planned} lines"] if report.planned else ["plan: 0 lines"])
-    return Result("mutate", "fail" if report.rc == 1 else "warn", [mutate_changed.show(report)])
+    others = [ln for ln in mutate_changed.show(report).splitlines() if not ln.startswith("survived ")]
+    adds = [f"{s['file']}:{s['line']}: {s['mutant']} survived ({s['cases_run']} cases ran): add a test that "
+            f"fails with this change, in a suite that runs {s['file']}" for s in report.survivors]
+    return Result("mutate", "fail" if report.rc == 1 else "warn", others[:1] + adds + others[1:])
 
 
 def results(proj, repo: str, base: str, head: str, section: dict, run: precheck.Runner, mode: str, why: str,
@@ -127,7 +144,7 @@ def results(proj, repo: str, base: str, head: str, section: dict, run: precheck.
     if "coverage" in steps:
         found += coverage_checks(proj, repo, base, head, section, run)
     if "mutate" in steps:
-        found.append(mutate_check(proj, repo, base, section))
+        found.append(mutate_check(proj, repo, base, section, head, run))
     log(section, head, mode, [r for r in (prior or []) if r.name.startswith("generated-")] + found)
     note = Result("parity", "note", [f"mode {mode}" + (f": {why}" if why else "")])
     return [note] + [r._replace(status="warn", detail=[f"would fail ({mode} mode):"] + r.detail)
