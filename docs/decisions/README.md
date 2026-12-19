@@ -207,6 +207,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - A Router Picks the Reader per Class From Measured Cells, in Shadow (0128)
 - A Feature Index Is Read From a Ref by Rule, Never by a Model (0132)
 - A Weekly No-Model Cleanup Gathers a Project's Deterministic Findings Into One Branch and One Pull Request Body (0152)
+- Agent Clutter Is Tidied by Age and Owner, and Kept Out of Repository Roots (0155)
 
 ## [Review Pipeline](review-pipeline.md)
 

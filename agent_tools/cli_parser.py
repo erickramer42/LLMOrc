@@ -213,6 +213,12 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     pr.add_argument("--apply", action="store_true", help="remove each worktree and delete each branch the dry run lists")
     pr.add_argument("--branch", help="only this branch")
     pr.add_argument("--install", action="store_true", help="print the nightly scheduled task and the land hook line; registers nothing")
+    td = sub.add_parser("tidy", help="Clutter agents leave: untracked files at the repository root, idle worktrees and "
+                                     "expired out folder files, a dry run by default")
+    td.add_argument("--project", help="the projects.json project (default: the one with github)")
+    td.add_argument("--apply", action="store_true", help="remove what the dry run lists")
+    td.add_argument("--days", type=int, help="age in days for root files and idle worktrees (default: lanes.json tidy.days, else 7)")
+    td.add_argument("--force", action="store_true", help="also remove idle or merged worktrees that hold uncommitted paths; their branches stay")
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")

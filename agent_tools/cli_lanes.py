@@ -1,4 +1,4 @@
-"""The lane commands' handlers: brief, board, owner, lane-status, lanes, prune, turn and round."""
+"""The lane commands' handlers: brief, board, owner, lane-status, lanes, prune, tidy, turn and round."""
 
 import json
 import sys
@@ -21,6 +21,7 @@ from agent_tools import (
     review,
     round_digest,
     start,
+    tidy,
     turn,
 )
 from tasks.board import records_dir
@@ -131,6 +132,25 @@ def prune_command(args) -> int:
     if args.json:
         return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
     print("\n".join(lines))
+    return 1 if failed else 0
+
+
+def tidy_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        answer = tidy.plan(proj, days=args.days, force=args.force)
+        lines = tidy.describe(answer, args.apply)
+        failed = 0
+        if args.apply:
+            done, failed = tidy.apply(answer)
+            lines += done
+            prune.log(proj.name, [f"tidy {text}" for text in done])
+    except (tidy.TidyError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
+        print(f"cannot tidy: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
+    print(chr(10).join(lines))
     return 1 if failed else 0
 
 

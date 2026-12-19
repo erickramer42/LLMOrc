@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
 
-SCRIPTS = ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop")
+SCRIPTS = ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter")
 OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
 EDITS = "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit"
 SHELLS = "Bash|PowerShell"
@@ -30,7 +30,8 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool) -> List[Hook]:
     def command(script: str, extra: str = "") -> str:
         return f'python -I "{base}/plugin/hooks/{script}.py" {args}{extra}'
 
-    out = [Hook("PreToolUse", "SendMessage", "start_gate", command("start_gate"))]
+    out = [Hook("PreToolUse", "SendMessage", "start_gate", command("start_gate")),
+           Hook("PreToolUse", "Write|Bash|PowerShell", "root_clutter", command("root_clutter"))]
     if deny:
         out.append(Hook("PreToolUse", EDITS, "deny_commands", command("deny_commands")))
     out += [Hook("PostToolUse", "Edit|Write", "state_check", command("state_check", " --hook")),
