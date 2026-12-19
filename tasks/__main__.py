@@ -12,6 +12,7 @@ from llmorch.profiles import ProfileError
 from tasks import (
     board_handoff,
     dispatch,
+    escape_loop,
     gh_webhook,
     gh_webhook_service,
     keeper,
@@ -215,6 +216,10 @@ def _watch_parsers(sub) -> None:
     sc.add_argument("--escape-labels", metavar="FILE",
                     help='JSON {"escaped": [{"pr": N, "fix": sha}], "not_escaped": [...]}; only '
                     "these make an escaped count")
+    el = sub.add_parser("escape-loop", help="Nightly escape candidates and labels, weekly scorecard")
+    el.add_argument("--project", required=True)
+    el.add_argument("pass_name", choices=("nightly", "weekly"))
+    el.add_argument("--main-ref", default=pr_scorecard.MAIN_REF, metavar="REF")
 
 
 def _pool_parsers(sub) -> None:
@@ -657,6 +662,14 @@ def main(argv=None) -> int:
             print(pr_scorecard.run(board, args.project, args.since, args.json,
                                   args.main_ref, args.escape_labels))
         except (TaskError, OSError, ValueError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
+        return 0
+    if args.command == "escape-loop":
+        try:
+            run = escape_loop.nightly if args.pass_name == "nightly" else escape_loop.weekly
+            print(chr(10).join(run(board, args.project, args.main_ref)))
+        except (TaskError, ProjectError, OSError, ValueError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 1
         return 0

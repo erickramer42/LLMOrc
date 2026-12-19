@@ -269,3 +269,17 @@ A cold read flagged a change that a decision the project had already made settle
 - **Versions.** The tribunal's `prompt_version` and a hosted row's `version` gain `+decisions-dc1` when a section is sent, and the tribunal fingerprint covers the section's template; with no section they are unchanged. The shadow readers (Lumo and the local model) do not carry the decisions.
 
 Havne sets its entry to the coordination board's Owner section: `{"source": "<state folder>/coordination.md", "kind": "board"}`.
+
+## ADR-0161: The Escape Loop Runs From Two Scheduled Commands, With a Labeler Off by Default
+
+Status: Accepted
+Date: 2026-12-19
+
+Escape candidates ([ADR-0068](pr-reviews.md#adr-0068-a-scorecard-computed-from-the-stored-records)) and their hand labels needed a session to collect and write. `python -m tasks escape-loop nightly|weekly --project <name> [--main-ref REF]` runs them with none, from two scheduled tasks printed in docs/usage.md and registered by hand.
+
+- **Nightly** fetches the main ref, finds the candidates of every pull request the pool approved, and merges new pairs into `<board>/../escape_loop/<project>.candidates.json`: one row per pull request and fix with its paths, first-seen time and label. A stored pair keeps its first-seen time and label, so a second pass over the same history changes no byte. It then writes `<project>.labels.json`, the file `--escape-labels` reads, from the rows labeled `escaped` or `not_escaped`; `unclear` stays unlabeled.
+- **Weekly** writes the scorecard with those labels to `<project>.scorecard-<Monday>.json`, one file per local week, rewritten by a rerun in the same week.
+- **The alert** is one inbox line per escaped row through the project's `notify` entry, `#N escaped review: fix <sha> | labeled by <route> | <reason>`, once per pair (`pr_notify.note`'s key store). A hand label in the candidates file alerts the same way, with the labeler off.
+- **The labeler** is `escape_loop.label` in the project's `projects.json` entry: `{"on": false, "routes": ["lumo", "hosted"], "lumo_command": [...]}`. With no entry or `on` false no runner is built and no model is called. When on, an unlabeled candidate (at most 5 per pass) is read blind: the pull request's diff (first parent to merge), the fix's subject and diff, as data, never the pool's review. Routes are tried in order and the first well-formed answer wins; a route with no command, that raises or answers badly passes to the next. `lumo_command` and `LLMORCH_HOSTED_CHECK_COMMAND` (the hosted route) are headless CLIs that take `{system_file}` and answer one JSON object `{"verdict": escaped|not_escaped|unclear, "reason": ...}` on stdout. A candidate no route answers stays unlabeled and is tried the next night. The hosted route is paid, so it is last and is reached only when the setting names it.
+- **A label is a model's call, not a fact.** Its row keeps the route, the reason and `el1`; the scorecard's escape count is as good as that label, and a hand edit of the row wins because a labeled row is never relabeled.
+- **No version bump.** The labeler's text is new and used by no review; no pipeline prompt, judge or pack changes.

@@ -101,6 +101,7 @@ python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post 
 python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files, or a head the approval carries to across a merge of main or a rebase (ADR-0095)
 python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on; an approved head with no auto-merge set is the owner's (ADR-0034); a failed check also red on main is labeled main's (ADR-0082)
 python -m tasks pr-scorecard --project <name> [--since YYYY-MM-DD] [--json] [--main-ref REF] [--escape-labels FILE]   # posted reviews, blockers and how they ended, cost, waits, lapsed reads, and later fix commits that touch an approved pull request's lines (fetches origin/<branch> first; candidates; escapes only from the labels file, labeled per pull request and fix)
+python -m tasks escape-loop nightly|weekly --project <name> [--main-ref REF]   # nightly: store new escape candidates, label them when the project's escape_loop.label is on, tell the inbox each escape; weekly: write the scorecard to records (ADR-0161)
 python -m tasks pr-watch-health --project <name>             # exit 1 with the problems; ends and reruns a stalled `watch_task`, or a pass silent past --silent-minutes, once (ADR-0013, ADR-0106)
 python -m tasks pr-review --project <name> --pr <n> --refuted "N=how" | --confirmed "N=how" | --comment "reason" | --read-in-full all --how "..."
 python -m tasks pr-hand-check-blocker --project <name> --pr <n> --head <sha> --finding N --confirm|--refute --reason "..." --quote "<code>" [--file F]   # a blocker pr-watch holds, checked by hand; pr-hand-check-waiting --project <name> lists them
@@ -178,16 +179,13 @@ Scheduled tasks on Windows (from `cmd.exe`; wrap the command in
 `conhost.exe --headless` to hide the window):
 
 ```bat
-schtasks /Create /TN "llmorch pr-watch <name>" /SC MINUTE /MO 5 /RU %USERNAME% /RP * /F ^
-  /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" pr-watch-service --project <name> --drafts"
-schtasks /Create /TN "llmorch worker-pool <name>" /SC MINUTE /MO 2 /F ^
-  /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" worker-pool --project <name>"
-schtasks /Create /TN "llmorch merge-review <name>" /SC DAILY /ST 02:30 /F ^
-  /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" merge-review --project <name>"
-schtasks /Create /TN "llmorch ci-watch <name>" /SC MINUTE /MO 1 /F ^
-  /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" ci-watch --project <name>"
-schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F ^
-  /TR "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"<repo>\scripts\pr_watch_alert.ps1\" -Project <name> -Python \"<python.exe>\""
+schtasks /Create /TN "llmorch pr-watch <name>" /SC MINUTE /MO 5 /RU %USERNAME% /RP * /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" pr-watch-service --project <name> --drafts"
+schtasks /Create /TN "llmorch worker-pool <name>" /SC MINUTE /MO 2 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" worker-pool --project <name>"
+schtasks /Create /TN "llmorch merge-review <name>" /SC DAILY /ST 02:30 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" merge-review --project <name>"
+schtasks /Create /TN "llmorch ci-watch <name>" /SC MINUTE /MO 1 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" ci-watch --project <name>"
+schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F /TR "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"<repo>\scripts\pr_watch_alert.ps1\" -Project <name> -Python \"<python.exe>\""
+schtasks /Create /TN "llmorch escape-loop nightly <name>" /SC DAILY /ST 03:30 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" escape-loop nightly --project <name>"
+schtasks /Create /TN "llmorch escape-loop weekly <name>" /SC WEEKLY /D SUN /ST 04:00 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" escape-loop weekly --project <name>"
 ```
 
 `/RP *` lets the pr-watch task run while logged off; new tasks start only
