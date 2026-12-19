@@ -92,6 +92,11 @@ def tidy(proj) -> dict:
     return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs",))
 
 
+def prune(proj) -> dict:
+    """The project's optional prune section: archive_dir, where prune saves a dirty worktree's changes (a relative folder is read from the profile folder), and branch_days, the age in days past which a branch with no pull request is archived and deleted."""
+    return _paths(proj, "prune", "archive_dir", numbers=("branch_days",))
+
+
 def _paths(proj, name: str, *keys: str, numbers: tuple = (), lists: tuple = (), raw: tuple = ()) -> dict:
     path = None if proj.profile is None else proj.profile / "lanes.json"
     if path is None or not path.is_file():

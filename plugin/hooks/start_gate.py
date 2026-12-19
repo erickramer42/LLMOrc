@@ -1,6 +1,8 @@
 """PreToolUse hook on SendMessage: a lane's start goes only to a lane the board marks cleared."""
 
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -12,6 +14,7 @@ sys.path.insert(0, str(_HERE.parents[1]))
 from plugin.hooks import common  # noqa: E402
 from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
+REPO = _HERE.parents[1]
 CLEARED = re.compile(r"(?<!\bnot )(?<!n't )\bcleared\b", re.I)
 
 
@@ -61,6 +64,20 @@ def decide(data: dict, rule: CoordinationRule, board: str) -> Optional[str]:
             f"report, the owner clears, mark {name}'s row in {rule.board_file} 'cleared', then send the start.")
 
 
+def fire_prune(project: str) -> bool:
+    """Starts prune --apply for the project detached and returns at once; its own log records the result, a launch that fails changes nothing; LLMORCH_NO_AUTOPRUNE set starts nothing."""
+    if os.environ.get("LLMORCH_NO_AUTOPRUNE"):
+        return False
+    flags = (subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS) if os.name == "nt" else 0
+    try:
+        subprocess.Popen([sys.executable, "-m", "agent_tools", "prune", "--project", project, "--apply"], cwd=REPO,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=flags, start_new_session=os.name != "nt")
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def main(argv=None) -> int:
     ns = common.parse(argv)
     data = common.stdin_json()
@@ -79,6 +96,9 @@ def main(argv=None) -> int:
     if why:
         print(why, file=sys.stderr)
         return 2
+    started = common.start_name(common.text(common.tool_input(data).get("message")), rule)
+    if started and started != rule.coordinator:
+        fire_prune(ns.project)
     return 0
 
 
