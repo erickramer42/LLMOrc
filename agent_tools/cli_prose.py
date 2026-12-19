@@ -3,7 +3,7 @@
 import sys
 from typing import List, Optional, Tuple
 
-from agent_tools import affected, precheck, prose_check, prose_tells, runlog, unslop
+from agent_tools import affected, pr_create, precheck, prose_check, prose_tells, runlog, unslop
 from agent_tools.cli_lanes import _json
 
 
@@ -12,6 +12,11 @@ class ProseCheckError(Exception):
 
 
 def _pull(args) -> Optional[Tuple[str, str]]:
+    if args.event:
+        found = prose_check.event_text(args.event)
+        if not found:
+            raise ProseCheckError(f"{args.event} has no pull_request title and body: run it on a pull_request event")
+        return found
     if args.pr:
         found = prose_check.pull_text(precheck.run_process, args.repo, args.pr)
         if not found:
@@ -45,16 +50,30 @@ def _hits(args) -> Tuple[List[prose_check.Hit], str]:
 
 
 def prose_check_command(args) -> int:
-    """Exit 0 whether or not a rule hits (the check reports, it never blocks), 2 when an input cannot be read."""
+    """Exit 0 whether or not a rule hits (1 on a hit with --strict), 2 when an input cannot be read."""
     try:
         hits, what = _hits(args)
     except (ProseCheckError, unslop.UnslopError, affected.AffectedError, prose_tells.ProseError) as exc:
         print(f"cannot check prose: {exc}", file=sys.stderr)
         return 2
     if args.json:
-        return _json(prose_check.as_json(hits), 0)
-    out, cut = runlog.fit(*prose_check.describe(hits, what))
+        return _json(prose_check.as_json(hits), 1 if args.strict and hits else 0)
+    out, cut = runlog.fit(*prose_check.describe(hits, what, "strict" if args.strict else "report only"))
     if cut:
         out.append(f"... {cut} more lines (--json lists each)")
     print("\n".join(out))
-    return 0
+    return 1 if args.strict and hits else 0
+
+
+def pr_create_command(args) -> int:
+    """Exit 0 when gh opened the pull request, 1 when a rule refused it or gh failed, 2 when the body cannot be read."""
+    try:
+        body = sys.stdin.read() if args.body_file == "-" else open(args.body_file, encoding="utf-8").read()
+    except OSError as exc:
+        print(f"cannot read {args.body_file}: {exc.strerror}", file=sys.stderr)
+        return 2
+    try:
+        return pr_create.create(args.repo, args.title, body, [a for a in args.gh_args if a != "--"])
+    except prose_tells.ProseError as exc:
+        print(f"cannot check prose: {exc}", file=sys.stderr)
+        return 2
