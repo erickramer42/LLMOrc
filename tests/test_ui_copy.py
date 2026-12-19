@@ -112,10 +112,10 @@ class UiCopyRangeTest(unittest.TestCase):
     def test_precheck_warns_per_hit_and_stays_quiet_without_sources_or_hits(self):
         head = commit(self.root, {"cli/a_lines.cpp": 'const char* a = "A robust step";'+chr(10)}, "feat(x): add copy")
         make = lambda name, status, lines: (name, status, lines)  # noqa: E731
-        warn = precheck_checks.ui_copy_check(str(self.root), self.base, head, SOURCES, make)
+        warn = precheck_checks.ui_copy_check(str(self.root), self.base, head, SOURCES, make)[0]
         self.assertEqual((warn[0], warn[1], warn[2][0]), ("ui-copy", "warn", f"unslop {self.base[:12]}..{head[:12]}: 1 files, 1 hits"))
         self.assertIn("cli/a_lines.cpp:1: ", warn[2][1])
-        self.assertIsNone(precheck_checks.ui_copy_check(str(self.root), self.base, head, [], make))
+        self.assertEqual(precheck_checks.ui_copy_check(str(self.root), self.base, head, [], make), [])
 
 
 class ProseRulesOnCopyTest(unittest.TestCase):

@@ -808,6 +808,7 @@ def precheck_command(args) -> int:
             print("\n".join(parity.describe_rows(parity.rows(parity_section or {}, proj.github or "", _gh))))
             return 0
         generated, extra, ui = section.get("generated"), None, lane_config.ui_sources(proj) if proj else []
+        flows = lane_config.ui_flows(proj) if proj else []
         if parity_section:
             mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
                 parity_section, proj.github or "", _gh))
@@ -820,14 +821,14 @@ def precheck_command(args) -> int:
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
                                                        test_paths=test_paths, generated=generated,
-                                                       checks=section.get("checks"), extra=extra, ui_sources=ui)
+                                                       checks=section.get("checks"), extra=extra, ui_sources=ui, ui_flows=flows)
             push_notice.after(proj.name, repo, status, lines, client)
             return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
         with lane_status.marked(repo, "range", spec):
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
             results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
-                                      generated=generated, checks=section.get("checks"), ui_sources=ui)
+                                      generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows)
             results += extra(repo, spec, results) if extra else []
             results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
             results += _blast_radius(repo, spec, proj)
