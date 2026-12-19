@@ -4,6 +4,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
@@ -12,6 +13,7 @@ for p in (TESTS.parent, TESTS):
 
 from tasks import pr_armed_approval as armed  # noqa: E402
 from tasks import pr_owner_approval, pr_review, pr_watch  # noqa: E402
+from tasks.board import TaskError  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
 
@@ -71,6 +73,29 @@ class ApproveTests(ArmedCase):
         line, = pr_watch.watch_once(self.board, "demo", self.gh)
         self.assertEqual(line, f"#5 reviewed: COMMENT at {self.head[:12]}; owner-armed approval "
                                f"posted at {self.head[:12]}, armed by {OWNER}")
+
+
+class SavedTwiceTests(ArmedCase):
+
+    def test_an_approval_whose_record_was_not_saved_is_found_on_github_not_posted_again(self):
+        self.commented()
+        with mock.patch.object(pr_review, "_save", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.step()
+        self.assertEqual([p["event"] for p in self.fake.posted], ["COMMENT", "APPROVE"])
+        self.assertIn("approval posted", self.step())
+        self.assertEqual([p["event"] for p in self.fake.posted], ["COMMENT", "APPROVE"])
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual((record["review"]["event"], record["review"]["id"]), ("APPROVE", 8))
+        self.assertEqual(self.step(), "")
+
+    def test_a_review_the_listing_does_not_show_posts_nothing(self):
+        self.commented()
+        self.fake.threads["pulls/5/reviews"].clear()
+        with self.assertRaisesRegex(TaskError, "is not listed"):
+            self.step()
+        self.assertEqual([p["event"] for p in self.fake.posted], self.before)
 
 
 class RefusalTests(ArmedCase):

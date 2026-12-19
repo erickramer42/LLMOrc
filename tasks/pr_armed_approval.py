@@ -1,6 +1,7 @@
 """Owner-armed approval (ADR-0108): auto-merge armed by the project's owner at a head the read left a COMMENT approves that head, once no blocker stands, every check passed and the head is unchanged; reads and posts through pr_github's client."""
 
 import json
+from typing import Optional
 
 from tasks import pr_owner_approval, pr_pair, pr_review
 from tasks.board import DONE, Board, TaskError
@@ -53,6 +54,23 @@ def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) 
     return _armer(now, proj.owner)
 
 
+def _earlier(gh: GitHub, number: int, head: str, review: dict) -> Optional[dict]:
+    """The APPROVE the account that posted the head's review already has at
+    the head on GitHub (a post whose record was not saved), or None."""
+    listed = gh.reviews(number)
+    me = next(((r.get("user") or {}).get("login") for r in listed if r.get("id") == review["id"]),
+              None)
+    if not me:
+        raise TaskError(f"review {review['id']} is not listed on #{number}")
+    found = [r for r in listed if (r.get("user") or {}).get("login") == me
+             and r.get("commit_id") == head and r.get("state") == "APPROVED"]
+    if not found:
+        return None
+    last = max(found, key=lambda r: r["id"])
+    return {"event": pr_review.APPROVE, "id": last["id"], "posted_utc": last.get("submitted_at"),
+            "body": last.get("body") or ""}
+
+
 def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     """The pass's suffix for a head whose review is not an approval while the
     owner has armed auto-merge: posts the APPROVE when the arming stands for this
@@ -72,9 +90,11 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         why = f"GitHub could not be read: {exc}"
     if why:
         return f"; owner-armed approval refused: {why}"
-    passed = gh.checks(head, proj.unrun_cancels).passed_text()
-    body = BODY.format(head=head[:12], owner=proj.owner, passed=passed)
-    posted = pr_review._post(gh, proj, number, head, pr_review.APPROVE, body)
+    posted = _earlier(gh, number, head, review)
+    if posted is None:
+        passed = gh.checks(head, proj.unrun_cancels).passed_text()
+        body = BODY.format(head=head[:12], owner=proj.owner, passed=passed)
+        posted = pr_review._post(gh, proj, number, head, pr_review.APPROVE, body)
     record.setdefault("earlier", []).append(review)
     record["review"] = {**posted, "armed_by": pull["armed_by"]}
     pr_review._save(path, record)

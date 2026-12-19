@@ -272,7 +272,8 @@ approves nothing.
   `via` set to `auto-merge`, when all four hold: GitHub's `auto_merge.enabled_by` is the project's `owner`; no blocker
   stands (no REQUEST_CHANGES, escalation, refused-text hold or blocker among the record's standing items, and the read
   is done); every check at the head passed; and the pull request's head, read again just before the post, is still
-  that head and still armed by the owner. Otherwise nothing posts and the pass line names the condition. A pass says
+  that head and still armed by the owner. Otherwise nothing posts and the pass line names the condition. A post whose record then failed to save is found among the account's reviews at the head on
+  the next pass and recorded, never posted twice. A pass says
   nothing with no `owner`, no arming or no review at the head yet. An arming never reads a model's label.
 - **Nothing else moves.** The standing rule, the hand check and `approve_at_green.py` read no record yet (ADR-0063).
 
