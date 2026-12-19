@@ -148,7 +148,7 @@ class DenyRulesTests(unittest.TestCase):
             "git push -u origin chore/x-f", "git push -u origin feat/x", "git push -n origin feat/x", "git push origin main-fix", "git commit -m 'no-verify is banned'",
             "cat docs/force-push.md", "git log --oneline -n 3", "git push origin feat/x; echo main",
             "echo main | git push origin feat/y", "git status\necho --no-verify",
-            "gate.sh && git push origin feat/x", "a || b && git push origin feat/x", "python -c \"print(1)\"", "python tool.py --flag", "git checkout feat/x", "git restore --staged f.txt", "gh pr create --title t --body-file body.md", "sed -n 1,5p f.txt", "kill 1234",
+            "gate.sh && git push origin feat/x", "set -o pipefail && gate.sh | tail -5 && git push origin feat/x", "a || b && git push origin feat/x", "python -c \"print(1)\"", "python tool.py --flag", "git checkout feat/x", "git restore --staged f.txt", "gh pr create --title t --body-file body.md", "sed -n 1,5p f.txt", "kill 1234",
         ]:
             with self.subTest(command):
                 self.assertEqual(self.denied("Bash", command=command), [])

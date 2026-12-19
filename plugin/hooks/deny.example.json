@@ -28,7 +28,8 @@
       "id": "gate-into-push",
       "tools": ["shell"],
       "match": "(?<!\\|)\\|(?!\\|)[^;&\\n]*&&\\s*git\\b[^;&|\\n]*\\spush\\b",
-      "message": "a pipe before && pushes on a red gate (no pipefail in Git Bash): run the gate, read its output, push in a separate call"
+      "unless": "pipefail",
+      "message": "a pipe before && pushes on a red gate (pipefail is off by default in Git Bash): run the gate, read its output, push in a separate call, or set -o pipefail first"
     },
     {
       "id": "script-in-shell-string",
