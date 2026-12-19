@@ -201,6 +201,15 @@ def health_digest_command(args) -> int:
 
 
 def start_command(args) -> int:
+    if args.pause:
+        try:
+            lines = start.pause(Path.cwd(), args.project, fetch=not args.no_fetch)
+        except (start.StartError, OSError) as exc:
+            print(f"cannot check the pause: {exc}", file=sys.stderr)
+            return 2
+        if lines:
+            print(chr(10).join(lines))
+        return 1 if lines else 0
     try:
         report = start.build(Path.cwd(), args.project, fetch=not args.no_fetch)
     except (start.StartError, OSError) as exc:

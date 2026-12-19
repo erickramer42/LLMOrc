@@ -267,3 +267,17 @@ The count of a session's fixed context (ADR-0145) puts about 5,000 estimated tok
 - **Less text.** A plugin skill's `description` is one line of at most 200 characters: what it does and when to use it, the body keeping the rest. `agent_tools start` prints nothing when every part is OK; a problem prints the whole report as before, and `--json` is unchanged.
 
 Tests pin each role's files and the removal and the keeping, the description cap over every plugin skill and the silent OK start; each was seen to fail with its change reverted.
+
+## ADR-0160: Five Process Skills Are Plugin Skills, Filled From a Project's Config Block
+
+Status: Proposed
+Date: 2026-12-19
+
+A project's dead-code, dedupe, prune-tests, sweep-guardrails and workflow skills are mostly one text with a few project facts (commands, paths, targets). Each project kept its own copy and drifted.
+
+- **Skills.** `plugin/skills/{dead-code,dedupe,prune-tests,sweep-guardrails,workflow}/SKILL.md` are installed as `llmorch-<name>` by `python plugin coord` (ADR-0138) beside the coordinator and lane skills. The manifest gives each a `config` key naming its block; a description is one line of at most 200 characters (ADR-0146).
+- **Config.** A project's entry holds `skills`: an object of skill name to an object of lower-case keys with non-empty text values (`tasks/skills_config.py`). A skill's placeholders are its keys; `{project}` and the coordination placeholders are filled by the plugin. A key the text names and the block lacks is a refusal naming each missing key, with nothing written; a skill name the manifest lacks, or a value that is not text, is refused when the project loads.
+- **No config, nothing.** A skill whose block is absent is not written, and `coord`'s answer lists it under `skipped`; no text of any project ships in the sources. A block removed later removes the file the plugin wrote (marker line), and a file it did not write is kept, the refresh rules of ADR-0138.
+- **Sweeps.** The three sweep skills read `llmorch-sweep-guardrails` (branch, gate, never-touch list, notes, exit); `prune-tests` carries the earn-its-place rule itself. Phone, vehicle, run, release, linux and docs skills stay with the project that has them.
+
+Tests pin the skipped and the rendered skill, the refusal for a missing key and for a bad block, the rerun that changes no byte and the removal of a dropped block's file, and that no source names a project; each was seen to fail with its change reverted.

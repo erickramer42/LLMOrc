@@ -325,6 +325,8 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                       "health verdict; exit 0 OK, 1 WARN, 2 FAIL")
     st.add_argument("--project", help="the projects.json project (default: the one whose root is this repository)")
     st.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (offline)")
+    st.add_argument("--pause", action="store_true", help="before /clear: list each open worktree and unlanded branch the "
+                                                         "notes section does not name; exit 1 when any, silent when none")
     dc = sub.add_parser("doc-check", help="Claims in a project's committed docs that no longer match its code or records: "
                                            "links, cited paths, commands and flags, cited ADRs, symbols, versions and counts; "
                                            "each finding gives file:line, the claim, what is true now and the fix; exit 1 on any")
