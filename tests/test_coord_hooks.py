@@ -127,6 +127,16 @@ class DenyRulesTests(unittest.TestCase):
             ("git push origin HEAD:refs/heads/main", "push-main-or-tags"),
             ("git commit --no-verify -m x", "no-verify"),
             ("cd x && git push origin main", "push-main-or-tags"),
+            ("scripts/gate.sh | tail -5 && git push origin feat/x", "gate-into-push"),
+            ("python -c \"print('a\\b')\"", "script-in-shell-string"),
+            ("python - <<'EOF'\nprint(1)\nEOF", "script-in-shell-string"),
+            ("sed -i s/a/b/ f.txt", "sed-in-place"),
+            ("gh run watch 123", "watchers"),
+            ("taskkill /F /IM app.exe", "kill-by-name"),
+            ("pkill app", "kill-by-name"),
+            ("git checkout -- f.txt", "restore-by-checkout"),
+            ("git restore f.txt", "restore-by-checkout"),
+            ("gh pr create --title t --body text", "pr-body-inline"),
         ]:
             for tool in ("Bash", "PowerShell"):
                 with self.subTest(command, tool=tool):
@@ -138,6 +148,7 @@ class DenyRulesTests(unittest.TestCase):
             "git push -u origin chore/x-f", "git push -u origin feat/x", "git push -n origin feat/x", "git push origin main-fix", "git commit -m 'no-verify is banned'",
             "cat docs/force-push.md", "git log --oneline -n 3", "git push origin feat/x; echo main",
             "echo main | git push origin feat/y", "git status\necho --no-verify",
+            "gate.sh && git push origin feat/x", "a || b && git push origin feat/x", "python -c \"print(1)\"", "python tool.py --flag", "git checkout feat/x", "git restore --staged f.txt", "gh pr create --title t --body-file body.md", "sed -n 1,5p f.txt", "kill 1234",
         ]:
             with self.subTest(command):
                 self.assertEqual(self.denied("Bash", command=command), [])
