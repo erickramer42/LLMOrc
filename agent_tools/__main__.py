@@ -79,10 +79,11 @@ from agent_tools.cli_lanes import (  # noqa: E402
     prune_command,
     round_command,
     start_command,
+    tidy_command,
     turn_command,
 )
 from agent_tools.cli_parser import build_parser  # noqa: E402
-from agent_tools.cli_prose import prose_check_command  # noqa: E402
+from agent_tools.cli_prose import pr_create_command, prose_check_command  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 from agent_tools.weekly_cleanup import main as weekly_cleanup_command  # noqa: E402
 from tasks import pr_watch  # noqa: E402
@@ -906,14 +907,14 @@ def dispatch(args) -> int:
             "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
             "review": review_command,
             "affected": affected_command, "moves": moves_command, "unslop": unslop_command,
-            "prose-check": prose_check_command, "weekly-cleanup": weekly_cleanup_command,
+            "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command,
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
-            "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
+            "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
             "round": round_command, "turn": turn_command, "health": health_command, "health-digest": health_digest_command,
             "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "features": features.main,
             "start": start_command}[args.command](args)

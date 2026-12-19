@@ -33,6 +33,10 @@ def state_path(board: Board, project: str) -> Path:
     return pr_ci._file(board, project, "webhook.json")
 
 
+def busy_path(board: Board, project: str) -> Path:
+    return pr_ci._file(board, project, "webhook_busy")
+
+
 def signature(secret: str, body: bytes) -> str:
     return "sha256=" + hmac.new(secret.encode("utf-8"), body, sha256).hexdigest()
 
@@ -160,6 +164,19 @@ class Receiver:
         self.pending: dict = {}
         self.lock = threading.Lock()
         self.jobs: "queue.Queue[Tuple[str, str, List[Action]]]" = queue.Queue()
+        self._mark()
+
+    def _mark(self) -> None:
+        """Keeps the busy file while a delivery is queued or being worked, so the supervisor does not end this process under it; call with the lock held."""
+        where = busy_path(self.board, self.project)
+        try:
+            if self.pending:
+                where.parent.mkdir(parents=True, exist_ok=True)
+                pr_ci.write_file(where, json.dumps({"pending": len(self.pending)}))
+            else:
+                where.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def accept(self, headers: Mapping[str, str], body: bytes) -> Tuple[int, str]:
         """The HTTP status and reason for one delivery; queues the hooks it asks for."""
@@ -183,6 +200,7 @@ class Receiver:
             if not actions:
                 return 200, "ignored"
             self.pending[delivery] = event
+            self._mark()
         self.jobs.put((delivery, event, actions))
         return 202, "queued"
 
@@ -200,6 +218,7 @@ class Receiver:
             where = state_path(self.board, self.project)
             where.parent.mkdir(parents=True, exist_ok=True)
             pr_ci.write_file(where, json.dumps({"delivered": self.done}, indent=2))
+            self._mark()
         stamp = datetime.now().astimezone().isoformat(timespec="seconds")
         out = [f"{stamp} webhook {event} {delivery[:8]}: {pr_service.redact(x, self.redact)}"
                for x in lines or ["no lines"]]

@@ -327,6 +327,65 @@ class SuperviseTests(ServiceCase):
             self.assertIsNone(svc._job())
 
 
+class RestartTests(ServiceCase):
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.tmp / "r"
+        (self.repo / "tasks").mkdir(parents=True)
+        self.file = self.repo / "tasks" / "a.py"
+        self.file.write_text("x", encoding="utf-8")
+        self.touch(T0)
+        self.busy = self.tmp / "busy"
+        self.sup.repo, self.sup.busy = self.repo, self.busy
+        self.sup.code = {"files": ["tasks/a.py"], "newest": T0.timestamp(), "path": "tasks/a.py"}
+
+    def touch(self, when):
+        os.utime(self.file, (when.timestamp(),) * 2)
+
+    def stays_up(self, laps=3):
+        sleep = mock.Mock(side_effect=[None] * (laps - 1) + [KeyboardInterrupt])
+        self.sup.run(sleep=sleep)
+        self.assertEqual(sleep.call_count, laps)
+        self.assertNotIn("restart:", "\n".join(self.log()))
+
+    def test_a_loaded_file_that_changed_and_settled_ends_the_run_cleanly_naming_it(self):
+        self.touch(T0 + timedelta(seconds=10))
+        self.fakes.now = T0 + timedelta(seconds=10 + svc.SETTLE)
+        sleep = mock.Mock(side_effect=AssertionError("kept running on old code"))
+        self.sup.run(sleep=sleep)
+        sleep.assert_not_called()
+        self.assertEqual([x.split(" ", 1)[1][:30] for x in self.log()[-3:]],
+                         ["restart: tasks/a.py changed on", "stop listener", "stop forwarder"])
+        self.assertEqual([self.fakes.last(n).ended for n in (svc.LISTENER, svc.FORWARDER)], [["terminate"]] * 2)
+        self.assertFalse(svc.state_path(self.board, "demo").exists())
+
+    def test_nothing_changed_keeps_the_supervisor_up(self):
+        self.fakes.now = T0 + timedelta(hours=5)
+        self.stays_up()
+
+    def test_a_file_changed_less_than_the_settle_time_ago_waits_and_one_edited_again_keeps_waiting(self):
+        self.touch(T0 + timedelta(seconds=100))
+        self.fakes.now = T0 + timedelta(seconds=100 + svc.SETTLE - 1)
+        self.stays_up()
+        for _ in range(5):
+            self.fakes.now += timedelta(seconds=svc.SETTLE - 1)
+            self.touch(self.fakes.now - timedelta(seconds=1))
+            self.stays_up(1)
+        self.fakes.now += timedelta(seconds=svc.SETTLE)
+        self.assertEqual(self.sup.outdated(), "tasks/a.py")
+
+    def test_a_delivery_in_hand_defers_the_restart_until_it_is_done(self):
+        self.touch(T0 + timedelta(seconds=10))
+        self.fakes.now = T0 + timedelta(hours=1)
+        self.busy.write_text("{}", encoding="utf-8")
+        self.sup.step()
+        self.assertIsNone(self.sup.outdated())
+        self.stays_up()
+        self.busy.unlink()
+        self.assertEqual(self.sup.outdated(), "tasks/a.py")
+
+
 class HealthTests(ServiceCase):
 
     def problem(self, minutes):
