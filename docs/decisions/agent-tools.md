@@ -254,3 +254,15 @@ Date: 2026-12-15
 - **Pull request.** `repos/{owner}/{repo}/commits/{sha}/pulls`, repository read from the origin remote. The one whose merge commit is the blame commit wins, then a merged one, then the lowest number; its title, state, base and head branches and URL are shown. When gh lists none and the subject ends in `(#N)`, that number is shown and the line says it came from the subject; with neither, the line says no pull request lists the commit. An origin that is not GitHub skips this step and the next with a note.
 - **Review.** The pull request's posted records under `pr_reviews`: how many reads, the latest event, head and time, and every blocker any read stood on (once per file and quote), marked open or settled by the same rule `review` uses, with a tag when its quote is the line's text or its file the line's file, those first. A pull request with no record says so; reviews posted outside the records are not seen. Each `ADR-N` named in the commit message, the pull request title or its body, looked up as a `## ADR-N` heading in the Markdown at `--at`, with its file and line; one the docs lack is listed as missing.
 - **Later commits.** From `--at` to HEAD, `git log -p -U0` read once; the line is followed through each commit's hunks (shifted by edits above it, widened by a rewrite) and each commit that rewrote it is listed oldest first with its date and subject, up to 8 and a count of the rest. Tracking ends at a commit that removes the line or deletes the file, and says so; a rename of the file ends it the same way. `--at` that is HEAD or not an ancestor of HEAD has none, with the reason. 0 with a pull request, 1 when none lists the commit (a direct push), 2 when git cannot read the target or gh fails; a gh failure still prints the commit, ADRs and later commits. The digest stays under 2 KB.
+
+## ADR-0146: The Base Context Drops Text a Role Never Uses
+
+Status: Proposed
+Date: 2026-12-18
+
+The count of a session's fixed context (ADR-0145) puts about 5,000 estimated tokens in what a project controls: the agent doc, the memory index, skill listings, the output style and a first-turn command; M-64 measures what cutting it saves.
+
+- **Per role.** `python plugin coord <repo> --role coordinator|lane` writes that role's skill and the style, and removes the other role's skill when the plugin wrote it (a file it did not write is kept); without `--role` both skills are written. The manifest names each coordination skill's `role`.
+- **Less text.** A plugin skill's `description` is one line of at most 200 characters: what it does and when to use it, the body keeping the rest. `agent_tools start` prints nothing when every part is OK; a problem prints the whole report as before, and `--json` is unchanged.
+
+Tests pin each role's files and the removal and the keeping, the description cap over every plugin skill and the silent OK start; each was seen to fail with its change reverted.

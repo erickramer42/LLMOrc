@@ -26,8 +26,8 @@
   },
   "coordination": {
     "skills": [
-      {"name": "llmorch-coordinator", "source": "skills/coordinator/SKILL.md"},
-      {"name": "llmorch-lane", "source": "skills/lane/SKILL.md"}
+      {"name": "llmorch-coordinator", "source": "skills/coordinator/SKILL.md", "role": "coordinator"},
+      {"name": "llmorch-lane", "source": "skills/lane/SKILL.md", "role": "lane"}
     ],
     "output_styles": [
       {"name": "llmorch-silent-terminal", "source": "output-styles/silent-terminal.md"}

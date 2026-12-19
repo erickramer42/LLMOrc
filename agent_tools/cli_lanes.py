@@ -208,7 +208,9 @@ def start_command(args) -> int:
         return 2
     if args.json:
         return _json(start.as_json(report), report.code)
-    print("\n".join(start.describe(report)))
+    lines = start.describe(report)
+    if lines:
+        print("\n".join(lines))
     return report.code
 
 

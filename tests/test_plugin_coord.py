@@ -242,6 +242,35 @@ class CoordTextTests(unittest.TestCase):
                     self.coord(apply=True)
         self.assertEqual(self.placed(), [])
 
+    def test_a_role_writes_its_own_skill_and_removes_the_other_one_the_plugin_wrote(self):
+        coordinator, lane, style = FILES[3], FILES[4], FILES[2]
+        self.coord(apply=True, role="lane")
+        self.assertEqual(self.placed(), [FILES[1], style, lane])
+        out = self.coord(apply=True, role="coordinator")
+        states = {r["file"]: r["state"] for r in out["files"]}
+        self.assertEqual((states[coordinator], states[lane], states[FILES[1]]), ("created", "removed", "removed"))
+        self.assertEqual(self.placed(), [FILES[0], style, coordinator])
+        self.coord(apply=True)
+        self.assertEqual(self.placed(), FILES)
+
+    def test_a_role_keeps_the_other_roles_skill_when_the_plugin_did_not_write_it(self):
+        mine = self.repo / FILES[4]
+        mine.parent.mkdir(parents=True)
+        mine.write_text("my own lane rules", encoding="utf-8")
+        out = self.coord(apply=True, role="coordinator")
+        self.assertEqual({r["file"]: r["state"] for r in out["files"]}[FILES[4]], "kept")
+        self.assertEqual(self.read(FILES[4]), "my own lane rules")
+
+    def test_a_skill_description_is_a_trigger_of_at_most_200_characters(self):
+        spec = install.manifest()
+        sources = [i["source"] for i in [*spec["skills"], *spec["coordination"]["skills"]]]
+        for source in sources:
+            text = (coord_text.PLUGIN_DIR / source).read_text(encoding="utf-8")
+            found = re.search(r"^description: (.*)$", text, re.M)
+            with self.subTest(source=source):
+                self.assertIsNotNone(found)
+                self.assertLessEqual(len(found.group(1)), 200)
+
     def test_the_command_line_plans_and_applies(self):
         def run(*extra):
             out = io.StringIO()
@@ -251,6 +280,8 @@ class CoordTextTests(unittest.TestCase):
         self.assertEqual((run()[0], self.placed()), (0, []))
         code, answer = run("--apply")
         self.assertEqual((code, answer["result"], self.placed()), (0, "written", FILES))
+        self.assertEqual(run("--apply", "--role", "lane")[1]["result"], "written")
+        self.assertEqual(self.placed(), [FILES[1], FILES[2], FILES[4]])
 
     def test_the_sources_name_only_the_placeholders_the_block_fills_and_no_project(self):
         spec = install.manifest()

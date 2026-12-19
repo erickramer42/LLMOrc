@@ -1,6 +1,6 @@
 ---
 name: llmorch-pre-land
-description: Before landing a branch on the trunk, run the precheck against the trunk and rebuild the branch's last merge of it, with no model; it never pushes. Use before a merge, a fast-forward or a land.
+description: Run the precheck against the trunk and rebuild the branch's last merge of it, no model. Use before a merge or a land.
 ---
 
 # Pre-land a branch

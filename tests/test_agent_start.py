@@ -259,7 +259,10 @@ class OutputTest(Repo):
                 got, text = self.run_cli()
                 got_json, raw = self.run_cli("--json")
                 self.assertEqual((got, got_json), (code, code))
-                self.assertTrue(text.splitlines()[-1].startswith(verdict))
+                if verdict == "OK":
+                    self.assertEqual(text, "")
+                else:
+                    self.assertTrue(text.splitlines()[-1].startswith(verdict))
                 self.assertEqual(json.loads(raw)["verdict"], verdict)
 
     def test_the_text_names_the_stale_claim_with_its_fix(self):

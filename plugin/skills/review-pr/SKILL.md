@@ -1,6 +1,6 @@
 ---
 name: llmorch-review-pr
-description: Review a pull request or a branch's diff with the LLM Orchestrator tribunal, check another reviewer's findings against the diff, and list a pull request's open review items. Use when asked to review a change, a branch or a pull request.
+description: Review a pull request or branch diff with the LLM Orchestrator tribunal, check another reviewer's findings, list a pull request's open review items. Use when asked to review a change.
 ---
 
 # Review a pull request with LLM Orchestrator

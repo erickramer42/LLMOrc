@@ -130,13 +130,18 @@ def render(text: str, given: Dict[str, str]) -> str:
     return PLACEHOLDER.sub(lambda m: given.get(m.group(1), m.group(0)), text)
 
 
-def planned(spec: dict, root: Path, given: Dict[str, str]) -> Dict[Path, str]:
-    """Each file's target path and rendered text: skills under each skills folder, styles under each style folder."""
+ROLES = ("coordinator", "lane")
+
+
+def planned(spec: dict, root: Path, given: Dict[str, str], role: Optional[str] = None) -> Dict[Path, str]:
+    """Each file's target path and rendered text: skills under each skills folder, styles under each style folder; with a role, only the items that name no role or that one."""
     kit, where = spec["coordination"], spec["install"]
     out = {}
     for kind, folders, name in (("skills", where["skills_dirs"], lambda n: Path(n) / "SKILL.md"),
                                 ("output_styles", where["output_styles_dirs"], lambda n: Path(n + ".md"))):
         for item in kit[kind]:
+            if role and item.get("role") not in (None, role):
+                continue
             text = render((PLUGIN_DIR / item["source"]).read_text(encoding="utf-8"), given).rstrip("\n")
             for folder in folders:
                 out[root / folder / name(item["name"])] = f"{text}\n\n{MARKER}\n"

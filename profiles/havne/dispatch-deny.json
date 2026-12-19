@@ -1,0 +1,34 @@
+{
+  "rules": [
+    {
+      "id": "job-no-real-adapter",
+      "tools": ["shell"],
+      "match": "(?i)\\b(?:j2534|elm327|dvi)://",
+      "message": "a dispatcher job never opens a real adapter: use mock:// or replay://, and leave bench runs to an interactive lane"
+    },
+    {
+      "id": "job-no-real-can-iface",
+      "tools": ["shell"],
+      "match": "(?i)\\bsocketcan://(?!vcan\\d)",
+      "message": "a dispatcher job uses socketcan only on a virtual vcanN interface; real interfaces are for an interactive lane"
+    },
+    {
+      "id": "job-no-remote-host",
+      "tools": ["shell"],
+      "match": "(?i)(?:^|[;&|(]\\s*|\\s)(?:ssh|scp|sftp|plink|pscp|rsync)(?:\\.exe)?\\s",
+      "message": "a dispatcher job never reaches a bench or adapter host; hand the step to havne1"
+    },
+    {
+      "id": "job-no-ecu-private-shell",
+      "tools": ["shell"],
+      "match": "(?i)ecu-private",
+      "message": "the ecu-private tree is outside a dispatcher job's reach; hand the step to havne1"
+    },
+    {
+      "id": "job-no-ecu-private-edit",
+      "tools": ["edit"],
+      "match": "(?i)ecu-private",
+      "message": "the ecu-private tree is outside a dispatcher job's reach; hand the step to havne1"
+    }
+  ]
+}

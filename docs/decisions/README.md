@@ -160,6 +160,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - Prune Removes Finished Worktrees and Branches by Their Pull Request (0104)
 - Lane Worktree Cleanup Never Removes Unpushed Work (0114)
 - One Line's History: Its Commit, Pull Request, Review, Cited ADRs and Later Commits (0107)
+- The Base Context Drops Text a Role Never Uses (0146)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 

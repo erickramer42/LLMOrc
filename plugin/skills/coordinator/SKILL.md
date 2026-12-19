@@ -1,6 +1,6 @@
 ---
 name: llmorch-coordinator
-description: Coordinate lanes of agents on this repository as {coordinator}; start each lane on one task, check what it pushes, route its landing, sweep the pull requests every turn and clear lanes between tasks. Use when you run the lanes, hand out a task, review a lane's report or decide a landing.
+description: Run the lanes as {coordinator}: start a lane on one task, check its push, route its landing, clear it between tasks. Use when you hand out a task or read a lane's report.
 ---
 
 # Coordinate the lanes
