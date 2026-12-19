@@ -293,6 +293,7 @@ python -m eval_harness.redteam plan|build|replay|scan   # the injection fixtures
 python -m eval_harness.outside ...; python -m eval_harness.m40_replay --repo <clone> --tasks <board tasks dir>   # other reviewers' findings; the 40th's F2 and F3 over its audit fixture, no model
 python -m eval_harness.gates_replay <records> --labels <labels> --repo <clone> [--vote m/k]   # the blocker gates over labeled corpus v2 records, no model
 python -m eval_harness.shadow_score --labels <labels> [--records <dir>] [--board <dir>]   # the hosted check and its shadow routes against blind labels, no model
+python -m eval_harness.m54_items ...; python -m eval_harness.m54_labeler dry-run|run|labels ...   # the 54th's blind items (no hosted row, reader or route; the id-to-blocker map apart) and the Opus headless labeler; dry-run prints 3 items, the cost and a leak check with no model, run needs --m54-stopped, --cap-usd and LLMORCH_M54_LABELER_COMMAND (a JSON list with `{system_file}`, tools off)
 python -m eval_harness.m58_heads ...; python -m eval_harness.m58_verify run|score ...   # the 58th's heads (no model) and the verifier at each of them; run calls the model
 python -m eval_harness.m60_replay run|score ...   # the 60th's replay of stored heads with a cheaper reader; run --dry-run lists heads, reads and cost, --go posts shadow reads
 python -m eval_harness.m62_repro run|score ...   # the 62nd's repro of each buggy head's first known bug, run at the head and at the fix; run calls the model
