@@ -271,7 +271,7 @@ def long_doc(path, text, before=None):
 
 
 def added_lines(base, head):
-    args = ["diff", "--unified=0", "--no-renames", "--diff-filter=AM"]
+    args = ["diff", "--unified=0", "--find-renames=100%", "--diff-filter=AM"]
     args += ["--cached", base] if head is None else [base, head]
     files, cur = {}, None
     for row in git(*args).decode("utf-8", "replace").split("\n"):
@@ -435,6 +435,14 @@ def selftest_git():
             if rc != 1 or "c.py:1: module docstring of 2 lines" not in out \
                     or "b.py:1: module docstring of 2 lines" not in out:
                 print("selftest changed docstring:", rc, out)
+                bad += 1
+            write("d.py", "# old\nd = 1\n")
+            run("add", "-A")
+            run("commit", "-qm", "d")
+            os.mkdir("pkg")
+            run("mv", "d.py", "pkg/d.py")
+            if added_lines("HEAD", None).get("pkg/d.py"):
+                print("selftest exact rename:", added_lines("HEAD", None))
                 bad += 1
         finally:
             os.chdir(cwd)
