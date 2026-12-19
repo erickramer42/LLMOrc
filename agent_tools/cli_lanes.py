@@ -121,7 +121,7 @@ def prune_command(args) -> int:
         if args.install:
             print("\n".join(prune_install.describe(proj.name)))
             return 0
-        answer = prune.plan(proj, only=args.branch)
+        answer = prune.plan(proj, only=args.branch, remote=args.remote)
         lines = prune.describe(answer, args.apply)
         failed = 0
         if args.apply:

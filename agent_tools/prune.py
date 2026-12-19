@@ -1,12 +1,13 @@
-"""Which worktrees and local branches are finished, judged by each branch's pull request on GitHub, and their removal (ADR-0104)."""
+"""Which worktrees and local branches are finished, judged by each branch's pull request on GitHub or by the trunk holding it, and their removal (ADR-0104)."""
 
 import json
+import re
 import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import lane_config, lane_status, owner
+from agent_tools import lane_config, lane_status, owner, roadmap
 from tasks import stop_writes
 from tasks.board import records_dir
 
@@ -15,6 +16,7 @@ LEFTOVERS = ("board-claim-", "agent-")
 ALWAYS_KEPT = ("main", "master")
 TAG_PREFIX = "prune/"
 NO_PULL = "no pull request on this branch"
+REMOTE = "origin"
 
 
 class PruneError(Exception):
@@ -32,6 +34,7 @@ class Item:
     reason: str
     tag: str = ""
     dirty: bool = False
+    remote: str = ""
 
 
 @dataclass
@@ -125,6 +128,79 @@ def _unpushed(root, head: str, pull: dict | None, run) -> bool:
     return not _git(root, ["for-each-ref", "--contains", head, "--format=%(refname)", "refs/remotes"], run).strip()
 
 
+def _exit(root, args: list[str], run) -> int:
+    try:
+        return run(["git", "--no-optional-locks", "-C", str(root), *args], capture_output=True, check=False).returncode
+    except OSError as exc:
+        raise PruneError(f"git {args[0]} could not run: {exc}") from None
+
+
+class Landing:
+    """Whether the trunk holds a branch no pull request names (ADR-0104), and whether a doing roadmap item or a lane keeps it."""
+
+    def __init__(self, proj, root, top: str | None, marks: dict, holders: dict, run, remote: bool):
+        self.proj, self.root, self.top, self.run, self.remote = proj, root, top, run, remote
+        self.marks, self.holders = marks, holders
+        self._doing: tuple[list[str], list[str]] | None = None
+
+    def held(self, tip: str) -> str:
+        """How the trunk holds the tip, or an empty string: it is an ancestor, or git cherry finds every patch there."""
+        if not self.top:
+            return ""
+        code = _exit(self.root, ["merge-base", "--is-ancestor", tip, self.top], self.run)
+        if code == 0:
+            return "its tip is on the trunk"
+        if code != 1:
+            raise PruneError(f"git merge-base failed ({code}) for {tip[:8]} against {self.top}")
+        marks = {row[:1] for row in _git(self.root, ["cherry", self.top, tip], self.run).splitlines() if row.strip()}
+        return "every patch is on the trunk" if marks == {"-"} else ""
+
+    def doing(self) -> tuple[list[str], list[str]]:
+        """The lanes and ids of the roadmap's doing items; none for a project with no roadmap block, a refusal when its file cannot be read."""
+        if self._doing is None:
+            try:
+                cfg = roadmap.config(self.proj)
+            except roadmap.RoadmapError:
+                self._doing = ([], [])
+                return self._doing
+            try:
+                items = [i for i in roadmap.read(cfg.file) if i.get("state") == "doing"]
+            except roadmap.RoadmapError as exc:
+                raise PruneError(f"cannot read the roadmap, so no doing item is known: {exc}") from None
+            self._doing = ([str(i.get("lane", "")) for i in items], [str(i.get("id", "")) for i in items])
+        return self._doing
+
+    def keeps(self, name: str, tree=None) -> str:
+        """A reason the branch stays though the trunk holds it: its lane has a doing roadmap item, or its name holds that item's id."""
+        lanes, ids = self.doing()
+        mine = [v for v in (self.marks.get(tree.path), self.holders.get(tree.path)) if v] if tree else []
+        for lane in lanes:
+            if lane and any(lane_status.names(v, lane) for v in mine):
+                return f"its lane {lane} has a doing roadmap item"
+        for key in ids:
+            if key and re.search(rf"(?<![\w.-]){re.escape(key)}(?![\w.-])", name):
+                return f"the roadmap item {key} is doing"
+        return ""
+
+    def verdict(self, name: str, tip: str, tree=None) -> tuple[bool, str, str]:
+        """(removable, reason, the origin tip to delete) for a branch with no pull request."""
+        how = self.held(tip)
+        if not how:
+            return False, NO_PULL, ""
+        kept = self.keeps(name, tree)
+        if kept:
+            return False, kept, ""
+        reason = f"{NO_PULL}, {how}"
+        if not self.remote:
+            return True, reason, ""
+        far = _git(self.root, ["for-each-ref", "--format=%(objectname)", f"refs/remotes/{REMOTE}/{name}"], self.run).strip()
+        if not far:
+            return True, reason, ""
+        if not self.held(far):
+            return True, f"{reason}; {REMOTE}/{name} kept, its tip is not on the trunk", ""
+        return True, reason, far
+
+
 def _tag(name: str, day: str) -> str:
     return f"{TAG_PREFIX}{name}-{day}"
 
@@ -151,8 +227,8 @@ def _fresh_marks(marks: dict, now: float, days: float) -> dict:
 
 
 def plan(proj, run=None, now: float | None = None, only: str | None = None, pulls: list[dict] | None = None,
-         lane_days: float | None = None) -> Plan:
-    """Each worktree but the main checkout and each local branch no worktree holds, as remove or keep with the reason; lane_days lets a lane file older than that stop holding."""
+         lane_days: float | None = None, remote: bool = False) -> Plan:
+    """Each worktree but the main checkout and each local branch no worktree holds, as remove or keep with the reason; lane_days lets a lane file older than that stop holding; remote adds the origin branch of each branch the trunk holds."""
     run = run or subprocess.run
     day = time.strftime("%Y%m%d", time.localtime(time.time() if now is None else now))
     root = proj.root
@@ -162,7 +238,7 @@ def plan(proj, run=None, now: float | None = None, only: str | None = None, pull
     found = read_pulls(proj.github, run) if pulls is None else pulls
     grouped = _by_branch(found)
     rows = _rows(proj)
-    marks = lane_status.lane_marks(trees)
+    marks = raw = lane_status.lane_marks(trees)
     if lane_days is not None:
         marks = _fresh_marks(marks, time.time() if now is None else now, lane_days)
     number_branch = {p["number"]: p["headRefName"] for p in found}
@@ -172,8 +248,9 @@ def plan(proj, run=None, now: float | None = None, only: str | None = None, pull
     answer = Plan(proj.name, root, worktrees=max(len(trees) - 1, 0), pulls=len(found))
     if len(found) >= MAX_PULLS:
         answer.note = f"gh returned {MAX_PULLS} pull requests, the limit: older branches count as having none"
+    landing = Landing(proj, root, lane_status.trunk(root, run), raw, holders, run, remote)
     for tree in trees[1:]:
-        answer.items.append(_worktree(tree, grouped, found, protected, marks, holders, root, day, run))
+        answer.items.append(_worktree(tree, grouped, found, protected, marks, holders, root, day, run, landing))
     taken = {t.branch for t in trees if t.branch}
     branches = [b for b in _git(root, ["for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/heads"],
                                 run).splitlines() if b]
@@ -181,21 +258,22 @@ def plan(proj, run=None, now: float | None = None, only: str | None = None, pull
     for row in branches:
         name, _, head = row.partition("\t")
         if name not in taken:
-            answer.items.append(_branch(name, head, grouped, protected, rows, root, day, run))
+            answer.items.append(_branch(name, head, grouped, protected, rows, root, day, run, landing))
     if only:
         answer.items = [i for i in answer.items if i.branch == only]
     answer.items.sort(key=lambda i: (not i.act, i.kind, i.name))
     return answer
 
 
-def _worktree(tree, grouped, found, protected, marks, holders, root, day, run) -> Item:
+def _worktree(tree, grouped, found, protected, marks, holders, root, day, run, landing) -> Item:
     label = tree.branch or Path(tree.path).name
+    far = ""
 
     def verdict(act: bool, reason: str, pull: dict | None = None) -> Item:
         tag = ""
         if act and _unpushed(root, tree.head, pull, run):
             tag = _tag(label, day)
-        return Item("worktree", label, tree.path, tree.branch, tree.head, act, reason, tag)
+        return Item("worktree", label, tree.path, tree.branch, tree.head, act, reason, tag, remote=far if act else "")
 
     if tree.prunable:
         return verdict(False, "its folder is gone: git worktree prune clears it")
@@ -212,8 +290,11 @@ def _worktree(tree, grouped, found, protected, marks, holders, root, day, run) -
         if state == "open":
             return verdict(False, f"pull request #{pull['number']} is open")
         if state == "none":
-            return verdict(False, NO_PULL)
-        why = f"pull request #{pull['number']} is {state}"
+            landed, why, far = landing.verdict(tree.branch, tree.head, tree)
+            if not landed:
+                return verdict(False, why)
+        else:
+            why = f"pull request #{pull['number']} is {state}"
     else:
         if not Path(tree.path).name.startswith(LEFTOVERS):
             return verdict(False, "detached, not a board-claim-* or agent-* leftover")
@@ -229,10 +310,10 @@ def _worktree(tree, grouped, found, protected, marks, holders, root, day, run) -
     return verdict(True, why, pull)
 
 
-def _branch(name, head, grouped, protected, rows, root, day, run) -> Item:
-    def verdict(act: bool, reason: str, pull: dict | None = None) -> Item:
+def _branch(name, head, grouped, protected, rows, root, day, run, landing) -> Item:
+    def verdict(act: bool, reason: str, pull: dict | None = None, far: str = "") -> Item:
         tag = _tag(name, day) if act and _unpushed(root, head, pull, run) else ""
-        return Item("branch", name, None, name, head, act, reason, tag)
+        return Item("branch", name, None, name, head, act, reason, tag, remote=far)
 
     if name in protected:
         return verdict(False, "the default, main or a pull request's base")
@@ -243,15 +324,17 @@ def _branch(name, head, grouped, protected, rows, root, day, run) -> Item:
     if state == "open":
         return verdict(False, f"pull request #{pull['number']} is open")
     if state == "none":
-        return verdict(False, NO_PULL)
+        landed, why, far = landing.verdict(name, head)
+        return verdict(landed, why, far=far)
     return verdict(True, f"pull request #{pull['number']} is {state}", pull)
 
 
 def line(item: Item) -> str:
     where = f" ({item.path})" if item.path else ""
     tag = f"; tag {item.tag} first, its tip is on no remote ref" if item.tag else ""
+    far = f"; also delete {REMOTE}/{item.branch} at {item.remote[:8]}" if item.remote else ""
     verb = "remove" if item.act else "keep"
-    return f"{verb} {item.kind} {item.name}{where}: {item.reason}{tag}"
+    return f"{verb} {item.kind} {item.name}{where}: {item.reason}{tag}{far}"
 
 
 def header(answer: Plan, apply: bool) -> str:
@@ -278,6 +361,10 @@ def apply(answer: Plan, run=None) -> tuple[list[str], int]:
             steps.append((f"removed worktree {item.path}", ["worktree", "remove", item.path]))
         if item.branch:
             steps.append((f"deleted branch {item.branch} at {item.head[:8]}", ["branch", "-D", "--", item.branch]))
+        if item.remote:
+            lease = f"--force-with-lease=refs/heads/{item.branch}:{item.remote}"
+            steps.append((f"deleted {REMOTE}/{item.branch} at {item.remote[:8]}",
+                          ["push", "--delete", lease, REMOTE, item.branch]))
         dirty = _dirty(item.path, run) if item.path else None
         if dirty:
             done.append(f"skipped {item.kind} {item.name}: {dirty} now")

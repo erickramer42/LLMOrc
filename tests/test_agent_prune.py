@@ -91,6 +91,26 @@ class Case(unittest.TestCase):
             return SimpleNamespace(returncode=1, stdout=b"", stderr=b"HTTP 502")
         return SimpleNamespace(returncode=0, stdout=json.dumps(self.pulls).encode(), stderr=b"")
 
+    def roadmap(self, items):
+        (self.root / "roadmap.json").write_text(json.dumps({"version": 1, "items": items}), encoding="utf-8")
+        (self.dir / "projects.json").write_text(json.dumps({"projects": {"havne": {
+            "root": str(self.root), "github": "o/p", "profile": str(self.profile),
+            "roadmap": {"file": "roadmap.json"}}}}), encoding="utf-8")
+        patch = mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(self.dir / "projects.json")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def land(self, *heads, merge=()):
+        """Puts the commits on origin/main: each branch in merge is merged, each head cherry-picked."""
+        for name in merge:
+            git(self.root, "merge", "-q", "--no-edit", name)
+        for head in heads:
+            git(self.root, "cherry-pick", head)
+        git(self.root, "push", "-q", "origin", "main")
+
+    def origin_has(self, name):
+        return bool(git(self.root, "ls-remote", "--heads", "origin", name))
+
     def plan(self, **kwargs):
         return prune.plan(self.proj, run=self.gh, now=NOW, **kwargs)
 
@@ -213,6 +233,113 @@ class PlanTests(Case):
             self.plan()
 
 
+class LandedByPushTests(Case):
+    maxDiff = None
+
+    def setup_landed(self):
+        self.branch("feat/pushed")
+        _, cherry = self.branch("feat/cherry", push=False)
+        partial_dir, first = self.branch("feat/partial", push=False)
+        (partial_dir / "second.txt").write_text("second", encoding="utf-8")
+        git(partial_dir, "add", "-A")
+        git(partial_dir, "commit", "-qm", "second")
+        dirty_dir, dirty = self.branch("feat/dirty")
+        (dirty_dir / "scratch.txt").write_text("x", encoding="utf-8")
+        _, opened = self.branch("feat/open")
+        self.branch("feat/free", tree=False)
+        self.branch("feat/lane")
+        self.branch("feat/unlanded")
+        self.land(cherry, first, merge=("feat/pushed", "feat/dirty", "feat/open", "feat/free"))
+        self.pulls = [pull(4, "feat/open", "OPEN", opened)]
+
+    def test_a_branch_with_no_pull_request_goes_when_the_trunk_holds_its_tip_or_every_patch(self):
+        self.setup_landed()
+        got = {n: (i.act, i.reason, i.tag) for n, i in self.by_name(self.plan()).items() if n != "main"}
+        held = "no pull request on this branch, "
+        self.assertEqual(got, {
+            "feat/pushed": (True, held + "its tip is on the trunk", ""),
+            "feat/cherry": (True, held + "every patch is on the trunk", f"prune/feat/cherry-{DAY}"),
+            "feat/partial": (False, "no pull request on this branch", ""),
+            "feat/dirty": (False, "1 uncommitted path", ""),
+            "feat/open": (False, "pull request #4 is open", ""),
+            "feat/free": (True, held + "its tip is on the trunk", ""),
+            "feat/lane": (False, "no pull request on this branch", ""),
+            "feat/unlanded": (False, "no pull request on this branch", ""),
+        })
+
+    def later_plan(self):
+        return prune.plan(self.proj, run=self.gh, now=time.time() + 10 * 86400, lane_days=1.0)
+
+    def test_a_doing_roadmap_item_keeps_its_lane_and_the_branch_its_id_names(self):
+        self.setup_landed()
+        lane_dir = self.dir / "feat-lane"
+        (Path(git(lane_dir, "rev-parse", "--absolute-git-dir")) / "agent_tools-lane").write_text("llmorc4\n", encoding="utf-8")
+        self.land(merge=("feat/lane",))
+        self.roadmap([{"id": "free", "state": "doing", "lane": "llmorc9"},
+                      {"id": "other", "state": "doing", "lane": "llmorc4"},
+                      {"id": "pushed", "state": "done", "lane": "llmorc1"}])
+        items = self.by_name(self.later_plan())
+        self.assertEqual(items["feat/lane"].reason, "its lane llmorc4 has a doing roadmap item")
+        self.assertEqual(items["feat/free"].reason, "the roadmap item free is doing")
+        self.assertTrue(items["feat/pushed"].act)
+        self.roadmap([])
+        items = self.by_name(self.later_plan())
+        self.assertTrue(items["feat/lane"].act and items["feat/free"].act)
+
+    def test_a_roadmap_that_cannot_be_read_refuses_and_a_project_without_one_keeps_nothing(self):
+        self.setup_landed()
+        self.assertTrue(self.by_name(self.plan())["feat/free"].act)
+        self.roadmap([])
+        (self.root / "roadmap.json").unlink()
+        with self.assertRaisesRegex(prune.PruneError, "cannot read the roadmap"):
+            self.plan()
+
+    def test_remote_adds_the_origin_branch_only_where_its_tip_is_held_too_and_apply_deletes_it(self):
+        self.setup_landed()
+        quiet = self.by_name(self.plan())
+        self.assertEqual({i.remote for i in quiet.values()}, {""})
+        items = self.by_name(self.plan(remote=True))
+        pushed = git(self.root, "rev-parse", "feat/pushed")
+        self.assertEqual(items["feat/pushed"].remote, pushed)
+        self.assertEqual(items["feat/cherry"].remote, "")
+        self.assertIn(f"also delete origin/feat/pushed at {pushed[:8]}", prune.line(items["feat/pushed"]))
+        done, failed = prune.apply(self.plan(remote=True), self.gh)
+        self.assertEqual(failed, 0)
+        self.assertIn(f"deleted origin/feat/pushed at {pushed[:8]}", done)
+        self.assertFalse(self.origin_has("feat/pushed"))
+        self.assertFalse(self.origin_has("feat/free"))
+        self.assertTrue(self.origin_has("feat/unlanded"))
+        self.assertNotIn("feat/pushed", git(self.root, "branch", "--format=%(refname:short)"))
+
+    def test_without_remote_apply_leaves_the_origin_branch(self):
+        self.setup_landed()
+        done, failed = prune.apply(self.plan(), self.gh)
+        self.assertEqual(failed, 0)
+        self.assertTrue(self.origin_has("feat/pushed"))
+        self.assertNotIn("feat/pushed", git(self.root, "branch", "--format=%(refname:short)"))
+
+    def test_an_origin_tip_the_trunk_lacks_is_kept_and_a_push_that_loses_the_race_fails(self):
+        folder, _ = self.branch("feat/a")
+        self.branch("feat/b", tree=False)
+        self.land(merge=("feat/a", "feat/b"))
+        (folder / "more.txt").write_text("more", encoding="utf-8")
+        git(folder, "add", "-A")
+        git(folder, "commit", "-qm", "more")
+        git(folder, "push", "-q", "origin", "feat/a")
+        git(folder, "reset", "-q", "--hard", "HEAD~1")
+        answer = self.plan(remote=True)
+        items = self.by_name(answer)
+        self.assertEqual((items["feat/a"].act, items["feat/a"].remote), (True, ""))
+        self.assertIn("origin/feat/a kept, its tip is not on the trunk", items["feat/a"].reason)
+        self.assertEqual(items["feat/b"].remote, git(self.root, "rev-parse", "feat/b"))
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "late")
+        git(self.root, "push", "-q", "-f", "origin", "main:refs/heads/feat/b")
+        done, failed = prune.apply(prune.Plan("havne", self.root, items=[items["feat/b"]]), self.gh)
+        self.assertEqual(failed, 1)
+        self.assertTrue(self.origin_has("feat/b"))
+        self.assertTrue(any(line.startswith("failed branch feat/b: git push failed") for line in done))
+
+
 class ApplyTests(Case):
     def test_dry_run_changes_nothing_and_apply_removes_tags_and_deletes(self):
         _, merged = self.branch("feat/merged")
@@ -289,6 +416,16 @@ class CommandTests(Case):
         status, out, _ = self.call("--apply")
         self.assertEqual((status, self.worktrees()), (0, 1))
         self.assertIn("deleted branch feat/a at", out)
+
+    def test_remote_is_a_dry_run_until_apply(self):
+        self.branch("feat/a")
+        self.land(merge=("feat/a",))
+        status, out, _ = self.call("--remote")
+        self.assertEqual(status, 0)
+        self.assertIn("also delete origin/feat/a at", out)
+        self.assertTrue(self.origin_has("feat/a"))
+        status, out, _ = self.call("--remote", "--apply")
+        self.assertEqual((status, self.origin_has("feat/a")), (0, False))
 
     def test_gh_failing_is_2_and_removes_nothing(self):
         self.branch("feat/a")
