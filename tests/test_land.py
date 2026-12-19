@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 _spec = importlib.util.spec_from_file_location("land", ROOT / "scripts" / "land.py")
 land = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(land)
-from tasks import gh_webhook, land_event, land_queue  # noqa: E402
+from tasks import gh_webhook, infra_rerun, land_event, land_queue, pr_ci  # noqa: E402
 from tasks.board import Board  # noqa: E402
 
 D0, D1, A, B, C = "d" * 39 + "0", "d" * 39 + "1", "a" * 40, "b" * 40, "c" * 40
@@ -423,6 +423,22 @@ class HookTests(LandCase):
         self.assertTrue("start_new_session" in kwargs or "creationflags" in kwargs)
         self.assertEqual(popen.call_args.args[0][2], "event")
         self.assertIn(f"event feat/a@{A[:12]} success", self.log())
+
+    def test_a_red_attempt_whose_infra_rerun_started_starts_nothing_and_any_other_run_does(self):
+        self.check()
+        reran = infra_rerun.Reran(pr_ci._file(self.board, "demo", "reran.json"))
+        self.assertTrue(reran.claim([{"id": 5, "run_attempt": 1}]))
+        calls = []
+        cases = [("the red attempt being rerun", self.run_of(conclusion="failure"), 0),
+                 ("its red attempt after the rerun", (5, "feat/a", A, "failure", 2), 1),
+                 ("its green attempt after the rerun", (5, "feat/a", A, "success", 2), 1),
+                 ("a red run no rerun was started for", (6, "feat/a", A, "failure", 1), 1)]
+        for name, run, starts in cases:
+            with self.subTest(name):
+                calls.clear()
+                got = land_event.fire(self.board, "demo", lambda: mock.Mock(red_jobs=lambda _: []), run,
+                                      lambda *a: calls.append(a))
+                self.assertEqual((got, len(calls)), ([], starts))
 
     def test_the_webhook_runs_the_land_event_after_the_ci_line(self):
         self.check()

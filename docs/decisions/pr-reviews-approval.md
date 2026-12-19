@@ -121,7 +121,7 @@ main is also told to the project's session.
   a run that was canceled as a whole and a run of more than 20 failed jobs are never rerun. A roll-up job whose log is
   unreadable and finished under 10 minutes ago holds the decision: the waiter or the commit stays untold and the next pass
   reads again; past that it is read as unreadable and the red goes. A project with `notify.ci_line` (ADR-0134) takes the
-  same rerun in its line hook: the infra attempt tells nothing, and a red attempt after the rerun reads `red
+  same rerun in its line hook: the infra attempt tells nothing and starts no land step (ADR-0144), and a red attempt after the rerun reads `red
   (<conclusion>, after one infra rerun)`. The webhook has no waiter to come back to, so it never holds a decision: a
   log not yet readable tells the red line at once, with no rerun. The ids rerun are one record, `<name>.reran.json`
   (id to attempt, the newest 200, claimed under `<name>.reran.json.lock` before GitHub is asked), that `pr_ci`,

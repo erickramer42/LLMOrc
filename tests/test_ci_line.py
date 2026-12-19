@@ -12,7 +12,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import gh_webhook, gh_webhook_service, main_ci, pr_notify  # noqa: E402
+from tasks import gh_webhook, gh_webhook_service, land_event, main_ci, pr_notify  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
 from test_main_ci import INFRA_LOG, LOG, A, B, MainCiTestCase, job  # noqa: E402
@@ -165,6 +165,22 @@ class DispatchTests(LineCase):
         self.deliver(payload())
         self.assertEqual((self.gh.reruns, len(self.sent)), ([], 1))
         self.assertTrue(self.sent[0].startswith(f"CI 11 feat/x@{A[:12]}: red (failure): "))
+
+    def test_the_land_step_hears_of_a_red_only_when_it_is_told_and_of_an_unreadable_one_always(self):
+        done = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        unread = [dict(job(1, "tests"), completed_at=done), job(3, "docs", "cancelled")]
+        cases = [("an infra red being rerun", payload(), [job(1, "tests")], {1: INFRA_LOG}, 0, 0),
+                 ("its red attempt after the rerun", payload(attempt=2), None, None, 0, 1),
+                 ("a real red", payload(rid=13), [job(1, "tests")], {1: LOG}, 0, 1),
+                 ("a red whose classes cannot be read", payload(rid=14), unread, {}, 99, 1)]
+        with mock.patch.object(land_event.land_queue, "waiting", return_value=True),                 mock.patch.object(land_event, "_spawn") as spawn, mock.patch.object(land_event, "_note"):
+            for name, body, jobs, logs, not_ready, starts in cases:
+                with self.subTest(name):
+                    spawn.reset_mock()
+                    if jobs:
+                        self.gh.jobs, self.gh.logs, self.gh.not_ready = {body["workflow_run"]["id"]: jobs}, logs, not_ready
+                    self.deliver(body)
+                    self.assertEqual(spawn.call_count, starts)
 
     def test_a_red_run_whose_jobs_cannot_be_read_still_tells_the_inbox(self):
         with mock.patch.object(GitHub, "red_jobs", side_effect=TaskError("gh api failed")):
