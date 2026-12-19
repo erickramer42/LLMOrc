@@ -1,2 +1,0 @@
-# Lint only, in CI (ADR-0099); no runtime code imports it.
-ruff==0.17.7
