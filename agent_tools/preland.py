@@ -255,10 +255,10 @@ def _build_and_test(repo, head, files, cfg: Config, compile_db: str, step, build
 
 def check(repo: str, base_ref: str, cfg: Optional[Config], compile_db: str = "", run=precheck.run_process,
           step=run_step, extra=None, test_paths: Tuple[str, ...] = (), generated: Optional[dict] = None,
-          checks: Optional[List[dict]] = None, build=None) -> List[Result]:
+          checks: Optional[List[dict]] = None, build=None, ui_sources: Optional[List[dict]] = None) -> List[Result]:
     """Precheck of base..HEAD, then, when it passes, the merge's rebuild; never pushes, polls or merges."""
     results = precheck.check(repo, f"{base_ref}..HEAD", run, compile_db=compile_db, test_paths=test_paths,
-                              generated=generated, checks=checks)
+                              generated=generated, checks=checks, ui_sources=ui_sources)
     results += extra(repo, f"{base_ref}..HEAD") if extra else []
     if precheck.failed(results):
         return results + [Result("merge", "skipped", ["the precheck failed: fix it first"])]
@@ -277,7 +277,7 @@ def command(args, proj) -> int:
     with lane_status.marked(repo, "pre-land", f"{base}..HEAD"):
         results = [Result("trunk", "note", [n]) for n in notes]
         results += check(repo, base, cfg, compile_db, test_paths=tuple(section.get("test_paths", ())),
-                         generated=section.get("generated"), checks=section.get("checks"),
+                         generated=section.get("generated"), checks=section.get("checks"), ui_sources=lane_config.ui_sources(proj),
                          build=turn.project_build_lock(proj, repo),
                          extra=lambda r, spec: open_claims.precheck_results(r, spec, proj.github or r))
     status = 1 if precheck.failed(results) else 0

@@ -164,6 +164,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - One Line's History: Its Commit, Pull Request, Review, Cited ADRs and Later Commits (0107)
 - The Base Context Drops Text a Role Never Uses (0146)
 - Five Process Skills Are Plugin Skills, Filled From a Project's Config Block (0160)
+- The Prose Rules Also Read the Strings a Project's User-Facing Sources Hold (0162)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 

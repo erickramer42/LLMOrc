@@ -1,9 +1,9 @@
 """Generated-text and style tells in the lines a git range adds: Markdown files and commit messages, through the shared prose rules; no model."""
 
 from pathlib import PurePosixPath
-from typing import Dict, List, NamedTuple, Set, Tuple
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import affected, moves, prose_check, prose_tells, where
+from agent_tools import affected, moves, prose_check, prose_tells, ui_copy, where
 from agent_tools.prose_check import Hit
 
 PROSE_EXT = (".md",)
@@ -54,8 +54,20 @@ def message_hits(repo: str, base: str, head: str, extra: prose_tells.Extra) -> L
     return prose_check.commit_hits(_git(repo, prose_check.log_args(base, head)).decode("utf-8", "replace"), extra)
 
 
-def find(repo: str, spec: str, messages: bool = True) -> Answer:
-    """The prose findings on the lines the range adds, files in path order, then commit messages when `messages`."""
+def ui_hits(repo: str, head: str, added: Dict[str, Set[int]], sources: List[dict],
+            extra: prose_tells.Extra) -> List[Hit]:
+    """The prose rules over the strings of the project's user-facing sources that sit on added lines."""
+    paths = sorted(p for p in added if ui_copy.kind_of(p, sources))
+    try:
+        texts = where._blobs(repo, head, paths) if paths else {}
+    except where.WhereError as exc:
+        raise UnslopError(str(exc)) from None
+    return ui_copy.hits(ui_copy.by_file(texts, sources), added, extra)
+
+
+def find(repo: str, spec: str, messages: bool = True, ui_sources: Optional[List[dict]] = None) -> Answer:
+    """The prose findings on the lines the range adds, files in path order, then the strings of `ui_sources` files,
+    then commit messages when `messages`."""
     try:
         base, head = affected.resolve_range(repo, spec)
     except affected.AffectedError as exc:
@@ -72,6 +84,7 @@ def find(repo: str, spec: str, messages: bool = True) -> Answer:
     for path in paths:
         hits += [Hit(path, f.line, f.rule, f.text, f.fix)
                  for f in prose_tells.check_markdown(texts[path], path, extra, added[path])]
+    hits += ui_hits(repo, head, added, ui_sources, extra) if ui_sources else []
     return Answer(base, head, len(added), hits + (message_hits(repo, base, head, extra) if messages else []))
 
 

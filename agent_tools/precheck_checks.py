@@ -65,6 +65,20 @@ def unslop_check(repo: str, base: str, head: str, make: Callable) -> Optional[ob
     return _warn("unslop", *unslop.describe(answer), make)
 
 
+def ui_copy_check(repo: str, base: str, head: str, sources: Optional[List[dict]], make: Callable) -> Optional[object]:
+    """A warning listing the prose-rule findings in the user-facing strings the range adds to the project's ui_sources files."""
+    if not sources:
+        return None
+    try:
+        added = unslop.added_lines(repo, base, head)
+        hits = unslop.ui_hits(repo, head, added, sources, unslop.extra_rules(repo))
+    except unslop.UnslopError as exc:
+        return make("ui-copy", "note", [f"not read: {exc}"])
+    if not hits:
+        return None
+    return _warn("ui-copy", *unslop.describe(unslop.Answer(base, head, len(added), hits)), make)
+
+
 def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Callable) -> Optional[object]:
     """A warning, never a failure, listing the prose-rule findings in the range's commit messages and in the current
     branch's pull request title and body; None when there are none or an input cannot be read."""

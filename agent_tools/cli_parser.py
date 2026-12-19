@@ -118,6 +118,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     u = sub.add_parser("unslop", help="Generated-text tells in the lines a git range adds, each with its fix")
     u.add_argument("range", help="base..head, or base...head from their merge base")
     u.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
+    u.add_argument("--project", help="the projects.json project whose prose.ui_sources strings are read (default: the one with github)")
     pc = sub.add_parser("prose-check", help="Report-only prose rules over a range's commit messages and a pull request's text")
     pc.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
     pc.add_argument("--range", help="base..head: check each commit message in it")

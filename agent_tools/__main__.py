@@ -78,6 +78,7 @@ from agent_tools.cli_lanes import (  # noqa: E402
     lane_status_command,
     lanes_command,
     owner_command,
+    project_ui_sources,
     prune_command,
     round_command,
     start_command,
@@ -642,8 +643,8 @@ def moves_command(args) -> int:
 
 def unslop_command(args) -> int:
     try:
-        answer = unslop.find(args.repo, args.range)
-    except unslop.UnslopError as exc:
+        answer = unslop.find(args.repo, args.range, ui_sources=project_ui_sources(args.project))
+    except (unslop.UnslopError, lane_config.LaneConfigError) as exc:
         print(f"cannot check unslop: {exc}", file=sys.stderr)
         return 2
     status = 1 if answer.hits else 0
@@ -806,8 +807,7 @@ def precheck_command(args) -> int:
         if args.parity_report:
             print("\n".join(parity.describe_rows(parity.rows(parity_section or {}, proj.github or "", _gh))))
             return 0
-        generated = section.get("generated")
-        extra = None
+        generated, extra, ui = section.get("generated"), None, lane_config.ui_sources(proj) if proj else []
         if parity_section:
             mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
                 parity_section, proj.github or "", _gh))
@@ -820,14 +820,14 @@ def precheck_command(args) -> int:
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
                                                        test_paths=test_paths, generated=generated,
-                                                       checks=section.get("checks"), extra=extra)
+                                                       checks=section.get("checks"), extra=extra, ui_sources=ui)
             push_notice.after(proj.name, repo, status, lines, client)
             return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
         with lane_status.marked(repo, "range", spec):
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
             results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
-                                      generated=generated, checks=section.get("checks"))
+                                      generated=generated, checks=section.get("checks"), ui_sources=ui)
             results += extra(repo, spec, results) if extra else []
             results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
             results += _blast_radius(repo, spec, proj)
