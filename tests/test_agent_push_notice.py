@@ -18,7 +18,11 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import precheck_hook, push_notice  # noqa: E402
+from agent_tools import (  # noqa: E402
+    cli_precheck,  # noqa: E402
+    precheck_hook,
+    push_notice,
+)
 from tasks import pipe_inbox, pr_notify  # noqa: E402
 from tasks.board import Board  # noqa: E402
 
@@ -173,12 +177,12 @@ class Wiring(Case):
         out = mock.Mock()
         if write:
             out.write.side_effect = write
-        with mock.patch.object(cli.precheck, "checkout_here", return_value=str(self.repo)), \
+        with mock.patch.object(cli_precheck.precheck, "checkout_here", return_value=str(self.repo)), \
                 mock.patch.object(precheck_hook, "pre_push", lambda *a, **k: (status, ["docs-lint: fail"])), \
                 mock.patch.object(precheck_hook, "main_stdin", lambda: []), \
-                mock.patch.object(cli.push_notice, "client_pid", return_value=77), \
-                mock.patch.object(cli.push_notice, "after") as after, \
-                mock.patch.object(cli, "_precheck_project", return_value=SimpleNamespace(root=self.repo, github="", name="llmorch", profile=None)), \
+                mock.patch.object(cli_precheck.push_notice, "client_pid", return_value=77), \
+                mock.patch.object(cli_precheck.push_notice, "after") as after, \
+                mock.patch.object(cli_precheck, "_precheck_project", return_value=SimpleNamespace(root=self.repo, github="", name="llmorch", profile=None)), \
                 mock.patch.object(cli.lane_config, "precheck", return_value={}), \
                 contextlib.redirect_stdout(out if write else io.StringIO()):
             return cli.main(["precheck", "--pre-push", "--project", "llmorch"]), after

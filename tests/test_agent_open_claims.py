@@ -217,10 +217,11 @@ class CliTest(unittest.TestCase):
         from unittest import mock
 
         from agent_tools import __main__ as cli
+        from agent_tools import cli_precheck
         warn = precheck.Result("docs-cap", "warn", ["docs/surrogate.md: 300 lines here"])
-        with mock.patch.object(cli.precheck, "check", return_value=[precheck.Result("docs_size", "pass", [])]), \
+        with mock.patch.object(cli_precheck.precheck, "check", return_value=[precheck.Result("docs_size", "pass", [])]), \
                 mock.patch.object(cli.open_claims, "precheck_results", return_value=[warn]) as called, \
-                mock.patch.object(cli, "_precheck_project", return_value=None), \
+                mock.patch.object(cli_precheck, "_precheck_project", return_value=None), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             status = cli.main(["precheck", "a..b", "--repo", "checkout"])
         self.assertEqual((status, out.getvalue()),

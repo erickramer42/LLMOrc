@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import precheck  # noqa: E402
+from agent_tools import cli_precheck, precheck  # noqa: E402
 
 FIXTURES = REPO_ROOT / "docs" / "fixtures" / "agent_precheck"
 HAVNE_CI = REPO_ROOT.parent / "qttune" / ".github" / "workflows" / "ci.yml"
@@ -521,7 +521,7 @@ class CommandLine(unittest.TestCase):
             return [precheck.Result("docs-size", "fail" if over else "pass", [SURROGATE] if over else [])]
         proj = SimpleNamespace(root=root, github="o/r", name="havne", profile=None)
         with mock.patch.object(cli.review, "project", return_value=proj), \
-                mock.patch.object(cli.precheck, "check", side_effect=check), \
+                mock.patch.object(cli_precheck.precheck, "check", side_effect=check), \
                 mock.patch.object(cli.open_claims, "precheck_results", return_value=[]):
             return self.run_cli("precheck", "--project", "havne", "--compile-db", "x")
 

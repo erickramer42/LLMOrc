@@ -16,7 +16,15 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import lane_config, mutate_changed, parity, parity_config, precheck, precheck_hook  # noqa: E402
+from agent_tools import (  # noqa: E402
+    cli_precheck,  # noqa: E402
+    lane_config,
+    mutate_changed,
+    parity,
+    parity_config,
+    precheck,
+    precheck_hook,
+)
 from agent_tools.precheck import Result  # noqa: E402
 from tests.test_agent_precheck import BASE, HEAD, FakeRun, Repo  # noqa: E402
 
@@ -422,13 +430,13 @@ class Command(unittest.TestCase):
             out = io.StringIO()
             with contextlib.ExitStack() as stack:
                 stack.enter_context(mock.patch.object(cli.review, "project", return_value=proj))
-                check = stack.enter_context(mock.patch.object(cli.precheck, "check", return_value=[]))
+                check = stack.enter_context(mock.patch.object(cli_precheck.precheck, "check", return_value=[]))
                 extra = stack.enter_context(mock.patch.object(
-                    cli.parity, "for_range", return_value=[Result("diff-coverage", "fail", ["no test ran"])]))
-                stack.enter_context(mock.patch.object(cli.parity, "rows", return_value=[]))
-                stack.enter_context(mock.patch.object(cli.parity, "evidence", return_value=found))
+                    cli_precheck.parity, "for_range", return_value=[Result("diff-coverage", "fail", ["no test ran"])]))
+                stack.enter_context(mock.patch.object(cli_precheck.parity, "rows", return_value=[]))
+                stack.enter_context(mock.patch.object(cli_precheck.parity, "evidence", return_value=found))
                 stack.enter_context(mock.patch.object(cli.open_claims, "precheck_results", return_value=[]))
-                stack.enter_context(mock.patch.object(cli.trunk, "range_spec", return_value=("origin/main..HEAD", [])))
+                stack.enter_context(mock.patch.object(cli_precheck.trunk, "range_spec", return_value=("origin/main..HEAD", [])))
                 stack.enter_context(contextlib.redirect_stdout(out))
                 status = cli.main(["precheck", "--project", "p", "--repo", tmp, *flags])
         return status, check, extra, out.getvalue()
