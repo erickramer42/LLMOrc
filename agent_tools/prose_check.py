@@ -51,12 +51,32 @@ def pull_text(run: Runner, repo: str, number: Optional[int] = None) -> Optional[
     return (title, body) if isinstance(title, str) and isinstance(body, str) else None
 
 
-def describe(hits: List[Hit], what: str) -> Tuple[List[str], List[str]]:
+def event_text(path: str) -> Optional[Tuple[str, str]]:
+    """(title, body) of the pull_request in a GitHub event payload file; a null body is empty; None when the file has none."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            pull = json.load(handle)["pull_request"]
+        title, body = pull["title"], pull.get("body") or ""
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return (title, body) if isinstance(title, str) and isinstance(body, str) else None
+
+
+def refusal(title: str, body: str, extra: prose_tells.Extra) -> List[str]:
+    """The lines refusing a pull request text the rules hit, each with its place, rule and fix; empty when it is clean."""
+    hits = pull_hits(title, body, extra)
+    if not hits:
+        return []
+    found = describe(hits, "")[1]
+    return [f"pull request text refused: {len(hits)} findings"] + found + ["fix: edit the title or body so each line above passes, then rerun"]
+
+
+def describe(hits: List[Hit], what: str, mode: str = "report only") -> Tuple[List[str], List[str]]:
     """(head line, one block per finding: its place, rule and fix, then its text)."""
     body: List[str] = []
     for hit in hits:
         body += [f"{hit.path}:{hit.line}: {hit.rule}: {hit.fix}", f"    {hit.text.strip()[:160]}"]
-    return [f"prose-check {what}: {len(hits)} findings (report only)"], body
+    return [f"prose-check {what}: {len(hits)} findings ({mode})"], body
 
 
 def as_json(hits: List[Hit]) -> dict:

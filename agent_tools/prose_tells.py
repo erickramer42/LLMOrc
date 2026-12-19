@@ -89,7 +89,10 @@ KEYBOARD_OPTIONS = {chr(k): v for k, v in {
 }.items()}
 
 
-MESSAGE_RULES = SLOP + REVIEW_LABELS
+ATTRIBUTION = [
+    (r"generated (?:with|by)\W*(?:claude|anthropic)|co-authored-by:.*(?:claude|anthropic)", "attribution line"),
+]
+MESSAGE_RULES = SLOP + REVIEW_LABELS + ATTRIBUTION
 REVIEW_RULES = SLOP
 SUBJECT_NAME = f"subject is not type(scope): verb ... (types: {CC_TYPES.replace('|', ', ')})"
 NOUN_NAME = "subject starts with a noun phrase, not a verb"
@@ -97,6 +100,7 @@ FIX: Dict[str, str] = {
     "history": "state what the code does now; history lives in git",
     "history (strict)": "state what the code does now; history lives in git",
     "review label": "describe the problem itself, not a finding number",
+    "attribution line": "delete the line; commits and pull requests carry no attribution",
     "marketing or generated-prose word": SLOP_FIX,
     "British spelling": "use the US spelling",
     "em dash": "use a comma, a colon, parentheses or a hyphen",
