@@ -214,11 +214,12 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     la.add_argument("--apply", action="store_true", help="with --cleanup, remove each worktree the dry run marks; "
                                                          "unpushed work is always kept")
     pr = sub.add_parser("prune", help="Worktrees and local branches whose pull request is merged or closed, "
-                                      "or detached claim leftovers: a dry run with the reason for each keep, "
+                                      "or that the trunk holds with no pull request, or detached claim leftovers: a dry run with the reason for each keep, "
                                       "--apply removes them; --install prints the nightly task and a land hook")
     pr.add_argument("--project", help="the projects.json project (default: the one with github)")
     pr.add_argument("--apply", action="store_true", help="remove each worktree and delete each branch the dry run lists")
     pr.add_argument("--branch", help="only this branch")
+    pr.add_argument("--remote", action="store_true", help="also delete the origin branch of each branch no pull request names whose tip the trunk holds")
     pr.add_argument("--install", action="store_true", help="print the nightly scheduled task and the land hook line; registers nothing")
     td = sub.add_parser("tidy", help="Clutter agents leave: untracked files at the repository root, idle worktrees and "
                                      "expired out folder files, a dry run by default")
