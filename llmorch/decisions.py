@@ -29,6 +29,9 @@ code that shows the decision does not hold for this change.
 <<<END DATA {fence}>>>
 {note}"""
 TRUNCATION_NOTE = "[Truncated: the newest {shown} of {total} decisions are shown.]\n"
+SECTION_SHAPE = re.compile(
+    r"\nDecided rules for this project, newest first,.*?<<<BEGIN DATA (?P<mark>[0-9a-f]{16})>>>\n"
+    r".*?\n<<<END DATA (?P=mark)>>>\n(?:\[Truncated: [^\n]*\]\n)?", re.DOTALL)
 
 
 class Rule(NamedTuple):
@@ -106,6 +109,12 @@ def render(found: List[Decision], max_bytes: int) -> Tuple[str, int]:
             break
         kept.append(line)
     return "\n".join(kept), len(kept)
+
+
+def strip(text: str) -> str:
+    """The text without the decisions section a question carries: a debate carries the project's
+    decisions once, in its own static section, and the proposal stays the author's text."""
+    return SECTION_SHAPE.sub("", text)
 
 
 def fence(text: str) -> str:

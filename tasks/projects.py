@@ -15,12 +15,14 @@ import shlex
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
-from llmorch import decisions as decided
 from tasks import route_rules, router
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
+
+if TYPE_CHECKING:
+    from llmorch import decisions as decided
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
@@ -246,7 +248,7 @@ class Project:
     route: Optional[RouteRule] = None
     router: Optional[RouterRule] = None
     coordination: Optional[CoordinationRule] = None
-    decisions: Optional[decided.Rule] = None
+    decisions: Optional["decided.Rule"] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -542,11 +544,12 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    decisions=_decisions_rule(entry.get("decisions"), name, path.parent))
 
 
-def _decisions_rule(entry, name: str, base: Path) -> Optional[decided.Rule]:
+def _decisions_rule(entry, name: str, base: Path) -> Optional["decided.Rule"]:
     """The project's decided rules (ADR-0158): a source file, read as sections or lines or as the
     board's Owner section, and the byte cap of what a read carries; None sends none."""
     if entry is None:
         return None
+    from llmorch import decisions as decided
     why = (f"project {name!r}: decisions takes source (a file path), kind ({', '.join(decided.KINDS)}), "
            f"max_bytes ({decided.MIN_MAX_BYTES} or more) and, for a board, section")
     if not isinstance(entry, dict) or not isinstance(entry.get("source"), str) or not entry["source"]:

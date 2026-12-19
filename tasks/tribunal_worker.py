@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from llmorch import debate, profiles
+from llmorch import debate, decisions, profiles
 from llmorch.adjudication import (
     APPROVED_FOR_MERGE,
     APPROVED_WITH_OPEN_QUESTIONS,
@@ -49,7 +49,8 @@ def held(board: Board, project: str) -> List[dict]:
 def profile_of(board: Board, project: str) -> profiles.Profile:
     """The project's profile, with its clone as the gates' repository."""
     found = load_project(project, board.projects_file)
-    return dataclasses.replace(profiles.load(found.profile), repo=found.root)
+    return dataclasses.replace(profiles.load(found.profile), repo=found.root,
+                               decisions=decisions.load(found.decisions))
 
 
 def _task(board: Board, task_id: str) -> dict:
@@ -61,7 +62,7 @@ def diff_of(board: Board, task: dict) -> str:
 
 
 def proposal_of(task: dict) -> str:
-    return task["payload"].get("question") or PROPOSAL
+    return decisions.strip(task["payload"].get("question") or PROPOSAL)
 
 
 def note(changed: List[str], result: dict) -> str:
