@@ -3,8 +3,9 @@
 import json
 import os
 import socket
+import threading
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from tasks import pipe_inbox, pr_actions, pr_hand_check, stop_writes
 from tasks.board import Board
@@ -65,12 +66,32 @@ def texts(token: str, contents: List[str]) -> bytes:
                     for line in lines)
 
 
+def _write(address: str, data: bytes, failed: List[BaseException]) -> None:
+    try:
+        stop_writes.check("notify send")
+        with open(address, "r+b") as pipe:
+            pipe.write(data)
+    except BaseException as exc:
+        failed.append(exc)
+
+
+def _write_pipe(address: str, data: bytes) -> None:
+    failed: List[BaseException] = []
+    worker = threading.Thread(target=_write, args=(address, data, failed), daemon=True)
+    worker.start()
+    worker.join(CONNECT_TIMEOUT_S)
+    if worker.is_alive():
+        raise TimeoutError(f"{address} took no write in {CONNECT_TIMEOUT_S:g} s: its session is not reading; "
+                           "start the session again so its ci_inbox hook saves a fresh inbox file")
+    if failed:
+        raise failed[0]
+
+
 def send(address: str, data: bytes) -> None:
     """Writes the bytes over one connection and closes it; raises OSError (WritesStopped while the switch is on)."""
     stop_writes.check("notify send")
     if os.name == "nt":
-        with open(address, "r+b") as pipe:
-            pipe.write(data)
+        _write_pipe(address, data)
         return
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(CONNECT_TIMEOUT_S)
@@ -114,16 +135,20 @@ def note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, 
     return f"noted: {text}"
 
 
-def hand_check(board: Board, project: str, number: int, head: str, findings: List[int]) -> str:
+def hand_check(board: Board, project: str, number: int, head: str, findings: List[int],
+               notes: Optional[Dict[int, str]] = None) -> str:
     """Tells hand_check_inbox's session once per blocker and head that the
     findings wait on a hand check there, the ones told before left out
-    (ADR-0106); the pass's line from note, or ""."""
+    (ADR-0106), each split-read reason (ADR-0137) after its finding; the
+    pass's line from note, or ""."""
     keys = {f: f"hand-check #{number} {head} finding {f}" for f in findings}
     new = [f for f in findings if not told(board, project, keys[f])]
     if not new:
         return ""
     text = (f"pr-watch {project}: #{number} {head[:8]} waits on a hand check of findings "
-            f"{', '.join(map(str, new))} (pr-hand-check-waiting)")
+            f"{', '.join(map(str, new))} (pr-hand-check-waiting)"
+            + "".join(f"; finding {f} (split read): {(notes or {})[f]}"
+                      for f in new if f in (notes or {})))
     return note(board, project, keys[new[0]], text, tuple(keys[f] for f in new[1:]),
                 hand_check_inbox)
 
@@ -131,7 +156,9 @@ def hand_check(board: Board, project: str, number: int, head: str, findings: Lis
 def hand_waiting(board: Board, project: str, number: int, head: str, waits: List[dict]) -> str:
     """The pass's line for blockers held for a hand check at head, with
     hand_check's line when it has one."""
-    told = hand_check(board, project, number, head, [b["finding"] for b in waits])
+    told = hand_check(board, project, number, head, [b["finding"] for b in waits],
+                      {b["finding"]: b[pr_hand_check.NOTE] for b in waits
+                       if b.get(pr_hand_check.NOTE)})
     return pr_hand_check.waiting_line(waits, head) + (f"; {told}" if told else "")
 
 

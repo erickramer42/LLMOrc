@@ -11,6 +11,7 @@ from typing import Callable, Optional
 
 from agent_tools import health, health_report, review, start_notes
 from agent_tools.health import FAIL, OK, WARN, Problem
+from tasks import pipe_inbox
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -60,6 +61,7 @@ class Report:
     stale: list = field(default_factory=list)
     smoke: Optional[Smoke] = None
     health: Optional[dict] = None
+    health_more: list = field(default_factory=list)
     problems: list = field(default_factory=list)
 
     @property
@@ -197,9 +199,19 @@ def _health(name: str, run: Callable) -> tuple:
             Problem(WARN, "health", f"health of {name} could not be read: {exc}", "python -m agent_tools health", "fix the project's entry or its records")]
     n = len(report.problems)
     row = {"project": name, "verdict": report.verdict, "problems": n}
-    found = [Problem(WARN, "health", f"{report.verdict}: {n} problem{'' if n == 1 else 's'} in the review loop", "python -m agent_tools health",
+    found = [Problem(WARN, "health", f"{name} {report.verdict}: {n} problem{'' if n == 1 else 's'} in the review loop", "python -m agent_tools health",
                      "run it for each problem's file and fix")] if report.verdict != OK else []
     return row, found
+
+
+def ci_line_projects() -> list:
+    """The projects whose notify entry has ci_line on: each one's webhook must run for its CI lines to arrive (ADR-0134)."""
+    try:
+        path = Path(projects_path())
+        return [n for n in json.loads(path.read_text(encoding="utf-8"))["projects"]
+                if (pipe_inbox.notify_entry(path, n) or {}).get("ci_line") is True]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
 
 
 def build(cwd: Path, name: Optional[str] = None, fetch: bool = True, now: Optional[datetime] = None,
@@ -233,6 +245,10 @@ def build(cwd: Path, name: Optional[str] = None, fetch: bool = True, now: Option
     target = (name and proj and proj.name) or cfg.get("health_project") or (proj.name if proj else None)
     if target:
         report.health, found = _health(target, run_health)
+        problems += found
+    for other in (n for n in ci_line_projects() if n != target):
+        row, found = _health(other, run_health)
+        report.health_more.append(row)
         problems += found
     return report
 
@@ -283,9 +299,8 @@ def describe(report: Report) -> list:
         result = "ok" if s.code == 0 else "timed out" if s.code is None else f"FAIL exit {s.code}"
         lines.append(f"smoke: {result} in {s.seconds:g} s ({' '.join(s.command)})")
         lines += [f"  {t}" for t in s.tail.splitlines()] if s.code != 0 else []
-    h = report.health
-    if h:
-        lines.append(f"health {h['project']}: " + (f"{h['verdict']}, {h['problems']} problems" if h.get("verdict") else f"not read ({h['error']})"))
+    lines += [f"health {h['project']}: " + (f"{h['verdict']}, {h['problems']} problems" if h.get("verdict") else f"not read ({h['error']})")
+              for h in ([report.health] if report.health else []) + report.health_more]
     lines += [f"{p.level} {p.where}: {p.text} | look: {p.file} | fix: {p.fix}" for p in report.problems]
     n = len(report.problems)
     lines.append(f"{report.verdict}: {n} problem{'' if n == 1 else 's'}")
@@ -296,5 +311,5 @@ def as_json(report: Report) -> dict:
     return {"project": report.project, "time": report.now.isoformat(), "verdict": report.verdict, "where": report.where.__dict__,
             "notes": {"file": report.notes, **(report.checked.__dict__ if report.checked else {}), "stale": [s.__dict__ for s in report.stale]}
             if report.notes else None,
-            "smoke": report.smoke.__dict__ if report.smoke else None, "health": report.health,
+            "smoke": report.smoke.__dict__ if report.smoke else None, "health": report.health, "health_more": report.health_more,
             "problems": [p.__dict__ for p in report.problems]}

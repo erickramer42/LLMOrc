@@ -13,6 +13,10 @@ class DispatchError(ValueError):
     """The dispatch block is missing or cannot be used; the message names the fix."""
 
 
+class NoDispatch(DispatchError):
+    """The project has no dispatch block, so it has no dispatcher."""
+
+
 class Config(NamedTuple):
     project: str
     repo: Path
@@ -38,6 +42,7 @@ class Config(NamedTuple):
     settings_flag: str = ""
     mcp_flag: Optional[str] = None
     projects_file: Path = Path("projects.json")
+    arm: str = "auto"
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -108,7 +113,7 @@ def _free(entry: dict, name: str) -> float:
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "fix_rounds", "max_open", "deny_file", "report_to")
+            "budgets", "fix_rounds", "max_open", "deny_file", "report_to", "arm")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -119,8 +124,12 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     report = entry.get("report_to")
     if report is not None and (not isinstance(report, str) or not report.strip()):
         raise DispatchError(f"project {name!r}: dispatch.report_to takes the coordinator's name")
+    arm = entry.get("arm", "auto")
+    if arm not in ("auto", "hold"):
+        raise DispatchError(f"project {name!r}: dispatch.arm takes auto (arm a clear job pull request) or hold "
+                            "(leave it unarmed and tell report_to to check it)")
     return Config(
-        project=name, repo=proj.root, github=proj.github, client=_client(entry, name),
+        project=name, arm=arm, repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),
         mcp_flag=_flag(entry, "mcp_flag", name, False) or None, coordinated=coord is not None,
         projects_file=projects_file or base / "projects.json",
@@ -145,6 +154,6 @@ def load(name: str, path: Optional[Path] = None) -> Config:
     except (ProjectError, OSError, ValueError, KeyError) as exc:
         raise DispatchError(str(exc)) from None
     if entry is None:
-        raise DispatchError(f"project {name!r} has no dispatch block: add one with worktree_root to its projects.json "
+        raise NoDispatch(f"project {name!r} has no dispatch block: add one with worktree_root to its projects.json "
                             "entry to turn the dispatcher on")
     return parse(entry, proj, path.parent, records_dir(), path.resolve())

@@ -43,10 +43,17 @@ class Config(unittest.TestCase):
                 ("a negative allowance", {"max_false_alarms": -1}, "max_false_alarms is a whole number, 0 or more"),
                 ("an unknown step", {"steps": ["lint"]}, "parity.steps is a list of"),
                 ("empty paths", {"paths": []}, "parity.paths is a non-empty list"),
-                ("a bad regex", {"paths": ["("]}, "bad regex"),
+                ("a bad regex", {"paths": ["("]}, "parity.paths has a bad regex"),
+                ("a bad safety regex", {"mutate_paths": ["("]}, "parity.mutate_paths has a bad regex"),
+                ("empty safety paths", {"mutate_paths": []}, "parity.mutate_paths is a non-empty list"),
+                ("no time bound", {"mutate_stop_after": 0}, "parity.mutate_stop_after is a whole number"),
+                ("a text time bound", {"mutate_stop_after": "900"}, "parity.mutate_stop_after is a whole number"),
                 ("an unknown build place", {"build": "run {nope}"}, "parity.build names {nope}"),
                 ("an unknown judge place", {"judge": ["j", "{ctest}"]}, "parity.judge names {ctest}"),
-                ("an unknown CI check", {"ci_jobs": {"lint": "x"}}, "parity.ci_jobs maps")):
+                ("an unknown CI check", {"ci_jobs": {"lint": "x"}}, "parity.ci_jobs maps"),
+                ("no build jobs", {"jobs": 0}, "parity.jobs is a whole number"),
+                ("a text for jobs", {"jobs": "4", "build": "make -j {jobs}"}, "parity.jobs is a whole number"),
+                ("jobs a build never takes", {"jobs": 4}, "parity.build has no {jobs}")):
             with self.subTest(name):
                 bad = change if isinstance(change, list) else {**SECTION, **change}
                 if isinstance(change, dict) and change.get("mode", 1) is None:
@@ -154,6 +161,20 @@ class Steps(unittest.TestCase):
         self.assertEqual(judge[2:], ["scripts/diff_cover.py", "judge", BASE, HEAD, str(self.work / "report.json")])
         self.assertFalse(self.work.exists())
 
+    def test_the_build_takes_the_configured_job_cap_and_the_machines_cores_without_one(self):
+        fake = FakeRun(changed=["core/src/a.cpp"], scripts={"diff_cover.py judge": (0, "90.0%\n")})
+        for name, extra, want in (("capped", {"jobs": 3}, "make -j 3 "), ("uncapped", {}, "make -j $(nproc) ")):
+            with self.subTest(name):
+                self.calls.clear()
+                self.coverage(fake, self.locked(), {**SECTION, "build": "make -j {jobs} && ctest -R {ctest} && gcov {report}", **extra})
+                self.assertIn(want, self.calls[0][-1])
+
+    def test_the_build_runs_in_the_machines_build_slot(self):
+        with mock.patch.object(mutate_changed.turn, "turn", return_value=SimpleNamespace(rc=0)) as run:
+            with mock.patch.object(mutate_changed, "_git", return_value=(0, "main")):
+                mutate_changed._locked(Path("/state"), SimpleNamespace(queue="linux", stale_hours=6), str(self.repo), {}, ["x"])
+        self.assertIs(run.call_args.kwargs["with_build"], True)
+
     def test_a_judge_failure_is_a_failure_with_its_lines_and_a_missing_judge_only_a_warning(self):
         for code, out, status in ((1, "::error file=core/a.cpp::changed lines no test ran: 4-9\n78.0%\n", "fail"),
                                   (127, "python3: not found", "warn")):
@@ -197,21 +218,60 @@ class Steps(unittest.TestCase):
 
 
 class Mutate(unittest.TestCase):
-    def check(self, report=None, error=None):
-        with mock.patch.object(parity.mutate_changed, "load_config", return_value=None), \
-                mock.patch.object(parity.mutate_changed, "_run", return_value=report, side_effect=error):
-            return parity.mutate_check(SimpleNamespace(), "/repo", BASE, SECTION)
+    def check(self, report=None, error=None, files=("core/src/a.cpp",), free=32.0, section=None, floor=10.0):
+        plan = SimpleNamespace(min_free_gb=floor)
+        cfg = mutate_changed.Config("linux", "SRC", ["sync"], ["wsl"], "check", "fix")
+        with mock.patch.object(parity.mutate_changed, "load_config", return_value=cfg),                 mock.patch.object(parity.turn, "load", return_value=(Path("/state"), plan)),                 mock.patch.object(parity.mutate_changed, "_run", return_value=report, side_effect=error) as ran:
+            got = parity.mutate_check(SimpleNamespace(), "/repo", BASE, section or SECTION, HEAD, FakeRun(changed=files),
+                                      lambda: free)
+        self.ran = ran
+        return got
 
     def test_each_exit_of_the_gate_has_its_own_status(self):
         def report(rc):
             return mutate_changed.Report(3, ["survived core/a.cpp:4: x"], [], "", rc, [])
         self.assertEqual(self.check(report(0)).status, "pass")
-        failed = self.check(report(1))
-        self.assertEqual(failed.status, "fail")
-        self.assertIn("survived core/a.cpp:4", "\n".join(failed.detail))
         self.assertEqual(self.check(report(mutate_changed.INCOMPLETE)).status, "warn")
         gone = self.check(error=mutate_changed.MutateError("WSL did not answer"))
         self.assertEqual((gone.status, gone.detail), ("warn", ["cannot mutate: WSL did not answer"]))
+
+    def test_a_survivor_fails_with_its_line_and_the_test_to_add(self):
+        survivor = {"file": "core/src/a.cpp", "line": 4, "mutant": "a < b -> a <= b", "cases_run": 7}
+        report = mutate_changed.Report(3, ["survived core/src/a.cpp:4: a < b -> a <= b (7 cases ran)"], [survivor],
+                                       "3 lines planned, 3 judged, 1 survived", 1, [])
+        got = self.check(report)
+        self.assertEqual(got.status, "fail")
+        self.assertEqual(got.detail, ["plan: 3 lines",
+                                      "core/src/a.cpp:4: a < b -> a <= b survived (7 cases ran): add a test that fails "
+                                      "with this change, in a suite that runs core/src/a.cpp",
+                                      "3 lines planned, 3 judged, 1 survived"])
+
+    def test_no_changed_safety_file_runs_nothing_and_the_safety_area_is_the_projects_to_name(self):
+        for name, files, section, ran in (
+                ("outside the paths", ["docs/x.md"], SECTION, False),
+                ("inside the paths", ["core/src/a.cpp"], SECTION, True),
+                ("a narrower safety area", ["cli/main.cpp"], {**SECTION, "mutate_paths": [r"^core/src/"]}, False),
+                ("a wider safety area", ["docs/x.md"], {**SECTION, "mutate_paths": [r"^docs/"]}, True)):
+            with self.subTest(name):
+                got = self.check(mutate_changed.Report(0, [], [], "", 0, []), files=files, section=section)
+                self.assertEqual((got.status == "skipped", self.ran.called), (not ran, ran))
+                self.assertEqual(len(got.detail), 1)
+
+    def test_memory_under_the_floor_skips_with_one_line_and_runs_nothing(self):
+        got = self.check(free=4.0)
+        self.assertEqual((got.status, len(got.detail), self.ran.called), ("skipped", 1, False))
+        self.assertIn("4.0 GB free, 10 needed", got.detail[0])
+        for name, kwargs in (("enough", {"free": 10.0}), ("unreadable", {"free": None}), ("no floor", {"floor": 0.0})):
+            with self.subTest(name):
+                self.check(mutate_changed.Report(0, [], [], "", 0, []), **kwargs)
+                self.assertTrue(self.ran.called)
+
+    def test_the_time_bound_is_the_sections_and_the_gates_own_when_there_is_none(self):
+        clean = mutate_changed.Report(0, [], [], "", 0, [])
+        self.check(clean, section={**SECTION, "mutate_stop_after": 900})
+        self.assertEqual(self.ran.call_args.args[2].stop_after, 900)
+        self.check(clean)
+        self.assertEqual(self.ran.call_args.args[2].stop_after, 4800)
 
 
 class Modes(unittest.TestCase):

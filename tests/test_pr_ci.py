@@ -18,7 +18,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_ci, pr_notify  # noqa: E402
+from tasks import infra_rerun, lane_route, pr_ci, pr_notify  # noqa: E402
 from tasks.__main__ import main  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
@@ -91,6 +91,7 @@ class CiTestCase(unittest.TestCase):
         self.save(self.own, "pipe-own", T0 - timedelta(hours=1))
         self.save(self.fallback, "pipe-havne1", T0 - timedelta(hours=1))
         self.gh, self.sent, self.closed = FakeRuns(), [], set()
+        self.lanes = {}
 
     def save(self, where, socket, when):
         pr_notify.write_inbox(where, {pr_notify.SOCKET_VAR: socket, pr_notify.TOKEN_VAR: "tok"},
@@ -107,7 +108,7 @@ class CiTestCase(unittest.TestCase):
                 raise FileNotFoundError(2, "gone")
             self.sent.append((address, [json.loads(x)["message"]["content"]
                                         for x in data.decode("utf-8").splitlines()[1:]]))
-        with mock.patch.object(pr_notify, "send", side_effect=send):
+        with mock.patch.object(pr_notify, "send", side_effect=send),                 mock.patch.object(lane_route, "inbox_of", return_value=self.lanes.get):
             return pr_ci.poll(self.board, "demo", lambda: GitHub("o/demo", "tok", run=self.gh),
                               now=lambda: T0 + timedelta(minutes=minutes))
 
@@ -232,6 +233,45 @@ class ResultTests(CiTestCase):
                 got = self.poll(1)
                 self.assertEqual(self.gh.reruns, [])
                 self.assertEqual(got, [f"sent: CI 11 dev@{SHA[:12]}: red: {', '.join(j['name'] for j in jobs)}"])
+
+    def test_a_run_another_watcher_reran_is_waited_on_and_not_rerun_again(self):
+        infra = "\n".join(["2026-12-14T01:00:00.0000000Z ##[group]Run ./gradlew build",
+                           "2026-12-14T01:00:00.0000000Z ##[endgroup]",
+                           "2026-12-14T01:00:01.0000000Z > Could not resolve all artifacts for configuration ':a'.",
+                           "2026-12-14T01:00:02.0000000Z ##[error]Process completed with exit code 1."])
+        failed = [{"id": 501, "name": "android", "status": "completed", "conclusion": "failure",
+                   "steps": [{"name": "Build", "conclusion": "failure"}]}]
+        self.gh.runs, self.gh.jobs, self.gh.logs = [run(11, 1, conclusion="failure")], {11: failed}, {501: infra}
+        infra_rerun.Reran(pr_ci._file(self.board, "demo", "reran.json")).claim([run(11, 1, conclusion="failure")])
+        self.wait()
+        self.assertEqual((self.poll(1), self.gh.reruns, self.sent, len(self.waiting())), ([], [], [], 1))
+        self.gh.runs = [dict(run(11, 1, conclusion="failure"), run_attempt=2)]
+        self.assertEqual(self.poll(2), [f"sent: CI 11 dev@{SHA[:12]}: red after one infra rerun: android"])
+        self.assertEqual(self.gh.reruns, [])
+
+    def test_a_roll_up_whose_log_is_not_yet_readable_waits_for_it_and_is_red_once_the_grace_passes(self):
+        cancelled = {"id": 501, "name": "win-build-prune", "status": "completed", "conclusion": "cancelled",
+                     "completed_at": "2026-12-04T12:00:20Z",
+                     "steps": [{"name": "Run actions/checkout", "conclusion": "cancelled"}]}
+        gate = {"id": 502, "name": "ci-result", "status": "completed", "conclusion": "failure",
+                "completed_at": "2026-12-04T12:00:30Z", "steps": [{"name": "Judge", "conclusion": "failure"}]}
+        rollup = "\n".join(["2026-12-04T12:00:30.0000000Z ##[group]Run python3 scripts/ci_result.py",
+                            "2026-12-04T12:00:30.0000000Z ##[endgroup]",
+                            "2026-12-04T12:00:31.0000000Z FAILED   win-build-prune: completed cancelled",
+                            "2026-12-04T12:00:32.0000000Z ##[error]Process completed with exit code 1."])
+        self.gh.runs, self.gh.jobs = [run(11, 1, conclusion="failure")], {11: [cancelled, gate]}
+        with self.subTest("readable in a later pass"):
+            self.wait()
+            self.assertEqual((self.poll(1), self.gh.reruns, self.sent, len(self.waiting())), ([], [], [], 1))
+            self.gh.logs = {502: rollup}
+            self.assertEqual((self.poll(2), self.gh.reruns, self.sent, len(self.waiting())), ([], [11], [], 1))
+        with self.subTest("never readable"):
+            self.setUp()
+            self.gh.runs, self.gh.jobs = [run(11, 1, conclusion="failure")], {11: [cancelled, gate]}
+            self.wait()
+            self.assertEqual((self.poll(1), self.gh.reruns), ([], []))
+            self.assertEqual(self.poll(15), [f"sent: CI 11 dev@{SHA[:12]}: red: win-build-prune, ci-result"])
+            self.assertEqual(self.gh.reruns, [])
 
     def test_a_failed_run_whose_jobs_were_all_canceled_is_told_once_and_red_when_it_repeats(self):
         def job(jid, name, conclusion):
@@ -378,6 +418,39 @@ class RouteTests(CiTestCase):
                 self.poll()
                 self.assertEqual(self.sent, [(pipe, [content])] + [copy] * (pipe == "pipe-own"))
                 self.assertEqual(self.waiting(), [])
+
+    def test_a_result_for_a_session_that_is_gone_goes_to_the_lane_holding_the_branch_before_the_project_inbox(self):
+        said = f"CI 11 dev@{SHA[:12]}: green"
+        cases = [
+            ("the lane's file is there", lambda lane: self.save(lane, "pipe-lane", T0), [
+                ("pipe-lane", [said]), ("pipe-havne1", [f"for havne4.json (lane.inbox.json gone): {said}"])]),
+            ("the lane's file is gone too", lambda lane: None, [
+                ("pipe-havne1", [f"for lane.inbox.json (gone), havne4.json (gone): {said}"])]),
+            ("the lane's pipe is closed", lambda lane: (self.save(lane, "pipe-lane", T0), self.closed.add("pipe-lane")), [
+                ("pipe-havne1", [f"for lane.inbox.json (gone), havne4.json (gone): {said}"])]),
+        ]
+        for name, prepare, want in cases:
+            with self.subTest(name):
+                self.setUp()
+                lane = self.lanes["dev"] = self.tmp / "havne4.json"
+                self.gh.runs = [run(11, 1)]
+                self.wait()
+                self.own.unlink()
+                prepare(lane)
+                self.poll()
+                self.assertEqual(self.sent, want)
+                self.assertEqual(self.waiting(), [])
+
+    def test_a_waiter_that_is_the_lane_file_keeps_its_result_when_the_lane_s_session_was_replaced(self):
+        said = f"CI 11 dev@{SHA[:12]}: green"
+        lane = self.tmp / "havne4.json"
+        self.lanes["dev"] = lane
+        self.gh.runs = [run(11, 1)]
+        pr_ci.register(self.board, "demo", pr_ci.waiter(str(lane), "dev", SHA, None, T0))
+        self.save(lane, "pipe-lane2", T0 + timedelta(seconds=30))
+        self.poll()
+        self.assertEqual(self.sent, [("pipe-lane2", [said]), ("pipe-havne1", [f"for havne4.json: {said}"])])
+        self.assertEqual(self.waiting(), [])
 
     def test_a_result_no_session_takes_is_kept_and_logged_once(self):
         self.gh.runs = [run(11, 1)]

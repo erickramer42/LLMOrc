@@ -54,6 +54,9 @@ ARMS_NON_SAFETY = {
 }
 
 
+CLEANUP_RULE = "Logs, PR bodies, scratch and drafts go only to {where}, never the repository root or the projects folder. When your pull request merges, remove your task's worktree and scratch."
+
+
 def scratch_folder(rule: CoordinationRule, root: Path, env: Optional[dict] = None) -> Optional[str]:
     """The one folder where drafts may live: scratch_dir, else the last output line of scratch_command run in the repository, else the scratch_env variable; ValueError names the fix."""
     if rule.scratch_command:
@@ -89,8 +92,8 @@ def values(rule: CoordinationRule, board: str, scratch: Optional[str] = None) ->
     given.update({k: v.replace("{coordinator}", rule.coordinator) for k, v in LANDING[rule.landing].items()})
     given.update(knob_rules(rule, given))
     given.update(safety_rules(rule, given))
-    given["drafts_rule"] = (f"Write no brief, note, plan or draft file, tracked or local, except in `{scratch}`; keep that folder pruned and delete a file when its task ends."
-                            if scratch else "Write no brief, note, plan or draft file, tracked or local.")
+    given["drafts_rule"] = (f"Write no brief, note, plan or draft file, tracked or local, except in `{scratch}`; keep that folder pruned and delete a file when its task ends. {CLEANUP_RULE.format(where=f'`{scratch}`')}"
+                            if scratch else f"Write no brief, note, plan or draft file, tracked or local. {CLEANUP_RULE.format(where='the project out folder')}")
     given["answer_rule"] = ("When the owner asks for an explanation or detail, give it in full; the terminal rule limits what you volunteer, never what you are asked."
                             if rule.explain_in_full else "When the owner asks a question, answer it first and briefly, then stop.")
     return given

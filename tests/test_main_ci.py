@@ -8,7 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -285,6 +285,25 @@ class InfraRerunTests(MainCiTestCase):
         self.red_b(both[1:], {504: rollup})
         self.assertTrue(self.poll()[0].startswith(f"sent: main red from {B[:12]}"))
         self.assertEqual(self.gh.reruns, [])
+
+    def test_a_roll_up_log_not_yet_readable_holds_the_decision_and_the_red_goes_once_it_stays_unread(self):
+        def gate(minutes):
+            done = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+            return dict(job(504, "ci-result"), completed_at=done.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+        rollup = LOG.replace("fuzz_parser: crash on input 3", "macos failed")
+        with self.subTest("readable at a later pass"):
+            self.red_b([job(502, "macos", "cancelled"), gate(1)], {504: rollup}, 99)
+            for _ in range(main_ci.LOG_TRIES + 2):
+                self.assertEqual((self.poll(), self.gh.reruns, self.sent), ([], [], []))
+            self.gh.not_ready = 0
+            self.assertEqual((self.poll(), self.gh.reruns, self.sent), ([], [12], []))
+        with self.subTest("unread past the grace"):
+            self.again()
+            self.red_b([job(502, "macos", "cancelled"), gate(30)], {504: rollup}, 99)
+            got = [self.poll() for _ in range(3)]
+            self.assertEqual(self.gh.reruns, [])
+            self.assertTrue(any(g and g[0].startswith(f"sent: main red from {B[:12]}") for g in got), got)
 
     def test_a_second_pass_or_a_restart_never_reruns_a_run_twice(self):
         self.red_b([job(501, "android")], {501: INFRA_LOG})

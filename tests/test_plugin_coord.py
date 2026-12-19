@@ -129,6 +129,14 @@ class CoordTextTests(unittest.TestCase):
         for text in (boss, lane, style):
             self.assertNotRegex(text, r"\{[a-z_]+\}")
 
+    def test_the_lane_skill_keeps_logs_and_drafts_out_of_the_root_and_the_coordinator_sweep_runs_tidy(self):
+        boss, lane, _ = self.texts(scratch_dir="out/scratch")
+        self.assertIn("Logs, PR bodies, scratch and drafts go only to `out/scratch`, never the repository root or the projects folder.", lane)
+        self.assertIn("When your pull request merges, remove your task's worktree and scratch.", lane)
+        _, bare, _ = self.texts()
+        self.assertIn("go only to the project out folder, never the repository root", bare)
+        self.assertIn("Run `agent_tools tidy` (a dry run)", boss)
+
     def texts(self, **opts):
         self.configure(**opts)
         self.coord(apply=True)

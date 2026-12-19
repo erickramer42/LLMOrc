@@ -8,10 +8,10 @@ Status: Superseded by ADR-0033 in the hold of parts for the claiming worker and 
 Date: 2026-12-05
 Supersedes: ADR-0006
 
-The stdio worker read large diffs in part (34 of 37 files marked `(part)` on
-one pull request), which holds a `safety` or `abi` pull request at COMMENT,
-queues a paid full read, and produced false blockers on code it did not read.
-A read of a few files, each read whole, fits how it reads.
+The stdio worker read large diffs in part (34 of 37 files marked `(part)` on one pull
+request), which holds a `safety` or `abi` pull request at COMMENT, queues a paid full read,
+and produced false blockers on code it did not read. A read of a few files, each read whole,
+fits how it reads.
 
 **The rule.** A project's optional `split` entry names `workers` (worker
 patterns), a size line, `files` or `lines` or both, and a part's size:
@@ -130,12 +130,11 @@ the pool pays for them on every part it reads.
 Status: Accepted
 Date: 2026-12-12
 
-A project's `index_reads` switch (the Fortieth Measurement's F1 and F4, M-40) already adds, for each name a changed
-hunk defines or calls, the files that define it and the first files that call it (`tasks/board_context.py`, from the
-symbol index that `agent_tools/where.py` reads): 4 definition files and 4 caller files a name at most, 24 files a read,
-12 sites a name and side, tests left out of the callers. The claim lists the sites under `index_context`. The pool's
-prompt gave those files the same header as the changed ones and left the sites out, so the model could not tell a file
-the change touches from one that is only there for context.
+A project's `index_reads` switch (the Fortieth Measurement's F1 and F4, M-40) adds, for each name a changed hunk
+defines or calls, the files that define it and the first files that call it (`tasks/board_context.py`): 4 definition
+files and 4 caller files a name at most, 24 files a read, 12 sites a name and side, tests left out of the callers. The
+claim lists the sites under `index_context`. The pool's prompt gave those files the same header as the changed ones and
+left the sites out, so the model could not tell a file the change touches from one that is only there for context.
 
 - **Marked files.** A claim's file that came from the index carries `"context": true`; a read without the switch has no
   such key.
@@ -147,8 +146,7 @@ the change touches from one that is only there for context.
 - **Unchanged.** The switch stays off by default; no measurement has shipped it (M-40: F1 and F4 caught 0 of 8 targets
   against 2 for the control). Turning it on for a pool read waits on a registered measurement.
 
-`POOL_PROMPT_VERSION` is `wp9`: a read with the switch on has a different prompt. `PROMPT_VERSION`, `PACK_FORMAT_VERSION`
-and `JUDGE_VERSION` are unchanged.
+`POOL_PROMPT_VERSION` is `wp9`: a read with the switch on has a different prompt. The other versions are unchanged.
 
 ## ADR-0102: A Mostly-Moved Pull Request Is Read by Its Unmatched Lines
 
@@ -172,28 +170,26 @@ delta read's whole change, or the files read in part, matched among those files 
 full read of a cut change is every unmatched line plus the moved-block record.
 
 **The record.** Each moved block (`from`, `to`, `lines`) is in the task's `diff.moved`, the
-result's `moved`, the record's `moves` (a full read's in its `full_read`, a merge's also in its
-digest) and the review's "Checked: moved unchanged" lines. A cut read is never split into
-parts. projects.json `moves`: `build_files`, `context`, `min_block`.
+result's `moved`, the record's `moves` and the review's "Checked: moved unchanged" lines. A cut
+read is never split into parts. projects.json `moves`: `build_files`, `context`, `min_block`.
 
 ## ADR-0130: The Pool Can Order a Read's Prompt and Run a Commit's Reads in Turn So Later Reads Hit the Prompt Cache
 
 Status: Accepted
 Date: 2026-12-16
 
-Each pool read is one headless call; the model command's output reports its token counts by
-model, including the cache's reads and writes, but the ledger kept only dollars.
+Each pool read is one headless call whose output reports token counts by model, including the
+cache's reads and writes, but the ledger kept only dollars.
 
-**The record, always.** A call's `tokens` (input, output, cache read, cache write, as the
-output reports them for the read's model) are summed per read into the ledger row as
+**The record, always.** A call's tokens are summed per read into the ledger row as
 `input_tokens`, `output_tokens`, `cache_read_tokens` and `cache_write_tokens`, each only
 when a call reported it. They change no price and no text, so they are on whatever the
 switch says, and give the before.
 
 **The switch.** `pool.cache_order` in projects.json takes true or false, default false, or
-`{"on_days": ["YYYY-MM-DD", ...]}`, the local dates a pass has it on, so an alternating
-measurement needs no timer; it applies to the pool's own route, never the side route. Off, the prompt is byte for byte
-the earlier one (pinned in `tests/test_pool_cache_order.py`) and every read runs at once.
+`{"on_days": ["YYYY-MM-DD", ...]}`, the local dates a pass has it on; it applies to the pool's own
+route, never the side route. Off, the prompt is byte for byte the earlier one
+(`tests/test_pool_cache_order.py`) and every read runs at once.
 
 **On.** A diff read's prompt moves the task and question lines after the diff, so the
 reads of one commit, which share the kind's instructions and the diff, share a longer
@@ -215,11 +211,10 @@ Date: 2026-12-17
 
 A split read gives each part a few whole files and its own diff (ADR-0025). A part's reader
 then wrote that code was "not in this change" when it sat in another part's files. On #362 at
-08f9641b (read in four parts, 15 files) five concerns were false this way: a changelog line
-and a help text that name a `--journal <name>` option, a new `candidate_line` said to have no
-caller, a test script said not to be part of the change, and a test mode said to have no
-producer. The code was in `cli/cmd_write.cpp`, `cli/cmd_write_args.cpp` and
-`tests/cli_write.py`, files of other parts. No model call is added.
+08f9641b (read in four parts, 15 files) five concerns were false this way: a `--journal <name>`
+option, a new `candidate_line` said to have no caller, a test script said not to be part of the
+change, and a test mode said to have no producer, all in files of other parts. No model call is
+added.
 
 **What a part lists.** A part's payload carries `elsewhere`: the files of the other parts it
 does not read whole, in part order (a split by connection included, where a file can be in two
@@ -248,15 +243,15 @@ The row's why reads "the claim says <token> is missing from the change, but part
 has it". It applies to a concern only: a token in another part's added lines does not refute a
 blocker such as "the change adds no test for `candidate_line`", since the definition line matches
 too. A blocker stays held, and the same reason is kept on the record as `review.split_notes`
-(finding, file, quote, why) for the hand check. A read that is not split, and a claim whose token
-is in no other part's file, change nothing.
+(finding, file, quote, why) for the hand check: the held row `pr-hand-check-waiting` lists carries
+it as `split_note`, and the line pr-watch tells the hand-check inbox adds `finding <n> (split
+read): <why>`, verbatim. The posted review and the judge are unchanged. A read that is not split,
+and a claim whose token is in no other part's file, change nothing.
 
 **What it leaves.** A claim of a producer that no part adds (the `HAVNE_CLI_DUMP_CANCEL_AT`
 concern on #362, whose only use is in the finding's own part) stays: whether code outside the
 diff provides it is not decidable from the diff. A claim that quotes nothing in backticks stays.
 
-Each rule is seen to fail with it removed: the payload's `elsewhere` (both splits), the
-claim's and the prompt's block and line, the instruction's paragraph, the claim gate, the
-token as a whole, the path match, the own-part exclusion, the split-only application
-and the blocker kept with its note (`tests/test_split_part_context.py`, `tests/test_board_context.py`), with the #362 claims
-copied from its record and negative controls where the symbol is absent from every other part.
+Each rule is seen to fail with it removed (`tests/test_split_part_context.py`,
+`tests/test_board_context.py`), with the #362 claims copied from its record and negative controls where
+the symbol is absent from every other part.

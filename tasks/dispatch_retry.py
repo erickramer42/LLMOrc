@@ -1,0 +1,84 @@
+"""The one automatic retry of a lost, failed or build-lock-stopped job, and the block after a second fault (ADR-0143)."""
+
+import subprocess
+from typing import Callable, List, Optional, Tuple
+
+from tasks import dispatch_end, dispatch_run, dispatch_state
+from tasks.dispatch_config import Config
+from tasks.dispatch_hub import Hub
+from tasks.dispatch_job import JobError
+
+Say = Callable[[str], None]
+
+
+def faulted(records: List[dict]) -> List[dict]:
+    """The latest record of each item when it is lost, failed or stopped on a tool call pending too long."""
+    latest: dict = {}
+    for rec in records:
+        if rec["item"] not in latest or rec["round"] > latest[rec["item"]]["round"]:
+            latest[rec["item"]] = rec
+    return [r for r in latest.values()
+            if r["state"] in ("lost", "failed") or (r["state"] == "stopped" and r.get("stop") == "tool")]
+
+
+def retried(records: List[dict], rec: dict) -> bool:
+    return any(r["item"] == rec["item"] and r.get("retry") for r in records)
+
+
+def _ahead(cfg: Config, rec: dict, run: Callable) -> bool:
+    out = run(["git", "-C", str(cfg.repo), "rev-list", "--count", f"origin/{cfg.trunk}..{rec['branch']}"],
+              capture_output=True, text=True, encoding="utf-8", check=False)
+    return out.returncode == 0 and (out.stdout or "").strip().isdigit() and int(out.stdout) > 0
+
+
+def how(cfg: Config, rec: dict, run: Callable) -> Tuple[str, str]:
+    """(kind, mode) of the retry: a fix job through `brief --pr` when the branch has commits and a pull request, the task
+    resumed on its branch when it has commits only, else a fresh start."""
+    if not _ahead(cfg, rec, run):
+        return "task", "fresh"
+    return ("fix" if rec.get("pr") else "task"), "resume"
+
+
+def block(cfg: Config, rec: dict, notify: dispatch_run.Notify) -> str:
+    why = "build lock" if rec.get("stop") == "tool" else f"{rec['state']} again after one retry"
+    rec.update(state="blocked", note=why)
+    dispatch_state.write(cfg.state_dir, rec)
+    dispatch_run.notice(cfg, rec, notify)
+    dispatch_state.write(cfg.state_dir, rec)
+    return f"{rec['item']} blocked: {why}"
+
+
+def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatch_run.Notify,
+          popen: Callable = subprocess.Popen, run: Callable = subprocess.run) -> str:
+    """One retry of a faulted job, or its block when it was retried before; what happened, said in a line."""
+    if retried(records, rec):
+        return block(cfg, rec, notify)
+    kind, mode = how(cfg, rec, run)
+    if rec.get("pr"):
+        try:
+            dispatch_end.disarm_confirmed(hub, rec["pr"])
+        except dispatch_end.NotUnarmed as exc:
+            return f"no retry for {rec['item']}: {exc}"
+    new = dispatch_state.new_record(rec["item"], kind, rec["text"], rec["model"], rec["effort"], rec["safety"],
+                                    rec["area"], rec["round"] + 1)
+    new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
+               retry=mode, prev_worktree=rec.get("worktree"), note=f"retry after {rec['state']}")
+    dispatch_state.write(cfg.state_dir, new)
+    new["runner_pid"] = dispatch_run.spawn(cfg, new, popen)
+    dispatch_state.write(cfg.state_dir, new)
+    records.append(new)
+    return f"{rec['item']} retried as {new['lane']} ({kind}, {mode}) after {rec['state']}"
+
+
+def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: dispatch_run.Notify, say: Say,
+              popen: Callable = subprocess.Popen, run: Callable = subprocess.run) -> None:
+    """Retries each faulted item once while a slot is free; a second fault is blocked and reported."""
+    hub = hub or Hub(cfg.github)
+    for rec in faulted(records):
+        if not retried(records, rec) and sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
+            say(f"{rec['item']}: its retry waits for a free job slot")
+            continue
+        try:
+            say(start(cfg, hub, rec, records, notify, popen, run))
+        except (JobError, OSError) as exc:
+            say(f"{rec['item']}: no retry: {exc}")

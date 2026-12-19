@@ -167,6 +167,23 @@ class DedupeTests(ReceiverCase):
         self.assertEqual(saved["delivered"], ["d-1", "d-2"])
 
 
+class BusyTests(ReceiverCase):
+
+    def test_the_busy_file_stands_from_the_queued_delivery_to_the_end_of_its_work_and_a_new_listener_clears_a_stale_one(self):
+        where = gh_webhook.busy_path(self.board, "demo")
+        receiver = self.receiver()
+        self.assertFalse(where.exists())
+        with mock.patch.object(main_ci, "poll", return_value=[]):
+            self.assertEqual(self.deliver(receiver, "workflow_run_main_completed", "d-1")[0], 202)
+            self.assertTrue(where.exists())
+            receiver.drain()
+        self.assertFalse(where.exists())
+        self.assertEqual(self.deliver(receiver, "workflow_run_main_completed", "d-2")[0], 202)
+        self.assertTrue(where.exists())
+        self.receiver()
+        self.assertFalse(where.exists())
+
+
 class DispatchTests(ReceiverCase):
 
     def run_event(self, name: str):

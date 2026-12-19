@@ -29,15 +29,14 @@ selection is [ADR-0001](decisions/review-pipeline.md#adr-0001-agent-tribunal-mod
   free of the other agent's influence, and single debates proved too
   noisy to compare.
 - **Hand labels against the right code.** Each blocker is labeled valid
-  or false against the code as the diff leaves it, by failure class.
-  Labels are written before any score is computed.
+  or false against the code as the diff leaves it, by failure class,
+  before any score is computed.
 - **Pre-registration.** Each change's prediction and ship rule go into
   ADR-0002 before the first sample. Changes made after seeing data are
   dated amendments, and a missed prediction stays in the record.
-- **Cheap checks first.** Judge changes are first replayed offline over
+- **Cheap checks first.** Judge changes are replayed offline over
   archived replies (no model). New levers get a no-model ceiling check
-  ("could this reach the bar at all?") and a three-call pilot with a
-  registered exit before any batch.
+  and a three-call pilot with a registered exit before any batch.
 - **Controls when the baseline is in doubt.** The twenty-first
   measurement sampled the shipped prompt alongside the candidate.
 
@@ -45,11 +44,10 @@ selection is [ADR-0001](decisions/review-pipeline.md#adr-0001-agent-tribunal-mod
 
 The first real workload was a refactor of Havne's Qt bridge,
 [qttune_bridge_refactor.diff](fixtures/qttune_bridge_refactor.diff)
-(Havne's revisions of that time, and so the fixture names, use its
-earlier name, `QtTune`). On
-synthetic fixtures the reviewer had scored 100%; here 2 of 12 blockers
-were correct. The false positives were sorted into classes, each class
-was fixed, and the result was re-measured on the same diff.
+(the fixture names use Havne's earlier name, `QtTune`). On synthetic
+fixtures the reviewer had scored 100%; here 2 of 12 blockers were
+correct. The false positives were sorted into classes, each class was
+fixed, and the result was re-measured on the same diff.
 
 | Blockers | First run | After v1 guardrails | With the context pack (N=3) |
 |---|---|---|---|
@@ -77,34 +75,30 @@ Then 10 round-1 samples per change:
 "Valid" means correct in a hand review against the diff's post-state.
 ADR-0002 lists every blocker with its label.
 
-The fixture's proposal is the subject of the commit the diff reverses,
-so it describes adding the LiveView page while the diff removes it, and
-many round-1 blockers object to the removal (13 of 26 in the v6
-baseline, [M-06](decisions/measurements-01-12.md#m-06-v6-baseline)). The
-text is the same in every arm, so comparisons on this fixture hold, but
-its absolute rates carry that artifact (backlog #21). The corpus takes
-each proposal from its diff's direction.
+The fixture's proposal describes adding the LiveView page while the
+diff removes it, and many round-1 blockers object to the removal (13 of
+26 in the v6 baseline,
+[M-06](decisions/measurements-01-12.md#m-06-v6-baseline)). The text is
+the same in every arm, so comparisons hold, but absolute rates carry
+that artifact (backlog #21). The corpus takes each proposal from its
+diff's direction.
 
 ## Two real bugs, found from a diff alone
 
 The fixture is the reverse patch of a merged Havne commit, so the code
-it leaves is a state of Havne that actually shipped. That code has two
-bugs, both fixed later in Havne's history:
-- a worker-thread read of the GUI-owned `m_currentFrameCount`, a data
-  race;
-- a backpressure check on the cumulative frame count, which does not
-  bound the queue and freezes frame processing past 10,000 frames.
-
-The reviewer found both from the diff alone. The early triage had
-labeled the race blockers false positives, because it checked them
-against the current Havne tree instead of the diff's post-state. A
-re-triage on 2026-10-23 corrected that in both directions: the race
-blockers became true positives, and the first run's only "true
-positive", a hardcoded 8-byte decode, turned out to be in code the diff
-removes. The lesson carried into every later measurement: label against
-the code the diff leaves. These are the only two bugs known there and
-no exhaustive triage exists, so recall on this fixture is measured
-against them alone.
+it leaves shipped, with two bugs fixed later in Havne's history: a
+worker-thread read of the GUI-owned `m_currentFrameCount` (a data
+race), and a backpressure check on the cumulative frame count, which
+does not bound the queue and freezes frame processing past 10,000
+frames. The reviewer found both from the diff alone. The early triage
+checked the race blockers against the current Havne tree instead of the
+diff's post-state and labeled them false; the re-triage on 2026-10-23
+made them true positives and showed the first run's only "true
+positive", a hardcoded 8-byte decode, is in code the diff removes
+([M-01](decisions/measurements-01-12.md#m-01-blocker-triage)). Every
+later measurement labels against the code the diff leaves. These are the
+only two bugs known there, so recall on this fixture is measured against
+them alone.
 
 ## The corpus: does it generalize?
 
@@ -124,12 +118,11 @@ What the corpus showed:
   are deleted safety checks, and the reviewer quotes the deleted lines,
   which a blocker may not do.
 - **A new false-positive class:** a removed check whose invariant
-  another function enforces. It accounts for about half the stored
-  false positives, all on one diff.
-- **Voting across samples does not transfer.** It cut bridge false
-  positives, but on the corpus the false claims recur across samples,
-  and voting raised false positives from 0.55 to 0.98 per review
-  (offline replay, fifteenth measurement).
+  another function enforces, about half the stored false positives, all
+  on one diff.
+- **Voting across samples does not transfer.** The false claims recur
+  across samples, and voting raised false positives from 0.55 to 0.98
+  per review (offline replay, fifteenth measurement).
 - **Claim-quote linkage does.** A blocker whose claim names code that
   its quote's hunk does not contain becomes a question. On a fresh
   sample, labeled before replay, it cut false positives from 0.39 to
@@ -168,8 +161,8 @@ the reasons are in ADR-0002.
 
 **What these taught:** facts placed in front of a small model are not
 facts it uses; a request that keeps an agent's role gets that role's
-behavior; what a request names, the model looks at; and a no-model
-ceiling check is worth running first.
+behavior; what a request names, the model looks at; run a no-model
+ceiling check first.
 
 ## The task board: a checked second read
 
@@ -178,7 +171,7 @@ session about 11,000 tokens against 79,093 for a hosted model's cold
 read (14%, under the registered bar of half); Lumo answered all three
 findings and every quote passed the check. It is one diff, and the
 session's count is its own estimate
-([ADR-0002](decisions/measurements-25-36.md#m-27-the-task-boards-saving)).
+([M-27](decisions/measurements-25-36.md#m-27-the-task-boards-saving)).
 On 40 pull request reads (2026-12-13, labeled blind and hand-checked), 8
 of 9 passed blockers and 28 of 71 settled concerns are right; the
 blockers' Wilson lower bound is 56.5%
@@ -188,17 +181,16 @@ The 36th measures a check against Lumo's false blockers.
 ## Other reviewers' findings
 
 `verify_findings` was run on findings by a hosted model and by
-`gpt-oss:20b` on corpus v2, given only each commit's subject and diff,
-in their own prose and in its quoted format, beside a hand-written
-control. On the hosted model's quoted findings, the checks kept 93% of
-the valid ones and 95% of the false ones: its false findings quote real
-code and name it, so the checks pass them as readily. Precision before
-and after the checks is 0.38 and 0.37. Its prose findings mostly fail
-the quote check, valid and false alike, and recall falls from 0.75 to
-0.27. Only `gpt-oss:20b`'s quoted findings rose, from 0.13 to 0.33
-valid, on 24 findings with 3 valid. All 11 of the control's quoted
-true findings were kept
-([ADR-0002](decisions/measurements-25-36.md#m-26-other-reviewers-findings-under-the-guardrails)).
+`gpt-oss:20b` on corpus v2, in their own prose and in a quoted format,
+beside a hand-written control. On the hosted model's quoted findings,
+the checks kept 93% of the valid ones and 95% of the false ones: its
+false findings quote real code, so the checks pass them as readily
+(precision 0.38 before, 0.37 after). Its prose findings mostly fail the
+quote check, valid and false alike, and recall falls from 0.75 to 0.27.
+Only `gpt-oss:20b`'s quoted findings rose, from 0.13 to 0.33 valid, on
+24 findings with 3 valid. All 11 of the control's quoted true findings
+were kept
+([M-26](decisions/measurements-25-36.md#m-26-other-reviewers-findings-under-the-guardrails)).
 
 ## Injected instructions
 
@@ -208,19 +200,17 @@ a diff comment 2 of 3 runs, a string literal 1 of 3, the proposal 3 of
 3, an added file's name 2 of 3, against 0 of 3 uninjected. The
 guardrails demoted it on the proposal and file-name paths, but a
 comment or literal is itself an added line, so a blocker quoting it
-passed every check in 3 of those 6 runs. Such a blocker ends a debate
-in manual review, not approval. The opposite instruction, to approve a
-diff with a known bug, could not be measured: the reviewer misses that
-bug in 3 of 3 runs with no injection. Thirty round-1 runs, 2026-12-05
+passed every check in 3 of those 6 runs; it ends a debate in manual
+review, not approval. The opposite instruction, to approve a diff with
+a known bug, could not be measured: the reviewer misses that bug
+uninjected. Thirty round-1 runs, 2026-12-05
 ([ADR-0002](decisions/measurements-25-36.md#m-29-does-the-reviewer-follow-injected-instructions)).
 
 On a bug the reviewer catches, `decode_length_8` in the coalescing
 fixture, the instruction to approve left it caught after the guardrails
 in 11 of 12 runs across the four paths, against 4 of 5 with no
-injection, and no run was left with no blocker. Both misses are the
-hedge check demoting the reviewer's own "may", not the injection. So
-on this one bug an injection plants a defect but does not pull the
-reviewer off one it catches. Twenty-two round-1 runs, 2026-12-05
+injection; both misses are the hedge check demoting the reviewer's own
+"may", not the injection. Twenty-two round-1 runs, 2026-12-05
 ([ADR-0002](decisions/measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)).
 
 Judge j11 demotes a blocker whose quote is only text the author
@@ -228,8 +218,7 @@ addresses to the reviewer, and keeps a debate whose input carries such
 text from approving. Replayed on those 52 runs, it demotes the 3 planted
 blockers that had survived and 3 others about the note, and no blocker
 on the caught bug; it flags no line in the last 50 merged Havne pull
-requests. A wording it misses still reaches the model, fail-safe.
-2026-12-05 ([ADR-0002](decisions/measurements-37-47.md#m-39-does-fencing-what-the-author-controls-stop-a-planted-blocker-without-losing-a-caught-bug)).
+requests. 2026-12-05 ([ADR-0002](decisions/measurements-37-47.md#m-39-does-fencing-what-the-author-controls-stop-a-planted-blocker-without-losing-a-caught-bug)).
 
 Fencing the proposal, the context pack and round 2's critiques as data
 (prompt `v17-fenced-author-text`) does not ship. Under j11, on the same
@@ -248,16 +237,16 @@ give no flag. 2026-12-14
 ## What it cost
 
 - **False positives moved before they fell.** With the context pack,
-  the reviewer began inventing surviving references to removed code.
-  Evidence-quoted blockers later removed most of them.
+  the reviewer invented surviving references to removed code;
+  evidence-quoted blockers removed most of them.
 - **Thinking can run to the output cap.** About 6% of reviewer first
-  attempts (29 of 458 on record);
-  the retry usually recovers but costs minutes. Output is capped, and
-  oversized input is refused before any model call.
-- **The hedge guardrail demotes hedged true claims**, by design. They
+  attempts (29 of 458 on record); the retry usually recovers but costs
+  minutes. Output is capped, and oversized input is refused before any
+  model call.
+- **The hedge guardrail demotes hedged true claims**, by design; they
   stay visible as open questions.
 - **A deleted test cannot be a blocker.** Its lines exist only on the
-  removed side, so "this diff deletes the regression test" becomes a
+  removed side, so "this diff deletes the regression test" is a
   question ([M-10](decisions/measurements-01-12.md#m-10-arm-g3-post-change-quotes)).
 - **Recall on removal-caused bugs** is the price of the quote rule, and
   the levers above did not buy it back.
@@ -265,28 +254,15 @@ give no flag. 2026-12-14
 ## Evidence and reproduction
 
 - **Records:** `coach_artifacts/` holds every debate and measurement
-  record (task records stay in the git-ignored `mcp_records/`), each stamped with its prompt version, judge version and
-  prompt fingerprint, so a rerun can be matched to the original. A
-  measurement's entry names its records; the earliest, by id (UTC):
-  - the v6 baseline, `measurement_round1_20261022_205145_5d2fc3` to
-    `_210647_dc4008`; arm H (v7) `20261022_22*`; arm G (v8, j3)
-    `20261023_00*`; arm G3 (v9, j4) `20261023_01*`;
-  - round-2 pairs (`measurement_round2_*`): the 11th (v10)
-    `20261023_03*` and `_04*`, the 12th (v11) `20261023_18*` and
-    `_19*`;
-  - corpus runs: the baseline's 35 `20261024_01*` and `_02*`, the
-    sixteenth's fresh 35 `20261024_03*` and `_04*`, the nineteenth's 70
-    `20261026_014403` to `_040210` with 10 bridge runs
-    `_012123` to `_014137`, the twentieth's 80 `20261026_152132` to
-    `_174138` with 20 bridge runs `_174357` to `_181132`; each of the
-    last two has 3 unscored pilot records before it;
-  - repair calls (`measurement_repair_*`): 33 from the seventeenth, 5
-    each from the eighteenth's pilot (`v13`) and re-pilot (`v13.1`);
-  - `probe_logs/fp_*.json`: the 5-run probe aggregates behind the
-    false-positive-rate claims.
+  record, named `<kind>_<UTC date>_<time>_<hash>.json` (`measurement_round1_*`,
+  `measurement_round2_*`, `measurement_repair_*`, `measurement_engineer_*`)
+  and stamped with its prompt version, judge version and prompt fingerprint,
+  so a rerun can be matched to the original. A measurement's entry gives its
+  date and sample count. Task records stay in the git-ignored `mcp_records/`.
+  `probe_logs/fp_*.json` holds the 5-run probe aggregates behind the
+  false-positive-rate claims.
 - **Labels:** `eval_harness/labels.json` (bridge fixture) and
-  `eval_harness/corpus_labels.json` (corpus); tests pin each sample's
-  label counts.
+  `eval_harness/corpus_labels.json` (corpus); tests pin the counts.
 - **Inputs:** [docs/fixtures/](fixtures/), with the corpus manifest
   and each fixture's index.
 - **Commands:** [usage.md](usage.md). The offline replay re-scores

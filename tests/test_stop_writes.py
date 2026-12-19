@@ -80,6 +80,14 @@ class SwitchFiles(Switch):
                 else:
                     stop_writes.check("site", **scope)
 
+    def test_the_refusal_log_is_never_a_switch(self):
+        (self.records / stop_writes.LOG_NAME).write_text("pr-create: the switch is set\n", encoding="utf-8")
+        self.assertIsNone(stop_writes.reason(repo="acme/unknown"))
+        self.assertEqual(stop_writes.status(), ["no switch is set: writes are allowed"])
+        stop_writes.check("site", repo="acme/unknown")
+        self.stop("STOP_WRITES.other")
+        self.assertEqual(stop_writes.reason(repo="acme/unknown"), "STOP_WRITES.other is set")
+
     def test_an_unreadable_records_directory_counts_as_stopped(self):
         (self.records / stop_writes.NAME).mkdir()
         self.assertIn("unreadable", stop_writes.reason())
@@ -218,6 +226,7 @@ WRITE_CALLS = {
 GUARDED = re.compile(r"stop_writes\.check\(|\bswitch\.|self\._api\(")
 SCANNED = ("tasks", "agent_tools", "scripts", "mcp_server", ".")
 PRIMITIVES = {"tasks/keeper_cdp.py"}
+FIX = "call stop_writes.check(site, project) before the write, in the function that makes it"
 
 
 def _functions(path: Path):
@@ -227,20 +236,23 @@ def _functions(path: Path):
             yield node.name, ast.get_source_segment(text, node) or ""
 
 
+def unguarded():
+    found = []
+    for folder in SCANNED:
+        files = ROOT.glob("*.py") if folder == "." else (ROOT / folder).rglob("*.py")
+        for path in files:
+            if path.relative_to(ROOT).as_posix() in PRIMITIVES:
+                continue
+            for name, body in _functions(path):
+                for what, pattern in WRITE_CALLS.items():
+                    if pattern.search(body) and not GUARDED.search(body):
+                        found.append(f"{path.relative_to(ROOT).as_posix()}:{name} makes {what}")
+    return sorted(set(found))
+
+
 class GuardCoverage(unittest.TestCase):
     def test_every_write_call_sits_in_a_guarded_function(self):
-        unguarded = []
-        for folder in SCANNED:
-            files = ROOT.glob("*.py") if folder == "." else (ROOT / folder).rglob("*.py")
-            for path in files:
-                if path.relative_to(ROOT).as_posix() in PRIMITIVES:
-                    continue
-                for name, body in _functions(path):
-                    for what, pattern in WRITE_CALLS.items():
-                        if pattern.search(body) and not GUARDED.search(body):
-                            unguarded.append(f"{path.relative_to(ROOT).as_posix()}:{name} makes {what}")
-        self.assertEqual(sorted(set(unguarded)), [],
-                         "call stop_writes.check(site, project) before the write, in the function that makes it")
+        self.assertEqual(unguarded(), [], FIX)
 
     def test_the_rest_client_guards_every_method_but_get(self):
         body = dict(_functions(ROOT / "tasks" / "pr_github.py"))["_api"]

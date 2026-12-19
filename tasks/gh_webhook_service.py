@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -32,7 +33,14 @@ REPEAT_MINUTES = 10
 FALLBACK_MINUTES = 15
 FRESH_MINUTES = 2
 TR_MAX = 261
-RUN_TASKS = Path(__file__).resolve().parent.parent / "scripts" / "run_tasks.py"
+REPO = Path(__file__).resolve().parent.parent
+RUN_TASKS = REPO / "scripts" / "run_tasks.py"
+CODE_GLOB = "tasks/gh_webhook*.py"
+SETTLE = 60
+FLAP_MINUTES = 30
+FLAP_EXITS = 2
+EXIT_LINE = re.compile(r"^(\S+) exit forwarder code (\S+) after (\d+)s")
+RESTART_LINE = re.compile(r"^(\S+) restart: .* changed on disk")
 LISTENER, FORWARDER = "listener", "forwarder"
 WINDOWS = os.name == "nt"
 
@@ -124,16 +132,21 @@ def forwarder_pids(listing: str, repo: str, own: int) -> List[int]:
 
 class Supervisor:
     """Starts each child, restarts one that exits after a delay that doubles while it keeps
-    exiting soon, logs every start and exit, and keeps a state file the health check reads."""
+    exiting soon, logs every start and exit, and keeps a state file the health check reads;
+    run returns when a module it loaded has changed on disk and sat unchanged SETTLE seconds
+    with no delivery in hand, so the repeating task starts it on the new code (ADR-0120)."""
 
     def __init__(self, children: List[Child], state: Path, log: Path, redact: List[str],
                  popen: Callable = subprocess.Popen,
                  now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
                  job: Optional[Callable[[object], None]] = None,
-                 run: Callable = subprocess.run):
+                 run: Callable = subprocess.run, busy: Optional[Path] = None, repo: Optional[Path] = None):
         self.children, self.state, self.log, self.redact = children, state, log, redact
         self.popen, self.now, self.job, self.sh = popen, now, job, run
+        self.busy, self.repo = busy, repo
         self.beat: Optional[datetime] = None
+        self.began = self.now()
+        self.code = loaded_code(repo)
 
     def _say(self, now: datetime, line: str) -> None:
         for text in self.redact:
@@ -271,7 +284,7 @@ class Supervisor:
                          "outage": _stamp(c.outage) if c.outage else None} for c in self.children}
         self.state.parent.mkdir(parents=True, exist_ok=True)
         pr_ci.write_file(self.state, json.dumps({"supervisor": _stamp(now), "pid": os.getpid(),
-                                                 "children": kids}, indent=2))
+                                                 "started": _stamp(self.began), "code": self.code, "children": kids}, indent=2))
 
     def stop(self) -> None:
         """Ends each running child, kills one that ignores it, and removes the state file: a clean stop is a deliberate one."""
@@ -288,11 +301,26 @@ class Supervisor:
             child.proc = None
         self.state.unlink(missing_ok=True)
 
+    def outdated(self) -> Optional[str]:
+        """The file whose change ends this run, else None: a loaded module is newer than the code loaded, its newest mtime is SETTLE seconds old (an edit under way keeps it fresh), and the listener holds no delivery."""
+        changed = loaded_code_changed({"code": self.code}, self.repo)
+        if changed is None or (self.now() - changed[0]).total_seconds() < SETTLE:
+            return None
+        listener = next((c for c in self.children if c.name == LISTENER), None)
+        if listener is not None and listener.proc is not None and self.busy is not None and self.busy.exists():
+            return None
+        return changed[1]
+
     def run(self, sleep: Callable[[float], None] = time.sleep) -> None:
         try:
             self.end_orphans()
             while True:
                 self.step()
+                name = self.outdated()
+                if name:
+                    self._say(self.now(), f"restart: {name} changed on disk after this supervisor loaded it; "
+                                          f"stopping so the repeating task starts it on the new code")
+                    break
                 sleep(1.0)
         except KeyboardInterrupt:
             pass
@@ -336,7 +364,8 @@ def serve(board: Board, project: str, port: int) -> int:
             print(json.dumps({"supervising": proj.github, "port": port, "log": str(log_path(board, project))}),
                   flush=True)
             Supervisor(children(board, project, proj.github, port, key, gh), state_path(board, project),
-                       log_path(board, project), [key, token] if token else [key], job=_job()).run()
+                       log_path(board, project), [key, token] if token else [key], job=_job(),
+                       busy=gh_webhook.busy_path(board, project)).run()
     except pr_service.Busy as exc:
         print(json.dumps({"skipped": str(exc)}))
     return 0
@@ -367,6 +396,142 @@ def forwarder_outage(board: Board, project: str, now: datetime,
             f"the gh webhook forwarder has been down {int((now - went).total_seconds() // 60)} minutes "
             f"(since {_stamp(went)}, last exit {fwd.get('last_exit')}); {where} says why")
     return None
+
+
+def short_exits(board: Board, project: str, now: datetime, minutes: float = FLAP_MINUTES) -> List[Tuple[datetime, str]]:
+    """The forwarder exits in the log within the minutes that came before it had run STEADY seconds, as (time, code)."""
+    try:
+        lines = log_path(board, project).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    found = []
+    for line in lines:
+        hit = EXIT_LINE.match(line)
+        try:
+            when = datetime.fromisoformat(hit.group(1)) if hit else None
+        except ValueError:
+            continue
+        if when and int(hit.group(3)) < STEADY and timedelta(0) <= now - when <= timedelta(minutes=minutes):
+            found.append((when, hit.group(2)))
+    return found
+
+
+def restart_since(board: Board, project: str, now: datetime) -> Optional[datetime]:
+    """When the supervisor stopped on changed code, if that is the log's last line and the repeating task is still due within REPEAT_MINUTES, else None."""
+    try:
+        lines = [x for x in log_path(board, project).read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
+    except OSError:
+        return None
+    hit = RESTART_LINE.match(lines[-1]) if lines else None
+    try:
+        when = datetime.fromisoformat(hit.group(1)) if hit else None
+    except ValueError:
+        return None
+    return when if when and timedelta(0) <= now - when <= timedelta(minutes=REPEAT_MINUTES) else None
+
+
+def forwarder_flap(board: Board, project: str, now: datetime) -> Optional[str]:
+    """Why a forwarder that exits soon after each start is not healthy though its row reads up, with the fix, else None once it has stayed up STEADY seconds since the last short exit."""
+    exits = short_exits(board, project, now)
+    if len(exits) < FLAP_EXITS:
+        return None
+    last, code = exits[-1]
+    fwd = ((pr_ci.read_json(state_path(board, project)).get("children") or {}).get(FORWARDER) or {})
+    try:
+        since = datetime.fromisoformat(str(fwd.get("since")))
+    except ValueError:
+        since = None
+    up = fwd.get("state") == "up" and since is not None
+    if up and since > last and (now - since).total_seconds() >= STEADY:
+        return None
+    now_up = f"up {int((now - since).total_seconds())}s now" if up else "down now"
+    return (f"the gh webhook forwarder exited {len(exits)} times in {FLAP_MINUTES} minutes without staying up {STEADY}s "
+            f"(last exit {code} at {_stamp(last)}, {now_up}): {log_path(board, project).name} says why; for Hook already exists "
+            f"restart the service so it runs the stale-hook self-heal, else delete the hook with gh api -X DELETE repos/<repo>/hooks/<id>")
+
+
+def process_started(pid: object, run: Callable = subprocess.run) -> Optional[datetime]:
+    """When the process began, from the system, else None."""
+    if type(pid) is not int or pid <= 0:
+        return None
+    argv = (["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {pid}).StartTime.ToString('o')"]
+            if WINDOWS else ["ps", "-o", "lstart=", "-p", str(pid)])
+    try:
+        got = run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                  timeout=GH_TIMEOUT, stdin=subprocess.DEVNULL)
+        text = (got.stdout or "").strip()
+        when = datetime.fromisoformat(text) if WINDOWS else datetime.strptime(text, "%a %b %d %H:%M:%S %Y")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return when if when.tzinfo else when.astimezone()
+
+
+def code_changed(repo: Optional[Path] = None) -> Optional[Tuple[datetime, str]]:
+    """When the newest webhook code file in the checkout last changed on disk, and its name, else None."""
+    stamps = []
+    for path in (repo or REPO).glob(CODE_GLOB):
+        try:
+            stamps.append((path.stat().st_mtime, path.name))
+        except OSError:
+            continue
+    if not stamps:
+        return None
+    when, name = max(stamps)
+    return datetime.fromtimestamp(when).astimezone(), name
+
+
+def loaded_code(repo: Optional[Path] = None) -> dict:
+    """The repo modules this process has loaded, as paths relative to the repo, and the mtime and path of the newest."""
+    root = (repo or REPO).resolve()
+    stamps = {}
+    for module in list(sys.modules.values()):
+        try:
+            path = Path(module.__file__).resolve()
+            stamps[path.relative_to(root).as_posix()] = path.stat().st_mtime
+        except (AttributeError, TypeError, ValueError, OSError):
+            continue
+    if not stamps:
+        return {}
+    path = max(stamps, key=stamps.__getitem__)
+    return {"files": sorted(stamps), "newest": stamps[path], "path": path}
+
+
+def loaded_code_changed(state: dict, repo: Optional[Path] = None) -> Optional[Tuple[datetime, str]]:
+    """When a module the supervisor loaded changed on disk after the newest one it loaded, with that file's path, else None."""
+    code = state.get("code")
+    if not isinstance(code, dict) or not isinstance(code.get("newest"), (int, float)):
+        return None
+    stamps = []
+    for name in code.get("files") or []:
+        try:
+            stamps.append((((repo or REPO) / str(name)).stat().st_mtime, str(name)))
+        except OSError:
+            continue
+    when, name = max(stamps, default=(0.0, ""))
+    return (datetime.fromtimestamp(when).astimezone(), name) if when > code["newest"] else None
+
+
+def code_stale(board: Board, project: str, repo: Optional[Path] = None, run: Callable = subprocess.run) -> Optional[str]:
+    """Why a running supervisor holds code older than the webhook code on disk, with the restart command, else None when it is current or its start is unknown."""
+    state = pr_ci.read_json(state_path(board, project))
+    if not state:
+        return None
+    try:
+        began = datetime.fromisoformat(str(state["started"])) if state.get("started") else process_started(state.get("pid"), run)
+    except ValueError:
+        began = None
+    pid = state.get("pid")
+    fix = (f"end it (taskkill /F /T /PID {pid}) and run python -m tasks gh-webhook-service --project {project} "
+           f"(the repeating task also starts it within {REPEAT_MINUTES} minutes)")
+    loaded = loaded_code_changed(state, repo)
+    if loaded:
+        return (f"the webhook supervisor (pid {pid}) loaded {loaded[1]} before it changed on disk "
+                f"({_stamp(loaded[0])}), so it runs old code: {fix}")
+    changed = code_changed(repo) if began else None
+    if began is None or changed is None or began >= changed[0]:
+        return None
+    return (f"the webhook supervisor (pid {pid}) started {_stamp(began)}, before {changed[1]} changed on disk "
+            f"({_stamp(changed[0])}), so it runs old code: {fix}")
 
 
 def forwarder_problem(board: Board, project: str, now: datetime, minutes: float = DOWN_MINUTES) -> Optional[str]:

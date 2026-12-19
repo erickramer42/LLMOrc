@@ -93,6 +93,7 @@ HOSTED_CHECK_RETRIES = _env_number("LLMORCH_HOSTED_CHECK_RETRIES", int, 2, 0)
 HOSTED_CHECK_STEP_BUDGET_S = _env_number("LLMORCH_HOSTED_CHECK_STEP_BUDGET_S", float, 600.0, 1)
 VERIFY_COMMAND = _env_command("LLMORCH_VERIFY_COMMAND")
 VERIFY_PASS_HOSTS = os.environ.get("LLMORCH_VERIFY_PASS_HOSTS", "")
+M54_LABELER_COMMAND = _env_command("LLMORCH_M54_LABELER_COMMAND")
 
 
 def _env_routes(name: str, known: tuple) -> tuple:

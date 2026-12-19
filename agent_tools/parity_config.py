@@ -5,12 +5,12 @@ from datetime import date, timedelta
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
 KEYS = ("mode", "since", "warn_days", "min_pairs", "max_false_alarms", "steps", "paths", "queue", "src_env", "sync", "wsl", "build", "judge", "log",
-        "ci_jobs")
+        "ci_jobs", "jobs", "mutate_paths", "mutate_stop_after")
 REQUIRED = ("mode", "paths", "queue", "src_env", "sync", "wsl", "build", "judge")
 MODES = ("warn", "block", "auto")
 STEPS = ("coverage", "mutate")
 PLACE = re.compile(r"\{(\w+)\}")
-BUILD_PLACES = ("ctest", "report")
+BUILD_PLACES = ("ctest", "report", "jobs")
 JUDGE_PLACES = ("base", "head", "report")
 WARN_DAYS = 7
 MIN_PAIRS = 10
@@ -51,10 +51,20 @@ def problem(section) -> str:
             return f"parity.{key} is a non-empty string"
     if "log" in section and not (isinstance(section["log"], str) and section["log"].strip()):
         return "parity.log is a non-empty string"
+    jobs = section.get("jobs", 1)
+    if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs < 1:
+        return "parity.jobs is a whole number of build jobs, 1 or more"
+    if "jobs" in section and "{jobs}" not in section["build"]:
+        return "parity.jobs is set but parity.build has no {jobs} to take it, e.g. cmake --build build-cov -j {jobs}"
+    if "mutate_paths" in section and not _strings(section["mutate_paths"]):
+        return "parity.mutate_paths is a non-empty list of non-empty strings: the safety area, as regexes"
+    stop = section.get("mutate_stop_after", 1)
+    if isinstance(stop, bool) or not isinstance(stop, int) or stop < 1:
+        return "parity.mutate_stop_after is a whole number of seconds, 1 or more: the time bound of the mutation run"
     ci = section.get("ci_jobs", {})
     if not isinstance(ci, dict) or not all(k in LOGGED and isinstance(v, str) and v for k, v in ci.items()):
         return f"parity.ci_jobs maps {', '.join(LOGGED)} to a CI job name"
-    return _place_problem(section) or _regex_problem(section["paths"])
+    return _place_problem(section) or _regex_problem("paths", section["paths"]) or _regex_problem("mutate_paths", section.get("mutate_paths", []))
 
 
 def _strings(value) -> bool:
@@ -77,12 +87,12 @@ def _place_problem(section: dict) -> str:
     return ""
 
 
-def _regex_problem(patterns: List[str]) -> str:
+def _regex_problem(key: str, patterns: List[str]) -> str:
     for p in patterns:
         try:
             re.compile(p)
         except re.error as exc:
-            return f"parity.paths has a bad regex {p!r}: {exc}"
+            return f"parity.{key} has a bad regex {p!r}: {exc}"
     return ""
 
 

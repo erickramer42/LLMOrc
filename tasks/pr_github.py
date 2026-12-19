@@ -62,6 +62,7 @@ def _pull(data: dict) -> dict:
             "head_repo": ((data["head"].get("repo") or {}).get("full_name") or ""), "base": data["base"]["sha"],
             "labels": [label["name"] for label in data.get("labels") or []],
             "auto_merge": bool(data.get("auto_merge")),
+            "armed_by": ((data.get("auto_merge") or {}).get("enabled_by") or {}).get("login"),
             "author": (data.get("user") or {}).get("login"),
             "intent": pr_intent.design_intent(data.get("body"))}
 

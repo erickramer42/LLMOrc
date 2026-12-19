@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import VERSION, lane_status, mutants, test_lock
+from agent_tools import VERSION, build_lock, lane_status, mutants, test_lock
 
 KEYS = ("build", "test", "whole", "before_test")
 PLACE = re.compile(r"\{(\w+)\}")
@@ -17,8 +17,7 @@ KNOWN = ("main", "tree", "tmp")
 STEP_CHARS = 100
 
 
-class TurnError(Exception):
-    """The turn section is missing or cannot be used; the message names the fix."""
+TurnError = build_lock.TurnError
 
 
 @dataclass
@@ -28,6 +27,8 @@ class Plan:
     build_passes: tuple | None = None
     env: dict = field(default_factory=dict)
     stale_hours: float = 6.0
+    min_free_gb: float = 0.0
+    min_free_wait_s: float = build_lock.DEFAULT_MEMORY_WAIT_S
 
 
 def load(proj, queue: str | None) -> tuple[Path, Plan]:
@@ -67,10 +68,17 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     stale = section.get("stale_hours", 6)
     if isinstance(stale, bool) or not isinstance(stale, (int, float)) or stale <= 0:
         raise TurnError("turn.stale_hours is a number above 0")
+    floor = section.get("min_free_gb", 0)
+    if isinstance(floor, bool) or not isinstance(floor, (int, float)) or floor < 0:
+        raise TurnError("turn.min_free_gb is a number of GB, 0 or more: the free memory a build waits for")
+    wait = section.get("min_free_wait_s", build_lock.DEFAULT_MEMORY_WAIT_S)
+    if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
+        raise TurnError("turn.min_free_wait_s is a number of seconds, 0 or more: how long a build waits for "
+                        "free memory before the build is refused")
     root = lane_status.configured_dir(proj, "verify_dir")
     if root is None:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
-    return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale))
+    return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor), float(wait))
 
 
 def _argv(value) -> bool:
@@ -108,15 +116,17 @@ def _priority(q: test_lock.Queue, branch: str, env: dict) -> bool:
         return False
 
 
-def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, popen=subprocess.Popen) -> int:
-    """The command run with the lock or slot marked as its pid, its line and exit added to the run's steps."""
+def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, popen=subprocess.Popen,
+            also: tuple = ()) -> int:
+    """The command run with the locks marked as its pid, its line and exit added to the run's steps."""
     try:
         child = popen(mutants.with_git_bash(argv), cwd=cwd, env=env)
     except (OSError, mutants.PlanError) as exc:
         print(f"turn: {argv[0]} could not start: {exc}", file=sys.stderr)
         run.steps.append(f"{' '.join(argv)[:STEP_CHARS]} rc=127")
         return 127
-    q.mark(child.pid)
+    for held in (q, *also):
+        held.mark(child.pid)
     try:
         rc = child.wait()
     except KeyboardInterrupt:
@@ -124,48 +134,67 @@ def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, 
         child.wait()
         raise
     finally:
-        q.mark(None)
+        for held in (q, *also):
+            held.mark(None)
     run.steps.append(f"{' '.join(argv)[:STEP_CHARS]} rc={rc}")
     return rc
 
 
+def _text(argv: list[str]) -> str:
+    return " ".join(argv)[:STEP_CHARS]
+
+
 def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
-         popen=subprocess.Popen, say=print) -> Run:
-    """The mode's steps: split (build in a slot, then the test command locked), whole, build, tests or run."""
+         popen=subprocess.Popen, say=print, build: build_lock.BuildLock | None = None,
+         with_build: bool = False) -> Run:
+    """The mode's steps: split (build in the build slot, then the test command locked), whole (the slot and its
+    memory wait first, then the test lock), build, tests, run (with_build: the slot first too) or build-lock (extra
+    alone in the build slot). The build slot is always taken before the test lock."""
     cmd = plan.commands
     run = Run(mode)
     prio = _priority(q, branch, env)
+    slot = build or build_lock.BuildLock.of(q, plan.min_free_gb, env, max_wait_s=plan.min_free_wait_s)
     if prio:
         say(f"turn: priority ({branch})")
 
-    def locked(argv: list[str], label: str = "") -> int:
+    def locked(argv: list[str], label: str = "", building: bool = False) -> int:
+        if slot.passes_through():
+            raise TurnError("the test lock cannot be taken inside a command that holds the build slot (this run "
+                            "would wait on a run that waits for the slot): run the test step outside `turn "
+                            "--build-lock`, so the slot is held for the build alone")
+        if building:
+            with slot.held(prio, _text(argv), say):
+                return tested(argv, label, slot.child_env(env), (slot.q,))
+        return tested(argv, label, env, ())
+
+    def tested(argv: list[str], label: str, child: dict, also: tuple) -> int:
         q.take_lock(prio, label, say)
         try:
             for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
                 rc = execute(q, before, cwd, env, run, popen)
                 if rc:
                     return rc
-            return execute(q, argv, cwd, env, run, popen)
+            return execute(q, argv, cwd, child, run, popen, also)
         finally:
             q.drop_lock()
 
-    def slotted() -> int:
-        q.take_slot(prio, say)
-        try:
-            return execute(q, cmd["build"] + build_args(extra, plan.build_passes), cwd, env, run, popen)
-        finally:
-            q.drop_slot()
+    def slotted(argv: list[str]) -> int:
+        with slot.held(prio, _text(argv), say):
+            return execute(slot.q, argv, cwd, slot.child_env(env), run, popen)
 
     if mode == "run":
-        run.rc = locked(extra, " (run)")
+        run.rc = locked(extra, " (run)", with_build)
     elif mode == "whole":
-        run.rc = locked(cmd.get("whole", cmd["test"]) + extra, " (whole)")
+        run.rc = locked(cmd.get("whole", cmd["test"]) + extra, " (whole)", True)
+    elif mode == "build-lock":
+        run.rc = slotted(extra)
     elif mode == "build":
-        run.rc = slotted() if "build" in cmd else _none("build", run)
+        run.rc = slotted(cmd["build"] + build_args(extra, plan.build_passes)) if "build" in cmd else _none("build", run)
     elif mode == "tests":
         run.rc = locked(cmd["test"] + extra)
     else:
-        run.rc = (slotted() if "build" in cmd else 0) or locked(cmd["test"] + extra)
+        built = slotted(cmd["build"] + build_args(extra, plan.build_passes)) if "build" in cmd else 0
+        run.rc = built or locked(cmd["test"] + extra)
     return run
 
 
@@ -200,6 +229,20 @@ def main_tree(cwd: str) -> str:
     return next((ln[len("worktree "):] for ln in listed.splitlines() if ln.startswith("worktree ")), cwd)
 
 
+def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict | None = None):
+    """The project's build slot with the priority its branch earns, None when lanes.json has no turn section or
+    state folder: a run that is not a turn (a pre-land rebuild, a repro's build) takes the slot through it."""
+    try:
+        root, plan = load(proj, None)
+    except TurnError:
+        return None
+    env = dict(os.environ) if environ is None else environ
+    q = test_lock.Queue(root, plan.queue, test_lock.who(tree, plan.stale_hours))
+    found = _git(tree, "rev-parse", "--abbrev-ref", "HEAD") if branch is None else branch
+    return build_lock.BuildLock.of(q, plan.min_free_gb, env, priority=_priority(q, found, env),
+                                   max_wait_s=plan.min_free_wait_s)
+
+
 def command(args, proj) -> int:
     """Exit: the last command's status; 2 when the config or the checkout cannot be used; 130 when interrupted."""
     root, plan = load(proj, args.queue)
@@ -210,22 +253,27 @@ def command(args, proj) -> int:
     mode = args.mode or "split"
     extra = list(args.extra or [])
     extra = extra[1:] if extra[:1] == ["--"] else extra
-    if mode == "run" and not extra:
-        raise TurnError("--run needs a command after --")
+    if mode in ("run", "build-lock") and not extra:
+        raise TurnError(f"--{'run' if mode == 'run' else 'build-lock'} needs a command after --")
     where = places(top, main_tree(top), tempfile.gettempdir())
     plan.commands = {k: [expand(w, where) for w in v] for k, v in plan.commands.items()}
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
     q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours))
+    slot = build_lock.BuildLock.of(q, plan.min_free_gb, env, max_wait_s=plan.min_free_wait_s)
     if args.result:
         Path(args.result).unlink(missing_ok=True)
     run = Run(mode)
     try:
-        run = turn(q, plan, mode, extra, top, branch, env, say=lambda text: print(text, file=sys.stderr))
+        run = turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot)
     except KeyboardInterrupt:
         run.rc = 130
+    except Exception:
+        run.rc = 2
+        raise
     finally:
         q.release()
+        slot.drop()
         if args.result:
             write_result(args.result, top, run)
     if args.json:

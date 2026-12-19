@@ -246,6 +246,31 @@ class BuildTests(RunnerCase):
         self.assertIn("GPU not quiet: running: cl.exe", got["reason"])
         self.assertEqual(self.trees(), before)
 
+    def test_a_build_takes_the_machine_build_slot_before_the_gpu_guard_and_a_plain_run_does_not(self):
+        events = []
+
+        class Slot:
+            @contextlib.contextmanager
+            def held(self, priority, command, say=print):
+                events.append("slot")
+                yield self
+                events.append("slot dropped")
+
+        @contextlib.contextmanager
+        def guard():
+            events.append("guard")
+            yield None
+
+        with mock.patch.object(repro_runner.turn, "project_build_lock", return_value=Slot()):
+            self.assertEqual(repro_runner.run(self.proj, RULE, self.head, "python ok.py", guarded=guard)["status"],
+                             "passes")
+            self.assertEqual(events, ["slot", "guard", "slot dropped"])
+            events.clear()
+            repro_runner.run(self.proj, RULE, self.head, "python bad.py", guarded=guard)
+            self.assertEqual(events, [])
+            repro_runner.run_steps(self.proj, RULE, self.head, ["python ok.py", "python bad.py"], guarded=guard)
+            self.assertEqual(events, ["slot", "guard", "slot dropped"])
+
     def test_the_default_guard_never_waits(self):
         with mock.patch.object(repro_runner.gpu_run, "live_run", side_effect=quiet) as guard:
             with repro_runner._guarded():

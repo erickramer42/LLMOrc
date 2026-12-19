@@ -16,6 +16,7 @@ from typing import Callable, ContextManager, Dict, Iterator, List, Optional, Tup
 
 import gpu_guard
 import gpu_run
+from agent_tools import build_lock, turn
 from tasks import repro_ctest
 from tasks.projects import Project, ProjectError, ReproRule
 
@@ -76,6 +77,12 @@ def environment(allow: str = "") -> dict:
     env = {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k) and k not in DROPPED}
     return {**env, **NO_NETWORK, **CPU_ONLY, "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPATH": str(NET_GUARD), NET_GUARD_ALLOW: allow}
+
+
+def _machine_build(proj: Project, build: bool) -> ContextManager:
+    """The machine-wide build slot of the project's lanes.json around a build, a no-op without one."""
+    lock = turn.project_build_lock(proj, str(proj.root), branch="") if build else None
+    return contextlib.nullcontext() if lock is None else lock.held(False, "repro build", build_lock.say_stderr)
 
 
 def _guarded() -> ContextManager:
@@ -194,7 +201,8 @@ def run(proj: Project, rule: ReproRule, head: str, command: str, cwd: str = "", 
 def _in_tree(proj: Project, head: str, argv: List[str], cwd: str, timeout_s: int,
              guarded: Callable[[], ContextManager], build: bool, files: Dict[str, str]) -> dict:
     try:
-        with guarded() if build else contextlib.nullcontext(), worktree(proj, head) as (sha, tree):
+        with _machine_build(proj, build), guarded() if build else contextlib.nullcontext(), \
+                worktree(proj, head) as (sha, tree):
             place(tree, files)
             return {"head": sha, **_execute(argv, tree, cwd, timeout_s)}
     except gpu_guard.NotQuiet as exc:
@@ -233,7 +241,8 @@ def run_steps(proj: Project, rule: ReproRule, head: str, commands: List[str], cw
         else:
             argvs = [argv for argv, _ in parsed]
             build = any(rule.builds(a) for a in argvs)
-            with guarded() if build else contextlib.nullcontext(), worktree(proj, head) as (sha, tree):
+            with _machine_build(proj, build), guarded() if build else contextlib.nullcontext(), \
+                    worktree(proj, head) as (sha, tree):
                 out["head"] = sha
                 place(tree, files or {})
                 for command, argv in zip(commands, argvs):

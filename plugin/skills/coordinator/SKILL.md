@@ -25,7 +25,7 @@ You are {coordinator}; the lanes are named {lane_prefix} and a number. The board
 
 ## Sweep the pull requests
 
-Every turn, before you end it: rerun a check that failed for infrastructure; queue the approved pull requests to merge; send each red, conflicted or held pull request to the lane that owns it; and fix the merge order where one pull request builds on another.
+Every turn, before you end it: rerun a check that failed for infrastructure; queue the approved pull requests to merge; send each red, conflicted or held pull request to the lane that owns it; and fix the merge order where one pull request builds on another. Run `agent_tools tidy` (a dry run) and apply it with `--apply` when it lists only clutter and idle worktrees, never `--force`.
 
 ## Use helpers sparingly
 

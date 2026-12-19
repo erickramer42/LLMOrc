@@ -1,0 +1,87 @@
+"""PreToolUse hook on Write and shell redirects: refuses a new untracked, non-ignored log, draft or scratch file at a repository's root, naming the out folder it belongs in (ADR-0156)."""
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+_HERE = Path(__file__).resolve().parent
+sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
+sys.path.insert(0, str(_HERE.parents[1]))
+
+from plugin import coord_text  # noqa: E402
+from plugin.hooks import common  # noqa: E402
+from tasks import root_files  # noqa: E402
+from tasks.projects import ProjectError  # noqa: E402
+
+SHELL_TOOLS = ("Bash", "PowerShell")
+CLUTTER_EXT = {".log", ".md", ".txt", ".ps1", ".tmp", ".bak", ".out", ".err", ".diff", ".patch"}
+CLUTTER_NAME = re.compile(r"^_?(tmp|temp|scratch)([-_.]|$)", re.I)
+REDIRECT = re.compile(r"""(?<![<>&])\d?>>?\s*(?!&)(["']?)([^\s"'|;&<>()]+)\1""")
+TEE = re.compile(r"""\btee\s+(?:-a\s+)?(["']?)([^\s"'|;&<>]+)\1""")
+SKIP = re.compile(r"[$`*?]|^/dev/|^nul$|^\$null$", re.I)
+
+
+def clutter(name: str) -> bool:
+    return not root_files.kept(name) and (Path(name).suffix.lower() in CLUTTER_EXT or bool(CLUTTER_NAME.match(name)))
+
+
+def targets(data: dict) -> List[str]:
+    """The paths the call writes: Write's file, or a shell command's redirect and tee targets."""
+    tool, given = data.get("tool_name", ""), common.tool_input(data)
+    if tool == "Write":
+        return [common.text(given.get("file_path"))]
+    if tool in SHELL_TOOLS:
+        command = common.text(given.get("command"))
+        return [m.group(2) for rx in (REDIRECT, TEE) for m in rx.finditer(command)]
+    return []
+
+
+def _git(folder: str, *args: str) -> Optional[subprocess.CompletedProcess]:
+    try:
+        return subprocess.run(["git", "--no-optional-locks", "-C", folder, *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def root_of(path: str, cwd: str) -> Optional[str]:
+    """The repository root when path is a new, not ignored file directly in it, else None."""
+    if not path or SKIP.search(path):
+        return None
+    full = os.path.abspath(os.path.join(cwd, os.path.expanduser(path)))
+    folder = os.path.dirname(full)
+    if os.path.lexists(full) or not os.path.isdir(folder):
+        return None
+    top = _git(folder, "rev-parse", "--show-toplevel")
+    if top is None or top.returncode != 0 or os.path.normcase(os.path.abspath(top.stdout.strip())) != os.path.normcase(folder):
+        return None
+    ignored = _git(folder, "check-ignore", "-q", "--", full)
+    return None if ignored is None or ignored.returncode == 0 else top.stdout.strip()
+
+
+def out_folder(ns, root: str) -> Optional[str]:
+    try:
+        return coord_text.scratch_folder(common.load(ns), Path(root))
+    except (ProjectError, ValueError):
+        return None
+
+
+def main(argv=None) -> int:
+    ns = common.parse(argv)
+    data = common.stdin_json()
+    cwd = common.text(data.get("cwd")) or os.getcwd()
+    for path in targets(data):
+        root = root_of(path, cwd)
+        if root is not None and clutter(os.path.basename(path)):
+            where = out_folder(ns, root)
+            fix = f"write it in `{where}`" if where else "write it in the project's out folder (coordination.scratch_dir)"
+            print(f"denied: {os.path.basename(path)} would be a new untracked file at the repository root {root}; "
+                  f"logs, PR bodies, scratch and drafts go only to the out folder, so {fix}", file=sys.stderr)
+            return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

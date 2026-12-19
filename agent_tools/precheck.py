@@ -523,6 +523,9 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     weakened = weakened_check(repo, base, head, run, test_paths)
     if weakened:
         results.append(weakened)
+    prose = precheck_checks.prose_check_result(repo, base, head, run, Result)
+    if prose:
+        results.append(prose)
     results += generated_check(repo, base, head, run, generated or {})
     if tidy and (workflow or _read(repo, TIDY_SCRIPT)):
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))

@@ -8,8 +8,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import infra_rerun, pr_notify, pr_service
+from tasks import infra_rerun, lane_route, pr_notify, pr_service
 from tasks.board import STAMP, Board, TaskError
+from tasks.lane_route import LaneOf
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
 from tasks.projects import ProjectError
 
@@ -251,27 +252,54 @@ def _gone(w: dict) -> Optional[str]:
     return "cleared" if str(inbox.get("written_utc") or "") > w["registered_utc"] else None
 
 
+def _by_lane(spill: List[Tuple[dict, str, str]], lane_of: Optional[LaneOf], fallback: Optional[Path],
+             lines: List[str], copies: Optional[List[str]]) -> List[Tuple[dict, str]]:
+    """Sends each (waiter, text, why the session was passed over) to the inbox of the lane whose worktree
+    holds the branch; returns what no lane took as (waiter, text) for the project's inbox, the lane
+    file named beside the session when it too was gone."""
+    left, groups = [], {}
+    for w, said, why in spill:
+        lane = lane_of(w["branch"]) if lane_of else None
+        if lane is None or lane == Path(w["session"]) or lane == fallback:
+            left.append((w, f"for {Path(w['session']).name} ({why}): {said}"))
+        else:
+            groups.setdefault(lane, []).append((w, said, why))
+    for lane, group in groups.items():
+        if send_texts(lane, [t for _, t, _ in group]):
+            left += [(w, f"for {Path(w['session']).name} ({why}), {lane.name} (gone): {t}") for w, t, why in group]
+            continue
+        lines += [f"sent: {t}" for _, t, _ in group]
+        if copies is not None:
+            copies += [f"for {lane.name} ({Path(w['session']).name} {why}): {t}" for w, t, why in group]
+    return left
+
+
 def deliver(outbox: List[Tuple[dict, str]], fallback: Optional[Path],
-            copies: Optional[List[str]] = None) -> Tuple[List[str], List[dict], str]:
-    """Sends each text to its waiter's session, else to fallback with the
+            copies: Optional[List[str]] = None,
+            lane_of: Optional[LaneOf] = None) -> Tuple[List[str], List[dict], str]:
+    """Sends each text to its waiter's session, else to the inbox of the lane
+    whose worktree holds the branch (lane_of), else to fallback with the
     session named. Returns the lines to log, the waiters left unsent and why.
-    Each text a waiter's own session took is added to copies, named for that
-    session, unless the session is the fallback itself."""
-    lines, spill = [], []
+    Each text a waiter's own session or a lane took is added to copies, named
+    for that inbox, unless it is the fallback itself."""
+    lines, passed = [], []
     own: Dict[str, List[Tuple[dict, str]]] = {}
     for w, said in outbox:
         why = _gone(w)
+        if why == "cleared" and lane_of and lane_of(w["branch"]) == Path(w["session"]):
+            why = None
         if why:
-            spill.append((w, f"for {Path(w['session']).name} ({why}): {said}"))
+            passed.append((w, said, why))
         else:
             own.setdefault(w["session"], []).append((w, said))
     for session, group in own.items():
         if send_texts(Path(session), [t for _, t in group]):
-            spill += [(w, f"for {Path(session).name} (gone): {t}") for w, t in group]
+            passed += [(w, t, "gone") for w, t in group]
         else:
             lines += [f"sent: {t}" for _, t in group]
             if copies is not None and Path(session) != fallback:
                 copies += [f"for {Path(session).name}: {t}" for _, t in group]
+    spill = _by_lane(passed, lane_of, fallback, lines, copies)
     if not spill:
         return lines, [], ""
     why = send_texts(fallback, [t for _, t in spill]) if fallback else "no notify.inbox_file"
@@ -292,7 +320,7 @@ def send_copies(fallback: Optional[Path], copies: List[str]) -> Tuple[List[str],
 
 
 def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], now: datetime,
-            reran: Dict[str, int], save: Callable[[], None], told: Optional[Dict[str, int]] = None,
+            reran: "infra_rerun.Reran", told: Optional[Dict[str, int]] = None,
             pending: Optional[Dict[int, str]] = None) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
     """Each waiter kept, each (waiter, text) to send and each line to log. A
     failed run whose jobs were all canceled is told once as not judged and
@@ -311,7 +339,7 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             keep.append(w)
             continue
         if verdict == RED and (infra_rerun.waiting(reran, chosen)
-                               or infra_rerun.try_rerun(gh, reran, chosen, save)):
+                               or infra_rerun.try_rerun(gh, reran, chosen, now)):
             keep.append(w)
             continue
         try:
@@ -375,13 +403,12 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
                 branches[branch] = _runs(gh, branch, cache)
             except TaskError as exc:
                 lines.append(f"error: ci: runs of {branch}: {exc}")
-        reran = {str(k): int(v) for k, v in (state.get("reran") or {}).items()}
+        reran = infra_rerun.Reran(_file(board, project, "reran.json"), state.get("reran"))
         told = {str(k): 1 for k in (state.get("told") or [])}
         told_now: Dict[int, str] = {}
-        keep, outbox, settled = _settle(gh, waiters, branches, now(), reran, lambda: write_file(
-            state_file, json.dumps({**state, "reran": reran}, indent=2)), told, told_now)
+        keep, outbox, settled = _settle(gh, waiters, branches, now(), reran, told, told_now)
         made: List[str] = []
-        sent, unsent, why = deliver(outbox, fallback, made)
+        sent, unsent, why = deliver(outbox, fallback, made, lane_route.inbox_of(board, project))
         copies, copy_why = send_copies(fallback, pending + made)
         why = why or copy_why
         lines += settled + sent + ([why] if why and why != state.get("unsent") else [])
@@ -393,6 +420,6 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
         write_file(where, "".join(json.dumps(w, separators=(",", ":")) + "\n"
                               for w in kept) + tail)
         write_file(state_file, json.dumps({"branches": cache, "unsent": why or None,
-                                           "copies": copies, "reran": reran,
+                                           "copies": copies,
                                            "told": list(told)[-COPIES_KEPT:]}, indent=2))
     return lines

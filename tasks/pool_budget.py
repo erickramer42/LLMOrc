@@ -17,6 +17,7 @@ MAX_TOKENS_FLAG = "--max-tokens"
 ROUTE = "uncopied"
 ROUTE_KEY = "uncopied_route"
 MERGE_ROUTE = MERGE_KEY = "merge_review"
+REPLAY_ROUTE = "m60"
 FAULT_CREDIT, FAULT_FAILURE = "credit", "failure"
 ROUTE_FAILURES = 2
 CREDIT_ERROR = re.compile(r"\bHTTP (?:402|429)\b")

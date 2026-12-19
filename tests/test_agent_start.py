@@ -222,6 +222,27 @@ class HealthTest(Repo):
                 self.assertEqual(asked[-1], want)
 
 
+    def test_every_project_with_ci_line_on_is_checked_not_only_the_target(self):
+        self.config(health_project="demo")
+        listing = self.root.parent / "projects.json"
+        listing.write_text(json.dumps({"projects": {
+            "demo": {"root": "."}, "a": {"root": ".", "notify": {"inbox_file": "x", "ci_line": True}},
+            "b": {"root": ".", "notify": {"inbox_file": "x", "ci_line": False}},
+            "c": {"root": ".", "notify": {"inbox_file": "x", "ci_line": True}}}}), encoding="utf-8")
+        asked = []
+
+        def run(name, records):
+            asked.append(name)
+            return SimpleNamespace(problems=[1] if name == "c" else [], verdict="WARN" if name == "c" else "OK")
+        with mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(listing)}), mock.patch.object(start.health_report, "analyze", lambda r: r):
+            report = self.build(run_health=run)
+        self.assertEqual(asked, ["demo", "a", "c"])
+        self.assertEqual([(m["project"], m["verdict"]) for m in report.health_more], [("a", "OK"), ("c", "WARN")])
+        self.assertIn("c WARN: 1 problem", report.problems[0].text)
+        self.assertEqual(len(start.as_json(report)["health_more"]), 2)
+        self.assertTrue(any(line.startswith("health c: WARN") for line in start.describe(report)))
+
+
 class OutputTest(Repo):
     def run_cli(self, *args):
         out, old = io.StringIO(), os.getcwd()

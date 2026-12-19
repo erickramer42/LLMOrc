@@ -6,9 +6,10 @@ import re
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
 
-SCRIPTS = ("start_gate", "deny_commands", "state_check", "ci_inbox")
+SCRIPTS = ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint")
 OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
 EDITS = "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit"
+SHELLS = "Bash|PowerShell"
 MAIN_ROOT = '$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir)/..'
 
 
@@ -29,11 +30,15 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool) -> List[Hook]:
     def command(script: str, extra: str = "") -> str:
         return f'python -I "{base}/plugin/hooks/{script}.py" {args}{extra}'
 
-    out = [Hook("PreToolUse", "SendMessage", "start_gate", command("start_gate"))]
+    out = [Hook("PreToolUse", "SendMessage", "start_gate", command("start_gate")),
+           Hook("PreToolUse", "Write|Bash|PowerShell", "root_clutter", command("root_clutter")),
+           Hook("PreToolUse", SHELLS, "where_hint", command("where_hint"))]
     if deny:
         out.append(Hook("PreToolUse", EDITS, "deny_commands", command("deny_commands")))
     out += [Hook("PostToolUse", "Edit|Write", "state_check", command("state_check", " --hook")),
-            Hook("SessionStart", None, "state_check", command("state_check", " --session"))]
+            Hook("SessionStart", None, "state_check", command("state_check", " --session")),
+            Hook("PostToolUse", SHELLS, "premise_loop", command("premise_loop")),
+            Hook("PostToolUseFailure", SHELLS, "premise_loop", command("premise_loop"))]
     if inbox:
         out.append(Hook("SessionStart", None, "ci_inbox", command("ci_inbox")))
     return out

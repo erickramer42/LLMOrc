@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -10,6 +11,7 @@ from tasks.projects import ProjectError
 
 SOCKET_VAR, TOKEN_VAR = "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN"
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+LANE_FILE = "agent_tools-lane"
 
 
 def notify_entry(projects_file: Path, project: str) -> Optional[dict]:
@@ -27,6 +29,50 @@ def inbox_path(projects_file: Path, project: str) -> Optional[Path]:
     if entry is not None and not (isinstance(where, str) and where.strip()):
         raise ProjectError(f"project {project!r}: notify takes {{\"inbox_file\": <path>}}")
     return Path(where).expanduser() if entry is not None else None
+
+
+def inbox_dir(project: str, home: Path) -> Path:
+    return home / ".claude" / f"{project}-inbox"
+
+
+def inbox_name(name: str) -> str:
+    return re.sub(r"[^\w.-]", "_", name) + ".json"
+
+
+def session_inbox(project: str, session: str, home: Path) -> Path:
+    return inbox_dir(project, home) / inbox_name(session)
+
+
+def lane_inbox(project: str, lane: str, home: Path) -> Path:
+    """The file a lane's live session saves its pipe to, under the lane's name."""
+    return inbox_dir(project, home) / inbox_name(lane)
+
+
+def git_dir(path: Path) -> Optional[Path]:
+    """The git directory of the checkout holding path, read from its .git folder or file without running git."""
+    for folder in (path, *path.parents):
+        where = folder / ".git"
+        if where.is_dir():
+            return where
+        try:
+            text = where.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text.startswith("gitdir:"):
+            found = Path(text.removeprefix("gitdir:").strip())
+            return found if found.is_absolute() else folder / found
+        return None
+    return None
+
+
+def lane_name(path: Path) -> str:
+    """The lane the worktree holding path is marked with (its git directory's agent_tools-lane file), or ""."""
+    where = git_dir(path)
+    try:
+        text = (where / LANE_FILE).read_text(encoding="utf-8") if where else ""
+    except OSError:
+        return ""
+    return text.splitlines()[0].strip() if text.strip() else ""
 
 
 def write_inbox(where: Path, env: Dict[str, str], now: datetime) -> None:

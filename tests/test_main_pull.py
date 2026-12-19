@@ -77,6 +77,25 @@ class FakeHold:
         self.inside = [args[:3] for args, _ in self.run.calls[start:]]
 
 
+class RunTimeoutTests(unittest.TestCase):
+
+    def test_a_git_or_gh_call_is_bounded_and_a_ci_watch_is_not(self):
+        for argv, want in ((["git", "fetch", "origin", "dev"], main_pull.RUN_TIMEOUT_S),
+                           (["gh", "run", "list"], main_pull.RUN_TIMEOUT_S),
+                           (["gh", "run", "watch", "7"], None)):
+            with mock.patch.object(subprocess, "run") as ran:
+                main_pull._run(argv)
+            self.assertEqual(ran.call_args.kwargs["timeout"], want, argv)
+
+    def test_a_call_with_no_answer_is_refused_with_the_fix(self):
+        def hung(args, env):
+            raise subprocess.TimeoutExpired(args, main_pull.RUN_TIMEOUT_S)
+        with self.assertRaises(main_pull.Refused) as caught:
+            main_pull._out(hung, ["gh", "run", "list"])
+        self.assertIn("gh auth status", str(caught.exception))
+        self.assertIn("gh run list", str(caught.exception))
+
+
 class MainPullTests(unittest.TestCase):
     def test_pulls_only_when_safe(self):
         mcp_change = (0, "mcp_server/task_tools.py\ndebate.py\nREADME.md")
