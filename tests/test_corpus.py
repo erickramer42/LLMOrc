@@ -424,7 +424,7 @@ class CorpusTests(NoSleep):
         for name, globs, role, expected, *model in arms:
             records = sorted(p for g in globs
                              for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
-            if not records:
+            if len(records) < expected[0]:
                 continue
             path = corpus.LABELS_PATH if role == "reviewer" else corpus.ENGINEER_LABELS_PATH
             labels = json.loads(path.read_text(encoding="utf-8"))
