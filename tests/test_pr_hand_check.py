@@ -128,6 +128,32 @@ class HandCheckTests(PullTestCase):
         with self.assertRaisesRegex(ProjectError, "hand_check_inbox takes a path"):
             pr_notify.hand_check_inbox(self.board, "demo")
 
+    def test_a_split_read_s_reason_is_shown_beside_its_blocker_to_the_hand_check(self):
+        inbox, sent = self.tmp / "coordinator.json", []
+        pr_notify.write_inbox(inbox, {pr_notify.SOCKET_VAR: "coordinator",
+                                      pr_notify.TOKEN_VAR: "t"}, datetime.now())
+        self.configure(notify={"inbox_file": str(inbox)})
+        why = "the claim says c_limit is missing from the change, but part 2's core/c.cpp has it"
+        notes = [{"finding": 0, "file": "core/a.cpp", "quote": NEW_LINE, "why": why},
+                 {"finding": 1, "file": "core/other.cpp", "quote": CAUSE, "why": "wrong place"}]
+        record = {"pr": 5, "head": self.head}
+        view = {"state": "done", "result": {"blockers": [blocker(), SECOND], "concerns": []}}
+        for _ in range(2):
+            _, _, waits = pr_hand_check.gate(self.board, "owner/demo", record, view,
+                                             {"split_notes": notes}, True)
+        self.assertEqual([w.get("split_note") for w in waits], [why, None])
+        actions = {"items": [{"what": "pull", "pr": 5, "head": self.head,
+                              "state": pr_hand_check.WAITING + "2 blockers"}]}
+        listed = pr_hand_check.waiting(self.board, "owner/demo", actions)
+        self.assertEqual([w.get("split_note") for w in listed], [why, None])
+        with mock.patch.object(pr_notify, "send", lambda pipe, data: sent.append(data)):
+            pr_notify.hand_waiting(self.board, "demo", 5, self.head, waits)
+        [data] = sent
+        self.assertIn(f"findings 0, 1 (pr-hand-check-waiting); finding 0 (split read): {why}".encode(),
+                      data)
+        self.assertNotIn(b"wrong place", data)
+        self.assertEqual(data.count(b"split read"), 1)
+
     def test_negative_controls(self):
         def moved():
             self.held([blocker()])

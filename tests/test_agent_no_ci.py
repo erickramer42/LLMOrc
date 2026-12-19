@@ -115,6 +115,8 @@ class WithoutWorkflow(unittest.TestCase):
         git(self.root, "commit", "-qm", "more")
         results = self.run_check(None)
         self.assertEqual(results["unslop"].status, "warn")
+        self.assertFalse([d for d in results["unslop"].detail if d.startswith("commit ")])
+        self.assertIn("prose", results)
         self.assertNotIn("clang-tidy", results)
 
     def test_changed_py_is_the_ranges_python_files_and_a_check_with_none_is_skipped(self):

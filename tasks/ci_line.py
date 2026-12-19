@@ -2,7 +2,7 @@
 
 from typing import Callable, List, Optional, Tuple
 
-from tasks import pr_notify
+from tasks import infra_rerun, pr_ci, pr_notify
 from tasks.board import Board, TaskError
 from tasks.pr_ci import SHA
 from tasks.pr_github import PASSED_CHECKS, GitHub
@@ -41,17 +41,53 @@ def culprit(github: Callable[[], GitHub], run_id: int) -> str:
     return f"{job.get('name')}" + (f", step {step}" if step else "")
 
 
-def text(github: Callable[[], GitHub], run: Run) -> str:
+def text(github: Callable[[], GitHub], run: Run, again: bool = False) -> str:
     number, branch, sha, conclusion, _ = run
     head = f"CI {number} {branch}@{sha[:12]}: "
     if conclusion in PASSED_CHECKS:
         return head + "green"
-    return f"{head}red ({conclusion}): {culprit(github, number)}"
+    note = f", {infra_rerun.NOTE}" if again else ""
+    return f"{head}red ({conclusion}{note}): {culprit(github, number)}"
+
+
+def _reran(board: Board, project: str) -> infra_rerun.Reran:
+    return infra_rerun.Reran(pr_ci._file(board, project, "reran.json"))
+
+
+def _runs(run: Run) -> List[dict]:
+    return [{"id": run[0], "conclusion": run[3], "run_attempt": run[4]}]
+
+
+def held(board: Board, project: str, run: Run) -> bool:
+    """True when the run is a red attempt whose infra rerun started (ADR-0082), so nothing is told of it."""
+    return run[3] not in PASSED_CHECKS and infra_rerun.waiting(_reran(board, project), _runs(run))
+
+
+def rerun(board: Board, project: str, github: Callable[[], GitHub], run: Run) -> bool:
+    """Reruns the failed jobs of a red run once when they failed on infrastructure alone (ADR-0082);
+    True when its rerun started now or earlier, so the red attempt is not told."""
+    if run[3] in PASSED_CHECKS:
+        return False
+    reran, runs = _reran(board, project), _runs(run)
+    if infra_rerun.waiting(reran, runs):
+        return True
+    try:
+        got = infra_rerun.try_rerun(infra_rerun.Cached(github()), reran, runs)
+    except (TaskError, OSError):
+        return False
+    return got == infra_rerun.STARTED
+
+
+def attempt_after_rerun(board: Board, project: str, run: Run) -> bool:
+    return run[4] > 1 and str(run[0]) in _reran(board, project)
 
 
 def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run) -> List[str]:
     """Tells the project's inbox the run's line once per run id and attempt; the pass's line, or none."""
     if pr_notify.told(board, project, key(run)):
         return []
-    got = pr_notify.note(board, project, key(run), text(github, run))
+    if rerun(board, project, github, run):
+        return []
+    again = attempt_after_rerun(board, project, run)
+    got = pr_notify.note(board, project, key(run), text(github, run, again))
     return [got] if got else []

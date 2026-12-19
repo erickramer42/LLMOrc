@@ -138,7 +138,8 @@ class Case(unittest.TestCase):
     def brief(self, *argv, fake=None):
         fake = fake or Fake()
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch("subprocess.run", fake), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with mock.patch("subprocess.run", fake), mock.patch("agent_tools.bounded.run", fake), (
+                contextlib.redirect_stdout(out)), contextlib.redirect_stderr(err):
             try:
                 status = cli.main(["brief", "--project", "havne", "--lane", "havne3", *(argv or ("--pr", str(PR)))])
             except SystemExit as exc:

@@ -46,7 +46,10 @@ class Config(unittest.TestCase):
                 ("a bad regex", {"paths": ["("]}, "bad regex"),
                 ("an unknown build place", {"build": "run {nope}"}, "parity.build names {nope}"),
                 ("an unknown judge place", {"judge": ["j", "{ctest}"]}, "parity.judge names {ctest}"),
-                ("an unknown CI check", {"ci_jobs": {"lint": "x"}}, "parity.ci_jobs maps")):
+                ("an unknown CI check", {"ci_jobs": {"lint": "x"}}, "parity.ci_jobs maps"),
+                ("no build jobs", {"jobs": 0}, "parity.jobs is a whole number"),
+                ("a text for jobs", {"jobs": "4", "build": "make -j {jobs}"}, "parity.jobs is a whole number"),
+                ("jobs a build never takes", {"jobs": 4}, "parity.build has no {jobs}")):
             with self.subTest(name):
                 bad = change if isinstance(change, list) else {**SECTION, **change}
                 if isinstance(change, dict) and change.get("mode", 1) is None:
@@ -153,6 +156,20 @@ class Steps(unittest.TestCase):
         judge = [c for c in fake.calls if "diff_cover.py" in " ".join(c)][0]
         self.assertEqual(judge[2:], ["scripts/diff_cover.py", "judge", BASE, HEAD, str(self.work / "report.json")])
         self.assertFalse(self.work.exists())
+
+    def test_the_build_takes_the_configured_job_cap_and_the_machines_cores_without_one(self):
+        fake = FakeRun(changed=["core/src/a.cpp"], scripts={"diff_cover.py judge": (0, "90.0%\n")})
+        for name, extra, want in (("capped", {"jobs": 3}, "make -j 3 "), ("uncapped", {}, "make -j $(nproc) ")):
+            with self.subTest(name):
+                self.calls.clear()
+                self.coverage(fake, self.locked(), {**SECTION, "build": "make -j {jobs} && ctest -R {ctest} && gcov {report}", **extra})
+                self.assertIn(want, self.calls[0][-1])
+
+    def test_the_build_runs_in_the_machines_build_slot(self):
+        with mock.patch.object(mutate_changed.turn, "turn", return_value=SimpleNamespace(rc=0)) as run:
+            with mock.patch.object(mutate_changed, "_git", return_value=(0, "main")):
+                mutate_changed._locked(Path("/state"), SimpleNamespace(queue="linux", stale_hours=6), str(self.repo), {}, ["x"])
+        self.assertIs(run.call_args.kwargs["with_build"], True)
 
     def test_a_judge_failure_is_a_failure_with_its_lines_and_a_missing_judge_only_a_warning(self):
         for code, out, status in ((1, "::error file=core/a.cpp::changed lines no test ran: 4-9\n78.0%\n", "fail"),

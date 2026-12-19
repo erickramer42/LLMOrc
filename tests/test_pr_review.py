@@ -744,12 +744,14 @@ class FlowTests(PullTestCase):
             pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(self.fake.posted, [])
 
-    def test_a_posted_review_records_the_slop_words_in_its_prose(self):
+    def test_a_posted_review_records_the_prose_rules_it_breaks_and_is_still_posted(self):
         proj = pr_review.github_project(self.board, "demo")
         plain = pr_review._post(self.gh, proj, 5, self.head, COMMENT, "Checked the diff.\n")
-        wordy = pr_review._post(self.gh, proj, 5, self.head, COMMENT, "A robust fix.\n```\nrobust()\n```\n")
+        body = "A robust fix.\n```\nrobust()\n```\nThe colour is wrong " + chr(0x2014) + " fix it.\n"
+        wordy = pr_review._post(self.gh, proj, 5, self.head, COMMENT, body)
         self.assertNotIn("slop", plain)
-        self.assertEqual(wordy["slop"], [{"line": 1, "text": "robust"}])
+        self.assertEqual([(h["line"], h["rule"]) for h in wordy["slop"]],
+                         [(1, "marketing or generated-prose word"), (5, "British spelling"), (5, "em dash")])
         self.assertEqual(len(self.fake.posted), 2)
 
     def test_the_token_goes_to_gh_alone_and_is_required(self):

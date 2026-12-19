@@ -86,6 +86,12 @@ def status(proj) -> dict:
     return _paths(proj, "status", "verify_dir", "log_dir", numbers=("quiet_hours",))
 
 
+def tidy(proj) -> dict:
+    """The project's optional tidy section: out_dirs, the folders whose files expire (log_dir's parent when absent), and
+    days, out_days, the age in days at which clutter, an idle worktree or an out folder file goes."""
+    return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs",))
+
+
 def _paths(proj, name: str, *keys: str, numbers: tuple = (), lists: tuple = (), raw: tuple = ()) -> dict:
     path = None if proj.profile is None else proj.profile / "lanes.json"
     if path is None or not path.is_file():

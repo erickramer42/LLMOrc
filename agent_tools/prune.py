@@ -14,6 +14,7 @@ MAX_PULLS = 1000
 LEFTOVERS = ("board-claim-", "agent-")
 ALWAYS_KEPT = ("main", "master")
 TAG_PREFIX = "prune/"
+NO_PULL = "no pull request on this branch"
 
 
 class PruneError(Exception):
@@ -30,6 +31,7 @@ class Item:
     act: bool
     reason: str
     tag: str = ""
+    dirty: bool = False
 
 
 @dataclass
@@ -97,7 +99,10 @@ def _rows(proj) -> list[tuple[str, str]]:
 def _protected(root, trees: list[owner.Tree], pulls: list[dict], run) -> set[str]:
     kept = set(ALWAYS_KEPT) | {p["baseRefName"] for p in pulls}
     kept |= {t.branch for t in trees[:1] if t.branch}
-    top = lane_status.trunk_name(root, run)
+    try:
+        top = lane_status.trunk_name(root, run)
+    except lane_status.LaneStatusError as exc:
+        raise PruneError(str(exc)) from None
     if top:
         kept.add(top.removeprefix("origin/"))
     return kept
@@ -131,8 +136,23 @@ def _detached_state(trees_pulls: list[dict], head: str) -> tuple[str, dict | Non
     return "none", None
 
 
-def plan(proj, run=None, now: float | None = None, only: str | None = None, pulls: list[dict] | None = None) -> Plan:
-    """Each worktree but the main checkout and each local branch no worktree holds, as remove or keep with the reason."""
+def _fresh_marks(marks: dict, now: float, days: float) -> dict:
+    """The lane files written within the last days; an older one no longer holds its worktree, a Sessions row still can."""
+    kept = {}
+    for path, lane in marks.items():
+        where = lane_status.dot_git(path)
+        try:
+            written = (where / lane_status.LANE_FILE).stat().st_mtime if where else now
+        except OSError:
+            written = now
+        if now - written < days * 86400:
+            kept[path] = lane
+    return kept
+
+
+def plan(proj, run=None, now: float | None = None, only: str | None = None, pulls: list[dict] | None = None,
+         lane_days: float | None = None) -> Plan:
+    """Each worktree but the main checkout and each local branch no worktree holds, as remove or keep with the reason; lane_days lets a lane file older than that stop holding."""
     run = run or subprocess.run
     day = time.strftime("%Y%m%d", time.localtime(time.time() if now is None else now))
     root = proj.root
@@ -143,6 +163,8 @@ def plan(proj, run=None, now: float | None = None, only: str | None = None, pull
     grouped = _by_branch(found)
     rows = _rows(proj)
     marks = lane_status.lane_marks(trees)
+    if lane_days is not None:
+        marks = _fresh_marks(marks, time.time() if now is None else now, lane_days)
     number_branch = {p["number"]: p["headRefName"] for p in found}
     held = lane_status.holdings(rows, trees, marks, number_branch.get)
     holders = {t.path: key for key, got in held.items() for t, _, _ in got}
@@ -190,7 +212,7 @@ def _worktree(tree, grouped, found, protected, marks, holders, root, day, run) -
         if state == "open":
             return verdict(False, f"pull request #{pull['number']} is open")
         if state == "none":
-            return verdict(False, "no pull request on this branch")
+            return verdict(False, NO_PULL)
         why = f"pull request #{pull['number']} is {state}"
     else:
         if not Path(tree.path).name.startswith(LEFTOVERS):
@@ -201,7 +223,9 @@ def _worktree(tree, grouped, found, protected, marks, holders, root, day, run) -
         why = "a detached leftover with no open pull request"
     dirty = _dirty(tree.path, run)
     if dirty:
-        return verdict(False, dirty)
+        kept = verdict(False, dirty)
+        kept.dirty = True
+        return kept
     return verdict(True, why, pull)
 
 
@@ -219,7 +243,7 @@ def _branch(name, head, grouped, protected, rows, root, day, run) -> Item:
     if state == "open":
         return verdict(False, f"pull request #{pull['number']} is open")
     if state == "none":
-        return verdict(False, "no pull request on this branch")
+        return verdict(False, NO_PULL)
     return verdict(True, f"pull request #{pull['number']} is {state}", pull)
 
 

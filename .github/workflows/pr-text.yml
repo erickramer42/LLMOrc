@@ -1,0 +1,18 @@
+name: PR text
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+permissions:
+  contents: read
+jobs:
+  prose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements.txt
+      - name: Title and body follow the message rules
+        run: |
+          python -m agent_tools prose-check --event "$GITHUB_EVENT_PATH" --strict || { echo "::error::edit the pull request title or body so each line above passes (agent_tools/prose_tells.py holds the rules); the check reruns on edit"; exit 1; }

@@ -9,18 +9,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import unslop  # noqa: E402
+from agent_tools import prose_tells, unslop  # noqa: E402
 
-OLD = "try:\n    f()\nexcept Exception:\n    pass\n"
-SLOPPY = ("# increment the counter\ncounter += 1\n"
-          "def run(a):\n    return real(a)\n")
+BASE_FILES = {"old.py": "x = 1\n", "README.md": "A robust readme.\n"}
+SLOP = "marketing or generated-prose word"
 
 
 def git(root: Path, *args: str) -> str:
@@ -50,67 +48,57 @@ class UnslopTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         git(self.root, "init", "-q")
-        self.base = commit(self.root, {"old.py": OLD, "README.md": "A plain readme.\n"})
+        self.base = commit(self.root, BASE_FILES, "feat(x): start")
 
     def run_range(self, head: str, *flags: str) -> tuple:
-        every = [] if "--rules" in flags else ["--rules", "all"]
-        return call("unslop", f"{self.base}..{head}", "--repo", str(self.root), *every, *flags)
+        return call("unslop", f"{self.base}..{head}", "--repo", str(self.root), *flags)
 
     def test_a_hit_names_its_file_line_rule_and_fix(self):
-        head = commit(self.root, {"new.py": SLOPPY})
+        head = commit(self.root, {"README.md": "A robust readme.\nIt used to be slow.\n"}, "feat(x): add a line")
         status, out, _ = self.run_range(head)
         self.assertEqual(status, 1)
-        lines = out.splitlines()
-        self.assertEqual(lines[0], f"unslop {self.base[:12]}..{head[:12]}: 1 files, 2 hits")
-        self.assertEqual(lines[1], "new.py:1: restating-comment: " + unslop.FIX["restating-comment"])
-        self.assertEqual(lines[2], "    # increment the counter")
-        self.assertEqual(lines[3], "new.py:3: forwarding-wrapper: " + unslop.FIX["forwarding-wrapper"])
+        self.assertEqual(out.splitlines(), [f"unslop {self.base[:12]}..{head[:12]}: 1 files, 1 hits",
+                                            "README.md:2: history: " + prose_tells.FIX["history"],
+                                            "    It used to be slow."])
 
     def test_a_line_the_range_does_not_add_is_not_checked(self):
-        head = commit(self.root, {"old.py": OLD + "x = 1\n"})
+        head = commit(self.root, {"README.md": "A robust readme.\nA plain line.\n"}, "feat(x): add a line")
         status, out, _ = self.run_range(head)
         self.assertEqual((status, out.splitlines()), (0, [f"unslop {self.base[:12]}..{head[:12]}: 1 files, 0 hits"]))
 
-    def test_a_multi_line_hit_counts_when_any_of_its_lines_is_added(self):
-        head = commit(self.root, {"old.py": OLD.replace("pass", "x = 1\n    pass")})
-        status, out, _ = self.run_range(head, "--json")
-        self.assertEqual(status, 1)
-        self.assertEqual([(h["file"], h["line"], h["rule"]) for h in json.loads(out)["hits"]],
-                         [("old.py", 3, "swallowed-exception")])
-
-    def test_prose_words_in_docs_and_in_commit_messages(self):
-        head = commit(self.root, {"README.md": "A plain readme.\nIt is robust.\n"}, "feat(x): add a seamless step")
+    def test_documents_and_commit_messages_are_read_and_the_json_names_each_hit(self):
+        head = commit(self.root, {"README.md": "A robust readme.\nIt is robust.\n"}, "feat(x): add a seamless step")
         status, out, _ = self.run_range(head, "--json")
         self.assertEqual(status, 1)
         self.assertEqual([(h["file"], h["line"], h["rule"], h["text"]) for h in json.loads(out)["hits"]],
-                         [("README.md", 2, "slop-word", "robust"),
-                          (f"commit {head[:12]}", 1, "slop-word", "seamless")])
+                         [("README.md", 2, SLOP, "It is robust."),
+                          (f"commit {head[:12]}", 1, SLOP, "feat(x): add a seamless step")])
 
-    def test_files_without_patterns_and_deleted_files_are_skipped(self):
-        head = commit(self.root, {"notes.txt": "# TODO later\n", "data.json": "{}\n"})
+    def test_code_files_records_evidence_and_deleted_files_are_not_read(self):
+        files = {"new.py": "try:\n    f()\nexcept Exception:\n    pass\nprint('here')\n",
+                 "docs/fixtures/a.md": "robust\n", "docs/decisions/a.md": "It was renamed and is robust.\n"}
+        head = commit(self.root, files, "feat(x): add files")
         self.assertEqual(self.run_range(head)[0], 0)
         git(self.root, "rm", "-q", "old.py")
-        git(self.root, "commit", "-qm", "d")
+        git(self.root, "commit", "-qm", "feat(x): drop a file")
         self.assertEqual(self.run_range("HEAD")[0], 0)
 
-    def test_rules_choose_the_patterns(self):
-        head = commit(self.root, {"new.py": SLOPPY})
-        status, out, _ = self.run_range(head, "--rules", "forwarding-wrapper", "--json")
-        self.assertEqual([h["rule"] for h in json.loads(out)["hits"]], ["forwarding-wrapper"])
-        self.assertEqual(self.run_range(head, "--rules", "nonsense")[0], 2)
+    def test_the_repository_adds_its_own_rules(self):
+        rule = {"rules": [{"pattern": r"\bjunk\b", "name": "house word", "fix": "say what it is"}]}
+        head = commit(self.root, {prose_tells.EXTRA_FILE: json.dumps(rule), "NOTES.md": "Some junk.\n"},
+                      "feat(x): add notes")
+        status, out, _ = self.run_range(head)
+        self.assertEqual((status, out.splitlines()[1]), (1, "NOTES.md:1: house word: say what it is"))
+        commit(self.root, {prose_tells.EXTRA_FILE: "{"}, "feat(x): break the rules file")
+        status, _, err = self.run_range("HEAD")
+        self.assertEqual(status, 2)
+        self.assertIn("prose_rules.json", err)
 
-    def test_the_default_runs_the_shipped_patterns_and_the_prose_words(self):
-        files = {"new.py": SLOPPY, "README.md": "It is robust.\n", "w.cpp": "int f(int a) { return g(a); }\n"}
-        head = commit(self.root, files)
-        shipped = frozenset({("forwarding-wrapper", "py")})
-        with mock.patch.object(unslop, "SHIPPED", shipped):
-            status, out, _ = call("unslop", f"{self.base}..{head}", "--repo", str(self.root), "--json")
-        self.assertEqual(status, 1)
-        self.assertEqual([(h["file"], h["rule"]) for h in json.loads(out)["hits"]],
-                         [("README.md", "slop-word"), ("new.py", "forwarding-wrapper")])
-        with mock.patch.object(unslop, "SHIPPED", frozenset()):
-            self.assertEqual([h["rule"] for h in json.loads(call(
-                "unslop", f"{self.base}..{head}", "--repo", str(self.root), "--json")[1])["hits"]], ["slop-word"])
+    def test_commit_messages_can_be_left_to_the_prose_check(self):
+        head = commit(self.root, {"NOTES.md": "Plain.\n"}, "added notes")
+        spec = f"{self.base}..{head}"
+        self.assertEqual(unslop.find(str(self.root), spec).hits[0].rule, prose_tells.SUBJECT_NAME)
+        self.assertEqual(unslop.find(str(self.root), spec, messages=False).hits, [])
 
     def test_an_unreadable_range_exits_2(self):
         status, _, err = call("unslop", "nope..alsonope", "--repo", str(self.root))

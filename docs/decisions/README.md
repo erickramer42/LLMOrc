@@ -4,7 +4,7 @@
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown, lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository (with its coordination hooks), scores a codebase's legibility to agents and runs queued roadmap items as headless jobs.
+How this repository records decisions, checks its comments and Markdown (size, command-to-doc map, gaps), lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository (with its coordination hooks), scores a codebase's legibility to agents and runs queued roadmap items as headless jobs.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
@@ -21,6 +21,9 @@ How this repository records decisions, checks its comments and Markdown, lints i
 - The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
+- A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
+- A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
+- A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -160,7 +163,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
-The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list and a test's CI history, and the CI waiter a dispatched run registers.
+The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list, a pull request's CI cost and a test's CI history, and the CI waiter a dispatched run registers.
 
 - A Pull Request's Failing CI Jobs for Agents (0027)
 - Each Failed CI Job's First Error With Its Context (0038)
@@ -172,13 +175,17 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Branch's Changed Lines Are Mutated Before a Push by the Project's Own CI Scripts (0136)
 - A Project Can Get One Inbox Line for Each Finished Workflow Run of Its Repository, From the Webhook (0134)
 - A Project's Pull Requests Stay Draft Until a Review at the Head Holds Nothing (0135)
+- One Machine-Wide Build Slot Keeps Builds From Running Beside Each Other (0139)
 - A Range That Deletes a Test Case or Loosens an Assertion Is a Warning in Precheck (0140)
 - A Range That Touches a Generated File's Inputs Runs the Project's Own Check for It in Precheck (0141)
 - A Push Goes Out Only When What CI Checks First Passed Locally: Suites With Coverage, the Diff-Coverage Judge, the Mutation Gate (0142)
+- A Project's Repeated Mistakes Are Mined From Its Own Records, Each as a Proposed Check (0147)
+- A Pull Request's CI Cost on One Read (0148)
+- A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
-The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run, check a range's added lines for generated-text tells and check a measurement's registration.
+The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run, check a range's added lines for generated-text tells, check a measurement's registration and gather a project's weekly cleanup.
 
 - A Merge's Conflicts, Dry-Run (0047)
 - Pre-Land: Precheck Against the Trunk, Then the Merge's Conflicts Rebuilt (0113)
@@ -189,6 +196,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - A Per-Machine Test Lock Runs a Project's Verify Commands (0116)
 - One Read-Only Health Digest of the Review Loop (0120)
 - Unslop Checks a Range's Added Lines for Generated-Text Tells (0121)
+- One Shared Prose-Rule Module Serves the Docs Lint, Unslop, Commit Messages, Pull Request Text and Posted Reviews (0150)
 - A Rule-to-Enforcer Map Shows Which Rules Only Prose Holds (0123)
 - One Session-Start Check Before New Work (0122)
 - The Open-Work List Is Data That Lanes Take and Finish and Cannot Reword (0124)
@@ -198,6 +206,10 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - Prose Rules Get Deterministic Checks Where Their Text Allows (0127)
 - A Router Picks the Reader per Class From Measured Cells, in Shadow (0128)
 - A Feature Index Is Read From a Ref by Rule, Never by a Model (0132)
+- A Weekly No-Model Cleanup Gathers a Project's Deterministic Findings Into One Branch and One Pull Request Body (0152)
+- One Health Digest of Every Project Reaches an Inbox Only When It Changes (0155)
+- Agent Clutter Is Tidied by Age and Owner, and Kept Out of Repository Roots (0156)
+- A Shell Search for a Symbol Gets One Line Naming the Where Call That Answers It (0157)
 
 ## [Review Pipeline](review-pipeline.md)
 

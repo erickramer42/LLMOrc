@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, List, Mapping, Optional, Tuple
 
-from tasks import ci_line, land_event, main_ci, pr_ci, pr_notify, pr_review, pr_service, pr_watch
+from tasks import ci_line, land_event, lane_route, main_ci, pr_ci, pr_notify, pr_review, pr_service, pr_watch
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
 from tasks.projects import ProjectError
@@ -31,6 +31,10 @@ REVIEW_ACTIONS = {"submitted", "edited", "dismissed"}
 
 def state_path(board: Board, project: str) -> Path:
     return pr_ci._file(board, project, "webhook.json")
+
+
+def busy_path(board: Board, project: str) -> Path:
+    return pr_ci._file(board, project, "webhook_busy")
 
 
 def signature(secret: str, body: bytes) -> str:
@@ -102,14 +106,16 @@ def _watch(board: Board, project: str, number: int, github: Callable[[], GitHub]
 
 
 def _register(board: Board, project: str, github: Callable[[], GitHub], branch: str, sha: str) -> List[str]:
-    """Registers the project's inbox as the waiter of a pushed commit when an open pull request has it
-    as its head; nothing when none does or a waiter for it is kept."""
+    """Registers the inbox of the lane whose worktree holds the branch, else the project's inbox, as the
+    waiter of a pushed commit when an open pull request has it as its head; nothing when none does or a
+    waiter for it is kept."""
     inbox = pr_notify.inbox_file(board, project)
     if inbox is None:
         return [f"error: webhook register {branch}: project {project!r} has no notify.inbox_file"]
     if not any(p["branch"] == branch and p["head"] == sha for p in github().pulls()):
         return []
-    line = pr_ci.waiter(str(inbox), branch, sha, None, datetime.now())
+    lane = lane_route.inbox_of(board, project)(branch)
+    line = pr_ci.waiter(str(lane if lane and lane.is_file() else inbox), branch, sha, None, datetime.now())
     if not pr_ci.register_once(board, project, line):
         return []
     return [f"registered: CI of {branch}@{sha[:12]}"]
@@ -158,6 +164,19 @@ class Receiver:
         self.pending: dict = {}
         self.lock = threading.Lock()
         self.jobs: "queue.Queue[Tuple[str, str, List[Action]]]" = queue.Queue()
+        self._mark()
+
+    def _mark(self) -> None:
+        """Keeps the busy file while a delivery is queued or being worked, so the supervisor does not end this process under it; call with the lock held."""
+        where = busy_path(self.board, self.project)
+        try:
+            if self.pending:
+                where.parent.mkdir(parents=True, exist_ok=True)
+                pr_ci.write_file(where, json.dumps({"pending": len(self.pending)}))
+            else:
+                where.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def accept(self, headers: Mapping[str, str], body: bytes) -> Tuple[int, str]:
         """The HTTP status and reason for one delivery; queues the hooks it asks for."""
@@ -181,6 +200,7 @@ class Receiver:
             if not actions:
                 return 200, "ignored"
             self.pending[delivery] = event
+            self._mark()
         self.jobs.put((delivery, event, actions))
         return 202, "queued"
 
@@ -198,6 +218,7 @@ class Receiver:
             where = state_path(self.board, self.project)
             where.parent.mkdir(parents=True, exist_ok=True)
             pr_ci.write_file(where, json.dumps({"delivered": self.done}, indent=2))
+            self._mark()
         stamp = datetime.now().astimezone().isoformat(timespec="seconds")
         out = [f"{stamp} webhook {event} {delivery[:8]}: {pr_service.redact(x, self.redact)}"
                for x in lines or ["no lines"]]

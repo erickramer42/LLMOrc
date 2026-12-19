@@ -1,8 +1,15 @@
-"""The words of generated prose and marketing copy, one list for the docs lint, unslop and the review bodies pr-watch posts."""
+"""The general prose rules of the docs lint, unslop, the commit message and pull request check and the review bodies pr-watch posts."""
 
+import json
 import re
-from typing import List, Tuple
+import unicodedata
+from pathlib import Path
+from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
+EXTRA_FILE = "prose_rules.json"
+RECORDS = ("docs/decisions/",)
+EVIDENCE = ("coach_artifacts/", "probe_logs/", "docs/fixtures/", "gold_tests/", "profiles/")
+EM_DASH = chr(0x2014)
 SLOP: List[Tuple[str, str]] = [
     (r"\b(?:powerful|seamless(?:ly)?|blazing(?:ly)?|cutting-edge|state-of-the-art|game-chang\w*"
      r"|revolutionary|effortless(?:ly)?|leverag(?:e|es|ed|ing)|delv(?:e|es|ing)|empower\w*"
@@ -10,26 +17,302 @@ SLOP: List[Tuple[str, str]] = [
      r"|it'?s worth noting|in today'?s|rest assured|robust(?:ly|ness)?|comprehensive(?:ly)?)\b",
      "marketing or generated-prose word")]
 SLOP_FIX = "say what it does in plain words, or cut the word"
-_RULES = [(re.compile(rx, re.IGNORECASE), name) for rx, name in SLOP]
-_FENCE = re.compile(r"^\s*(```|~~~)")
-_CODE_SPAN = re.compile(r"`[^`\n]*`")
+HISTORY = [
+    (r"\bused to be\b|\b(?:it|this|that|which|we|they)\s+used to\b", "history"),
+    (r"\bformerly\b", "history"),
+    (r"\b(?:was|were) (?:renamed|rewritten|reverted|retired)\b", "history"),
+]
+STRICT_HISTORY = [
+    (r"\bnow\b", "history (strict)"),
+    (r"\bno longer\b|\bpreviously\b", "history (strict)"),
+    (r"\bthe old (?:bug|code|behavio|way|path|name|version|fix|format|prompt|judge)", "history (strict)"),
+    (r"\b(?:was|were) (?:replaced|removed|changed)\b", "history (strict)"),
+]
+REVIEW_LABELS = [
+    (r"\bfindings? \d+", "review label"),
+    (r"\breview (?:item|finding)s? \d+", "review label"),
+]
+CC_TYPES = "feat|fix|docs|test|refactor|perf|build|ci|chore|style|revert"
+CC_SUBJECT = re.compile(rf"^(?:{CC_TYPES})\([a-z0-9][a-z0-9._/-]*\)!?: \S")
+CC_EXEMPT = re.compile(r"^(?:Merge |Revert \"|fixup! |squash! |amend! )")
+SCISSORS = "# ------------------------ >8 ------------------------"
+BRITISH = [
+    "colour", "behaviour", "favour", "honour", "labour", "neighbour", "flavour", "rumour",
+    "centre", "metre", "litre", "fibre", "theatre", "tyre", "grey", "aluminium",
+    "licence", "defence", "offence", "catalogue", "analogue", "dialogue", "programme",
+    "modelled", "modelling", "labelled", "labelling", "travelled", "travelling",
+    "cancelled", "cancelling", "signalled", "signalling", "levelled", "fuelled", "totalled",
+    "whilst", "amongst", "learnt", "spelt", "judgement", "artefact",
+    "organis", "recognis", "analys", "initialis", "serialis", "optimis", "normalis",
+    "utilis", "minimis", "maximis", "summaris", "prioritis", "realis", "customis",
+    "synchronis", "finalis", "authoris", "visualis", "categoris", "standardis", "apologis",
+    "tokenis", "parametris", "characteris",
+]
+BRITISH_RE = re.compile(r"\b(?:" + "|".join(BRITISH) + r")\w*", re.IGNORECASE)
+BRITISH_OK = {"analysis", "analyses", "analyst", "analysts", "realistic", "realism", "realist",
+              "greyhound", "programmer", "programmers", "catalogued",
+              "optimist", "optimistic", "optimistically", "optimism"}
+
+KEYBOARD_OPTIONS = {chr(k): v for k, v in {
+    0x00A7: "section 3 | sec. 3 | (3)",
+    0x2013: "- (a range: 34-42) | to | a comma",
+    0x00D7: "x | times | *",
+    0x00B0: "deg | degrees",
+    0x00B5: "u (us) | micro (microseconds)",
+    0x00B7: "a comma | - | a space",
+    0x2192: "-> (code) | to (prose)",
+    0x2190: "<- | from",
+    0x2194: "<-> | to and from",
+    0x25BA: "-> (ASCII art) | >",
+    0x25B6: "-> (ASCII art) | >",
+    0x25BC: "v (ASCII art)",
+    0x2265: ">= | at least",
+    0x2264: "<= | at most",
+    0x2260: "!= | not",
+    0x2248: "~ | about",
+    0x00B1: "+/- | within",
+    0x2026: "...",
+    0x201C: '"', 0x201D: '"', 0x2018: "'", 0x2019: "'",
+    0x00A0: "a space", 0x202F: "a space", 0x2009: "a space",
+    0x00B2: "^2 | squared", 0x00B3: "^3 | cubed",
+    0x2022: "- (a list item)",
+    0x2713: "yes | ok | [x]", 0x2717: "no | [ ]",
+    0x2705: "yes | ok | [x]", 0x274C: "no | [ ]", 0x26A0: "Note: | Warning:",
+    0xFE0F: "drop it (it styles the emoji before it)",
+    0x2212: "- (a hyphen-minus)",
+    0x2500: "- (ASCII art)", 0x2550: "= (ASCII art)", 0x2502: "| (ASCII art)",
+    0x251C: "+ (ASCII art)", 0x2524: "+ (ASCII art)", 0x2534: "+ (ASCII art)",
+    0x252C: "+ (ASCII art)", 0x2514: "+ (ASCII art)", 0x2518: "+ (ASCII art)",
+    0x250C: "+ (ASCII art)", 0x2510: "+ (ASCII art)",
+    0x0394: "delta", 0x03BB: "lambda",
+    0x00C2: "mojibake (a UTF-8 character read as cp1252): restore it, then judge that",
+}.items()}
 
 
-def line_hits(line: str) -> List[Tuple[str, str]]:
-    """(matched text, rule name) for each slop word on one line."""
-    return [(m.group(0), name) for rx, name in _RULES for m in rx.finditer(line)]
+ATTRIBUTION = [
+    (r"generated (?:with|by)\W*(?:claude|anthropic)|co-authored-by:.*(?:claude|anthropic)", "attribution line"),
+]
+MESSAGE_RULES = SLOP + REVIEW_LABELS + ATTRIBUTION
+REVIEW_RULES = SLOP
+SUBJECT_NAME = f"subject is not type(scope): verb ... (types: {CC_TYPES.replace('|', ', ')})"
+NOUN_NAME = "subject starts with a noun phrase, not a verb"
+FIX: Dict[str, str] = {
+    "history": "state what the code does now; history lives in git",
+    "history (strict)": "state what the code does now; history lives in git",
+    "review label": "describe the problem itself, not a finding number",
+    "attribution line": "delete the line; commits and pull requests carry no attribution",
+    "marketing or generated-prose word": SLOP_FIX,
+    "British spelling": "use the US spelling",
+    "em dash": "use a comma, a colon, parentheses or a hyphen",
+    "non-keyboard character": "type the keyboard replacement the label names",
+    SUBJECT_NAME: "start with type(scope): and a verb",
+    NOUN_NAME: "start the text after the colon with a verb",
+}
+FENCE = re.compile(r"^\s*(```|~~~)")
+CODE_SPAN = re.compile(r"`[^`\n]*`")
 
 
-def prose_hits(text: str) -> List[Tuple[int, str, str]]:
-    """(line number, matched text, rule name) over Markdown-like text, skipping fenced blocks, code spans and quoted lines."""
-    out = []
+class ProseError(Exception):
+    """A prose_rules.json that cannot be used; the message says the fix."""
+
+
+class Finding(NamedTuple):
+    line: int
+    rule: str
+    text: str
+    fix: str
+
+
+class Extra(NamedTuple):
+    rules: Tuple[Tuple["re.Pattern", str], ...] = ()
+    fixes: Tuple[Tuple[str, str], ...] = ()
+    allow: frozenset = frozenset()
+
+
+NO_EXTRA = Extra()
+
+
+def compiled(rules: Iterable[Tuple[str, str]]) -> List[Tuple["re.Pattern", str]]:
+    return [(re.compile(rx) if name.startswith("old ") else re.compile(rx, re.IGNORECASE), name) for rx, name in rules]
+
+
+def load_extra(repo: str) -> Extra:
+    """A repository's own rules from its prose_rules.json: {"rules": [{"pattern", "name", "fix"}], "allow": [words]}."""
+    path = Path(repo) / EXTRA_FILE
+    if not path.is_file():
+        return Extra()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        items = data.get("rules", [])
+        allow = data.get("allow", [])
+        unknown = set(data) - {"rules", "allow"}
+        ok = (not unknown and isinstance(items, list) and isinstance(allow, list)
+              and all(isinstance(w, str) for w in allow)
+              and all(isinstance(i, dict) and set(i) == {"pattern", "name", "fix"}
+                      and all(isinstance(v, str) and v for v in i.values()) for i in items))
+        if not ok:
+            raise ProseError(f"{EXTRA_FILE} is {{\"rules\": [{{\"pattern\", \"name\", \"fix\"}}], \"allow\": [words]}}")
+        rules = tuple((re.compile(i["pattern"], re.IGNORECASE), i["name"]) for i in items)
+    except (OSError, ValueError, AttributeError, re.error) as exc:
+        raise ProseError(f"{EXTRA_FILE} cannot be read ({exc}): fix the JSON or the pattern") from None
+    return Extra(rules, tuple((i["name"], i["fix"]) for i in items), frozenset(w.lower() for w in allow))
+
+
+def non_keyboard(text: str) -> List[str]:
+    """The characters in text a US keyboard cannot type, the em dash aside, in order of first appearance."""
+    seen: List[str] = []
+    for c in text:
+        if c == "\t" or " " <= c <= "~" or c in EM_DASH + "\r\n" + chr(0xFEFF) or c in seen:
+            continue
+        seen.append(c)
+    return seen
+
+
+def char_label(c: str) -> str:
+    name = unicodedata.name(c, "U+%04X" % ord(c))
+    options = KEYBOARD_OPTIONS.get(c, "its name (" + name.lower() + ")")
+    shown = c if c.isprintable() and not c.isspace() else "U+%04X" % ord(c)
+    return f"'{shown}' {name} -> {options}"
+
+
+def line_checks(prose: str, raw: str, rules: List[Tuple["re.Pattern", str]], skip_history: bool = False,
+                dash_in: Optional[str] = None, allow: Iterable[str] = ()) -> List[Tuple[str, str]]:
+    """(rule, text) for one line: the rules on its prose, British spellings, the em dash in dash_in (the raw line when
+    None, nothing when empty) and the characters a US keyboard cannot type."""
+    out: List[Tuple[str, str]] = []
+    seen: Set[str] = set()
+    for rx, name in rules:
+        if skip_history and name.startswith("history"):
+            continue
+        if name not in seen and rx.search(prose):
+            seen.add(name)
+            out.append((name, raw))
+    ok = BRITISH_OK | set(allow)
+    out += [("British spelling", m.group(0)) for m in BRITISH_RE.finditer(prose) if m.group(0).lower() not in ok]
+    if EM_DASH in (raw if dash_in is None else dash_in):
+        out.append(("em dash", raw))
+    out += [("non-keyboard character", char_label(c) + ": " + raw.strip()) for c in non_keyboard(prose)]
+    return out
+
+
+def subject_checks(line: str) -> List[Tuple[str, str]]:
+    if CC_EXEMPT.match(line):
+        return []
+    if not CC_SUBJECT.match(line):
+        return [(SUBJECT_NAME, line)]
+    if re.match(r"^[^:]+:\s+(?:a|an|the)\b", line, re.IGNORECASE):
+        return [(NOUN_NAME, line)]
+    return []
+
+
+def _finding(extra: Extra, number: int, rule: str, text: str) -> Finding:
+    return Finding(number, rule, text, dict(extra.fixes).get(rule) or FIX.get(rule, ""))
+
+
+def _unique(found: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    for item in found:
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def norm(path: str) -> str:
+    p = path.replace("\\", "/")
+    return p[2:] if p.startswith("./") else p
+
+
+def quoted_dash_lines(text: str) -> Set[int]:
+    """The lines whose every em dash sits inside a double-quoted span (a quote may cross lines within a paragraph)."""
+    out: Set[int] = set()
+    inside = False
+    for number, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip():
+            inside = False
+            continue
+        ok, seen = True, False
+        for c in raw:
+            if c == '"':
+                inside = not inside
+            elif c == EM_DASH:
+                seen = True
+                ok = ok and inside
+        if seen and ok:
+            out.add(number)
+    return out
+
+
+def is_record(path: str) -> bool:
+    return norm(path).startswith(RECORDS)
+
+
+def doc_rules(path: str, strict: bool = False) -> Optional[List[Tuple[str, str]]]:
+    """The rules a Markdown file is read with, or None for evidence and a license, which are never read."""
+    p = norm(path)
+    if p.startswith(EVIDENCE) or p.rsplit("/", 1)[-1].startswith("LICENSE"):
+        return None
+    if is_record(p):
+        return []
+    return HISTORY + (STRICT_HISTORY if strict else []) + REVIEW_LABELS + SLOP
+
+
+def check_markdown(text: str, path: str = "doc.md", extra: Extra = NO_EXTRA,
+                   lines: Optional[Set[int]] = None) -> List[Finding]:
+    """The doc rules over a Markdown file's text, as the docs lint reads it: the rules on lines outside fences, quotes
+    and code spans, and only the numbered lines when `lines` is given."""
+    rules = doc_rules(path)
+    if rules is None:
+        return []
+    chosen = compiled(rules) + list(extra.rules)
+    quoted = quoted_dash_lines(text) if is_record(path) else set()
+    out: List[Finding] = []
     fenced = False
-    for number, line in enumerate(text.splitlines(), 1):
-        if _FENCE.match(line):
+    for number, raw in enumerate(text.splitlines(), 1):
+        fence = bool(FENCE.match(raw))
+        if lines is not None and number not in lines:
+            fenced = fenced != fence
+            continue
+        found: List[Tuple[str, str]] = []
+        if fence:
             fenced = not fenced
+        elif not fenced and not raw.lstrip().startswith(">"):
+            found += line_checks(CODE_SPAN.sub("", raw), raw, chosen, skip_history="Amended" in raw,
+                                 dash_in="" if number in quoted else None, allow=extra.allow)
+        out += [_finding(extra, number, rule, text_) for rule, text_ in _unique(found)]
+    return out
+
+
+def check_message(text: str, subject: bool = True, git_comments: bool = True, extra: Extra = NO_EXTRA) -> List[Finding]:
+    """The message rules over a commit message or a pull request's text; with `git_comments`, git's comment lines and
+    everything below a scissors line are skipped; the first line must be a Conventional Commits subject when `subject`
+    is set."""
+    chosen = compiled(MESSAGE_RULES) + list(extra.rules)
+    out: List[Finding] = []
+    first = True
+    for number, raw in enumerate(text.splitlines(), 1):
+        if git_comments and raw.startswith(SCISSORS):
+            break
+        if git_comments and raw.startswith("#"):
             continue
-        if fenced or line.lstrip().startswith(">"):
-            continue
-        for word, name in line_hits(_CODE_SPAN.sub("", line)):
-            out.append((number, word, name))
+        found: List[Tuple[str, str]] = []
+        if first and raw.strip():
+            first = False
+            found += subject_checks(raw) if subject else []
+        found += line_checks(raw, raw, chosen, allow=extra.allow)
+        out += [_finding(extra, number, rule, shown) for rule, shown in _unique(found)]
+    return out
+
+
+def check_review(text: str, extra: Extra = NO_EXTRA) -> List[Finding]:
+    """The review rules over a posted review body, skipping fences, quotes and code spans."""
+    chosen = compiled(REVIEW_RULES) + list(extra.rules)
+    out: List[Finding] = []
+    fenced = False
+    for number, raw in enumerate(text.splitlines(), 1):
+        if FENCE.match(raw):
+            fenced = not fenced
+        elif not fenced and not raw.lstrip().startswith(">"):
+            plain = CODE_SPAN.sub("", raw)
+            found = line_checks(plain, raw, chosen, dash_in=plain, allow=extra.allow)
+            out += [_finding(extra, number, rule, shown) for rule, shown in _unique(found)]
     return out

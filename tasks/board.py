@@ -67,6 +67,7 @@ from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
 BOARD_VERSION = "b30"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
+ID_TRIES = 8
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
 LOCK_STALE_S = 30.0
@@ -152,6 +153,19 @@ class Board:
         with _lock_file(self._path(task_id).with_suffix(".lock"),
                         f"task {task_id} is busy; try again"):
             yield self._read(task_id)
+
+    def _reserve_id(self) -> str:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        for _ in range(ID_TRIES):
+            task_id = f"task_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}_{secrets.token_hex(3)}"
+            try:
+                (self.dir / task_id).mkdir()
+            except FileExistsError:
+                continue
+            if not self._path(task_id).exists():
+                return task_id
+            (self.dir / task_id).rmdir()
+        raise TaskError(f"no free task id after {ID_TRIES} tries; try again")
 
     def _project(self, name: str) -> Project:
         return load_project(name, self.projects_file)
@@ -283,7 +297,7 @@ class Board:
             rules = {r: None if proj.tracked(full, r) else proj.read_working(r)[1] for r in named}
         except (kinds.PayloadError, ProjectError, OSError) as exc:
             raise TaskError(str(exc)) from None
-        task_id = f"task_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}_{secrets.token_hex(3)}"
+        task_id = self._reserve_id()
         task = {"task_id": task_id, "kind": kind, "kind_version": kinds.KINDS[kind]["version"],
                 "board_version": BOARD_VERSION, "judge_version": adjudication.JUDGE_VERSION,
                 "project": project, "commit": full, "state": OPEN, "created_utc": _now(),
@@ -301,14 +315,14 @@ class Board:
             shared = ([f for f in proj.always if f not in cited + named]
                       if part["number"] > 1 else [])
             task["part"] = {**part, "shared": shared} if shared else part
-        self.dir.mkdir(parents=True, exist_ok=True)
         if diff is not None:
             diff["path"] = f"{task_id}/diff.patch"
             task["diff"], task["cost"]["diff_chars"] = diff, len(text)
-            (self.dir / task_id).mkdir()
             with open(self.dir / diff["path"], "w", encoding="utf-8", newline="") as f:
                 f.write(text)
         self._write(task)
+        if diff is None:
+            (self.dir / task_id).rmdir()
         out = {"task_id": task_id, "state": OPEN, "files": files}
         if diff is not None:
             out["diff"] = _diff_stats(diff)

@@ -39,6 +39,15 @@ def read(board: Board, repo: str, number: int, head: str) -> Optional[dict]:
     return out if isinstance(out, dict) and out.get("head") == head else None
 
 
+def record(board: Board, repo: str, number: int, head: str, fields: dict) -> None:
+    """Writes the head's approval record."""
+    where = path(board, repo, number, head)
+    where.parent.mkdir(parents=True, exist_ok=True)
+    where.write_text(json.dumps({"repo": repo, "pr": number, "head": head, **fields,
+                                 "recorded_utc": _now()}, indent=2, ensure_ascii=False),
+                     encoding="utf-8")
+
+
 def sign(repo: str, number: int, head: str, key_file: str, keygen: str = SSH_KEYGEN) -> str:
     """The comment body for the head: the signed line, then its signature."""
     if not FULL_SHA.fullmatch(head):
@@ -107,12 +116,8 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict, key: Optional[str]
     for comment, (found, signature) in pairs:
         why = refusal(found, signature, proj.github, number, head, key or PINNED_KEY, keygen)
         if not why:
-            where = path(board, proj.github, number, head)
-            where.parent.mkdir(parents=True, exist_ok=True)
-            where.write_text(json.dumps({
-                "repo": proj.github, "pr": number, "head": head, "comment": comment["id"],
-                "author": comment["author"], "recorded_utc": _now(),
-                "signature_sha256": hashlib.sha256(signature.encode("utf-8")).hexdigest()},
-                indent=2, ensure_ascii=False), encoding="utf-8")
+            record(board, proj.github, number, head, {
+                "comment": comment["id"], "author": comment["author"],
+                "signature_sha256": hashlib.sha256(signature.encode("utf-8")).hexdigest()})
             return f"; owner approval recorded at {head[:12]} from comment {comment['id']}"
     return f"; owner approval refused: {why}" if pairs else ""

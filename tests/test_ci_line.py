@@ -3,6 +3,7 @@
 import json
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -11,10 +12,11 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import gh_webhook, gh_webhook_service, pr_notify  # noqa: E402
+from tasks import gh_webhook, gh_webhook_service, land_event, main_ci, pr_notify  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
-from test_main_ci import A, MainCiTestCase, job  # noqa: E402
+from test_main_ci import INFRA_LOG, LOG, A, B, MainCiTestCase, job  # noqa: E402
+from test_main_ci import run as main_run  # noqa: E402
 
 REPO = "o/demo"
 
@@ -33,6 +35,7 @@ class LineCase(MainCiTestCase):
             "root": ".", "github": REPO, "notify": {"inbox_file": str(self.inbox), "ci_line": True}}}}),
             encoding="utf-8")
         self.gh.jobs = {11: [job(1, "tests"), job(2, "lint", "success")]}
+        self.gh.logs = {1: LOG, 3: LOG}
         self.n = 0
 
     def github(self):
@@ -105,6 +108,79 @@ class DispatchTests(LineCase):
         self.deliver(payload(attempt=2, conclusion="success"))
         self.assertEqual(len(self.sent), 2)
         self.assertTrue(self.sent[1].endswith(": green"))
+
+    def test_a_run_red_on_infrastructure_alone_is_rerun_once_and_told_only_when_the_rerun_is_red(self):
+        self.gh.jobs, self.gh.logs = {11: [job(1, "tests")]}, {1: INFRA_LOG}
+        self.deliver(payload())
+        self.deliver(payload())
+        self.assertEqual((self.gh.reruns, self.sent), ([11], []))
+        self.deliver(payload(attempt=2))
+        self.assertEqual(self.sent, [f"CI 11 feat/x@{A[:12]}: red (failure, after one infra rerun): tests, step Run ./fuzz.sh"])
+        self.assertEqual(self.gh.reruns, [11])
+        self.deliver(payload(rid=12, attempt=2, conclusion="success"))
+        self.assertEqual(self.sent[1:], [f"CI 12 feat/x@{A[:12]}: green"])
+
+    def test_a_run_with_a_real_job_or_a_refused_rerun_is_told_red_and_never_rerun_twice(self):
+        cases = [("a real job beside infra", [job(1, "tests"), job(3, "lint")], {1: INFRA_LOG, 3: LOG}, False, []),
+                 ("a real job alone", [job(1, "tests")], {1: LOG}, False, []),
+                 ("a refused rerun", [job(1, "tests")], {1: INFRA_LOG}, True, [])]
+        for name, jobs, logs, refused, reruns in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.__dict__.pop("_receiver", None)
+                self.gh.jobs, self.gh.logs, self.gh.rerun_refused = {11: jobs}, logs, refused
+                self.deliver(payload())
+                self.assertEqual((self.gh.reruns, len(self.sent)), (reruns, 1))
+                self.assertTrue(self.sent[0].startswith(f"CI 11 feat/x@{A[:12]}: red (failure): "))
+                self.deliver(payload())
+                self.assertEqual((self.gh.reruns, len(self.sent)), (reruns, 1))
+
+    def test_a_run_one_watcher_reran_is_not_rerun_by_another(self):
+        self.gh.logs[501] = INFRA_LOG
+
+        def main_pass():
+            with mock.patch.object(pr_notify, "send", side_effect=self.send):
+                return main_ci.poll(self.board, "demo", self.github)
+
+        for first in ("the line hook", "the main pass"):
+            with self.subTest(first):
+                self.setUp()
+                self.__dict__.pop("_receiver", None)
+                self.gh.logs[501] = INFRA_LOG
+                self.gh.jobs[12] = [job(501, "android")]
+                self.gh.runs = [main_run(11, A, 1), main_run(12, B, 2, "failure")]
+                for step in (("the line hook", "the main pass") if first == "the line hook"
+                             else ("the main pass", "the line hook")) * 2:
+                    if step == "the line hook":
+                        self.deliver(payload(rid=12, branch="main", sha=B))
+                    else:
+                        self.assertEqual(main_pass(), [])
+                    self.assertEqual((self.gh.reruns, self.sent), ([12], []))
+
+    def test_a_red_whose_log_is_not_yet_readable_is_told_by_the_line_hook_and_not_rerun(self):
+        done = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.gh.jobs = {11: [dict(job(1, "tests"), completed_at=done), job(3, "docs", "cancelled")]}
+        self.gh.logs = {}
+        self.gh.not_ready = 99
+        self.deliver(payload())
+        self.assertEqual((self.gh.reruns, len(self.sent)), ([], 1))
+        self.assertTrue(self.sent[0].startswith(f"CI 11 feat/x@{A[:12]}: red (failure): "))
+
+    def test_the_land_step_hears_of_a_red_only_when_it_is_told_and_of_an_unreadable_one_always(self):
+        done = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        unread = [dict(job(1, "tests"), completed_at=done), job(3, "docs", "cancelled")]
+        cases = [("an infra red being rerun", payload(), [job(1, "tests")], {1: INFRA_LOG}, 0, 0),
+                 ("its red attempt after the rerun", payload(attempt=2), None, None, 0, 1),
+                 ("a real red", payload(rid=13), [job(1, "tests")], {1: LOG}, 0, 1),
+                 ("a red whose classes cannot be read", payload(rid=14), unread, {}, 99, 1)]
+        with mock.patch.object(land_event.land_queue, "waiting", return_value=True),                 mock.patch.object(land_event, "_spawn") as spawn, mock.patch.object(land_event, "_note"):
+            for name, body, jobs, logs, not_ready, starts in cases:
+                with self.subTest(name):
+                    spawn.reset_mock()
+                    if jobs:
+                        self.gh.jobs, self.gh.logs, self.gh.not_ready = {body["workflow_run"]["id"]: jobs}, logs, not_ready
+                    self.deliver(body)
+                    self.assertEqual(spawn.call_count, starts)
 
     def test_a_red_run_whose_jobs_cannot_be_read_still_tells_the_inbox(self):
         with mock.patch.object(GitHub, "red_jobs", side_effect=TaskError("gh api failed")):

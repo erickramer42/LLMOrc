@@ -43,7 +43,7 @@ def _level(service: str) -> str:
 def _row_problems(report: Report, row: Row) -> list:
     where, fix = _where(report, row.service)
     age = health._age(report.now, row.last)
-    if row.state == health.STATE_STOPPED:
+    if row.state in (health.STATE_STOPPED, health.STATE_OFF):
         return []
     if row.state == health.STATE_ABSENT:
         return [Problem(_level(row.service), row.service, f"no record yet: {row.detail}", where, fix)]

@@ -5,12 +5,12 @@ from datetime import date, timedelta
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
 KEYS = ("mode", "since", "warn_days", "min_pairs", "max_false_alarms", "steps", "paths", "queue", "src_env", "sync", "wsl", "build", "judge", "log",
-        "ci_jobs")
+        "ci_jobs", "jobs")
 REQUIRED = ("mode", "paths", "queue", "src_env", "sync", "wsl", "build", "judge")
 MODES = ("warn", "block", "auto")
 STEPS = ("coverage", "mutate")
 PLACE = re.compile(r"\{(\w+)\}")
-BUILD_PLACES = ("ctest", "report")
+BUILD_PLACES = ("ctest", "report", "jobs")
 JUDGE_PLACES = ("base", "head", "report")
 WARN_DAYS = 7
 MIN_PAIRS = 10
@@ -51,6 +51,11 @@ def problem(section) -> str:
             return f"parity.{key} is a non-empty string"
     if "log" in section and not (isinstance(section["log"], str) and section["log"].strip()):
         return "parity.log is a non-empty string"
+    jobs = section.get("jobs", 1)
+    if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs < 1:
+        return "parity.jobs is a whole number of build jobs, 1 or more"
+    if "jobs" in section and "{jobs}" not in section["build"]:
+        return "parity.jobs is set but parity.build has no {jobs} to take it, e.g. cmake --build build-cov -j {jobs}"
     ci = section.get("ci_jobs", {})
     if not isinstance(ci, dict) or not all(k in LOGGED and isinstance(v, str) and v for k, v in ci.items()):
         return f"parity.ci_jobs maps {', '.join(LOGGED)} to a CI job name"

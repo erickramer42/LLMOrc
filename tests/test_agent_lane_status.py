@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import lane_status, lanes, owner, precheck_hook  # noqa: E402
+from agent_tools import bounded, lane_status, lanes, owner, precheck_hook  # noqa: E402
 
 DATE = "2026-12-13T10:00:00+00:00"
 STAMP = int(datetime.fromisoformat(DATE).timestamp())
@@ -149,9 +149,9 @@ class Case(unittest.TestCase):
                                   now=NOW, is_alive=is_alive)
         return status, lane_status.describe(status, NOW)
 
-    def slot(self, folder: str, n: str = "1"):
-        (self.verify / "verify.build" / n).mkdir(parents=True)
-        (self.verify / "verify.build" / n / "tree").write_text(f"{msys(self.repo.trees / folder)}\n", encoding="utf-8")
+    def slot(self, folder: str):
+        (self.verify / "build.lock").mkdir(parents=True, exist_ok=True)
+        (self.verify / "build.lock" / "tree").write_text(f"{msys(self.repo.trees / folder)}\n", encoding="utf-8")
 
     def call(self, *argv: str, pull=None) -> tuple:
         out, err = io.StringIO(), io.StringIO()
@@ -228,8 +228,10 @@ class StateTest(Case):
         self.slot("wt-ahead")
         (self.verify / "verify.queue").mkdir()
         self.assertIn("| verify: test lock ", self.find("havne2")[1])
-        self.assertIn("| verify: build slot 1 ", self.find("havne3")[1])
+        self.assertIn("| verify: build lock ", self.find("havne3")[1])
         self.assertIn("| verify: none (test lock: wt-pushed) |", self.find("havne8")[1])
+        self.slot("wt-pushed")
+        self.assertRegex(self.find("havne2")[1], r"\| verify: test lock \S+, build lock \S+ \|")
 
     def test_no_slot_held_no_state_folder_and_no_config(self):
         self.assertIn("| verify: none |", self.find("havne2")[1])
@@ -312,7 +314,7 @@ class StackTest(Case):
         status, text = self.find("havne9")
         first, second = text.splitlines()
         self.assertTrue(first.startswith("havne9: feat/stacked in "), first)
-        self.assertIn("(stacked on fix/base) | last commit 31m ago | no upstream | verify: build slot 1 ", first)
+        self.assertIn("(stacked on fix/base) | last commit 31m ago | no upstream | verify: build lock ", first)
         self.assertTrue(second.startswith("havne9: fix/base in "), second)
         self.assertIn("(by branch) | last commit 1h01m ago | pushed (origin/fix/base) | verify: none |", second)
         self.assertEqual(lane_status.as_json(status, NOW)["stacked"][0]["branch"], "feat/stacked")
@@ -529,6 +531,30 @@ class CommandTest(Case):
         status, out, _ = self.lanes_call(failing)
         self.assertEqual(status, 0)
         self.assertIn("; pull requests not read (gh pr list failed: HTTP 502); ", out.splitlines()[0])
+
+    @staticmethod
+    def hangs_on(word: str):
+        def run(args, **kw):
+            if word not in args:
+                return subprocess.run(args, **{k: v for k, v in kw.items() if k != "timeout"})
+            if kw.get("timeout") is None:
+                raise AssertionError(f"{' '.join(args[:4])} was started with no timeout and would hang")
+            raise subprocess.TimeoutExpired(args, kw["timeout"])
+        return run
+
+    def test_a_git_call_that_never_returns_is_stopped_and_the_refusal_names_it_and_the_fix(self):
+        with mock.patch.object(bounded, "run", self.hangs_on("status")):
+            status, out, err = self.lanes_call(mock.Mock(return_value=[]))
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("cannot read the lanes: git status in ", err)
+        self.assertIn(f" gave no answer in {bounded.GIT_SECS} s and was stopped: wait for the disk to go idle", err)
+
+    def test_a_gh_pr_list_that_never_returns_is_stopped_and_named(self):
+        with mock.patch.object(bounded, "run", self.hangs_on("gh")):
+            with self.assertRaises(owner.OwnerError) as caught:
+                lanes.open_pulls("o/p")
+        self.assertEqual(str(caught.exception), f"gh pr list gave no answer in {bounded.GH_SECS} s and was stopped: "
+                         "check the network and `gh auth status`, then rerun")
 
     def lanes_call(self, listed, *argv: str) -> tuple:
         out, err = io.StringIO(), io.StringIO()

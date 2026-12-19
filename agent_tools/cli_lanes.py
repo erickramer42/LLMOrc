@@ -1,7 +1,8 @@
-"""The lane commands' handlers: brief, board, owner, lane-status, lanes, prune, turn and round."""
+"""The lane commands' handlers: brief, board, owner, lane-status, lanes, prune, tidy, turn and round."""
 
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from agent_tools import (
@@ -10,6 +11,7 @@ from agent_tools import (
     board_rows,
     brief,
     health,
+    health_digest,
     health_report,
     lane_cleanup,
     lane_config,
@@ -21,10 +23,11 @@ from agent_tools import (
     review,
     round_digest,
     start,
+    tidy,
     turn,
 )
 from tasks.board import records_dir
-from tasks.projects import ProjectError
+from tasks.projects import ProjectError, projects_path
 
 
 def _lane_project(name, github=True):
@@ -57,7 +60,7 @@ def board_command(args) -> int:
         edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text)
         if args.apply or not (args.dry_run or edit.tracked):
             board_rows.write(edit)
-    except (lane_config.LaneConfigError, OSError, UnicodeDecodeError) as exc:
+    except (lane_config.LaneConfigError, lane_status.LaneStatusError, OSError, UnicodeDecodeError) as exc:
         what = "set the row" if args.board_command == "set-row" else f"{args.board_command} the board"
         print(f"cannot {what}: {exc}", file=sys.stderr)
         return 2
@@ -134,6 +137,25 @@ def prune_command(args) -> int:
     return 1 if failed else 0
 
 
+def tidy_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        answer = tidy.plan(proj, days=args.days, force=args.force)
+        lines = tidy.describe(answer, args.apply)
+        failed = 0
+        if args.apply:
+            done, failed = tidy.apply(answer)
+            lines += done
+            prune.log(proj.name, [f"tidy {text}" for text in done])
+    except (tidy.TidyError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
+        print(f"cannot tidy: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
+    print(chr(10).join(lines))
+    return 1 if failed else 0
+
+
 def turn_command(args) -> int:
     try:
         return turn.command(args, _lane_project(args.project))
@@ -165,6 +187,17 @@ def health_command(args) -> int:
         return _json(health_report.as_json(report), report.code)
     print("\n".join(health_report.describe(report)))
     return report.code
+
+
+def health_digest_command(args) -> int:
+    try:
+        lines = health_digest.run(records_dir(), projects_path(), args.to, datetime.now().astimezone(),
+                                  registered=health_digest.registered_tasks(), dry_run=args.dry_run)
+    except (ProjectError, OSError, ValueError, KeyError) as exc:
+        print(f"cannot build the health digest: {exc}", file=sys.stderr)
+        return 2
+    print("\n".join(lines))
+    return 0
 
 
 def start_command(args) -> int:

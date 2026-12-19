@@ -180,6 +180,24 @@ class CiInboxTests(CoordCase):
         self.assertEqual(self.saved(self.mine())["socket"], "held")
         self.assertEqual([p.name for p in self.shared.parent.iterdir()], ["box.json"])
 
+    def test_a_session_in_a_lane_marked_worktree_saves_the_lane_inbox_at_each_start_and_one_elsewhere_saves_none(self):
+        self.block()
+        tree, git = self.tmp / "tree", self.tmp / "tree.git"
+        (tree / "sub").mkdir(parents=True)
+        git.mkdir()
+        (tree / ".git").write_text(f"gitdir: {git}\n", encoding="utf-8")
+        lane = self.home / ".claude" / "demo-inbox" / "havne4.json"
+        self.assertEqual(run_hook(ci_inbox, self.argv(), {"session_id": "s0", "cwd": str(tree)}, environ=self.ENV, home=self.home)[::2], (0, ""))
+        self.assertFalse(lane.exists())
+        (git / "agent_tools-lane").write_text("havne4\n", encoding="utf-8")
+        for sock, session in (("sock-a", "s1"), ("sock-b", "s2")):
+            run_hook(ci_inbox, self.argv(), {"session_id": session, "cwd": str(tree / "sub")},
+                     environ={**self.ENV, "CLAUDE_CODE_MESSAGING_SOCKET": sock}, home=self.home)
+            self.assertEqual(self.saved(lane)["socket"], sock)
+        run_hook(ci_inbox, self.argv(), {"session_id": "s3", "cwd": str(self.tmp)}, environ=self.ENV, home=self.home)
+        self.assertEqual(self.saved(lane)["socket"], "sock-b")
+        self.assertEqual(sorted(p.name for p in lane.parent.iterdir()), ["havne4.json", "s0.json", "s1.json", "s2.json", "s3.json"])
+
     def test_a_write_the_system_refuses_leaves_no_partial_file(self):
         self.block()
         real = os.replace
@@ -204,7 +222,7 @@ class ImportTests(CoordCase):
              "try:\n    runpy.run_path(sys.argv[0], run_name='__main__')\n"
              "except SystemExit:\n    pass\n" + PRINT)
     ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
-               "tasks.router", "tasks.pipe_inbox"}
+               "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files"}
 
     def test_each_hook_script_runs_under_isolated_mode_importing_only_the_standard_library_and_the_light_modules(self):
         self.configure(notify={"inbox_file": str(self.tmp / "box.json")})
@@ -215,7 +233,7 @@ class ImportTests(CoordCase):
                                  cwd=self.tmp)
         self.assertEqual(started.returncode, 0, started.stderr)
         baseline = set(json.loads(started.stdout.splitlines()[-1]))
-        for script in ("start_gate", "deny_commands", "state_check", "ci_inbox"):
+        for script in ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint"):
             with self.subTest(script):
                 path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / f"{script}.py"
                 done = subprocess.run([sys.executable, "-I", "-c", self.PROBE, str(path), *self.argv()], input="{}",

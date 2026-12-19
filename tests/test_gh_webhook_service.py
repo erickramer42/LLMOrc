@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import types
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -326,6 +327,65 @@ class SuperviseTests(ServiceCase):
             self.assertIsNone(svc._job())
 
 
+class RestartTests(ServiceCase):
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.tmp / "r"
+        (self.repo / "tasks").mkdir(parents=True)
+        self.file = self.repo / "tasks" / "a.py"
+        self.file.write_text("x", encoding="utf-8")
+        self.touch(T0)
+        self.busy = self.tmp / "busy"
+        self.sup.repo, self.sup.busy = self.repo, self.busy
+        self.sup.code = {"files": ["tasks/a.py"], "newest": T0.timestamp(), "path": "tasks/a.py"}
+
+    def touch(self, when):
+        os.utime(self.file, (when.timestamp(),) * 2)
+
+    def stays_up(self, laps=3):
+        sleep = mock.Mock(side_effect=[None] * (laps - 1) + [KeyboardInterrupt])
+        self.sup.run(sleep=sleep)
+        self.assertEqual(sleep.call_count, laps)
+        self.assertNotIn("restart:", "\n".join(self.log()))
+
+    def test_a_loaded_file_that_changed_and_settled_ends_the_run_cleanly_naming_it(self):
+        self.touch(T0 + timedelta(seconds=10))
+        self.fakes.now = T0 + timedelta(seconds=10 + svc.SETTLE)
+        sleep = mock.Mock(side_effect=AssertionError("kept running on old code"))
+        self.sup.run(sleep=sleep)
+        sleep.assert_not_called()
+        self.assertEqual([x.split(" ", 1)[1][:30] for x in self.log()[-3:]],
+                         ["restart: tasks/a.py changed on", "stop listener", "stop forwarder"])
+        self.assertEqual([self.fakes.last(n).ended for n in (svc.LISTENER, svc.FORWARDER)], [["terminate"]] * 2)
+        self.assertFalse(svc.state_path(self.board, "demo").exists())
+
+    def test_nothing_changed_keeps_the_supervisor_up(self):
+        self.fakes.now = T0 + timedelta(hours=5)
+        self.stays_up()
+
+    def test_a_file_changed_less_than_the_settle_time_ago_waits_and_one_edited_again_keeps_waiting(self):
+        self.touch(T0 + timedelta(seconds=100))
+        self.fakes.now = T0 + timedelta(seconds=100 + svc.SETTLE - 1)
+        self.stays_up()
+        for _ in range(5):
+            self.fakes.now += timedelta(seconds=svc.SETTLE - 1)
+            self.touch(self.fakes.now - timedelta(seconds=1))
+            self.stays_up(1)
+        self.fakes.now += timedelta(seconds=svc.SETTLE)
+        self.assertEqual(self.sup.outdated(), "tasks/a.py")
+
+    def test_a_delivery_in_hand_defers_the_restart_until_it_is_done(self):
+        self.touch(T0 + timedelta(seconds=10))
+        self.fakes.now = T0 + timedelta(hours=1)
+        self.busy.write_text("{}", encoding="utf-8")
+        self.sup.step()
+        self.assertIsNone(self.sup.outdated())
+        self.stays_up()
+        self.busy.unlink()
+        self.assertEqual(self.sup.outdated(), "tasks/a.py")
+
+
 class HealthTests(ServiceCase):
 
     def problem(self, minutes):
@@ -391,6 +451,37 @@ class HealthTests(ServiceCase):
         self.assertEqual(self.told(), "")
         self.assertEqual(len(self.sent), 1)
 
+    def test_a_forwarder_that_exits_at_each_start_is_a_problem_even_while_it_reads_up_until_it_stays_up(self):
+        self.tick()
+        self.assertIsNone(svc.forwarder_flap(self.board, "demo", self.fakes.now))
+        self.flap(1)
+        self.assertIsNone(svc.forwarder_flap(self.board, "demo", self.fakes.now))
+        self.flap(1)
+        self.assertEqual(self.state()["children"]["forwarder"]["state"], "up")
+        got = svc.forwarder_flap(self.board, "demo", self.fakes.now)
+        self.assertIn("exited 2 times in 30 minutes without staying up 120s", got)
+        self.assertIn("up 0s now", got)
+        self.assertIn("demo.webhook_service.log", got)
+        self.assertIn("Hook already exists", got)
+        self.tick(svc.STEADY - 1)
+        self.assertIn("exited 2 times", svc.forwarder_flap(self.board, "demo", self.fakes.now))
+        self.tick(1)
+        self.assertIsNone(svc.forwarder_flap(self.board, "demo", self.fakes.now))
+        self.assertIsNone(svc.forwarder_flap(self.board, "demo", self.fakes.now + timedelta(minutes=31)))
+
+    def test_exits_after_a_steady_run_are_not_a_flap(self):
+        self.tick()
+        for _ in range(3):
+            self.tick(svc.STEADY)
+            self.fakes.last(svc.FORWARDER).code = 1
+            self.tick(1)
+            self.tick(300)
+        self.assertIsNone(svc.forwarder_flap(self.board, "demo", self.fakes.now))
+
+    def test_the_state_records_when_the_supervisor_started(self):
+        self.tick()
+        self.assertEqual(self.state()["started"], svc._stamp(T0))
+
     def test_pr_watch_health_reports_it(self):
         self.tick()
         self.fakes.last(svc.FORWARDER).code = 1
@@ -403,6 +494,102 @@ class HealthTests(ServiceCase):
             clock.now.return_value = later
             cli.main(["pr-watch-health", "--project", "demo"])
         self.assertTrue(any("forwarder has been down" in p for p in json.loads(out.getvalue())["problems"]))
+
+
+class CodeStaleTests(ServiceCase):
+
+    def started(self, when):
+        self.tick()
+        data = self.state()
+        data["started"] = when.isoformat()
+        svc.state_path(self.board, "demo").write_text(json.dumps(data), encoding="utf-8")
+
+    def test_a_supervisor_that_started_before_the_webhook_code_changed_on_disk_is_told_the_restart_command(self):
+        self.started(T0)
+        with mock.patch.object(svc, "code_changed", return_value=(T0 + timedelta(hours=1), "gh_webhook_service.py")):
+            got = svc.code_stale(self.board, "demo")
+        self.assertIn("before gh_webhook_service.py changed on disk", got)
+        self.assertIn("python -m tasks gh-webhook-service --project demo", got)
+        with mock.patch.object(svc, "code_changed", return_value=(T0 - timedelta(hours=1), "gh_webhook_service.py")):
+            self.assertIsNone(svc.code_stale(self.board, "demo"))
+
+    def test_a_state_from_before_the_start_stamp_takes_the_start_from_its_pid(self):
+        self.tick()
+        data = self.state()
+        data.pop("started")
+        data["pid"] = 4242
+        svc.state_path(self.board, "demo").write_text(json.dumps(data), encoding="utf-8")
+        asked = []
+
+        def ps(argv, **kw):
+            asked.append(argv)
+            stamp = T0.isoformat() if svc.WINDOWS else T0.astimezone().strftime("%a %b %d %H:%M:%S %Y")
+            return subprocess.CompletedProcess(argv, 0, stamp, "")
+        with mock.patch.object(svc, "code_changed", return_value=(T0 + timedelta(hours=1), "gh_webhook_service.py")):
+            self.assertIn("pid 4242", svc.code_stale(self.board, "demo", run=ps))
+        self.assertIn("4242", " ".join(asked[0]))
+        with mock.patch.object(svc, "code_changed", return_value=(T0 + timedelta(hours=1), "gh_webhook_service.py")):
+            self.assertIsNone(svc.code_stale(self.board, "demo", run=lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "no")))
+
+    def test_the_code_change_is_the_newest_mtime_of_the_webhook_files_not_a_commit_date(self):
+        repo = self.tmp / "r"
+        (repo / "tasks").mkdir(parents=True)
+        self.assertIsNone(svc.code_changed(repo))
+        for name, at in (("gh_webhook.py", T0 - timedelta(hours=3)), ("gh_webhook_service.py", T0 + timedelta(hours=1)),
+                         ("other.py", T0 + timedelta(hours=9))):
+            path = repo / "tasks" / name
+            path.write_text("x", encoding="utf-8")
+            os.utime(path, (at.timestamp(), at.timestamp()))
+        when, name = svc.code_changed(repo)
+        self.assertEqual((name, when), ("gh_webhook_service.py", T0 + timedelta(hours=1)))
+
+    def test_a_service_started_after_the_commit_but_before_the_file_changed_warns_and_one_started_after_does_not(self):
+        repo = self.tmp / "r"
+        (repo / "tasks").mkdir(parents=True)
+        path = repo / "tasks" / "gh_webhook_service.py"
+        path.write_text("x", encoding="utf-8")
+        os.utime(path, ((T0 + timedelta(hours=2)).timestamp(),) * 2)
+        self.started(T0 + timedelta(hours=1))
+        got = svc.code_stale(self.board, "demo", repo)
+        self.assertIn("before gh_webhook_service.py changed on disk", got)
+        self.started(T0 + timedelta(hours=3))
+        self.assertIsNone(svc.code_stale(self.board, "demo", repo))
+
+    def loaded(self, repo, newest, at):
+        for name, when in (("tasks/pr_notify.py", newest), ("tasks/ci_line.py", at)):
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x", encoding="utf-8")
+            os.utime(path, (when.timestamp(),) * 2)
+        self.started(T0 + timedelta(hours=3))
+        data = self.state()
+        data["code"] = {"files": ["tasks/pr_notify.py", "tasks/ci_line.py"], "newest": newest.timestamp(), "path": "tasks/pr_notify.py"}
+        svc.state_path(self.board, "demo").write_text(json.dumps(data), encoding="utf-8")
+
+    def test_a_loaded_module_outside_the_webhook_files_that_changed_after_the_start_warns_naming_it_and_the_restart(self):
+        repo = self.tmp / "r"
+        self.loaded(repo, T0 + timedelta(hours=1), T0 + timedelta(hours=2))
+        got = svc.code_stale(self.board, "demo", repo)
+        self.assertIn("tasks/ci_line.py", got)
+        self.assertIn("python -m tasks gh-webhook-service --project demo", got)
+        self.loaded(repo, T0 + timedelta(hours=1), T0 + timedelta(hours=1))
+        self.assertIsNone(svc.code_stale(self.board, "demo", repo))
+
+    def test_the_supervisor_records_its_loaded_repo_modules_and_the_newest_one_in_its_state(self):
+        repo = self.tmp / "r"
+        (repo / "tasks").mkdir(parents=True)
+        for name, at in (("old.py", T0), ("new.py", T0 + timedelta(hours=1))):
+            path = repo / "tasks" / name
+            path.write_text("x", encoding="utf-8")
+            os.utime(path, (at.timestamp(),) * 2)
+        stub = {f"m{i}": types.SimpleNamespace(__file__=str(repo / "tasks" / f"{n}.py")) for i, n in enumerate(("old", "new"))}
+        stub["outside"] = types.SimpleNamespace(__file__=str(self.tmp / "elsewhere.py"))
+        with mock.patch.dict(sys.modules, stub):
+            got = svc.loaded_code(repo)
+        self.assertEqual(got, {"files": ["tasks/new.py", "tasks/old.py"], "newest": (T0 + timedelta(hours=1)).timestamp(),
+                               "path": "tasks/new.py"})
+        self.tick()
+        self.assertTrue(self.state()["code"]["files"])
 
 
 class CoverTests(ServiceCase):
@@ -470,20 +657,22 @@ class CoverTests(ServiceCase):
     def test_ci_watch_tells_the_inbox_of_an_outage_once_while_the_fallback_runs(self):
         env = {"LLMORCH_RECORDS_DIR": str(self.tmp / "records"),
                "LLMORCH_PROJECTS_FILE": str(self.projects), "LLMORC_GH_TOKEN": "tok"}
-        self.fakes.now = datetime.now().astimezone() - timedelta(minutes=20)
         self.tick()
         self.fakes.last(svc.FORWARDER).code = 1
         self.tick(1)
-        self.sup._write(datetime.now().astimezone())
+        later = self.fakes.now + timedelta(minutes=20)
+        self.sup._write(later)
         lines = []
         for _ in range(2):
             out = io.StringIO()
             with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
+                    mock.patch.object(cli, "datetime", wraps=datetime) as clock, \
                     mock.patch.object(cli, "GitHub", lambda repo, tok: GitHub(repo, tok, run=self.gh)), \
                     mock.patch.object(pr_notify, "send", side_effect=self.send):
+                clock.now.return_value = later
                 cli.main(["ci-watch", "--project", "demo"])
             lines.append(json.loads(out.getvalue())["lines"])
-        self.assertIn("noted: gh webhook demo: the gh webhook forwarder has been down 1", lines[0][0])
+        self.assertIn("noted: gh webhook demo: the gh webhook forwarder has been down 20 minutes (since", lines[0][0])
         self.assertEqual([x for x in lines[1] if x.startswith("noted:")], [])
         self.assertEqual(len(self.sent), 1)
 

@@ -18,7 +18,9 @@ from agent_tools import (  # noqa: E402
     affected,
     build_log,
     ci,
+    ci_cost,
     conflicts,
+    context_cost,
     ctest_log,
     doc_check,
     features,
@@ -34,6 +36,7 @@ from agent_tools import (  # noqa: E402
     lane_status,
     legibility,
     measure,
+    mistakes,
     moves,
     mutants,
     mutate_changed,
@@ -45,6 +48,7 @@ from agent_tools import (  # noqa: E402
     precheck_hook,
     preland,
     prs,
+    push_notice,
     pytest_log,
     release,
     release_plan,
@@ -68,17 +72,22 @@ from agent_tools.cli_lanes import (  # noqa: E402
     board_command,
     brief_command,
     health_command,
+    health_digest_command,
     lane_status_command,
     lanes_command,
     owner_command,
     prune_command,
     round_command,
     start_command,
+    tidy_command,
     turn_command,
 )
 from agent_tools.cli_parser import build_parser  # noqa: E402
+from agent_tools.cli_prose import pr_create_command, prose_check_command  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
-from tasks.board import records_dir  # noqa: E402
+from agent_tools.weekly_cleanup import main as weekly_cleanup_command  # noqa: E402
+from tasks import pr_watch  # noqa: E402
+from tasks.board import Board, records_dir  # noqa: E402
 
 _MAX_FAILURES = 15
 _MAX_NOT_RUN = 10
@@ -397,6 +406,49 @@ def ci_command(args) -> int:
     return status
 
 
+def _hold_of(gh, pull: dict) -> str | None:
+    if pull.get("state") != "open":
+        return None
+    try:
+        _, proj = prs.resolve(gh.name, None)
+        return pr_watch.holds(Board(records_dir() / "tasks"), proj.name).get(int(pull["number"])) if proj else None
+    except (prs.PrsError, prs.TaskError, OSError, ValueError):
+        return None
+
+
+def ci_cost_command(args) -> int:
+    ghs = []
+    if bool(args.pr) == bool(args.since):
+        print("pass one pull request, or --since DATE", file=sys.stderr)
+        return 2
+    if not 1 <= args.limit <= ci_cost.MAX_LIMIT:
+        print(f"--limit is 1 to {ci_cost.MAX_LIMIT}", file=sys.stderr)
+        return 2
+    try:
+        ghs = [ci.Gh(repo) for repo in _ci_repos(args, ci.target(args.pr) if args.pr else ci.Target(0))]
+        if args.pr:
+            gh, pull, notes = ci_cost.target_pull(ghs, args.pr)
+            cost = ci_cost.read(gh, pull, _hold_of(gh, pull))
+            cost.notes = notes
+            out, data = ci_cost.describe(cost), ci_cost.as_json(cost)
+        else:
+            gh = ghs[0]
+            pulls, truncated = ci_cost.merged_since(gh, args.since, args.limit)
+            costs = [ci_cost.read(gh, pull) for pull in pulls]
+            out = ci_cost.describe_summary(costs, args.since, truncated, gh.name)
+            data = ci_cost.summary_json(costs, args.since, truncated, gh.name)
+    except (ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError, TypeError,
+            ValueError) as exc:
+        print(f"cannot read the CI cost: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        args.read_bytes = sum(gh.read_bytes for gh in ghs)
+    if args.json:
+        return _json(data | {"digest": out}, 0)
+    print("\n".join(out))
+    return 0
+
+
 def fuzz_command(args) -> int:
     ghs = []
     try:
@@ -588,7 +640,7 @@ def moves_command(args) -> int:
 
 def unslop_command(args) -> int:
     try:
-        answer = unslop.find(args.repo, args.range, unslop.parse_rules(args.rules))
+        answer = unslop.find(args.repo, args.range)
     except unslop.UnslopError as exc:
         print(f"cannot check unslop: {exc}", file=sys.stderr)
         return 2
@@ -762,12 +814,13 @@ def precheck_command(args) -> int:
             def extra(r, spec, prior):
                 return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
         if args.pre_push:
+            client = push_notice.client_pid()
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
                                                        test_paths=test_paths, generated=generated,
                                                        checks=section.get("checks"), extra=extra)
-            print("\n".join([f"repo: {shown}"] + lines))
-            return status
+            push_notice.after(proj.name, repo, status, lines, client)
+            return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
         with lane_status.marked(repo, "range", spec):
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
@@ -782,6 +835,14 @@ def precheck_command(args) -> int:
     if args.json:
         return _json({"repo": shown} | precheck.as_json(results), status)
     print("\n".join([f"repo: {shown}"] + precheck.describe(results)))
+    return status
+
+
+def _print_unless_closed(text: str, status: int) -> int:
+    try:
+        print(text)
+    except OSError:
+        pass
     return status
 
 
@@ -841,20 +902,21 @@ def dispatch(args) -> int:
         return 2
     return {"ctest": ctest_command, "build": build_command, "tests": tests_command,
             "stale": stale_command, "findings": findings_command,
-            "where": where_command, "why": why_command, "ci": ci_command,
+            "where": where_command, "why": why_command, "ci": ci_command, "ci-cost": ci_cost_command,
             "legibility": legibility_command,
             "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
             "review": review_command,
             "affected": affected_command, "moves": moves_command, "unslop": unslop_command,
+            "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command,
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
-            "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command,
-            "round": round_command, "turn": turn_command, "health": health_command,
-            "rules-map": rules_map.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "features": features.main,
+            "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
+            "round": round_command, "turn": turn_command, "health": health_command, "health-digest": health_digest_command,
+            "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "features": features.main,
             "start": start_command}[args.command](args)
 
 

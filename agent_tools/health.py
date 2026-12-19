@@ -11,6 +11,7 @@ from tasks import (
     gh_webhook_service,
     keeper,
     pool_budget,
+    pr_notify,
     pr_service,
     pr_watch,
     stop_writes,
@@ -30,7 +31,7 @@ DEMAND = (TRIBUNAL, KEEPER)
 READ_MINUTES = 45
 MCP_URL = "http://127.0.0.1:8765"
 UNCAPPED_USD = 100_000
-STATE_OK, STATE_STALE, STATE_STOPPED, STATE_ABSENT, STATE_IDLE = "ok", "stale", "stopped", "absent", "idle"
+STATE_OK, STATE_STALE, STATE_STOPPED, STATE_ABSENT, STATE_IDLE, STATE_OFF = "ok", "stale", "stopped", "absent", "idle", "off"
 KNOWN = {"service_minutes", "read_minutes", "skip", "routes", "mcp_http_url"}
 
 
@@ -154,8 +155,11 @@ def _pass_row(service: str, health: Optional[dict], now: datetime, period: float
     return Row(service, STATE_STALE if stale else STATE_OK, when, str(last.get("result")), period, detail)
 
 
-def _pr_watch_row(board: Board, project: str, now: datetime, period: float) -> Row:
-    health = pr_service.read_health(pr_service.paths(board, project).health)
+def _pr_watch_row(board: Board, project: str, now: datetime, period: float, entry: dict) -> Row:
+    where = pr_service.paths(board, project).health
+    if not entry.get("watch_task") and not where.exists():
+        return Row(PR_WATCH, STATE_OFF, period=period, detail="no watch_task in projects.json and no pass has run")
+    health = pr_service.read_health(where)
     row = _pass_row(PR_WATCH, health, now, period)
     found = pr_service.problems(health, now, period, expiry_days=0) if health else []
     row.detail = row.detail or "; ".join(found)
@@ -169,7 +173,9 @@ def _pool_row(board: Board, project: str, now: datetime, period: float) -> Row:
 def _ci_row(board: Board, project: str, now: datetime, period: float) -> Row:
     when = gh_webhook_service.last_pass(board, project)
     if when is None:
-        return Row(CI_WATCH, STATE_ABSENT, period=period, detail="no pass has been recorded")
+        covered = pr_notify.ci_line_on(board, project)
+        return Row(CI_WATCH, STATE_IDLE if covered else STATE_ABSENT, period=period,
+                   detail="webhook events cover CI (ci_line)" if covered else "no pass has been recorded")
     stale = (_age(now, when) or 0) > period
     return Row(CI_WATCH, STATE_STALE if stale else STATE_OK, when, "ran", period)
 
@@ -182,12 +188,14 @@ def _webhook_row(board: Board, project: str, now: datetime, period: float) -> Ro
         return Row(WEBHOOK, STATE_ABSENT, period=period, detail=f"{path.name} is missing")
     beat = _when(state.get("supervisor"))
     down = sorted(k for k, v in (state.get("children") or {}).items() if v.get("state") != "up")
-    problem = gh_webhook_service.forwarder_problem(board, project, now, period)
+    flap = gh_webhook_service.forwarder_flap(board, project, now)
+    found = [x for x in (gh_webhook_service.forwarder_problem(board, project, now, period), flap,
+                         gh_webhook_service.code_stale(board, project)) if x]
     stale = beat is None or (_age(now, beat) or 0) > period
-    result = "down: " + ", ".join(down) if down else "up"
+    result = "down: " + ", ".join(down) if down else "restarting" if flap else "up"
     kids = state.get("children") or {}
     named = "; ".join(f"{k} down, {kids[k].get('restarts', 0)} restarts, last exit {kids[k].get('last_exit')}" for k in down)
-    return Row(WEBHOOK, STATE_STALE if stale or problem or down else STATE_OK, beat, result, period, problem or named)
+    return Row(WEBHOOK, STATE_STALE if stale or found or down else STATE_OK, beat, result, period, "; ".join(found) or named)
 
 
 def _tribunal_row(board: Board, project: str, now: datetime, period: float) -> Row:
@@ -271,7 +279,7 @@ def budget(board: Board, project: str, now: datetime) -> Optional[dict]:
 
 def _services(board: Board, project: str, now: datetime, cfg: Config, entry: dict, probe) -> list:
     p = cfg.periods
-    rows = [_pr_watch_row(board, project, now, p[PR_WATCH]),
+    rows = [_pr_watch_row(board, project, now, p[PR_WATCH], entry),
             _pool_row(board, project, now, p[POOL]) if entry.get("pool") else None,
             _tribunal_row(board, project, now, p[TRIBUNAL]) if entry.get("tribunal_task") else None,
             _ci_row(board, project, now, p[CI_WATCH]), _webhook_row(board, project, now, p[WEBHOOK]),

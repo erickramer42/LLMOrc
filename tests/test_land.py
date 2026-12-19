@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 _spec = importlib.util.spec_from_file_location("land", ROOT / "scripts" / "land.py")
 land = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(land)
-from tasks import gh_webhook, land_event, land_queue  # noqa: E402
+from tasks import gh_webhook, infra_rerun, land_event, land_queue, pr_ci  # noqa: E402
 from tasks.board import Board  # noqa: E402
 
 D0, D1, A, B, C = "d" * 39 + "0", "d" * 39 + "1", "a" * 40, "b" * 40, "c" * 40
@@ -118,7 +118,7 @@ class LandCase(unittest.TestCase):
     def main(self, *argv):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = land.main(["%s" % a for a in argv], self.git, self.pull, self.send, self.board)
+            rc = land.main(["%s" % a for a in argv], self.git, self.pull, self.send, self.board, self.tmp)
         return rc, out.getvalue()
 
     def check(self, branch="feat/a", sha=A, lane="llmorc4", inbox="lane4.json"):
@@ -238,6 +238,23 @@ class LandTests(LandCase):
         self.git.branch("feat/b", B)
         self.check("feat/b", B, inbox=None)
         self.assertEqual([r["branch"] for r in self.queue()], ["feat/a", "feat/b"])
+
+    def test_a_lane_with_no_given_inbox_is_told_at_the_file_its_session_saved_and_a_given_one_overrides_it(self):
+        saved = self.tmp / ".claude" / "demo-inbox" / "llmorc4.json"
+        rc, out = self.check(inbox=None)
+        self.assertEqual((rc, self.queue()), (1, []))
+        self.assertIn(str(saved), out)
+        saved.parent.mkdir(parents=True)
+        saved.write_text("{}", encoding="utf-8")
+        self.assertEqual(self.check(inbox=None)[0], 0)
+        self.event("feat/a", A, "failure")
+        self.assertIn(str(saved), {i for i, _ in self.sent})
+        self.sent.clear()
+        self.git.branch("feat/b", B)
+        self.check("feat/b", B, inbox="given.json")
+        self.event("feat/b", B, "failure")
+        self.assertIn("given.json", {i for i, _ in self.sent})
+        self.assertNotIn(str(saved), {i for i, _ in self.sent})
 
     def test_the_queue_is_written_before_any_line_is_sent(self):
         seen = []
@@ -406,6 +423,22 @@ class HookTests(LandCase):
         self.assertTrue("start_new_session" in kwargs or "creationflags" in kwargs)
         self.assertEqual(popen.call_args.args[0][2], "event")
         self.assertIn(f"event feat/a@{A[:12]} success", self.log())
+
+    def test_a_red_attempt_whose_infra_rerun_started_starts_nothing_and_any_other_run_does(self):
+        self.check()
+        reran = infra_rerun.Reran(pr_ci._file(self.board, "demo", "reran.json"))
+        self.assertTrue(reran.claim([{"id": 5, "run_attempt": 1}]))
+        calls = []
+        cases = [("the red attempt being rerun", self.run_of(conclusion="failure"), 0),
+                 ("its red attempt after the rerun", (5, "feat/a", A, "failure", 2), 1),
+                 ("its green attempt after the rerun", (5, "feat/a", A, "success", 2), 1),
+                 ("a red run no rerun was started for", (6, "feat/a", A, "failure", 1), 1)]
+        for name, run, starts in cases:
+            with self.subTest(name):
+                calls.clear()
+                got = land_event.fire(self.board, "demo", lambda: mock.Mock(red_jobs=lambda _: []), run,
+                                      lambda *a: calls.append(a))
+                self.assertEqual((got, len(calls)), ([], starts))
 
     def test_the_webhook_runs_the_land_event_after_the_ci_line(self):
         self.check()

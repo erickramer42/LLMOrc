@@ -42,7 +42,12 @@ _INFRA_TEXT = re.compile(
     r"|the operation was canceled|RPC failed|unable to access 'https?://"
     r"|could not resolve all (?:artifacts|files|dependencies) for configuration"
     r"|could not (?:resolve|find) [\w.-]+:[\w.-]+:[\w.+-]+"
-    r"|could not (?:get|head) '?https?://|could not transfer artifact|failed to read artifact descriptor")
+    r"|could not (?:get|head) '?https?://|could not transfer artifact|failed to read artifact descriptor"
+    r"|failed to connect to [\w.-]+ port \d+|couldn't connect to server|ssl_error_syscall"
+    r"|tls connection was non-properly terminated|curl: \((?:6|7|18|28|35|52|55|56)\)"
+    r"|e: failed to fetch https?://|e: some index files failed to download|\b40[39]\s+forbidden\s+\[ip:"
+    r"|not acquired by runner|no runner matching the specified labels|hosted runner encountered an error")
+_FETCH_TEXT = re.compile(r"-populate-(?:gitclone|download|update|gitupdate)\.cmake")
 _REFUSAL_STEP = re.compile(r"^(?:Refuse|Fail on|Reject)\b")
 _REFUSAL_TEXT = re.compile(r"(?i)attribution|grows the test suite|test (?:cases|lines) over"
                            r"|past [\d,]+ lines|file length")
@@ -212,7 +217,7 @@ def locate_commit(ghs: list[Gh], tgt: Target) -> tuple[Gh, str, list[str]]:
                   "OWNER/NAME or --project NAME, or run from the project's checkout")
 
 
-def _failed_step(job: dict) -> str | None:
+def failed_step(job: dict) -> str | None:
     return next((s.get("name") for s in job.get("steps") or []
                  if s.get("conclusion") not in PASSED_CHECKS | {None}), None)
 
@@ -313,6 +318,8 @@ def classify(job: dict, step: str | None, lines: list[str], line: str, source: s
         return INFRA
     if (step and _REFUSAL_STEP.match(step)) or (source == "error" and _REFUSAL_TEXT.search(line)):
         return REFUSAL
+    if source == "build" and "cmake" in line.lower() and any(_FETCH_TEXT.search(x) for x in _section(lines)):
+        return INFRA
     if source in ("test", "build"):
         return REAL
     if any(_INFRA_TEXT.search(x) for x in _section(lines)):
@@ -324,10 +331,16 @@ def classify(job: dict, step: str | None, lines: list[str], line: str, source: s
     return OTHER
 
 
+def never_started(job: dict) -> bool:
+    """A failed job that ran no step: no runner took it."""
+    steps = job.get("steps")
+    return job.get("conclusion") == "failure" and isinstance(steps, list) and not steps
+
+
 def read_kind(job: dict, text: str | None, other_failing: list[str]) -> str:
     """The job's kind, where a missing or empty log is OTHER, not infra, unless
     the job's own conclusion is an infra one."""
-    if job.get("conclusion") in INFRA_CONCLUSIONS:
+    if job.get("conclusion") in INFRA_CONCLUSIONS or never_started(job):
         return INFRA
     if not (text and clean_lines(text, markers=True)):
         return OTHER
@@ -335,7 +348,7 @@ def read_kind(job: dict, text: str | None, other_failing: list[str]) -> str:
 
 
 def digest_job(job: dict, text: str | None, other_failing: list[str]) -> Job:
-    step = _failed_step(job)
+    step = failed_step(job)
     lines = clean_lines(text, markers=True) if text else []
     context = []
     if lines:
@@ -353,20 +366,20 @@ def digest_job(job: dict, text: str | None, other_failing: list[str]) -> Job:
                [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in ci_found.failing_lines(plain)])
 
 
-def _failing(job: dict) -> bool:
+def failing(job: dict) -> bool:
     return job.get("status") == "completed" and job.get("conclusion") not in PASSED_CHECKS
 
 
 def run_jobs(gh: Gh, run: dict) -> tuple[list[Job], int]:
     data = gh.json(f"actions/runs/{int(run['id'])}/jobs?per_page=100") or {}
-    failing = [j for j in data.get("jobs") or [] if _failing(j)]
-    names = [j.get("name") or "" for j in failing]
+    red = [j for j in data.get("jobs") or [] if failing(j)]
+    names = [j.get("name") or "" for j in red]
     out = []
-    for job in failing[:MAX_JOBS]:
+    for job in red[:MAX_JOBS]:
         raw = gh.get(f"actions/jobs/{int(job['id'])}/logs", log=True)
         text = raw.decode("utf-8", "replace") if raw else None
         out.append(digest_job(job, text, [n for n in names if n != job.get("name")]))
-    return out, max(0, len(failing) - MAX_JOBS)
+    return out, max(0, len(red) - MAX_JOBS)
 
 
 def _red(run: dict) -> bool:
