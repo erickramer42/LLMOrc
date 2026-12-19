@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import route_rules, router
+from tasks import route_rules, router, skills_config
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
 
@@ -253,6 +253,7 @@ class Project:
     router: Optional[RouterRule] = None
     coordination: Optional[CoordinationRule] = None
     decisions: Optional["decided.Rule"] = None
+    skills: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -545,7 +546,15 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    route=_route_rule(entry.get("route"), name),
                    router=_router_rule(entry.get("router"), name),
                    coordination=_coordination_rule(entry.get("coordination"), name, path.parent),
-                   decisions=_decisions_rule(entry.get("decisions"), name, path.parent))
+                   decisions=_decisions_rule(entry.get("decisions"), name, path.parent),
+                   skills=_skills(entry.get("skills"), name))
+
+
+def _skills(entry, name: str):
+    try:
+        return skills_config.parse(entry, name)
+    except ValueError as exc:
+        raise ProjectError(str(exc)) from None
 
 
 def _decisions_rule(entry, name: str, base: Path) -> Optional["decided.Rule"]:

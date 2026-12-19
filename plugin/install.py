@@ -465,18 +465,24 @@ def coord(repo: str, project: Optional[str] = None, projects_file: Optional[Path
     role, the other role's skill the plugin wrote is removed and one it did not write is kept (ADR-0146)."""
     root = git_root(repo)
     projects_file = Path(projects_file or projects_path()).resolve()
-    _, rule = _coordination(root, project, projects_file)
+    name, rule = _coordination(root, project, projects_file)
+    config = {skill: dict(values) for skill, values in load_project(name, projects_file).skills}
     board = _relative(rule.state_dir / rule.board_file, root)
     try:
         scratch = coord_text.scratch_folder(rule, root)
     except ValueError as exc:
         raise InstallError(str(exc)) from None
-    given = coord_text.values(rule, board, scratch)
-    files = coord_text.planned(manifest(), root, given)
-    mine = coord_text.planned(manifest(), root, given, role) if role else files
+    given = coord_text.values(rule, board, scratch, name)
+    try:
+        files = coord_text.planned(manifest(), root, given, config=config, every=True)
+        mine = coord_text.planned(manifest(), root, given, role, config)
+    except ValueError as exc:
+        raise InstallError(str(exc)) from None
     rows = []
     for path, text in files.items():
         found = coord_text.state(path, text, uninstall or path not in mine)
+        if not text and found == "unchanged":
+            continue
         rows.append({"file": path.relative_to(root).as_posix(), "state": found})
         if apply and found in ("created", "updated"):
             _write(path, text)
@@ -484,7 +490,8 @@ def coord(repo: str, project: Optional[str] = None, projects_file: Optional[Path
             path.unlink()
             _prune(path.parent, root)
     changed = [r for r in rows if r["state"] in ("created", "updated", "removed")]
-    return {"repo": root.as_posix(), "files": rows, "result": ("written" if changed else "unchanged") if apply else "dry run",
+    return {"repo": root.as_posix(), "files": rows, "skipped": coord_text.unconfigured(manifest(), config),
+            "result": ("written" if changed else "unchanged") if apply else "dry run",
             "next": ("rerun with --apply to write it" if changed and not apply else "nothing to change" if not changed
                      else "select the style with /output-style, and start lanes from the coordinator skill")}
 

@@ -16,6 +16,16 @@ CLIENT = ".claude"
 FILES = [".agents/skills/llmorch-coordinator/SKILL.md", ".agents/skills/llmorch-lane/SKILL.md",
          f"{CLIENT}/output-styles/llmorch-silent-terminal.md", f"{CLIENT}/skills/llmorch-coordinator/SKILL.md",
          f"{CLIENT}/skills/llmorch-lane/SKILL.md"]
+SKILL_CONFIG = {
+    "sweep-guardrails": {"gate": "make turn.", "push_cmd": "make push", "never_touch": "public headers", "pins": "Safety pins are folded, never cut.",
+                         "notes_dir": "out/sweeps", "leftovers": "the roadmap", "pr_cmd": "make pr", "tools": "vulture"},
+    "dead-code": {"entry_points": "the CLI and the library", "coverage_cmd": "make cover"},
+    "dedupe": {"keep": "golden fixtures", "find_cmd": "make dupes"},
+    "prune-tests": {"target": "tests stay under half the code", "fix_proofs": "Cases named in the fix log are never cut.",
+                    "safety_pins": "Consent and write checks.", "measure_cmd": "make size", "cover_cmd": "make next-area"},
+    "workflow": {"trunk": "main", "project_steps": "docs/process.md", "worktree_cmd": "make tree", "check_cmd": "make turn", "push_cmd": "make push",
+                 "pr_cmd": "make pr", "merge_rule": "squash only.", "cleanup_cmd": "make clean"},
+}
 NAMES_OF_ONE_PROJECT = r"(?i)havne|qttune|lumo|" + "llm" + r"orc[0-9]|[^" + chr(0) + "-" + chr(127) + "]"
 
 
@@ -29,10 +39,10 @@ class CoordTextTests(unittest.TestCase):
         self.projects = self.tmp / "projects.json"
         self.configure()
 
-    def configure(self, **coordination):
+    def configure(self, skills=None, **coordination):
         block = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", **coordination}
-        self.projects.write_text(json.dumps({"projects": {"demo": {"root": "repo", "coordination": block}}}),
-                                 encoding="utf-8")
+        entry = {"root": "repo", "coordination": block, **({"skills": skills} if skills is not None else {})}
+        self.projects.write_text(json.dumps({"projects": {"demo": entry}}), encoding="utf-8")
 
     def coord(self, **kw):
         return install.coord(str(self.repo), projects_file=self.projects, **kw)
@@ -285,13 +295,63 @@ class CoordTextTests(unittest.TestCase):
 
     def test_the_sources_name_only_the_placeholders_the_block_fills_and_no_project(self):
         spec = install.manifest()
-        sources = [coord_text.PLUGIN_DIR / i["source"] for k in ("skills", "output_styles") for i in spec["coordination"][k]]
+        items = [i for k in ("skills", "output_styles") for i in spec["coordination"][k]]
         known = set(coord_text.values(projects.CoordinationRule("a", "a1", Path("x")), "b"))
-        for source in sources:
-            text = source.read_text(encoding="utf-8")
-            with self.subTest(source=source.name):
-                self.assertLessEqual(set(re.findall(r"\{([a-z_]+)\}", text)), known)
+        for item in items:
+            text = (coord_text.PLUGIN_DIR / item["source"]).read_text(encoding="utf-8")
+            with self.subTest(source=item["source"]):
+                self.assertLessEqual(set(re.findall(r"\{([a-z_]+)\}", text)), known | set(SKILL_CONFIG.get(item.get("config"), {})))
                 self.assertNotRegex(text, NAMES_OF_ONE_PROJECT)
+
+
+    def config_files(self):
+        return [p for p in self.placed() if not p.endswith(("coordinator/SKILL.md", "lane/SKILL.md", "silent-terminal.md"))]
+
+    def test_a_skill_with_no_config_block_is_skipped_and_named(self):
+        out = self.coord(apply=True)
+        self.assertEqual((self.config_files(), out["skipped"], len(self.placed())),
+                         ([], list(SKILL_CONFIG), 5))
+
+    def test_a_config_block_renders_its_skill_with_its_values_in_every_skills_folder(self):
+        self.configure(skills=SKILL_CONFIG)
+        out = self.coord(apply=True)
+        self.assertEqual(out["skipped"], [])
+        self.assertEqual(len(self.config_files()), 2 * len(SKILL_CONFIG))
+        text = self.read(f"{CLIENT}/skills/llmorch-prune-tests/SKILL.md")
+        self.assertIn("tests stay under half the code", text)
+        self.assertIn("`make next-area`", text)
+        self.assertIn("Trunk is `main`", self.read(f"{CLIENT}/skills/llmorch-workflow/SKILL.md"))
+        self.assertIn("Push with `make push`", self.read(f"{CLIENT}/skills/llmorch-sweep-guardrails/SKILL.md"))
+        for rel in self.config_files():
+            with self.subTest(rel=rel):
+                self.assertNotRegex(self.read(rel), r"(?i)\{[a-z_]+\}|havne|qttune")
+
+    def test_a_block_missing_a_key_is_refused_naming_the_key_and_nothing_is_written(self):
+        self.configure(skills={"dead-code": {"entry_points": "the CLI"}})
+        with self.assertRaisesRegex(install.InstallError, r"skills\.dead-code lacks coverage_cmd"):
+            self.coord(apply=True)
+        self.assertEqual(self.placed(), [])
+
+    def test_a_rerun_changes_nothing_and_a_removed_block_removes_only_the_file_the_plugin_wrote(self):
+        self.configure(skills=SKILL_CONFIG)
+        self.coord(apply=True)
+        self.assertEqual(self.coord(apply=True)["result"], "unchanged")
+        hand = self.repo / CLIENT / "skills" / "llmorch-workflow" / "SKILL.md"
+        hand.write_text("my own workflow steps", encoding="utf-8")
+        self.configure(skills={k: v for k, v in SKILL_CONFIG.items() if k not in ("dead-code", "workflow")})
+        self.coord(apply=True)
+        placed = self.placed()
+        self.assertFalse(any("dead-code" in p for p in placed))
+        self.assertEqual(hand.read_text(encoding="utf-8"), "my own workflow steps")
+
+    def test_a_skills_block_naming_no_skill_the_plugin_has_or_a_non_text_value_is_refused(self):
+        for skills, why in (({"deploy": {"x": "y"}}, "skills.deploy is not a skill"),
+                            ({"dedupe": {"keep": 3}}, "skills.dedupe takes an object"),
+                            ([], "skills takes an object")):
+            with self.subTest(skills=skills):
+                self.configure(skills=skills)
+                with self.assertRaisesRegex(install.InstallError, why):
+                    self.coord()
 
 
 if __name__ == "__main__":

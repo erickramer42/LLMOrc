@@ -1,0 +1,48 @@
+---
+name: llmorch-prune-tests
+description: Cut the test suite hard: a case stays only if it pins behavior no other case pins; fold near-duplicates, merge fixtures, strip test comments. Use for "over-testing" or "the suite is too big or slow".
+---
+
+Read the `llmorch-sweep-guardrails` skill first for the branch, gate, push and exit rules. Where its test bar differs, this file wins.
+
+## Target
+
+{target}
+
+Both the case count and the test lines fall every pass, and test seconds with them. "Already table-driven" or "pins different behavior" is not a reason to stop: different values are not different behavior.
+
+## The rule: default is cut
+
+A case stays only if it earns its place: it pins behavior no other case pins, proven by per-case coverage (a line or branch only it covers) or by a mutant only it kills. No proof, it goes.
+
+Kept without that proof:
+- **Fix proofs:** {fix_proofs} A fix proof may be folded into another case only if its mutant is rerun against the folded case and still dies; the commit message records the mutant and its result.
+- **Safety pins:** {safety_pins} A safety pin is folded or cut only with its mutant rerun against the case that keeps it, and the mutant and result recorded in the pull request body.
+- **One end-to-end case per user-facing flow.**
+
+Everything else is cut or folded:
+- **Comments:** strip all test comments except tool directives and a rare one-line `trap:`.
+- **Tables:** one row per distinct behavior class, not per value; boundary rows only at a real boundary.
+- **Near-duplicates:** one table-driven case replaces cases that differ only in inputs or expected values; cases sharing setup become one.
+- **Fixtures:** one shared fixture per area; delete per-file helper copies.
+- **Golden files** another case already checks, **private-helper tests** a public-API case covers, and a **lower tier** repeating a higher tier's rule go.
+- **Slow tests:** replace real waits with a fake clock, a predicate or a seam deadline; delete the case if covered.
+
+Order and timing suites (transports, threading, pacing): line coverage cannot see them; cut a case only after a mutant run shows another case kills its mutants.
+
+## New tests
+
+A new case states in its pull request what it pins that nothing else does. A fix adds at most the case that pins it, preferably as a table row. No fixed sleeps; no case over 1 s without a written reason.
+
+## A pass
+
+1. **Measure:** `{measure_cmd}`; record test lines, product lines, case count and seconds.
+2. **Budget:** split the lines to cut across areas by each area's share of test lines; write each target before cutting.
+3. **Cut an area:** `{cover_cmd}` names the next area and its redundant cases; skip an area an open branch or lane owns. One area per pull request, under the review cap; what is left goes in the report.
+4. **Stop rule:** keep cutting until the area meets its target, or every remaining case over the target has a written reason (what it alone pins).
+5. **Gate:** the `llmorch-sweep-guardrails` gate; a failing cut goes back in, named in the report. Measure again.
+6. **Open the pull request** by the project's workflow. Never merge it.
+
+## Report
+
+Lead with test lines, product lines and their ratio, case count and seconds, before and after, and the distance to the target. Then per area: target, lines and cases cut or folded, coverage kept, time cuts, fix proofs and safety pins folded (mutants rerun), anything put back. Comment strips, time cuts, cuts and folds are separate commits.
