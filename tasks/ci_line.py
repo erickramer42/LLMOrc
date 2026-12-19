@@ -54,13 +54,21 @@ def _reran(board: Board, project: str) -> infra_rerun.Reran:
     return infra_rerun.Reran(pr_ci._file(board, project, "reran.json"))
 
 
+def _runs(run: Run) -> List[dict]:
+    return [{"id": run[0], "conclusion": run[3], "run_attempt": run[4]}]
+
+
+def held(board: Board, project: str, run: Run) -> bool:
+    """True when the run is a red attempt whose infra rerun started (ADR-0082), so nothing is told of it."""
+    return run[3] not in PASSED_CHECKS and infra_rerun.waiting(_reran(board, project), _runs(run))
+
+
 def rerun(board: Board, project: str, github: Callable[[], GitHub], run: Run) -> bool:
     """Reruns the failed jobs of a red run once when they failed on infrastructure alone (ADR-0082);
     True when its rerun started now or earlier, so the red attempt is not told."""
-    number, _, _, conclusion, attempt = run
-    if conclusion in PASSED_CHECKS:
+    if run[3] in PASSED_CHECKS:
         return False
-    reran, runs = _reran(board, project), [{"id": number, "conclusion": conclusion, "run_attempt": attempt}]
+    reran, runs = _reran(board, project), _runs(run)
     if infra_rerun.waiting(reran, runs):
         return True
     try:
