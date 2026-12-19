@@ -1,5 +1,7 @@
 """Shared fakes for the dispatcher tests: a GitHub with pull requests as data and a config in a temp folder."""
 
+import io
+import json
 import subprocess
 from pathlib import Path
 from typing import Dict, List
@@ -56,6 +58,48 @@ class FakeHub:
         self.calls.append(f"disarm {number}")
         if self.disarm_works:
             self.pulls[number]["autoMergeRequest"] = None
+
+
+class Sink:
+    """A client's stdin that keeps what was written."""
+
+    def __init__(self):
+        self.data = b""
+        self.closed = False
+
+    def write(self, data: bytes) -> None:
+        self.data += data
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeClient:
+    """A client process: its stream as lines, its exit code, and whether it was killed."""
+
+    def __init__(self, events=(), code: int = 0, pid: int = 555):
+        self.pid, self.returncode, self.killed = pid, code, False
+        self.stdout = io.BytesIO(b"".join(json.dumps(e).encode() + b"\n" for e in events))
+        self.stdin = Sink()
+
+    def wait(self, *a, **k) -> int:
+        return self.returncode
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def result(tokens_in: int = 100, tokens_out: int = 20, cost: float = 0.4) -> dict:
+    return {"type": "result", "total_cost_usd": cost, "usage": {"input_tokens": tokens_in, "output_tokens": tokens_out}}
+
+
+def assistant(msg_id: str, tokens: int = 10, tool=None, args=None, call_id=None) -> dict:
+    blocks = [{"type": "tool_use", "id": call_id or msg_id + "t", "name": tool, "input": args or {}}] if tool else []
+    return {"type": "assistant", "message": {"id": msg_id, "usage": {"output_tokens": tokens}, "content": blocks}}
+
+
+def tool_done(call_id: str) -> dict:
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": call_id}]}}
 
 
 def completed(out: str = "", code: int = 0, err: str = "") -> subprocess.CompletedProcess:
