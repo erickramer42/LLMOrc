@@ -41,7 +41,7 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "client_pid": None,
             "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cost": 0.0, "wall_min": 0.0,
             "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None,
-            "fault": None, "retry": None, "prev_worktree": None, "hand_armed": False}
+            "fault": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False}
 
 
 def write(state_dir: Path, rec: dict) -> None:
@@ -81,7 +81,7 @@ def lane_number(records: List[dict]) -> int:
 
 
 def counts(records: List[dict]) -> str:
-    """The pilot's tallies in one line: lost, unverified and failed jobs, budget stops by kind, arms after a hand check."""
+    """The pilot's tallies in one line: lost, unverified and failed jobs, budget stops by kind, arms after a hand check, end rechecks."""
     fault = {k: sum(1 for r in records if r.get("fault") == k) for k in ("lost", "unverified", "failed")}
     stops: dict = {}
     for r in records:
@@ -89,7 +89,8 @@ def counts(records: List[dict]) -> str:
             stops[r["stop"]] = stops.get(r["stop"], 0) + 1
     said = ", ".join(f"{k} {v}" for k, v in sorted(stops.items())) or "none"
     return (f"lost {fault['lost']}, unverified {fault['unverified']}, failed {fault['failed']}; stops: {said}; "
-            f"armed after a hand check {sum(1 for r in records if r.get('hand_armed'))}")
+            f"armed after a hand check {sum(1 for r in records if r.get('hand_armed'))}; "
+            f"rechecks {sum(r.get('rechecks') or 0 for r in records)}")
 
 
 def live(rec: dict, alive: Callable[[int], bool] = alive_pid) -> bool:

@@ -336,7 +336,7 @@ class Fill(unittest.TestCase):
         dispatch.status(self.cfg, lines.append, alive=lambda pid: False)
         self.assertEqual(len(lines), 2)
         self.assertRegex(lines[0], r"^one task0 lost - \d+m$")
-        self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0")
+        self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0; rechecks 0")
 
 
 class Events(unittest.TestCase):
@@ -370,6 +370,42 @@ class Events(unittest.TestCase):
         self.handle(7, red, job(state="armed"))
         self.popen.assert_called_once()
         self.assertIn("fix job 1 for #7 started: red", self.said[-1])
+
+    def stored(self):
+        return dispatch_state.read_all(self.cfg.state_dir)[0]
+
+    def test_an_unverified_task_job_gets_its_end_check_again_when_its_pull_request_has_an_event(self):
+        down = FakeHub(raw_pull(draft=True))
+        down.down = True
+        rec = job(state="unverified", pr=None, head=None)
+        self.assertEqual(self.handle(7, down, rec), 1)
+        hub = FakeHub(raw_pull(draft=True))
+        self.handle(7, hub)
+        self.assertEqual((self.stored()["state"], self.stored()["pr"], self.stored()["rechecks"]), ("draft", 7, 1))
+
+    def test_an_unverified_fix_job_turns_merge_ready_on_a_later_event_and_counts_each_recheck(self):
+        down = FakeHub(raw_pull(armed=True))
+        down.down = True
+        self.handle(7, down, job(state="unverified", kind="fix"))
+        self.assertEqual((self.stored()["state"], self.stored()["rechecks"]), ("unverified", 1))
+        self.handle(7, FakeHub(raw_pull(armed=True)))
+        self.assertEqual((self.stored()["state"], self.stored()["rechecks"]), ("merge-ready", 2))
+        self.assertIn("merge-ready", self.sent[0])
+
+    def test_the_recheck_stops_at_fix_rounds_and_tells_report_to_once(self):
+        hub = FakeHub(raw_pull(armed=True))
+        self.handle(7, hub, job(state="unverified", kind="fix", rechecks=self.cfg.fix_rounds))
+        self.handle(7, hub)
+        self.assertEqual((self.stored()["state"], self.stored()["rechecks"]), ("unverified", self.cfg.fix_rounds))
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(hub.calls, [])
+
+    def test_a_recheck_under_hold_reports_ready_and_never_arms(self):
+        self.cfg = make_config(Path(self.tmp.name), arm="hold")
+        hub = FakeHub(raw_pull())
+        self.handle(7, hub, job(state="unverified", kind="fix"))
+        self.assertEqual(self.stored()["state"], "ready")
+        self.assertNotIn("arm 7", hub.calls)
 
     def test_a_running_job_is_left_alone(self):
         hub = FakeHub(raw_pull())
