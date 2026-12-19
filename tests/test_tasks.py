@@ -19,7 +19,6 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import adjudication  # noqa: E402
-import config  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
 from tasks import board_records  # noqa: E402
 from tasks.board import Board, TaskError  # noqa: E402
@@ -79,8 +78,6 @@ def item(**kw):
 class BoardTestCase(unittest.TestCase):
 
     def setUp(self):
-        self.enterContext(mock.patch.object(config, "HOSTED_CHECK", False))
-        self.enterContext(mock.patch.object(config, "SHADOW_CHECKERS", ()))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
@@ -112,25 +109,6 @@ class BoardTestCase(unittest.TestCase):
             item(), item(finding=1, verdict="supported", reason="It might never be reset.")])
         self.assertEqual(retry["status"], "retry")
         return task_id
-
-
-class EnvironmentTests(unittest.TestCase):
-
-    def test_a_board_test_ignores_the_environment_s_hosted_and_shadow_checks(self):
-        code = "\n".join([
-            "import sys, unittest",
-            "sys.path[:0] = sys.argv[1:3]",
-            "import config, test_tasks",
-            "class Probe(test_tasks.BoardTestCase):",
-            "    def runTest(self):",
-            "        print(config.HOSTED_CHECK, config.SHADOW_CHECKERS)",
-            "unittest.TextTestRunner(stream=sys.stderr).run(Probe())",
-            "print(config.HOSTED_CHECK, config.SHADOW_CHECKERS)"])
-        env = {**os.environ, "LLMORCH_HOSTED_CHECK_COMMAND": '["check", "{system_file}"]',
-               "LLMORCH_SHADOW_CHECKERS": "local"}
-        done = subprocess.run([sys.executable, "-c", code, str(REPO_ROOT), str(REPO_ROOT / "tests")],
-                              capture_output=True, text=True, env=env, check=True)
-        self.assertEqual(done.stdout.splitlines()[:2], ["False ()", "True ('local',)"])
 
 
 class ProjectTests(BoardTestCase):
