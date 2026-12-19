@@ -186,7 +186,7 @@ schtasks /Create /TN "llmorch ci-watch <name>" /SC MINUTE /MO 1 /F /TR "\"<pytho
 schtasks /Create /TN "llmorch pr-watch-health <name>" /SC MINUTE /MO 15 /F /TR "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"<repo>\scripts\pr_watch_alert.ps1\" -Project <name> -Python \"<python.exe>\""
 schtasks /Create /TN "llmorch escape-loop nightly <name>" /SC DAILY /ST 03:30 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" escape-loop nightly --project <name>"
 schtasks /Create /TN "llmorch escape-loop weekly <name>" /SC WEEKLY /D SUN /ST 04:00 /F /TR "\"<python.exe>\" \"<repo>\scripts\run_tasks.py\" escape-loop weekly --project <name>"
-schtasks /Create /TN "llmorch prune <name>" /SC DAILY /ST 05:15 /F /TR "\"<python.exe>\" \"<repo>gent_tools\" prune --project <name> --apply"
+schtasks /Create /TN "llmorch prune <name>" /SC DAILY /ST 05:15 /F /TR "\"<python.exe>\" \"<repo>\agent_tools\" prune --project <name> --apply"
 ```
 
 `/RP *` lets the pr-watch task run while logged off; new tasks start only
