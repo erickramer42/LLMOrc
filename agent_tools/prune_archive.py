@@ -9,14 +9,15 @@ from agent_tools import lane_config
 
 REF_PREFIX = "refs/archive/"
 BRANCH_DAYS = 14
+ACTIVE_HOURS = 6.0
 
 
 class ArchiveError(Exception):
     """The changes or the ref could not be saved, so the worktree or branch stays."""
 
 
-def settings(proj) -> tuple[Path | None, float]:
-    """The archive folder and the branch age in days from lanes.json prune; a relative folder is read from the profile folder, none when unset."""
+def settings(proj) -> tuple[Path | None, float, float]:
+    """The archive folder and the branch age in days and the active window in hours from lanes.json prune; a relative folder is read from the profile folder, none when unset."""
     section = lane_config.prune(proj)
     raw = section.get("archive_dir")
     folder = None
@@ -24,7 +25,24 @@ def settings(proj) -> tuple[Path | None, float]:
         folder = Path(raw).expanduser()
         if not folder.is_absolute() and proj.profile is not None:
             folder = proj.profile / folder
-    return folder, float(section.get("branch_days", BRANCH_DAYS))
+    return folder, float(section.get("branch_days", BRANCH_DAYS)), float(section.get("active_hours", ACTIVE_HOURS))
+
+
+def idle_hours(run, path: str, now: float) -> float | None:
+    """Hours since the newest change among the tree's index, HEAD and each path git status lists; None when nothing can be read."""
+    try:
+        marks = [Path(path, _out(run, path, ["rev-parse", "--git-path", name]).decode("utf-8").strip()) for name in ("index", "HEAD")]
+        for row in _out(run, path, ["status", "--porcelain", "--untracked-files=all"]).decode("utf-8", "replace").splitlines():
+            marks.append(Path(path, row[3:].split(" -> ")[-1].strip('"')))
+    except (ArchiveError, OSError):
+        return None
+    times = []
+    for mark in marks:
+        try:
+            times.append(mark.stat().st_mtime)
+        except OSError:
+            continue
+    return (now - max(times)) / 3600 if times else None
 
 
 def _safe(label: str) -> str:
@@ -65,6 +83,9 @@ def save_changes(run, folder: Path, label: str, path: str) -> Path:
             if len(check.getnames()) != 1 + len(names):
                 raise ArchiveError(f"{target} lacks a file it should hold")
     except (OSError, tarfile.TarError, ArchiveError) as exc:
-        target.unlink(missing_ok=True)
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise ArchiveError(str(exc) if isinstance(exc, ArchiveError) else f"cannot save the changes to {folder}: {exc}") from None
     return target

@@ -93,8 +93,8 @@ def tidy(proj) -> dict:
 
 
 def prune(proj) -> dict:
-    """The project's optional prune section: archive_dir, where prune saves a dirty worktree's changes (a relative folder is read from the profile folder), and branch_days, the age in days past which a branch with no pull request is archived and deleted."""
-    return _paths(proj, "prune", "archive_dir", numbers=("branch_days",))
+    """The project's optional prune section: archive_dir, where prune saves a dirty worktree's changes (a relative folder is read from the profile folder), branch_days, the age in days past which a branch with no pull request is archived and deleted, and active_hours, how long after its newest change a worktree stays (6)."""
+    return _paths(proj, "prune", "archive_dir", numbers=("branch_days", "active_hours"))
 
 
 def _paths(proj, name: str, *keys: str, numbers: tuple = (), lists: tuple = (), raw: tuple = ()) -> dict:

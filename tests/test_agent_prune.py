@@ -390,7 +390,7 @@ class AutoTests(Case):
     maxDiff = None
 
     def auto(self, **kwargs):
-        return prune.plan(self.proj, run=self.gh, now=kwargs.pop("now", time.time()), auto=True, **kwargs)
+        return prune.plan(self.proj, run=self.gh, now=kwargs.pop("now", time.time() + 8 * 3600), auto=True, **kwargs)
 
     def configure(self, **section):
         config = json.loads((self.profile / "lanes.json").read_text(encoding="utf-8"))
@@ -474,6 +474,7 @@ class AutoTests(Case):
         self.assertTrue(items["feat/wt"].act and items["feat/wt"].path)
         young = self.by_name(self.auto())
         self.assertEqual((young["feat/old"].act, young["feat/old"].reason), (False, "no pull request on this branch, 0 days old"))
+        self.assertEqual(self.by_name(self.auto(now=later))["feat/wt"].reason, "no pull request on this branch, 20 days old")
         self.configure(branch_days=30)
         self.assertFalse(self.by_name(self.auto(now=later))["feat/old"].act)
         self.configure(branch_days=14)
@@ -483,6 +484,21 @@ class AutoTests(Case):
         self.assertEqual(git(self.root, "rev-parse", "refs/archive/feat/wt"), wt)
         self.assertEqual(git(self.root, "branch", "--format=%(refname:short)").split(), ["feat/row", "main"])
         self.assertEqual((self.worktrees(), git(self.root, "tag", "--list")), (1, ""))
+
+    def test_a_tree_changed_within_the_active_hours_is_kept_clean_or_dirty_and_never_saved_or_reset(self):
+        dirty_dir, dirty = self.branch("feat/dirty")
+        (dirty_dir / "new.txt").write_text("fresh", encoding="utf-8")
+        _, clean = self.branch("feat/clean")
+        self.pulls = [pull(1, "feat/dirty", "MERGED", dirty), pull(2, "feat/clean", "MERGED", clean)]
+        saves = self.dir / "saves"
+        self.configure(archive_dir=str(saves))
+        now = time.time() + 2 * 3600
+        got = {n: (i.act, i.reason) for n, i in self.by_name(self.auto(now=now)).items()}
+        self.assertEqual(got, {"feat/dirty": (False, "active 2 h ago"), "feat/clean": (False, "active 2 h ago")})
+        done, failed = prune.apply(self.auto(now=now), self.gh)
+        self.assertEqual((done, failed, self.worktrees(), (dirty_dir / "new.txt").is_file(), saves.exists()), ([], 0, 3, True, False))
+        self.configure(archive_dir=str(saves), active_hours=1)
+        self.assertEqual(self.by_name(self.auto(now=now))["feat/dirty"].act, True)
 
     def test_a_refused_run_is_logged_when_it_applies(self):
         (self.dir / "projects.json").write_text(json.dumps({"projects": {"havne": {
@@ -499,6 +515,9 @@ class AutoTests(Case):
 class CommandTests(Case):
     def setUp(self):
         super().setUp()
+        config = json.loads((self.profile / "lanes.json").read_text(encoding="utf-8"))
+        config["prune"] = {"active_hours": 1e-9}
+        (self.profile / "lanes.json").write_text(json.dumps(config), encoding="utf-8")
         (self.dir / "projects.json").write_text(json.dumps({"projects": {"havne": {
             "root": str(self.root), "github": "o/p", "profile": str(self.profile)}}}), encoding="utf-8")
         for name, value in (("LLMORCH_PROJECTS_FILE", str(self.dir / "projects.json")),

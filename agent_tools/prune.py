@@ -59,6 +59,7 @@ class Auto:
     rows: list
     days: float
     now: float
+    hours: float = 6.0
 
 
 def _call(run, args: list[str], what: str) -> str:
@@ -272,10 +273,10 @@ def plan(proj, run=None, now: float | None = None, only: str | None = None, pull
     rule = None
     if auto:
         try:
-            folder, days = prune_archive.settings(proj)
+            folder, days, hours = prune_archive.settings(proj)
         except lane_config.LaneConfigError as exc:
             raise PruneError(str(exc)) from None
-        rule = Auto(rows, days, time.time() if now is None else now)
+        rule = Auto(rows, days, time.time() if now is None else now, hours)
     if lane_days is not None:
         marks = _fresh_marks(marks, time.time() if now is None else now, lane_days)
     number_branch = {p["number"]: p["headRefName"] for p in found}
@@ -322,6 +323,10 @@ def _worktree(tree, grouped, found, protected, marks, holders, root, day, run, l
         return verdict(False, "a branch that is the default, main or a pull request's base")
     if tree.locked is not None:
         return verdict(False, f"locked{f' ({tree.locked})' if tree.locked else ''}")
+    if auto:
+        quiet = prune_archive.idle_hours(run, tree.path, auto.now)
+        if quiet is None or quiet < auto.hours:
+            return verdict(False, "active, its newest change is unreadable" if quiet is None else f"active {quiet:.0f} h ago")
     if not auto and tree.path in marks:
         return verdict(False, f"its lane file names {marks[tree.path]}")
     if not auto and tree.path in holders:
