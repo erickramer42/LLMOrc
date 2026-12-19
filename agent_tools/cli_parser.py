@@ -273,6 +273,20 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     cc.add_argument("--root", help="the folder relative paths start from (default: the project's root, with --config "
                                    "the current folder)")
     cc.add_argument("--role", help="one role only (default: every role in the config)")
+    tt = sub.add_parser("task-tokens", help="Tokens per lane task read from the session transcripts, no model: a task runs "
+                                            "from a start message that opens with the project's lane opener to the lane's "
+                                            "last SendMessage to its coordinator; a task cut off by a clear is listed, not counted")
+    tt.add_argument("--project", help="the projects.json project whose task_tokens block sets the transcripts, opener and "
+                                      "coordinator (default: the one with github)")
+    tt.add_argument("--config", metavar="FILE", help="a JSON file with the same object instead of the project's block")
+    tt.add_argument("--repo", metavar="OWNER/NAME", help="the GitHub repository for --quality (default: the project's)")
+    tt.add_argument("--lane", help="one lane only, as the opener names it (default: every lane)")
+    tt.add_argument("--since", metavar="TIME", help="tasks that start at or after a local time, YYYY-MM-DD or 'YYYY-MM-DD HH:MM'")
+    tt.add_argument("--days", type=float, help="tasks that start within this many days of now (--since wins)")
+    tt.add_argument("--until", metavar="TIME", help="tasks that start at or before a local time")
+    tt.add_argument("--ended-since", metavar="TIME", help="counted tasks that end at or after a local time")
+    tt.add_argument("--first", type=int, metavar="N", help="stop after the first N counted tasks in the window")
+    tt.add_argument("--quality", action="store_true", help="add pushes and red CI runs of each task's branch (reads gh)")
     rc = sub.add_parser("rule-check", help="A deterministic check for a rule the agent docs only state in prose, run "
                                            "on a checkout with no model: list names them, all runs each, exit 1 "
                                            "on a finding (each line names the fix)")
