@@ -31,11 +31,9 @@ mcp_tokens.json
 *.log
 logs/
 
-# Probe logs: COMMIT THESE (they're evidence)
-# probe_logs/ is intentionally NOT ignored
-
-# Coach artifacts: COMMIT THESE (decision records)
-# coach_artifacts/ is intentionally NOT ignored
+# Run records: only the ones the docs cite are tracked; git add -f a new cited record
+coach_artifacts/
+probe_logs/
 
 # Datasets / large files (if you add model weights)
 *.gguf
