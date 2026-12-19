@@ -1,15 +1,20 @@
 """A job's worktree, its prompt and headless client command line, and the run of its client with the stream log kept."""
 
+import contextlib
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief
+from tasks import dispatch_budget
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 
@@ -25,6 +30,12 @@ DENY_ENV = "LLMORCH_JOB_DENY_FILE"
 
 class JobError(RuntimeError):
     """A job could not start; the message says why and what to do."""
+
+
+class Client(NamedTuple):
+    code: int
+    stop: Optional[dispatch_budget.Trip]
+    tokens: int
 
 
 def lane_of(cfg: Config, number: int) -> str:
@@ -76,12 +87,21 @@ def fetch(cfg: Config, branch: Optional[str] = None, run: Callable = subprocess.
 
 
 def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Path:
-    """A fresh worktree on dispatch/<id> from the trunk's remote head, or on the existing branch for a fix."""
+    """A fresh worktree on dispatch/<id> from the trunk's remote head, or on the existing branch for a fix or a resumed retry;
+    the worktree an earlier round kept is removed first, since a branch is checked out once."""
     path = cfg.worktree_root / f"{cfg.lane_name}-{rec['item']}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
+    before = rec.get("prev_worktree")
+    if before and Path(before).exists() and Path(before) != path:
+        _git(cfg.repo, "worktree", "remove", "--force", before, run=run)
     if rec["kind"] == "fix":
         fetch(cfg, rec["branch"], run)
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), f"origin/{rec['branch']}", run=run)
+    elif rec.get("retry") == "resume":
+        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), rec["branch"], run=run)
+    elif rec.get("retry") == "fresh":
+        fetch(cfg, run=run)
+        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), f"origin/{cfg.trunk}", run=run)
     else:
         fetch(cfg, run=run)
         _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(path), f"origin/{cfg.trunk}", run=run)
@@ -129,21 +149,68 @@ def keep_tail(log: Path, cap: int = LOG_CAP) -> None:
         log.write_bytes(data[data.find(b"\n") + 1:])
 
 
+def _pump(stream: BinaryIO, lines: "queue.Queue") -> None:
+    with contextlib.suppress(OSError, ValueError):
+        for line in iter(stream.readline, b""):
+            lines.put(line)
+    lines.put(None)
+
+
+def _feed(stream: BinaryIO, data: bytes) -> None:
+    with contextlib.suppress(OSError, ValueError):
+        stream.write(data)
+        stream.close()
+
+
+def _event(line: bytes) -> object:
+    try:
+        return json.loads(line)
+    except ValueError:
+        return None
+
+
+def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
+           kill: Callable, poll_s: float) -> Optional[dispatch_budget.Trip]:
+    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree."""
+    while True:
+        try:
+            line = lines.get(timeout=poll_s)
+        except queue.Empty:
+            line = b""
+        if line is None:
+            return None
+        if line:
+            out.write(line)
+            out.flush()
+            monitor.feed(_event(line), clock())
+        trip = monitor.tripped(clock())
+        if trip:
+            kill(proc)
+            return trip
+
+
 def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path, files: Files,
                popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
-               contain: Callable = lambda proc: None) -> int:
-    """Starts the client in the worktree with the prompt on stdin, its stream into the log, and waits for it; its exit code."""
+               contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
+               kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0) -> Client:
+    """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
+    for it; its exit code, the budget that stopped it (None when none) and the tokens the stream showed."""
     log.parent.mkdir(parents=True, exist_ok=True)
+    command = argv(cfg, rec, files)
+    command[0] = shutil.which(command[0]) or command[0]
+    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock())
     with log.open("wb") as out:
-        command = argv(cfg, rec, files)
-        command[0] = shutil.which(command[0]) or command[0]
-        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=out,
+        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT)
         contain(proc)
         on_start(proc.pid)
-        proc.communicate(text.encode("utf-8"))
+        lines: "queue.Queue" = queue.Queue()
+        threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
+        threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
+        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s)
     keep_tail(log)
-    return proc.returncode
+    proc.wait()
+    return Client(proc.returncode, trip, monitor.tokens)
 
 
 def free_gb() -> Optional[float]:

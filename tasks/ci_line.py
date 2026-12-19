@@ -2,7 +2,7 @@
 
 from typing import Callable, List, Optional, Tuple
 
-from tasks import infra_rerun, pr_ci, pr_notify
+from tasks import dispatch_event, infra_rerun, pr_ci, pr_notify
 from tasks.board import Board, TaskError
 from tasks.pr_ci import SHA
 from tasks.pr_github import PASSED_CHECKS, GitHub
@@ -88,6 +88,8 @@ def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run)
         return []
     if rerun(board, project, github, run):
         return []
-    again = attempt_after_rerun(board, project, run)
-    got = pr_notify.note(board, project, key(run), text(github, run, again))
+    said = text(github, run, attempt_after_rerun(board, project, run))
+    got = dispatch_event.report_line(board, project, run[1], key(run), said)
+    if got is None:
+        got = pr_notify.note(board, project, key(run), said)
     return [got] if got else []

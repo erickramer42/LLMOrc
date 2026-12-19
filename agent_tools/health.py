@@ -185,6 +185,9 @@ def _webhook_row(board: Board, project: str, now: datetime, period: float) -> Ro
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        began = gh_webhook_service.restart_since(board, project, now)
+        if began is not None:
+            return Row(WEBHOOK, STATE_IDLE, began, f"restarting on new code since {began.astimezone():%H:%M}", period)
         return Row(WEBHOOK, STATE_ABSENT, period=period, detail=f"{path.name} is missing")
     beat = _when(state.get("supervisor"))
     down = sorted(k for k, v in (state.get("children") or {}).items() if v.get("state") != "up")

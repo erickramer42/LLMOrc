@@ -40,6 +40,7 @@ SETTLE = 60
 FLAP_MINUTES = 30
 FLAP_EXITS = 2
 EXIT_LINE = re.compile(r"^(\S+) exit forwarder code (\S+) after (\d+)s")
+RESTART_LINE = re.compile(r"^(\S+) restart: .* changed on disk")
 LISTENER, FORWARDER = "listener", "forwarder"
 WINDOWS = os.name == "nt"
 
@@ -413,6 +414,20 @@ def short_exits(board: Board, project: str, now: datetime, minutes: float = FLAP
         if when and int(hit.group(3)) < STEADY and timedelta(0) <= now - when <= timedelta(minutes=minutes):
             found.append((when, hit.group(2)))
     return found
+
+
+def restart_since(board: Board, project: str, now: datetime) -> Optional[datetime]:
+    """When the supervisor stopped on changed code, if that is the log's last line and the repeating task is still due within REPEAT_MINUTES, else None."""
+    try:
+        lines = [x for x in log_path(board, project).read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
+    except OSError:
+        return None
+    hit = RESTART_LINE.match(lines[-1]) if lines else None
+    try:
+        when = datetime.fromisoformat(hit.group(1)) if hit else None
+    except ValueError:
+        return None
+    return when if when and timedelta(0) <= now - when <= timedelta(minutes=REPEAT_MINUTES) else None
 
 
 def forwarder_flap(board: Board, project: str, now: datetime) -> Optional[str]:

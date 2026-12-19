@@ -12,6 +12,8 @@ from tasks.stop_writes import WritesStopped
 DESIGN = re.compile(r"(?m)^\s*(?:\*\*)?Design intent:(?:\*\*)?\s*\S")
 COLD = re.compile(r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?cold[- ]read(?:\*\*)?:\s*\S")
 TROUBLE = ("conflict", "red", "held")
+FAULTS = ("lost", "failed", "unverified")
+HOLD = "hold"
 
 
 class NotUnarmed(RuntimeError):
@@ -116,10 +118,15 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     if safety or rec["safety"]:
         return _safety(hub, rec, pull, safety)
     if pull["armed"]:
-        return {"state": "merge-ready" if _clear(pull) else "armed", "note": "auto-merge armed"}
+        out = {"state": "merge-ready" if _clear(pull) else "armed", "note": "auto-merge armed"}
+        if cfg.arm == HOLD and rec["state"] == "ready":
+            out["hand_armed"] = True
+        return out
     other = overlapping(pull, others)
     if other:
         return {"state": "held", "note": f"overlap: shares files with #{other}, held until it merges"}
+    if cfg.arm == HOLD:
+        return {"state": "ready", "note": "arm held: check it, then arm it"}
     try:
         hub.arm(pull["number"])
         if not hub.view(pull["number"])["armed"]:
@@ -162,5 +169,7 @@ def report(rec: dict, cfg: Config) -> str:
 
 def update(state_dir, rec: dict, changes: dict) -> dict:
     rec.update({k: v for k, v in changes.items() if k != "trouble"})
+    if rec["state"] in FAULTS:
+        rec["fault"] = rec["state"]
     dispatch_state.write(state_dir, rec)
     return rec

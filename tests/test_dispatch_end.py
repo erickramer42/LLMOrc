@@ -1,6 +1,5 @@
 """The dispatcher's end check, safety check, arming and disarming, fix route, runner and fill, with GitHub, git and the client faked."""
 
-import json
 import sys
 import tempfile
 import unittest
@@ -13,7 +12,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tasks import dispatch, dispatch_end, dispatch_hub, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
-from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
+from tests.dispatch_fakes import result as result_event  # noqa: E402
 
 HEAD = "a" * 40
 BODY = "Design intent: keep it small.\nCold read: reviewer-x, did not write the diff"
@@ -239,10 +239,9 @@ class Runner(unittest.TestCase):
         created = []
 
         def popen(argv, **kw):
-            Path(kw["stdout"].name).write_text(json.dumps({"type": "result", "total_cost_usd": 0.4, "usage": {
-                "input_tokens": 100, "output_tokens": 20}}) + "\n" if result else "", encoding="utf-8")
-            created.append((argv, kw))
-            return SimpleNamespace(pid=555, returncode=code, communicate=lambda data: created.append(data))
+            proc = FakeClient([result_event()] if result else [], code)
+            created.extend([(argv, kw), proc.stdin])
+            return proc
 
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"):
             out = dispatch_run.run_job(self.cfg, mock.Mock(), rec, hub, lambda key, text: self.sent.append(text) or text,
@@ -256,7 +255,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(argv[:2], ["agent", "-p"])
         self.assertTrue(str(kw["cwd"]).endswith("dispatch-x-0"))
         self.assertEqual(kw["env"].get("DEMO_ROLE"), "dispatch1")
-        self.assertTrue(created[1].decode().startswith(dispatch_job.SILENT))
+        self.assertTrue(created[1].data.decode().startswith(dispatch_job.SILENT))
         self.assertEqual((out["state"], out["pr"], out["tokens"], out["cost"]), ("draft", 7, 120, 0.4))
         self.assertEqual(self.sent, ["x #7 draft"])
         self.assertEqual(self.fills, [1])
@@ -335,8 +334,9 @@ class Fill(unittest.TestCase):
         dispatch_state.write(self.cfg.state_dir, rec)
         lines = []
         dispatch.status(self.cfg, lines.append, alive=lambda pid: False)
-        self.assertEqual(len(lines), 1)
+        self.assertEqual(len(lines), 2)
         self.assertRegex(lines[0], r"^one task0 lost - \d+m$")
+        self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0")
 
 
 class Events(unittest.TestCase):
