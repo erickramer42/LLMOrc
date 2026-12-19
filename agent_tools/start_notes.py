@@ -145,3 +145,27 @@ def check(text: str, root: Path, trunk: str, states: Optional[dict], prefixes: t
         done.pulls = len(checked)
     done.unchecked = len({int(n) for n in PR_REF.findall(text)}) - done.pulls
     return stale, done
+
+
+def _worktrees(root: Path) -> list:
+    out, paths = _git(root, ["worktree", "list", "--porcelain"]).stdout.splitlines(), []
+    paths = [Path(line.removeprefix("worktree ")) for line in out if line.startswith("worktree ")]
+    return paths[1:]
+
+
+def _named(text: str, name: str) -> bool:
+    return re.search(rf"(?<![\w/.-]){re.escape(name)}(?![\w-])", text.replace("\\", "/")) is not None
+
+
+def unnamed(text: str, root: Path, trunk: str) -> list:
+    """A Stale for each linked worktree and each local or origin branch not merged into the trunk that the text does not name."""
+    missing = []
+    for path in _worktrees(root):
+        if not (_named(text, path.name) or _named(text, path.as_posix())):
+            missing.append(Stale("worktree", path.as_posix(), "open and not named in the notes", f"name {path.name} in the notes or git worktree remove it"))
+    heads = _git(root, ["for-each-ref", "--no-merged", trunk, "--format=%(refname)", "refs/heads", "refs/remotes/origin"]).stdout.split()
+    names = _unique(r.removeprefix("refs/heads/").removeprefix("refs/remotes/origin/") for r in heads)
+    for name in names:
+        if name not in (trunk.removeprefix("origin/"), "HEAD") and not _named(text, name):
+            missing.append(Stale("branch", name, "not landed on " + trunk + " and not named in the notes", f"name {name} in the notes or land/delete it"))
+    return missing

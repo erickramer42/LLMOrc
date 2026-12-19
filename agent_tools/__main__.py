@@ -16,6 +16,7 @@ sys.path.insert(0, str(_PACKAGE.parent))
 from agent_tools import (  # noqa: E402
     VERSION,
     affected,
+    blast_radius,
     build_log,
     ci,
     ci_cost,
@@ -829,6 +830,7 @@ def precheck_command(args) -> int:
                                       generated=generated, checks=section.get("checks"))
             results += extra(repo, spec, results) if extra else []
             results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
+            results += _blast_radius(repo, spec, proj)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)
         return 2
@@ -837,6 +839,18 @@ def precheck_command(args) -> int:
         return _json({"repo": shown} | precheck.as_json(results), status)
     print("\n".join([f"repo: {shown}"] + precheck.describe(results)))
     return status
+
+
+def _blast_radius(repo: str, spec: str, proj) -> list:
+    if proj is None:
+        return []
+    try:
+        base, head, _ = precheck.resolve_range(precheck.run_process, repo, spec)
+        found = blast_radius.block(proj.name, precheck.changed_files(precheck.run_process, repo, base, head),
+                                   precheck.Result)
+    except precheck.PrecheckError:
+        return []
+    return [found] if found else []
 
 
 def _print_unless_closed(text: str, status: int) -> int:

@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import start, start_notes  # noqa: E402
+from agent_tools import cli_lanes, start, start_notes  # noqa: E402
 
 
 def git(cwd, *args) -> str:
@@ -170,6 +170,39 @@ class ClaimTest(Repo):
         self.assertFalse((linked / "notes.md").exists())
         report = start.build(linked, fetch=False, gh=gh_says({}))
         self.assertEqual([s.claim for s in report.stale], ["ffffff1"])
+
+
+class PauseTest(Repo):
+    def test_each_unnamed_worktree_and_unlanded_branch_prints_one_line_and_a_clean_notes_prints_none(self):
+        git(self.root, "worktree", "add", "-q", "-b", "feat/open-one", str(self.root.parent / "wt-one"), "main")
+        git(self.root, "branch", "fix/stray", "main")
+        Path(self.root.parent, "wt-one", "b.txt").write_text("b", encoding="utf-8")
+        git(self.root.parent / "wt-one", "add", "b.txt")
+        git(self.root.parent / "wt-one", "commit", "-qm", "b")
+        git(self.root, "branch", "fix/landed", "main")
+        self.notes("nothing here")
+        lines = start.pause(self.root, fetch=False)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(any(row.startswith("worktree ") and "wt-one" in row and "git worktree remove" in row for row in lines))
+        self.assertTrue(any(row.startswith("branch feat/open-one") and "land/delete it" in row for row in lines))
+        self.notes("worktree wt-one on feat/open-one; fix/stray is parked")
+        self.assertEqual(start.pause(self.root, fetch=False), [])
+
+    def test_the_cli_exits_one_with_lines_and_zero_silent_and_a_missing_config_exits_two(self):
+        git(self.root, "worktree", "add", "-q", "-b", "feat/x", str(self.root.parent / "wt-x"), "main")
+        git(self.root.parent / "wt-x", "commit", "--allow-empty", "-qm", "e")
+        args = SimpleNamespace(pause=True, project=None, no_fetch=True, json=False)
+        for text, code in (("none", 1), ("wt-x feat/x", 0)):
+            self.notes(text)
+            out, cwd = io.StringIO(), os.getcwd()
+            os.chdir(self.root)
+            self.addCleanup(os.chdir, cwd)
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cli_lanes.start_command(args), code)
+            self.assertEqual(bool(out.getvalue()), bool(code))
+        (self.root / ".agent_tools" / "start.json").unlink()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cli_lanes.start_command(args), 2)
 
 
 class ConfigTest(unittest.TestCase):

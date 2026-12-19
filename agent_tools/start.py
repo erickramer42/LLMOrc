@@ -313,3 +313,26 @@ def as_json(report: Report) -> dict:
             if report.notes else None,
             "smoke": report.smoke.__dict__ if report.smoke else None, "health": report.health, "health_more": report.health_more,
             "problems": [p.__dict__ for p in report.problems]}
+
+
+def pause(cwd: Path, name: Optional[str] = None, fetch: bool = True) -> list:
+    """One line per open worktree or unlanded branch the notes section does not name; raises StartError without a notes config."""
+    root_guess = _out(cwd, "rev-parse", "--show-toplevel")
+    if not root_guess:
+        raise StartError(f"{cwd} is not in a git repository: cd into the repository or its worktree")
+    root = Path(root_guess)
+    cfg = config(root, _project(root, name))
+    if "notes" not in cfg:
+        raise StartError("no start.notes in the start config: set start.notes and start.section so there are notes to check")
+    if fetch:
+        _git(root, "fetch", "--quiet", "origin", timeout=FETCH_SECONDS)
+    trunk = _trunk(root, cfg)
+    main = Path(_main_checkout(root))
+    path = next((r / cfg["notes"] for r in (root, main) if (r / cfg["notes"]).is_file()), root / cfg["notes"])
+    try:
+        body = start_notes.section(path.read_text(encoding="utf-8"), cfg["section"])
+    except OSError as exc:
+        raise StartError(f"{cfg['notes']} cannot be read: {exc.strerror or exc}") from None
+    if body is None:
+        raise StartError(f"{cfg['notes']} has no section starting {cfg['section']!r}: add it, or fix start.section")
+    return [f"{s.kind} {s.claim}: {s.why} | fix: {s.fix}" for s in start_notes.unnamed(body, root, trunk)]
