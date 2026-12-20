@@ -6,9 +6,9 @@ import random
 from pathlib import Path
 from typing import Dict, List
 
-from debate import text_sha256
 from eval_harness.common import read_input
 from eval_harness.corpus import MANIFEST_V2, REPO_ROOT, load_manifest
+from llmorch.debate import text_sha256
 
 VERDICTS = REPO_ROOT / "eval_harness" / "corpus_v2_m51_verdicts.json"
 SEED = 52

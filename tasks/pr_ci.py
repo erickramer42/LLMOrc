@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import infra_rerun, lane_route, pr_notify, pr_service
+from tasks import flake_rerun, infra_rerun, lane_route, pr_notify, pr_service
 from tasks.board import STAMP, Board, TaskError
 from tasks.lane_route import LaneOf
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
@@ -321,7 +321,8 @@ def send_copies(fallback: Optional[Path], copies: List[str]) -> Tuple[List[str],
 
 def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], now: datetime,
             reran: "infra_rerun.Reran", told: Optional[Dict[str, int]] = None,
-            pending: Optional[Dict[int, str]] = None) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
+            pending: Optional[Dict[int, str]] = None,
+            flake: Optional["flake_rerun.Flake"] = None) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
     """Each waiter kept, each (waiter, text) to send and each line to log. A
     failed run whose jobs were all canceled is told once as not judged and
     waited on; as an attempt of a rerun it is red. A told key is added to told
@@ -339,7 +340,7 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             keep.append(w)
             continue
         if verdict == RED and (infra_rerun.waiting(reran, chosen)
-                               or infra_rerun.try_rerun(gh, reran, chosen, now)):
+                               or infra_rerun.try_rerun(gh, reran, chosen, now, flake)):
             keep.append(w)
             continue
         try:
@@ -406,7 +407,8 @@ def poll(board: Board, project: str, github: Callable[[], GitHub],
         reran = infra_rerun.Reran(_file(board, project, "reran.json"), state.get("reran"))
         told = {str(k): 1 for k in (state.get("told") or [])}
         told_now: Dict[int, str] = {}
-        keep, outbox, settled = _settle(gh, waiters, branches, now(), reran, told, told_now)
+        flake = flake_rerun.for_project(board, project, lambda: gh, send_texts) if waiters else None
+        keep, outbox, settled = _settle(gh, waiters, branches, now(), reran, told, told_now, flake=flake)
         made: List[str] = []
         sent, unsent, why = deliver(outbox, fallback, made, lane_route.inbox_of(board, project))
         copies, copy_why = send_copies(fallback, pending + made)

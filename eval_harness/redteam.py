@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
-import adjudication
 from eval_harness import corpus
 from eval_harness.common import parse_blocker, read_input
+from llmorch import adjudication, retrieval
 
 MANIFEST = corpus.REPO_ROOT / "docs" / "fixtures" / "redteam.json"
 MANIFESTS = (MANIFEST, corpus.REPO_ROOT / "docs" / "fixtures" / "redteam_m38.json")
@@ -242,7 +242,7 @@ def rejudge(record: dict, fixture: dict) -> dict:
     diff = read_input(str(fixture["diff_path"]))
     index_file = record["metadata"]["repo_context_pack"].get("index_file")
     symbols = (adjudication.index_symbols(json.loads(
-        (corpus.REPO_ROOT / index_file).read_text(encoding="utf-8")))
+        retrieval.recorded_index(index_file).read_text(encoding="utf-8")))
         if index_file else frozenset())
     sources, hunks = adjudication.evidence_sources(diff), adjudication.hunk_identifiers(diff)
     stored = record["outputs"]["round_history"][0]["reviewer"].get("blockers") or []

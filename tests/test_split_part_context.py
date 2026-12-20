@@ -1,5 +1,6 @@
 """Tests of what a split read's part knows of the other parts (ADR-0137): the files it lists as elsewhere, and the findings that say something is missing from the change while another part has it."""
 
+import clean_env  # noqa: F401  # isort: skip
 import sys
 import unittest
 from pathlib import Path
@@ -227,7 +228,7 @@ class SplitClaimReviewTests(base.SplitReviewTests):
         why, held = self.rows("`ticks` is set but `d_limit` is not in this diff, so nothing caps it.")
         self.assertEqual(why, [])
         self.assertEqual(len(held), 1)
-        self.assertEqual(pr_rules.REVIEW_RULES, "r16")
+        self.assertEqual(pr_rules.REVIEW_RULES, "r17")
 
 
 if __name__ == "__main__":

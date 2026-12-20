@@ -26,11 +26,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-import debate
-from agent_client import JSON_CORRECTION, SCHEMA_PREFIX, schema_correction, send_once
-from config import MODELS
 from eval_harness.common import load_records, read_input
-from gpu_run import live_run
+from llmorch import debate
+from llmorch.agent_client import JSON_CORRECTION, SCHEMA_PREFIX, schema_correction, send_once
+from llmorch.config import MODELS
+from llmorch.gpu_run import live_run
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BRIDGE_DIFF = REPO_ROOT / "docs/fixtures/qttune_bridge_refactor.diff"

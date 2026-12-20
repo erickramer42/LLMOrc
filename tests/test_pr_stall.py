@@ -1,5 +1,6 @@
 """Tests of the pr-watch stall check: running marker and step stamp, its states, one rerun per stall or silent pass."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

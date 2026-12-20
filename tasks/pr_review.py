@@ -14,6 +14,7 @@ from tasks import (
     pr_answers,
     pr_carry,
     pr_escalate,
+    pr_groups,
     pr_hand_check,
     pr_intent,
     pr_moves,
@@ -387,13 +388,17 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     record.update(pr_settled.carried(board, proj.github, number, head))
     replies = _author_replies(gh, number, pull, records, head)
     record.update(pr_answers.answered(proj, records, replies, head))
-    sides = pr_pair.sides(board, proj, records, record, changed, pull["labels"], pair)
     read_lines, read_files = _read_size(proj, record, lines, files)
     over = read_lines > kinds.MAX_DIFF_LINES or read_files > kinds.MAX_DIFF_FILES
     cut = pr_moves.plan(proj, record.get("delta_from", base), head) if over else None
+    grouped = None
+    if over and not cut and not record.get("earlier_findings"):
+        grouped = pr_groups.plan(proj, record.get("delta_from", base), head)
+    sides = None if grouped else pr_pair.sides(board, proj, records, record, changed,
+                                               pull["labels"], pair)
     record["route"] = pr_route.route(board, proj, text, changed, lines, files, pull["labels"],
-                                     sides, read=not over or bool(cut))
-    if over and not cut:
+                                     sides, read=not over or bool(cut or grouped))
+    if over and not (cut or grouped):
         body = (f"Not reviewed: {read_lines} changed lines in {read_files} files, over the review cap of "
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "
                 "Split the change to get a review.")
@@ -403,12 +408,16 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         try:
             payload = {"base": record.get("delta_from", base),
                        "files": pr_settled.rule_files(proj, record),
-                       "question": pr_intent.question(QUESTION, number, record.get("design_intent")),
+                       "question": pr_intent.question(QUESTION, number, record.get("design_intent"),
+                                                      pr_intent.decided(proj, record)),
                        "earlier": record.get("earlier_findings") or [],
                        **_delta_replies(proj, records, record, replies),
                        **_unread_first(board, proj, records, record, changed),
                        **({"moves": cut["payload"]} if cut else {})}
-            if sides:
+            if grouped:
+                out, record["group_tasks"] = _post_groups(board, project, number, head, payload,
+                                                          grouped["groups"])
+            elif sides:
                 out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
                                         sides, caller=f"pr-{number}")
                 out, record["pair_task"] = out["tasks"][0], out["tasks"][1]["task_id"]
@@ -420,8 +429,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
                 proj.remove_worktree(made, head)
             raise
         record["task_id"] = out["task_id"]
-        if cut:
-            record["moves"] = cut["record"]
+        if cut or grouped:
+            record["moves"] = (cut or grouped)["record"]
         if made:
             record["worktree"] = str(made)
         record.update(_tribunal_shadow(board, proj, number, record, old))
@@ -430,6 +439,22 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _post_groups(board: Board, project: str, number: int, head: str, payload: dict,
+                 groups: List[dict]) -> Tuple[dict, List[str]]:
+    """Posts each group of a read in groups (pr_groups.plan) as a task; the first and the
+    others' ids. A group the board refuses withdraws those made, so no group reads alone."""
+    made: List[dict] = []
+    try:
+        for each in pr_groups.payloads(payload, groups):
+            made.append(board.submit(kinds.LARGE_DIFF_READ, project, head, each,
+                                     caller=f"pr-{number}"))
+    except TaskError:
+        for out in made:
+            board.withdraw(out["task_id"], "another group of its read was refused")
+        raise
+    return made[0], [out["task_id"] for out in made[1:]]
 
 
 def _read_size(proj: Project, record: dict, lines: int, files: int) -> Tuple[int, int]:
@@ -447,13 +472,15 @@ def _read_size(proj: Project, record: dict, lines: int, files: int) -> Tuple[int
 def _unread_first(board: Board, proj: Project, records: List[dict], record: dict,
                   changed: List[str]) -> dict:
     """A full read's first files: those no earlier read of the pull request read
-    in full, so each push's read covers what the last ones left (ADR-0093)."""
+    in full, so each push's read covers what the last ones left (ADR-0093); none
+    over the kind's file cap, where the read is a cut or groups and reads them all."""
     if record["read"] != "full":
         return {}
     seen = pr_rules.covered(board, proj, records, record["head"],
                             lambda r: pr_pair.view(board, proj, r))
     first = [p for p in changed if p not in seen]
-    return {"first": first} if first and len(first) < len(changed) else {}
+    return {"first": first} if first and len(first) < len(changed) \
+        and len(first) <= kinds.MAX_DIFF_FILES else {}
 
 
 def _tribunal_shadow(board: Board, proj: Project, number: int, record: dict,
@@ -563,6 +590,8 @@ def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
              "created_utc": record["created_utc"], "replaced_utc": _now()}
     if record.get("pair_task"):
         entry["pair_task"] = record["pair_task"]
+    if record.get("group_tasks"):
+        entry["group_tasks"] = record["group_tasks"]
     return earlier + [entry]
 
 
@@ -572,10 +601,10 @@ def _replaced(board: Board, old: dict, record: dict, earlier: List[dict]) -> Non
     record["earlier_reads"] = earlier
     if old.get("worktree") and not old.get("worktree_removed_utc") and "worktree" not in record:
         record["worktree"] = old["worktree"]
-    other = old.get("pair_task")
-    if other and board.peek(other)["state"] in (OPEN, CLAIMED):
-        board.withdraw(other, f"read {old['task_id']} was {earlier[-1]['state']}; "
-                              f"{record['task_id']} replaces it")
+    for other in filter(None, [old.get("pair_task"), *(old.get("group_tasks") or [])]):
+        if board.peek(other)["state"] in (OPEN, CLAIMED):
+            board.withdraw(other, f"read {old['task_id']} was {earlier[-1]['state']}; "
+                                  f"{record['task_id']} replaces it")
 
 
 def _checkout(proj: Project, number: int, head: str) -> Optional[Path]:
@@ -602,7 +631,8 @@ def prune_worktrees(board: Board, proj: Project) -> List[str]:
             continue
         try:
             tree = record.get("worktree") or next(filter(None, (
-                board.claim_worktree(t) for t in (record.get("task_id"), record.get("pair_task"))
+                board.claim_worktree(t) for t in (record.get("task_id"), record.get("pair_task"),
+                                                   *(record.get("group_tasks") or []))
                 if t)), None)
             state = pr_pair.state(board, record) if record.get("task_id") else None
         except TaskError:

@@ -65,7 +65,9 @@ approves only under that rule.
   TEXT]` records the hand check of a full commit id under the records' `pr_reviews/` as
   `<repo>_pr<n>_<head12>.hand_check.json`: the body and each blocker left open. Before any watch the script calls back
   when there is no record at the checked head, the record leaves a blocker open, a blocker `pr-watch` holds there is not
-  refuted by hand (ADR-0013), or the body file is not its body. The approval's body is the recorded body with no line
+  refuted by hand (ADR-0013), or the body file is not its body. `pr-hand-check` itself refuses while a held blocker has no confirm or
+  refute row, unless `--unsettled N` names it; the message gives each one's finding, file, quote and the
+  `pr-hand-check-blocker` command. The approval's body is the recorded body with no line
   added; its record keeps the passed checks and the rule's commit under `approved_at_green`.
 - **The checked head only.** A head that moved, a clean merge of main included, calls back with the delta to check by
   hand, to record with `pr-hand-check` before a new launch. A `safety` or `abi` label neither blocks nor allows an
@@ -127,6 +129,16 @@ main is also told to the project's session.
   (id to attempt, the newest 200, claimed under `<name>.reran.json.lock` before GitHub is asked), that `pr_ci`,
   `main_ci` and the line hook all read and claim, so a run one of them reran is never rerun by another; a lock or write
   that fails is no rerun. An older `reran` in `<name>.ci_runs.json` or `<name>.main_ci.json` is read into it once.
+- **One flaky-case rerun** (2026-12-19). A project whose `coordination` block has `safety_globs` and a `notify.inbox_file`
+  also reruns once a red run whose failed jobs are all real and name failed ctest cases (`tasks/flake_rerun.py`), when
+  agent_tools `flake-history` shows each case intermittent on main (a red followed by a pass in the last 20 commits). The
+  rerun is the same claim, the same record and the same `stop_writes` guard, so a head is rerun at most once; a pass after
+  it is no blocker, and a fail after it reads `after one infra rerun` and is told. It is never made when a changed file
+  matches a safety glob (the pull request's files, or the commit's on main), when the files cannot be listed, when a job is
+  not real or names no case, when more than five cases failed, or when the run was canceled. The rerun is never silent: once it has started, one
+  `flake task:` line goes to the project's inbox naming the cases, the run, each case's first red commit and run in
+  `flake-history`, and a drafted `scripts/known-flakes.txt` line expiring in 7 days. The line goes in that task, not into
+  the project's repository, which only its own lane changes.
 - **Lane results are copied.** Each waiter's `CI <run ids> <branch>@<sha12>: ...` result (ADR-0013) that its own session
   took is also sent to the project's inbox as `for <inbox file name>: <result>`, unless that session is the project's
   inbox. A copy no pipe takes stays in `<name>.ci_runs.json` (the newest 50) and is retried on every pass.

@@ -16,7 +16,7 @@ import hashlib
 import re
 from typing import Dict, List, Optional, Tuple
 
-from adjudication import normalize_repro
+from llmorch.adjudication import normalize_repro
 
 MAX_FINDINGS = 100
 MAX_FILES = 50  # files a submitter adds beyond the findings' own
@@ -507,7 +507,8 @@ def _moves(value) -> dict:
     if ok:
         ok = all(isinstance(path, str) and isinstance(spec, dict)
                  and isinstance(spec.get("header"), bool) and spans(spec.get("old"))
-                 and spans(spec.get("new")) for path, spec in value["files"].items())
+                 and spans(spec.get("new")) and spans(spec.get("quiet", []))
+                 for path, spec in value["files"].items())
         ok = ok and all(isinstance(b, dict) and all(isinstance(b.get(k), str)
                                                     for k in ("from", "to"))
                         and isinstance(b.get("lines"), int) for b in value["blocks"])

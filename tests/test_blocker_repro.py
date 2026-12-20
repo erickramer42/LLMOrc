@@ -1,5 +1,6 @@
 """Tests of a blocker's repro (ADR-0105): its shape, the instruction that asks for it, and that no judge check, text or verdict reads it; no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import hashlib
 import sys
 import unittest
@@ -10,7 +11,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import adjudication  # noqa: E402
+from llmorch import adjudication  # noqa: E402
 from tasks import kinds  # noqa: E402
 
 REPRO = {"command": "python -m unittest tests.test_tick", "cwd": "core"}

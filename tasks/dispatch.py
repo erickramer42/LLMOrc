@@ -1,7 +1,6 @@
 """`python -m tasks dispatch`: plan, fill, status, job and fix for a project's queued roadmap items."""
 
 import argparse
-import re
 import subprocess
 import sys
 from datetime import datetime
@@ -14,14 +13,14 @@ from tasks import (
     dispatch_env,
     dispatch_job,
     dispatch_queue,
+    dispatch_retry,
     dispatch_run,
     dispatch_state,
-    pr_notify,
     stop_writes,
 )
-from tasks.board import Board
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
+from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
 ACTIONS = ("plan", "fill", "status", "job", "fix")
@@ -41,14 +40,6 @@ def lines_of(cfg: Config) -> List[str]:
     return followups.items(followups.roadmap_text(fcfg), fcfg)
 
 
-def notifier(cfg: Config, board: Optional[Board] = None) -> dispatch_run.Notify:
-    board = board or Board()
-
-    def send(key: str, text: str) -> str:
-        return pr_notify.note(board, cfg.project, key, text)
-    return send
-
-
 def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float]) -> List[dispatch_queue.Entry]:
     items, problems = dispatch_queue.parse(lines_of(cfg))
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
@@ -65,11 +56,6 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float])
     return entries
 
 
-def _lane_number(records: List[dict]) -> int:
-    used = {r.get("lane") for r in records if r["state"] == "running"}
-    return next(n for n in range(1, 1000) if f"{n}" not in {re.sub(r"\D", "", x or "") for x in used})
-
-
 def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.Popen,
          run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb, hub: Optional[Hub] = None,
          notify: Optional[dispatch_run.Notify] = None) -> int:
@@ -82,7 +68,11 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         records = dispatch_state.read_all(cfg.state_dir)
         for lost in dispatch_state.reap_lost(cfg.state_dir, records):
             say(f"{lost['item']} lost: its runner died; the worktree and branch are kept")
+            if notify and not dry:
+                notify(f"dispatch:{lost['item']}:{lost['round']}:lost", f"{lost['item']} lost: its runner died; the worktree and branch are kept")
         sweep(cfg, records, hub, notify, say, run)
+        if not dry:
+            dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run)
         entries = show_plan(cfg, records, say, free())
         ready = [e for e in entries if e.blocker is None]
         if not ready:
@@ -114,7 +104,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
 
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict]) -> dict:
     rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area)
-    rec["lane"] = f"{cfg.lane_name}{_lane_number(records)}"
+    rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     return rec
 
 
@@ -152,8 +142,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid) ->
         age = now - datetime.fromisoformat(r["started"])
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
             f"{int(age.total_seconds() // 60)}m")
-    if not records:
-        say("no jobs")
+    say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
 
 
 def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen=subprocess.Popen) -> int:
@@ -161,7 +150,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     hub = hub or Hub(cfg.github)
     notify = notify or notifier(cfg)
     records = dispatch_state.read_all(cfg.state_dir)
-    rec = dispatch_state.for_pr(records, number)
+    rec = dispatch_state.for_pr(records, number) or _unverified_task(hub, records, number)
     if rec is None:
         say(f"#{number} is not a dispatcher job's pull request")
         return 1
@@ -169,6 +158,9 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         say(f"#{number}: its job is still running")
         return 0
     others = _others(hub, records, rec)
+    if rec["state"] == "unverified":
+        say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
+        return 0
     changes = dispatch_end.handle(cfg, hub, rec, others)
     problem = changes.get("trouble")
     if problem:
@@ -184,6 +176,19 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     else:
         say(f"#{number}: nothing to do")
     return 0
+
+
+def _unverified_task(hub: Hub, records: List[dict], number: int) -> Optional[dict]:
+    """The unverified task job with no pull request on record whose branch has this pull request on GitHub."""
+    for rec in records:
+        if rec["state"] == "unverified" and not rec.get("pr"):
+            try:
+                if number in hub.for_branch(rec["branch"]):
+                    rec["pr"] = number
+                    return rec
+            except HubError:
+                continue
+    return None
 
 
 def _others(hub: Hub, records: List[dict], rec: dict) -> list:

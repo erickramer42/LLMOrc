@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = re.compile(r"^ruff==(\S+)", re.M)
-INSTALL = "pip install -r requirements-dev.txt"
+PIN = re.compile(r'"ruff==([^"\s]+)"')
+INSTALL = "pip install .[dev]"
 
 
 def pinned(text):
@@ -52,7 +52,7 @@ def main():
     files = staged_python(out)
     if not files:
         return 0
-    want = pinned((ROOT / "requirements-dev.txt").read_text(encoding="utf-8"))
+    want = pinned((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     rc, msg = check(files, installed_version(), want, run_ruff)
     if msg:
         print(msg, file=sys.stderr)

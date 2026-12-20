@@ -1,5 +1,6 @@
 """Tests of the GPU quiet-window guard and the unload of a live run's models (ADR-0088); no model, no network, a temp tree and a fake process list."""
 
+import clean_env  # noqa: F401  # isort: skip
 import os
 import sys
 import tempfile
@@ -16,10 +17,8 @@ for p in (TESTS.parent, TESTS):
 
 import requests  # noqa: E402
 
-import agent_client  # noqa: E402
-import gpu_guard  # noqa: E402
-import gpu_run  # noqa: E402
 from eval_harness import raw_call  # noqa: E402
+from llmorch import agent_client, gpu_guard, gpu_run  # noqa: E402
 from support import FakeResp, NoSleep  # noqa: E402
 
 SPEC = {"night": ["23:00", "04:00"], "quiet_seconds": 120, "max_run_minutes": 30,

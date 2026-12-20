@@ -1,5 +1,6 @@
 """Tests of the repro runner (ADR-0105): the allowlist, the throwaway worktree, the five statuses, the environment and the GPU rule for builds; real git and real child processes, no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import json
 import os
@@ -15,7 +16,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import gpu_guard  # noqa: E402
+from llmorch import gpu_guard  # noqa: E402
 from tasks import projects, repro_runner  # noqa: E402
 from tasks.projects import ProjectError, ReproRule  # noqa: E402
 

@@ -1,5 +1,6 @@
 """The zero-writes switch (ADR-0103): the file semantics, every write site refusing with the switch on, and a grep that every write call in the code is guarded."""
 
+import clean_env  # noqa: F401  # isort: skip
 import ast
 import json
 import os
@@ -208,6 +209,7 @@ class WriteSites(Switch):
         with mock.patch.object(pr_watch.pr_review, "github_project"), mock.patch.object(pr_watch, "holds", return_value={}), \
                 mock.patch.object(pr_watch, "_step", side_effect=stop_writes.WritesStopped("review refused: x")), \
                 mock.patch.object(pr_watch, "_withdraw_ended", return_value=[]), mock.patch.object(pr_watch, "shadows"), \
+                mock.patch.object(pr_watch, "_merged_told", return_value=[]), \
                 mock.patch.object(pr_watch, "repros", return_value=[]), \
                 mock.patch.object(pr_watch.pr_review, "prune_worktrees", return_value=[]), \
                 mock.patch.object(pr_watch.pr_settle, "prune", return_value=[]):

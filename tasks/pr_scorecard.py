@@ -281,9 +281,8 @@ def _escapes(board: Board, project: str, records: List[dict], tasks: List[dict],
             **pr_escapes.summarize(found, marks)}
 
 
-def scorecard(board: Board, project: str, since: Optional[date] = None, ref: str = MAIN_REF,
-              labels: Optional[Path] = None) -> dict:
-    """Every figure of the scorecard for the project's pull requests since a local date."""
+def inputs(board: Board, project: str) -> Tuple[str, Optional[str], List[dict], List[dict]]:
+    """The project's github repository, pool worker prefix, board tasks and stored review records."""
     try:
         repo = load_project(project, board.projects_file).github
     except ProjectError as exc:
@@ -294,9 +293,14 @@ def scorecard(board: Board, project: str, since: Optional[date] = None, ref: str
         prefix = pool_budget.pool_spec(board, project).prefix
     except ProjectError:
         prefix = None
+    return repo, prefix, board_tasks(board, project), [rec for _, rec in pr_records(board, repo)]
+
+
+def scorecard(board: Board, project: str, since: Optional[date] = None, ref: str = MAIN_REF,
+              labels: Optional[Path] = None) -> dict:
+    """Every figure of the scorecard for the project's pull requests since a local date."""
+    repo, prefix, tasks, records = inputs(board, project)
     start = datetime.combine(since, time.min).astimezone(timezone.utc) if since else None
-    tasks = board_tasks(board, project)
-    records = [rec for _, rec in pr_records(board, repo)]
     reviews = [r for r in posted(records) if start is None or utc(r["posted_utc"]) >= start]
     live = [t for t in tasks if start is None or utc(t["created_utc"]) >= start]
     done = [t for t in live if t["state"] == "done" and not CALLER.fullmatch(t["caller"]).group(1)]

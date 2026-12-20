@@ -1,10 +1,12 @@
 """agent_tools tidy on real git repositories and a fake gh: root clutter, idle worktrees, expired out files, and the refusals."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import unittest
@@ -225,6 +227,73 @@ class WorktreeTests(TidyCase):
         self.assertEqual(failed, 0)
         self.assertFalse(folder.exists())
         self.assertNotIn("feat/merged", git(self.root, "branch", "--format=%(refname:short)"))
+
+
+class OrphanTests(TidyCase):
+    def link(self, where: Path, target: Path) -> Path:
+        target.mkdir(parents=True, exist_ok=True)
+        try:
+            os.symlink(target, where, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                raise
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(where), str(target)], check=True, capture_output=True)
+        return where
+
+    def orphan(self, name: str, days: float = 30) -> tuple[Path, Path]:
+        folder = self.root / ".claude" / "worktrees" / name
+        folder.mkdir(parents=True)
+        build = self.dir / "builds" / name
+        put(build / "obj.o", days)
+        self.link(folder / "build", build)
+        age(folder, days)
+        return folder, build
+
+    def test_an_old_orphan_goes_with_its_build_tree_and_a_link_is_never_followed(self):
+        folder, build = self.orphan("vt-gone")
+        answer = self.plan()
+        self.assertIn("with 1 build tree", self.acts(answer)["vt-gone"])
+        self.assertTrue(folder.exists())
+        done, failed = tidy.tidy_orphans.apply(answer, self.gh)
+        self.assertEqual(failed, 0)
+        self.assertFalse(folder.exists())
+        self.assertFalse(build.exists())
+        self.assertIn("removed orphan vt-gone and 1 build tree", done)
+
+    def test_a_listed_worktree_a_young_orphan_and_a_folder_with_real_files_stay(self):
+        listed = self.root / ".claude" / "worktrees" / "vt-listed"
+        git(self.root, "worktree", "add", "-q", "-b", "feat/listed", str(listed), "main")
+        young, young_build = self.orphan("vt-young", 1)
+        real, real_build = self.orphan("vt-real")
+        (real / "src").mkdir()
+        answer = self.plan()
+        kept = self.kept(answer)
+        self.assertNotIn("vt-listed", self.acts(answer))
+        self.assertIn("under 7", kept["vt-young"])
+        self.assertIn("holds the real folder src", kept["vt-real"])
+        tidy.tidy_orphans.apply(answer, self.gh)
+        self.assertTrue(listed.exists() and young.exists() and real.exists())
+        self.assertTrue(young_build.exists() and real_build.exists())
+
+    def test_a_loose_file_follows_the_same_age_rule_and_apply_names_both_counts(self):
+        old = put(self.root / ".claude" / "worktrees" / "vt-old.log", 30)
+        new = put(self.root / ".claude" / "worktrees" / "vt-new.log", 1)
+        answer = self.plan()
+        self.assertEqual(set(self.acts(answer)), {"vt-old.log"})
+        self.assertIn("1 loose worktree files", tidy.describe(answer)[0])
+        tidy.tidy_orphans.apply(answer, self.gh)
+        self.assertEqual((old.exists(), new.exists()), (False, True))
+
+    def test_apply_reads_the_worktree_list_again_and_stop_writes_refuses(self):
+        folder, build = self.orphan("vt-late")
+        answer = self.plan()
+        with mock.patch("agent_tools.tidy_orphans.registered", return_value=[str(folder)]):
+            done, _ = tidy.tidy_orphans.apply(answer, self.gh)
+        self.assertIn("git lists it as a worktree now", done[0])
+        self.assertTrue(folder.exists() and build.exists())
+        (self.records / "STOP_WRITES").write_text("", encoding="utf-8")
+        with mock.patch("tasks.stop_writes._append"), self.assertRaises(stop_writes.WritesStopped):
+            tidy.tidy_orphans.apply(answer, self.gh)
 
 
 class StopWritesTests(TidyCase):

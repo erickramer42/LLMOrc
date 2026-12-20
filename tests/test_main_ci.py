@@ -1,5 +1,6 @@
 """Tests of main's red streaks (ADR-0082): one line when main turns red naming the merge, one when it is green again, and pr-actions' label for a red main shares."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import hashlib
 import io
@@ -55,6 +56,7 @@ class FakeGh:
         self.reruns, self.rerun_refused = [], False
         self.open_pulls = []
         self.strict, self.not_ready = False, 0
+        self.sha_runs = []
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
         self.calls.append(list(args))
@@ -62,6 +64,8 @@ class FakeGh:
         if "/jobs?" in path:
             jobs = self.jobs[int(path.split("/runs/")[1].split("/")[0])]
             return self.ok(json.dumps({"total_count": len(jobs), "jobs": jobs}))
+        if "actions/runs?head_sha=" in path:
+            return self.ok(json.dumps({"total_count": len(self.sha_runs), "workflow_runs": self.sha_runs}))
         if path.endswith("/rerun-failed-jobs"):
             if self.rerun_refused:
                 return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: HTTP 403")

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -34,6 +35,12 @@ def load(ns: argparse.Namespace) -> CoordinationRule:
                            f"{projects_file(ns).name} (lane_prefix, coordinator, state_dir) or uninstall "
                            "the hooks with python plugin hooks <repo> --uninstall --apply")
     return project.coordination
+
+
+def start_name(message: str, rule: CoordinationRule) -> Optional[str]:
+    """The lane a message starts ("You are lane2 ..."), or None for any other message."""
+    found = re.match(rf"\s*You are ({re.escape(rule.lane_prefix)}-?\d+)\b", message)
+    return found.group(1).replace("-", "") if found else None
 
 
 def tool_input(data: dict) -> dict:

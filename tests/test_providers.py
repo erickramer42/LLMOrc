@@ -1,5 +1,6 @@
 """The provider contract (ADR-0008): same results, failures and telemetry from every backend."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import tempfile
@@ -9,10 +10,9 @@ from unittest import mock
 
 import requests
 
-import agent_client
-import debate
-from agent_client import SCHEMA_PREFIX, call_agent, provider_for
-from config import NUM_CTX, NUM_PREDICT
+from llmorch import agent_client, debate
+from llmorch.agent_client import SCHEMA_PREFIX, call_agent, provider_for
+from llmorch.config import NUM_CTX, NUM_PREDICT
 from support import QUOTED_DIFF, REVIEWER_CLEAN, FakeResp, HttpErrorResp, NoSleep
 
 

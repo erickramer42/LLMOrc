@@ -1,3 +1,4 @@
+import clean_env  # noqa: F401  # isort: skip
 import unittest
 
 from tasks import projects
@@ -44,6 +45,10 @@ class CoordinationRuleTests(CoordCase):
         self.assertEqual((rule.byte_cap("coordination.md"), rule.line_cap("coordination.md"), rule.line_cap("x")),
                          (1_000_000, 40, None))
 
+    def test_a_coordinator_may_be_the_bare_prefix(self):
+        self.configure({**GOOD, "coordinator": "lane"})
+        self.assertEqual(projects.load_project("demo", self.projects).coordination.coordinator, "lane")
+
     def test_no_block_is_none(self):
         self.configure(None)
         self.assertIsNone(projects.load_project("demo", self.projects).coordination)
@@ -56,7 +61,7 @@ class CoordinationRuleTests(CoordCase):
             ("a capital prefix", {**GOOD, "lane_prefix": "Lane"}, "lane_prefix takes lower-case letters"),
             ("a prefix with a digit", {**GOOD, "lane_prefix": "lane2"}, "lane_prefix takes lower-case letters"),
             ("a coordinator of another prefix", {**GOOD, "coordinator": "boss1"}, "coordinator takes the coordinator's lane name"),
-            ("a coordinator with no number", {**GOOD, "coordinator": "lane"}, "coordinator takes"),
+            ("a coordinator with a letter after the prefix", {**GOOD, "coordinator": "lanex"}, "coordinator takes"),
             ("an empty state_dir", {**GOOD, "state_dir": " "}, "state_dir takes a path"),
             ("an empty deny_file", {**GOOD, "deny_file": ""}, "deny_file takes a path"),
             ("a board that is a list", {**GOOD, "board": []}, "coordination.board takes"),

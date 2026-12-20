@@ -1,5 +1,6 @@
 """Tests of CI results pushed to waiting sessions (ADR-0013): the waiter line, conditional asks, results once, supersession and routing."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import hashlib
 import io

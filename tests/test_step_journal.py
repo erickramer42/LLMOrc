@@ -1,5 +1,6 @@
 """Tests of the step journal (ADR-0110): a replayed step makes no model call, and a changed input, a corrupt line or a lost record reruns it."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
@@ -13,10 +14,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import config  # noqa: E402
-import hosted_check  # noqa: E402
-import step_journal  # noqa: E402
 from eval_harness import common  # noqa: E402
+from llmorch import config, hosted_check, step_journal  # noqa: E402
 from support import QUOTED_DIFF  # noqa: E402
 from test_hosted_check import BLOCKER, Runner, cli  # noqa: E402
 
@@ -68,7 +67,7 @@ class SampleReplayTests(unittest.TestCase):
     def test_nothing_is_replayed_across_a_prompt_model_or_input_change(self):
         collect(self.measure, self.journal(), runs=1)
         cases = [
-            ("PROMPT_VERSION", lambda: mock.patch("reviewer_prompt.PROMPT_VERSION", "v-next")),
+            ("PROMPT_VERSION", lambda: mock.patch("llmorch.reviewer_prompt.PROMPT_VERSION", "v-next")),
             ("JUDGE_VERSION", lambda: mock.patch.object(common, "JUDGE_VERSION", "j-next")),
             ("model", lambda: mock.patch.dict(config.MODELS, {"code_reviewer": "other:7b"})),
             ("NUM_CTX", lambda: mock.patch.object(config, "NUM_CTX", config.NUM_CTX + 1)),

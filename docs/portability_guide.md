@@ -51,7 +51,7 @@ and is the template.
    path `index_file` names. Index the commit your diffs start from.
 5. Name the folder in the project's `projects.json` entry,
    `"profile": "profiles/<name>"` (relative to `projects.json`; the shape
-   is in `projects.example.json`), and review with `--project <name>`
+   is in `examples/projects.example.json`), and review with `--project <name>`
    ([usage.md](usage.md)). The task board and the agent tools need no
    further change; the settings below are optional.
 

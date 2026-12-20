@@ -1,5 +1,6 @@
 """Tests of the full read a safety or abi read in part queues (ADR-0013): its scoped diff, its answer merged into the review, one per head, and the reviewer's move turning red."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest
@@ -13,7 +14,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from diff_reader import diff_paths  # noqa: E402
+from llmorch.diff_reader import diff_paths  # noqa: E402
 from tasks import kinds, pr_actions, pr_hand_check, pr_notify, pr_pair, pr_review, pr_rules, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_rules import SCOPED  # noqa: E402
@@ -274,6 +275,17 @@ class FullReadTests(PullTestCase):
         self.fake.pull["head"]["sha"] = self.commit_on("fix", "README.md", "a push\n")
         self.assertRegex(self.watch(), rf"\(withdrew {full}\)$")
         self.assertEqual(self.board.peek(full)["state"], "withdrawn")
+
+
+class UnreadFirstTests(unittest.TestCase):
+    def test_first_files_over_the_file_cap_are_left_out(self):
+        changed = [f"f{i}.cpp" for i in range(kinds.MAX_DIFF_FILES + 2)]
+        record = {"read": "full", "head": "0" * 40}
+        for seen, want in ((changed[:1], None), (changed[:2], changed[2:])):
+            with self.subTest(unread=len(changed) - len(seen)), \
+                    mock.patch.object(pr_rules, "covered", return_value=set(seen)):
+                got = pr_review._unread_first(None, None, [], record, changed)
+                self.assertEqual(got.get("first"), want)
 
 
 if __name__ == "__main__":

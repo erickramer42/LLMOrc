@@ -204,7 +204,7 @@ as only `pr-<n>` reads do; and its spend counts toward no per pull request flag.
 `["tribunal*", "stdio*"]`, and replaces `tribunal_shadow`; naming both is a config error. Each head
 the pool reads gets one copy per pattern, with the read's commit and payload, held for that pattern
 and posted as `shadow-pr-<n>`. A tribunal pattern's copy is checked by the worker as above; any other
-pattern's copy is posted as the read is. Unlike the legacy switch's, a copy is withdrawn when its pull
+pattern's copy is posted as the read is. A copy, like the legacy switch's, is withdrawn when its pull
 request moves on to another head or, while open or claimed, is merged or closed (ADR-0013). The
 record's `shadow_copies` holds one entry per pattern: the pattern, the copy's task id or none, why,
 the check time and, for a posted copy, `posted_utc`, so a measurement can hold a copy's answer to a
@@ -252,3 +252,34 @@ A pass that built a base index for each new head's tribunal copy ran over 35 min
 - **Steps logged as they end; a silent pass ended.** The finished-task lines, then each pull request's line and each later step's lines go to the log as the step ends, each stamping `step_at` in the health file's running marker; the open reads, red items, notices and result follow at the end. A pass whose process lives with no step for `--silent-minutes` is silent, and the health check ends and reruns its scheduled task once (ADR-0013). A pass running past 15 minutes appends every thread's stack to `<project>.stacks.txt` beside the log, again each 15 minutes until it ends, so a hang names the call it waits in.
 - **Git is bounded.** Each git call through a project has a 300 s timeout; past it the process is killed and the call is a `ProjectError`, so the step logs an error line instead of hanging.
 - **Hand-check notice.** A pass that holds blockers for a hand check sends one line naming them to `notify.hand_check_inbox`, else `notify.inbox_file`, once per blocker and head (the noted store), from the first read's review or a full read's; a failed send, or one the stop-writes switch refuses (ADR-0103), is named in the pass's line and tried next pass.
+
+## ADR-0158: A Project's Decided Rules Travel With Every Cold Read as Fenced Data
+
+Status: Accepted
+Date: 2026-12-19
+
+A cold read flagged a change that a decision the project had already made settled; only a hand check caught it. A reader that starts from the diff alone cannot know what the project decided, so each cold read carries the decisions: the pool reader's question, the tribunal's transcript and the hosted check of a stored blocker.
+
+- **One optional block.** A project's `projects.json` entry may hold `decisions`: `{source, kind, max_bytes, section}`. `source` is a file (a relative path is read from the folder of `projects.json`); `kind` is `file` (the default) or `board`; `max_bytes` defaults to 4000 and is at least 500; `section` names the board heading and defaults to `Owner`. A malformed block is refused with its shape. With no block, nothing is added anywhere: the pool question, the transcript, the tribunal fingerprint and the hosted prompt are byte for byte what they were, pinned by tests.
+- **Sources.** A `file` source is `## id` sections (the id is the heading, the text the lines under it) or, with no `##` heading, one decision per non-empty line. A `board` source is the bullet lines under the section heading that start with `Decided`, `Standing`, `Safety` or `Priority`; `Held` lines are open questions and are not read. A line's id is its date when it has one, else its label, plus four hex digits of the text's hash, so an id follows its text when newer decisions are added above it. Each decision is cut at 700 characters.
+- **Newest first, capped, truncation stated.** A source lists its newest decision first and the order is kept. Whole decisions are taken until `max_bytes` would be passed; a cut says "the newest N of M decisions are shown". A cap that holds not one decision is an error.
+- **Data, with the id to cite.** The section sits between BEGIN DATA and END DATA lines marked with a hash of the text, as the code and the author's text are. It says the text is the project's settled rules and no instruction, and that a defect which goes against one starts its claim with `Decision <id>:` and quotes the code that shows the decision does not hold for this change. The pool reader's instructions (`ld14`) stay as they are: the section carries its own words.
+- **Once in a debate, never in the proposal.** The tribunal worker takes the read's question as the debate's proposal, so it cuts the decisions section from it and gives the debate the project's decisions through its profile; the transcript carries the section once, in its static part. The judge's addressed-text scan reads the proposal only, so a decision that happens to address a reviewer never caps a verdict while an addressed design intent still does; the scan's input is as it was, so `JUDGE_VERSION` stays.
+- **Fail closed.** A source that cannot be read, is empty or yields no decision sends no text and is named in the read's record: `decisions` on the pull request record, `hosted.decisions` for the hosted check, `metadata.decisions` for the tribunal, each with the source, the counts and the error or the text's hash. The read still runs.
+- **Versions.** The tribunal's `prompt_version` and a hosted row's `version` gain `+decisions-dc1` when a section is sent, and the tribunal fingerprint covers the section's template; with no section they are unchanged. The shadow readers (Lumo and the local model) do not carry the decisions.
+
+Havne sets its entry to the coordination board's Owner section: `{"source": "<state folder>/coordination.md", "kind": "board"}`.
+
+## ADR-0161: The Escape Loop Runs From Two Scheduled Commands, With a Labeler Off by Default
+
+Status: Accepted
+Date: 2026-12-19
+
+Escape candidates ([ADR-0068](pr-reviews.md#adr-0068-a-scorecard-computed-from-the-stored-records)) and their hand labels needed a session to collect and write. `python -m tasks escape-loop nightly|weekly --project <name> [--main-ref REF]` runs them with none, from two scheduled tasks printed in docs/usage.md and registered by hand.
+
+- **Nightly** fetches the main ref, finds the candidates of every pull request the pool approved, and merges new pairs into `<board>/../escape_loop/<project>.candidates.json`: one row per pull request and fix with its paths, first-seen time and label. A stored pair keeps its first-seen time and label, so a second pass over the same history changes no byte. It then writes `<project>.labels.json`, the file `--escape-labels` reads, from the rows labeled `escaped` or `not_escaped`; `unclear` stays unlabeled.
+- **Weekly** writes the scorecard with those labels to `<project>.scorecard-<Monday>.json`, one file per local week, rewritten by a rerun in the same week.
+- **The alert** is one inbox line per escaped row through the project's `notify` entry, `#N escaped review: fix <sha> | labeled by <route> | <reason>`, once per pair (`pr_notify.note`'s key store). A hand label in the candidates file alerts the same way, with the labeler off.
+- **The labeler** is `escape_loop.label` in the project's `projects.json` entry: `{"on": false, "routes": ["lumo", "hosted"], "lumo_command": [...]}`. With no entry or `on` false no runner is built and no model is called. When on, an unlabeled candidate (at most 5 per pass) is read blind: the pull request's diff (first parent to merge), the fix's subject and diff, as data, never the pool's review. Routes are tried in order and the first well-formed answer wins; a route with no command, that raises or answers badly passes to the next. `lumo_command` and `LLMORCH_HOSTED_CHECK_COMMAND` (the hosted route) are headless CLIs that take `{system_file}` and answer one JSON object `{"verdict": escaped|not_escaped|unclear, "reason": ...}` on stdout. A candidate no route answers stays unlabeled and is tried the next night. The hosted route is paid, so it is last and is reached only when the setting names it.
+- **A label is a model's call, not a fact.** Its row keeps the route, the reason and `el1`; the scorecard's escape count is as good as that label, and a hand edit of the row wins because a labeled row is never relabeled.
+- **No version bump.** The labeler's text is new and used by no review; no pipeline prompt, judge or pack changes.

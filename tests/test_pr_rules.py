@@ -1,5 +1,6 @@
 """Tests of the review rules (ADR-0013, ADR-0026): follow-up rows by where a quote sits, delta re-reads with earlier findings, frozen code, and refutations carried to later heads."""
 
+import clean_env  # noqa: F401  # isort: skip
 import sys
 import unittest
 from pathlib import Path
@@ -165,7 +166,7 @@ class DeltaTests(PullTestCase):
                 self.assertEqual(out["review"].get("read_in_part"),
                                  [pr_review.DELTA_WHOLE] if event == APPROVE else None)
                 self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
-                                 [(NEW_LINE, self.frozen_why)])
+                                 [(NEW_LINE, pr_rules.AFTER_FIRST)])
                 self.assertEqual(len(out["standing"]), 0 if event == APPROVE else 1)
                 if severity == "blocker" and verdict == "refuted":
                     out = pr_review.review(self.board, "demo", number, self.gh,
@@ -175,12 +176,7 @@ class DeltaTests(PullTestCase):
                       "tick() stops at 10 and nothing reports the dropped ticks. Fixed: alpha "
                       "bounds every tick.", self.fake.posted[1]["body"])
 
-    @property
-    def frozen_why(self) -> str:
-        return f"frozen code: unchanged since the first full read at {self.head[:12]}"
-
-    def test_after_the_first_full_read_a_new_concern_in_a_file_it_read_in_full_is_a_follow_up(
-            self):
+    def test_a_concern_quoting_code_unchanged_since_the_first_full_read_stays_a_concern(self):
         root = self.tmp / "proj"
         cases = [("full", "full"), ("full", "part")]
         for number, (later, mark) in enumerate(cases, start=5):
@@ -197,20 +193,17 @@ class DeltaTests(PullTestCase):
                 _git(root, "commit", "-q", "--allow-empty", "-m", "an empty push")
                 self.fake.pull["head"]["sha"] = _git(root, "rev-parse", "HEAD")
                 rec = pr_review.submit(self.board, "demo", number, self.gh)
-                part = [] if mark == "full" else ["core/a.cpp"]
-                self.assertEqual((rec["round"], rec["read"], rec["frozen_from"],
-                                  rec["frozen_partial"]), (3, later, self.head, part))
+                self.assertEqual((rec["round"], rec["read"], rec["frozen_from"]),
+                                 (3, later, self.head))
                 alpha = f"int alpha{number} = 1;"
                 self.answer(rec["task_id"], [
                     blocker(finding=0), blocker(finding=1, severity="concern"),
                     blocker(finding=2, severity="concern", quote=alpha, claim="alpha is unused.")])
-                out = pr_review.review(self.board, "demo", number, self.gh)
-                self.assertEqual(out["review"]["event"], REQUEST_CHANGES)
-                frozen = self.frozen_why if mark == "full" else pr_rules.AFTER_FIRST
-                self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
-                                 [(NEW_LINE, frozen), (alpha, pr_rules.AFTER_FIRST)])
-                self.assertEqual([f["quote"] for f in out["standing"]], [NEW_LINE])
-
+                with mock.patch.object(pr_rules, "posted_before", return_value=False):
+                    held = pr_review.review(self.board, "demo", number, self.gh)
+                self.assertEqual(held["review"]["event"], REQUEST_CHANGES)
+                self.assertEqual(held["review"]["followups"], [])
+                self.assertEqual({f["quote"] for f in held["standing"]}, {NEW_LINE, alpha})
     def test_after_the_first_posted_review_every_concern_is_a_follow_up_and_a_read_without_a_blocker_approves(
             self):
         concern = blocker(severity="concern", claim="tick() drops a tick at 10.")

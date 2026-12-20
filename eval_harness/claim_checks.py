@@ -3,8 +3,8 @@
 import re
 from typing import Dict, List, Set
 
-import index_symbols
-from diff_reader import IDENT, code_like, read_diff
+from llmorch import index_symbols
+from llmorch.diff_reader import IDENT, code_like, read_diff
 
 QUOTED = re.compile(r"`([^`\n]+)`|\"([^\"\n]+)\"|“([^”\n]+)”")
 ELLIPSIS = re.compile(r"\.\.\.|…")

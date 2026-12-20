@@ -1,5 +1,6 @@
 """Tests of agent_client and eval_harness.raw_call against the fake HTTP layer."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
@@ -14,10 +15,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import agent_client  # noqa: E402
-from adjudication import normalize_agent_output  # noqa: E402
-from agent_client import FAILURE_SENTINEL, call_agent, failure_result  # noqa: E402
 from eval_harness import bakeoff, probe, raw_call  # noqa: E402
+from llmorch import agent_client  # noqa: E402
+from llmorch.adjudication import normalize_agent_output  # noqa: E402
+from llmorch.agent_client import FAILURE_SENTINEL, call_agent, failure_result  # noqa: E402
 from support import REVIEWER_CLEAN, FakeResp, HttpErrorResp, NoSleep, fake_ollama  # noqa: E402
 
 # agent_client
@@ -35,7 +36,7 @@ class AgentClientTests(NoSleep):
 
     def test_timeout_reason_and_no_sleep_after_last_attempt(self):
         t = requests.exceptions.Timeout()
-        with fake_ollama(t, t, t), self.assertLogs("agent_client", "WARNING") as notes:
+        with fake_ollama(t, t, t), self.assertLogs("llmorch.agent_client", "WARNING") as notes:
             out = call_agent("m", "sys", "t", 0.7)
         self.assertTrue(out["failure_reason"].startswith("timeout"))
         self.assertEqual(self.sleep.call_count, 2)

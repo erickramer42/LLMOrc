@@ -1,5 +1,6 @@
 """Tests of the symbol pass and agent_tools where on a small C++, QML and Python repository."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import subprocess
@@ -12,8 +13,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import index_symbols  # noqa: E402
 from agent_tools import __main__ as cli  # noqa: E402
+from llmorch import index_symbols  # noqa: E402
 
 HEADER = """\
 #define COUNTER_MAX 10

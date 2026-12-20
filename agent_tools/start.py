@@ -17,7 +17,7 @@ from tasks.projects import ProjectError, load_project, projects_path
 
 CONFIG_FILE = ".agent_tools/start.json"
 KEYS = {"notes": str, "section": str, "smoke": list, "smoke_seconds": (int, float), "trunk": str,
-        "branch_prefixes": list, "health_project": str, "github": str}
+        "branch_prefixes": list, "max_bytes": int, "health_project": str, "github": str}
 SMOKE_SECONDS = 60
 FETCH_SECONDS = 30
 TAIL_LINES = 15
@@ -94,14 +94,14 @@ def validate(block, name: str) -> dict:
     for key, value in block.items():
         if key not in KEYS:
             raise StartError(f"{name}: start has {key}; it takes {', '.join(KEYS)}")
-        number = KEYS[key] == (int, float)
+        number = KEYS[key] in ((int, float), int)
         good = isinstance(value, KEYS[key]) and not isinstance(value, bool)
         if good and number:
             good = value > 0
         elif good:
             good = bool(value) and (all(isinstance(v, str) and v for v in value) if isinstance(value, list) else True)
         if not good:
-            what = "a number above 0" if number else "a list of non-empty strings" if KEYS[key] is list else "a non-empty string"
+            what = "a whole number of bytes above 0" if KEYS[key] is int else "a number above 0" if number else "a list of non-empty strings" if KEYS[key] is list else "a non-empty string"
             raise StartError(f"{name}: start.{key} is {what}")
     if "notes" in block and "section" not in block:
         raise StartError(f"{name}: start.notes needs start.section, the heading to read")
@@ -196,10 +196,10 @@ def _health(name: str, run: Callable) -> tuple:
         report = health_report.analyze(run(name, records_dir()))
     except (ProjectError, OSError, ValueError, KeyError) as exc:
         return {"project": name, "verdict": None, "problems": 0, "error": str(exc)}, [
-            Problem(WARN, "health", f"health of {name} could not be read: {exc}", "python -m agent_tools health", "fix the project's entry or its records")]
+            Problem(WARN, "health", f"health of {name} could not be read: {exc}", "python -m agent_tools start --health", "fix the project's entry or its records")]
     n = len(report.problems)
     row = {"project": name, "verdict": report.verdict, "problems": n}
-    found = [Problem(WARN, "health", f"{name} {report.verdict}: {n} problem{'' if n == 1 else 's'} in the review loop", "python -m agent_tools health",
+    found = [Problem(WARN, "health", f"{name} {report.verdict}: {n} problem{'' if n == 1 else 's'} in the review loop", "python -m agent_tools start --health",
                      "run it for each problem's file and fix")] if report.verdict != OK else []
     return row, found
 
@@ -276,11 +276,14 @@ def _notes(report: Report, roots: tuple, cfg: dict, proj, trunk: str, gh: Callab
     except (OSError, ValueError) as exc:
         report.problems.append(Problem(WARN, "pulls", f"pull request claims not checked: {exc}", "gh auth status", "log in to gh, or ignore"))
     prefixes = tuple(cfg.get("branch_prefixes", start_notes.PREFIXES))
-    report.stale, report.checked = start_notes.check(body, root, trunk, states, prefixes)
+    report.stale, report.checked = start_notes.check(body, root, trunk, states, prefixes, cfg.get("max_bytes"))
     report.problems += [Problem(WARN, f"notes {s.kind}", f"{s.claim}: {s.why}", cfg["notes"], s.fix) for s in report.stale]
 
 
 def describe(report: Report) -> list:
+    """The report's lines; none when every part is OK, so a clean start adds nothing to a session's context."""
+    if report.verdict == OK:
+        return []
     w = report.where
     kind = f"linked worktree of {w.main_checkout}" if w.linked else "main checkout"
     trunk = f"{w.trunk} {w.trunk_sha}, {w.ahead} ahead {w.behind} behind" if w.trunk_sha else f"{w.trunk} missing"
@@ -300,7 +303,7 @@ def describe(report: Report) -> list:
               for h in ([report.health] if report.health else []) + report.health_more]
     lines += [f"{p.level} {p.where}: {p.text} | look: {p.file} | fix: {p.fix}" for p in report.problems]
     n = len(report.problems)
-    lines.append(OK if not n else f"{report.verdict}: {n} problem{'' if n == 1 else 's'}")
+    lines.append(f"{report.verdict}: {n} problem{'' if n == 1 else 's'}")
     return lines
 
 
@@ -310,3 +313,26 @@ def as_json(report: Report) -> dict:
             if report.notes else None,
             "smoke": report.smoke.__dict__ if report.smoke else None, "health": report.health, "health_more": report.health_more,
             "problems": [p.__dict__ for p in report.problems]}
+
+
+def pause(cwd: Path, name: Optional[str] = None, fetch: bool = True) -> list:
+    """One line per open worktree or unlanded branch the notes section does not name; raises StartError without a notes config."""
+    root_guess = _out(cwd, "rev-parse", "--show-toplevel")
+    if not root_guess:
+        raise StartError(f"{cwd} is not in a git repository: cd into the repository or its worktree")
+    root = Path(root_guess)
+    cfg = config(root, _project(root, name))
+    if "notes" not in cfg:
+        raise StartError("no start.notes in the start config: set start.notes and start.section so there are notes to check")
+    if fetch:
+        _git(root, "fetch", "--quiet", "origin", timeout=FETCH_SECONDS)
+    trunk = _trunk(root, cfg)
+    main = Path(_main_checkout(root))
+    path = next((r / cfg["notes"] for r in (root, main) if (r / cfg["notes"]).is_file()), root / cfg["notes"])
+    try:
+        body = start_notes.section(path.read_text(encoding="utf-8"), cfg["section"])
+    except OSError as exc:
+        raise StartError(f"{cfg['notes']} cannot be read: {exc.strerror or exc}") from None
+    if body is None:
+        raise StartError(f"{cfg['notes']} has no section starting {cfg['section']!r}: add it, or fix start.section")
+    return [f"{s.kind} {s.claim}: {s.why} | fix: {s.fix}" for s in start_notes.unnamed(body, root, trunk)]

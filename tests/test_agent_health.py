@@ -1,5 +1,6 @@
 """agent_tools health on fixture record directories: each service's staleness, the reads, the keeper STOP, the budget and the verdict (ADR-0120)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
@@ -153,6 +154,25 @@ class VerdictTests(HealthCase):
         put(pr / "demo.webhook_service.json", {"supervisor": ago(0.5), "children": {
             "listener": {"state": "up", "since": ago(900)}, "forwarder": {"state": "up", "since": ago(3), "restarts": 3}}})
         self.assertEqual(self.report().problems, [])
+
+    def test_a_supervisor_stopped_on_new_code_reads_restarting_until_the_repeat_task_is_overdue(self):
+        pr = self.records / "pr_watch"
+        stop = "restart: gh_webhook_service.py changed on disk after this supervisor loaded it; stopping so the repeating task starts it on the new code"
+        cases = [("within the interval", f"{ago(4)} {stop}\n", "idle", [], f"restarting on new code since {NOW - timedelta(minutes=4):%H:%M}"),
+                 ("past the interval", f"{ago(11)} {stop}\n", "absent", [("WARN", "webhook")], ""),
+                 ("another line follows", f"{ago(4)} {stop}\n{ago(3)} start listener pid 9\n", "absent", [("WARN", "webhook")], ""),
+                 ("no log", None, "absent", [("WARN", "webhook")], "")]
+        for label, log, state, problems, result in cases:
+            with self.subTest(label):
+                self.fresh()
+                (pr / "demo.webhook_service.json").unlink()
+                (pr / "demo.webhook_service.log").unlink(missing_ok=True)
+                if log:
+                    put(pr / "demo.webhook_service.log", log)
+                report = self.report()
+                row = next(r for r in report.rows if r.service == "webhook")
+                self.assertEqual((row.state, row.result), (state, result))
+                self.assertEqual([(p.level, p.where) for p in report.problems], problems)
 
     def test_a_supervisor_older_than_the_last_webhook_code_commit_is_a_warn_with_the_restart_command(self):
         put(self.records / "pr_watch" / "demo.webhook_service.json", {"supervisor": ago(0.5), "started": ago(600), "pid": 7, "children": {

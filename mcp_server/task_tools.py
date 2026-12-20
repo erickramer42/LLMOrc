@@ -15,7 +15,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from adjudication import MAX_REPRO_COMMAND, MAX_REPRO_CWD
+from llmorch.adjudication import MAX_REPRO_COMMAND, MAX_REPRO_CWD
 from mcp_server.board_code import BoardCode
 from mcp_server.guard import (
     STDIO_CALLER,

@@ -458,22 +458,34 @@ def _coordination(root: Path, project: Optional[str], projects_file: Path) -> Tu
 
 
 def coord(repo: str, project: Optional[str] = None, projects_file: Optional[Path] = None,
-          apply: bool = False, uninstall: bool = False) -> dict:
+          apply: bool = False, uninstall: bool = False, role: Optional[str] = None,
+          client_names: Optional[List[str]] = None) -> dict:
     """Writes the coordinator and lane skills and the silent-terminal output style, rendered from the
     project's coordination block; writes only with apply. A file the plugin wrote is refreshed when it
-    differs, a file it did not write is kept, and uninstall removes only the files it wrote (ADR-0138)."""
+    differs, a file it did not write is kept, and uninstall removes only the files it wrote (ADR-0138). With a
+    role, the other role's skill the plugin wrote is removed and one it did not write is kept (ADR-0146). With client names (or the block's `clients`), the skills go only into those clients' skill folders and a marked file in another is removed."""
     root = git_root(repo)
     projects_file = Path(projects_file or projects_path()).resolve()
-    _, rule = _coordination(root, project, projects_file)
+    name, rule = _coordination(root, project, projects_file)
+    config = {skill: dict(values) for skill, values in load_project(name, projects_file).skills}
     board = _relative(rule.state_dir / rule.board_file, root)
     try:
         scratch = coord_text.scratch_folder(rule, root)
     except ValueError as exc:
         raise InstallError(str(exc)) from None
-    files = coord_text.planned(manifest(), root, coord_text.values(rule, board, scratch))
+    given = coord_text.values(rule, board, scratch, name)
+    chosen = list(client_names or rule.clients)
+    folders = skills_dirs(manifest(), chosen_clients(manifest(), chosen)) if chosen else None
+    try:
+        files = coord_text.planned(manifest(), root, given, config=config, every=True)
+        mine = coord_text.planned(manifest(), root, given, role, config, skills_dirs=folders)
+    except ValueError as exc:
+        raise InstallError(str(exc)) from None
     rows = []
     for path, text in files.items():
-        found = coord_text.state(path, text, uninstall)
+        found = coord_text.state(path, text, uninstall or path not in mine)
+        if not text and found == "unchanged":
+            continue
         rows.append({"file": path.relative_to(root).as_posix(), "state": found})
         if apply and found in ("created", "updated"):
             _write(path, text)
@@ -481,7 +493,8 @@ def coord(repo: str, project: Optional[str] = None, projects_file: Optional[Path
             path.unlink()
             _prune(path.parent, root)
     changed = [r for r in rows if r["state"] in ("created", "updated", "removed")]
-    return {"repo": root.as_posix(), "files": rows, "result": ("written" if changed else "unchanged") if apply else "dry run",
+    return {"repo": root.as_posix(), "files": rows, "skipped": coord_text.unconfigured(manifest(), config),
+            "result": ("written" if changed else "unchanged") if apply else "dry run",
             "next": ("rerun with --apply to write it" if changed and not apply else "nothing to change" if not changed
                      else "select the style with /output-style, and start lanes from the coordinator skill")}
 

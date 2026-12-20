@@ -1,5 +1,6 @@
 """Tests of stranded claims and parts, a withdrawn claim, and a pull request read handed to named workers with a brief (ADR-0042)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import os

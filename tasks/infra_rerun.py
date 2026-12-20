@@ -160,17 +160,21 @@ def _verdict(gh: GitHub, runs: List[dict], now: datetime) -> str:
     return WAIT if UNREAD in kinds else ci.INFRA
 
 
-def try_rerun(gh: GitHub, reran: Reran, newest: List[dict], now: Optional[datetime] = None) -> str:
+def try_rerun(gh: GitHub, reran: Reran, newest: List[dict], now: Optional[datetime] = None,
+              flake=None) -> str:
     """Reruns the failed jobs of each failed run once when every failed job is
     infra; STARTED when a rerun started, WAIT when it would but for a log GitHub
     has not yet made readable (the caller decides nothing yet), else "". Each run
     id is claimed in the shared record before GitHub is asked, so a restart or
-    another watcher never reruns a run twice."""
+    another watcher never reruns a run twice. A failure that is not infra is rerun
+    the same way when flake (flake_rerun.Flake) finds every failed case flaky on
+    main, and the flake's root-cause task goes once the rerun has started."""
     runs = failed(newest)
     if not runs or any(str(r["id"]) in reran for r in runs):
         return ""
     got = _verdict(gh, runs, now or _now())
-    if got != ci.INFRA:
+    found = flake.check(runs) if flake is not None and got == "" else None
+    if got != ci.INFRA and found is None:
         return got
     if not reran.claim(runs):
         return ""
@@ -183,4 +187,6 @@ def try_rerun(gh: GitHub, reran: Reran, newest: List[dict], now: Optional[dateti
             pass
     if len(started) < len(runs):
         reran.release([r for r in runs if r not in started])
+    if found is not None and started:
+        flake.told(found)
     return STARTED if started else ""

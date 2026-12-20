@@ -1,5 +1,7 @@
 # Python bytecode
 __pycache__/
+*.egg-info/
+build/
 *.py[cod]
 *$py.class
 
@@ -31,11 +33,9 @@ mcp_tokens.json
 *.log
 logs/
 
-# Probe logs: COMMIT THESE (they're evidence)
-# probe_logs/ is intentionally NOT ignored
-
-# Coach artifacts: COMMIT THESE (decision records)
-# coach_artifacts/ is intentionally NOT ignored
+# Run records: only the ones the docs cite are tracked; git add -f a new cited record
+coach_artifacts/
+probe_logs/
 
 # Datasets / large files (if you add model weights)
 *.gguf
@@ -49,11 +49,11 @@ repo_context_cache.json
 
 run_commands.md
 
-# Task board projects: local paths and denylists (projects.example.json shows the shape)
+# Task board projects: local paths and denylists (examples/projects.example.json shows the shape)
 projects.json
 lumo_keeper.json
 
-# List prices for token_burn.py's estimate (prices.example.json shows the shape)
+# List prices for token_burn.py's estimate (examples/prices.example.json shows the shape)
 prices.json
 
 # The dashboard's build and packages (web/)

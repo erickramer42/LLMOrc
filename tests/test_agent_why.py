@@ -1,5 +1,6 @@
 """agent_tools why on a temporary git repository, a fake gh and temporary PR review records."""
 
+import clean_env  # noqa: F401  # isort: skip
 import atexit
 import contextlib
 import io

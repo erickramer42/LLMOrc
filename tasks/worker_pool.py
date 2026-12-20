@@ -11,7 +11,7 @@ from pathlib import Path
 from statistics import median
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from diff_reader import diff_paths
+from llmorch.diff_reader import diff_paths
 from tasks import pool_budget, pr_github, pr_notify, pr_review, pr_service, pr_settle, pr_verify
 from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ

@@ -22,6 +22,14 @@ OLLAMA_ROW = re.compile(r"^(\S+)\s+\S+\s+(\d+(?:\.\d+)?)\s*(GB|MB)\b")
 READ_TIMEOUT_S = 10
 
 
+class TurnError(Exception):
+    """The turn section is missing or cannot be used, or the build was refused; the message names the fix."""
+
+
+class LowMemory(TurnError):
+    """Free memory stayed below the floor for the whole wait; the message names the biggest holder and the free memory."""
+
+
 def say_stderr(text: str) -> None:
     print(text, file=sys.stderr)
 
@@ -155,19 +163,26 @@ class BuildLock:
         nonce = uuid.uuid4().hex
         (self.q.lock / "nonce").write_text(f"{nonce}\n", encoding="utf-8")
         self.marker = f"{nonce}@{self.q.lock}"
-        self._wait_for_memory(say)
+        self._wait_for_memory(say, command)
 
-    def _wait_for_memory(self, say) -> None:
+    def _wait_for_memory(self, say, command: str) -> None:
+        """Holds the slot, so the line behind waits too, until free memory reaches the floor: one resume line then.
+        Past `max_wait_s` the run is refused, naming the biggest holder and the free memory."""
         started = self.q.clock()
+        waited = False
         while self.min_free_gb > 0:
             free = self.free_gb()
             if free is None or free >= self.min_free_gb:
+                if waited:
+                    shown = "memory unreadable" if free is None else f"{free:.1f} GB free"
+                    say(f"turn: memory freed after {self.q.clock() - started:.0f} s ({shown}); resuming: {command}")
                 return
             holder = self.biggest()
             need = f"{free:.1f} GB free, {self.min_free_gb:g} needed; biggest holder: {holder}"
             if self.q.clock() - started >= self.max_wait_s:
-                say(f"turn: memory still low after {self.max_wait_s:g} s ({need}); building anyway")
-                return
+                raise LowMemory(f"memory still low after {self.max_wait_s:g} s ({need}): free memory or stop the "
+                                f"holder, then rerun, or lower turn.min_free_gb")
+            waited = True
             self.q.say_once(say, f"memory {holder}", f"waiting for memory ({need})")
             (self.q.sleep or time.sleep)(test_lock.POLL_S)
 

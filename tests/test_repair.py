@@ -1,5 +1,6 @@
 """Tests of the repair runners and the shipped prompt they must leave alone."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
@@ -14,10 +15,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import adjudication  # noqa: E402
-import debate  # noqa: E402
-from adjudication import normalize_agent_output  # noqa: E402
 from eval_harness import repair  # noqa: E402
+from llmorch import adjudication, debate  # noqa: E402
+from llmorch.adjudication import normalize_agent_output  # noqa: E402
 from support import REPAIR_NONE, REVIEWER_CLEAN, NoSleep, fake_ollama  # noqa: E402
 
 REPAIR_DIFF = ("--- a/app/x.cpp\n+++ b/app/x.cpp\n"

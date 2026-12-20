@@ -1,7 +1,9 @@
 """The health digest across projects: sent once per change, never as a repeat, with each service's restart path checked (ADR-0155)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -54,41 +56,68 @@ class DigestCase(unittest.TestCase):
 
 
 class SendOnlyOnChange(DigestCase):
-    def test_a_healthy_loop_sends_nothing_and_a_problem_is_sent_once(self):
+    def held(self, sink, **kw):
+        self.assertEqual(self.run_digest(sink, **kw), [])
+        return self.run_digest(sink, **kw)
+
+    def test_a_healthy_loop_sends_nothing_and_a_problem_is_sent_once_it_holds(self):
         sink = Sink()
         self.assertEqual(self.run_digest(sink), [])
         self.up = False
-        [text] = self.run_digest(sink)
+        [text] = self.held(sink)
         self.assertIn("host WARN (was new): 1 problem", text)
         self.assertIn("WARN mcp-http: does not answer", text)
         self.assertEqual(self.run_digest(sink), [])
         self.assertEqual(len(sink.texts), 1)
 
+    def test_a_problem_that_clears_and_returns_run_to_run_is_sent_once(self):
+        sink = Sink()
+        self.up = False
+        self.held(sink)
+        for up in (True, False, True, False):
+            self.up = up
+            self.assertEqual(self.run_digest(sink), [])
+        self.assertEqual(len(sink.texts), 1)
+        self.up = True
+        self.assertIn("host OK (was WARN)", self.held(sink)[0])
+
+    def test_a_change_is_sent_on_its_second_run_and_a_fail_at_once(self):
+        sink = Sink()
+        self.up = False
+        self.assertEqual(self.run_digest(sink), [])
+        self.assertEqual(len(self.run_digest(sink)), 1)
+        base.put(self.records / "pr_watch" / "demo.health.json", {"last_pass": {"finished": base.ago(500), "result": "ok", "errors": []}, "last_ok": base.ago(500), "errors_in_a_row": 0})
+        [text] = self.run_digest(sink)
+        self.assertIn("demo FAIL (was OK)", text)
+        self.assertNotIn("host", text)
+
     def test_a_growing_age_is_not_a_change_but_a_new_service_or_a_recovery_is(self):
         sink = Sink()
         base.put(self.records / "pr_watch" / "demo.ci_watch.json", {"last": base.ago(40)})
-        [text] = self.run_digest(sink)
+        [text] = self.held(sink)
         self.assertIn("demo WARN (was new): 1 problem", text)
         base.put(self.records / "pr_watch" / "demo.ci_watch.json", {"last": base.ago(50)})
-        self.assertEqual(self.run_digest(sink), [])
+        self.assertEqual(self.held(sink), [])
         self.up = False
-        [text] = self.run_digest(sink)
+        [text] = self.held(sink)
         self.assertNotIn("demo ", text)
         self.assertIn("host WARN (was OK): 1 problem", text)
         base.HealthCase.fresh(self)
         self.up = True
-        [text] = self.run_digest(sink)
+        [text] = self.held(sink)
         self.assertIn("demo OK (was WARN): no problems", text)
         self.assertIn("host OK (was WARN): no problems", text)
         self.assertEqual(self.run_digest(sink), [])
         self.assertEqual(len(sink.texts), 3)
 
-    def test_an_unsent_digest_keeps_no_state_so_the_next_run_sends_it(self):
+    def test_an_unsent_digest_keeps_no_sent_state_so_the_next_run_sends_it(self):
         self.up = False
         failing = Sink("no inbox file at x")
+        self.assertEqual(self.run_digest(failing), [])
         [why, text] = self.run_digest(failing)
         self.assertEqual(why, "health digest unsent: no inbox file at x")
-        self.assertFalse(health_digest.state_path(self.records).exists())
+        self.assertEqual(health_digest.read_state(self.records)["sent"], {})
+        self.assertFalse(health_digest.log_path(self.records).exists())
         working = Sink()
         self.assertEqual(self.run_digest(working), [text])
         self.assertEqual(self.run_digest(working), [])
@@ -96,9 +125,32 @@ class SendOnlyOnChange(DigestCase):
     def test_a_dry_run_sends_and_saves_nothing(self):
         self.up = False
         sink = Sink()
+        self.assertEqual(self.run_digest(sink, dry_run=True), [])
+        self.assertFalse(health_digest.state_path(self.records).exists())
+        self.run_digest(sink)
+        before = health_digest.state_path(self.records).read_text(encoding="utf-8")
         self.assertEqual(len(self.run_digest(sink, dry_run=True)), 1)
         self.assertEqual(sink.texts, [])
-        self.assertFalse(health_digest.state_path(self.records).exists())
+        self.assertEqual(health_digest.state_path(self.records).read_text(encoding="utf-8"), before)
+
+    def test_each_send_appends_one_json_line_beside_the_state(self):
+        sink = Sink()
+        self.up = False
+        self.held(sink)
+        self.up = True
+        self.held(sink)
+        lines = [json.loads(x) for x in health_digest.log_path(self.records).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(health_digest.log_path(self.records).parent, health_digest.state_path(self.records).parent)
+        self.assertEqual([[e["name"] for e in x["entries"]] for x in lines], [["host"], ["host"]])
+        self.assertEqual([x["entries"][0]["verdict"] for x in lines], ["WARN", "OK"])
+        self.assertEqual(lines[0]["entries"][0]["keys"], ["WARN mcp-http does not answer"])
+        self.assertIn("time", lines[0])
+
+    def test_a_task_id_with_hex_letters_does_not_change_the_fingerprint(self):
+        def key(text):
+            return health_digest.fingerprint(health_digest.Problem(health_digest.WARN, "pool", text, "x", "y"))
+        self.assertEqual(key("held task_20261219_2b5639 for 5 min"), key("held task_20261219_9f01ac for 7 min"))
+        self.assertNotEqual(key("held decade"), key("held facade"))
 
     def test_the_keeper_and_mcp_problems_are_one_host_entry_not_one_per_project(self):
         self.write_projects(two={"root": ".", "github": "o/two", "watch_task": "llmorch pr-watch two"})
@@ -202,7 +254,8 @@ class Delivery(DigestCase):
             code = cli.main(["health-digest", "--to", "demo", "--dry-run"])
         self.assertEqual(code, 0)
         self.assertIn("health digest ", out.getvalue())
-        self.assertIn("host WARN (was new)", out.getvalue())
+        self.assertIn("demo FAIL (was new)", out.getvalue())
+        self.assertNotIn("host WARN", out.getvalue())
 
 
 if __name__ == "__main__":

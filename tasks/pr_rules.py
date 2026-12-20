@@ -1,21 +1,20 @@
-"""How a pull request read's findings count toward its review, review rules r13 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0087, ADR-0092, ADR-0093): delta reads, earlier findings, frozen code, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
+"""How a pull request read's findings count toward its review, review rules r13 (ADR-0013, ADR-0026, ADR-0028, ADR-0034, ADR-0035, ADR-0036, ADR-0054, ADR-0087, ADR-0092, ADR-0093): delta reads, earlier findings, refutations and answered concerns carried, the gate full read's blockers, follow-up rows, those the last review kept, and what a posted review keeps; reads git through the project, no network."""
 
 import json
 import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from diff_reader import IDENT, code_like
+from llmorch.diff_reader import IDENT, code_like
 from tasks import kinds, pr_split_claims
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r16"
+REVIEW_RULES = "r17"
 AFTER_FIRST = "a concern after the first posted review does not hold this one"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
-FROZEN = "frozen code"
 UNREAD_SHOWN = 20
 FULL_LINES = 400
 C_LIKE = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".cs", ".java", ".js",
@@ -148,10 +147,10 @@ def sent(board: Board, view: dict, unverified: dict) -> Optional[dict]:
 def frozen(board: Board, proj: Project, records: List[dict], head: str,
            view_of: Optional[Callable[[dict], dict]] = None) -> dict:
     """frozen_from, the head of the pull request's first full read that was
-    done and reviewed, with frozen_files, the files that read changed and
-    marked read in full (by both first readers), and frozen_partial, those
-    it changed and did not; empty at that head, when the read predates the
-    marks, rests on one of two first readers, or git cannot diff it."""
+    done and reviewed; a record with it takes no delta rule, so every finding
+    holds unless another follow-up rule moves it (M-35); empty at that head,
+    when the read predates the marks, rests on one of two first readers, or
+    git cannot diff it."""
     for r in sorted(records, key=lambda r: (r["created_utc"], r.get("round", 0))):
         if not (r.get("task_id") and r.get("review") and r.get("read", "full") == "full"):
             continue
@@ -165,13 +164,10 @@ def frozen(board: Board, proj: Project, records: List[dict], head: str,
         if r["head"] == head or "partial" not in result or view.get("one_side"):
             return {}
         try:
-            changed = proj.diff(r["base"], r["head"])[1]
+            proj.diff(r["base"], r["head"])
         except ProjectError:
             return {}
-        part = sorted(set(result.get("partial_any", result["partial"]))
-                      | set(kinds.partial(result.get("note") or "", changed)))
-        return {"frozen_from": r["head"], "frozen_files": [p for p in changed if p not in part],
-                "frozen_partial": part}
+        return {"frozen_from": r["head"]}
     return {}
 
 
@@ -280,12 +276,11 @@ def _spans(proj: Project, head: str, item: dict) -> Set[int]:
 
 
 def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[str, Set[int]]],
-               head: str, frozen: Optional[Tuple[str, Dict[str, Set[int]], Set[str]]] = None,
+               head: str,
                refuted: Sequence[Tuple[dict, Set[int]]] = (), no_comments: bool = False,
                split_claim: Optional[Callable[[dict], Optional[str]]] = None) -> Optional[str]:
     """Why a passed new finding is a follow-up row, or None when it holds.
-    lines: what a delta read under r2 changed; frozen: the first full read's
-    head, what changed since it and the files it read in full; refuted:
+    lines: what a delta read under r2 changed; refuted:
     refutations at earlier heads with their unchanged lines (r6); no_comments:
     the project forbids comments, so a claim that asks for one is dropped (r12);
     split_claim: a split read's concern that says something is missing that another
@@ -303,28 +298,15 @@ def _follow_up(item: dict, proj: Project, labeled: bool, lines: Optional[Dict[st
     if matches(item["file"], proj.follow_up_paths) and not (
             labeled and matches(item["file"], proj.test_paths)):
         return "its file is documentation, a changelog or a test"
-    if frozen is not None and item["file"] in frozen[2]:
-        spans = _spans(proj, head, item)
-        if spans and not spans & frozen[1].get(item["file"], set()):
-            return f"{FROZEN}: unchanged since the first full read at {frozen[0][:12]}"
     return _refuted_before(item, proj, head, refuted)
 
 
-def _changed(proj: Project, record: dict) -> Tuple[
-        Optional[Dict[str, Set[int]]], Optional[Tuple[str, Dict[str, Set[int]], Set[str]]]]:
-    """(a delta read's lines under r2, frozen code's base and lines); a
-    record with frozen_from takes frozen code alone, and none when git cannot
-    diff from it."""
-    base = record.get("frozen_from")
-    if base:
-        try:
-            return None, (base, touched(proj, base, record["head"]),
-                          set(record.get("frozen_files") or []))
-        except ProjectError:
-            return None, None
-    if record.get("read") == "delta":
-        return touched(proj, record["delta_from"], record["head"]), None
-    return None, None
+def _changed(proj: Project, record: dict) -> Optional[Dict[str, Set[int]]]:
+    """A delta read's lines under r2; none for a record with frozen_from, which
+    takes no delta rule."""
+    if not record.get("frozen_from") and record.get("read") == "delta":
+        return touched(proj, record["delta_from"], record["head"])
+    return None
 
 
 def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
@@ -386,7 +368,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     if view["state"] != DONE:
         return view, {"followups": [], "dropped": []}
     result = view["result"]
-    lines, frozen = _changed(proj, record)
+    lines = _changed(proj, record)
     refuted = _unchanged(proj, record)
     no_comments = proj.comments_forbidden()
     split_claim = _split_claim(board, view)
@@ -399,7 +381,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
         for item in result.get(key) or []:
             whole = key == "blockers" and bool(gate & {item["finding"], item.get("also")})
             why = _follow_up(item, proj, labeled, None if whole else lines, record["head"],
-                             frozen, refuted, no_comments,
+                             refuted, no_comments,
                              split_claim if key == "concerns" else None)
             if key == "blockers" and not why and split_claim and (note := split_claim(item)):
                 split_notes.append({**{k: item.get(k) for k in ("finding", "file", "quote")},

@@ -36,16 +36,40 @@ def _full(head: str) -> None:
         raise TaskError("--head takes a full 40-character commit id")
 
 
+def _unchecked(check: Optional[dict], named: List[int]) -> List[dict]:
+    done = rows(check)
+    return [b for b in (check or {}).get("held") or []
+            if b["finding"] not in done and b["finding"] not in named]
+
+
+def _command(number: int, head: str, finding: int) -> str:
+    return (f"python -m tasks pr-hand-check-blocker --project <name> --pr {number} --head {head} "
+            f"--finding {finding} --confirm|--refute --reason \"...\" --quote \"<code>\"")
+
+
+def _refusal(check: dict, held: List[dict]) -> str:
+    lines = [f"#{check['pr']} at {check['head'][:12]} has {len(held)} held blockers with no "
+             f"confirm or refute row; record each, or name it with --unsettled N:"]
+    for b in held:
+        lines += [f"- finding {b['finding']}, {b['file']}: {b['quote']!r}",
+                  f"  {_command(check['pr'], check['head'], b['finding'])}"]
+    return "\n".join(lines)
+
+
 def record(board: Board, repo: str, number: int, head: str, body: str,
-           blockers: List[str]) -> dict:
+           blockers: List[str], unsettled_named: Tuple[int, ...] = ()) -> dict:
     """Writes the hand check of the full commit id head, replacing one there
-    and keeping the blockers pr-watch holds there with their rows."""
+    and keeping the blockers pr-watch holds there with their rows; held
+    blockers with no row and not named in unsettled_named refuse it."""
     _full(head)
     if not body.strip():
         raise TaskError("the hand check's body is empty")
     if not all(b.strip() for b in blockers):
         raise TaskError("--blocker takes the blocker's text")
-    out = {**(read(board, repo, number, head) or {"repo": repo, "pr": number, "head": head}),
+    prior = read(board, repo, number, head)
+    if prior and (open_ := _unchecked(prior, list(unsettled_named))):
+        raise TaskError(_refusal(prior, open_))
+    out = {**(prior or {"repo": repo, "pr": number, "head": head}),
            "body": body.strip(), "blockers": [b.strip() for b in blockers],
            "recorded_utc": _now()}
     return _write(board, out)
@@ -160,7 +184,7 @@ def check_blocker(board: Board, proj: Project, number: int, head: str, finding: 
     """Records a blocker pr-watch holds at the full commit id head as
     confirmed or refuted by hand, with a one-line reason and a quote found
     verbatim in the file at head, the blocker's own file by default; a row
-    for the finding there is replaced."""
+    for the finding there is replaced; returns the row and the findings still without one."""
     _full(head)
     if verdict not in (CONFIRMED, REFUTED):
         raise TaskError(f"the verdict is {CONFIRMED} or {REFUTED}")
@@ -183,7 +207,8 @@ def check_blocker(board: Board, proj: Project, number: int, head: str, finding: 
            "quote": quote, "recorded_utc": _now()}
     check["findings"] = [r for r in check.get("findings") or [] if r["finding"] != finding]
     check["findings"].append(row)
-    return _write(board, check)
+    _write(board, check)
+    return {"row": row, "unsettled": [_own(b) for b in _unchecked(check, [])]}
 
 
 def waiting(board: Board, repo: str, actions: Optional[dict]) -> List[dict]:

@@ -10,9 +10,8 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-import config
-import hosted_check
 from eval_harness import m54_items
+from llmorch import config, hosted_check
 from tasks.board import records_dir
 
 LABELER_VERSION = "ml1"

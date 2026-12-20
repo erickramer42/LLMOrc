@@ -1,5 +1,6 @@
 """Tests of the Fifty-Fourth Measurement's blind items and labeler: first heads, arms, the blind keys, no leak of a hosted row, reader or route, the labeler's retries, and the dry run; no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

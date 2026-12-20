@@ -8,10 +8,11 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from profiles import ProfileError
+from llmorch.profiles import ProfileError
 from tasks import (
     board_handoff,
     dispatch,
+    escape_loop,
     gh_webhook,
     gh_webhook_service,
     keeper,
@@ -161,6 +162,8 @@ def _pr_parsers(sub) -> None:
     hc.add_argument("--body-file", type=Path, required=True, help="the approval's body")
     hc.add_argument("--blocker", action="append", default=[], metavar="TEXT",
                     help="a blocker the hand check leaves open (ADR-0063)")
+    hc.add_argument("--unsettled", type=int, action="append", default=[], metavar="N",
+                    help="a held blocker left with no confirm or refute row, named on purpose")
     hb.add_argument("--finding", type=int, required=True, help="the blocker's number")
     verdict = hb.add_mutually_exclusive_group(required=True)
     verdict.add_argument("--confirm", dest="verdict", action="store_const",
@@ -215,6 +218,10 @@ def _watch_parsers(sub) -> None:
     sc.add_argument("--escape-labels", metavar="FILE",
                     help='JSON {"escaped": [{"pr": N, "fix": sha}], "not_escaped": [...]}; only '
                     "these make an escaped count")
+    el = sub.add_parser("escape-loop", help="Nightly escape candidates and labels, weekly scorecard")
+    el.add_argument("--project", required=True)
+    el.add_argument("pass_name", choices=("nightly", "weekly"))
+    el.add_argument("--main-ref", default=pr_scorecard.MAIN_REF, metavar="REF")
 
 
 def _pool_parsers(sub) -> None:
@@ -514,8 +521,7 @@ def _inbox(board: Board, project: str, to=None) -> int:
 
 
 def _tribunal(board: Board, project: str) -> int:
-    import gpu_guard
-    import gpu_run
+    from llmorch import gpu_guard, gpu_run
     from tasks import tribunal_worker
     try:
         folder = tribunal_worker.profile_of(board, project).folder
@@ -545,7 +551,8 @@ def _hand_check(board: Board, args) -> dict:
         return pr_hand_check.check_blocker(board, proj, args.pr, args.head, args.finding,
                                            args.verdict, args.reason, args.quote, args.file)
     return pr_hand_check.record(board, proj.github, args.pr, args.head,
-                                args.body_file.read_text(encoding="utf-8"), args.blocker)
+                                args.body_file.read_text(encoding="utf-8"), args.blocker,
+                                tuple(args.unsettled))
 
 
 def _board_command(board: Board, args) -> dict:
@@ -658,6 +665,14 @@ def main(argv=None) -> int:
             print(pr_scorecard.run(board, args.project, args.since, args.json,
                                   args.main_ref, args.escape_labels))
         except (TaskError, OSError, ValueError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
+        return 0
+    if args.command == "escape-loop":
+        try:
+            run = escape_loop.nightly if args.pass_name == "nightly" else escape_loop.weekly
+            print(chr(10).join(run(board, args.project, args.main_ref)))
+        except (TaskError, ProjectError, OSError, ValueError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 1
         return 0

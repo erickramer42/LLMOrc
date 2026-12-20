@@ -9,7 +9,7 @@ _PACKAGE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
-from plugin import install  # noqa: E402
+from plugin import coord_text, install  # noqa: E402
 
 
 def parser() -> argparse.ArgumentParser:
@@ -49,6 +49,10 @@ def parser() -> argparse.ArgumentParser:
     k.add_argument("--projects-file", type=Path, help="the projects.json to read (default: this checkout's)")
     k.add_argument("--apply", action="store_true", help="write the files; without it, print what would change")
     k.add_argument("--uninstall", action="store_true", help="remove the files this plugin wrote, keeping any other")
+    k.add_argument("--role", choices=coord_text.ROLES, help="write only this role's skill and remove the other role's "
+                   "skill this plugin wrote (default: both skills)")
+    k.add_argument("--client", action="append", metavar="NAME", help="write the skills only into this client's skill folders "
+                   "(repeat or comma-separate; default: the block's coordination.clients, else every client's)")
     c = sub.add_parser("check", help="Run the installed skills' commands and the installed MCP entry on a "
                                      "fixture, no model")
     c.add_argument("repo", help="the target git repository")
@@ -68,7 +72,8 @@ def main(argv=None) -> int:
         elif args.command == "hooks":
             answer = install.hooks(args.repo, args.project, args.projects_file, args.apply, args.uninstall, args.replace)
         elif args.command == "coord":
-            answer = install.coord(args.repo, args.project, args.projects_file, args.apply, args.uninstall)
+            answer = install.coord(args.repo, args.project, args.projects_file, args.apply, args.uninstall,
+                                  args.role, [c for a in args.client or [] for c in a.split(",") if c])
         else:
             from plugin import check
             try:

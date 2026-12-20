@@ -141,6 +141,10 @@
       "paths": [
         "^(core|cli|app|surrogate)/.+\\.(c|cc|cpp|h|hpp)$"
       ],
+      "mutate_paths": [
+        "^(core/src/.+\\.(c|cc|cpp|h|hpp)|cli/operation/operation_run\\.cpp|cli/.+/write_.+\\.(cpp|h))$"
+      ],
+      "mutate_stop_after": 1800,
       "queue": "linux",
       "src_env": "HAVNE_WSL_SRC",
       "jobs": 4,
@@ -173,6 +177,7 @@
   },
   "turn": {
     "min_free_gb": 10,
+    "min_free_wait_s": 900,
     "queues": {
       "verify": {
         "build": [
@@ -259,6 +264,80 @@
       "No tests were found",
       "^Errors while running CTest",
       "\\((Failed|Timeout|SEGFAULT|Not Run|Subprocess aborted)\\)$"
+    ]
+  },
+  "prose": {
+    "ui_sources": [
+      {
+        "glob": "core/src/consent_lines.cpp",
+        "kind": "cpp"
+      },
+      {
+        "glob": "core/src/**/consent_lines.cpp",
+        "kind": "cpp"
+      },
+      {
+        "glob": "cli/**/*_lines.h",
+        "kind": "cpp"
+      },
+      {
+        "glob": "cli/**/*_lines.cpp",
+        "kind": "cpp"
+      },
+      {
+        "glob": "app/qml/**/*.qml",
+        "kind": "qml"
+      },
+      {
+        "glob": "python/havne/consent.py",
+        "kind": "python"
+      },
+      {
+        "glob": "cli/*_lines.h",
+        "kind": "cpp"
+      },
+      {
+        "glob": "cli/*_lines.cpp",
+        "kind": "cpp"
+      }
+    ],
+    "ui_flows": [
+      {
+        "name": "consent-dump",
+        "sources": [
+          "core/src/consent_lines.cpp",
+          "core/src/**/consent_lines.cpp"
+        ],
+        "words": 132,
+        "keys": "^(ECUIO_CONSENT_LINE_ENGINE_STATE|ECUIO_CONSENT_LINE_LOCKOUT_COUNT|ECUIO_CONSENT_LINE_POWER_READ|ECUIO_CONSENT_LINE_BLURB_READ|ECUIO_CONSENT_LINE_CLOSING_ROUTINE|ECUIO_CONSENT_LINE_NO_WAY_BACK)$"
+      },
+      {
+        "name": "consent-flash",
+        "sources": [
+          "core/src/consent_lines.cpp",
+          "core/src/**/consent_lines.cpp"
+        ],
+        "words": 214,
+        "keys": "^(ECUIO_CONSENT_LINE_LOCKOUT_COUNT|ECUIO_CONSENT_LINE_POWER|ECUIO_CONSENT_LINE_NO_UNDO|ECUIO_CONSENT_LINE_OWN_RESTORE|ECUIO_CONSENT_LINE_RECOVERY|ECUIO_CONSENT_LINE_BLURB_WRITE|ECUIO_CONSENT_LINE_CLOSING_ROUTINE|ECUIO_CONSENT_LINE_NO_WAY_BACK)$"
+      },
+      {
+        "name": "consent-unlock",
+        "sources": [
+          "core/src/consent_lines.cpp",
+          "core/src/**/consent_lines.cpp"
+        ],
+        "words": 65,
+        "keys": "^(ECUIO_CONSENT_LINE_ENGINE_STATE|ECUIO_CONSENT_LINE_LOCKOUT|ECUIO_CONSENT_LINE_LOCKOUT_COUNT)$"
+      },
+      {
+        "name": "consent-plugin",
+        "sources": [
+          "core/src/consent_lines.cpp",
+          "core/src/**/consent_lines.cpp"
+        ],
+        "words": 118,
+        "keys": "^(ECUIO_CONSENT_LINE_HAVNE_1|ECUIO_CONSENT_LINE_BLURB_PLUGIN|ECUIO_CONSENT_LINE_WRITE_ON_ASK|ECUIO_CONSENT_LINE_HAVNE_5|ECUIO_CONSENT_LINE_NOT_A_CONFIRMATION)$"
+      }
     ]
   }
 }

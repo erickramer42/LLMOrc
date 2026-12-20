@@ -4,8 +4,8 @@ from typing import Callable, List
 
 import anyio
 
-import agent_client
-from config import ROLE_PROVIDERS
+from llmorch import agent_client
+from llmorch.config import ROLE_PROVIDERS
 
 
 def readiness(store_ok: Callable[[], None]) -> List[str]:

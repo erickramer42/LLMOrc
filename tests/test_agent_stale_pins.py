@@ -1,5 +1,6 @@
 """stale_pins on Havne #274's diff and its test_socketcan_clock.cpp at the base (docs/fixtures/agent_stale_pins), and on small diffs."""
 
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import sys
 import tempfile
@@ -122,6 +123,34 @@ class Cases(unittest.TestCase):
 
     def test_a_diff_git_cannot_make_names_nothing(self):
         self.assertEqual(stale_pins.find(lambda args: (128, ""), "b" * 40, "a" * 40), stale_pins.NONE)
+
+
+class Renames(unittest.TestCase):
+    def test_table(self):
+        old, new = "a frame count from 1 to 15", "a frame count from 1 to 99"
+        cases = [
+            ("one string swapped on a same-shaped line", patch("src/p.h", f'w = "{old}";', f'w = "{new}";'), {old: new}),
+            ("the line shape changed", patch("src/p.h", f'w = "{old}";', f'w = make("{new}");'), {}),
+            ("a second string changed too", patch("src/p.h", f'w("{old}", "x");', f'w("{new}", "y");'), {}),
+            ("a docs file", patch("docs/p.md", f'w = "{old}";', f'w = "{new}";'), {}),
+            ("a short text", patch("src/p.h", 'w = "unlocked";', 'w = "open";'), {}),
+            ("two new forms for one old", patch("src/p.h", f'w = "{old}";', f'w = "{new}";')
+             + patch("src/q.h", f'v = "{old}";', 'v = "a frame count from 1 to 7";'), {}),
+        ]
+        for name, diff, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(stale_pins.renamed_literals(diff), expected)
+
+    def test_find_carries_only_the_renames_a_test_still_pins(self):
+        old, new = "a frame count from 1 to 15", "a frame count from 1 to 99"
+        diff = patch("src/p.h", f'w = "{old}";', f'w = "{new}";') + patch("src/q.h", 'v = "a gap of five frames";', 'v = "a gap of six frames";')
+        stale = found({"tests/test_a.cpp": f'check(r, "{old}");' + chr(10)}, diff)
+        self.assertEqual(stale.renames, {old: new})
+
+    def test_a_short_or_common_word_names_no_pin(self):
+        text = "".join('check(r, "unlocked");' + chr(10) for _ in range(8)) + 'a("1 condition");' + chr(10)
+        diff = patch("src/p.h", 'w = "unlocked";', 'w = "open";') + patch("src/q.h", 'v = "1 condition";', 'v = "none";')
+        self.assertEqual(found({"tests/test_a.cpp": text}, diff), stale_pins.NONE)
 
 
 if __name__ == "__main__":

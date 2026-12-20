@@ -1,3 +1,4 @@
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
@@ -16,6 +17,17 @@ CLIENT = ".claude"
 FILES = [".agents/skills/llmorch-coordinator/SKILL.md", ".agents/skills/llmorch-lane/SKILL.md",
          f"{CLIENT}/output-styles/llmorch-silent-terminal.md", f"{CLIENT}/skills/llmorch-coordinator/SKILL.md",
          f"{CLIENT}/skills/llmorch-lane/SKILL.md"]
+SKILL_CONFIG = {
+    "sweep-guardrails": {"gate": "make turn.", "push_cmd": "`make push`", "never_touch": "public headers", "pins": "Safety pins are folded, never cut.",
+                         "notes_dir": "out/sweeps", "leftovers": "the roadmap", "pr_cmd": "`make pr`", "tools": "vulture"},
+    "dead-code": {"entry_points": "the CLI and the library", "coverage_cmd": "`make cover`"},
+    "dedupe": {"keep": "golden fixtures", "find_cmd": "`make dupes`"},
+    "prune-tests": {"target": "tests stay under half the code", "fix_proofs": "Cases named in the fix log are never cut.",
+                    "safety_pins": "Consent and write checks.", "measure_cmd": "`make size`", "cover_cmd": "`make next-area`",
+                    "ratio": "0.5", "slow_cmd": "`make slow`"},
+    "workflow": {"trunk": "main", "project_steps": "docs/process.md", "worktree_cmd": "`make tree`", "check_cmd": "`make turn`", "push_cmd": "`make push`",
+                 "pr_cmd": "`make pr`", "merge_rule": "squash only.", "cleanup_cmd": "`make clean`"},
+}
 NAMES_OF_ONE_PROJECT = r"(?i)havne|qttune|lumo|" + "llm" + r"orc[0-9]|[^" + chr(0) + "-" + chr(127) + "]"
 
 
@@ -29,10 +41,10 @@ class CoordTextTests(unittest.TestCase):
         self.projects = self.tmp / "projects.json"
         self.configure()
 
-    def configure(self, **coordination):
+    def configure(self, skills=None, **coordination):
         block = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", **coordination}
-        self.projects.write_text(json.dumps({"projects": {"demo": {"root": "repo", "coordination": block}}}),
-                                 encoding="utf-8")
+        entry = {"root": "repo", "coordination": block, **({"skills": skills} if skills is not None else {})}
+        self.projects.write_text(json.dumps({"projects": {"demo": entry}}), encoding="utf-8")
 
     def coord(self, **kw):
         return install.coord(str(self.repo), projects_file=self.projects, **kw)
@@ -234,13 +246,55 @@ class CoordTextTests(unittest.TestCase):
                        ("scratch_dir", {"command": ""}), ("scratch_dir", {"command": "a", "env": "B"}), ("explain_in_full", "yes"),
                        ("safety_globs", "src/*"), ("safety_globs", [""]), ("safety_globs", [1]), ("safety_label", ""), ("safety_label", 4),
                        ("coordinator_hand_check", "yes"), ("coordinator_hand_check", 1), ("coordinator_arms_non_safety", "yes"),
-                       ("coordinator_arms_non_safety", 0), ("coordinator_arms_non_safety", True))
+                       ("coordinator_arms_non_safety", 0), ("coordinator_arms_non_safety", True),
+                       ("clients", "mcp-json"), ("clients", [1]), ("clients", [""]))
         for key, bad in bad_options:
             with self.subTest(key=key, bad=bad):
                 self.configure(**{key: bad})
                 with self.assertRaisesRegex(install.InstallError, f"coordination.{key} takes"):
                     self.coord(apply=True)
         self.assertEqual(self.placed(), [])
+
+    def test_a_role_writes_its_own_skill_and_removes_the_other_one_the_plugin_wrote(self):
+        coordinator, lane, style = FILES[3], FILES[4], FILES[2]
+        self.coord(apply=True, role="lane")
+        self.assertEqual(self.placed(), [FILES[1], style, lane])
+        out = self.coord(apply=True, role="coordinator")
+        states = {r["file"]: r["state"] for r in out["files"]}
+        self.assertEqual((states[coordinator], states[lane], states[FILES[1]]), ("created", "removed", "removed"))
+        self.assertEqual(self.placed(), [FILES[0], style, coordinator])
+        self.coord(apply=True)
+        self.assertEqual(self.placed(), FILES)
+
+    def test_a_client_choice_writes_only_that_clients_skill_folders_and_removes_a_marked_copy_elsewhere(self):
+        self.coord(apply=True)
+        self.assertEqual(self.placed(), FILES)
+        self.configure(clients=["mcp-json"])
+        out = self.coord(apply=True)
+        self.assertEqual({r["file"]: r["state"] for r in out["files"]}[FILES[0]], "removed")
+        self.assertEqual(self.placed(), FILES[2:])
+        self.coord(apply=True, client_names=["gemini-settings"])
+        self.assertEqual(self.placed(), FILES[:3])
+        with self.assertRaisesRegex(install.UsageError, "unknown client nope"):
+            self.coord(client_names=["nope"])
+
+    def test_a_role_keeps_the_other_roles_skill_when_the_plugin_did_not_write_it(self):
+        mine = self.repo / FILES[4]
+        mine.parent.mkdir(parents=True)
+        mine.write_text("my own lane rules", encoding="utf-8")
+        out = self.coord(apply=True, role="coordinator")
+        self.assertEqual({r["file"]: r["state"] for r in out["files"]}[FILES[4]], "kept")
+        self.assertEqual(self.read(FILES[4]), "my own lane rules")
+
+    def test_a_skill_description_is_a_trigger_of_at_most_200_characters(self):
+        spec = install.manifest()
+        sources = [i["source"] for i in [*spec["skills"], *spec["coordination"]["skills"]]]
+        for source in sources:
+            text = (coord_text.PLUGIN_DIR / source).read_text(encoding="utf-8")
+            found = re.search(r"^description: (.*)$", text, re.M)
+            with self.subTest(source=source):
+                self.assertIsNotNone(found)
+                self.assertLessEqual(len(found.group(1)), 200)
 
     def test_the_command_line_plans_and_applies(self):
         def run(*extra):
@@ -251,16 +305,86 @@ class CoordTextTests(unittest.TestCase):
         self.assertEqual((run()[0], self.placed()), (0, []))
         code, answer = run("--apply")
         self.assertEqual((code, answer["result"], self.placed()), (0, "written", FILES))
+        self.assertEqual(run("--apply", "--role", "lane")[1]["result"], "written")
+        self.assertEqual(self.placed(), [FILES[1], FILES[2], FILES[4]])
 
     def test_the_sources_name_only_the_placeholders_the_block_fills_and_no_project(self):
         spec = install.manifest()
-        sources = [coord_text.PLUGIN_DIR / i["source"] for k in ("skills", "output_styles") for i in spec["coordination"][k]]
+        items = [i for k in ("skills", "output_styles") for i in spec["coordination"][k]]
         known = set(coord_text.values(projects.CoordinationRule("a", "a1", Path("x")), "b"))
-        for source in sources:
-            text = source.read_text(encoding="utf-8")
-            with self.subTest(source=source.name):
-                self.assertLessEqual(set(re.findall(r"\{([a-z_]+)\}", text)), known)
+        for item in items:
+            text = (coord_text.PLUGIN_DIR / item["source"]).read_text(encoding="utf-8")
+            with self.subTest(source=item["source"]):
+                self.assertLessEqual(set(re.findall(r"\{([a-z_]+)\}", text)), known | set(SKILL_CONFIG.get(item.get("config"), {})))
                 self.assertNotRegex(text, NAMES_OF_ONE_PROJECT)
+
+
+    def config_files(self):
+        return [p for p in self.placed() if not p.endswith(("coordinator/SKILL.md", "lane/SKILL.md", "silent-terminal.md"))]
+
+    def test_a_skill_with_no_config_block_is_skipped_and_named(self):
+        out = self.coord(apply=True)
+        self.assertEqual((self.config_files(), out["skipped"], len(self.placed())),
+                         ([], list(SKILL_CONFIG), 5))
+
+    def test_a_config_block_renders_its_skill_with_its_values_in_every_skills_folder(self):
+        self.configure(skills=SKILL_CONFIG)
+        out = self.coord(apply=True)
+        self.assertEqual(out["skipped"], [])
+        self.assertEqual(len(self.config_files()), 2 * len(SKILL_CONFIG))
+        text = self.read(f"{CLIENT}/skills/llmorch-prune-tests/SKILL.md")
+        self.assertIn("tests stay under half the code", text)
+        self.assertIn("`make next-area`", text)
+        self.assertIn("Trunk is `main`", self.read(f"{CLIENT}/skills/llmorch-workflow/SKILL.md"))
+        self.assertIn("Push with `make push`", self.read(f"{CLIENT}/skills/llmorch-sweep-guardrails/SKILL.md"))
+        for rel in self.config_files():
+            with self.subTest(rel=rel):
+                self.assertNotRegex(self.read(rel), r"(?i)\{[a-z_]+\}|havne|qttune")
+
+    def test_an_extra_value_closes_the_skill_as_a_paragraph_and_its_absence_leaves_no_blank(self):
+        extra = {**SKILL_CONFIG, "dedupe": {**SKILL_CONFIG["dedupe"], "extra": "Tell the lead in 6 lines."}}
+        self.configure(skills=extra)
+        self.coord(apply=True)
+        with_extra = self.read(f"{CLIENT}/skills/llmorch-dedupe/SKILL.md")
+        self.assertIn("\n\nTell the lead in 6 lines.\n\n", with_extra)
+        self.assertNotIn("{extra}", with_extra)
+        self.configure(skills=SKILL_CONFIG)
+        self.coord(apply=True)
+        self.assertNotRegex(self.read(f"{CLIENT}/skills/llmorch-dedupe/SKILL.md"), r"\n\n\n|Tell the lead")
+
+    def test_prune_tests_renders_its_budget_ratio_and_slow_command(self):
+        self.configure(skills=SKILL_CONFIG)
+        self.coord(apply=True)
+        text = self.read(f"{CLIENT}/skills/llmorch-prune-tests/SKILL.md")
+        self.assertIn("test lines - 0.5 x product lines", text)
+        self.assertIn("`make slow` lists the slowest cases", text)
+
+    def test_a_block_missing_a_key_is_refused_naming_the_key_and_nothing_is_written(self):
+        self.configure(skills={"dead-code": {"entry_points": "the CLI"}})
+        with self.assertRaisesRegex(install.InstallError, r"skills\.dead-code lacks coverage_cmd"):
+            self.coord(apply=True)
+        self.assertEqual(self.placed(), [])
+
+    def test_a_rerun_changes_nothing_and_a_removed_block_removes_only_the_file_the_plugin_wrote(self):
+        self.configure(skills=SKILL_CONFIG)
+        self.coord(apply=True)
+        self.assertEqual(self.coord(apply=True)["result"], "unchanged")
+        hand = self.repo / CLIENT / "skills" / "llmorch-workflow" / "SKILL.md"
+        hand.write_text("my own workflow steps", encoding="utf-8")
+        self.configure(skills={k: v for k, v in SKILL_CONFIG.items() if k not in ("dead-code", "workflow")})
+        self.coord(apply=True)
+        placed = self.placed()
+        self.assertFalse(any("dead-code" in p for p in placed))
+        self.assertEqual(hand.read_text(encoding="utf-8"), "my own workflow steps")
+
+    def test_a_skills_block_naming_no_skill_the_plugin_has_or_a_non_text_value_is_refused(self):
+        for skills, why in (({"deploy": {"x": "y"}}, "skills.deploy is not a skill"),
+                            ({"dedupe": {"keep": 3}}, "skills.dedupe takes an object"),
+                            ([], "skills takes an object")):
+            with self.subTest(skills=skills):
+                self.configure(skills=skills)
+                with self.assertRaisesRegex(install.InstallError, why):
+                    self.coord()
 
 
 if __name__ == "__main__":

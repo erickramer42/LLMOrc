@@ -1,5 +1,6 @@
 """Tests of the Fifty-Eighth Measurement's head rule, its runs and its score; real git, a stand-in verifier, no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import subprocess

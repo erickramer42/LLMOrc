@@ -1,5 +1,6 @@
 """Tests of a review carried to a rebased head with the same patch-id (ADR-0095) on a scratch clone and a fake gh."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest

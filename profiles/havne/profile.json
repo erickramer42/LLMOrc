@@ -39,7 +39,7 @@
     "note": "layer_unknown.txt"
   },
   "index": "c",
-  "index_file": "../../repo_context.json",
+  "index_file": "../../llmorch/repo_context.json",
   "gpu_quiet": {
     "night": ["23:00", "04:00"],
     "quiet_seconds": 120,

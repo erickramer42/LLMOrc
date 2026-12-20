@@ -1,5 +1,6 @@
 """The dispatcher's config, tag grammar, queue order and holds, prompt, command line and state files."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import tempfile

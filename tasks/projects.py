@@ -15,11 +15,14 @@ import shlex
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import route_rules, router
+from tasks import route_rules, router, skills_config
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
+
+if TYPE_CHECKING:
+    from llmorch import decisions as decided
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
@@ -125,7 +128,9 @@ class CoordinationRule(NamedTuple):
     diff before it lands) and coordinator_arms_non_safety (under merge_ready,
     the coordinator arms auto-merge on approved non-safety pull requests in
     its sweep and the lane does not) and premise_after (the failures of one
-    check on one branch before the premise hook speaks, ADR-0151)."""
+    check on one branch before the premise hook speaks, ADR-0151), start_silent
+    (a start and a helper's brief carry the silent-terminal rule) and start_model
+    (a start names its model and effort; ADR-0159)."""
     lane_prefix: str
     coordinator: str
     state_dir: Path
@@ -150,6 +155,9 @@ class CoordinationRule(NamedTuple):
     coordinator_hand_check: bool = False
     coordinator_arms_non_safety: bool = False
     premise_after: int = 3
+    start_silent: bool = True
+    start_model: bool = False
+    clients: Tuple[str, ...] = ()
 
     def allows(self, rel: str) -> bool:
         return any(_glob(a).fullmatch(rel) for a in self.allowed)
@@ -245,6 +253,8 @@ class Project:
     route: Optional[RouteRule] = None
     router: Optional[RouterRule] = None
     coordination: Optional[CoordinationRule] = None
+    decisions: Optional["decided.Rule"] = None
+    skills: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -490,7 +500,7 @@ def _glob(pattern: str) -> re.Pattern:
 def load_project(name: str, path: Optional[Path] = None) -> Project:
     path = Path(path or projects_path())
     if not path.is_file():
-        raise ProjectError(f"no {path.name}: copy projects.example.json and name your projects")
+        raise ProjectError(f"no {path.name}: copy examples/projects.example.json and name your projects")
     entry = json.loads(path.read_text(encoding="utf-8")).get("projects", {}).get(name)
     if not isinstance(entry, dict) or "root" not in entry:
         raise ProjectError(f"no project {name!r} in {path.name}")
@@ -536,7 +546,35 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    repro=_repro_rule(entry.get("repro"), name),
                    route=_route_rule(entry.get("route"), name),
                    router=_router_rule(entry.get("router"), name),
-                   coordination=_coordination_rule(entry.get("coordination"), name, path.parent))
+                   coordination=_coordination_rule(entry.get("coordination"), name, path.parent),
+                   decisions=_decisions_rule(entry.get("decisions"), name, path.parent),
+                   skills=_skills(entry.get("skills"), name))
+
+
+def _skills(entry, name: str):
+    try:
+        return skills_config.parse(entry, name)
+    except ValueError as exc:
+        raise ProjectError(str(exc)) from None
+
+
+def _decisions_rule(entry, name: str, base: Path) -> Optional["decided.Rule"]:
+    """The project's decided rules (ADR-0158): a source file, read as sections or lines or as the
+    board's Owner section, and the byte cap of what a read carries; None sends none."""
+    if entry is None:
+        return None
+    from llmorch import decisions as decided
+    why = (f"project {name!r}: decisions takes source (a file path), kind ({', '.join(decided.KINDS)}), "
+           f"max_bytes ({decided.MIN_MAX_BYTES} or more) and, for a board, section")
+    if not isinstance(entry, dict) or not isinstance(entry.get("source"), str) or not entry["source"]:
+        raise ProjectError(why)
+    kind, size, section = entry.get("kind", "file"), entry.get("max_bytes", decided.DEFAULT_MAX_BYTES),         entry.get("section", decided.BOARD_SECTION)
+    if (set(entry) - {"source", "kind", "max_bytes", "section"} or kind not in decided.KINDS
+            or not isinstance(size, int) or isinstance(size, bool) or size < decided.MIN_MAX_BYTES
+            or not isinstance(section, str) or not section):
+        raise ProjectError(why)
+    source = Path(entry["source"])
+    return decided.Rule(source if source.is_absolute() else base / source, kind, size, section)
 
 
 def _route_rule(value, name: str) -> Optional[RouteRule]:
@@ -848,12 +886,16 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
         return None
     keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
             "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label",
-            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after")
+            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "start_silent", "start_model", "clients")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
                            "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
                            "scratch_dir, explain_in_full, safety_globs, safety_label, coordinator_hand_check, "
-                           "coordinator_arms_non_safety and premise_after")
+                           "coordinator_arms_non_safety, premise_after, start_silent, start_model and clients")
+    clients = entry.get("clients", [])
+    if not isinstance(clients, list) or not all(isinstance(c, str) and c for c in clients):
+        raise ProjectError(f"project {name!r}: coordination.clients takes a list of client names, for example [\"mcp-json\"]; "
+                           "the coordinator and lane skills are written only into those clients' skill folders (default: every client's)")
     after = entry.get("premise_after", 3)
     if isinstance(after, bool) or not isinstance(after, int) or after < 2:
         raise ProjectError(f"project {name!r}: coordination.premise_after takes a whole number, 2 or more, "
@@ -867,9 +909,9 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     if not isinstance(prefix, str) or not re.fullmatch(r"[a-z]+", prefix):
         raise ProjectError(f"project {name!r}: coordination.lane_prefix takes lower-case letters, "
                            "\"lane\" for lanes named lane1, lane2")
-    if not isinstance(coordinator, str) or not re.fullmatch(prefix + r"\d+", coordinator):
+    if not isinstance(coordinator, str) or not re.fullmatch(prefix + r"\d*", coordinator):
         raise ProjectError(f"project {name!r}: coordination.coordinator takes the coordinator's lane "
-                           f"name, {prefix!r} and a number, for example \"{prefix}1\"")
+                           f"name, {prefix!r} and an optional number, for example \"{prefix}1\"")
     for key in ("state_dir", "deny_file"):
         value = entry.get(key, "x")
         if not isinstance(value, str) or not value.strip():
@@ -879,7 +921,7 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     return CoordinationRule(prefix, coordinator, (base / Path(entry["state_dir"]).expanduser()).resolve(),
                             **_board_limits(entry.get("board", {}), name),
                             deny_file=(base / Path(deny).expanduser()).resolve() if deny else None,
-                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, **texts,
+                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, clients=tuple(dict.fromkeys(clients)), **texts,
                             **_role(entry, coordinator, name))
 
 
@@ -897,8 +939,9 @@ def _coordination_text_options(entry: dict, name: str) -> dict:
 
 def _coordinator_knobs(entry: dict, landing: str, name: str) -> dict:
     out = {}
-    for key in ("coordinator_hand_check", "coordinator_arms_non_safety"):
-        value = entry.get(key, False)
+    for key, default in (("coordinator_hand_check", False), ("coordinator_arms_non_safety", False),
+                         ("start_silent", True), ("start_model", False)):
+        value = entry.get(key, default)
         if not isinstance(value, bool):
             raise ProjectError(f"project {name!r}: coordination.{key} takes true or false")
         out[key] = value

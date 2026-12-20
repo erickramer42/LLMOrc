@@ -83,10 +83,13 @@ def _dropped(row: Row, gone: Set[Tuple[str, int]]) -> bool:
     return (row.sign, row.old if row.sign == "-" else row.new) in gone
 
 
-def shown(table: List[Row], gone: Set[Tuple[str, int]], context: int) -> List[int]:
+def shown(table: List[Row], gone: Set[Tuple[str, int]], context: int,
+          quiet: Optional[Set[int]] = None) -> List[int]:
     """The rows a read shows: each change not dropped with KEPT_CONTEXT unchanged rows around it,
-    and `context` unchanged rows around each stretch of dropped added rows."""
+    and `context` unchanged rows around each stretch of dropped added rows, except the added
+    rows numbered in `quiet` (a rewritten path), which get none."""
     keep: Set[int] = set()
+    quiet = quiet or set()
 
     def around(i: int, count: int, step: int) -> None:
         j = i + step
@@ -94,6 +97,10 @@ def shown(table: List[Row], gone: Set[Tuple[str, int]], context: int) -> List[in
             keep.add(j)
             j += step
             count -= 1
+
+    def loud(i: int) -> bool:
+        row = table[i]
+        return row.sign == "+" and _dropped(row, gone) and row.new not in quiet
     for i, row in enumerate(table):
         if row.sign == " ":
             continue
@@ -101,11 +108,10 @@ def shown(table: List[Row], gone: Set[Tuple[str, int]], context: int) -> List[in
             keep.add(i)
             around(i, KEPT_CONTEXT, -1)
             around(i, KEPT_CONTEXT, 1)
-        elif row.sign == "+":
-            if i == 0 or not (table[i - 1].sign == "+" and _dropped(table[i - 1], gone)):
+        elif loud(i):
+            if i == 0 or not loud(i - 1):
                 around(i, context, -1)
-            if i + 1 == len(table) or not (table[i + 1].sign == "+"
-                                           and _dropped(table[i + 1], gone)):
+            if i + 1 == len(table) or not loud(i + 1):
                 around(i, context, 1)
     return sorted(keep)
 
@@ -144,7 +150,7 @@ def reduce(text: str, moves: dict, show: Callable[[str], str]) -> str:
         seen.add(f.path)
         gone = {("-", n) for n in _numbers(spec["old"])} | {("+", n) for n in _numbers(spec["new"])}
         table = rows(f.hunks, "" if f.deleted else show(f.path))
-        cut = hunks(table, shown(table, gone, moves["context"]))
+        cut = hunks(table, shown(table, gone, moves["context"], _numbers(spec.get("quiet", []))))
         if cut or spec["header"]:
             out += f.header
             for body in cut:

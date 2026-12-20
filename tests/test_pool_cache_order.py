@@ -1,5 +1,6 @@
 """Tests of the pool's cache ordering (ADR-0127): the prompt's order, the groups that run in turn, and the token counts in the ledger."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 from datetime import datetime

@@ -1,7 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "llmorchestrator"
 version = "0"
 requires-python = ">=3.11"
+dependencies = ["requests>=2.34.2"]
+
+[project.optional-dependencies]
+mcp = ["mcp==2.3.0"]
+otel = [
+    "mcp==2.3.0",
+    "opentelemetry-api==1.45.3",
+    "opentelemetry-sdk==1.45.3",
+    "opentelemetry-exporter-otlp-proto-http==1.45.3",
+]
+web = ["mcp==2.3.0", "fastapi==0.165.0"]
+dev = ["ruff==0.17.7"]
+
+[tool.setuptools]
+packages = []
 
 [tool.ruff]
 line-length = 120

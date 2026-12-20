@@ -1,5 +1,6 @@
 """Tests of concurrent model calls (ADR-0017) against a fake HTTP layer that answers by model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import sys
@@ -16,12 +17,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import agent_client  # noqa: E402
-import config  # noqa: E402
-import debate  # noqa: E402
-from adjudication import AGENT_FAILURE_VERDICT  # noqa: E402
-from agent_client import call_agent  # noqa: E402
-from config import MODELS  # noqa: E402
+from llmorch import agent_client, config, debate  # noqa: E402
+from llmorch.adjudication import AGENT_FAILURE_VERDICT  # noqa: E402
+from llmorch.agent_client import call_agent  # noqa: E402
+from llmorch.config import MODELS  # noqa: E402
 from support import ENGINEER_CLEAN, QUOTED_DIFF, REVIEWER_CLEAN, FakeResp, NoSleep  # noqa: E402
 
 

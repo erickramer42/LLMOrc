@@ -6,10 +6,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-import config
-from diff_reader import diff_paths
+from llmorch import config, decisions
+from llmorch.diff_reader import diff_paths
 from tasks import board as boards
-from tasks import kinds, pool_budget, pr_hand_check, pr_hosted, pr_rules, pr_shadow
+from tasks import kinds, pool_budget, pr_groups, pr_hand_check, pr_hosted, pr_rules, pr_shadow
 from tasks.board import CLAIMED, DONE, OPEN, STAMP, Board, TaskError, _now
 from tasks.projects import PAIR_WAIT_MINUTES, Project, ProjectError, load_project
 
@@ -99,6 +99,9 @@ def _source(record: dict, finding: int) -> Tuple[str, int]:
     """The task that raised a finding of the read's view, and its number there."""
     tasks = {0: record["task_id"], 1: record.get("pair_task"),
              2: (record.get("full_read") or {}).get("task_id")}
+    group = pr_groups.source_index(finding)
+    if group is not None:
+        return record["group_tasks"][group - 1], finding % pr_rules.SIDE_B
     return tasks[finding // pr_rules.SIDE_B], finding % pr_rules.SIDE_B
 
 
@@ -186,7 +189,8 @@ def step(board: Board, proj: Project, record: dict, view: dict,
     if view["state"] == DONE and config.HOSTED_CHECK:
         blockers = due(board, proj, record, view)
         left = pr_hosted.step(record, blockers,
-                              functools.partial(_hosted_source, board, proj, record), save)
+                              functools.partial(_hosted_source, board, proj, record), save,
+                              decided=decisions.load(proj.decisions))
         pr_shadow.step(record, blockers, save, lumo(board, proj, record))
     return _checks_step(board, proj, record, view, spec, save) or (
         f"waiting: hosted check of {len(left)} blockers at {record['head'][:12]}" if left else None)

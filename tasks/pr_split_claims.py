@@ -3,7 +3,7 @@
 import re
 from typing import Dict, List, Optional
 
-from diff_reader import read_diff
+from llmorch.diff_reader import read_diff
 
 _THE = r"(?:this|the)\s+(?:pull\s+request|diff|change)"
 MISSING = re.compile("|".join((

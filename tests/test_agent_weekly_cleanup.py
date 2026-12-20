@@ -1,9 +1,11 @@
 """agent_tools weekly-cleanup on a temp git project: the three finders, the mechanical fixes on one branch, the pull request body and each refusal (ADR-0152)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -17,7 +19,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import prose_tells, weekly_cleanup  # noqa: E402
+from agent_tools import drift_pr, prose_tells, weekly_cleanup  # noqa: E402
 
 OLD_DATE = "2026-01-01T00:00:00"
 EM, LQ, RQ, DOTS, ARROW = (chr(c) for c in (0x2014, 0x201C, 0x201D, 0x2026, 0x2192))
@@ -83,6 +85,9 @@ class Project(unittest.TestCase):
         return git(self.root, "worktree", "list").count("\n") + 1
 
 
+NL, BS = chr(10), chr(92)
+
+
 class FindingsTests(Project):
     def test_a_dry_run_reports_each_finder_and_changes_nothing(self):
         code, out, _ = self.run_cli()
@@ -137,22 +142,26 @@ class ApplyTests(Project):
         self.assertEqual((code, err), (0, ""))
         data = json.loads(out)
         wt = Path(data["worktree"])
-        self.assertEqual((code, data["branch"], data["fixed"]), (0, BRANCH, {"README.md": 2}))
+        self.assertEqual((code, data["branch"], data["fixed"]), (0, BRANCH, {"README.md": 2, "tests/test_limits.py": 1}))
         self.assertEqual(git(wt, "rev-parse", "HEAD"), data["sha"])
         self.assertEqual(git(wt, "rev-parse", "HEAD~"), self.head)
-        self.assertEqual(git(wt, "log", "-1", "--format=%B"), weekly_cleanup.MESSAGE)
-        self.assertEqual(prose_tells.check_message(weekly_cleanup.MESSAGE), [])
+        self.assertEqual(git(wt, "log", "-1", "--format=%B"), weekly_cleanup.BOTH_MESSAGE)
+        self.assertEqual(prose_tells.check_message(weekly_cleanup.BOTH_MESSAGE), [])
+        self.assertIn("retry cap reached", (wt / "tests/test_limits.py").read_text(encoding="utf-8"))
+        self.assertNotIn("retry limit reached", (wt / "tests/test_limits.py").read_text(encoding="utf-8"))
         self.assertEqual(git(self.root, "rev-parse", "main"), self.head)
         text = (wt / "README.md").read_bytes().decode("utf-8")
         self.assertEqual(text.split("\r\n")[1], f'She said "hi" and `{LQ}keep{RQ}` stays.')
         self.assertEqual(text.split("\r\n")[5], f"Trailing...{ARROW}")
         self.assertEqual(text.count("\r\n"), 6)
-        self.assertEqual(git(wt, "diff", "--name-only", "HEAD~", "HEAD"), "README.md")
-        self.assertIn("2 lines in 1 files", data["body"])
+        self.assertEqual(git(wt, "diff", "--name-only", "HEAD~", "HEAD"), "README.md" + NL + "tests/test_limits.py")
+        self.assertIn("3 lines in 2 files", data["body"])
+        self.assertIn("1 of them are test lines", data["body"])
         self.assertIn("### Prose rules (3)", data["body"])
         self.assertNotIn("README.md:2", data["body"])
 
     def test_apply_without_a_mechanical_fix_makes_no_branch_and_removes_its_worktree(self):
+        self.configure({**self.entry, "weekly_cleanup": {"trunk": "main", "exclude": ["tests/**"]}})
         commit(self.root, {"README.md": "# Doc\nA robust step.\n"}, "docs(x): plain")
         code, out, _ = self.run_cli("--apply")
         self.assertEqual(code, 0)
@@ -187,8 +196,121 @@ class ApplyTests(Project):
         self.assertIn("set weekly_cleanup.branch to another prefix", err)
         self.assertEqual(self.worktrees(), 1)
 
+    def drift(self, **block):
+        self.configure({**self.entry, "weekly_cleanup": {"trunk": "main", **block},
+                        "coordination": {"lane_prefix": "l", "coordinator": "l1", "state_dir": "s", "safety_globs": ["core/src/*flash*"]}})
+        commit(self.root, {"core/src/a_flash.md": f"Wait{DOTS}\n", "abi/x.md": f"Wait{DOTS}\n", "docs/ok.md": f"Wait{DOTS}\n",
+                           "docs/two.md": f"Wait{DOTS}\n"}, "docs(x): more")
+        code, out, err = self.run_cli("--apply", "--json")
+        self.assertEqual((code, err), (0, ""))
+        return json.loads(out)
+
+    def test_a_fix_never_touches_a_safety_glob_or_an_excluded_path_and_each_is_reported(self):
+        data = self.drift(exclude=["abi/**"])
+        self.assertEqual(sorted(data["fixed"]), ["README.md", "docs/ok.md", "docs/two.md", "tests/test_limits.py"])
+        self.assertEqual(data["dropped"], {"abi/x.md": "matches abi/**", "core/src/a_flash.md": "matches core/src/*flash*"})
+        self.assertIn("- `abi/x.md`: matches abi/**", data["body"])
+        self.assertEqual(git(Path(data["worktree"]), "diff", "--name-only", "HEAD~", "HEAD").split("\n"),
+                         ["README.md", "docs/ok.md", "docs/two.md", "tests/test_limits.py"])
+
+    def test_a_fix_stops_at_max_files_and_reports_the_rest(self):
+        data = self.drift(max_files=2)
+        self.assertEqual(sorted(data["fixed"]), ["README.md", "abi/x.md"])
+        self.assertEqual(data["dropped"]["tests/test_limits.py"], "over the 2-file cap")
+        self.assertEqual(data["dropped"]["docs/ok.md"], "over the 2-file cap")
+
+    def test_install_prints_the_nightly_task_and_runs_nothing(self):
+        code, out, _ = self.run_cli("--install")
+        self.assertEqual(code, 0)
+        self.assertIn('schtasks /Create /TN "llmorch drift-prs p" /SC DAILY', out)
+        self.assertNotIn("<python.exe>", out)
+        self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
+
+    def test_the_task_line_parses_back_to_a_command_that_runs_the_package_with_its_arguments(self):
+        python, package = "C:" + BS + "Program Files" + BS + "Python" + BS + "python.exe", "E:" + BS + "my repo" + BS + "agent_tools"
+        line = weekly_cleanup.schtask("p", python, package)
+        parts = shlex.split(line)
+        self.assertEqual(parts[:4], ["schtasks", "/Create", "/TN", "llmorch drift-prs p"])
+        tr = parts[parts.index("/TR") + 1]
+        self.assertEqual(shlex.split(tr), ["conhost.exe", "--headless", python, package, "weekly-cleanup", "p", "--days", "1", "--pr"])
+        self.assertEqual(parts[-1], tr)
+
     def test_the_code_span_stays_when_a_line_has_both(self):
         self.assertEqual(weekly_cleanup.mechanical(f"{LQ}a{RQ} `{LQ}b{RQ}` {DOTS}"), '"a" `' + LQ + "b" + RQ + '` ...')
+
+
+class PrTests(Project):
+    entry = {**Project.entry, "github": "o/r"}
+
+    def setUp(self):
+        super().setUp()
+        self.remote = self.dir / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.remote)], check=True)
+        git(self.root, "remote", "add", "origin", str(self.remote))
+        self.calls, self.notes, self.open_prs, self.create_code = [], [], [], 0
+        fake = mock.Mock(run=self.gh)
+        for patcher in (mock.patch.object(drift_pr, "subprocess", fake), mock.patch.object(drift_pr, "Board", lambda: "board"),
+                        mock.patch.object(drift_pr.pr_notify, "note", lambda board, project, key, text: self.notes.append((key, text)) or "noted")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def gh(self, cmd, **kw):
+        self.calls.append((cmd, kw.get("input")))
+        if cmd[:3] == ["gh", "pr", "list"]:
+            return mock.Mock(returncode=0, stdout=json.dumps(self.open_prs).encode(), stderr=b"")
+        if cmd[:3] == ["gh", "pr", "create"]:
+            return mock.Mock(returncode=self.create_code, stdout=b"https://github.com/o/r/pull/7\n" if not self.create_code else b"", stderr=b"boom")
+        raise AssertionError(cmd)
+
+    def creates(self):
+        return [c for c in self.calls if c[0][:3] == ["gh", "pr", "create"]]
+
+    def test_pr_pushes_opens_the_pull_request_unarmed_tells_the_inbox_once_and_removes_the_worktree(self):
+        code, out, err = self.run_cli("--pr")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(f"opened #7 from {BRANCH}", out)
+        self.assertEqual(git(self.remote, "rev-parse", "--verify", BRANCH), git(self.root, "rev-parse", BRANCH))
+        (cmd, body), = self.creates()
+        self.assertEqual(cmd[cmd.index("--title") + 1], weekly_cleanup.BOTH_MESSAGE)
+        self.assertEqual([cmd[cmd.index(f) + 1] for f in ("--repo", "--head", "--base")], ["o/r", BRANCH, "main"])
+        self.assertFalse({"--label", "--auto", "--draft"} & set(cmd))
+        self.assertIn(b"Weekly cleanup of p", body)
+        (key, text), = self.notes
+        self.assertEqual(key, "drift:7")
+        self.assertIn("#7 https://github.com/o/r/pull/7: left for a hand fix: 3 prose, 0 stale pins, 1 doc-check", text)
+        self.assertEqual(self.worktrees(), 1)
+
+    def test_an_open_drift_pull_request_skips_the_run_and_makes_nothing(self):
+        self.open_prs = [{"number": 3, "headRefName": "feature/x"}, {"number": 5, "headRefName": "cleanup/weekly/2026-12-01"}]
+        code, out, _ = self.run_cli("--pr")
+        self.assertEqual(code, 0)
+        self.assertIn("skipped: drift pull request #5 is still open", out)
+        self.assertEqual((self.creates(), self.notes, self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), ([], [], 1, ""))
+
+    def test_another_branchs_pull_request_does_not_skip_the_run(self):
+        self.open_prs = [{"number": 3, "headRefName": "feature/x"}]
+        self.assertIn("opened #7", self.run_cli("--pr")[1])
+
+    def test_a_failed_pull_request_keeps_the_pushed_branch_and_the_worktree_and_exits_2(self):
+        self.create_code = 1
+        code, out, err = self.run_cli("--pr")
+        self.assertEqual((code, self.notes), (2, []))
+        self.assertIn("the pull request was not opened", err)
+        self.assertIn("is pushed", err)
+        self.assertEqual(self.worktrees(), 2)
+
+    def test_the_stop_writes_switch_refuses_the_branch_before_any_push_or_pull_request(self):
+        (self.records / "STOP_WRITES").write_text("", encoding="utf-8")
+        code, _, err = self.run_cli("--pr")
+        self.assertEqual((code, self.creates()), (2, []))
+        self.assertIn("STOP_WRITES is set", err)
+
+    def test_a_project_with_no_github_repository_is_refused_before_any_branch(self):
+        self.configure({k: v for k, v in self.entry.items() if k != "github"})
+        code, _, err = self.run_cli("--pr")
+        self.assertEqual(code, 2)
+        self.assertIn("has no github repository", err)
+        self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
 
 
 class RefusalTests(Project):
@@ -203,9 +325,11 @@ class RefusalTests(Project):
         cases = [("no block", {k: v for k, v in full.items() if k != "weekly_cleanup"}, "add \"weekly_cleanup\": {\"trunk\": \"origin/main\"}"),
                  ("an empty block", {**full, "weekly_cleanup": {}}, "has no weekly_cleanup.trunk"),
                  ("no worktrees folder", {k: v for k, v in full.items() if k != "worktrees"}, "add \"worktrees\": \"<folder>\""),
-                 ("an unknown key", {**full, "weekly_cleanup": {"trunk": "main", "since": 3}}, "takes only branch, days, trunk"),
+                 ("an unknown key", {**full, "weekly_cleanup": {"trunk": "main", "since": 3}}, "takes only branch, compile_cmd, compile_db, days, exclude, max_files, trunk"),
                  ("days of zero", {**full, "weekly_cleanup": {"trunk": "main", "days": 0}}, "whole number of days"),
                  ("days as true", {**full, "weekly_cleanup": {"trunk": "main", "days": True}}, "whole number of days"),
+                 ("exclude not a list", {**full, "weekly_cleanup": {"trunk": "main", "exclude": "abi/**"}}, "weekly_cleanup.exclude is a list"),
+                 ("max_files of zero", {**full, "weekly_cleanup": {"trunk": "main", "max_files": 0}}, "weekly_cleanup.max_files is a whole number"),
                  ("a bad branch prefix", {**full, "weekly_cleanup": {"trunk": "main", "branch": "a b"}}, "branch-name prefix"),
                  ("a trunk that is no ref", {**full, "weekly_cleanup": {"trunk": "origin/main"}}, "run git fetch there, or fix weekly_cleanup.trunk")]
         for name, entry, fix in cases:

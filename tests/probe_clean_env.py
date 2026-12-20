@@ -3,7 +3,7 @@
 import os
 import unittest
 
-import config
+from llmorch import config
 
 
 class Probe(unittest.TestCase):

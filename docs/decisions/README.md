@@ -31,6 +31,7 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 
 - A Scorecard Computed from the Stored Records (0068)
 - Computed Facts in the Reviewer's Pack, Off by Default (0069)
+- The Escape Loop Runs From Two Scheduled Commands, With a Labeler Off by Default (0161)
 - Pull Request Reads First (0021)
 - A Per-PR Flag, Not a Cap (0045)
 - pr-watch Withdraws the Board Work of Merged and Closed Pull Requests (0062)
@@ -39,6 +40,7 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 - Pull Request Labels Ask pr-watch for a Read or a Hold (0101)
 - A Label Picks How Far pr-watch Drives a Pull Request (0129)
 - A pr-watch Pass Builds No Index, Logs Each Step, and Is Ended When Silent (0106)
+- A Project's Decided Rules Travel With Every Cold Read as Fenced Data (0158)
 
 ## [Pull Request Review Flow](pr-reviews-flow.md)
 
@@ -160,6 +162,9 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - Prune Removes Finished Worktrees and Branches by Their Pull Request (0104)
 - Lane Worktree Cleanup Never Removes Unpushed Work (0114)
 - One Line's History: Its Commit, Pull Request, Review, Cited ADRs and Later Commits (0107)
+- The Base Context Drops Text a Role Never Uses (0146)
+- Five Process Skills Are Plugin Skills, Filled From a Project's Config Block (0160)
+- The Prose Rules Also Read the Strings a Project's User-Facing Sources Hold (0162)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
@@ -182,6 +187,9 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Project's Repeated Mistakes Are Mined From Its Own Records, Each as a Proposed Check (0147)
 - A Pull Request's CI Cost on One Read (0148)
 - A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
+- A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
+- A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
+- One Command Lands a Lane's Branch on dev (0164)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 

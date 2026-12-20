@@ -1,5 +1,6 @@
 """Tests of a read's index context and its split by connection (the Fortieth Measurement's F1 and F4), on and off by the project's index_reads switch."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest
@@ -11,7 +12,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import index_symbols  # noqa: E402
+from llmorch import index_symbols  # noqa: E402
 from tasks import board_context, kinds, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.board_context import Hunk  # noqa: E402

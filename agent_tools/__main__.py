@@ -32,8 +32,7 @@ from agent_tools import (  # noqa: E402
     fuzz,
     fuzz_rerun,
     grades,
-    lane_config,
-    lane_status,
+    land,
     legibility,
     measure,
     mistakes,
@@ -42,13 +41,8 @@ from agent_tools import (  # noqa: E402
     mutate_changed,
     ninja_state,
     open_claims,
-    parity,
-    parity_config,
-    precheck,
-    precheck_hook,
     preland,
     prs,
-    push_notice,
     pytest_log,
     release,
     release_plan,
@@ -59,9 +53,8 @@ from agent_tools import (  # noqa: E402
     rule_checks,
     rules_map,
     runlog,
-    trunk,
+    task_tokens,
     unittest_log,
-    unslop,
     usage_log,
     where,
     why,
@@ -81,9 +74,11 @@ from agent_tools.cli_lanes import (  # noqa: E402
     start_command,
     tidy_command,
     turn_command,
+    ui_run_command,
 )
 from agent_tools.cli_parser import build_parser  # noqa: E402
-from agent_tools.cli_prose import pr_create_command, prose_check_command  # noqa: E402
+from agent_tools.cli_precheck import precheck_command  # noqa: E402
+from agent_tools.cli_prose import pr_create_command, prose_check_command, unslop_command  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 from agent_tools.weekly_cleanup import main as weekly_cleanup_command  # noqa: E402
 from tasks import pr_watch  # noqa: E402
@@ -638,22 +633,6 @@ def moves_command(args) -> int:
     return status
 
 
-def unslop_command(args) -> int:
-    try:
-        answer = unslop.find(args.repo, args.range)
-    except unslop.UnslopError as exc:
-        print(f"cannot check unslop: {exc}", file=sys.stderr)
-        return 2
-    status = 1 if answer.hits else 0
-    if args.json:
-        return _json(unslop.as_json(answer), status)
-    out, cut = runlog.fit(*unslop.describe(answer))
-    if cut:
-        out.append(f"... {cut} more lines (--json lists each)")
-    print("\n".join(out))
-    return status
-
-
 def conflicts_command(args) -> int:
     try:
         head, onto = conflicts.sides(args.repo, args.target, args.onto, args.remote)
@@ -790,84 +769,6 @@ def followups_command(args) -> int:
     return 0
 
 
-def precheck_command(args) -> int:
-    try:
-        proj = _precheck_project(args)
-        repo = args.repo or precheck.checkout_here(proj.root, proj.github or "")
-        if args.install_hook:
-            return _install_hook(args, repo, proj.name)
-        section = lane_config.precheck(proj) if proj else {}
-        compile_db = args.compile_db or section.get("compile_db", "")
-        test_paths = tuple(section.get("test_paths", ()))
-        shown = Path(repo).resolve().as_posix()
-        parity_section = section.get("parity")
-        if args.parity_report:
-            print("\n".join(parity.describe_rows(parity.rows(parity_section or {}, proj.github or "", _gh))))
-            return 0
-        generated = section.get("generated")
-        extra = None
-        if parity_section:
-            mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
-                parity_section, proj.github or "", _gh))
-            generated = parity_config.generated_for(generated or {}, mode)
-
-            def extra(r, spec, prior):
-                return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
-        if args.pre_push:
-            client = push_notice.client_pid()
-            with lane_status.marked(repo, "push", ""):
-                status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
-                                                       test_paths=test_paths, generated=generated,
-                                                       checks=section.get("checks"), extra=extra)
-            push_notice.after(proj.name, repo, status, lines, client)
-            return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
-        spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
-        with lane_status.marked(repo, "range", spec):
-            results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
-            results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
-                                      generated=generated, checks=section.get("checks"))
-            results += extra(repo, spec, results) if extra else []
-            results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
-    except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
-        print(f"cannot precheck: {exc}", file=sys.stderr)
-        return 2
-    status = 1 if precheck.failed(results) else 0
-    if args.json:
-        return _json({"repo": shown} | precheck.as_json(results), status)
-    print("\n".join([f"repo: {shown}"] + precheck.describe(results)))
-    return status
-
-
-def _print_unless_closed(text: str, status: int) -> int:
-    try:
-        print(text)
-    except OSError:
-        pass
-    return status
-
-
-def _gh(argv):
-    return precheck.run_process(argv, ".")
-
-
-def _precheck_project(args):
-    try:
-        return _lane_project(args.project, github=False)
-    except lane_config.LaneConfigError:
-        if args.repo and not (args.install_hook or args.pre_push):
-            return None
-        raise
-
-
-def _install_hook(args, repo: str, project: str) -> int:
-    done = precheck_hook.install(repo, project, args.apply)
-    if args.json:
-        return _json({"path": str(done.path), "written": done.written, "hook": done.text, "note": done.note}, 0)
-    print(done.text if not done.written else "", end="")
-    print(done.note)
-    return 0
-
-
 def adr_next_command(args) -> int:
     gh = None
     try:
@@ -891,7 +792,13 @@ def parse(argv=None) -> argparse.Namespace:
     return build_parser()[0].parse_args(argv)
 
 
+ALIASES = {"lane-status": "lanes <lane>", "prune": "tidy --prune", "unslop": "prose-check --lines RANGE",
+           "health": "start --health"}
+
+
 def dispatch(args) -> int:
+    if args.command in ALIASES:
+        print(f"agent_tools: {args.command} is now `{ALIASES[args.command]}`; the old name stays an alias", file=sys.stderr)
     if args.command == "mutants":
         return mutants_command(args)
     if args.command == "findings" and args.source != "-" and not os.path.isfile(args.source):
@@ -910,13 +817,13 @@ def dispatch(args) -> int:
             "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
-            "flake-history": flake_history_command, "restack": restack_command,
+            "flake-history": flake_history_command, "restack": restack_command, "land": land.main,
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
-            "round": round_command, "turn": turn_command, "health": health_command, "health-digest": health_digest_command,
-            "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "features": features.main,
+            "round": round_command, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
+            "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "features": features.main,
             "start": start_command}[args.command](args)
 
 

@@ -1,0 +1,239 @@
+"""The coordinator's landing in one command: merge dev into a lane's branch, check, push to dev, pull the main checkout, mark the roadmap item, clean up, restart services (ADR-0164)."""
+
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+from agent_tools import affected, importers, owner, review, roadmap
+from tasks import stop_writes
+from tasks.projects import projects_path
+
+TIMEOUT_S = 1800
+RESTART_ON = ("tasks/", "llmorch/")
+ALWAYS = ("tests.test_00_clean_env", "tests.test_coord_state", "tests.test_main_pull")
+CI_LINE = "tests.test_ci_line"
+TEST_DIRS = ("tests", "tests_mcp")
+Run = Callable[[List[str], str, Optional[dict]], Tuple[int, str]]
+
+
+class LandError(Exception):
+    """A config or request that cannot be used; the message names the fix."""
+
+
+class Stop(Exception):
+    """A step that stops the land; dev is untouched unless the message says it moved."""
+
+
+@dataclass(frozen=True)
+class Config:
+    worktree: str
+    services: Tuple[Tuple[str, str, str], ...]
+    restart_on: Tuple[str, ...]
+
+
+def config(proj) -> Config:
+    """The project's land block in projects.json: worktree, the commit worktree's folder, services, each {name, match, task} (a command-line fragment to stop and the scheduled task that starts it again), and restart_on, the path prefixes whose change restarts them."""
+    try:
+        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+    except (OSError, ValueError, KeyError):
+        raise LandError(f"cannot read {proj.name}'s entry in projects.json") from None
+    block = entry.get("land")
+    fix = (f'{proj.name} needs a land block in projects.json: {{"worktree": "<the detached commit worktree>", '
+           '"services": [{"name": "...", "match": "<command-line fragment>", "task": "<schtasks name>"}], '
+           '"restart_on": ["tasks/", "llmorch/"]}')
+    if not isinstance(block, dict) or set(block) - {"worktree", "services", "restart_on"}:
+        raise LandError(fix)
+    services, prefixes = block.get("services", []), block.get("restart_on", list(RESTART_ON))
+    if (not isinstance(block.get("worktree"), str) or not block["worktree"].strip() or not isinstance(services, list)
+            or not isinstance(prefixes, list) or not all(isinstance(p, str) and p for p in prefixes)
+            or not all(isinstance(s, dict) and all(isinstance(s.get(k), str) and s[k].strip()
+                                                  for k in ("name", "match", "task")) for s in services)):
+        raise LandError(fix)
+    return Config(block["worktree"], tuple((s["name"], s["match"], s["task"]) for s in services), tuple(prefixes))
+
+
+def _run(argv: List[str], cwd: str, env: Optional[dict] = None) -> Tuple[int, str]:
+    try:
+        done = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 127, f"{argv[0]} could not run: {exc}"
+    return done.returncode, (done.stdout or "") + (done.stderr or "")
+
+
+def _last(out: str) -> str:
+    lines = [ln for ln in out.strip().splitlines() if ln.strip()]
+    return lines[-1].strip() if lines else "no output"
+
+
+class Lander:
+    def __init__(self, proj, cfg: Config, branch: str, item: str, apply: bool, run: Run = _run,
+                 find_affected: Callable = affected.find, say: Callable[[str], None] = print):
+        self.proj, self.cfg, self.branch, self.item = proj, cfg, branch, item
+        self.apply, self.run, self.find, self.say = apply, run, find_affected, say
+        self.root, self.tree = str(proj.root), cfg.worktree
+        self.n, self.sha, self.changed = 0, "", []
+
+    def step(self, text: str) -> None:
+        self.n += 1
+        self.say(f"{self.n}. {text}")
+
+    def git(self, *args: str, cwd: Optional[str] = None, env: Optional[dict] = None) -> Tuple[int, str]:
+        return self.run(["git", *args], cwd or self.tree, env)
+
+    def need(self, what: str, result: Tuple[int, str]) -> str:
+        if result[0] != 0:
+            raise Stop(f"{what} failed: {_last(result[1])}")
+        return result[1].strip()
+
+    def merge(self) -> None:
+        if not self.apply:
+            return self.step(f"would fetch, check out origin/{self.branch} in {self.tree}, merge origin/dev (stop on conflict)")
+        if self.need("git status", self.git("status", "--porcelain")):
+            raise Stop(f"{self.tree} has uncommitted changes: clean the commit worktree")
+        self.need("git fetch", self.git("fetch", "origin"))
+        self.need(f"checkout of origin/{self.branch}", self.git("checkout", "--detach", f"origin/{self.branch}"))
+        code, out = self.git("merge", "--no-edit", "origin/dev")
+        if code != 0:
+            files = self.git("diff", "--name-only", "--diff-filter=U")[1].split()
+            self.git("merge", "--abort")
+            raise Stop(f"merging origin/dev conflicts in {', '.join(files) or _last(out)}: merge it by hand")
+        self.changed = self.need("git diff", self.git("diff", "--name-only", "origin/dev", "HEAD")).splitlines()
+        if not self.changed:
+            raise Stop(f"{self.branch} adds nothing to origin/dev")
+        self.sha = self.need("git rev-parse", self.git("rev-parse", "HEAD"))
+        self.step(f"merged origin/dev into origin/{self.branch}: {len(self.changed)} files, head {self.sha[:12]}")
+
+    def test_run(self, label: str, names: List[str]) -> None:
+        code, out = self.run([sys.executable, "-m", "unittest", *names], self.tree, None)
+        if code != 0:
+            raise Stop(f"{label} failed: {_last(out)}")
+
+    def affected_tests(self) -> List[str]:
+        found = self.find(self.tree, "origin/dev..HEAD").pytest + importers.importing(self.tree, self.changed, TEST_DIRS)
+        names = [p[:-3].replace("/", ".") for p in found if p.endswith(".py") and p.split("/")[0] in TEST_DIRS]
+        return [n for n in dict.fromkeys(names) if (Path(self.tree) / (n.replace(".", "/") + ".py")).is_file()]
+
+    def checks(self) -> None:
+        if not self.apply:
+            return self.step("would run the affected tests, test_00_clean_env, test_coord_state and test_main_pull, test_ci_line and "
+                             "test_dispatch* when tasks/ changed, docs_size check and comment_check over the range")
+        named = self.affected_tests()
+        if named:
+            self.test_run("affected tests", named)
+        always = list(ALWAYS)
+        if any(p.startswith("tasks/") for p in self.changed):
+            always += [CI_LINE] + sorted(f"tests.{p.stem}" for p in (Path(self.tree) / "tests").glob("test_dispatch*.py"))
+        self.test_run("the always tests", always)
+        for label, argv in (("docs_size", ["scripts/docs_size.py", "check"]),
+                            ("comment_check", ["scripts/comment_check.py", "check", "origin/dev", "HEAD"])):
+            code, out = self.run([sys.executable, *argv], self.tree, None)
+            if code != 0:
+                raise Stop(f"{label} failed: {_last(out)}")
+        self.step(f"checks passed: {len(named)} affected modules, {len(always)} always, docs_size, comment_check")
+
+    def push(self) -> None:
+        if not self.apply:
+            return self.step(f"would push HEAD to origin dev, then fast-forward {self.root} (LLMORC_MAIN_PULL=1)")
+        try:
+            stop_writes.check("land push", self.proj.name, repo=self.proj.github)
+        except stop_writes.WritesStopped as exc:
+            raise Stop(str(exc)) from None
+        code, out = self.git("push", "origin", "HEAD:refs/heads/dev")
+        if code != 0:
+            raise Stop(f"push to dev failed, dev untouched: {_last(out)}; run land again")
+        env = dict(os.environ, LLMORC_MAIN_PULL="1")
+        code, out = self.git("pull", "--ff-only", "origin", "dev", cwd=self.root, env=env)
+        if code != 0:
+            raise Stop(f"dev holds {self.sha[:12]} but the pull in {self.root} failed: {_last(out)}")
+        self.step(f"pushed {self.sha[:12]} to dev and fast-forwarded {self.root}")
+
+    def lane_item(self, cfg: roadmap.Config) -> str:
+        if self.item:
+            return self.item
+        trees = owner.parse_trees(self.git("worktree", "list", "--porcelain", cwd=self.root)[1])
+        lanes = {self.branch} | {Path(t.path).name for t in trees if t.branch == self.branch}
+        held = [i["id"] for i in roadmap.read(cfg.file) if i.get("state") == "doing" and i.get("lane") in lanes]
+        if len(held) != 1:
+            raise roadmap.RoadmapError(f"{len(held)} doing items for {', '.join(sorted(lanes))}: pass --item")
+        return held[0]
+
+    def mark(self) -> None:
+        if not self.apply:
+            return self.step(f"would mark the roadmap item {self.item or 'the lane holds'} done at the head")
+        try:
+            cfg = roadmap.config(self.proj)
+            key = self.lane_item(cfg)
+            roadmap.done(cfg, key, self.sha)
+        except roadmap.RoadmapError as exc:
+            return self.step(f"roadmap not marked: {exc}")
+        self.step(f"roadmap item {key} done at {self.sha[:12]}")
+
+    def cleanup(self) -> None:
+        if not self.apply:
+            return self.step(f"would delete the worktree of {self.branch}, the local branch and origin/{self.branch}")
+        try:
+            stop_writes.check("land delete", self.proj.name, repo=self.proj.github)
+        except stop_writes.WritesStopped as exc:
+            return self.step(f"nothing deleted: {exc}")
+        out = []
+        trees = owner.parse_trees(self.git("worktree", "list", "--porcelain", cwd=self.root)[1])
+        for tree in (t for t in trees if t.branch == self.branch):
+            code, text = self.git("worktree", "remove", tree.path, cwd=self.root)
+            out.append(f"worktree {Path(tree.path).name} removed" if code == 0
+                       else f"worktree {tree.path} stays ({_last(text)}): remove it by hand")
+        code, text = self.git("branch", "-D", self.branch, cwd=self.root)
+        out.append("local branch deleted" if code == 0 else f"local branch stays ({_last(text)})")
+        code, text = self.git("push", "origin", "--delete", self.branch, cwd=self.root)
+        out.append("remote branch deleted" if code == 0 else f"remote branch stays ({_last(text)})")
+        self.step("; ".join(out))
+
+    def pids(self, match: str) -> List[int]:
+        quoted = match.replace("'", "''")
+        script = ("(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + quoted
+                  + f"*' -and $_.ProcessId -ne $PID -and $_.ProcessId -ne {os.getpid()} }}).ProcessId")
+        code, out = self.run(["powershell", "-NoProfile", "-Command", script], self.root, None)
+        return [int(w) for w in out.split() if w.isdigit()] if code == 0 else []
+
+    def restart(self) -> None:
+        names = ", ".join(s[0] for s in self.cfg.services)
+        if not self.apply:
+            return self.step(f"would restart {names or 'no service'} by PID and schtasks /Run when {' or '.join(self.cfg.restart_on)} changed")
+        hit = [p for p in self.changed if p.startswith(self.cfg.restart_on)]
+        if not hit or not self.cfg.services:
+            return self.step("no service restart" + ("" if hit else ": no restart path changed"))
+        out = []
+        for name, match, task in self.cfg.services:
+            pids = self.pids(match)
+            for pid in pids:
+                self.run(["taskkill", "/PID", str(pid), "/F"], self.root, None)
+            code, text = self.run(["schtasks", "/Run", "/TN", task], self.root, None)
+            out.append(f"{name}: stopped {len(pids)}, " + ("started" if code == 0 else f"task {task} did not start ({_last(text)})"))
+        self.step("; ".join(out))
+
+    def land(self) -> str:
+        try:
+            for part in (self.merge, self.checks, self.push, self.mark, self.cleanup, self.restart):
+                part()
+        except Stop as exc:
+            self.step(f"stopped: {exc}")
+            return f"not landed: {exc}"
+        if not self.apply:
+            return f"dry run of {self.branch}: nothing changed; add --apply to land it"
+        return f"landed {self.branch} at {self.sha[:12]} on dev"
+
+
+def main(args, run: Run = _run, find_affected: Callable = affected.find) -> int:
+    try:
+        proj = review.project(args.project)
+        cfg = config(proj)
+    except (review.ReviewError, LandError) as exc:
+        print(f"cannot land: {exc}", file=sys.stderr)
+        return 2
+    last = Lander(proj, cfg, args.branch, args.item or "", args.apply, run, find_affected).land()
+    print(last)
+    return 0 if last.startswith(("landed", "dry run")) else 1

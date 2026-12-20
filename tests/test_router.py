@@ -1,5 +1,6 @@
 """The reader router (ADR-0128): its config, the pick rule, the table from stored records and git, the shadow note on a record and the command."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

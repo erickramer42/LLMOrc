@@ -1,5 +1,6 @@
 """Generated files in precheck: which specs a range touches, the check command's outcomes, and the lanes.json section."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
@@ -15,7 +16,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import generated_files, lane_config, precheck  # noqa: E402
+from agent_tools import (  # noqa: E402
+    cli_precheck,  # noqa: E402
+    generated_files,
+    lane_config,
+    precheck,
+)
 from tests.test_agent_precheck import FakeRun, Repo  # noqa: E402
 
 CTYPES = {"name": "ecuio", "inputs": ["core/include/ecuio/*.h", "scripts/ctypes_gen.py"],
@@ -119,7 +125,7 @@ class Config(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "lanes.json").write_text(json.dumps({"precheck": {"generated": body}}), encoding="utf-8")
             proj = SimpleNamespace(root=Path(tmp), github="o/r", name="p", profile=Path(tmp))
-            with mock.patch.object(cli.review, "project", return_value=proj),                     mock.patch.object(cli.precheck, "check", return_value=[]) as check,                     mock.patch.object(cli.open_claims, "precheck_results", return_value=[]),                     mock.patch.object(cli.trunk, "range_spec", return_value=("origin/main..HEAD", [])),                     contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(cli.review, "project", return_value=proj),                     mock.patch.object(cli_precheck.precheck, "check", return_value=[]) as check,                     mock.patch.object(cli.open_claims, "precheck_results", return_value=[]),                     mock.patch.object(cli_precheck.trunk, "range_spec", return_value=("origin/main..HEAD", [])),                     contextlib.redirect_stdout(io.StringIO()):
                 status = cli.main(["precheck", "--project", "p", "--repo", tmp])
         self.assertEqual((status, check.call_args.kwargs["generated"]), (0, body))
 

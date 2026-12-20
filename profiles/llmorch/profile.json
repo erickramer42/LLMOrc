@@ -1,6 +1,6 @@
 {
   "name": "llmorch",
-  "prompt_version": "llmorch-1",
+  "prompt_version": "llmorch-2",
   "texts": {
     "reviewer": "reviewer.txt",
     "impl_scope": "impl_scope.txt",
@@ -68,7 +68,7 @@
     {
       "layer": "core",
       "patterns": [
-        "^[^/]+\\.py$"
+        "^(llmorch/)?[^/]+\\.py$"
       ],
       "note": "layer_core.txt"
     }

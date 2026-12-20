@@ -57,7 +57,7 @@ def entries() -> dict:
     try:
         return json.loads(path.read_text(encoding="utf-8")).get("projects", {})
     except (OSError, ValueError):
-        raise RuleChecksError(f"cannot read {path}: copy projects.example.json and name your projects") from None
+        raise RuleChecksError(f"cannot read {path}: copy examples/projects.example.json and name your projects") from None
 
 
 def pick_project(args, root: Path) -> tuple[str, dict]:

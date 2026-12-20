@@ -1,5 +1,6 @@
 """Tests of the reader queue with no session online (ADR-0096): delta reads claimed first, a stalled read's fallback that never turns into an approval, and the blockers sent to the pull request's lane."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import re
 import sys

@@ -18,7 +18,7 @@ An approval means no blocker's quote is in the code, not that the change is corr
 - Submit reads the pull request's head and base, takes the diff from their merge base to the head, and posts a
   `large_diff_read` at the head. The question is fixed text naming the number; the title and body are the author's text
   and stay out of the task. A change over the kind's cap (6,000 changed lines, 80 files) gets a COMMENT saying so and no
-  task. A closed pull request is refused.
+  task, unless the moves cut and its groups of files bring it within the cap (ADR-0102). A closed pull request is refused.
 - Review reads the head again and finds the task posted for that head; a head with no task is refused, so a review never
   describes an older push. The event comes from the checked result alone, never from a model's label: a failed task is a
   COMMENT with the failure; a standing blocker is REQUEST_CHANGES with its file, line, quote and claim; a result with no
@@ -66,7 +66,7 @@ person has decided.
   holds after the checks below has no hand check at the head (ADR-0063's record keeps it held): the line is `waiting:
   hand check of N blockers at <head12> (findings ...)`, the reviewer's move. `pr-hand-check-blocker` records one: a held
   finding, `--confirm` or `--refute`, a one-line reason and a quote found verbatim in the file at the head (the
-  blocker's by default). A confirmed blocker holds; a refuted one posts as a concern; the review lists both under
+  blocker's by default); it prints the row it wrote and the findings still unchecked. A confirmed blocker holds; a refuted one posts as a concern; the review lists both under
   "Blockers checked by hand". A check counts only at its head and for the same file and quote, so a push voids it. A
   waiting review never becomes an approval, and a review with no blocker posts as before. `pr-hand-check-waiting` lists
   each held blocker with no check.
@@ -126,13 +126,12 @@ heading lines).
   in a test file (`test_paths`) still holds. Rows post under their own heading (ADR-0036), never hold the review or
   carry into the next read, and go to `<records>/pr_reviews/<repo>.followups.jsonl` for hand labels (ADR-0002).
   Blockers are not reclassified. After a pull request's first posted review every concern is a row too (ADR-0092).
-- *Frozen code.* A record keeps `frozen_from`, the head of the first full read that was done and reviewed, with the
-  files that read changed and marked read in full. A failed or withdrawn read, an over-cap change and a result
-  predating the full/part marks (`large_diff_read` before `ld3`) freeze nothing. For a read with `frozen_from`, a
-  concern in a frozen file whose quote sits only in lines unchanged since then is a follow-up row whose why starts
-  `frozen code`; a blocker there still holds, and so does a concern in any other file and any finding in changed code
-  or whose quote cannot be located. Frozen code replaces the delta rule. If git cannot diff from `frozen_from`,
-  everything holds.
+- *Frozen code.* A record keeps `frozen_from`, the head of the first full read that was done and reviewed. A failed
+  or withdrawn read, an over-cap change and a result predating the full/part marks (`large_diff_read` before `ld3`)
+  freeze nothing. A read with `frozen_from` takes no delta rule: a concern quoting only lines unchanged since then
+  stays a concern, as does every finding the other rules leave. M-35 labeled 30 such follow-up rows by hand against
+  the code at each head and 7 held, so demoting them lost real concerns (`r17` reverts the demotion; the `frozen
+  code` why no longer exists). The delta rule is not restored for these reads.
 - *Two first readers.* A `pair` rule in `projects.json` with `"first_read": true` (no `paths` or `labels`) posts each
   pull request's first full read, made while no read at another head was done and reviewed, as a pair; a fresh read
   after a failed or withdrawn one pairs again; later reads stay single. `pr-submit --pair` pairs a full read and refuses
@@ -142,7 +141,7 @@ heading lines).
   `until_utc` (`wait_minutes`, default 60, from the post) passed, then rests on the side that answered, says so and
   withdraws the other; both failed or withdrawn is one failed or withdrawn read. A `safety` or `abi` pull request is
   never approved from one side: a COMMENT says both must
-  answer. A push withdraws either side. `frozen_from` freezes a file only when both sides marked it full.
+  answer. A push withdraws either side. `frozen_from` is set only from a read both sides answered.
 - *The pool's quote check* returns once each item whose quote is not in the file text the model got (prompt `wp6`).
 - *Blocker checks.* With `"check_blockers": true` in the project's `pool` entry, `pr-watch` posts, once a read is done
   and before its review, a `second_read` per new blocker that holds (and per blocker a scoped full read adds): the
@@ -232,7 +231,7 @@ socket (a named pipe on Windows, a Unix socket elsewhere): an auth line, then on
 <need> | <pass line>`. A missing file or closed pipe sends nothing and keeps the items; it is no pass error. The socket
 is local IPC, not a network exception; the protocol is undocumented past the auth line, and a test pins the bytes
 against the agent CLI's format. A pull request at the owner's move (approved or re-approved, every check green) is also
-sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`.
+sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`. A pull request that left the open list since the last pass and merged is told once, keyed by number and merge sha, as `merged: #<n> at <sha8>` to the project's inbox, with a copy to the session registered on its branch (`tasks/pr_merged.py`; the first pass with no saved open list tells nothing).
 
 **CI results to the waiting session** (`tasks/pr_ci.py`, through `pr_github.GitHub`).
 

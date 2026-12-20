@@ -1,5 +1,6 @@
 """agent_tools prs with fake gh answers, temp PR review records, holds and projects.json."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

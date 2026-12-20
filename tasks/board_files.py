@@ -3,7 +3,7 @@
 import json
 from typing import TYPE_CHECKING, Dict, List, Optional
 
-import adjudication
+from llmorch import adjudication
 from tasks import board_context, board_moves, board_split, kinds
 from tasks.board_records import TaskError
 from tasks.projects import Project, ProjectError
@@ -94,6 +94,8 @@ def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] =
     full = proj.resolve(base)
     text, changed, lines, files = proj.diff(full, head, whole and whole + (deleted or []))
     in_diff = changed
+    sources = {line[len("rename from "):].strip() for f in board_context.file_diffs(text)
+               for line in f.header if line.startswith("rename from ")}
     if moves:
         text = board_moves.reduce(text, moves, lambda p: proj.show(head, p))
         rows = board_split.file_lines(text)
@@ -109,7 +111,7 @@ def _read_diff(proj: Project, base: str, head: str, whole: Optional[List[str]] =
         raise ProjectError(f"whole names files the change does not have at {head[:12]}: "
                            + ", ".join(unchanged))
     gone = {path for path, _, deleted_here in board_split.file_lines(text) if deleted_here}
-    kept = [p for p in deleted or [] if p not in gone]
+    kept = [p for p in deleted or [] if p not in gone and p not in sources]
     if kept:
         raise ProjectError(f"deleted names files the change does not delete by {head[:12]}: "
                            + ", ".join(kept))

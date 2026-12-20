@@ -9,17 +9,16 @@ import tempfile
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-import debate
-import profiles
-from adjudication import (
+from llmorch import debate, decisions, profiles
+from llmorch.adjudication import (
     APPROVED_FOR_MERGE,
     APPROVED_WITH_OPEN_QUESTIONS,
     MAX_ROUNDS_VERDICT,
     evidence_sources,
     quote_location,
 )
-from config import MODELS
-from diff_reader import diff_paths
+from llmorch.config import MODELS
+from llmorch.diff_reader import diff_paths
 from tasks.board import OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ
 from tasks.projects import ProjectError, load_project
@@ -50,7 +49,8 @@ def held(board: Board, project: str) -> List[dict]:
 def profile_of(board: Board, project: str) -> profiles.Profile:
     """The project's profile, with its clone as the gates' repository."""
     found = load_project(project, board.projects_file)
-    return dataclasses.replace(profiles.load(found.profile), repo=found.root)
+    return dataclasses.replace(profiles.load(found.profile), repo=found.root,
+                               decisions=decisions.load(found.decisions))
 
 
 def _task(board: Board, task_id: str) -> dict:
@@ -62,7 +62,7 @@ def diff_of(board: Board, task: dict) -> str:
 
 
 def proposal_of(task: dict) -> str:
-    return task["payload"].get("question") or PROPOSAL
+    return decisions.strip(task["payload"].get("question") or PROPOSAL)
 
 
 def note(changed: List[str], result: dict) -> str:
@@ -137,7 +137,7 @@ def base_index(board: Board, project: str, task: dict, profile: profiles.Profile
     out = folder / "indexes" / f"{base}.json"
     if out.is_file():
         return out
-    import indexer
+    from llmorch import indexer
     proj = load_project(project, board.projects_file)
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "base"

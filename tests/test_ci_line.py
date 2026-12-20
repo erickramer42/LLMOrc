@@ -1,5 +1,6 @@
 """Tests of the one inbox line per finished workflow run (ADR-0134): route, dispatch, dedupe and the forwarder's events."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest
@@ -12,19 +13,30 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import gh_webhook, gh_webhook_service, land_event, main_ci, pr_notify  # noqa: E402
+from tasks import (  # noqa: E402
+    ci_line,
+    gh_webhook,
+    gh_webhook_service,
+    land_event,
+    lane_route,
+    main_ci,
+    pr_actions,
+    pr_notify,
+)
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
+from tasks.projects import ProjectError  # noqa: E402
 from test_main_ci import INFRA_LOG, LOG, A, B, MainCiTestCase, job  # noqa: E402
 from test_main_ci import run as main_run  # noqa: E402
 
 REPO = "o/demo"
 
 
-def payload(rid=11, conclusion="failure", branch="feat/x", sha=A, attempt=1, action="completed", repo=REPO):
+def payload(rid=11, conclusion="failure", branch="feat/x", sha=A, attempt=1, action="completed", repo=REPO,
+            name="CI"):
     return {"action": action, "repository": {"full_name": repo},
             "workflow_run": {"id": rid, "head_branch": branch, "head_sha": sha, "conclusion": conclusion,
-                             "run_attempt": attempt, "event": "push"}}
+                             "run_attempt": attempt, "event": "push", "name": name}}
 
 
 class LineCase(MainCiTestCase):
@@ -37,6 +49,7 @@ class LineCase(MainCiTestCase):
         self.gh.jobs = {11: [job(1, "tests"), job(2, "lint", "success")]}
         self.gh.logs = {1: LOG, 3: LOG}
         self.n = 0
+        self.finished, self.others = True, []
 
     def github(self):
         return GitHub(REPO, "tok", run=self.gh)
@@ -45,6 +58,10 @@ class LineCase(MainCiTestCase):
         self.n += 1
         receiver = self.receiver
         data = json.dumps(body).encode("utf-8")
+        if self.finished:
+            run = body["workflow_run"]
+            self.gh.sha_runs = [{"id": run["id"], "name": run["name"], "status": "completed",
+                                 "conclusion": run["conclusion"]}] + self.others
         got = receiver.accept({"X-GitHub-Event": event, "X-GitHub-Delivery": f"d-{self.n}"}, data)
         with mock.patch.object(pr_notify, "send", side_effect=self.send):
             receiver.drain()
@@ -61,9 +78,9 @@ class RouteTests(unittest.TestCase):
 
     def test_a_finished_run_asks_for_a_line_and_the_rest_for_nothing(self):
         cases = [
-            ("a red run", "workflow_run", payload(), [(gh_webhook.CI_LINE, (11, "feat/x", A, "failure", 1))]),
+            ("a red run", "workflow_run", payload(), [(gh_webhook.CI_LINE, (11, "feat/x", A, "failure", 1, "CI"))]),
             ("a green run on main", "workflow_run", payload(conclusion="success", branch="main"),
-             [(gh_webhook.CI_LINE, (11, "main", A, "success", 1))]),
+             [(gh_webhook.CI_LINE, (11, "main", A, "success", 1, "CI"))]),
             ("a cancelled run", "workflow_run", payload(conclusion="cancelled"), []),
             ("a run still going", "workflow_run", payload(action="in_progress", conclusion=None), []),
             ("a run with no commit", "workflow_run", payload(sha="x"), []),
@@ -93,6 +110,33 @@ class DispatchTests(LineCase):
                 self.sent.clear()
                 self.assertEqual(self.deliver(body), (202, "queued"))
                 self.assertEqual(self.sent, [want])
+
+    def test_one_line_per_sha_from_the_test_workflow_and_green_only_when_all_its_runs_finished(self):
+        self.deliver(payload(rid=21, conclusion="success", name="PR text"))
+        self.assertEqual(self.sent, [])
+        self.others = [{"id": 31, "name": "CI", "status": "in_progress", "conclusion": None}]
+        self.deliver(payload(rid=22, conclusion="success"))
+        self.assertEqual(self.sent, [])
+        self.others = [{"id": 31, "name": "CI", "status": "completed", "conclusion": "success"}]
+        self.deliver(payload(rid=31, conclusion="success"))
+        self.deliver(payload(rid=22, conclusion="success"))
+        self.assertEqual(self.sent, [f"CI 31 feat/x@{A[:12]}: green"])
+
+    def test_a_red_test_run_and_a_red_pr_text_run_each_tell_and_a_sha_is_red_once(self):
+        self.gh.jobs.update({41: [job(1, "tests")], 42: [job(1, "tests")], 43: [job(1, "tests")]})
+        self.deliver(payload(rid=41, name="PR text"))
+        self.deliver(payload(rid=42))
+        self.deliver(payload(rid=43))
+        self.assertEqual(len(self.sent), 2)
+        self.assertTrue(self.sent[0].startswith("CI 41 ") and self.sent[1].startswith("CI 42 "))
+
+    def test_the_project_names_its_test_workflow(self):
+        self.projects.write_text(json.dumps({"projects": {"demo": {
+            "root": ".", "github": REPO, "notify": {"inbox_file": str(self.inbox), "ci_line": True,
+                                                     "ci_workflow": "Tests"}}}}), encoding="utf-8")
+        self.deliver(payload(rid=51, conclusion="success"))
+        self.deliver(payload(rid=52, conclusion="success", name="Tests"))
+        self.assertEqual(self.sent, [f"CI 52 feat/x@{A[:12]}: green"])
 
     def test_a_cancelled_run_and_a_foreign_repository_tell_nothing(self):
         self.assertEqual(self.deliver(payload(conclusion="cancelled")), (200, "ignored"))
@@ -193,6 +237,61 @@ class DispatchTests(LineCase):
                                         {"name": "Unit tests", "conclusion": "failure"}]
         self.deliver(payload())
         self.assertEqual(self.sent, [f"CI 11 feat/x@{A[:12]}: red (failure): tests, step Unit tests"])
+
+
+class LaneRouteTests(LineCase):
+
+    def setUp(self):
+        super().setUp()
+        self.lane = self.tmp / "llmorc4.json"
+        pr_notify.write_inbox(self.lane, {pr_notify.SOCKET_VAR: "pipe-lane", pr_notify.TOKEN_VAR: "t"}, datetime.now())
+        self.where = []
+        patch = mock.patch.object(lane_route, "inbox_of", return_value=lambda b: self.lane if b != "fix/y" else None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def send(self, address, data):
+        self.where.append(address)
+        super().send(address, data)
+
+    def test_a_lane_branch_line_reaches_its_lane_and_not_the_coordinator(self):
+        self.deliver(payload(conclusion="success"))
+        self.assertEqual((self.where, len(self.sent)), (["pipe-lane"], 1))
+
+    def test_trunk_and_unheld_branch_lines_reach_the_coordinator(self):
+        self.deliver(payload(conclusion="success", branch="dev"))
+        self.deliver(payload(rid=12, conclusion="success", branch="fix/y"))
+        self.assertEqual(self.where, ["pipe-havne1"] * 2)
+        self.assertTrue(all("for " not in s for s in self.sent))
+
+    def test_a_gone_lane_inbox_falls_back_headed_with_the_lane(self):
+        self.lane.unlink()
+        self.deliver(payload(conclusion="success"))
+        self.assertEqual(self.where, ["pipe-havne1"])
+        self.assertEqual(self.sent, [f"for llmorc4 (its inbox is gone): CI 11 feat/x@{A[:12]}: green"])
+
+    def test_a_closed_lane_pipe_falls_back_too(self):
+        def pick(address, data):
+            if address == "pipe-lane":
+                raise FileNotFoundError(2, "gone")
+            self.send(address, data)
+        with mock.patch.object(pr_notify, "send", side_effect=pick):
+            got = ci_line.to_lane(self.board, "demo", (11, "feat/x", A, "success", 1), "L")
+        self.assertEqual((got, self.where), ("noted: for llmorc4 (its inbox is gone): L", ["pipe-havne1"]))
+
+    def test_a_failed_lane_lookup_falls_back_to_the_project_inbox(self):
+        for exc in (ProjectError("x"), OSError("x"), TypeError("x"), ValueError("x")):
+            self.where.clear()
+            with mock.patch.object(lane_route, "inbox_of", side_effect=exc):
+                self.deliver(payload(rid=20 + len(self.sent), conclusion="success", sha=f"{len(self.sent) + 1:040x}"))
+            self.assertEqual(self.where, ["pipe-havne1"], repr(exc))
+
+    def test_a_merge_ready_item_still_reaches_the_coordinator(self):
+        item = {"pr": 5, "head": A, "need": pr_actions.MERGE_IT, "state": "s", "move": pr_actions.OWNER, "what": "pull"}
+        pr_notify.sent_path(self.board, "demo").parent.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(pr_notify, "send", side_effect=self.send):
+            pr_notify.notify(self.board, "demo", {"items": [item]})
+        self.assertEqual(self.where, ["pipe-havne1"])
 
 
 class ServiceTests(LineCase):

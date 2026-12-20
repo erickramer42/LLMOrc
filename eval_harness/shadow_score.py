@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
-import hosted_check
+from llmorch import hosted_check
 from tasks import pr_verify
 from tasks.board import Board, TaskError, records_dir
 from tasks.pr_shadow import PENDING

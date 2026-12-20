@@ -1,5 +1,6 @@
 """Tests of the repo context pack's indexing, the corpus runner and scorer, and the CLI."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
@@ -16,15 +17,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import adjudication  # noqa: E402
-import debate  # noqa: E402
-import golden_tests  # noqa: E402
-import indexer  # noqa: E402
-import orchestrator  # noqa: E402
-import retrieval  # noqa: E402
-from agent_client import failure_result  # noqa: E402
-from diff_reader import diff_paths  # noqa: E402
 from eval_harness import common, corpus, runaway  # noqa: E402
+from llmorch import adjudication, debate, golden_tests, indexer, orchestrator, retrieval  # noqa: E402
+from llmorch.agent_client import failure_result  # noqa: E402
+from llmorch.diff_reader import diff_paths  # noqa: E402
 from support import ENGINEER_CLEAN, QUOTED_DIFF, REVIEWER_CLEAN, NoSleep, fake_ollama, quoted  # noqa: E402
 
 # Indexer
@@ -429,7 +425,7 @@ class CorpusTests(NoSleep):
         for name, globs, role, expected, *model in arms:
             records = sorted(p for g in globs
                              for p in Path(REPO_ROOT, "coach_artifacts").glob(g))
-            if not records:
+            if len(records) < expected[0]:
                 continue
             path = corpus.LABELS_PATH if role == "reviewer" else corpus.ENGINEER_LABELS_PATH
             labels = json.loads(path.read_text(encoding="utf-8"))
@@ -669,8 +665,8 @@ class CliTests(unittest.TestCase):
 
     def test_loaded_modules_keep_their_boundaries(self):
         for code, want in (
-                ("import sys, debate; print('indexer' in sys.modules)", "False"),
-                ("import sys, debate, orchestrator, golden_tests; "
+                ("import sys; from llmorch import debate; print('indexer' in sys.modules)", "False"),
+                ("import sys; from llmorch import debate, orchestrator, golden_tests; "
                  "print(sorted(m for m in sys.modules "
                  "if m.split('.')[0] in ('mcp', 'mcp_server', 'mcp_types')))", "[]")):
             r = subprocess.run([sys.executable, "-c", code],

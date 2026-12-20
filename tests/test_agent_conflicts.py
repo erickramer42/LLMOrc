@@ -1,5 +1,6 @@
 """agent_tools conflicts on temp git repositories, and the CHANGELOG union on Havne-style changelogs."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

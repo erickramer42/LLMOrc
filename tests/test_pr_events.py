@@ -1,5 +1,6 @@
 """Tests that only a pull request's own workflow runs decide its head (ADR-0118)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import sys
 import unittest
 from pathlib import Path

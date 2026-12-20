@@ -1,5 +1,6 @@
 """Tests of the re-read on the author's reply (ADR-0013): its trigger, the fenced replies, the verdict from checked items, the cap, and the pool's claim of it."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 from pathlib import Path
@@ -67,6 +68,13 @@ class RereadTests(PullTestCase):
                       record["review"]["body"])
         audit = pr_reread.refutations_path(self.board, "owner/demo").read_text(encoding="utf-8")
         self.assertEqual([json.loads(r)["reread"] for r in audit.splitlines()], [task_id])
+
+    def test_a_comment_over_the_review_cap_has_no_read_to_re_read(self):
+        path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["task_id"] = None
+        self.fake.threads["issues/5/comments"] += [reply(1)]
+        self.assertIsNone(pr_reread.step(self.board, self.proj, self.gh, 5, path, record))
 
     def test_a_blocker_refuted_by_hand_lets_a_reply_re_read_the_concerns_and_stays_refuted(self):
         self.fake.threads.update({"issues/6/comments": [], "pulls/6/comments": [],

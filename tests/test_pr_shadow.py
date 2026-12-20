@@ -1,5 +1,6 @@
 """Tests of the shadow checks beside the hosted check (ADR-0097): routes off and on, a review unchanged by any shadow verdict or error, the Lumo board read, the local model's guard, input limit and retries, and the scoring; no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import json
 import os
@@ -16,11 +17,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import agent_client  # noqa: E402
-import config  # noqa: E402
-import gpu_guard  # noqa: E402
-import hosted_check  # noqa: E402
 from eval_harness import shadow_score  # noqa: E402
+from llmorch import agent_client, config, gpu_guard, hosted_check  # noqa: E402
 from tasks import kinds, pr_hosted, pr_review, pr_shadow, pr_verify, pr_watch  # noqa: E402
 from tasks.pr_review import REQUEST_CHANGES  # noqa: E402
 from test_hosted_check import TIMEOUT, Runner, cli  # noqa: E402
@@ -268,7 +266,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_a_pass_spends_60_seconds_on_shadows_unless_set(self):
         env = {k: v for k, v in os.environ.items() if k != "LLMORCH_SHADOW_STEP_BUDGET_S"}
-        done = subprocess.run([sys.executable, "-c", "import config; print(config.SHADOW_STEP_BUDGET_S)"],
+        done = subprocess.run([sys.executable, "-c", "from llmorch import config; print(config.SHADOW_STEP_BUDGET_S)"],
                               cwd=TESTS.parent, env=env, capture_output=True, text=True, check=True)
         self.assertEqual(done.stdout.strip(), "60.0")
 

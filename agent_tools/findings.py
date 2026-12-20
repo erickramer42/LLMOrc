@@ -16,7 +16,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 
-from adjudication import HEDGE_PATTERNS
+from llmorch.adjudication import HEDGE_PATTERNS
 
 _ITEM = re.compile(r"^\s*(?:\d+[.)]|[-*])\s+", re.MULTILINE)
 _CITE = re.compile(r"(?P<path>[\w.+-]+(?:/[\w.+-]+)+\.\w+|[\w.+-]+\.(?:h|hpp|c|cpp|py|qml|md|cmake|txt|json))"

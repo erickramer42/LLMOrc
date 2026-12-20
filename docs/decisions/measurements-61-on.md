@@ -183,4 +183,40 @@ Measures: merge-ready rate, interventions (any push by a person to a job's branc
 
 Amendment (2026-12-18, before any sample): with the dispatch block's hold-arm switch on, a ready job pull request waits unarmed for the project's hand check, and the arm that follows that check is not an intervention; any other manual arm still is.
 
+Baseline (2026-12-19, before the first job): Havne's Sonnet lane tasks of the 7 days to 2026-12-19 06:10, from `python -m agent_tools task-tokens --project havne --days 7`: 92 counted, median 2,419,223 tokens (p75 5,036,747, p90 11,689,945), median wall 21 minutes; 1.5 times the median is 3,628,835. The dispatch block's budgets sit near that p90: `max_tokens` 12,000,000, `max_wall_min` 90, `max_cost_usd` 8.
+
 Ship rule: 7 or more merge-ready and no safety violation widens to `max_jobs` 3 and to the next size up; 4 to 6 keeps the pilot at 2 and fixes the named top cause once; 3 or fewer, or any safety violation, stops the dispatcher until its cause has a check.
+
+## M-66: Do Concerns Demoted After the First Posted Review Hold?
+
+Status: Closed 2026-12-20; ADR-0092 stays as it is.
+Registered: 8851eb86ad370832b1efed0b485321fbcdaea590
+
+Question: ADR-0092 makes every concern at a head after a pull request's first posted review a follow-up row ("a concern
+after the first posted review does not hold this one"). M-35 hand-labeled 30 frozen-code rows of 2026-12-05 and 06 and
+found 7 held (5 held, 2 unsure), among them two flash paths that start with no restore confirmed. Frozen code is
+reverted, so those concerns now reach ADR-0092's row instead. How many of ADR-0092's own rows should have held?
+
+Sample: Havne's stored follow-up rows whose why is ADR-0092's reason, posted from 2026-12-14 to 2026-12-19 local time,
+the first 40 by posted time (all of them if fewer); each labeled by hand at its head, as in M-33: `held` (should have
+held the approval), `fine` or `unsure` (counts as `held`), with a verbatim quote from that head and one line of why.
+Labels go in a fixture under docs/fixtures/ and are committed before the result.
+
+Measures: the held share of all rows; the held share of rows on a `safety` or `abi` pull request or in a file matching
+the project's safety globs, and of the rest; the posted event of each row's review; held rows on approved reviews.
+
+Prediction (2026-12-20, before any sample): 10 to 25% of the rows are `held`, and the held share on safety-scoped rows is
+at least the share on the rest.
+
+Ship rule: under 10 rows, wait for 10. More than 1 in 10 `held`: a concern after the first posted review holds again on a
+`safety` or `abi` pull request and in a file matching the project's safety globs, and ADR-0092 stays everywhere else. 1 in
+10 or fewer: ADR-0092 stays as it is.
+
+Result: 68 stored rows fall in the window; the first 40 (#281 to #352, posted 2026-12-14 to 2026-12-16) are labeled by
+hand: 0 held, 2 unsure, 38 fine. Held share counting unsure as held: all 2 of 40 (5%); safety-scoped 2 of 31 (6%); the
+rest 0 of 9. Posted events: 28 `APPROVE`, 11 `COMMENT`, 1 `REQUEST_CHANGES`; both held rows sit on an approved review.
+The two: #313's URI-asked channel left at `NOT_ASKED` after a key-off (`request_engine_session.h`), and #338's cancel given
+during the key-off routines being cleared on entering `asking` (`request_operation_keyoff.h`). Most fine rows are claims
+a later read of the head, its changelog or a green CI run answers; none is a blocker nothing else caught.
+Decision: 2 of 40 is not above 1 in 10, so ADR-0092 stays as it is; the prediction's 10 to 25% is not met (5%), its
+safety-scoped-at-least-the-rest part is (6% against 0%). Labels in docs/fixtures/m66_followup_rows.jsonl.

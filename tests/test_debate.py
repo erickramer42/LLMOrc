@@ -1,5 +1,6 @@
 """Tests of the debate protocol, end to end against the fake HTTP layer."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import dataclasses
 import io
@@ -17,14 +18,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import adjudication  # noqa: E402
-import debate  # noqa: E402
-import golden_tests  # noqa: E402
-import profiles  # noqa: E402
-import retrieval  # noqa: E402
-from adjudication import JUDGE_VERSION  # noqa: E402
 from eval_harness import bakeoff, common, corpus, round1, round2  # noqa: E402
-from file_metadata import get_layer_constraints  # noqa: E402
+from llmorch import adjudication, debate, golden_tests, profiles, retrieval  # noqa: E402
+from llmorch.adjudication import JUDGE_VERSION  # noqa: E402
+from llmorch.file_metadata import get_layer_constraints  # noqa: E402
 from support import (  # noqa: E402
     ENGINEER_CLEAN,
     QUOTE,
@@ -173,7 +170,7 @@ class DebateTests(NoSleep):
     def test_library_warnings_go_through_the_module_logger(self):
         # One way to warn: the debate's logger, as agent_client's, never print.
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN), \
-                self.assertLogs("debate", "WARNING") as notes:
+                self.assertLogs("llmorch.debate", "WARNING") as notes:
             debate.run_debate("p", QUOTED_DIFF, "", on_progress=lambda _e: 1 / 0)
         self.assertIn("progress callback failed: ZeroDivisionError", notes.output[0])
 

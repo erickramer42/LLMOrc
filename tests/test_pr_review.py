@@ -1,5 +1,6 @@
 """Tests of pull request reviews from the board (ADR-0013) against a fake gh."""
 
+import clean_env  # noqa: F401  # isort: skip
 import itertools
 import json
 import sys

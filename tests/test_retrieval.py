@@ -1,12 +1,12 @@
 """Tests of retrieval's context pack and the indexer's queued call-site harvester."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import unittest
 from pathlib import Path
 
-import debate
-import indexer
-import retrieval as rc
+from llmorch import debate, indexer
+from llmorch import retrieval as rc
 
 
 class HarvestCallsites(unittest.TestCase):
@@ -413,7 +413,7 @@ class PackMatchesCommittedRecord(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         record = json.loads((root / self.RECORD).read_text(encoding="utf-8"))
         sent = record["metadata"]["repo_context_pack"]
-        index = json.loads((root / rc.CONTEXT_FILE).read_text(encoding="utf-8"))
+        index = json.loads(rc.CONTEXT_PATH.read_text(encoding="utf-8"))
         if index.get("index_version") != sent["index_version"]:
             self.skipTest("the committed index was rebuilt after the record")
         diff = (root / "docs/fixtures/qttune_bridge_refactor.diff").read_text(encoding="utf-8")

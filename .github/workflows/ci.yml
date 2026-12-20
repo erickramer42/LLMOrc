@@ -6,7 +6,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   core:
-    # requirements.txt alone: proves the core runs without the MCP SDK
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -21,9 +20,9 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install deps
-        run: pip install -r requirements.txt
+        run: pip install .
       - name: Syntax check
-        run: python -m py_compile $(ls *.py) $(ls eval_harness/*.py) $(ls tests/*.py) $(ls tasks/*.py) $(ls plugin/*.py) $(ls plugin/hooks/*.py)
+        run: python -m py_compile $(ls llmorch/*.py) orchestrator.py $(ls eval_harness/*.py) $(ls tests/*.py) $(ls tasks/*.py) $(ls plugin/*.py) $(ls plugin/hooks/*.py)
       - name: Regression tests
         run: python -m unittest discover -s tests -v
 
@@ -38,7 +37,7 @@ jobs:
           python-version: '3.13'
       - name: Ruff
         run: |
-          pip install -r requirements-dev.txt
+          pip install ".[dev]"
           ruff check . || { echo "::error::fix each hit above, or ignore a rule per file in pyproject.toml when the fix would change model-facing text (ADR-0099)"; exit 1; }
       - name: Comment check selftest
         run: python scripts/comment_check.py selftest
@@ -63,7 +62,7 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          pip install -r requirements.txt
+          pip install .
           python scripts/docs_map.py lint || { echo "::error::fix each line above in scripts/docs_map.json"; exit 1; }
           python scripts/docs_map.py gaps || { echo "::error::name each command or script in docs/usage.md or docs/file-map.md, or refresh the baseline with python scripts/docs_map.py gaps write"; exit 1; }
           if [ -n "$BASE" ]; then
@@ -71,7 +70,6 @@ jobs:
           fi
 
   mcp-server:
-    # requirements-mcp.txt: the core suite again, then the server's (ADR-0003)
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -85,7 +83,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install deps
-        run: pip install -r requirements-otel.txt -r requirements-web.txt
+        run: pip install ".[otel,web]"
       - name: Syntax check
         run: python -m py_compile $(ls mcp_server/*.py) $(ls tests_mcp/*.py)
       - name: Regression tests
@@ -100,7 +98,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install deps
-        run: pip install -r requirements-mcp.txt
+        run: pip install ".[mcp]"
       - name: A git repository from the toy fixture
         run: |
           cp -r examples/toy "$RUNNER_TEMP/toy"
@@ -121,7 +119,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the image
-        run: docker build -t llmorch:ci .
+        run: docker build -f deploy/Dockerfile -t llmorch:ci .
       - name: MCP server tests inside the image
         run: docker run --rm llmorch:ci python -m unittest discover -s tests_mcp
       - name: Probes of the running image

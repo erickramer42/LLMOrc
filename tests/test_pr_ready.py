@@ -1,5 +1,6 @@
 """Tests of draft-until-clean (ADR-0135): pr-watch reads a draft, never approves it, and makes it ready once the review at the head holds nothing and the light checks passed."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import sys

@@ -1,5 +1,6 @@
 """agent_tools pre-land on real git repositories: the branch's last merge of the trunk, its conflicted files' targets built and their cases run through a fake step."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import json
 import subprocess

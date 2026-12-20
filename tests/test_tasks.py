@@ -1,5 +1,6 @@
 """Tests of the task board (ADR-0006) on a temporary git repository with a worktree."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
@@ -18,7 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import adjudication  # noqa: E402
+from llmorch import adjudication  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
 from tasks import board_records  # noqa: E402
 from tasks.board import Board, TaskError  # noqa: E402

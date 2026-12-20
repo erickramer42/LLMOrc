@@ -1,0 +1,216 @@
+"""agent_tools land with git, the checks and the services faked: each step's order, each stop, and the guards."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import land, roadmap  # noqa: E402
+from tasks import stop_writes  # noqa: E402
+
+SHA = "a" * 40
+SERVICES = (("pool", "worker-pool llmorch", "llmorch worker-pool llmorch"), ("mcp", "mcp_server", "llmorch mcp-http"))
+
+
+class Fake:
+    def __init__(self, changed, trees="", fail=(), pids="4242\n", dirty=False):
+        self.dirty = dirty
+        self.changed, self.trees, self.fail, self.pids, self.calls = changed, trees, fail, pids, []
+
+    def __call__(self, argv, cwd, env=None):
+        self.calls.append((argv, cwd, env))
+        text = " ".join(argv[1:]) if argv[0] == "git" else " ".join(argv)
+        for needle in self.fail:
+            if needle in text:
+                return 1, f"boom: {needle}"
+        if text.startswith("status --porcelain") and self.dirty:
+            return 0, " M f.py"
+        if text.startswith("diff --name-only origin/dev HEAD"):
+            return 0, "\n".join(self.changed)
+        if text.startswith("diff --name-only --diff-filter=U"):
+            return 0, "a.py\nb.py\n"
+        if text.startswith("rev-parse HEAD"):
+            return 0, SHA + "\n"
+        if text.startswith("worktree list"):
+            return 0, self.trees
+        if argv[0] == "powershell":
+            return 0, self.pids
+        return 0, ""
+
+    def texts(self):
+        return [" ".join(a[1:]) if a[0] == "git" else " ".join(a) for a, _, _ in self.calls]
+
+    def has(self, needle):
+        return any(needle in t for t in self.texts())
+
+
+class LandCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tree = Path(tmp.name) / "commit"
+        (self.tree / "tests").mkdir(parents=True)
+        for name in ("test_widget", "test_dispatch_end", "test_dispatch_env"):
+            (self.tree / "tests" / f"{name}.py").write_text("", encoding="utf-8")
+        self.root = Path(tmp.name) / "main"
+        self.proj = SimpleNamespace(name="llmorch", root=self.root, github="o/r")
+        self.cfg = land.Config(str(self.tree), SERVICES, ("tasks/", "llmorch/"))
+        self.out = []
+
+    def lander(self, fake, apply=True, item="", pytest=("tests/test_widget.py",)):
+        found = SimpleNamespace(pytest=list(pytest))
+        return land.Lander(self.proj, self.cfg, "feat/x", item, apply, fake, lambda repo, spec: found, self.out.append)
+
+    def trees(self):
+        return (f"worktree {self.tree}\nHEAD {SHA}\ndetached\n\n"
+                f"worktree {self.root.parent}/lane\nHEAD {SHA}\nbranch refs/heads/feat/x\n")
+
+    def run_land(self, fake, **kw):
+        with mock.patch.object(stop_writes, "check") as guard, \
+                mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
+                mock.patch.object(roadmap, "read", return_value=[{"id": "land", "state": "doing", "lane": "lane"}]), \
+                mock.patch.object(roadmap, "done") as done:
+            last = self.lander(fake, **kw).land()
+        return last, guard, done
+
+    def test_dry_run_prints_every_step_and_runs_nothing(self):
+        fake = Fake(["tasks/a.py"])
+        last = self.lander(fake, apply=False).land()
+        self.assertEqual(fake.calls, [])
+        self.assertEqual(len(self.out), 6)
+        self.assertIn("dry run", last)
+        self.assertIn("--apply", last)
+
+    def test_full_land_runs_the_steps_in_order(self):
+        fake = Fake(["tasks/a.py", "agent_tools/b.py"], trees=self.trees())
+        last, guard, done = self.run_land(fake)
+        self.assertEqual(last, f"landed feat/x at {SHA[:12]} on dev")
+        order = ["fetch origin", "checkout --detach origin/feat/x", "merge --no-edit origin/dev", "-m unittest tests.test_widget",
+                 "tests.test_coord_state", "docs_size.py check", "comment_check.py check origin/dev HEAD",
+                 "push origin HEAD:refs/heads/dev", "pull --ff-only origin dev", "worktree remove",
+                 "branch -D feat/x", "push origin --delete feat/x", "taskkill /PID 4242 /F", "schtasks /Run /TN llmorch worker-pool llmorch"]
+        at = [next(i for i, t in enumerate(fake.texts()) if n in t) for n in order]
+        self.assertEqual(at, sorted(at))
+        self.assertEqual([c.args[0] for c in guard.call_args_list], ["land push", "land delete"])
+        done.assert_called_once()
+        self.assertEqual(done.call_args.args[1:], ("land", SHA))
+        pull = next(c for c in fake.calls if c[0][:2] == ["git", "pull"])
+        self.assertEqual((pull[1], pull[2]["LLMORC_MAIN_PULL"]), (str(self.root), "1"))
+        self.assertEqual(len(self.out), 6)
+
+    def test_tasks_changes_add_the_ci_line_and_dispatch_tests(self):
+        fake = Fake(["tasks/a.py"])
+        self.run_land(fake)
+        always = next(t for t in fake.texts() if "tests.test_coord_state" in t)
+        self.assertIn("tests.test_ci_line tests.test_dispatch_end tests.test_dispatch_env", always)
+        fake = Fake(["agent_tools/a.py"])
+        self.run_land(fake)
+        self.assertNotIn("test_ci_line", next(t for t in fake.texts() if "tests.test_coord_state" in t))
+
+    def test_services_restart_only_for_a_restart_path(self):
+        fake = Fake(["docs/a.md"])
+        self.run_land(fake)
+        self.assertFalse(fake.has("schtasks"))
+        self.assertIn("no restart path changed", self.out[-1])
+
+    def test_a_test_importing_a_changed_module_runs(self):
+        (self.tree / "tests" / "test_user.py").write_text("from agent_tools import mod as m\n", encoding="utf-8")
+        fake = Fake(["agent_tools/mod.py"])
+        self.run_land(fake)
+        self.assertTrue(fake.has("tests.test_user"))
+
+    def test_each_failing_step_stops_before_dev_moves(self):
+        cases = {"conflict": "merge --no-edit", "affected": "tests.test_widget", "always": "tests.test_coord_state",
+                 "docs": "docs_size.py", "comments": "comment_check.py", "dirty": "status --porcelain"}
+        for name, needle in cases.items():
+            with self.subTest(name):
+                fake = Fake(["tasks/a.py"], dirty=name == "dirty", fail=() if name == "dirty" else (needle,))
+                last, _, done = self.run_land(fake)
+                self.assertTrue(last.startswith("not landed"), last)
+                self.assertFalse(fake.has("refs/heads/dev"))
+                self.assertFalse(fake.has("--delete"))
+                done.assert_not_called()
+        conflict = Fake(["tasks/a.py"], fail=("merge --no-edit",))
+        last, _, _ = self.run_land(conflict)
+        self.assertIn("a.py, b.py", last)
+        self.assertTrue(conflict.has("merge --abort"))
+
+    def test_nothing_to_land_stops(self):
+        fake = Fake([])
+        last, _, _ = self.run_land(fake)
+        self.assertIn("adds nothing", last)
+
+    def test_a_rejected_push_leaves_the_checkout_and_branch(self):
+        fake = Fake(["tasks/a.py"], fail=("refs/heads/dev",))
+        last, _, done = self.run_land(fake)
+        self.assertIn("dev untouched", last)
+        self.assertFalse(fake.has("pull --ff-only"))
+        self.assertFalse(fake.has("branch -D"))
+        done.assert_not_called()
+
+    def test_a_failed_pull_says_dev_holds_the_commit(self):
+        fake = Fake(["tasks/a.py"], fail=("pull --ff-only",))
+        last, _, _ = self.run_land(fake)
+        self.assertIn(f"dev holds {SHA[:12]}", last)
+
+    def test_stop_writes_blocks_the_push(self):
+        fake = Fake(["tasks/a.py"])
+        with mock.patch.object(stop_writes, "check", side_effect=stop_writes.WritesStopped("land push refused: on")), \
+                mock.patch.object(roadmap, "done") as done:
+            last = self.lander(fake).land()
+        self.assertIn("refused", last)
+        self.assertFalse(fake.has("refs/heads/dev"))
+        done.assert_not_called()
+
+    def test_stop_writes_after_the_push_keeps_the_deletes_back(self):
+        fake = Fake(["tasks/a.py"], trees=self.trees())
+        with mock.patch.object(stop_writes, "check", side_effect=[None, stop_writes.WritesStopped("land delete refused")]), \
+                mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
+                mock.patch.object(roadmap, "read", return_value=[]), mock.patch.object(roadmap, "done"):
+            last = self.lander(fake, item="land").land()
+        self.assertTrue(last.startswith("landed"))
+        self.assertFalse(fake.has("branch -D"))
+        self.assertTrue(any("nothing deleted" in line for line in self.out))
+
+    def test_a_locked_worktree_is_reported_and_the_rest_goes_on(self):
+        fake = Fake(["agent_tools/a.py"], trees=self.trees(), fail=("worktree remove",))
+        last, _, _ = self.run_land(fake)
+        self.assertTrue(last.startswith("landed"))
+        self.assertTrue(fake.has("branch -D feat/x"))
+        self.assertTrue(any("stays" in line and "by hand" in line for line in self.out))
+
+    def test_an_ambiguous_lane_asks_for_item_and_still_lands(self):
+        fake = Fake(["agent_tools/a.py"])
+        with mock.patch.object(stop_writes, "check"), \
+                mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
+                mock.patch.object(roadmap, "read", return_value=[]), mock.patch.object(roadmap, "done") as done:
+            last = self.lander(fake).land()
+        self.assertTrue(last.startswith("landed"))
+        done.assert_not_called()
+        self.assertTrue(any("pass --item" in line for line in self.out))
+
+    def test_config_reads_the_land_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "projects.json"
+            block = {"worktree": "W", "services": [{"name": "n", "match": "m", "task": "t"}]}
+            path.write_text(json.dumps({"projects": {"llmorch": {"land": block}, "bad": {"land": {"worktree": 1}},
+                                                     "none": {}}}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(path)}):
+                self.assertEqual(land.config(SimpleNamespace(name="llmorch")),
+                                 land.Config("W", (("n", "m", "t"),), ("tasks/", "llmorch/")))
+                for name in ("bad", "none"):
+                    with self.assertRaises(land.LandError):
+                        land.config(SimpleNamespace(name=name))
+
+
+if __name__ == "__main__":
+    unittest.main()

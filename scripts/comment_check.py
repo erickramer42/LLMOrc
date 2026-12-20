@@ -20,6 +20,8 @@ ADVICE = ("say it in code: a name, a type, an assert or a test; the why goes in 
 ASCII_ADVICE = "use a keyboard character (ASCII) in a comment"
 DOC_ADVICE = "a module docstring is one line saying its boundary, or none"
 KINDS = {".py": "py", ".sh": "hash", ".ts": "c", ".tsx": "c", ".ps1": "ps", ".yml": "yaml", ".yaml": "yaml"}
+CONTROL_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
+CONTROL_ADVICE = "remove the control character (only tab, LF and CR are allowed)"
 HERE_OPEN = re.compile(r"@(['\"])[ \t]*\r?\n")
 BLOCK_HEADER = re.compile(r"(?:^|\s)[|>][-+0-9]*$")
 
@@ -246,6 +248,11 @@ def non_ascii(path, text, wanted=None):
             if (wanted is None or no in wanted) and not t.isascii()]
 
 
+def control_chars(text, wanted=None):
+    return [(no, f"U+{ord(c):04X}") for no, line in enumerate(text.split("\n"), 1)
+            if wanted is None or no in wanted for c in CONTROL_RE.findall(line)]
+
+
 def module_doc(text):
     try:
         body = ast.parse(text).body
@@ -271,7 +278,7 @@ def long_doc(path, text, before=None):
 
 
 def added_lines(base, head):
-    args = ["diff", "--unified=0", "--no-renames", "--diff-filter=AM"]
+    args = ["diff", "--unified=0", "--find-renames", "--break-rewrites", "--diff-filter=AMRC"]
     args += ["--cached", base] if head is None else [base, head]
     files, cur = {}, None
     for row in git(*args).decode("utf-8", "replace").split("\n"):
@@ -286,6 +293,13 @@ def added_lines(base, head):
     return files
 
 
+def renamed(base, head):
+    args = ["diff", "--name-status", "--find-renames", "--break-rewrites", "--diff-filter=RC"]
+    args += ["--cached", base] if head is None else [base, head]
+    rows = (row.split("	") for row in git(*args).decode("utf-8", "replace").splitlines())
+    return {new: old for _, old, new in rows}
+
+
 def content(path, head):
     return git("show", f":{path}" if head is None else f"{head}:{path}").decode("utf-8", "replace")
 
@@ -295,11 +309,17 @@ def show(t):
 
 
 def cmd_check(base, head):
-    bad = {"comment": 0, "ascii": 0, "doc": 0}
+    bad = {"comment": 0, "ascii": 0, "doc": 0, "control": 0}
+    moved = renamed(base, head)
     for path, wanted in sorted(added_lines(base, head).items()):
-        if kind(path) is None or not wanted:
+        if not wanted:
             continue
         text = content(path, head)
+        for no, code in control_chars(text, wanted):
+            print(f"{path}:{no}: control character {code}")
+            bad["control"] += 1
+        if kind(path) is None:
+            continue
         for no, t in refused(path, text, wanted):
             print(f"{path}:{no}: comment: {show(t)}")
             bad["comment"] += 1
@@ -307,7 +327,7 @@ def cmd_check(base, head):
             print(f"{path}:{no}: non-ASCII character in a comment: {show(t)}")
             bad["ascii"] += 1
         try:
-            before = content(path, base)
+            before = content(moved.get(path, path), base)
         except subprocess.CalledProcessError:
             before = None
         found = long_doc(path, text, before)
@@ -320,10 +340,12 @@ def cmd_check(base, head):
         print(f"{bad['ascii']} added comment line(s) with a non-ASCII character: {ASCII_ADVICE}")
     if bad["doc"]:
         print(f"{bad['doc']} changed module docstring(s) over one line: {DOC_ADVICE}")
+    if bad["control"]:
+        print(f"{bad['control']} added control character(s): {CONTROL_ADVICE}")
     if any(bad.values()):
         return 1
     print("comments: no added comment line beyond directives and trap: lines, all ASCII, "
-          "no changed module docstring over one line")
+          "no changed module docstring over one line, no control character")
     return 0
 
 
@@ -435,6 +457,26 @@ def selftest_git():
             if rc != 1 or "c.py:1: module docstring of 2 lines" not in out \
                     or "b.py:1: module docstring of 2 lines" not in out:
                 print("selftest changed docstring:", rc, out)
+                bad += 1
+            write("e.txt", "ok\tfine\r\nbad\x1bhere\n")
+            run("add", "e.txt")
+            rc, out = staged()
+            if rc != 1 or "e.txt:2: control character U+001B" not in out or "e.txt:1" in out:
+                print("selftest control character:", rc, out)
+                bad += 1
+            run("rm", "-qf", "--cached", "e.txt")
+            write("d.py", "# old\nd = 1\n")
+            run("add", "-A")
+            run("commit", "-qm", "d")
+            os.mkdir("pkg")
+            run("mv", "d.py", "pkg/d.py")
+            if added_lines("HEAD", None).get("pkg/d.py"):
+                print("selftest exact rename:", added_lines("HEAD", None))
+                bad += 1
+            write("pkg/d.py", "# old\nd = 1\nd = 2\n")
+            run("add", "-A")
+            if added_lines("HEAD", None).get("pkg/d.py") != {3} or renamed("HEAD", None) != {"pkg/d.py": "d.py"}:
+                print("selftest edited rename:", added_lines("HEAD", None), renamed("HEAD", None))
                 bad += 1
         finally:
             os.chdir(cwd)

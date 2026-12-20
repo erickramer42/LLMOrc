@@ -1,4 +1,4 @@
 FILE LAYER: core (root modules: the review pipeline)
-- Only agent_client.py reaches the network; adjudication.py is pure: no I/O, no model call
+- Only llmorch/agent_client.py reaches the network; llmorch/adjudication.py is pure: no I/O, no model call
 - A verdict never comes from a model's label, and a failure, timeout or empty input never defaults to approve
-- A debate never loads the indexer; orchestrator.py re-exports nothing
+- A debate never loads the indexer; llmorch/orchestrator.py re-exports nothing

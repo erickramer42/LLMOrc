@@ -5,7 +5,7 @@ import subprocess
 from collections import Counter
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
-import index_symbols
+from llmorch import index_symbols
 
 MAX_DEFINITIONS = 10
 MAX_CALLERS = 25

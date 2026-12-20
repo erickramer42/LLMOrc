@@ -1,5 +1,6 @@
 """Tests of merge-review's cold reads of merged commits (ADR-0080), with the route's command faked and no network."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import subprocess

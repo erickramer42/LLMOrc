@@ -1,3 +1,8 @@
 """Test package: scrubs the environment before any test module imports config."""
 
-from . import clean_env  # noqa: F401
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import clean_env  # noqa: E402, F401

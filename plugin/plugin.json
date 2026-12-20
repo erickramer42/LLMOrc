@@ -26,8 +26,13 @@
   },
   "coordination": {
     "skills": [
-      {"name": "llmorch-coordinator", "source": "skills/coordinator/SKILL.md"},
-      {"name": "llmorch-lane", "source": "skills/lane/SKILL.md"}
+      {"name": "llmorch-coordinator", "source": "skills/coordinator/SKILL.md", "role": "coordinator"},
+      {"name": "llmorch-lane", "source": "skills/lane/SKILL.md", "role": "lane"},
+      {"name": "llmorch-sweep-guardrails", "source": "skills/sweep-guardrails/SKILL.md", "config": "sweep-guardrails"},
+      {"name": "llmorch-dead-code", "source": "skills/dead-code/SKILL.md", "config": "dead-code"},
+      {"name": "llmorch-dedupe", "source": "skills/dedupe/SKILL.md", "config": "dedupe"},
+      {"name": "llmorch-prune-tests", "source": "skills/prune-tests/SKILL.md", "config": "prune-tests"},
+      {"name": "llmorch-workflow", "source": "skills/workflow/SKILL.md", "config": "workflow"}
     ],
     "output_styles": [
       {"name": "llmorch-silent-terminal", "source": "output-styles/silent-terminal.md"}

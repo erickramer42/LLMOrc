@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from tasks import dispatch_end, dispatch_env, dispatch_job, dispatch_state
+from tasks import dispatch_budget, dispatch_end, dispatch_env, dispatch_job, dispatch_state, hidden_console
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
@@ -21,9 +21,7 @@ Notify = Callable[[str, str], str]
 
 def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> int:
     """The runner for the job as a detached process; its pid."""
-    flags = 0
-    if sys.platform == "win32":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    flags = hidden_console.flags(new_group=True)
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("ab") as out:
@@ -54,12 +52,22 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> dict:
     return dispatch_end.settle(cfg, hub, rec, pull, []) if not pull["draft"] else {"state": "draft", "note": None}
 
 
+def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip) -> dict:
+    """A budget trip: stopped by kind, the pull request and head kept when the branch has one."""
+    found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
+    out = {"state": "stopped", "stop": trip.kind, "note": trip.text}
+    out.update({k: found[k] for k in ("pr", "head") if found.get(k)})
+    return out
+
+
 def notice(cfg: Config, rec: dict, notify: Notify) -> None:
     key = f"dispatch:{rec['item']}:{rec['round']}:{rec['state']}"
     if rec["state"] in REPORTED:
         text = dispatch_end.report(rec, cfg)
     elif rec["state"] == "draft":
         text = f"{rec['item']} #{rec['pr']} draft"
+    elif rec["state"] == "ready" and cfg.arm == dispatch_end.HOLD:
+        text = f"{rec['item']} #{rec['pr']} ready, check it"
     else:
         return
     notify(key, text)
@@ -81,12 +89,14 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         dispatch_state.write(cfg.state_dir, rec)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None))
-        code = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
-                                       on_start=lambda pid: rec.update(client_pid=pid))
+        client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
+                                         on_start=lambda pid: rec.update(client_pid=pid))
         tokens, cost, done = dispatch_job.usage(log)
-        changes = {"tokens": tokens, "cost": cost}
-        if code != 0 and not done:
-            changes.update(state="failed", note=f"the client exited {code} with no result")
+        changes = {"tokens": max(tokens, client.tokens), "cost": cost}
+        if client.stop:
+            changes.update(_stopped(hub, rec, client.stop))
+        elif client.code != 0 and not done:
+            changes.update(state="failed", note=f"the client exited {client.code} with no result")
         else:
             changes.update(_finish(cfg, hub, rec, _pushed(tree, run)))
     except (JobError, dispatch_env.EnvError, OSError) as exc:
@@ -106,14 +116,39 @@ def _raised(effort: str, rnd: int) -> str:
     return EFFORTS[min(index + (rnd >= 2), len(EFFORTS) - 1)]
 
 
+def recheck(cfg: Config, hub: Hub, rec: dict, records: List[dict], others: list, notify: Notify, popen: Callable) -> str:
+    """One more end check of an unverified job at an event for its pull request; at fix_rounds it stays unverified and is told once."""
+    if (rec.get("rechecks") or 0) >= cfg.fix_rounds:
+        if not rec.get("recheck_told"):
+            rec["recheck_told"] = True
+            dispatch_state.write(cfg.state_dir, rec)
+            notify(f"dispatch:{rec['item']}:{rec['round']}:unverified-spent",
+                   f"{rec['item']} stays unverified after {cfg.fix_rounds} end rechecks: read the job log and decide")
+            return f"{rec['item']} unverified after {cfg.fix_rounds} rechecks: reported"
+        return f"{rec['item']} unverified after {cfg.fix_rounds} rechecks"
+    rec["rechecks"] = (rec.get("rechecks") or 0) + 1
+    changes = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else dispatch_end.handle(cfg, hub, rec, others)
+    if changes.get("trouble"):
+        rec["state"] = "held"
+        dispatch_state.write(cfg.state_dir, rec)
+        return start_fix(cfg, hub, rec, records, str(changes["trouble"]), notify, popen)
+    changes.pop("trouble", None)
+    before = rec["state"]
+    dispatch_end.update(cfg.state_dir, rec, changes or {"note": rec.get("note")})
+    if rec["state"] != before:
+        notice(cfg, rec, notify)
+        dispatch_state.write(cfg.state_dir, rec)
+    return f"{rec['item']}: {rec['state']} after end recheck {rec['rechecks']}"
+
+
 def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
               popen: Callable = subprocess.Popen) -> str:
     """One fix job for a job pull request that is red, held or in conflict: what happened, said in a line."""
-    fixes = [r for r in records if r["item"] == rec["item"] and r["kind"] == "fix"]
+    fixes = [r for r in records if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry")]
     if rec["safety"]:
         return f"#{rec['pr']} is a safety pull request: reported, never auto-fixed"
     if len(fixes) >= cfg.fix_rounds:
-        rec.update(state="blocked", note=f"{problem} after {cfg.fix_rounds} fix rounds")
+        rec.update(state="blocked", stop="fix_rounds", note=f"{problem} after {cfg.fix_rounds} fix rounds")
         dispatch_state.write(cfg.state_dir, rec)
         notice(cfg, rec, notify)
         return f"#{rec['pr']} blocked: {problem} after {cfg.fix_rounds} fix rounds"
@@ -124,7 +159,7 @@ def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: st
     rnd = len(fixes) + 1
     new = dispatch_state.new_record(rec["item"], "fix", rec["text"], rec["model"], _raised(rec["effort"], rnd),
                                     False, rec["area"], rec["round"] + 1)
-    new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem)
+    new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"))
     dispatch_state.write(cfg.state_dir, new)
     new["runner_pid"] = spawn(cfg, new, popen)
     dispatch_state.write(cfg.state_dir, new)

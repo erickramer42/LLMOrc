@@ -25,6 +25,7 @@ from agent_tools import (
     start,
     tidy,
     turn,
+    ui_run,
 )
 from tasks.board import records_dir
 from tasks.projects import ProjectError, projects_path
@@ -35,6 +36,17 @@ def _lane_project(name, github=True):
         return review.project(name, github)
     except review.ReviewError as exc:
         raise lane_config.LaneConfigError(str(exc)) from None
+
+
+def project_ui_sources(name):
+    """The project's prose.ui_sources; none when no project is named and none is the default."""
+    try:
+        proj = _lane_project(name, github=False)
+    except lane_config.LaneConfigError:
+        if name:
+            raise
+        return []
+    return lane_config.ui_sources(proj)
 
 
 def brief_command(args) -> int:
@@ -101,6 +113,8 @@ def lane_status_command(args) -> int:
 
 
 def lanes_command(args) -> int:
+    if args.lane:
+        return lane_status_command(args)
     if args.cleanup or args.apply:
         return lane_cleanup.main(args, review.project)
     try:
@@ -116,12 +130,13 @@ def lanes_command(args) -> int:
 
 
 def prune_command(args) -> int:
+    proj = None
     try:
         proj = review.project(args.project)
         if args.install:
             print("\n".join(prune_install.describe(proj.name)))
             return 0
-        answer = prune.plan(proj, only=args.branch)
+        answer = prune.plan(proj, only=args.branch, remote=args.remote, auto=True)
         lines = prune.describe(answer, args.apply)
         failed = 0
         if args.apply:
@@ -130,6 +145,8 @@ def prune_command(args) -> int:
             prune.log(proj.name, done)
     except (prune.PruneError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
         print(f"cannot prune: {exc}", file=sys.stderr)
+        if args.apply and proj is not None:
+            prune.log(proj.name, [f"cannot prune: {exc}"])
         return 2
     if args.json:
         return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
@@ -138,6 +155,8 @@ def prune_command(args) -> int:
 
 
 def tidy_command(args) -> int:
+    if args.prune:
+        return prune_command(args)
     try:
         proj = review.project(args.project)
         answer = tidy.plan(proj, days=args.days, force=args.force)
@@ -161,6 +180,14 @@ def turn_command(args) -> int:
         return turn.command(args, _lane_project(args.project))
     except (turn.TurnError, lane_config.LaneConfigError, OSError) as exc:
         print(f"cannot take a turn: {exc}", file=sys.stderr)
+        return 2
+
+
+def ui_run_command(args) -> int:
+    try:
+        return ui_run.main(args, _lane_project(args.project) if args.project else None)
+    except (lane_config.LaneConfigError, OSError) as exc:
+        print(f"cannot run: {exc}", file=sys.stderr)
         return 2
 
 
@@ -201,6 +228,17 @@ def health_digest_command(args) -> int:
 
 
 def start_command(args) -> int:
+    if args.health:
+        return health_command(args)
+    if args.pause:
+        try:
+            lines = start.pause(Path.cwd(), args.project, fetch=not args.no_fetch)
+        except (start.StartError, OSError) as exc:
+            print(f"cannot check the pause: {exc}", file=sys.stderr)
+            return 2
+        if lines:
+            print(chr(10).join(lines))
+        return 1 if lines else 0
     try:
         report = start.build(Path.cwd(), args.project, fetch=not args.no_fetch)
     except (start.StartError, OSError) as exc:
@@ -208,7 +246,9 @@ def start_command(args) -> int:
         return 2
     if args.json:
         return _json(start.as_json(report), report.code)
-    print("\n".join(start.describe(report)))
+    lines = start.describe(report)
+    if lines:
+        print("\n".join(lines))
     return report.code
 
 

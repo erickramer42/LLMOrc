@@ -169,9 +169,28 @@ from the first), a merge's cold read, a resolution read and the full read pr-wat
 delta read's whole change, or the files read in part, matched among those files alone). A
 full read of a cut change is every unmatched line plus the moved-block record.
 
+**Rewritten paths.** In each file, an added line equals a removed line of the same file when
+every path of a rename in the diff reads as one token (`tasks/pr_rewrites.py`): an old path, or
+any trailing part of it down to the basename, in the removed line, a new path or any trailing
+part of it in the added one. Such a line is dropped as a rewrite, one block per file with
+`rewrite` set, and a build file keeps its other lines. A line that still names a renamed file by
+its old path, or a path that is not the renamed file, stays unmatched and is read. Havne #406
+(512 files, 2336 unmatched lines) reads 18 files and 254 lines after rewrites.
+
+**Groups.** A cut within the line cap but over the file cap (`tasks/pr_groups.py`) is posted as
+one `large_diff_read` per group of at most 80 files, files of a top folder together, each with
+`whole`, `deleted` (a rename's old path, so git pairs it), its slice of the cut and the other
+groups' files as `elsewhere`; the first is the record's task and the rest are `group_tasks`. The
+plan is refused when a group's cut diff differs from its files' part of the whole cut. The
+read's view is done when all groups are, failed or withdrawn when one is, and its result is the
+union (`pr_pair.union` with `disjoint`): findings numbered from `pr_groups.shift`, a file in
+part or unread when any group has it so, so a blocker of any group holds the pull request and a
+group that failed never approves. A read with earlier findings or a delta that is over the cap
+after the cut keeps the COMMENT.
+
 **The record.** Each moved block (`from`, `to`, `lines`) is in the task's `diff.moved`, the
-result's `moved`, the record's `moves` and the review's "Checked: moved unchanged" lines. A cut
-read is never split into parts. projects.json `moves`: `build_files`, `context`, `min_block`.
+result's `moved`, the record's `moves` and the review's "Checked: moved unchanged" lines, and
+each rewrite in a "Checked" line of its own. A cut read is never split into parts. projects.json `moves`: `build_files`, `context`, `min_block`.
 
 ## ADR-0130: The Pool Can Order a Read's Prompt and Run a Commit's Reads in Turn So Later Reads Hit the Prompt Cache
 

@@ -1,5 +1,6 @@
 """Tests of reading one named case's result from a ctest log (ADR-0105): its own line, the failure list, a sibling's failure, an absent case."""
 
+import clean_env  # noqa: F401  # isort: skip
 import sys
 import unittest
 from pathlib import Path

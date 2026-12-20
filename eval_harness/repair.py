@@ -55,8 +55,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, FrozenSet, List, NamedTuple, Optional, Set, Tuple
 
-import debate
-from adjudication import (
+from eval_harness import replay
+from eval_harness.common import load_records, read_input, reviewer_status
+from llmorch import debate
+from llmorch.adjudication import (
     _HUNK_BREAK,
     HEDGE_PATTERNS,
     JUDGE_VERSION,
@@ -67,12 +69,10 @@ from adjudication import (
     claim_identifiers,
     quote_location,
 )
-from agent_client import call_agent
-from config import CHARS_PER_TOKEN_FLOOR, MODELS, NUM_CTX, NUM_PREDICT, TEMPERATURE_RETRY
-from diff_reader import IDENT
-from eval_harness import replay
-from eval_harness.common import load_records, read_input, reviewer_status
-from gpu_run import live_run
+from llmorch.agent_client import call_agent
+from llmorch.config import CHARS_PER_TOKEN_FLOOR, MODELS, NUM_CTX, NUM_PREDICT, TEMPERATURE_RETRY
+from llmorch.diff_reader import IDENT
+from llmorch.gpu_run import live_run
 
 # The repair call
 # Model-facing text of the repair versions, which no debate sends;
@@ -414,7 +414,7 @@ def _evidence(item: replay.Item) -> Optional[dict]:
 
 
 def _symbols(index_path: Optional[str]) -> frozenset:
-    from retrieval import CONTEXT_PATH
+    from llmorch.retrieval import CONTEXT_PATH
     return replay.index_symbols(json.loads(
         Path(index_path or CONTEXT_PATH).read_text(encoding="utf-8")))
 

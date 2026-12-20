@@ -89,6 +89,41 @@
       "match": "/[.]claude/rules/",
       "cwd": "/[.]claude/worktrees/",
       "message": "lanes never edit the rules folder; hand the change to the coordinator as a draft"
+    },
+    {
+      "id": "gate-into-push",
+      "tools": [
+        "shell"
+      ],
+      "match": "(?<!\\|)\\|(?!\\|)[^;&\\n]*&&\\s*git\\b[^;&|\\n]*\\spush\\b",
+      "unless": "pipefail",
+      "message": "a pipe before && pushes on a red gate (pipefail is off by default in Git Bash): run the gate, read its output, push in a separate call, or set -o pipefail first"
+    },
+    {
+      "id": "script-in-shell-string",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bpython[\\d.]*(?:\\.exe)?(?:\\s[^\\n]*)?\\s-c\\s+\\\"[^\\\"\\n]*[\\\\`$]|\\bpython[\\d.]*(?:\\.exe)?\\b[^\\n]*<<",
+      "message": "a script with a backslash, backtick, dollar sign or apostrophe breaks in a shell string or heredoc: write it to a scratch file with the Write tool and run the file"
+    },
+    {
+      "id": "restore-by-checkout",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bgit\\s+(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b)[^;&|\\n]*\\S)",
+      "message": "this discards uncommitted work: restore from your own backup copy of the file, or commit or stash first",
+      "ask": true
+    },
+    {
+      "id": "pr-body-inline",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bgh\\s+pr\\s+create\\b",
+      "unless": "--body-file\\b|\\s-F\\s",
+      "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer"
     }
   ]
 }

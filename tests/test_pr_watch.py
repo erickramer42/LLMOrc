@@ -1,5 +1,6 @@
 """Tests of pr-watch (ADR-0013): each open pull request's next safe step, against a fake gh."""
 
+import clean_env  # noqa: F401  # isort: skip
 import itertools
 import json
 import sys
@@ -634,6 +635,15 @@ class EndedPullTests(PullTestCase):
                 self.assertEqual(self.board.peek(opened["task_id"])["withdrawn"]["reason"],
                                  f"#5 {how} at {shown}")
                 self.assertEqual(self.watch(), [])
+
+    def test_a_merge_withdraws_every_read_whose_caller_names_the_pull_request(self):
+        named = [self.second_read(c)["task_id"] for c in ("pr-5-shadow", "shadow-pr-5", "pr-5")]
+        other = [self.second_read(c)["task_id"] for c in ("xpr-5", "pr5", "reviewer")]
+        self.end("2026-12-10T23:40:41Z", "a" * 40)
+        self.watch()
+        states = self.states()
+        self.assertEqual({states[i] for i in named}, {"withdrawn"})
+        self.assertEqual({states[i] for i in other}, {"open"})
 
     def test_finished_tasks_and_other_posters_are_left_alone(self):
         read = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]

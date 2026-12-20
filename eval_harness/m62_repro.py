@@ -8,9 +8,9 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List
 
-import config
 from eval_harness.corpus import REPO_ROOT
 from eval_harness.m58_heads import OUT as HEADS
+from llmorch import config
 from tasks import repro_runner, verify_run
 from tasks.projects import Project
 

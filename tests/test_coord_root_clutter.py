@@ -1,3 +1,4 @@
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import unittest
 

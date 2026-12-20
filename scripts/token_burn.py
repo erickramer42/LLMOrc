@@ -77,7 +77,7 @@ def prices_path() -> Path:
 
 def load_prices(path: Path) -> dict:
     """{model id prefix: (input, output, cache read)} list dollars per million
-    tokens from the prices file (prices.example.json shows the shape); raises
+    tokens from the prices file (examples/prices.example.json shows the shape); raises
     ValueError on a file that does not hold them."""
     try:
         given = json.loads(path.read_text(encoding="utf-8"))["prices"]

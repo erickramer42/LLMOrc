@@ -1,5 +1,6 @@
 """The pull request text lint: the attribution rule, the event payload read, the strict exit and the pr-create refusal before gh."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

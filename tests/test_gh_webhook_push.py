@@ -1,5 +1,6 @@
 """A push to an open pull request's branch registers its CI waiter (ADR-0085); payloads are the committed push fixtures, no network."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest

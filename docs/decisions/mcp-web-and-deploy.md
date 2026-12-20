@@ -10,11 +10,11 @@ Date: 2026-12-02
 Running the server for several teams needs an image, probes and a model server
 reached by name. Nothing here is run on a cluster.
 
-- **One image** (`Dockerfile`): a pinned Python base, git for the task board,
+- **One image** (`deploy/Dockerfile`): a pinned Python base, git for the task board,
   the server with the tracing extra, an unprivileged user (uid 10001).
   Records, indexes and the token file live in the `/data` volume. It serves
   HTTP on all interfaces with `--insecure-http`: TLS ends at the ingress or
-  the compose host, and `compose.yaml` publishes the port on loopback only.
+  the compose host, and `deploy/compose.yaml` publishes the port on loopback only.
 - **Model server by name.** `LLMORCH_OLLAMA_URL` points the Ollama provider
   at another host (`http://ollama:11434/api/chat` in compose); the default is
   unchanged.
@@ -25,7 +25,7 @@ reached by name. Nothing here is run on a cluster.
   Neither reveals review data, and both sit outside the Host check so an
   orchestrator can call them by pod address. A deployment that must hide its
   provider's reachability puts them behind the ingress.
-- **Compose** (`compose.yaml`): the server, Ollama with the GPU, and Jaeger
+- **Compose** (`deploy/compose.yaml`): the server, Ollama with the GPU, and Jaeger
   under the `tracing` profile. **Kubernetes** (`deploy/k8s/llmorch.yaml`): one
   replica with the `Recreate` strategy (the job store is SQLite on one volume
   and one worker drives one GPU), a read-only root filesystem, the token file
@@ -44,7 +44,7 @@ Date: 2026-12-02
 People watching reviews and tools that speak plain HTTP get the same server,
 not a second service with its own queue, job store and audit log.
 
-- **One process, one queue.** With the web extra (`requirements-web.txt`,
+- **One process, one queue.** With the web extra (the `web` extra,
   FastAPI 0.165.0) the HTTP server also serves `/api` and the built dashboard
   under `/ui` through the same `Tribunal`: job store, worker, records, tenants
   and audit log. Without the extra the server is unchanged. MCP stays the
@@ -119,7 +119,7 @@ not a second service with its own queue, job store and audit log.
     costliest sessions with their project folder. With no session call in
     the range the page says how many transcripts it found and where. Dollars are a list-price estimate, labeled as one:
     per-token prices from the git-ignored `prices.json`
-    (`LLMORCH_PRICES_FILE`; `prices.example.json` shows the shape), cache
+    (`LLMORCH_PRICES_FILE`; `examples/prices.example.json` shows the shape), cache
     writes at 1.25 times input for five minutes and 2 times for an hour, fast
     mode at twice the rates, no plan, discount or batch pricing. A model with
     no listed price is counted, not priced. No folder setting answers 404; no

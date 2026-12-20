@@ -1,5 +1,6 @@
 """The services that run with no session: the scheduled-task definitions for the keeper and the MCP server, the tribunal task held off during a live-model run and restored on any exit, and the keeper's shortcut (ADR-0088, ADR-0089); no schtasks, PowerShell or Lumo runs."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
@@ -16,8 +17,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import gpu_run  # noqa: E402
-import gpu_task  # noqa: E402
+from llmorch import gpu_run, gpu_task  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
 from tasks import keeper, keeper_shortcut, services_install  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
@@ -176,19 +176,19 @@ class GpuHold(unittest.TestCase):
             return sched(argv, **kw)
 
         env = {gpu_task.ENV: "havne", "LLMORCH_PROJECTS_FILE": str(self.projects)}
-        with mock.patch.dict("os.environ", env), mock.patch("gpu_task.subprocess.run", record), \
-                mock.patch("gpu_run.gpu_guard.load", return_value=None), contextlib.redirect_stderr(self.said), \
-                mock.patch("gpu_run.agent_client.unload_models", side_effect=lambda: order.append("unload")), \
-                mock.patch("gpu_run.raw_call.unload"):
+        with mock.patch.dict("os.environ", env), mock.patch("llmorch.gpu_task.subprocess.run", record), \
+                mock.patch("llmorch.gpu_run.gpu_guard.load", return_value=None), contextlib.redirect_stderr(self.said), \
+                mock.patch("llmorch.gpu_run.agent_client.unload_models", side_effect=lambda: order.append("unload")), \
+                mock.patch("llmorch.gpu_run.raw_call.unload"):
             with gpu_run.live_run():
                 order.append("run")
         self.assertEqual(order, ["/Query", "/Change", "run", "unload", "/Change", "/Run"])
 
     def test_live_run_without_the_variable_touches_no_task(self):
         sched = Scheduler()
-        with mock.patch.dict("os.environ", {}, clear=False) as env, mock.patch("gpu_task.subprocess.run", sched), \
-                mock.patch("gpu_run.gpu_guard.load", return_value=None), \
-                mock.patch("gpu_run.agent_client.unload_models"), mock.patch("gpu_run.raw_call.unload"):
+        with mock.patch.dict("os.environ", {}, clear=False) as env, mock.patch("llmorch.gpu_task.subprocess.run", sched), \
+                mock.patch("llmorch.gpu_run.gpu_guard.load", return_value=None), \
+                mock.patch("llmorch.gpu_run.agent_client.unload_models"), mock.patch("llmorch.gpu_run.raw_call.unload"):
             env.pop(gpu_task.ENV, None)
             with gpu_run.live_run():
                 pass

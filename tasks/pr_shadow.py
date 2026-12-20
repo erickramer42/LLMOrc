@@ -6,11 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, ContextManager, List, Optional
 
-import agent_client
-import config
-import gpu_guard
-import gpu_run
-import hosted_check
+from llmorch import agent_client, config, gpu_guard, gpu_run, hosted_check
 from tasks.board import STAMP, TaskError
 from tasks.projects import ProjectError
 

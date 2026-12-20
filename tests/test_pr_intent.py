@@ -1,5 +1,6 @@
 """Tests of a pull request body's Design intent line reaching the reader's prompt."""
 
+import clean_env  # noqa: F401  # isort: skip
 import sys
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import reviewer_prompt  # noqa: E402
+from llmorch import reviewer_prompt  # noqa: E402
 from tasks import kinds, pr_intent, pr_review, tribunal_worker, worker_pool  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402
 

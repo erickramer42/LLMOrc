@@ -85,10 +85,10 @@ def safety_what(rule: CoordinationRule) -> str:
     return " or ".join(parts)
 
 
-def values(rule: CoordinationRule, board: str, scratch: Optional[str] = None) -> Dict[str, str]:
+def values(rule: CoordinationRule, board: str, scratch: Optional[str] = None, project: str = "") -> Dict[str, str]:
     scratch = scratch or rule.scratch_dir
     given = {"lane_prefix": rule.lane_prefix, "coordinator": rule.coordinator, "board": board,
-             "report_lines": str(rule.report_lines)}
+             "project": project, "report_lines": str(rule.report_lines)}
     given.update({k: v.replace("{coordinator}", rule.coordinator) for k, v in LANDING[rule.landing].items()})
     given.update(knob_rules(rule, given))
     given.update(safety_rules(rule, given))
@@ -130,17 +130,48 @@ def render(text: str, given: Dict[str, str]) -> str:
     return PLACEHOLDER.sub(lambda m: given.get(m.group(1), m.group(0)), text)
 
 
-def planned(spec: dict, root: Path, given: Dict[str, str]) -> Dict[Path, str]:
-    """Each file's target path and rendered text: skills under each skills folder, styles under each style folder."""
+ROLES = ("coordinator", "lane")
+
+
+def skill_text(item: dict, given: Dict[str, str], config: Dict[str, Dict[str, str]]) -> Optional[str]:
+    """A skill's rendered text, its optional `extra` value closing it as a paragraph; None for a config skill whose project gave no block, ValueError naming the keys a block lacks."""
+    text = (PLUGIN_DIR / item["source"]).read_text(encoding="utf-8")
+    key = item.get("config")
+    if key is None:
+        return render(text, given).rstrip("\n")
+    if key not in config:
+        return None
+    extra = config[key].get("extra", "")
+    filled = {**{k: v for k, v in config[key].items() if k != "extra"}, **given}
+    lacking = sorted(set(PLACEHOLDER.findall(text)) - set(filled))
+    if lacking:
+        raise ValueError(f"skills.{key} lacks {', '.join(lacking)}; add each as text under \"skills\" in the projects file (docs/usage.md)")
+    return render(text, filled).rstrip("\n") + (f"\n\n{extra}" if extra else "")
+
+
+def planned(spec: dict, root: Path, given: Dict[str, str], role: Optional[str] = None,
+            config: Optional[Dict[str, Dict[str, str]]] = None, every: bool = False,
+            skills_dirs: Optional[list] = None) -> Dict[Path, str]:
+    """Each file's target path and rendered text: skills under each skills folder, styles under each style folder; with a role, only the items that name no role or that one; a skill with a config key is written only for a project that has that block (ADR-0160), and every adds the others with empty text so an install can remove a file it wrote."""
     kit, where = spec["coordination"], spec["install"]
     out = {}
-    for kind, folders, name in (("skills", where["skills_dirs"], lambda n: Path(n) / "SKILL.md"),
+    for kind, folders, name in (("skills", skills_dirs or where["skills_dirs"], lambda n: Path(n) / "SKILL.md"),
                                 ("output_styles", where["output_styles_dirs"], lambda n: Path(n + ".md"))):
         for item in kit[kind]:
-            text = render((PLUGIN_DIR / item["source"]).read_text(encoding="utf-8"), given).rstrip("\n")
+            if role and item.get("role") not in (None, role):
+                continue
+            text = skill_text(item, given, config or {})
+            if text is None and not every:
+                continue
+            text = text or ""
             for folder in folders:
-                out[root / folder / name(item["name"])] = f"{text}\n\n{MARKER}\n"
+                out[root / folder / name(item["name"])] = f"{text}\n\n{MARKER}\n" if text else ""
     return out
+
+
+def unconfigured(spec: dict, config: Dict[str, Dict[str, str]]) -> list:
+    """The config skills a project gave no block for, which an install skips."""
+    return [i["config"] for i in spec["coordination"]["skills"] if "config" in i and i["config"] not in config]
 
 
 def state(path: Path, text: str, uninstall: bool = False) -> str:

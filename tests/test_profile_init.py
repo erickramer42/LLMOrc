@@ -1,5 +1,6 @@
 """Tests of profile-init (ADR-0051): a drafted profile, its index and projects.json entry, or nothing."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
@@ -14,8 +15,7 @@ TESTS = Path(__file__).resolve().parent
 if str(TESTS.parent) not in sys.path:
     sys.path.insert(0, str(TESTS.parent))
 
-import indexer  # noqa: E402
-import profiles  # noqa: E402
+from llmorch import indexer, profiles  # noqa: E402
 from tasks import profile_init  # noqa: E402
 from tasks.__main__ import main  # noqa: E402
 from tasks.projects import load_project  # noqa: E402

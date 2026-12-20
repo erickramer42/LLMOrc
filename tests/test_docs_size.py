@@ -1,4 +1,5 @@
 """Tests of scripts/docs_size.py: the Markdown file cap, the line cap and the ratchet on the files over it."""
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import importlib.util
 import io

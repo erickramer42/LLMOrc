@@ -1,5 +1,6 @@
 """agent_tools fuzz on a log and unit recorded from Havne's CI (docs/fixtures/agent_fuzz) and a fake gh that answers GET only."""
 
+import clean_env  # noqa: F401  # isort: skip
 import base64
 import contextlib
 import io
