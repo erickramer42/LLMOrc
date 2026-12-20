@@ -416,13 +416,15 @@ class OrphanSourceTest(unittest.TestCase):
         self.assertEqual(round_orphans.worktree_lines(trees, {}, set(), idle, 6.0, set()), [])
 
     def test_ended_dispatch_records_with_no_pull_request(self):
-        def rec(item, rnd, state, pr=None, note=None):
-            return {"item": item, "round": rnd, "state": state, "pr": pr, "note": note}
+        def rec(item, rnd, state, pr=None, note=None, tree=None):
+            return {"item": item, "round": rnd, "state": state, "pr": pr, "note": note, "worktree": tree}
         records = [rec("a", 0, "blocked"), rec("b", 0, "failed", note="red"), rec("b", 1, "draft", pr=7),
-                   rec("c", 0, "stopped", pr=9), rec("d", 0, "running"), rec("e", 0, "merged"), rec("f", 0, "unverified")]
+                   rec("c", 0, "stopped", pr=9), rec("d", 0, "running"), rec("e", 0, "merged"), rec("f", 0, "unverified"),
+                   rec("g", 0, "unfinished", tree="/w/g"), rec("h", 0, "unfinished", pr=3, tree="/w/h")]
         self.assertEqual(round_orphans.job_lines(records), [
             "job a blocked, no pull request: read its log and run dispatch fix or drop it",
-            "job f unverified, no pull request: read its log and run dispatch fix or drop it"])
+            "job f unverified, no pull request: read its log and run dispatch fix or drop it",
+            "job g unfinished, no pull request: finish it in /w/g"])
 
     def test_archives_with_saved_changes_that_no_branch_resumed(self):
         refs = {"refs/archive/feat/x": "1" * 40, "refs/archive/feat/y-20261220": "2" * 40, "refs/archive/feat/z": "3" * 40,
