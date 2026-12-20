@@ -211,7 +211,7 @@ class HandCheckTests(PullTestCase):
                         "reason": "bounded", "quote": CAUSE, **change}
                 with self.assertRaisesRegex(TaskError, said):
                     pr_hand_check.check_blocker(self.board, proj, 5, **args)
-        self.assertEqual(self.check(0, CONFIRMED, quote=NEW_LINE)["findings"][0]["file"],
+        self.assertEqual(self.check(0, CONFIRMED, quote=NEW_LINE)["row"]["file"],
                          "core/a.cpp")
 
     def test_the_commands_list_what_waits_and_record_a_check(self):
@@ -253,6 +253,22 @@ class HandCheckTests(PullTestCase):
         self.check(0, REFUTED)
         self.assertEqual(pr_hand_check.unsettled(pr_hand_check.read(
             self.board, "owner/demo", 5, self.head)), [])
+
+    def test_a_hand_check_refuses_held_blockers_with_no_row_unless_named(self):
+        self.held([blocker(), SECOND])
+        with self.assertRaises(TaskError) as ctx:
+            pr_hand_check.record(self.board, "owner/demo", 5, self.head, "ok", [])
+        said = str(ctx.exception)
+        for part in ("finding 0", "finding 1", CAUSE, "pr-hand-check-blocker", "--finding 1"):
+            self.assertIn(part, said)
+        self.assertIsNone(pr_hand_check.read(self.board, "owner/demo", 5, self.head).get("body"))
+        out = self.check(1, REFUTED)
+        self.assertEqual((out["row"]["finding"], [b["finding"] for b in out["unsettled"]],
+                          sorted(out)), (1, [0], ["row", "unsettled"]))
+        with self.assertRaisesRegex(TaskError, "finding 0"):
+            pr_hand_check.record(self.board, "owner/demo", 5, self.head, "ok", [])
+        done = pr_hand_check.record(self.board, "owner/demo", 5, self.head, "ok", [], (0,))
+        self.assertEqual(done["body"], "ok")
 
 
 if __name__ == "__main__":

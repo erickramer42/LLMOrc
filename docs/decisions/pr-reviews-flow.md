@@ -66,7 +66,7 @@ person has decided.
   holds after the checks below has no hand check at the head (ADR-0063's record keeps it held): the line is `waiting:
   hand check of N blockers at <head12> (findings ...)`, the reviewer's move. `pr-hand-check-blocker` records one: a held
   finding, `--confirm` or `--refute`, a one-line reason and a quote found verbatim in the file at the head (the
-  blocker's by default). A confirmed blocker holds; a refuted one posts as a concern; the review lists both under
+  blocker's by default); it prints the row it wrote and the findings still unchecked. A confirmed blocker holds; a refuted one posts as a concern; the review lists both under
   "Blockers checked by hand". A check counts only at its head and for the same file and quote, so a push voids it. A
   waiting review never becomes an approval, and a review with no blocker posts as before. `pr-hand-check-waiting` lists
   each held blocker with no check.

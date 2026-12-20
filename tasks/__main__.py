@@ -162,6 +162,8 @@ def _pr_parsers(sub) -> None:
     hc.add_argument("--body-file", type=Path, required=True, help="the approval's body")
     hc.add_argument("--blocker", action="append", default=[], metavar="TEXT",
                     help="a blocker the hand check leaves open (ADR-0063)")
+    hc.add_argument("--unsettled", type=int, action="append", default=[], metavar="N",
+                    help="a held blocker left with no confirm or refute row, named on purpose")
     hb.add_argument("--finding", type=int, required=True, help="the blocker's number")
     verdict = hb.add_mutually_exclusive_group(required=True)
     verdict.add_argument("--confirm", dest="verdict", action="store_const",
@@ -549,7 +551,8 @@ def _hand_check(board: Board, args) -> dict:
         return pr_hand_check.check_blocker(board, proj, args.pr, args.head, args.finding,
                                            args.verdict, args.reason, args.quote, args.file)
     return pr_hand_check.record(board, proj.github, args.pr, args.head,
-                                args.body_file.read_text(encoding="utf-8"), args.blocker)
+                                args.body_file.read_text(encoding="utf-8"), args.blocker,
+                                tuple(args.unsettled))
 
 
 def _board_command(board: Board, args) -> dict:

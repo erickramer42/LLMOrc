@@ -65,7 +65,9 @@ approves only under that rule.
   TEXT]` records the hand check of a full commit id under the records' `pr_reviews/` as
   `<repo>_pr<n>_<head12>.hand_check.json`: the body and each blocker left open. Before any watch the script calls back
   when there is no record at the checked head, the record leaves a blocker open, a blocker `pr-watch` holds there is not
-  refuted by hand (ADR-0013), or the body file is not its body. The approval's body is the recorded body with no line
+  refuted by hand (ADR-0013), or the body file is not its body. `pr-hand-check` itself refuses while a held blocker has no confirm or
+  refute row, unless `--unsettled N` names it; the message gives each one's finding, file, quote and the
+  `pr-hand-check-blocker` command. The approval's body is the recorded body with no line
   added; its record keeps the passed checks and the rule's commit under `approved_at_green`.
 - **The checked head only.** A head that moved, a clean merge of main included, calls back with the delta to check by
   hand, to record with `pr-hand-check` before a new launch. A `safety` or `abi` label neither blocks nor allows an
