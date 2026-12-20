@@ -98,6 +98,9 @@ def problems(report: Report) -> list:
                            "shadow_readers in projects.json"))
     if report.stop_writes:
         out.append(Problem(WARN, "stop-writes", report.stop_writes, "mcp_records/STOP_WRITES", "python -m tasks stop-writes off"))
+    out += [Problem(WARN, "lane-docs", f"agent_tools {tool} is named in no lane doc", file,
+                    f"add {tool} to {file}, or list it in lane_docs.exclude in projects.json")
+            for tool, file in report.unnamed_tools]
     out += [p for p in [_budget_problem(report)] if p]
     return sorted(out, key=lambda p: p.level != FAIL)
 
