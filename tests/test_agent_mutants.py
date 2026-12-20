@@ -1,5 +1,6 @@
 """The mutant runner on a temporary git worktree with Python build and test commands."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

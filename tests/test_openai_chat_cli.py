@@ -1,5 +1,6 @@
 """Tests of the OpenAI-compatible chat CLI with the HTTP layer faked."""
 
+import clean_env  # noqa: F401  # isort: skip
 import io
 import json
 import sys

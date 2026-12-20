@@ -1,5 +1,6 @@
 """Tests of M-60's replay harness: the sample rule, matching, scores and ship rule, the cost estimate, and posting and reading a replay on a fixture board; no model, no network."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import hashlib
 import io

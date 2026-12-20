@@ -1,5 +1,6 @@
 """Tests of the Fortieth Measurement's F2 and F3 claim checks and its replay's task match."""
 
+import clean_env  # noqa: F401  # isort: skip
 import sys
 import unittest
 from pathlib import Path

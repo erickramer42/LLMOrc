@@ -1,5 +1,6 @@
 """agent_tools unslop on temp git repositories: only a range's added lines are checked."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

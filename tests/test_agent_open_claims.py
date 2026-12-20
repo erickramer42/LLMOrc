@@ -1,5 +1,6 @@
 """The agent tools' adr-next and precheck's docs-cap warning on gh answers recorded from Havne (docs/fixtures/agent_claims)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

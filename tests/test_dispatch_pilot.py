@@ -1,5 +1,6 @@
 """The dispatcher's pilot parts: budget stops, the one retry, CI lines and pr-watch for job pull requests, report_to routing and the arm switch."""
 
+import clean_env  # noqa: F401  # isort: skip
 import itertools
 import sys
 import tempfile

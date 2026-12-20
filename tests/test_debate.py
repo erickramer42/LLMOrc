@@ -1,5 +1,6 @@
 """Tests of the debate protocol, end to end against the fake HTTP layer."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import dataclasses
 import io

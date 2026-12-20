@@ -1,5 +1,6 @@
 """The provider contract (ADR-0008): same results, failures and telemetry from every backend."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import tempfile

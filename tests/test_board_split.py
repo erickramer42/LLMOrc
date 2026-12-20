@@ -1,5 +1,6 @@
 """Tests of split reads (ADR-0025): a pull request read split at a worker's claim into parts, the walk through them, the pool's fallback, and the parts as one read in the review."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import time

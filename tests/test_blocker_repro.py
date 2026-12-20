@@ -1,5 +1,6 @@
 """Tests of a blocker's repro (ADR-0105): its shape, the instruction that asks for it, and that no judge check, text or verdict reads it; no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import hashlib
 import sys
 import unittest

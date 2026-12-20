@@ -1,5 +1,6 @@
 """precheck.parity: the mode switch, the coverage and mutation steps, the local-against-CI log, and the hook's extra results."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

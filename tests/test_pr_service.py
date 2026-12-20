@@ -1,5 +1,6 @@
 """Tests of the scheduled pr-watch pass (ADR-0013): its lock, health, redaction and log."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

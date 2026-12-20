@@ -1,5 +1,6 @@
 """Tests of the hosted check of a stored blocker (ADR-0091): each verdict, a failed call, the cap, and the debate's setting off and on; no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import subprocess

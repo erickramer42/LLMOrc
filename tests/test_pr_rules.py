@@ -1,5 +1,6 @@
 """Tests of the review rules (ADR-0013, ADR-0026): follow-up rows by where a quote sits, delta re-reads with earlier findings, frozen code, and refutations carried to later heads."""
 
+import clean_env  # noqa: F401  # isort: skip
 import sys
 import unittest
 from pathlib import Path

@@ -1,5 +1,6 @@
 """Tests of the large_diff_read kind (ADR-0006, amendment of 2026-12-01) on test_tasks' repository."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

@@ -142,7 +142,7 @@
         "^(core|cli|app|surrogate)/.+\\.(c|cc|cpp|h|hpp)$"
       ],
       "mutate_paths": [
-        "^(core/src/.+\\.(c|cc|cpp|h|hpp)|cli/operation_run\\.cpp|cli/write_.+\\.(cpp|h))$"
+        "^(core/src/.+\\.(c|cc|cpp|h|hpp)|cli/operation/operation_run\\.cpp|cli/.+/write_.+\\.(cpp|h))$"
       ],
       "mutate_stop_after": 1800,
       "queue": "linux",

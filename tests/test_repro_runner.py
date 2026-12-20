@@ -1,5 +1,6 @@
 """Tests of the repro runner (ADR-0105): the allowlist, the throwaway worktree, the five statuses, the environment and the GPU rule for builds; real git and real child processes, no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import json
 import os

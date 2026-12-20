@@ -1,5 +1,6 @@
 """A dispatcher job's settings file, MCP config and deny rules: what resolves, what refuses, and what each deny rule hits."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import tempfile

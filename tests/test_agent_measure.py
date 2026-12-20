@@ -1,5 +1,6 @@
 """agent_tools measure on real git repositories: the next number and file, and each way a registration commit or an entry fails its check."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import subprocess
 import sys

@@ -1,5 +1,6 @@
 """A lanes.json argv whose first word is bare bash runs as Git Bash on Windows, in every place agent_tools spawns one."""
 
+import clean_env  # noqa: F401  # isort: skip
 import os
 import subprocess
 import sys

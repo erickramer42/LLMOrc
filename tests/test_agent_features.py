@@ -1,5 +1,6 @@
 """agent_tools features on a small fixture tree: command table, pages, tests, docs, and the stale check against a git ref (ADR-0132)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

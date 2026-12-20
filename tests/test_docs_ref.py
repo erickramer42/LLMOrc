@@ -1,4 +1,5 @@
 """Tests of scripts/docs_ref.py: the command reference's rendering and width."""
+import clean_env  # noqa: F401  # isort: skip
 import argparse
 import contextlib
 import importlib.util

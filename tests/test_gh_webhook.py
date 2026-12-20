@@ -1,5 +1,6 @@
 """Webhook events from gh webhook forward (ADR-0085): signature, delivery dedupe, the routing of each event to its hook, and no second message beside the ci-watch poll; payloads are the committed fixtures."""
 
+import clean_env  # noqa: F401  # isort: skip
 import hashlib
 import hmac
 import json

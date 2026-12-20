@@ -1,5 +1,6 @@
 """Tests of pr-watch's push to an agent session (ADR-0013): the wire format, the pipe, and each item sent once."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

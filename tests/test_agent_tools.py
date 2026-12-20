@@ -1,5 +1,6 @@
 """Tests of the agent tools' log digests and Ninja stale check on synthetic logs and trees."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

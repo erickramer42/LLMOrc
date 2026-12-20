@@ -1,5 +1,6 @@
 """agent_tools fix-pr: its rules on built facts, and a dry run on temp git repositories with a fake gh."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

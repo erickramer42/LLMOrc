@@ -1,5 +1,6 @@
 """Tests of the escape candidates over a fixture git repository built in a temp directory (ADR-0068)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import subprocess

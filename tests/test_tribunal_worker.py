@@ -1,5 +1,6 @@
 """Tests of the tribunal worker (ADR-0055) with the fake Ollama HTTP layer."""
 
+import clean_env  # noqa: F401  # isort: skip
 import io
 import json
 import os

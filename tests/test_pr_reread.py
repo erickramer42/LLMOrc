@@ -1,5 +1,6 @@
 """Tests of the re-read on the author's reply (ADR-0013): its trigger, the fenced replies, the verdict from checked items, the cap, and the pool's claim of it."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 from pathlib import Path

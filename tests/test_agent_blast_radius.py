@@ -1,5 +1,6 @@
 """precheck's blast-radius note: the features a range touches, from the stored index, never a gate."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import tempfile

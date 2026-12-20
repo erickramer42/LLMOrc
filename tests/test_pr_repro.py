@@ -1,5 +1,6 @@
 """Tests of the repro run for each blocker of a pull request head (ADR-0105): when it runs, what is kept, and that no result or failure reaches a review; no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest

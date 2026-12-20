@@ -1,5 +1,6 @@
 """Tests of signed owner approval (ADR-0108): one verified approval per head is recorded, and a wrong key, namespace, repo, pull request or commit, a stale head, a tampered line or a replay is not."""
 
+import clean_env  # noqa: F401  # isort: skip
 import importlib.util
 import io
 import subprocess

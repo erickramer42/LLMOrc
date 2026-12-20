@@ -1,5 +1,6 @@
 """A pull request that starts conflicting with main (ADR-0084): real git merges against a bare origin, a fake inbox and script runner."""
 
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import sys
 import tempfile

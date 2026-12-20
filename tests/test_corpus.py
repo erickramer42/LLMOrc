@@ -1,5 +1,6 @@
 """Tests of the repo context pack's indexing, the corpus runner and scorer, and the CLI."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

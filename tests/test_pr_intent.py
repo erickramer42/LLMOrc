@@ -1,5 +1,6 @@
 """Tests of a pull request body's Design intent line reaching the reader's prompt."""
 
+import clean_env  # noqa: F401  # isort: skip
 import sys
 import unittest
 from pathlib import Path

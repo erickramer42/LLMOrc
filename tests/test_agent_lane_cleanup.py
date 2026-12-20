@@ -1,5 +1,6 @@
 """agent_tools lanes --cleanup on real git repositories and a fake gh: each worktree's classes, and unpushed work never removed."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

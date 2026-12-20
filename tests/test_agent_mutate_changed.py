@@ -1,5 +1,6 @@
 """agent_tools mutate-changed: a project's mutation gate on a branch's changed lines through stub scripts, a fake WSL and the real test lock."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import shlex

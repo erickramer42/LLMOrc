@@ -1,5 +1,6 @@
 """fix-pr --apply on temp git repositories: rules and fake model replies merged, gated and pushed, and each stop before the push."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import sys

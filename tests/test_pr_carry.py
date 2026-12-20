@@ -1,5 +1,6 @@
 """Tests of an approval carried across merges of main (ADR-0095) on a scratch clone and a fake gh."""
 
+import clean_env  # noqa: F401  # isort: skip
 import sys
 import unittest
 from pathlib import Path

@@ -1,5 +1,6 @@
 """agent_tools context-cost: the bytes and estimated tokens a session loads before its first turn, per role and source."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import sys

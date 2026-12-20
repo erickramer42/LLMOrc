@@ -1,5 +1,6 @@
 """Tests of the step journal (ADR-0110): a replayed step makes no model call, and a changed input, a corrupt line or a lost record reruns it."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

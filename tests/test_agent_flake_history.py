@@ -1,5 +1,6 @@
 """agent_tools flake-history on gh answers and job logs recorded from Havne's CI (docs/fixtures/agent_flakes)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import datetime
 import io

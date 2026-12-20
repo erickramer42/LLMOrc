@@ -1,5 +1,6 @@
 """Tests of owner-armed approval (ADR-0108): auto-merge armed by the owner approves one head, and each failed condition posts nothing."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest

@@ -1,5 +1,6 @@
 """Tests of scripts/approve_at_green.py (ADR-0044, ADR-0063) against a fake gh, a real git project and a rule repository signed with throwaway keys."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import importlib.util
 import io

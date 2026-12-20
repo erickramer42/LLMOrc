@@ -1,5 +1,6 @@
 """agent_tools release with a fake GitHub, roadmap, device check and records in a temp folder."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import copy
 import io

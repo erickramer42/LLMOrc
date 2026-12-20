@@ -1,5 +1,6 @@
 """Tests of the one inbox line per finished workflow run (ADR-0134): route, dispatch, dedupe and the forwarder's events."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest

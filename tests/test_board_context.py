@@ -1,5 +1,6 @@
 """Tests of a read's index context and its split by connection (the Fortieth Measurement's F1 and F4), on and off by the project's index_reads switch."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest

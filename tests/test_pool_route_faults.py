@@ -1,5 +1,6 @@
 """Tests of the side route's failures (ADR-0077): a failed read reopens at once, a head that failed twice and a route out of credit go to the pool, with the model commands faked."""
 
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import sys
 from datetime import datetime, timedelta

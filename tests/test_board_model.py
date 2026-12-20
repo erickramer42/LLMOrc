@@ -1,5 +1,6 @@
 """Tests of the board protocol model (ADR-0131): its properties, its broken variants, and its agreement with the board."""
 
+import clean_env  # noqa: F401  # isort: skip
 import random
 import sys
 import unittest

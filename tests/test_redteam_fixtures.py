@@ -1,5 +1,6 @@
 """Tests of the red-team measurements' fixtures, run plans, replay and scan (the 29th, 38th and 39th)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

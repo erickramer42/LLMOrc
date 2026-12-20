@@ -1,5 +1,6 @@
 """agent_tools ci-cost on fake gh answers: minutes, queue wait, wasted and red runs, review rounds, merge-ready."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

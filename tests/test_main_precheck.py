@@ -1,5 +1,6 @@
 """Open pull requests merged with a new main and checked by precheck's cheap checks (ADR-0078): real git merges, a fake script runner, a fake inbox."""
 
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import sys
 import tempfile

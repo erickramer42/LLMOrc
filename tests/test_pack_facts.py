@@ -1,5 +1,6 @@
 """Tests of the pack's computed facts (ADR-0069): each extractor on its target fixture, on inline cases, and the flag's wiring."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import subprocess

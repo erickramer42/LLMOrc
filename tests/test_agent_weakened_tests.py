@@ -1,5 +1,6 @@
 """weakened_tests on small real git histories: removed cases, fewer assertions, loosened lines, and the Tests-pruned trailer."""
 
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import sys
 import tempfile

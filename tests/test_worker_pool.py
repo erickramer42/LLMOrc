@@ -1,5 +1,6 @@
 """Tests of the headless worker pool (ADR-0006) with the model command and gh faked."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import subprocess
