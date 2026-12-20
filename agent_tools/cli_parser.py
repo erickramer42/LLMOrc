@@ -422,5 +422,22 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     an.add_argument("--repo", help="the project's clone, holding GitHub's main (default: the project's root)")
     an.add_argument("--branch", default="main", help="the branch whose ADRs are taken (default main)")
     an.add_argument("--dir", default="docs/adr", help="the folder of ADR files (default docs/adr)")
+    ur = sub.add_parser("ui-run", help="Build an app tree in its worktree, run its desktop app offscreen or its CLI on "
+                                       "mock:// and replay:// (never a real adapter), with per-worktree settings, "
+                                       "stopped by PID")
+    ur.add_argument("--repo", help="the worktree (default: the current folder)")
+    ur.add_argument("--project", help="the projects.json project whose build slot the build takes (default: none)")
+    ur.add_argument("--build", action="store_true", help="build the x86 surrogate, then the main tree")
+    ur.add_argument("--cmake-option", action="append", metavar="-DNAME=VALUE",
+                    help="reconfigure the main tree with this option first (repeatable), e.g. a test-only grab hook")
+    ur.add_argument("--build-dir", default="build", help="the main build folder (default build)")
+    ur.add_argument("--x86-dir", default="build-win32", help="the x86 surrogate's build folder (default build-win32)")
+    ur.add_argument("--app", action="store_true", help="start the app offscreen, wait for its startup line, stop it by PID")
+    ur.add_argument("--uri", help="the mock:// or replay:// URI passed to the app")
+    ur.add_argument("--ready", default=r"\S", help="a regex for the startup line in the app's output (default any output)")
+    ur.add_argument("--timeout", type=float, default=30.0, help="seconds to wait for the startup line (default 30)")
+    ur.add_argument("--seconds", type=float, default=2.0, help="seconds the app must stay up after it (default 2)")
+    ur.add_argument("--screen", help="a named screen to grab (needs the app's grab hook; reports it missing until then)")
+    ur.add_argument("extra", nargs=argparse.REMAINDER, help="-- then havne-cli arguments, run on the offline transport")
     _add_common(sub)
     return parser, tuple(sub.choices)
