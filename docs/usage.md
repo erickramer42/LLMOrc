@@ -296,5 +296,6 @@ python -m eval_harness.shadow_score --labels <labels> [--records <dir>] [--board
 python -m eval_harness.m58_heads ...; python -m eval_harness.m58_verify run|score ...   # the 58th's heads (no model) and the verifier at each of them; run calls the model
 python -m eval_harness.m60_replay run|score ...   # the 60th's replay of stored heads with a cheaper reader; run --dry-run lists heads, reads and cost, --go posts shadow reads
 python -m eval_harness.m62_repro run|score ...   # the 62nd's repro of each buggy head's first known bug, run at the head and at the fix; run calls the model
+python -m eval_harness.m63_repro dry-run|run|score ...   # the 63rd's C++ repro of each stored Havne blocker, built and run at its head; dry-run lists the sample and the preflight (--build-head cold-builds one head), run calls the model and resumes from --out, score needs M-54's labels committed
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
 ```
