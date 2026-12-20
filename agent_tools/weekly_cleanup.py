@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Set, Tuple
 
-from agent_tools import VERSION, doc_check, precheck, prose_check, stale_pins, unslop
+from agent_tools import VERSION, doc_check, drift_pr, precheck, prose_check, stale_pins, unslop
 from agent_tools.doc_claims import Ctx, Finding
 from tasks import stop_writes
 from tasks.projects import Project, ProjectError, _glob, load_project, projects_path
@@ -299,7 +299,7 @@ def digest(result: Result, apply: bool) -> List[str]:
 
 def schtask(project: str, python: str, package: str) -> str:
     """The schtasks line that runs the nightly drift pass, quotes escaped as in docs/usage.md; printed, never registered."""
-    run = f'conhost.exe --headless \\"{python}\\" \\"{package}\\" weekly-cleanup {project} --days 1 --apply'
+    run = f'conhost.exe --headless \\"{python}\\" \\"{package}\\" weekly-cleanup {project} --days 1 --pr'
     return f'schtasks /Create /TN "llmorch drift-prs {project}" /SC DAILY /ST 02:00 /F /TR "{run}"'
 
 
@@ -311,14 +311,32 @@ def main(args) -> int:
     try:
         proj = load_project(args.project)
         cfg = config(proj, args.days)
-        result = run(proj, cfg, args.apply, date.today().isoformat())
+        apply = args.apply or args.pr
+        if args.pr and not proj.github:
+            raise CleanupError(f"{proj.name} has no github repository: add " + chr(34) + "github" + chr(34) + ": " + chr(34) + "owner/name" + chr(34) + " to its entry in projects.json")
+        if args.pr:
+            open_now = drift_pr.open_prs(proj, cfg.branch)
+            if open_now:
+                print(drift_pr.skip_line(open_now))
+                return 0
+        result = run(proj, cfg, apply, date.today().isoformat())
     except (CleanupError, ProjectError, unslop.UnslopError, OSError, ValueError) as exc:
         print(f"cannot run the weekly cleanup: {exc}", file=sys.stderr)
         return 2
-    text = body(result, args.apply)
+    text = body(result, apply)
     if args.body_file:
         Path(args.body_file).write_text(text, encoding="utf-8", newline="\n")
-    lines = digest(result, args.apply)
+    lines = digest(result, apply)
+    if args.pr and result.branch:
+        rep = result.report
+        try:
+            number, sent = drift_pr.publish(proj, result.branch, result.worktree, cfg.trunk.split("/", 1)[-1], text,
+                                            (len(rep.prose), len(rep.pins.hits) + len(rep.pins.more), len(rep.docs)))
+        except (ProjectError, OSError) as exc:
+            print("\n".join(lines), file=sys.stderr)
+            print(f"cannot publish the drift branch: {exc}", file=sys.stderr)
+            return 2
+        lines = lines[:2] + sent
     if args.json:
         payload = {"version": VERSION, "project": result.name, "branch": result.branch, "sha": result.sha,
                    "worktree": result.worktree, "fixed": result.fixed, "dropped": result.dropped, "digest": lines, "body": text,

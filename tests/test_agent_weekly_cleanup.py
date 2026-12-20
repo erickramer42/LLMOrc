@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import prose_tells, weekly_cleanup  # noqa: E402
+from agent_tools import drift_pr, prose_tells, weekly_cleanup  # noqa: E402
 
 OLD_DATE = "2026-01-01T00:00:00"
 EM, LQ, RQ, DOTS, ARROW = (chr(c) for c in (0x2014, 0x201C, 0x201D, 0x2026, 0x2192))
@@ -231,11 +231,85 @@ class ApplyTests(Project):
         parts = shlex.split(line)
         self.assertEqual(parts[:4], ["schtasks", "/Create", "/TN", "llmorch drift-prs p"])
         tr = parts[parts.index("/TR") + 1]
-        self.assertEqual(shlex.split(tr), ["conhost.exe", "--headless", python, package, "weekly-cleanup", "p", "--days", "1", "--apply"])
+        self.assertEqual(shlex.split(tr), ["conhost.exe", "--headless", python, package, "weekly-cleanup", "p", "--days", "1", "--pr"])
         self.assertEqual(parts[-1], tr)
 
     def test_the_code_span_stays_when_a_line_has_both(self):
         self.assertEqual(weekly_cleanup.mechanical(f"{LQ}a{RQ} `{LQ}b{RQ}` {DOTS}"), '"a" `' + LQ + "b" + RQ + '` ...')
+
+
+class PrTests(Project):
+    entry = {**Project.entry, "github": "o/r"}
+
+    def setUp(self):
+        super().setUp()
+        self.remote = self.dir / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.remote)], check=True)
+        git(self.root, "remote", "add", "origin", str(self.remote))
+        self.calls, self.notes, self.open_prs, self.create_code = [], [], [], 0
+        fake = mock.Mock(run=self.gh)
+        for patcher in (mock.patch.object(drift_pr, "subprocess", fake), mock.patch.object(drift_pr, "Board", lambda: "board"),
+                        mock.patch.object(drift_pr.pr_notify, "note", lambda board, project, key, text: self.notes.append((key, text)) or "noted")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def gh(self, cmd, **kw):
+        self.calls.append((cmd, kw.get("input")))
+        if cmd[:3] == ["gh", "pr", "list"]:
+            return mock.Mock(returncode=0, stdout=json.dumps(self.open_prs).encode(), stderr=b"")
+        if cmd[:3] == ["gh", "pr", "create"]:
+            return mock.Mock(returncode=self.create_code, stdout=b"https://github.com/o/r/pull/7\n" if not self.create_code else b"", stderr=b"boom")
+        raise AssertionError(cmd)
+
+    def creates(self):
+        return [c for c in self.calls if c[0][:3] == ["gh", "pr", "create"]]
+
+    def test_pr_pushes_opens_the_pull_request_unarmed_tells_the_inbox_once_and_removes_the_worktree(self):
+        code, out, err = self.run_cli("--pr")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(f"opened #7 from {BRANCH}", out)
+        self.assertEqual(git(self.remote, "rev-parse", "--verify", BRANCH), git(self.root, "rev-parse", BRANCH))
+        (cmd, body), = self.creates()
+        self.assertEqual(cmd[cmd.index("--title") + 1], weekly_cleanup.BOTH_MESSAGE)
+        self.assertEqual([cmd[cmd.index(f) + 1] for f in ("--repo", "--head", "--base")], ["o/r", BRANCH, "main"])
+        self.assertFalse({"--label", "--auto", "--draft"} & set(cmd))
+        self.assertIn(b"Weekly cleanup of p", body)
+        (key, text), = self.notes
+        self.assertEqual(key, "drift:7")
+        self.assertIn("#7 https://github.com/o/r/pull/7: left for a hand fix: 3 prose, 0 stale pins, 1 doc-check", text)
+        self.assertEqual(self.worktrees(), 1)
+
+    def test_an_open_drift_pull_request_skips_the_run_and_makes_nothing(self):
+        self.open_prs = [{"number": 3, "headRefName": "feature/x"}, {"number": 5, "headRefName": "cleanup/weekly/2026-12-01"}]
+        code, out, _ = self.run_cli("--pr")
+        self.assertEqual(code, 0)
+        self.assertIn("skipped: drift pull request #5 is still open", out)
+        self.assertEqual((self.creates(), self.notes, self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), ([], [], 1, ""))
+
+    def test_another_branchs_pull_request_does_not_skip_the_run(self):
+        self.open_prs = [{"number": 3, "headRefName": "feature/x"}]
+        self.assertIn("opened #7", self.run_cli("--pr")[1])
+
+    def test_a_failed_pull_request_keeps_the_pushed_branch_and_the_worktree_and_exits_2(self):
+        self.create_code = 1
+        code, out, err = self.run_cli("--pr")
+        self.assertEqual((code, self.notes), (2, []))
+        self.assertIn("the pull request was not opened", err)
+        self.assertIn("is pushed", err)
+        self.assertEqual(self.worktrees(), 2)
+
+    def test_the_stop_writes_switch_refuses_the_branch_before_any_push_or_pull_request(self):
+        (self.records / "STOP_WRITES").write_text("", encoding="utf-8")
+        code, _, err = self.run_cli("--pr")
+        self.assertEqual((code, self.creates()), (2, []))
+        self.assertIn("STOP_WRITES is set", err)
+
+    def test_a_project_with_no_github_repository_is_refused_before_any_branch(self):
+        self.configure({k: v for k, v in self.entry.items() if k != "github"})
+        code, _, err = self.run_cli("--pr")
+        self.assertEqual(code, 2)
+        self.assertIn("has no github repository", err)
+        self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
 
 
 class RefusalTests(Project):
