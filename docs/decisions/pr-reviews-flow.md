@@ -126,13 +126,12 @@ heading lines).
   in a test file (`test_paths`) still holds. Rows post under their own heading (ADR-0036), never hold the review or
   carry into the next read, and go to `<records>/pr_reviews/<repo>.followups.jsonl` for hand labels (ADR-0002).
   Blockers are not reclassified. After a pull request's first posted review every concern is a row too (ADR-0092).
-- *Frozen code.* A record keeps `frozen_from`, the head of the first full read that was done and reviewed, with the
-  files that read changed and marked read in full. A failed or withdrawn read, an over-cap change and a result
-  predating the full/part marks (`large_diff_read` before `ld3`) freeze nothing. For a read with `frozen_from`, a
-  concern in a frozen file whose quote sits only in lines unchanged since then is a follow-up row whose why starts
-  `frozen code`; a blocker there still holds, and so does a concern in any other file and any finding in changed code
-  or whose quote cannot be located. Frozen code replaces the delta rule. If git cannot diff from `frozen_from`,
-  everything holds.
+- *Frozen code.* A record keeps `frozen_from`, the head of the first full read that was done and reviewed. A failed
+  or withdrawn read, an over-cap change and a result predating the full/part marks (`large_diff_read` before `ld3`)
+  freeze nothing. A read with `frozen_from` takes no delta rule: a concern quoting only lines unchanged since then
+  stays a concern, as does every finding the other rules leave. M-35 labeled 30 such follow-up rows by hand against
+  the code at each head and 7 held, so demoting them lost real concerns (`r17` reverts the demotion; the `frozen
+  code` why no longer exists). The delta rule is not restored for these reads.
 - *Two first readers.* A `pair` rule in `projects.json` with `"first_read": true` (no `paths` or `labels`) posts each
   pull request's first full read, made while no read at another head was done and reviewed, as a pair; a fresh read
   after a failed or withdrawn one pairs again; later reads stay single. `pr-submit --pair` pairs a full read and refuses
@@ -142,7 +141,7 @@ heading lines).
   `until_utc` (`wait_minutes`, default 60, from the post) passed, then rests on the side that answered, says so and
   withdraws the other; both failed or withdrawn is one failed or withdrawn read. A `safety` or `abi` pull request is
   never approved from one side: a COMMENT says both must
-  answer. A push withdraws either side. `frozen_from` freezes a file only when both sides marked it full.
+  answer. A push withdraws either side. `frozen_from` is set only from a read both sides answered.
 - *The pool's quote check* returns once each item whose quote is not in the file text the model got (prompt `wp6`).
 - *Blocker checks.* With `"check_blockers": true` in the project's `pool` entry, `pr-watch` posts, once a read is done
   and before its review, a `second_read` per new blocker that holds (and per blocker a scoped full read adds): the
