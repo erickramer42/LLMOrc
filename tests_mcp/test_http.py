@@ -1,5 +1,6 @@
 """The server over Streamable HTTP (ADR-0004) on a loopback uvicorn server with a fake model."""
 
+import test_00_clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import socket

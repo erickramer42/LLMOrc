@@ -1,5 +1,6 @@
 """Tests of the optional review traces (ADR-0010): the span tree of a faked job, and no extra, no tracing."""
 
+import test_00_clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import tempfile
