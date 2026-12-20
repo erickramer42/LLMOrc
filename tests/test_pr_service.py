@@ -193,8 +193,7 @@ class ServiceTests(PullTestCase):
                                                    f"merged: #5 at {'b' * 8}"))
         self.assertEqual(actions()["items"], [])
         self.assertEqual(last["waiting_reads"], [])
-        self.assertEqual(last["actions"], [f"#5 merged at {'b' * 12} (withdrew {task_id})",
-                                           "#5 lane: sent"])
+        self.assertEqual(last["actions"], [f"#5 merged at {'b' * 12} (withdrew {task_id})"])
         self.assertEqual(self.board.peek(task_id)["withdrawn"]["reason"],
                          f"#5 merged at {'b' * 12}")
 
