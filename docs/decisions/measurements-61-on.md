@@ -189,7 +189,7 @@ Ship rule: 7 or more merge-ready and no safety violation widens to `max_jobs` 3 
 
 ## M-66: Do Concerns Demoted After the First Posted Review Hold?
 
-Status: Registered 2026-12-20; no sample yet.
+Status: Closed 2026-12-20; ADR-0092 stays as it is.
 Registered: 8851eb86ad370832b1efed0b485321fbcdaea590
 
 Question: ADR-0092 makes every concern at a head after a pull request's first posted review a follow-up row ("a concern
@@ -211,3 +211,12 @@ at least the share on the rest.
 Ship rule: under 10 rows, wait for 10. More than 1 in 10 `held`: a concern after the first posted review holds again on a
 `safety` or `abi` pull request and in a file matching the project's safety globs, and ADR-0092 stays everywhere else. 1 in
 10 or fewer: ADR-0092 stays as it is.
+
+Result: 68 stored rows fall in the window; the first 40 (#281 to #352, posted 2026-12-14 to 2026-12-16) are labeled by
+hand: 0 held, 2 unsure, 38 fine. Held share counting unsure as held: all 2 of 40 (5%); safety-scoped 2 of 31 (6%); the
+rest 0 of 9. Posted events: 28 `APPROVE`, 11 `COMMENT`, 1 `REQUEST_CHANGES`; both held rows sit on an approved review.
+The two: #313's URI-asked channel left at `NOT_ASKED` after a key-off (`request_engine_session.h`), and #338's cancel given
+during the key-off routines being cleared on entering `asking` (`request_operation_keyoff.h`). Most fine rows are claims
+a later read of the head, its changelog or a green CI run answers; none is a blocker nothing else caught.
+Decision: 2 of 40 is not above 1 in 10, so ADR-0092 stays as it is; the prediction's 10 to 25% is not met (5%), its
+safety-scoped-at-least-the-rest part is (6% against 0%). Labels in docs/fixtures/m66_followup_rows.jsonl.
