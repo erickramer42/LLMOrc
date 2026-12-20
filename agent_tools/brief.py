@@ -24,12 +24,13 @@ def task_text(path: str) -> str:
     return text
 
 
-def build(proj, lane: str, task_file: str | None = None, pr: int | None = None, run=None) -> str:
+def build(proj, lane: str, task_file: str | None = None, pr: int | None = None, run=None,
+          only: list[str] | None = None, note: str = "") -> str:
     if not lane or re.search(r"\s", lane):
         raise lane_config.LaneConfigError("the lane name is one word with no spaces: pass --lane <name>")
     if (task_file is None) == (pr is None):
         raise lane_config.LaneConfigError("give the task once: --task-file <file> or --pr <number>")
     config = lane_config.load(proj)
-    task = task_text(task_file) if pr is None else brief_pr.task(proj, pr, run)
+    task = task_text(task_file) if pr is None else brief_pr.task(proj, pr, run, only, note)
     values = {"lane": lane, "task": task, "tools_dir": REPO_ROOT.as_posix()}
     return render(config["template"], values)

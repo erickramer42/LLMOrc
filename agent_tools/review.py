@@ -5,13 +5,14 @@ import re
 import subprocess
 from dataclasses import dataclass
 
+from agent_tools import review_decided
 from agent_tools.findings import Repo, quote_lines
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
-HOLDS, QUOTE_GONE, FILE_GONE = "holds", "quote gone", "file gone"
+HOLDS, QUOTE_GONE, FILE_GONE, DECIDED = "holds", "quote gone", "file gone", "decided"
 CLAIM_CHARS = 80
 
 
@@ -29,6 +30,7 @@ class Item:
     latest: bool
     state: str = ""
     line: int | None = None
+    decision: str = ""
 
 
 @dataclass
@@ -146,6 +148,11 @@ def report(github: str, number: int, pr_state: str, repo: Repo, folder=None) -> 
         raise ReviewError(f"no posted review of #{number} in the records")
     items = open_items(records)
     check(items, repo)
+    decided = review_decided.load(github, number)
+    for item in items:
+        row = decided.get((item.file, item.quote))
+        if row and item.state == HOLDS:
+            item.state, item.decision = DECIDED, row["id"]
     return Report(number, repo.commit, pr_state, records[-1], items)
 
 
@@ -166,7 +173,8 @@ def describe(rep: Report) -> list[str]:
     for item in sorted(rep.items, key=_order):
         where = f"{item.file}:{item.line}" if item.line else item.file
         tag = "" if item.latest else f" [from {item.head[:8]}]"
-        body.append(f"- {item.severity} {item.state} {where}{tag}: "
+        state = f"{item.state} {item.decision}" if item.decision else item.state
+        body.append(f"- [{rep.items.index(item) + 1}] {item.severity} {state} {where}{tag}: "
                     + shorten(item.claim, CLAIM_CHARS))
     out, cut = fit(head, body)
     if cut:
@@ -182,5 +190,6 @@ def as_json(rep: Report) -> dict:
                        "kept_standing": "standing" in latest},
             "items": [{"severity": i.severity, "file": i.file, "line": i.line,
                        "quote": i.quote, "claim": i.claim, "state": i.state,
+                       "number": rep.items.index(i) + 1, "decision": i.decision or None,
                        "stood_at": i.head, "latest": i.latest}
                       for i in sorted(rep.items, key=_order)]}

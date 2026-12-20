@@ -256,7 +256,11 @@ Main's ruleset dismisses an approval at every push, so a merge of main cost #292
 
 - **At once.** Every commit since the approved head that the base branch lacks is a merge whose `git show
   --remerge-diff` is empty or names only `carry_paths` files (`projects.json`, by default `docs/**` and `changelog.d/**`),
-  or a commit changing only such files. The review names the head, the merges, files and checks.
+  or a commit changing only such files. A merge file the remerge-diff names also carries when its entry in the merge
+  is byte for byte one parent's (a conflict resolved by taking a side); the record's `carried.sided` lists those
+  files. The review names the head, the merges, files and checks. A read `pr-watch` already wrote at the head,
+  still waiting, failed or withdrawn, gives way: `pr-reapprove` (which `pr-watch` runs on each such pass) approves,
+  withdraws that read and keeps its id in `replaced_read`; a head with a posted review is refused as before.
 - **After a read of the resolution.** When one merge's remerge-diff names other files and that merge is the head,
   `pr-watch` posts a delta `large_diff_read` from a commit of git's own merge of its parents (`git merge-tree
   --write-tree`) to the head, with the findings that stood at the approval, posted `ahead`. A review of it that decides

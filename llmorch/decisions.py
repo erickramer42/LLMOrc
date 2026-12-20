@@ -1,6 +1,7 @@
 """A project's decided rules, read from a file or the board's Owner section, and the fenced data section every cold read carries."""
 
 import hashlib
+import os
 import re
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
@@ -142,3 +143,44 @@ def load(rule: Optional[Rule]) -> Decisions:
     return Decisions(section, {**report, "total": len(found), "shown": shown,
                                "truncated": shown < len(found), "bytes": len(body.encode("utf-8")),
                                "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()})
+
+
+def _board_with(src: str, section: str, line: str) -> str:
+    lines, inside, at = src.split("\n"), False, None
+    for n, ln in enumerate(lines):
+        head = HEADING.match(ln.rstrip("\r"))
+        if head:
+            if inside:
+                break
+            inside = head[1].lower() == section.lower()
+            at = n + 1 if inside else at
+        elif inside and re.match(r"^\s*[-*]\s", ln):
+            at = n
+            break
+    if at is None:
+        raise ValueError(f"no section {section!r} in the board")
+    lines.insert(at, line + ("\r" if "\r\n" in src else ""))
+    return "\n".join(lines)
+
+
+def add(rule: Rule, text: str, date: str) -> str:
+    """Writes one decision at the top of the rule's source and returns the id a read shows for it;
+    ValueError when a board has no section to put it in."""
+    text = _squash(text)
+    src = rule.source.read_bytes().decode("utf-8")
+    if rule.kind == "board":
+        body = _squash(f"Decided {date}: {text}")
+        out, ident = _board_with(src, rule.section, f"- {body}"), _ident(date, body)
+    elif any(ln.startswith("## ") for ln in src.splitlines()):
+        ident = _ident("d", text)
+        out = f"## {ident}\n{text}\n\n{src}"
+    else:
+        ident = _ident("d", text)
+        lines = src.split("\n")
+        at = next((n for n, ln in enumerate(lines) if ln.strip() and not ln.lstrip().startswith("#")), len(lines))
+        lines.insert(at, f"- {text}")
+        out = "\n".join(lines)
+    tmp = rule.source.with_name(rule.source.name + f".{os.getpid()}.tmp")
+    tmp.write_bytes(out.encode("utf-8"))
+    os.replace(tmp, rule.source)
+    return ident

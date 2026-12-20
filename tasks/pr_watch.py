@@ -276,6 +276,10 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
                 + _blocked(board, proj, number, head, record))
     view = pr_pair.view(board, proj, record)
+    if view["state"] in (OPEN, CLAIMED, FAILED, WITHDRAWN):
+        carried = _carried_over_read(board, proj, gh, number, head, record)
+        if carried:
+            return carried
     if view["state"] in (OPEN, CLAIMED) and "sides" in view:
         return "waiting: " + pr_pair.waiting(view)
     if view["state"] in (OPEN, CLAIMED):
@@ -395,6 +399,21 @@ def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -
         return settling + note
     return _submitted(pr_review.submit(board, proj.name, number, gh), head) + note
 
+
+
+def _carried_over_read(board: Board, proj: Project, gh: GitHub, number: int, head: str, record: dict) -> str:
+    """A read still waiting at a head an approval carries to is replaced by the re-approval (ADR-0095);
+    "" when it does not carry."""
+    if record.get("carry"):
+        return ""
+    try:
+        out = pr_reapprove.reapprove(board, proj.name, number, gh)
+    except NotGreen as exc:
+        return _not_green("a re-approval", exc)
+    except (TaskError, ProjectError):
+        return ""
+    return (f"reapproved: {head[:12]} from the approval at {out['reapproved_from'][:12]}, replacing the read "
+            f"{record['task_id']}" + _noted(out))
 
 
 def _noted(record: dict) -> str:

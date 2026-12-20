@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from tasks import dispatch_budget, dispatch_end, dispatch_env, dispatch_job, dispatch_state, hidden_console
-from tasks.dispatch_config import Config
+from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
 from tasks.projects import Project
@@ -150,13 +150,28 @@ def recheck(cfg: Config, hub: Hub, rec: dict, records: List[dict], others: list,
     return f"{rec['item']}: {rec['state']} after end recheck {rec['rechecks']}"
 
 
+def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> dict:
+    """The record fields of a person's extra round, or DispatchError when it is not due or names no held item."""
+    past = len(fixes) >= cfg.fix_rounds
+    if past and any(f.get("extra_round") for f in fixes):
+        raise DispatchError(f"#{rec['pr']} has had its extra round: read the job log and decide")
+    held = dispatch_end.held_items(cfg, hub.view(rec["pr"]))
+    for name in extra["only"]:
+        if not any(f" {name}:" in f" {line}" for line in held):
+            raise DispatchError(f"{name} is not a review item holding at the head: "
+                                + ("; ".join(held) or "none hold"))
+    return {"extra_round": past, "only": list(extra["only"]), "owner_note": extra["note"]}
+
+
 def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
-              popen: Callable = subprocess.Popen) -> str:
-    """One fix job for a job pull request that is red, held or in conflict: what happened, said in a line."""
+              popen: Callable = subprocess.Popen, extra: Optional[dict] = None) -> str:
+    """One fix job for a job pull request that is red, held or in conflict: what happened, said in a line.
+    extra (only, note) is a person's one round past fix_rounds, scoped to the held items it names."""
     fixes = [r for r in records if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry")]
     if rec["safety"]:
         return f"#{rec['pr']} is a safety pull request: reported, never auto-fixed"
-    if len(fixes) >= cfg.fix_rounds:
+    scope = _scope(hub, cfg, rec, fixes, extra) if extra else {}
+    if len(fixes) >= cfg.fix_rounds and not scope:
         rec.update(state="blocked", stop="fix_rounds", note=f"{problem} after {cfg.fix_rounds} fix rounds")
         dispatch_state.write(cfg.state_dir, rec)
         notice(cfg, rec, notify)
@@ -168,8 +183,8 @@ def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: st
     rnd = len(fixes) + 1
     new = dispatch_state.new_record(rec["item"], "fix", rec["text"], rec["model"], _raised(rec["effort"], rnd),
                                     False, rec["area"], rec["round"] + 1)
-    new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"))
+    new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope)
     dispatch_state.write(cfg.state_dir, new)
     new["runner_pid"] = spawn(cfg, new, popen)
     dispatch_state.write(cfg.state_dir, new)
-    return f"fix job {rnd} for #{rec['pr']} started: {problem}"
+    return f"fix job {rnd} for #{rec['pr']} started{' as the extra round' if scope.get('extra_round') else ''}: {problem}"

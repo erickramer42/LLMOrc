@@ -20,6 +20,14 @@ class Carry(NamedTuple):
     merges: List[str]
     paths: List[str]
     resolved: List[str]
+    sided: List[str] = []
+
+
+def _one_side(proj: Project, merge: str, parents: List[str], files: List[str]) -> bool:
+    """Whether every file's entry in the merge is byte for byte one parent's: a conflict resolved by taking a side."""
+    def entry(rev: str, name: str) -> str:
+        return proj.git("ls-tree", rev, "--", name).split("\t")[0].strip()
+    return all(entry(merge, f) in (entry(parents[0], f), entry(parents[1], f)) for f in files)
 
 
 def _names(text: str) -> List[str]:
@@ -29,13 +37,13 @@ def _names(text: str) -> List[str]:
 def plan(proj: Project, old: str, head: str, main: str) -> Carry:
     """How the approval at old carries to head, which descends from it: CLEAN
     when each commit since old that main lacks is a merge whose remerge-diff
-    is empty or names only carry_paths files, or a commit changing only
-    those; RESOLUTION when the one merge whose remerge-diff names other files
+    is empty, names only carry_paths files or only files resolved to one
+    parent's side, or a commit changing only carry_paths files; RESOLUTION when the one merge whose remerge-diff names other files
     is the head; else NoCarry."""
     try:
         rows = [line.split() for line in
                 proj.git("rev-list", "--parents", head, f"^{old}", f"^{main}").splitlines()]
-        merges, paths, resolved = [], set(), []
+        merges, paths, resolved, sided = [], set(), [], []
         for sha, *parents in rows:
             if len(parents) not in (1, 2):
                 raise NoCarry(f"commit {sha[:12]} has {len(parents)} parents")
@@ -48,18 +56,20 @@ def plan(proj: Project, old: str, head: str, main: str) -> Carry:
                 raise NoCarry(f"commit {sha[:12]} changes {', '.join(outside)}")
             if len(parents) == 2:
                 merges.append(sha)
-            if outside:
+            if outside and _one_side(proj, sha, parents, outside):
+                sided.extend(outside)
+            elif outside:
                 resolved.append((sha, outside))
     except ProjectError as exc:
         raise NoCarry(str(exc)) from None
     if not rows:
         raise NoCarry(f"{head[:12]} adds no commit that main lacks")
     if not resolved:
-        return Carry(CLEAN, merges, sorted(paths), [])
+        return Carry(CLEAN, merges, sorted(paths), [], sorted(set(sided)))
     if [sha for sha, _ in resolved] != [head]:
         raise NoCarry("a merge other than the head resolved conflicts in "
                       + ", ".join(sorted({f for _, files in resolved for f in files})))
-    return Carry(RESOLUTION, merges, sorted(paths), resolved[0][1])
+    return Carry(RESOLUTION, merges, sorted(paths), resolved[0][1], sorted(set(sided)))
 
 
 def merged(proj: Project, merge: str) -> str:

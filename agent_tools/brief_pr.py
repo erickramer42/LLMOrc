@@ -14,6 +14,7 @@ JOBS_SHOWN = 4
 CLAIM_CHARS = 90
 ERROR_CHARS = 150
 FIX_CHARS = 230
+NOTE_CHARS = 400
 MAIN = "main"
 FAILS = (ci.CiError, review.ReviewError, owner.OwnerError, lane_config.LaneConfigError, TaskError,
          OSError, ValueError, KeyError, TypeError, json.JSONDecodeError)
@@ -23,13 +24,15 @@ def _why(exc: Exception) -> str:
     return shorten(" ".join(str(exc).split()), 100)
 
 
-def item_lines(proj, answer: owner.Answer) -> list[str]:
-    """The review items that hold at the head: severity, file:line and the claim's first words."""
+def item_lines(proj, answer: owner.Answer, only: list[str] | None = None) -> list[str]:
+    """The review items that hold at the head: severity, file:line and the claim's first words;
+    only (file:line names) keeps just those."""
     try:
         rep = review.report(proj.github, answer.pr, answer.state, review.repo_at(proj, answer.head))
     except FAILS as exc:
         return [f"review items: not read ({_why(exc)})"]
-    held = sorted((i for i in rep.items if i.state == review.HOLDS), key=lambda i: i.severity != "blocker")
+    held = sorted((i for i in rep.items if i.state == review.HOLDS and (not only or f"{i.file}:{i.line}" in only)),
+                  key=lambda i: i.severity != "blocker")
     if not held:
         return ["review items: none hold at the head"]
     out = [f"review items holding at the head ({len(held)}):"]
@@ -80,7 +83,7 @@ def ci_lines(proj, answer: owner.Answer, run=None) -> list[str]:
         return [f"ci: not read ({_why(exc)})"]
 
 
-def task(proj, number: int, run=None) -> str:
+def task(proj, number: int, run=None, only: list[str] | None = None, note: str = "") -> str:
     """The pull request's facts as a task for the lane that fixes it; a part that cannot be read says so."""
     try:
         answer = owner.find(proj, number, run, run)
@@ -92,7 +95,11 @@ def task(proj, number: int, run=None) -> str:
             f"worktree: {owner.where(answer)}"]
     if any(h.how == "branch" for h in answer.holders) and not answer.cross_repo:
         head.append(f"fix: {shorten(owner.fix(answer), FIX_CHARS)}")
-    body = item_lines(proj, answer) + ci_lines(proj, answer, run)
+    if note:
+        head.append(f"note: {shorten(' '.join(note.split()), NOTE_CHARS)}")
+    if only:
+        head.append("scope: fix only the review items below; leave every other item and check alone")
+    body = item_lines(proj, answer, only) + ([] if only else ci_lines(proj, answer, run))
     out, cut = fit(head, body, TASK_BYTES - CUT_NOTE_BYTES)
     if cut:
         out.append(f"... {cut} more lines: agent_tools review {number} and ci {number}")
