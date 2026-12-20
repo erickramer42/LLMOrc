@@ -136,6 +136,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     wc.add_argument("project", help="the projects.json project (needs weekly_cleanup.trunk and worktrees)")
     wc.add_argument("--days", type=int, default=0, help="the window in days (default: the project's weekly_cleanup.days, else 7)")
     wc.add_argument("--apply", action="store_true", help="commit the mechanical prose fixes on a new branch in a worktree; never pushes")
+    wc.add_argument("--install", action="store_true", help="print the schtasks line for a nightly drift pass; registers nothing")
     wc.add_argument("--body-file", help="write the pull request body here instead of printing it")
     k = sub.add_parser("conflicts", help="A merge's conflicts, dry-run with git merge-tree")
     k.add_argument("target", help="a pull request number (fetched) or a local branch or commit")

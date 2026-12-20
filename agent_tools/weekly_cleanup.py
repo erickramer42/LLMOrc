@@ -10,9 +10,10 @@ from typing import Dict, List, NamedTuple, Set, Tuple
 from agent_tools import VERSION, doc_check, precheck, prose_check, stale_pins, unslop
 from agent_tools.doc_claims import Ctx, Finding
 from tasks import stop_writes
-from tasks.projects import Project, ProjectError, load_project, projects_path
+from tasks.projects import Project, ProjectError, _glob, load_project, projects_path
 
-KEYS = {"trunk", "days", "branch"}
+KEYS = {"trunk", "days", "branch", "exclude", "max_files"}
+DEFAULT_MAX_FILES = 10
 DEFAULT_DAYS = 7
 DEFAULT_BRANCH = "cleanup/weekly"
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
@@ -35,6 +36,8 @@ class Config(NamedTuple):
     days: int
     branch: str
     docs: bool
+    exclude: Tuple[str, ...] = ()
+    max_files: int = DEFAULT_MAX_FILES
 
 
 class Report(NamedTuple):
@@ -54,6 +57,7 @@ class Result(NamedTuple):
     branch: str
     sha: str
     worktree: str
+    dropped: Dict[str, str] = {}
 
 
 def config(proj: Project, days: int = 0) -> Config:
@@ -77,7 +81,16 @@ def config(proj: Project, days: int = 0) -> Config:
         raise CleanupError(f"{proj.name}'s weekly_cleanup.branch is a branch-name prefix such as {DEFAULT_BRANCH}")
     if proj.worktrees is None:
         raise CleanupError(f"{proj.name} names no worktrees folder: add \"worktrees\": \"<folder>\" to its entry in projects.json")
-    return Config(trunk, window, branch, "doc_check" in entry)
+    exclude = block.get("exclude", [])
+    if not isinstance(exclude, list) or not all(isinstance(g, str) and g for g in exclude):
+        raise CleanupError(f"{proj.name}'s weekly_cleanup.exclude is a list of path globs no fix may touch")
+    cap = block.get("max_files", DEFAULT_MAX_FILES)
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
+        raise CleanupError(f"{proj.name}'s weekly_cleanup.max_files is a whole number of files, 1 or more")
+    safety = (entry.get("coordination") or {}).get("safety_globs", [])
+    if not isinstance(safety, list):
+        raise CleanupError(f"{proj.name}'s coordination.safety_globs is a list of path globs")
+    return Config(trunk, window, branch, "doc_check" in entry, tuple(safety) + tuple(exclude), cap)
 
 
 def window(proj: Project, cfg: Config) -> Tuple[str, str]:
@@ -140,6 +153,22 @@ def apply_fixes(wt: Path, hits: List[prose_check.Hit]) -> Dict[str, int]:
     return changed
 
 
+def screen(files: List[str], cfg: Config) -> Tuple[List[str], Dict[str, str]]:
+    """(kept, dropped): the files a fix may change, at most cfg.max_files, and each other file with its reason."""
+    patterns = [(g, _glob(g)) for g in cfg.exclude]
+    kept: List[str] = []
+    dropped: Dict[str, str] = {}
+    for path in sorted(files):
+        hit = next((g for g, p in patterns if p.fullmatch(path)), None)
+        if hit:
+            dropped[path] = f"matches {hit}"
+        elif len(kept) >= cfg.max_files:
+            dropped[path] = f"over the {cfg.max_files}-file cap"
+        else:
+            kept.append(path)
+    return kept, dropped
+
+
 def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str]) -> Tuple[str, str]:
     """(branch, sha): one commit of the files on a new branch in the worktree."""
     stop_writes.check("weekly-cleanup branch", proj.name)
@@ -168,13 +197,18 @@ def run(proj: Project, cfg: Config, apply: bool, today: str) -> Result:
     keep = False
     try:
         report = gather(wt, proj.name, cfg, base, head)
-        fixed: Dict[str, int] = apply_fixes(wt, report.prose) if apply else {}
+        fixed: Dict[str, int] = {}
+        dropped: Dict[str, str] = {}
+        if apply:
+            wanted = sorted({h.path for h in report.prose if h.rule == NON_KEYBOARD})
+            kept, dropped = screen(wanted, cfg)
+            fixed = apply_fixes(wt, [h for h in report.prose if h.path in kept])
         branch = sha = ""
         if fixed:
             branch, sha = land(proj, wt, cfg, today, sorted(fixed))
             keep = True
             report = gather(wt, proj.name, cfg, base, "HEAD")
-        return Result(cfg, proj.name, report, fixed, branch, sha, str(wt) if keep else "")
+        return Result(cfg, proj.name, report, fixed, branch, sha, str(wt) if keep else "", dropped)
     finally:
         if not keep:
             proj.git("worktree", "remove", "--force", str(wt), ok=(0, 128))
@@ -211,6 +245,9 @@ def body(result: Result, apply: bool) -> str:
                     f"keyboard form (ellipsis, curly quotes, odd spaces, minus sign), outside code spans.")
     else:
         head.append("Nothing: no finding had a mechanical fix." if apply else "Nothing yet: this was a dry run, and --apply makes the branch.")
+    if result.dropped:
+        head += ["", f"Left alone, a fix would touch {len(result.dropped)} files a drift pull request may not change:"]
+        head += [f"- `{p}`: {why}" for p, why in list(result.dropped.items())[:LIST_CAP]]
     prose, pins, docs = rows(rep)
     skipped = "" if rep.docs_run else "Did not run: add a doc_check block to the project's entry in projects.json."
     out = head + ["", "## Left for a hand fix", ""]
@@ -223,14 +260,25 @@ def digest(result: Result, apply: bool) -> List[str]:
     pins = len(rep.pins.hits) + len(rep.pins.more) + len(rep.pins.common)
     line = (f"weekly-cleanup {result.name} {rep.base[:12]}..{rep.head[:12]} ({result.cfg.days} days): {len(rep.prose)} prose, "
             f"{pins} stale pins, {len(rep.docs)} doc-check" + ("" if rep.docs_run else " (doc check not configured)"))
+    if result.dropped:
+        line += f"; {len(result.dropped)} files left alone ({', '.join(sorted(set(result.dropped.values())))})"
     if result.branch:
         return [line, f"fixed {sum(result.fixed.values())} lines in {len(result.fixed)} files on {result.branch} at {result.sha[:12]}",
                 f"worktree: {result.worktree}", f"push: git -C {result.worktree} push -u origin {result.branch}"]
     return [line, "no branch: no finding had a mechanical fix" if apply else "dry run: --apply makes the branch"]
 
 
+def schtask(project: str, repo: str) -> str:
+    """The schtasks line that runs the nightly drift pass; printed, never registered."""
+    run = f'conhost.exe --headless cmd /c \"cd /d {repo} && <python.exe> -m agent_tools weekly-cleanup {project} --days 1 --apply\"'
+    return f'schtasks /Create /TN "llmorch drift-prs {project}" /SC DAILY /ST 02:00 /F /TR "{run}"'
+
+
 def main(args) -> int:
     """Exit 0 when the cleanup ran, whatever it found; 2 when the project or checkout cannot be used."""
+    if getattr(args, "install", False):
+        print(schtask(args.project, str(Path(__file__).resolve().parent.parent)))
+        return 0
     try:
         proj = load_project(args.project)
         cfg = config(proj, args.days)
@@ -244,7 +292,7 @@ def main(args) -> int:
     lines = digest(result, args.apply)
     if args.json:
         payload = {"version": VERSION, "project": result.name, "branch": result.branch, "sha": result.sha,
-                   "worktree": result.worktree, "fixed": result.fixed, "digest": lines, "body": text,
+                   "worktree": result.worktree, "fixed": result.fixed, "dropped": result.dropped, "digest": lines, "body": text,
                    "prose": rows(result.report)[0], "pins": rows(result.report)[1], "docs": rows(result.report)[2]}
         print(json.dumps(payload, indent=1))
         return 0
