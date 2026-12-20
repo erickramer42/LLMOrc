@@ -276,5 +276,16 @@ class FullReadTests(PullTestCase):
         self.assertEqual(self.board.peek(full)["state"], "withdrawn")
 
 
+class UnreadFirstTests(unittest.TestCase):
+    def test_first_files_over_the_file_cap_are_left_out(self):
+        changed = [f"f{i}.cpp" for i in range(kinds.MAX_DIFF_FILES + 2)]
+        record = {"read": "full", "head": "0" * 40}
+        for seen, want in ((changed[:1], None), (changed[:2], changed[2:])):
+            with self.subTest(unread=len(changed) - len(seen)), \
+                    mock.patch.object(pr_rules, "covered", return_value=set(seen)):
+                got = pr_review._unread_first(None, None, [], record, changed)
+                self.assertEqual(got.get("first"), want)
+
+
 if __name__ == "__main__":
     unittest.main()

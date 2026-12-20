@@ -472,13 +472,15 @@ def _read_size(proj: Project, record: dict, lines: int, files: int) -> Tuple[int
 def _unread_first(board: Board, proj: Project, records: List[dict], record: dict,
                   changed: List[str]) -> dict:
     """A full read's first files: those no earlier read of the pull request read
-    in full, so each push's read covers what the last ones left (ADR-0093)."""
+    in full, so each push's read covers what the last ones left (ADR-0093); none
+    over the kind's file cap, where the read is a cut or groups and reads them all."""
     if record["read"] != "full":
         return {}
     seen = pr_rules.covered(board, proj, records, record["head"],
                             lambda r: pr_pair.view(board, proj, r))
     first = [p for p in changed if p not in seen]
-    return {"first": first} if first and len(first) < len(changed) else {}
+    return {"first": first} if first and len(first) < len(changed) \
+        and len(first) <= kinds.MAX_DIFF_FILES else {}
 
 
 def _tribunal_shadow(board: Board, proj: Project, number: int, record: dict,
