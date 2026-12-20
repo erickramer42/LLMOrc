@@ -2,6 +2,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from plugin.hooks import start_gate
@@ -17,7 +18,7 @@ class HiddenConsoleTest(unittest.TestCase):
             p = mock.patch.object(subprocess, name, value, create=True)
             p.start()
             self.addCleanup(p.stop)
-        p = mock.patch("os.name", "nt")
+        p = mock.patch.object(hidden_console, "os", SimpleNamespace(name="nt"))
         p.start()
         self.addCleanup(p.stop)
 
@@ -27,11 +28,12 @@ class HiddenConsoleTest(unittest.TestCase):
 
     def test_spawn_and_the_prune_hook_never_detach_from_the_console(self):
         seen = []
-        with tempfile.TemporaryDirectory() as d, mock.patch("os.name", "nt"):
+        with tempfile.TemporaryDirectory() as d:
             cfg = mock.Mock(spec=Config, state_dir=Path(d), project="p")
             dispatch_run.spawn(cfg, {"item": "x", "round": 1}, popen=lambda *a, **k: seen.append(k) or mock.Mock(pid=1))
-        with mock.patch.object(subprocess, "Popen", lambda *a, **k: seen.append(k)), mock.patch.dict("os.environ", clear=False):
-            mock.patch.dict("os.environ").start().pop("LLMORCH_NO_AUTOPRUNE", None)
+        env = {k: v for k, v in __import__("os").environ.items() if k != "LLMORCH_NO_AUTOPRUNE"}
+        with mock.patch.object(subprocess, "Popen", lambda *a, **k: seen.append(k)), \
+                mock.patch.dict("os.environ", env, clear=True):
             start_gate.fire_prune("p")
         self.assertEqual(len(seen), 2)
         for kw in seen:
