@@ -1,5 +1,6 @@
 """Leases on the job store (ADR-0073): servers sharing one database."""
 
+import test_00_clean_env  # noqa: F401  # isort: skip
 import threading
 import time
 from unittest import mock

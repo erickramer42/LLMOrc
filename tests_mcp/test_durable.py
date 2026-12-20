@@ -1,5 +1,6 @@
 """Durable review jobs (ADR-0009) and metrics (ADR-0010)."""
 
+import test_00_clean_env  # noqa: F401  # isort: skip
 import json
 import threading
 

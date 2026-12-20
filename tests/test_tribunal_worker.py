@@ -16,7 +16,7 @@ for p in (TESTS.parent, TESTS):
 
 import requests  # noqa: E402
 
-from llmorch import agent_client, debate, gpu_guard, indexer  # noqa: E402
+from llmorch import agent_client, debate, gpu_guard, indexer, step_journal  # noqa: E402
 from support import ENGINEER_CLEAN, REVIEWER_CLEAN, NoSleep, fake_ollama  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
 from tasks import kinds, tribunal_worker  # noqa: E402
@@ -62,6 +62,23 @@ class TribunalWorkerTests(BoardTestCase, NoSleep):
                       task["result"]["note"])
         record = json.loads(next(self.records.glob("decision_*.json")).read_text(encoding="utf-8"))
         self.assertEqual(record["metadata"]["interface"]["task_id"], task_id)
+
+    def test_a_debate_gets_a_journal_under_its_records_that_a_finished_read_and_a_withdrawn_one_drop(self):
+        task_id, gone_id = self.post(), self.post()
+        seen = []
+
+        def run(*args, **kwargs):
+            seen.append(kwargs["journal_path"])
+            step_journal.Journal(kwargs["journal_path"]).put("hosted_check", "k", {"x": 1})
+            return debate.run_debate(*args, **kwargs)
+        stale = step_journal.Journal(tribunal_worker.journal_path(self.records, gone_id))
+        stale.put("hosted_check", "k", {"x": 1})
+        self.board.withdraw(gone_id, "no longer wanted")
+        out, _ = self.run_once(REVIEWER_CLEAN, ENGINEER_CLEAN, run=run)
+        self.assertEqual(out["read"]["outcome"], "done", out)
+        self.assertEqual(seen, [str(tribunal_worker.journal_path(self.records, task_id))])
+        self.assertFalse(Path(seen[0]).exists())
+        self.assertFalse(stale.path.exists())
 
     def test_each_debate_reads_the_pack_of_an_index_of_its_base_built_once(self):
         first, second = self.post(), self.post()

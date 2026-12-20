@@ -531,7 +531,8 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
                interface: Optional[dict] = None,
                resume_rounds: Optional[List[dict]] = None,
                on_round: Optional[Callable[[List[dict]], None]] = None,
-               profile: Optional[Profile] = None) -> dict:
+               profile: Optional[Profile] = None,
+               journal_path: Optional[str] = None) -> dict:
     """Orchestrates the full debate loop. Returns structured decision
     with audit trail. header_artifact selects the header-scoped reviewer
     prompt (interface definitions) instead of implementation standards.
@@ -565,8 +566,8 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
         agent_failures: List[str] = []
         final_verdict = None
         critiques = _critiques_section(round_history[-1]) if round_history else ""
-        checker = (hosted_check.Checker(journal=step_journal.Journal(config.HOSTED_CHECK_JOURNAL)
-                                        if config.HOSTED_CHECK_JOURNAL else None,
+        kept = journal_path or config.HOSTED_CHECK_JOURNAL
+        checker = (hosted_check.Checker(journal=step_journal.Journal(kept) if kept else None,
                                         decisions=setup.profile.decisions.text)
                    if config.HOSTED_CHECK else None)
         for round_num in range(len(round_history) + 1, MAX_DEBATE_ROUNDS + 1):

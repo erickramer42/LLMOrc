@@ -1,5 +1,6 @@
 """Tests of the optional pull request traces (ADR-0010): the span tree of a faked board's head, and which heads are exported."""
 
+import test_00_clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import tempfile

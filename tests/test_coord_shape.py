@@ -136,19 +136,24 @@ class LaneModelTests(ShapeCase):
             with self.subTest(message):
                 self.assertEqual(self.lane(message)[0], code)
 
-    def test_a_newer_session_that_sets_only_the_model_keeps_the_older_effort(self):
+    def test_a_newer_session_keeps_an_older_model_but_never_an_older_effort(self):
         self.transcript("old", turn("m-opus", "medium"), age=100)
-        self.transcript("new", said("Set model to `Sonnet` and saved as your default"))
-        for message, code in [("Model: sonnet, effort: medium.", 0), ("Model: sonnet, effort: high.", 2)]:
-            with self.subTest(message):
-                self.assertEqual(self.lane(message)[0], code)
+        for new, cases in [
+            (said("Set effort level to high (saved as your default)"), [("Model: opus, effort: high.", 0), ("Model: opus, effort: medium.", 2)]),
+            (row("user", message={"role": "user", "content": "<command-name>/clear</command-name>"}),
+             [("Model: opus, effort: low.", 0), ("Model: haiku.", 2)]),
+        ]:
+            self.transcript("new", new)
+            for message, code in cases:
+                with self.subTest(message):
+                    self.assertEqual(self.lane(message)[0], code)
 
-    def test_a_cleared_session_with_no_setting_keeps_the_one_before_it(self):
-        self.transcript("old", turn("m-fable", "max"), age=100)
-        self.transcript("new", row("user", message={"role": "user", "content": "<command-name>/clear</command-name>"}))
-        for message, code in [("Model: fable, effort: max.", 0), ("Model: haiku.", 2)]:
-            with self.subTest(message):
-                self.assertEqual(self.lane(message)[0], code)
+    def test_effort_and_model_output_is_read_from_a_system_row_too(self):
+        out = "<local-command-stdout>Set {} ...</local-command-stdout>"
+        for text, message in [("effort level to medium", "Model: sonnet, effort: high."), ("model to `Opus`", "Model: sonnet.")]:
+            with self.subTest(text):
+                self.transcript("a", row("system", subtype="local_command", content=out.format(text)))
+                self.assertEqual(self.lane(message)[0], 2)
 
     def test_another_lanes_session_and_a_helper_sidechain_are_not_the_lanes(self):
         self.transcript("other", turn("m-opus", "high"), agent="lane3")
