@@ -7,12 +7,13 @@ from datetime import date
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Set, Tuple
 
-from agent_tools import VERSION, doc_check, precheck, prose_check, stale_pins, unslop
+from agent_tools import VERSION, doc_check, drift_pr, precheck, prose_check, stale_pins, unslop
 from agent_tools.doc_claims import Ctx, Finding
 from tasks import stop_writes
-from tasks.projects import Project, ProjectError, load_project, projects_path
+from tasks.projects import Project, ProjectError, _glob, load_project, projects_path
 
-KEYS = {"trunk", "days", "branch"}
+KEYS = {"trunk", "days", "branch", "exclude", "max_files"}
+DEFAULT_MAX_FILES = 10
 DEFAULT_DAYS = 7
 DEFAULT_BRANCH = "cleanup/weekly"
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
@@ -22,6 +23,8 @@ COMMIT_TIMEOUT_S = 600
 CODE_SPAN = re.compile(r"(`[^`\n]*`)")
 NON_KEYBOARD = "non-keyboard character"
 MESSAGE = "chore(docs): replace characters a US keyboard cannot type"
+PIN_MESSAGE = "chore(tests): follow a renamed message in the tests that pin the old text"
+BOTH_MESSAGE = "chore(drift): replace non-keyboard characters and follow renamed messages in tests"
 SAFE = str.maketrans({0x2026: "...", 0x201C: '"', 0x201D: '"', 0x2018: "'", 0x2019: "'", 0x00A0: " ", 0x202F: " ",
                       0x2009: " ", 0x2212: "-"})
 
@@ -35,6 +38,8 @@ class Config(NamedTuple):
     days: int
     branch: str
     docs: bool
+    exclude: Tuple[str, ...] = ()
+    max_files: int = DEFAULT_MAX_FILES
 
 
 class Report(NamedTuple):
@@ -54,6 +59,8 @@ class Result(NamedTuple):
     branch: str
     sha: str
     worktree: str
+    dropped: Dict[str, str] = {}
+    pinned: int = 0
 
 
 def config(proj: Project, days: int = 0) -> Config:
@@ -77,7 +84,16 @@ def config(proj: Project, days: int = 0) -> Config:
         raise CleanupError(f"{proj.name}'s weekly_cleanup.branch is a branch-name prefix such as {DEFAULT_BRANCH}")
     if proj.worktrees is None:
         raise CleanupError(f"{proj.name} names no worktrees folder: add \"worktrees\": \"<folder>\" to its entry in projects.json")
-    return Config(trunk, window, branch, "doc_check" in entry)
+    exclude = block.get("exclude", [])
+    if not isinstance(exclude, list) or not all(isinstance(g, str) and g for g in exclude):
+        raise CleanupError(f"{proj.name}'s weekly_cleanup.exclude is a list of path globs no fix may touch")
+    cap = block.get("max_files", DEFAULT_MAX_FILES)
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
+        raise CleanupError(f"{proj.name}'s weekly_cleanup.max_files is a whole number of files, 1 or more")
+    safety = (entry.get("coordination") or {}).get("safety_globs", [])
+    if not isinstance(safety, list):
+        raise CleanupError(f"{proj.name}'s coordination.safety_globs is a list of path globs")
+    return Config(trunk, window, branch, "doc_check" in entry, tuple(safety) + tuple(exclude), cap)
 
 
 def window(proj: Project, cfg: Config) -> Tuple[str, str]:
@@ -140,7 +156,42 @@ def apply_fixes(wt: Path, hits: List[prose_check.Hit]) -> Dict[str, int]:
     return changed
 
 
-def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str]) -> Tuple[str, str]:
+def apply_pins(wt: Path, stale: stale_pins.Stale, allowed: List[str]) -> Dict[str, int]:
+    """Replaces an old string literal with its one new form on each listed test line of the allowed files; lines changed per file."""
+    changed: Dict[str, int] = {}
+    for hit in stale.hits:
+        new = stale.renames.get(hit.literal)
+        if new is None or hit.path not in allowed:
+            continue
+        with open(wt / hit.path, encoding="utf-8", newline="") as handle:
+            lines = handle.read().splitlines(keepends=True)
+        quoted = '"' + hit.literal + '"'
+        if len(lines) < hit.line or quoted not in lines[hit.line - 1]:
+            continue
+        lines[hit.line - 1] = lines[hit.line - 1].replace(quoted, '"' + new + '"')
+        with open(wt / hit.path, "w", encoding="utf-8", newline="") as handle:
+            handle.write("".join(lines))
+        changed[hit.path] = changed.get(hit.path, 0) + 1
+    return changed
+
+
+def screen(files: List[str], cfg: Config) -> Tuple[List[str], Dict[str, str]]:
+    """(kept, dropped): the files a fix may change, at most cfg.max_files, and each other file with its reason."""
+    patterns = [(g, _glob(g)) for g in cfg.exclude]
+    kept: List[str] = []
+    dropped: Dict[str, str] = {}
+    for path in sorted(files):
+        hit = next((g for g, p in patterns if p.fullmatch(path)), None)
+        if hit:
+            dropped[path] = f"matches {hit}"
+        elif len(kept) >= cfg.max_files:
+            dropped[path] = f"over the {cfg.max_files}-file cap"
+        else:
+            kept.append(path)
+    return kept, dropped
+
+
+def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str], message: str = MESSAGE) -> Tuple[str, str]:
     """(branch, sha): one commit of the files on a new branch in the worktree."""
     stop_writes.check("weekly-cleanup branch", proj.name)
     branch = f"{cfg.branch}/{today}"
@@ -150,7 +201,7 @@ def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str]) -> 
         raise CleanupError(f"branch {branch} exists in {proj.root}: delete it or set weekly_cleanup.branch to another prefix") from None
     try:
         proj.git("add", "--", *files, cwd=wt)
-        proj.git("commit", "-q", "-m", MESSAGE, cwd=wt, timeout=COMMIT_TIMEOUT_S)
+        proj.git("commit", "-q", "-m", message, cwd=wt, timeout=COMMIT_TIMEOUT_S)
     except ProjectError as exc:
         proj.git("checkout", "-q", "--detach", cwd=wt)
         proj.git("branch", "-D", branch)
@@ -168,13 +219,24 @@ def run(proj: Project, cfg: Config, apply: bool, today: str) -> Result:
     keep = False
     try:
         report = gather(wt, proj.name, cfg, base, head)
-        fixed: Dict[str, int] = apply_fixes(wt, report.prose) if apply else {}
+        fixed: Dict[str, int] = {}
+        dropped: Dict[str, str] = {}
+        message = MESSAGE
+        by_pins: Dict[str, int] = {}
+        if apply:
+            chars = {h.path for h in report.prose if h.rule == NON_KEYBOARD}
+            pins = {h.path for h in report.pins.hits if h.literal in report.pins.renames}
+            kept, dropped = screen(sorted(chars | pins), cfg)
+            by_chars = apply_fixes(wt, [h for h in report.prose if h.path in kept])
+            by_pins = apply_pins(wt, report.pins, kept)
+            fixed = {path: by_chars.get(path, 0) + by_pins.get(path, 0) for path in sorted(by_chars.keys() | by_pins.keys())}
+            message = BOTH_MESSAGE if by_chars and by_pins else PIN_MESSAGE if by_pins else MESSAGE
         branch = sha = ""
         if fixed:
-            branch, sha = land(proj, wt, cfg, today, sorted(fixed))
+            branch, sha = land(proj, wt, cfg, today, sorted(fixed), message)
             keep = True
             report = gather(wt, proj.name, cfg, base, "HEAD")
-        return Result(cfg, proj.name, report, fixed, branch, sha, str(wt) if keep else "")
+        return Result(cfg, proj.name, report, fixed, branch, sha, str(wt) if keep else "", dropped, sum(by_pins.values()) if apply else 0)
     finally:
         if not keep:
             proj.git("worktree", "remove", "--force", str(wt), ok=(0, 128))
@@ -208,9 +270,13 @@ def body(result: Result, apply: bool) -> str:
             f"window {rep.base[:12]}..{rep.head[:12]} ({cfg.days} days). No model ran.", "", "## Fixed on this branch", ""]
     if result.fixed:
         head.append(f"{count} lines in {len(result.fixed)} files: characters a US keyboard cannot type replaced with their "
-                    f"keyboard form (ellipsis, curly quotes, odd spaces, minus sign), outside code spans.")
+                    f"keyboard form (ellipsis, curly quotes, odd spaces, minus sign), outside code spans."
+                    + (f" {result.pinned} of them are test lines that held a string a hunk renamed, now the new string." if result.pinned else ""))
     else:
         head.append("Nothing: no finding had a mechanical fix." if apply else "Nothing yet: this was a dry run, and --apply makes the branch.")
+    if result.dropped:
+        head += ["", f"Left alone, a fix would touch {len(result.dropped)} files a drift pull request may not change:"]
+        head += [f"- `{p}`: {why}" for p, why in list(result.dropped.items())[:LIST_CAP]]
     prose, pins, docs = rows(rep)
     skipped = "" if rep.docs_run else "Did not run: add a doc_check block to the project's entry in projects.json."
     out = head + ["", "## Left for a hand fix", ""]
@@ -223,28 +289,57 @@ def digest(result: Result, apply: bool) -> List[str]:
     pins = len(rep.pins.hits) + len(rep.pins.more) + len(rep.pins.common)
     line = (f"weekly-cleanup {result.name} {rep.base[:12]}..{rep.head[:12]} ({result.cfg.days} days): {len(rep.prose)} prose, "
             f"{pins} stale pins, {len(rep.docs)} doc-check" + ("" if rep.docs_run else " (doc check not configured)"))
+    if result.dropped:
+        line += f"; {len(result.dropped)} files left alone ({', '.join(sorted(set(result.dropped.values())))})"
     if result.branch:
         return [line, f"fixed {sum(result.fixed.values())} lines in {len(result.fixed)} files on {result.branch} at {result.sha[:12]}",
                 f"worktree: {result.worktree}", f"push: git -C {result.worktree} push -u origin {result.branch}"]
     return [line, "no branch: no finding had a mechanical fix" if apply else "dry run: --apply makes the branch"]
 
 
+def schtask(project: str, python: str, package: str) -> str:
+    """The schtasks line that runs the nightly drift pass, quotes escaped as in docs/usage.md; printed, never registered."""
+    run = f'conhost.exe --headless \\"{python}\\" \\"{package}\\" weekly-cleanup {project} --days 1 --pr'
+    return f'schtasks /Create /TN "llmorch drift-prs {project}" /SC DAILY /ST 02:00 /F /TR "{run}"'
+
+
 def main(args) -> int:
     """Exit 0 when the cleanup ran, whatever it found; 2 when the project or checkout cannot be used."""
+    if getattr(args, "install", False):
+        print(schtask(args.project, sys.executable, str(Path(__file__).resolve().parent)))
+        return 0
     try:
         proj = load_project(args.project)
         cfg = config(proj, args.days)
-        result = run(proj, cfg, args.apply, date.today().isoformat())
+        apply = args.apply or args.pr
+        if args.pr and not proj.github:
+            raise CleanupError(f"{proj.name} has no github repository: add " + chr(34) + "github" + chr(34) + ": " + chr(34) + "owner/name" + chr(34) + " to its entry in projects.json")
+        if args.pr:
+            open_now = drift_pr.open_prs(proj, cfg.branch)
+            if open_now:
+                print(drift_pr.skip_line(open_now))
+                return 0
+        result = run(proj, cfg, apply, date.today().isoformat())
     except (CleanupError, ProjectError, unslop.UnslopError, OSError, ValueError) as exc:
         print(f"cannot run the weekly cleanup: {exc}", file=sys.stderr)
         return 2
-    text = body(result, args.apply)
+    text = body(result, apply)
     if args.body_file:
         Path(args.body_file).write_text(text, encoding="utf-8", newline="\n")
-    lines = digest(result, args.apply)
+    lines = digest(result, apply)
+    if args.pr and result.branch:
+        rep = result.report
+        try:
+            number, sent = drift_pr.publish(proj, result.branch, result.worktree, cfg.trunk.split("/", 1)[-1], text,
+                                            (len(rep.prose), len(rep.pins.hits) + len(rep.pins.more), len(rep.docs)))
+        except (ProjectError, OSError) as exc:
+            print("\n".join(lines), file=sys.stderr)
+            print(f"cannot publish the drift branch: {exc}", file=sys.stderr)
+            return 2
+        lines = lines[:2] + sent
     if args.json:
         payload = {"version": VERSION, "project": result.name, "branch": result.branch, "sha": result.sha,
-                   "worktree": result.worktree, "fixed": result.fixed, "digest": lines, "body": text,
+                   "worktree": result.worktree, "fixed": result.fixed, "dropped": result.dropped, "digest": lines, "body": text,
                    "prose": rows(result.report)[0], "pins": rows(result.report)[1], "docs": rows(result.report)[2]}
         print(json.dumps(payload, indent=1))
         return 0
