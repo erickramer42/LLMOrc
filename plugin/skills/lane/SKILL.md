@@ -38,4 +38,4 @@ A result arrives as a message or a callback. Run no loop, sleep, background watc
 
 ## Stay silent
 
-The terminal gets only what the owner must act on: a decision, a clear, a merge, a batch milestone, or an answer to their question. Idle notices, callbacks, helper hand-backs, CI results, merges and harness nudges get no text: act, record the state in your report, end the turn empty. The one exception is the `Reported to` line after your report.
+The terminal gets only what the owner must act on: a decision, a clear, a merge, a batch milestone, or an answer to their question. Idle notices, callbacks, helper hand-backs, CI results, merges and harness nudges get no text: act, record the state in your report, end the turn empty. The one exception is the `Reported to` line after your report.{ask_first_rule}

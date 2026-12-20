@@ -10,7 +10,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
-from plugin.hooks import common, lane_session  # noqa: E402
+from plugin.hooks import common, lane_session, self_serve  # noqa: E402
 from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 SILENT = re.compile(r"silent[- ]terminal", re.I)
@@ -47,7 +47,7 @@ def lane_check(name: str, message: str, rule: CoordinationRule, folders: List[st
     return None
 
 
-def decide(data: dict, rule: CoordinationRule, folders: List[str]) -> Optional[str]:
+def decide(data: dict, rule: CoordinationRule, folders: List[str], project: str = "") -> Optional[str]:
     """None to let the call go, else the refusal."""
     given = common.tool_input(data)
     if data.get("tool_name") in ("Agent", "Task"):
@@ -63,6 +63,8 @@ def decide(data: dict, rule: CoordinationRule, folders: List[str]) -> Optional[s
         return (f"denied: a message to {rule.coordinator} has at most {rule.report_lines} lines ({report_lines(message)} here; "
                 f"a line over {LINE_WIDTH} characters counts as more): branch@sha, done or blocked, verify counts, "
                 "at most one question, the next step. Cut it and send it again.")
+    if rule.ask_first_to and common.text(given.get("to")).replace("-", "") == rule.ask_first_to.replace("-", ""):
+        return self_serve.refusal(message, rule.ask_first_to, project)
     return None
 
 
@@ -82,7 +84,7 @@ def main(argv=None) -> int:
         rule = common.load(ns)
     except ProjectError:
         return 0
-    why = decide(data, rule, transcript_folders(ns))
+    why = decide(data, rule, transcript_folders(ns), ns.project)
     if why:
         print(why, file=sys.stderr)
         return 2
