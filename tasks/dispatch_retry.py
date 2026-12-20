@@ -1,9 +1,10 @@
 """The one automatic retry of a lost, failed or build-lock-stopped job, and the block after a second fault (ADR-0143)."""
 
 import subprocess
+from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_end, dispatch_run, dispatch_state
+from tasks import dispatch_end, dispatch_job, dispatch_run, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub
 from tasks.dispatch_job import JobError
@@ -53,6 +54,15 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     """One retry of a faulted job, or its block when it was retried before; what happened, said in a line."""
     if retried(records, rec):
         return block(cfg, rec, notify)
+    kept = rec.get("worktree")
+    why = dispatch_job.holds_work(cfg, kept, run) if kept and Path(kept).exists() else ""
+    if why:
+        dispatch_job.keep_worktree(cfg, Path(kept), run)
+        rec.update(state="unfinished", note=f"{rec['state']} and the worktree {kept} {why}: finish it there")
+        dispatch_state.write(cfg.state_dir, rec)
+        dispatch_run.notice(cfg, rec, notify)
+        dispatch_state.write(cfg.state_dir, rec)
+        return f"{rec['item']} unfinished: no retry, its worktree {why}"
     kind, mode = how(cfg, rec, run)
     if rec.get("pr"):
         try:

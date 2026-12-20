@@ -73,6 +73,10 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
     data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False))
+    minutes = cfg.budget("max_tool_min")
+    if minutes:
+        ms = str(int(minutes * 60_000))
+        data["env"] = {**data.get("env", {}), "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
     files.settings.parent.mkdir(parents=True, exist_ok=True)
     files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")
     dispatch_deny.write(cfg, files.deny)

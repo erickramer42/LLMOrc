@@ -31,6 +31,7 @@ class Monitor:
         self.budgets, self.start, self.last = budgets, now, now
         self.by_message: Dict[str, int] = {}
         self.pending: Dict[str, float] = {}
+        self.background = 0
         self.signature: Optional[str] = None
         self.repeats = 0
 
@@ -45,6 +46,9 @@ class Monitor:
         message = event.get("message") if isinstance(event.get("message"), dict) else {}
         if event.get("type") == "assistant":
             self._assistant(message, now)
+        elif event.get("type") == "system" and event.get("subtype") == "background_tasks_changed":
+            tasks = event.get("tasks")
+            self.background = len(tasks) if isinstance(tasks, list) else 0
         elif event.get("type") == "user":
             for block in _blocks(message):
                 if block.get("type") == "tool_result":
@@ -62,7 +66,7 @@ class Monitor:
             self.signature = signature
 
     def tripped(self, now: float) -> Optional[Trip]:
-        """The first budget the stream has passed at this time, or None; the stall timer is idle while a tool call is pending."""
+        """The first budget the stream has passed at this time, or None; the stall timer is idle while a tool call is pending or a background task the client started runs."""
         b = self.budgets
         if b.get("max_tokens") and self.tokens > b["max_tokens"]:
             return Trip("tokens", f"tokens: {self.tokens} is over max_tokens {b['max_tokens']:g}")
@@ -72,7 +76,7 @@ class Monitor:
             return Trip("repeat", f"repeat: the same tool call {self.repeats} times in a row")
         if self.pending and b.get("max_tool_min") and (now - min(self.pending.values())) / 60 > b["max_tool_min"]:
             return Trip("tool", f"tool: one call pending over max_tool_min {b['max_tool_min']:g}")
-        if not self.pending and b.get("stall_min") and (now - self.last) / 60 > b["stall_min"]:
+        if not self.pending and not self.background and b.get("stall_min") and (now - self.last) / 60 > b["stall_min"]:
             return Trip("stall", f"stall: no stream event for over stall_min {b['stall_min']:g}")
         return None
 
