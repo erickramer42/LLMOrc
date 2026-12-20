@@ -220,3 +220,35 @@ during the key-off routines being cleared on entering `asking` (`request_operati
 a later read of the head, its changelog or a green CI run answers; none is a blocker nothing else caught.
 Decision: 2 of 40 is not above 1 in 10, so ADR-0092 stays as it is; the prediction's 10 to 25% is not met (5%), its
 safety-scoped-at-least-the-rest part is (6% against 0%). Labels in docs/fixtures/m66_followup_rows.jsonl.
+
+## M-67: A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy
+
+Status: Registered 2026-12-20; no sample run.
+Registered: pending
+
+Question: does a reviewer prompt that flags UI copy repeating a warning or reading as legal boilerplate catch those problems
+without false flags and without losing recall on the existing review fixtures?
+
+Sample: seeded diffs plus real ones. Seeded: about 20 Havne-style UI-copy diffs, each adding a warning that repeats one already
+on screen or legal boilerplate (hereby, at your own risk stacked, you acknowledge, repeated disclaimers), plus about 20 clean
+UI-copy diffs of the same size as controls. All are committed as fixtures with labels before any run. Real: Havne's merged pull
+requests that touch user-facing strings (the ui-copy sources in Havne's lanes.json) since the ui-copy work began, at most 30,
+hand-labeled blind before scoring.
+
+Arms: the current reviewer prompt against the new prompt (flags UI copy that repeats a warning or reads as legal boilerplate; a
+`PROMPT_VERSION` bump), on the same diffs.
+
+Reader: the local tribunal (Ollama), in the 23:00 to 04:00 GPU window.
+
+Counts: seeded problems, clean controls and real pull requests per arm; flags per diff; the existing review fixtures per arm.
+
+Measures: the share of seeded problems flagged, per arm; false flags on the clean controls and on the real pull requests; recall
+on the existing review fixtures, per arm.
+
+Prediction (2026-12-20, before any sample): the new prompt flags 50 to 80% of the seeded problems against 0 to 15% for the
+current prompt; 0 to 3 of about 20 clean controls and 0 to 4 of the real pull requests are falsely flagged; recall on the
+existing review fixtures changes by -5 to 0 points. Basis: a local reader follows an explicit instruction on short, obvious
+copy, and a longer prompt costs a little recall on the fixtures.
+
+Ship rule: the new prompt ships when it flags at least 60% of the seeded UI-copy problems, flags at most 1 clean control, and
+shows no recall drop on the existing review fixtures. Otherwise it stays off and the result lists each miss and each false flag.
