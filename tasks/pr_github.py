@@ -192,6 +192,10 @@ class GitHub:
         return (tags[0] if tags else None), (json.loads(body or "null") or {}).get(
             "workflow_runs", [])
 
+    def sha_runs(self, sha: str) -> List[dict]:
+        """Every workflow run of the commit, as GitHub lists them."""
+        return self._listed(f"actions/runs?head_sha={quote(sha, safe='')}&", "workflow_runs", f"runs of {sha[:12]}")
+
     def red_jobs(self, run_id: int) -> List[dict]:
         """The run's finished jobs that did not pass, in GitHub's order."""
         jobs = self._listed(f"actions/runs/{int(run_id)}/jobs?", "jobs", f"jobs of run {run_id}")

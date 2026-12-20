@@ -311,7 +311,7 @@ class Routing(unittest.TestCase):
 
     def test_a_ci_line_of_a_job_branch_goes_to_report_to_and_any_other_to_the_project_inbox(self):
         dispatch_state.write(self.cfg.state_dir, job())
-        run = (5, "dispatch/x", HEAD, "success", 1)
+        run = (5, "dispatch/x", HEAD, "success", 1, "CI")
         with mock.patch.object(dispatch_event, "load", return_value=self.cfg), \
                 mock.patch("tasks.dispatch_notify.notifier") as notifier, \
                 mock.patch.object(ci_line.pr_notify, "told", return_value=False), \
@@ -321,7 +321,7 @@ class Routing(unittest.TestCase):
             notifier.return_value = lambda key, text: f"report_to: {text}"
             self.assertEqual(ci_line.announce(mock.Mock(), "demo", mock.Mock(), run), [f"report_to: CI 5 dispatch/x@{HEAD[:12]}: green"])
             project.assert_not_called()
-            self.assertEqual(ci_line.announce(mock.Mock(), "demo", mock.Mock(), (6, "feat/y", HEAD, "success", 1)), ["project"])
+            self.assertEqual(ci_line.announce(mock.Mock(), "demo", mock.Mock(), (6, "feat/y", HEAD, "success", 1, "CI")), ["project"])
 
 
 class Events(unittest.TestCase):
@@ -348,7 +348,7 @@ class Events(unittest.TestCase):
             handle.assert_not_called()
 
     def test_the_webhook_hook_for_a_ci_line_runs_the_dispatch_event_with_the_runs_branch_and_hold(self):
-        run = (5, "dispatch/x", HEAD, "failure", 1)
+        run = (5, "dispatch/x", HEAD, "failure", 1, "CI")
         with mock.patch.object(ci_line, "announce", return_value=["a"]), \
                 mock.patch.object(gh_webhook.land_event, "fire", return_value=["l"]), \
                 mock.patch.object(ci_line, "held", return_value=True), \
