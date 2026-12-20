@@ -137,7 +137,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     wc.add_argument("--days", type=int, default=0, help="the window in days (default: the project's weekly_cleanup.days, else 7)")
     wc.add_argument("--apply", action="store_true", help="commit the mechanical prose fixes on a new branch in a worktree; never pushes")
     wc.add_argument("--pr", action="store_true", help="with the fixes: push the branch, open the pull request unarmed (skipped while a drift pull request is open), tell the inbox what is left, remove the worktree")
-    wc.add_argument("--kind", choices=("prose", "dead-code"), default="prose", help="the one fix kind on the branch: prose (keyboard characters, renamed pins) or dead-code (static functions nothing references and unused includes, kept when the unit still compiles; needs weekly_cleanup.compile_db or compile_cmd)")
+    wc.add_argument("--kind", choices=("prose", "dead-code", "docs"), default="prose", help="the one fix kind on the branch: prose (keyboard characters, renamed pins), docs (a moved path, a renamed flag or subcommand, a drifted count, each only when its finding clears) or dead-code (static functions nothing references and unused includes, kept when the unit still compiles; needs weekly_cleanup.compile_db or compile_cmd)")
     wc.add_argument("--install", action="store_true", help="print the schtasks line for a nightly drift pass; registers nothing")
     wc.add_argument("--body-file", help="write the pull request body here instead of printing it")
     k = sub.add_parser("conflicts", help="A merge's conflicts, dry-run with git merge-tree")

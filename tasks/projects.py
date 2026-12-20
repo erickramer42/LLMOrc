@@ -157,6 +157,7 @@ class CoordinationRule(NamedTuple):
     premise_after: int = 3
     start_silent: bool = True
     start_model: bool = False
+    clients: Tuple[str, ...] = ()
 
     def allows(self, rel: str) -> bool:
         return any(_glob(a).fullmatch(rel) for a in self.allowed)
@@ -885,12 +886,16 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
         return None
     keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
             "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label",
-            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "start_silent", "start_model")
+            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "start_silent", "start_model", "clients")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
                            "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
                            "scratch_dir, explain_in_full, safety_globs, safety_label, coordinator_hand_check, "
-                           "coordinator_arms_non_safety, premise_after, start_silent and start_model")
+                           "coordinator_arms_non_safety, premise_after, start_silent, start_model and clients")
+    clients = entry.get("clients", [])
+    if not isinstance(clients, list) or not all(isinstance(c, str) and c for c in clients):
+        raise ProjectError(f"project {name!r}: coordination.clients takes a list of client names, for example [\"mcp-json\"]; "
+                           "the coordinator and lane skills are written only into those clients' skill folders (default: every client's)")
     after = entry.get("premise_after", 3)
     if isinstance(after, bool) or not isinstance(after, int) or after < 2:
         raise ProjectError(f"project {name!r}: coordination.premise_after takes a whole number, 2 or more, "
@@ -904,9 +909,9 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     if not isinstance(prefix, str) or not re.fullmatch(r"[a-z]+", prefix):
         raise ProjectError(f"project {name!r}: coordination.lane_prefix takes lower-case letters, "
                            "\"lane\" for lanes named lane1, lane2")
-    if not isinstance(coordinator, str) or not re.fullmatch(prefix + r"\d+", coordinator):
+    if not isinstance(coordinator, str) or not re.fullmatch(prefix + r"\d*", coordinator):
         raise ProjectError(f"project {name!r}: coordination.coordinator takes the coordinator's lane "
-                           f"name, {prefix!r} and a number, for example \"{prefix}1\"")
+                           f"name, {prefix!r} and an optional number, for example \"{prefix}1\"")
     for key in ("state_dir", "deny_file"):
         value = entry.get(key, "x")
         if not isinstance(value, str) or not value.strip():
@@ -916,7 +921,7 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     return CoordinationRule(prefix, coordinator, (base / Path(entry["state_dir"]).expanduser()).resolve(),
                             **_board_limits(entry.get("board", {}), name),
                             deny_file=(base / Path(deny).expanduser()).resolve() if deny else None,
-                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, **texts,
+                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, clients=tuple(dict.fromkeys(clients)), **texts,
                             **_role(entry, coordinator, name))
 
 

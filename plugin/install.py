@@ -458,11 +458,12 @@ def _coordination(root: Path, project: Optional[str], projects_file: Path) -> Tu
 
 
 def coord(repo: str, project: Optional[str] = None, projects_file: Optional[Path] = None,
-          apply: bool = False, uninstall: bool = False, role: Optional[str] = None) -> dict:
+          apply: bool = False, uninstall: bool = False, role: Optional[str] = None,
+          client_names: Optional[List[str]] = None) -> dict:
     """Writes the coordinator and lane skills and the silent-terminal output style, rendered from the
     project's coordination block; writes only with apply. A file the plugin wrote is refreshed when it
     differs, a file it did not write is kept, and uninstall removes only the files it wrote (ADR-0138). With a
-    role, the other role's skill the plugin wrote is removed and one it did not write is kept (ADR-0146)."""
+    role, the other role's skill the plugin wrote is removed and one it did not write is kept (ADR-0146). With client names (or the block's `clients`), the skills go only into those clients' skill folders and a marked file in another is removed."""
     root = git_root(repo)
     projects_file = Path(projects_file or projects_path()).resolve()
     name, rule = _coordination(root, project, projects_file)
@@ -473,9 +474,11 @@ def coord(repo: str, project: Optional[str] = None, projects_file: Optional[Path
     except ValueError as exc:
         raise InstallError(str(exc)) from None
     given = coord_text.values(rule, board, scratch, name)
+    chosen = list(client_names or rule.clients)
+    folders = skills_dirs(manifest(), chosen_clients(manifest(), chosen)) if chosen else None
     try:
         files = coord_text.planned(manifest(), root, given, config=config, every=True)
-        mine = coord_text.planned(manifest(), root, given, role, config)
+        mine = coord_text.planned(manifest(), root, given, role, config, skills_dirs=folders)
     except ValueError as exc:
         raise InstallError(str(exc)) from None
     rows = []
