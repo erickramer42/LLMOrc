@@ -17,7 +17,7 @@ from tasks.projects import ProjectError, load_project, projects_path
 
 CONFIG_FILE = ".agent_tools/start.json"
 KEYS = {"notes": str, "section": str, "smoke": list, "smoke_seconds": (int, float), "trunk": str,
-        "branch_prefixes": list, "health_project": str, "github": str}
+        "branch_prefixes": list, "max_bytes": int, "health_project": str, "github": str}
 SMOKE_SECONDS = 60
 FETCH_SECONDS = 30
 TAIL_LINES = 15
@@ -94,14 +94,14 @@ def validate(block, name: str) -> dict:
     for key, value in block.items():
         if key not in KEYS:
             raise StartError(f"{name}: start has {key}; it takes {', '.join(KEYS)}")
-        number = KEYS[key] == (int, float)
+        number = KEYS[key] in ((int, float), int)
         good = isinstance(value, KEYS[key]) and not isinstance(value, bool)
         if good and number:
             good = value > 0
         elif good:
             good = bool(value) and (all(isinstance(v, str) and v for v in value) if isinstance(value, list) else True)
         if not good:
-            what = "a number above 0" if number else "a list of non-empty strings" if KEYS[key] is list else "a non-empty string"
+            what = "a whole number of bytes above 0" if KEYS[key] is int else "a number above 0" if number else "a list of non-empty strings" if KEYS[key] is list else "a non-empty string"
             raise StartError(f"{name}: start.{key} is {what}")
     if "notes" in block and "section" not in block:
         raise StartError(f"{name}: start.notes needs start.section, the heading to read")
@@ -276,7 +276,7 @@ def _notes(report: Report, roots: tuple, cfg: dict, proj, trunk: str, gh: Callab
     except (OSError, ValueError) as exc:
         report.problems.append(Problem(WARN, "pulls", f"pull request claims not checked: {exc}", "gh auth status", "log in to gh, or ignore"))
     prefixes = tuple(cfg.get("branch_prefixes", start_notes.PREFIXES))
-    report.stale, report.checked = start_notes.check(body, root, trunk, states, prefixes)
+    report.stale, report.checked = start_notes.check(body, root, trunk, states, prefixes, cfg.get("max_bytes"))
     report.problems += [Problem(WARN, f"notes {s.kind}", f"{s.claim}: {s.why}", cfg["notes"], s.fix) for s in report.stale]
 
 

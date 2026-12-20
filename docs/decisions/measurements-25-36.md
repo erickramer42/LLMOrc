@@ -256,7 +256,7 @@ Decision: None yet.
 
 ## M-35: Do Two First Readers and Frozen Code End the Churn?
 
-Status: Registered, not run. Neither change is built.
+Status: Closed 2026-12-19; frozen code is reverted by the ship rule, two first readers is dropped unbuilt.
 Registered: e4effc8dba273763b35a1db7583979f5ae920457
 
 Question: Of 45 Havne pull requests reviewed by 2026-12-04, 13 needed four or more reads (mean 3.6, the most 18).
@@ -269,8 +269,8 @@ most 3 of the up to 30 frozen-code rows are `held`. (3) The pool's spend per mer
 baseline's. Ship rule: (1) more than 3 `held` reverts frozen code (under 10 rows: wait). (2) If churn fails, the
 changes stay and two first readers is reverted if spend rose. (3) A spend rise with churn met is reported.
 
-Result: Not run. The two changes ship together.
-Decision: None yet.
+Result: Frozen code shipped. Of 219 stored rows the first 30 (#115 to #139) are labeled by hand: 5 held, 2 unsure, 23 fine.
+Decision: 7 of 30 counting unsure as held is above 3, so frozen code reverts; labels in docs/fixtures/m35_frozen_rows.jsonl.
 
 ## M-36: Do Two Quotes and a Second Model Stop Lumo's False Blockers?
 
