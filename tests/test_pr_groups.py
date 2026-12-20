@@ -94,6 +94,46 @@ class RewriteTests(GroupCase):
         self.assertNotIn("add_library", shown)
 
 
+class MovedIncluderTests(unittest.TestCase):
+    """A file that moves one folder down keeps its include target: only the written path changes."""
+
+    def mover(self, n: int, old: str, new: str) -> tuple:
+        body = [f"int mover{n}_{i}() {{ return {i}; }}" for i in range(12)]
+        body[11] = f"int mover{n}_edit() {{ return {n}; }}"
+        edited = body[:11] + [f"int mover{n}_edit() {{ return {n + 1}; }}"]
+        return text([old] + body), text([new] + edited)
+
+    def run_case(self, cases):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        git(root, "init", "-q", "-b", "main")
+        proj = Project(name="t", root=root)
+        before_files = {"tests/x.h": "#pragma once\n", "tests/y.cpp": text(LIB)}
+        after_files = {"tests/x.h": "#pragma once\n", "tests/app/y.cpp": text(LIB)}
+        for n, (old, new) in enumerate(cases):
+            before_files[f"tests/m{n}.cpp"], after_files[f"tests/app/m{n}.cpp"] = self.mover(
+                n, old, new)
+        base = write(root, before_files)
+        head = write(root, after_files, gone=[p for p in before_files if p not in after_files])
+        got = pr_moves.plan(proj, base, head)
+        return board_moves.reduce(proj.diff(base, head)[0], got["payload"],
+                                  lambda p: proj.show(head, p))
+
+    def test_only_a_target_the_move_leaves_in_place_counts_as_the_same_line(self):
+        shown = self.run_case([
+            ('#include "x.h"', '#include "../x.h"'),
+            ('#include "x.h"', '#include "../w.h"'),
+            ('#include "x.h" // keep', '#include "../x.h" // drop'),
+            ("// see tests/y.cpp.", "// see tests/app/y.cpp."),
+            ("// see tests/y.cpp.", "// see tests/app/z.cpp."),
+        ])
+        self.assertNotIn('+#include "../x.h"\n', shown)
+        self.assertNotIn("+// see tests/app/y.cpp.\n", shown)
+        self.assertIn('+#include "../w.h"\n', shown)
+        self.assertIn('+#include "../x.h" // drop\n', shown)
+        self.assertIn("+// see tests/app/z.cpp.\n", shown)
+
+
 class GroupPlanTests(GroupCase):
 
     def setUp(self):
