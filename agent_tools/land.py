@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from agent_tools import affected, owner, review, roadmap
+from agent_tools import affected, importers, owner, review, roadmap
 from tasks import stop_writes
 from tasks.projects import projects_path
 
@@ -114,7 +114,7 @@ class Lander:
             raise Stop(f"{label} failed: {_last(out)}")
 
     def affected_tests(self) -> List[str]:
-        found = self.find(self.tree, "origin/dev..HEAD").pytest
+        found = self.find(self.tree, "origin/dev..HEAD").pytest + importers.importing(self.tree, self.changed, TEST_DIRS)
         names = [p[:-3].replace("/", ".") for p in found if p.endswith(".py") and p.split("/")[0] in TEST_DIRS]
         return [n for n in dict.fromkeys(names) if (Path(self.tree) / (n.replace(".", "/") + ".py")).is_file()]
 

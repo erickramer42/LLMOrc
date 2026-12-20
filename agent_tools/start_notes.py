@@ -132,10 +132,27 @@ def _check_pulls(text: str, states: dict) -> tuple:
     return stale, sorted({int(n) for n in PR_REF.findall(text)} & set(states))
 
 
-def check(text: str, root: Path, trunk: str, states: Optional[dict], prefixes: tuple = PREFIXES) -> tuple:
-    """(stale claims, what was checked) for the section's text; states None leaves the pull requests unchecked."""
+def _trim(text: str, root: Path, trunk: str, max_bytes: Optional[int]) -> list:
+    stale, budget = [], MAX_SHAS
+    size = len(text.encode("utf-8"))
+    if max_bytes and size > max_bytes:
+        stale.append(Stale("size", f"{size} bytes", f"over the {max_bytes} byte cap", "move landed history to git, lane rows to the board, open work to the roadmap"))
+    for line in text.splitlines():
+        if not DONE.search(line):
+            continue
+        for sha in _shas(line)[:budget]:
+            budget -= 1
+            if _git(root, ["merge-base", "--is-ancestor", sha, trunk]).returncode == 0:
+                stale.append(Stale("landed", sha,f"{sha} is already on {trunk}", "history is in git: drop the line"))
+                break
+    return stale
+
+
+def check(text: str, root: Path, trunk: str, states: Optional[dict], prefixes: tuple = PREFIXES, max_bytes: Optional[int] = None) -> tuple:
+    """(stale claims, what was checked) for the section's text; states None leaves the pull requests unchecked, max_bytes None sets no size cap."""
     shas, branches, paths = _shas(text), _branches(text, root, prefixes), _paths(text, root)
     stale = _check_shas(root, trunk, shas[:MAX_SHAS]) + _check_branches(root, branches) + _check_paths(root, paths)
+    stale += _trim(text, root, trunk, max_bytes)
     done = Checked(min(len(shas), MAX_SHAS), len(branches), 0, len(paths))
     if len(shas) > MAX_SHAS:
         done.note = f"{len(shas) - MAX_SHAS} shas past the first {MAX_SHAS} not checked"

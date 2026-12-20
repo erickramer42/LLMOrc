@@ -111,9 +111,7 @@ class FirstReaderTests(PullTestCase):
                 later = pr_review.submit(self.board, "demo", number, self.gh)
                 self.assertEqual(later["read"], "full")
                 self.assertNotIn("pair_task", later)
-                frozen = ["core/a.cpp"] if mark == FULL else []
-                self.assertEqual((later["frozen_from"], later["frozen_files"]),
-                                 (self.first, frozen))
+                self.assertEqual(later["frozen_from"], self.first)
 
     def test_after_the_wait_the_review_takes_one_side_and_never_approves_safety_from_it(self):
         for number, labels, event in ((5, [], "APPROVE"), (6, ["safety"], "COMMENT")):

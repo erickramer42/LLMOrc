@@ -55,7 +55,7 @@ refutation holds only at its own head.
   (the frozen-code test), the new finding's quote overlaps those lines, and the finding is a concern or the refutation
   was by hand: a blocker carries only a hand refutation, since a model never drops a blocker. The row's why is
   `refuted at <sha12>, unchanged: <how>`. The other follow-up rules (outside the change, prose, documentation and
-  tests, frozen code) come first for a concern. A refutation whose lines changed, or git that cannot diff from its
+  tests) come first for a concern. A refutation whose lines changed, or git that cannot diff from its
   head, carries nothing; refutations kept before `review_rules` `r6` have no `item` and do not carry.
 
 A wrong refutation holds until its lines change, so the hand check before `--refuted` carries more weight.
@@ -74,9 +74,8 @@ blocker it raised outside the delta's lines was posted as a follow-up row.
   counts as the full read's. Its quote is checked as every finding's is, and a blocker check (`check_blockers`) still
   demotes it to a concern when the check does not support it.
 - **What stays.** A concern of the full read keeps the delta rule: outside the delta's lines it is a follow-up row. A
-  blocker refuted by hand at an earlier head on unchanged lines (ADR-0026) is still a follow-up row. Frozen code never
-  touches a blocker; a record with `frozen_from` takes it instead of the delta rule, so there a gate blocker already
-  held.
+  blocker refuted by hand at an earlier head on unchanged lines (ADR-0026) is still a follow-up row. A record with
+  `frozen_from` takes no delta rule, so there a gate blocker already held.
 
 `review_rules` `r7`.
 

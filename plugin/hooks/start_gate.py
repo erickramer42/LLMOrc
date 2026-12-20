@@ -70,7 +70,7 @@ def fire_prune(project: str) -> bool:
     if os.environ.get("LLMORCH_NO_AUTOPRUNE"):
         return False
     try:
-        subprocess.Popen([sys.executable, "-m", "agent_tools", "prune", "--project", project, "--apply"], cwd=REPO,
+        subprocess.Popen([sys.executable, "-m", "agent_tools", "tidy", "--prune", "--project", project, "--apply"], cwd=REPO,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=hidden_console.flags(), start_new_session=os.name != "nt")
     except (OSError, ValueError):

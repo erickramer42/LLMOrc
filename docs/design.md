@@ -84,7 +84,7 @@ approves: the verdict is derived from what remains.
   `roadmap` keeps the open-work list as data lanes take and finish but
   cannot reword (ADR-0124); `grades` gives each area a fixed-threshold
   grade from blockers, escape candidates, churn and reverts (ADR-0126);
-  `unslop` and `prose-check` flag prose-rule tells in added lines, commit
+  `prose-check` (`--lines` for added lines) flags prose-rule tells in added lines, commit
   messages and pull request text (ADR-0121, ADR-0150).
 - **The plugin** installs the tribunal's skills, its projects.json entry
   and the MCP entry into another repository in one command, for each

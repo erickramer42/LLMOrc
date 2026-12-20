@@ -21,6 +21,7 @@ if str(REPO_ROOT) not in sys.path:
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import (  # noqa: E402
     cli_precheck,  # noqa: E402
+    lane_config,
     precheck_hook,
     push_notice,
 )
@@ -184,7 +185,7 @@ class Wiring(Case):
                 mock.patch.object(cli_precheck.push_notice, "client_pid", return_value=77), \
                 mock.patch.object(cli_precheck.push_notice, "after") as after, \
                 mock.patch.object(cli_precheck, "_precheck_project", return_value=SimpleNamespace(root=self.repo, github="", name="llmorch", profile=None)), \
-                mock.patch.object(cli.lane_config, "precheck", return_value={}), \
+                mock.patch.object(lane_config, "precheck", return_value={}), \
                 contextlib.redirect_stdout(out if write else io.StringIO()):
             return cli.main(["precheck", "--pre-push", "--project", "llmorch"]), after
 

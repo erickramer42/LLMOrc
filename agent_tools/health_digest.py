@@ -108,7 +108,7 @@ def collect(records: Path, projects_file: Path, now: datetime, probe: Optional[C
             report = health_report.analyze(health.build(name, records, projects_file, now, probe))
         except (ProjectError, OSError, ValueError, KeyError) as exc:
             out.append(Entry(name, [Problem(FAIL, "health", f"health could not be read: {exc}",
-                                            f"python -m agent_tools health --project {name}", "fix the project's entry or its records")]))
+                                            f"python -m agent_tools start --health --project {name}", "fix the project's entry or its records")]))
             continue
         found = report.problems + restart_problems(name, entry, report, registered)
         host.update({fingerprint(p): p for p in found if p.where in GLOBAL})
@@ -176,7 +176,7 @@ def message(moves: List[tuple], now: datetime) -> str:
         n = len(e.problems)
         lines.append(f"{e.name} {e.verdict} (was {was}): " + (f"{n} problem{'' if n == 1 else 's'}" if n else "no problems"))
         lines += [f"  {p.level} {p.where}: {p.text} | fix: {p.fix}" for p in e.problems[:PER_ENTRY]]
-        lines += [f"  ... {n - PER_ENTRY} more: python -m agent_tools health" for _ in e.problems[PER_ENTRY:PER_ENTRY + 1]]
+        lines += [f"  ... {n - PER_ENTRY} more: python -m agent_tools start --health" for _ in e.problems[PER_ENTRY:PER_ENTRY + 1]]
     return "\n".join(lines)
 
 

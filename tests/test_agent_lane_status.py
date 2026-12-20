@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import bounded, cli_precheck, lane_status, lanes, owner, precheck_hook  # noqa: E402
+from agent_tools import bounded, cli_precheck, lane_config, lane_status, lanes, owner, precheck_hook  # noqa: E402
 
 DATE = "2026-12-13T10:00:00+00:00"
 STAMP = int(datetime.fromisoformat(DATE).timestamp())
@@ -159,7 +159,7 @@ class Case(unittest.TestCase):
         pull = pull or mock.Mock(side_effect=owner.OwnerError("gh pr view 77 failed: HTTP 502"))
         with mock.patch.object(owner, "pull", pull), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
-            status = cli.main(["lane-status", *argv, "--project", "havne"])
+            status = cli.main(["lanes", *argv, "--project", "havne"])
         return status, out.getvalue(), err.getvalue()
 
     def mark(self, folder: str, lane: str):
@@ -480,7 +480,7 @@ class QuietTest(Case):
         self.lanes({"verify_dir": str(self.verify), "quiet_hours": 6})
         self.assertIn("wt-no-upstream", self.unnamed()[0])
         self.lanes({"verify_dir": str(self.verify), "quiet_hours": True})
-        with self.assertRaises(cli.lane_config.LaneConfigError):
+        with self.assertRaises(lane_config.LaneConfigError):
             self.unnamed()
 
 

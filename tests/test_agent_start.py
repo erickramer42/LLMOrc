@@ -143,14 +143,14 @@ class ClaimTest(Repo):
         report = self.build({5: "MERGED", 6: "OPEN", 7: "OPEN", 8: "MERGED", 9: "MERGED"})
         got = {(s.kind, s.claim) for s in report.stale}
         self.assertEqual(got, {("sha", side), ("sha", "ffffff1"), ("branch", "feat/gone"), ("path", "../nowhere"),
-                               ("pr", "#5"), ("pr", "#6")})
+                               ("pr", "#5"), ("pr", "#6"), ("landed", self.landed)})
         self.assertEqual((report.checked.shas, report.checked.branches, report.checked.pulls, report.checked.unchecked),
                          (3, 2, 5, 1))
         self.assertTrue(all(p.fix and p.file == "notes.md" for p in report.problems))
         self.assertEqual(report.verdict, "WARN")
 
     def test_a_clean_section_is_ok_and_a_section_or_file_that_is_missing_warns(self):
-        self.notes(f"Landed {self.landed}. PR #5 merged.")
+        self.notes(f"Based on {self.landed}.\nPR #5 merged.")
         self.assertEqual(self.build({5: "MERGED"}).verdict, "OK")
         self.config(notes="notes.md", section="Absent")
         self.assertIn("no section", self.build().problems[0].text)
@@ -163,7 +163,7 @@ class ClaimTest(Repo):
         self.assertEqual({(p.where) for p in report.problems}, {"pulls", "notes sha"})
 
     def test_a_worktree_without_the_local_notes_file_reads_the_main_checkouts(self):
-        self.notes(f"Landed {self.landed} and ffffff1.")
+        self.notes(f"Based on {self.landed} and ffffff1.")
         git(self.root, "add", ".agent_tools")
         git(self.root, "commit", "-qm", "config")
         linked = self.root.parent / "linked"
@@ -171,6 +171,32 @@ class ClaimTest(Repo):
         self.assertFalse((linked / "notes.md").exists())
         report = start.build(linked, fetch=False, gh=gh_says({}))
         self.assertEqual([s.claim for s in report.stale], ["ffffff1"])
+
+
+class TrimTest(Repo):
+    def test_a_section_over_the_cap_and_a_landed_line_on_the_trunk_each_warn_with_their_fix(self):
+        git(self.root, "checkout", "-qb", "feat/side")
+        side = commit(self.root, "b.txt")
+        git(self.root, "checkout", "-q", "main")
+        table = [("Merged " + self.landed, None, {("landed", self.landed)}, "history is in git: drop the line"),
+                 ("Based on " + self.landed + " and open work", None, set(), ""),
+                 ("Merged " + side, None, {("sha", side)}, ""),
+                 ("x" * 40, 30, {("size", "41 bytes")}, "move landed history to git, lane rows to the board, open work to the roadmap"),
+                 ("x" * 40, 41, set(), ""), ("x" * 400, None, set(), "")]
+        for text, cap, want, fix in table:
+            with self.subTest(text=text[:20], cap=cap):
+                self.notes(text)
+                self.config(notes="notes.md", section="Current state", **({"max_bytes": cap} if cap else {}))
+                report = self.build()
+                self.assertEqual({(s.kind, s.claim) for s in report.stale}, want)
+                self.assertTrue(all(s.fix == fix for s in report.stale if s.kind in ("landed", "size")))
+
+    def test_a_bad_max_bytes_is_refused_naming_the_key(self):
+        for value in (0, -1, 2.5, True, "9"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(start.StartError, "start.max_bytes is a whole number of bytes above 0"):
+                    start.validate({"max_bytes": value}, "x.json")
+        self.assertEqual(start.validate({"max_bytes": 2500}, "x"), {"max_bytes": 2500})
 
 
 class PauseTest(Repo):
@@ -192,7 +218,7 @@ class PauseTest(Repo):
     def test_the_cli_exits_one_with_lines_and_zero_silent_and_a_missing_config_exits_two(self):
         git(self.root, "worktree", "add", "-q", "-b", "feat/x", str(self.root.parent / "wt-x"), "main")
         git(self.root.parent / "wt-x", "commit", "--allow-empty", "-qm", "e")
-        args = SimpleNamespace(pause=True, project=None, no_fetch=True, json=False)
+        args = SimpleNamespace(pause=True, health=False, project=None, no_fetch=True, json=False)
         for text, code in (("none", 1), ("wt-x feat/x", 0)):
             self.notes(text)
             out, cwd = io.StringIO(), os.getcwd()
