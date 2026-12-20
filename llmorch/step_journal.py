@@ -63,6 +63,14 @@ class Journal:
         except Exception:  # noqa: BLE001
             return None
 
+    def remove(self) -> None:
+        """Deletes the journal file and forgets its steps; a missing file is fine."""
+        self.entries.clear()
+        try:
+            self.path.unlink()
+        except OSError:
+            return
+
     def put(self, name: str, key: str, value: Any) -> bool:
         """Keep a finished step, flushed to disk; False and nothing kept when the value is None, not JSON or cannot be written."""
         if value is None:

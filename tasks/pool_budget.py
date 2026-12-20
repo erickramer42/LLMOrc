@@ -368,9 +368,19 @@ def entry(read: dict, when: datetime) -> dict:
             "duration_ms": sum(c.get("duration_ms") or 0 for c in calls),
             "secs": read.get("secs"), "commit": read.get("commit"),
             **({"route": read["route"]} if read.get("route") else {}),
+            **_replays(calls),
             **_token_sums(calls), **({"cache_order": True} if read.get("cache_order") else {}),
             **({"fault": read["fault"], "why": " ".join(read["why"].split())[:WHY_CHARS]}
                if read.get("fault") else {})}
+
+
+def _replays(calls: List[dict]) -> dict:
+    """A read's replayed calls (ADR-0110), cost 0 each: replayed true, their count and the cost
+    their originals reported, so a cost-per-read figure can drop or keep them."""
+    again = [c for c in calls if c.get("replayed")]
+    return ({"replayed": True, "replayed_calls": len(again),
+             "replayed_original_usd": round(sum(c.get("original_cost_usd") or 0 for c in again), 4)}
+            if again else {})
 
 
 def _token_sums(calls: List[dict]) -> dict:

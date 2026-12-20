@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from llmorch import debate, decisions, profiles
+from llmorch import debate, decisions, profiles, step_journal
 from llmorch.adjudication import (
     APPROVED_FOR_MERGE,
     APPROVED_WITH_OPEN_QUESTIONS,
@@ -19,7 +19,7 @@ from llmorch.adjudication import (
 )
 from llmorch.config import MODELS
 from llmorch.diff_reader import diff_paths
-from tasks.board import OPEN, Board, TaskError
+from tasks.board import CLAIMED, OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ
 from tasks.projects import ProjectError, load_project
 
@@ -163,6 +163,22 @@ def _release(board: Board, task_id: str, why: str) -> str:
         return f"{why}; the claim was not released: {exc}"
 
 
+def journal_path(records_dir: Path, task_id: str) -> Path:
+    return Path(records_dir) / "journals" / (re.sub(r"[^A-Za-z0-9_.-]", "_", task_id) + ".jsonl")
+
+
+def prune_journals(board: Board, records_dir: Path) -> None:
+    """Deletes the debate journals of reads that are no longer open or claimed."""
+    where = Path(records_dir) / "journals"
+    for path in sorted(where.glob("*.jsonl")) if where.is_dir() else []:
+        try:
+            state = board.peek(path.stem)["state"]
+        except TaskError:
+            state = None
+        if state not in (OPEN, CLAIMED):
+            step_journal.Journal(path).remove()
+
+
 def read_one(board: Board, row: dict, profile: profiles.Profile, records_dir: Path,
              index: Optional[Path], run: Callable = debate.run_debate) -> dict:
     """Claims the read and answers it from a debate; on a failure, an
@@ -181,6 +197,7 @@ def read_one(board: Board, row: dict, profile: profiles.Profile, records_dir: Pa
     try:
         result = run(proposal, diff, "", index_path=str(index) if index else None,
                      records_dir=records_dir, profile=profile,
+                     journal_path=str(journal_path(records_dir, task_id)),
                      interface={"name": "tribunal-worker", "task_id": task_id, "worker": worker})
         out.update(debate_id=result["debate_id"], verdict=result["final_verdict"])
         items, text = answer(result, diff)
@@ -191,6 +208,8 @@ def read_one(board: Board, row: dict, profile: profiles.Profile, records_dir: Pa
     except Exception as exc:  # noqa: BLE001
         why = f"{type(exc).__name__}: {exc}"
         return {**out, "outcome": "released", "why": _release(board, task_id, why)}
+    if view.get("state") not in (OPEN, CLAIMED):
+        step_journal.Journal(journal_path(records_dir, task_id)).remove()
     if view.get("status") == "retry":
         return {**out, "outcome": "retry", "rejected": view["rejected"]}
     found = view.get("result") or {}
@@ -265,6 +284,7 @@ def run_once(board: Board, project: str, records_dir: Optional[Path] = None,
         return {"project": project, "error": f"profile {profile.name} is hosted-only: it has no text for a local read",
                 "left": [], "read": None}
     records_dir = Path(records_dir or folder(board))
+    prune_journals(board, records_dir)
     left = []
     for row in held(board, project):
         try:

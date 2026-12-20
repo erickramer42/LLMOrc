@@ -553,6 +553,7 @@ def _apply_fix(proj, cfg, facts, steps, args) -> int:
         run = apply.Run(Path(proj.root), facts, cfg, steps, apply.pool_ask(records_dir(), proj.name),
                         [], records_dir() / "fix_pr" / "logs")
         run.shell = apply.shell_of(cfg)
+        run.journal = apply.journal_for(records_dir() / "fix_pr", proj.name, facts)
         run.repo = apply.prepare(Path(proj.root), cfg, facts.head)
     except (apply.Stop, ProjectError, OSError) as exc:
         print(f"cannot apply the fix: {exc}", file=sys.stderr)
@@ -563,6 +564,8 @@ def _apply_fix(proj, cfg, facts, steps, args) -> int:
     except apply.Stop as exc:
         stopped = str(exc)
     apply.log(records_dir() / "fix_pr", proj.name, run, pushed, stopped, datetime.now())
+    if not stopped:
+        run.journal.remove()
     out = apply.describe(run, pushed, stopped)
     if args.json:
         return _json({"pr": facts.pr, "head": facts.head, "pushed": pushed, "stopped": stopped,

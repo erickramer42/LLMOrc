@@ -12,8 +12,8 @@ from statistics import median
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from llmorch.diff_reader import diff_paths
-from tasks import pool_budget, pr_github, pr_notify, pr_review, pr_service, pr_settle, pr_verify
-from tasks.board import OPEN, Board, TaskError
+from tasks import pool_budget, pool_replay, pr_github, pr_notify, pr_review, pr_service, pr_settle, pr_verify
+from tasks.board import CLAIMED, OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ
 from tasks.projects import ProjectError
 
@@ -446,20 +446,29 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
         first = prompt(bundle, diff, spec.cache_order)
         if spec.cache_order:
             out["cache_order"] = True
-        reply, usage = ask(spec, model, first, run, timeout)
-        out["calls"] = [usage]
-        items, note = parse(reply)
+        journal = pool_replay.journal_of(board, project, bundle["task_id"])
+
+        def call(text: str) -> Tuple[str, dict, list]:
+            key = pool_replay.key_of(POOL_PROMPT_VERSION, CACHE_ORDER_PROMPT_VERSION, bundle["task_id"],
+                                     row["commit"], model, list(spec.command), spec.max_output_tokens,
+                                     spec.cache_order, spec.prefix, text)
+            kept = pool_replay.lookup(journal, key, parse)
+            reply, usage = kept if kept else ask(spec, model, text, run, timeout)
+            out.setdefault("calls", []).append(usage)
+            items, note = parse(reply)
+            pool_replay.keep(journal, key, reply, usage)
+            return reply, usage, [items, note]
+
+        reply, usage, (items, note) = call(first)
         missing = unquoted(bundle, items)
         if missing:
-            reply, usage = ask(spec, model, recheck_prompt(first, reply, missing), run, timeout)
-            out["calls"].append(usage)
-            items, note = parse(reply)
+            reply, usage, (items, note) = call(recheck_prompt(first, reply, missing))
         answer = board.submit_result(row["task_id"], worker, items, note, model=model)
         if answer.get("status") == "retry":
-            reply, usage = ask(spec, model, retry_prompt(first, reply, answer), run, timeout)
-            out["calls"].append(usage)
-            items, note = parse(reply)
+            reply, usage, (items, note) = call(retry_prompt(first, reply, answer))
             answer = board.submit_result(row["task_id"], worker, items, note, model=model)
+        if answer["state"] not in (OPEN, CLAIMED):
+            journal.remove()
     except Exception as exc:  # noqa: BLE001
         if getattr(exc, "usage", None):
             out["calls"] = out.get("calls", []) + [exc.usage]
@@ -803,6 +812,7 @@ def run_pass(board: Board, project: str, max_reads: int = MAX_READS,
         flagged, spec = prior.get("pr_flagged"), None
         try:
             spec = pool_budget.ordered_on(pool_budget.pool_spec(board, project), now())
+            pool_replay.prune(board, project)
             ledger = pool_budget.ledger_path(board, project)
             spent = pool_budget.today(ledger, now(), spec.limits)["spent_usd"]
             rows_so_far = pool_budget.entries(ledger)
