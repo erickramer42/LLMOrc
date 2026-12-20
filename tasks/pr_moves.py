@@ -4,7 +4,7 @@ import re
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from agent_tools import moves
-from tasks import board_context, board_moves, board_split, kinds
+from tasks import board_context, board_moves, board_split, kinds, pr_rewrites
 from tasks.projects import MovesRule, Project, ProjectError
 
 SUBSTANTIAL = 8
@@ -36,7 +36,7 @@ class Parsed(NamedTuple):
     added: List[Run]
 
 
-def _old_path(f: board_context.FileDiff) -> Optional[str]:
+def old_path(f: board_context.FileDiff) -> Optional[str]:
     for line in f.header:
         text = line.rstrip("\r\n")
         if text.startswith("rename from "):
@@ -113,14 +113,14 @@ def match_runs(removed: List[Run], added: List[Run], min_block: int
     return fragments, covered_added, covered_removed
 
 
-def _unmatched(answer: moves.Answer, proj: Project, only: Optional[List[str]] = None
-               ) -> Tuple[Set[str], int]:
+def _unmatched(answer: moves.Answer, proj: Project, only: Optional[List[str]] = None,
+               rewritten: Set[Tuple[str, int]] = frozenset()) -> Tuple[Set[str], int]:
     """The files with an unmatched binary blob, and the count of unmatched lines and blobs,
-    in the files `only` names when given."""
+    in the files `only` names when given, without the lines a rename rewrote."""
     never = tuple(n.rstrip("/") for n in proj.never)
     mine = [i for i in answer.missing + answer.new
             if not any(i.path == n or i.path.startswith(n + "/") for n in never)
-            and (only is None or i.path in only)]
+            and (only is None or i.path in only) and (i.path, i.line) not in rewritten]
     return {i.path for i in mine if i.line is None}, len(mine)
 
 
@@ -173,6 +173,17 @@ def plan(proj: Project, base: str, head: str, only: Optional[List[str]] = None) 
     unmatched and it is in a run of at least min_block substantial lines equal, line for line,
     to a run removed elsewhere. With `only`, the files of a read of those files whole: the diff,
     the runs and the unmatched lines are theirs alone."""
+    got = cut(proj, base, head, only)
+    try:
+        return _checked(proj, got[1], got[0], head) if got else None
+    except ProjectError:
+        return None
+
+
+def cut(proj: Project, base: str, head: str, only: Optional[List[str]] = None
+        ) -> Optional[Tuple[dict, str]]:
+    """The moves plan of base..head (of the files `only` names) before its size is checked,
+    and the diff it cuts; None as plan() is."""
     rule = proj.moves
     if rule is None:
         return None
@@ -180,7 +191,7 @@ def plan(proj: Project, base: str, head: str, only: Optional[List[str]] = None) 
         answer = moves.find(str(proj.root), f"{base}..{head}")
         text = proj.diff(base, head, only)[0]
         payload = _payload(proj, rule, answer, text, only)
-        return _checked(proj, text, payload, head) if payload else None
+        return (payload, text) if payload else None
     except (moves.MovesError, ProjectError, OSError, ValueError):
         return None
 
@@ -202,7 +213,7 @@ def over_cap(proj: Project, base: str, head: str, only: Optional[List[str]] = No
 def _parsed(diffs: List[board_context.FileDiff]) -> Optional[List[Parsed]]:
     out: List[Parsed] = []
     for f in diffs:
-        old = _old_path(f)
+        old = old_path(f)
         if old is None or any('"' in line for line in f.header[:1]):
             return None
         out.append(_parse(f, old))
@@ -227,17 +238,19 @@ def share(proj: Project, text: str) -> Optional[float]:
 
 def _payload(proj: Project, rule: MovesRule, answer: moves.Answer, text: str,
              only: Optional[List[str]] = None) -> Optional[dict]:
-    blobs, unmatched = _unmatched(answer, proj, only)
     diffs = board_context.file_diffs(text)
     parsed = _parsed(diffs)
-    if parsed is None:
-        return None
-    if (unmatched > kinds.MAX_DIFF_LINES
-            or sum(len(r.rows) for p in parsed for r in p.removed + p.added) > MAX_ENTRIES):
+    if parsed is None or sum(len(r.rows) for p in parsed for r in p.removed + p.added) > MAX_ENTRIES:
         return None
     fragments, got_added, got_removed = match_runs(
         [r for p in parsed for r in p.removed], [r for p in parsed for r in p.added],
         rule.min_block)
+    rewrites = pr_rewrites.find(parsed, got_added, got_removed)
+    blobs, unmatched = _unmatched(answer, proj, only, rewrites.added | rewrites.removed)
+    if unmatched > kinds.MAX_DIFF_LINES:
+        return None
+    got_added |= rewrites.added
+    got_removed |= rewrites.removed
     files: Dict[str, dict] = {}
     renamed: List[dict] = []
     any_dropped = False
@@ -249,22 +262,26 @@ def _payload(proj: Project, rule: MovesRule, answer: moves.Answer, text: str,
             continue
         old: List[int] = []
         new: List[int] = []
-        if not build:
-            for run in p.removed:
-                old += _dropped(run, got_removed)
-            for run in p.added:
-                new += _dropped(run, got_added)
+        quiet: List[int] = []
+        for run in p.added:
+            quiet += _dropped(run, rewrites.added)
+        for run in p.removed:
+            old += _dropped(run, got_removed if not build else rewrites.removed)
+        for run in p.added:
+            new += _dropped(run, got_added if not build else rewrites.added)
         total = sum(len(r.rows) for r in p.removed + p.added)
-        header = build or not f.hunks or f.path in blobs or any(
+        header = (build and len(old) + len(new) < total) or not f.hunks or f.path in blobs or any(
             line.startswith(("old mode", "new mode", "Binary files", "GIT binary"))
             for line in f.header)
+        landed = set(new) - set(quiet)
         any_dropped = any_dropped or bool(old or new)
-        if len(old) + len(new) < total or header or new:
-            files[f.path] = {"old": _spans(old), "new": _spans(new), "header": header}
+        if len(old) + len(new) < total or header or landed:
+            files[f.path] = {"old": _spans(old), "new": _spans(new), "header": header,
+                             **({"quiet": _spans(quiet)} if quiet else {})}
     if not (any_dropped or renamed):
         return None
     return {"context": rule.context, "unmatched": unmatched, "files": files,
-            "blocks": _blocks(fragments) + renamed}
+            "blocks": _blocks(fragments) + pr_rewrites.blocks(rewrites) + renamed}
 
 
 def _checked(proj: Project, text: str, payload: dict, head: str) -> Optional[dict]:
@@ -281,18 +298,28 @@ def _checked(proj: Project, text: str, payload: dict, head: str) -> Optional[dic
 
 def lines(record: dict) -> List[str]:
     """The review's lines for a read cut by moves: what was read and each moved block
-    checked unchanged, the first SHOWN_BLOCKS of them."""
+    checked unchanged, the first SHOWN_BLOCKS of them, then the lines rewritten for a renamed
+    file, per file."""
     got = record.get("moves") or (record.get("full_read") or {}).get("moves")
     if not got:
         return []
-    blocks = got["blocks"]
+    blocks = [b for b in got["blocks"] if not b.get("rewrite")]
+    rewrites = [b for b in got["blocks"] if b.get("rewrite")]
     total = sum(b["lines"] for b in blocks)
+    groups = f", in {got['groups']} groups of files" if got.get("groups") else ""
     out = ["", f"Moves: {got['unmatched']} lines matched no move; this read took {got['read_lines']} "
-               f"changed lines in {got['read_files']} files, not the whole change. "
+               f"changed lines in {got['read_files']} files{groups}, not the whole change. "
                f"Checked: moved unchanged, {total} lines in {len(blocks)} file pairs:", ""]
     for b in blocks[:SHOWN_BLOCKS]:
         what = "renamed, no edits" if b.get("renamed") else f"{b['lines']} lines"
         out.append(f"- `{b['from']}` to `{b['to']}` ({what})")
     if len(blocks) > SHOWN_BLOCKS:
         out.append(f"- and {len(blocks) - SHOWN_BLOCKS} more, in the read's result")
+    if rewrites:
+        out += ["", f"Checked: {sum(b['lines'] for b in rewrites)} lines in {len(rewrites)} files "
+                    "only name a renamed file by its new path where they named it by its old "
+                    "one:", ""]
+        out += [f"- `{b['to']}` ({b['lines']} lines)" for b in rewrites[:SHOWN_BLOCKS]]
+        if len(rewrites) > SHOWN_BLOCKS:
+            out.append(f"- and {len(rewrites) - SHOWN_BLOCKS} more, in the read's result")
     return out

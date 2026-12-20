@@ -21,7 +21,8 @@ def ledger_path(board: Board, project: str) -> Path:
 def jobs(board: Board, record: dict) -> List[dict]:
     """The blockers with a repro in the done reads of the record's head (its first read, its pair's
     and its full read), each with the commit its read was at."""
-    ids = (record.get("task_id"), record.get("pair_task"), (record.get("full_read") or {}).get("task_id"))
+    ids = (record.get("task_id"), record.get("pair_task"), *(record.get("group_tasks") or []),
+           (record.get("full_read") or {}).get("task_id"))
     out = []
     for task_id in dict.fromkeys(i for i in ids if i):
         try:

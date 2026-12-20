@@ -18,7 +18,7 @@ An approval means no blocker's quote is in the code, not that the change is corr
 - Submit reads the pull request's head and base, takes the diff from their merge base to the head, and posts a
   `large_diff_read` at the head. The question is fixed text naming the number; the title and body are the author's text
   and stay out of the task. A change over the kind's cap (6,000 changed lines, 80 files) gets a COMMENT saying so and no
-  task. A closed pull request is refused.
+  task, unless the moves cut and its groups of files bring it within the cap (ADR-0102). A closed pull request is refused.
 - Review reads the head again and finds the task posted for that head; a head with no task is refused, so a review never
   describes an older push. The event comes from the checked result alone, never from a model's label: a failed task is a
   COMMENT with the failure; a standing blocker is REQUEST_CHANGES with its file, line, quote and claim; a result with no
