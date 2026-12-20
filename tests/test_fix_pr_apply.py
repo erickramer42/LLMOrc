@@ -60,7 +60,7 @@ class ApplyTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def run_apply(self, cfg=APPLY_CFG, ask=None, before_push=None):
+    def run_apply(self, cfg=APPLY_CFG, ask=None, before_push=None, journal=None):
         gh = FakeGh({"pulls/7": {"state": "open", "mergeable_state": "dirty", "title": "feat(core): x",
                                  "head": {"ref": "topic", "sha": self.head,
                                           "repo": {"full_name": GITHUB}}},
@@ -75,6 +75,7 @@ class ApplyTest(unittest.TestCase):
             real = apply.push
             self.addCleanup(setattr, apply, "push", real)
             apply.push = lambda run, github: (before_push(), real(run, github))[1]
+        r.journal = journal
         pushed = stopped = None
         try:
             pushed = apply.apply(r, GITHUB)
@@ -104,6 +105,37 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual([(s["action"], s["outcome"]) for s in line["model_steps"]],
                          [("merge", "applied"), ("review", "applied")])
         self.assertEqual((line["pushed"], line["model_calls"], line["usd"]), (pushed, 2, 0.02))
+
+    def test_a_rerun_replays_the_model_steps_it_finished_and_asks_only_the_rest(self):
+        journal = apply.step_journal.Journal(self.records / "fix_pr" / "journals" / "j.jsonl")
+        good = fake_ask()
+
+        def dies_on_review(text, path):
+            if "THE REVIEW'S ITEM" in text:
+                raise RuntimeError("the pool went down")
+            return good(text, path)
+        dies_on_review.identity = good.identity = lambda path: ("light",)
+        _, pushed, stopped = self.run_apply(ask=dies_on_review, journal=journal)
+        self.assertIsNone(pushed)
+        self.assertIn("the model call failed", stopped)
+        self.assertEqual(len(journal.entries), 1)
+        asked = []
+        again = fake_ask(calls=asked)
+        again.identity = lambda path: ("light",)
+        r, pushed, stopped = self.run_apply(ask=again, journal=journal)
+        self.assertIsNone(stopped)
+        self.assertEqual((len(asked), r.calls), (1, 1))
+        self.assertIn("THE REVIEW'S ITEM", asked[0])
+        self.assertEqual([(d.replayed, d.usd) for d in r.done if not d.rule], [(True, 0.0), (False, 0.01)])
+        line = [json.loads(x) for x in (self.records / "fix_pr" / "app.jsonl").read_text(
+            encoding="utf-8").splitlines()][-1]
+        self.assertEqual([s.get("replayed") for s in line["model_steps"]], [True, None])
+        self.assertEqual(line["usd"], 0.01)
+        asked.clear()
+        other = fake_ask(calls=asked)
+        other.identity = lambda path: ("strong",)
+        self.run_apply(ask=other, journal=journal)
+        self.assertEqual(len(asked), 2)
 
     def test_each_stop_leaves_the_branch_as_it_was(self):
         cases = [

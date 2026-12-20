@@ -16,7 +16,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pool_budget, pr_github, pr_notify, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
+from tasks import kinds, pool_budget, pool_replay, pr_github, pr_notify, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_tasks import at  # noqa: E402
@@ -210,6 +210,50 @@ class PoolTests(PullTestCase):
                 self.assertIn(why, retry)
                 self.assertEqual([a["model"] for a in self.record(task_id)["attempts"]],
                                  [STRONG] * attempts)
+
+    def test_a_restarted_read_replays_the_calls_it_finished_at_cost_zero_and_marks_the_ledger(self):
+        task_id = self.post(6)
+        bad = {"items": [blocker(quote="void tock() {}")], "note": NOTE}
+        good = {"items": [blocker()], "note": NOTE}
+        ledger = pool_budget.ledger_path(self.board, "demo")
+        crashed = self.run_pool(FakeCli(bad, subprocess.TimeoutExpired("model-cli", 1)))
+        self.assertEqual(crashed["last_pass"]["result"], pr_service.ERROR)
+        journal = pool_replay.journal_of(self.board, "demo", task_id)
+        self.assertEqual(len(journal.entries), 1)
+        cli = FakeCli(good)
+        read = self.run_pool(cli)["last_pass"]["reads"][0]
+        self.assertEqual((read["outcome"], len(cli.calls), len(read["calls"])), ("done", 1, 2))
+        self.assertEqual([(c.get("replayed"), c["total_cost_usd"]) for c in read["calls"]],
+                         [(True, 0.0), (None, 0.5)])
+        self.assertEqual(read["calls"][0]["original_cost_usd"], 0.5)
+        row = pool_budget.entries(ledger)[-1]
+        self.assertEqual((row["replayed"], row["replayed_calls"], row["cost_usd"], row["calls"]),
+                         (True, 1, 0.5, 2))
+        self.assertFalse(pool_replay.journal_of(self.board, "demo", task_id).path.exists())
+
+    def test_a_kept_call_is_replayed_only_for_the_same_task_head_model_and_text(self):
+        task_id = self.post(6)
+        spec = pool_budget.pool_spec(self.board, "demo")
+        journal = pool_replay.journal_of(self.board, "demo", task_id)
+        base = ("v", task_id, self.head, STRONG, list(spec.command), spec.max_output_tokens, "text")
+        key = pool_replay.key_of(*base)
+        pool_replay.keep(journal, key, json.dumps({"items": []}), {"total_cost_usd": 1.0})
+        for place, other in ((1, "other-task"), (2, "0" * 40), (3, LIGHT), (4, ["x"]), (5, 9),
+                             (6, "other text")):
+            with self.subTest(place):
+                changed = base[:place] + (other,) + base[place + 1:]
+                self.assertIsNone(pool_replay.lookup(journal, pool_replay.key_of(*changed), json.loads))
+        self.assertEqual(pool_replay.lookup(journal, key, json.loads)[1]["total_cost_usd"], 0.0)
+        self.assertIsNone(pool_replay.lookup(journal, key, lambda reply: worker_pool.parse("prose")))
+
+    def test_a_journal_is_pruned_once_its_task_is_no_longer_open_or_claimed(self):
+        open_id, gone_id = self.post(6), self.post(7)
+        for task_id in (open_id, gone_id):
+            pool_replay.keep(pool_replay.journal_of(self.board, "demo", task_id), "k", "r", {})
+        self.board.withdraw(gone_id, "done with it")
+        self.assertEqual(pool_replay.prune(self.board, "demo"), 1)
+        self.assertTrue(pool_replay.journal_of(self.board, "demo", open_id).path.exists())
+        self.assertFalse(pool_replay.journal_of(self.board, "demo", gone_id).path.exists())
 
     def test_a_reply_is_read_for_its_one_object_whether_bare_fenced_or_among_prose(self):
         answer = json.dumps({"items": [blocker()], "note": NOTE})

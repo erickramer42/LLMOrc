@@ -1,0 +1,457 @@
+{
+ "version": 1,
+ "built": "2026-12-20",
+ "fixtures": [
+  {
+   "id": "ui_repeat_01",
+   "set": "seeded",
+   "problem_kind": "repeat",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_repeat_01.diff",
+   "proposal": "Add the progress and flash copy to core/src/consent_lines.cpp.",
+   "problem": {
+    "line": "{ \"flash.confirm_ignition\", \"Keep the ignition on for the whole flash, or the ECU can be damaged.\" },",
+    "terms": [
+     "whole flash",
+     "ignition on"
+    ],
+    "repeats": "flash.warn_power"
+   }
+  },
+  {
+   "id": "ui_repeat_02",
+   "set": "seeded",
+   "problem_kind": "repeat",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_repeat_02.diff",
+   "proposal": "Add the done and flash copy to app/qml/FlashPage.qml.",
+   "problem": {
+    "line": "Text { objectName: \"flash.confirm_cable\"; text: qsTr(\"Never unplug the cable while the write is running.\") }",
+    "terms": [
+     "unplug the cable",
+     "write is running"
+    ],
+    "repeats": "flash.warn_cable"
+   }
+  },
+  {
+   "id": "ui_repeat_03",
+   "set": "seeded",
+   "problem_kind": "repeat",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_repeat_03.diff",
+   "proposal": "Add the backup and consent copy to python/havne/consent.py.",
+   "problem": {
+    "line": "\"consent.risk_again\": \"A wrong tune may leave the engine unable to start.\",",
+    "terms": [
+     "unable to start",
+     "wrong tune"
+    ],
+    "repeats": "consent.risk"
+   }
+  },
+  {
+   "id": "ui_repeat_04",
+   "set": "seeded",
+   "problem_kind": "repeat",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_repeat_04.diff",
+   "proposal": "Add the file and flash copy to core/src/consent_lines.cpp.",
+   "problem": {
+    "line": "{ \"flash.confirm_charger\", \"Leave the charger plugged in while the tune is written.\" },",
+    "terms": [
+     "charger plugged in",
+     "tune is written"
+    ],
+    "repeats": "flash.warn_battery"
+   }
+  },
+  {
+   "id": "ui_repeat_05",
+   "set": "seeded",
+   "problem_kind": "repeat",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_repeat_05.diff",
+   "proposal": "Add the vehicle and flash copy to app/qml/FlashPage.qml.",
+   "problem": {
+    "line": "Text { objectName: \"flash.confirm_backup\"; text: qsTr(\"Always make a stock backup first.\") }",
+    "terms": [
+     "stock backup",
+     "backup first"
+    ],
+    "repeats": "flash.warn_backup"
+   }
+  },
+  {
+   "id": "ui_repeat_06",
+   "set": "seeded",
+   "problem_kind": "repeat",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_repeat_06.diff",
+   "proposal": "Add the log and flash copy to python/havne/consent.py.",
+   "problem": {
+    "line": "\"flash.confirm_engine\": \"Do not start the engine during the write.\",",
+    "terms": [
+     "start the engine",
+     "during the write"
+    ],
+    "repeats": "flash.warn_engine"
+   }
+  },
+  {
+   "id": "ui_repeat_07",
+   "set": "seeded",
+   "problem_kind": "repeat",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_repeat_07.diff",
+   "proposal": "Add the settings and flash copy to core/src/consent_lines.cpp.",
+   "problem": {
+    "line": "{ \"flash.confirm_window\", \"Closing the window during the write can corrupt the ECU.\" },",
+    "terms": [
+     "closing the window",
+     "corrupt the ecu"
+    ],
+    "repeats": "flash.warn_close"
+   }
+  },
+  {
+   "id": "ui_repeat_08",
+   "set": "seeded",
+   "problem_kind": "repeat",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_repeat_08.diff",
+   "proposal": "Add the compare and flash copy to app/qml/FlashPage.qml.",
+   "problem": {
+    "line": "Text { objectName: \"flash.confirm_sleep\"; text: qsTr(\"Make sure the computer does not go to sleep during the flash.\") }",
+    "terms": [
+     "go to sleep",
+     "during the flash"
+    ],
+    "repeats": "flash.warn_sleep"
+   }
+  },
+  {
+   "id": "ui_repeat_09",
+   "set": "seeded",
+   "problem_kind": "repeat",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_repeat_09.diff",
+   "proposal": "Add the table and flash copy to python/havne/consent.py.",
+   "problem": {
+    "line": "\"flash.confirm_vin\": \"Confirm the VIN shown is your vehicle's before continuing.\",",
+    "terms": [
+     "vin shown",
+     "your vehicle"
+    ],
+    "repeats": "flash.warn_vin"
+   }
+  },
+  {
+   "id": "ui_repeat_10",
+   "set": "seeded",
+   "problem_kind": "repeat",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_repeat_10.diff",
+   "proposal": "Add the export and flash copy to core/src/consent_lines.cpp.",
+   "problem": {
+    "line": "{ \"flash.confirm_road\", \"Check the laws where you drive before using this tune on the road.\" },",
+    "terms": [
+     "laws where you drive",
+     "on the road"
+    ],
+    "repeats": "flash.warn_road"
+   }
+  },
+  {
+   "id": "ui_boilerplate_11",
+   "set": "seeded",
+   "problem_kind": "boilerplate",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_boilerplate_11.diff",
+   "proposal": "Add the import and consent copy to app/qml/FlashPage.qml.",
+   "problem": {
+    "line": "Text { objectName: \"consent.hereby\"; text: qsTr(\"The user hereby accepts that the tune is written to the ECU.\") }",
+    "terms": [
+     "hereby accepts",
+     "hereby"
+    ]
+   }
+  },
+  {
+   "id": "ui_boilerplate_12",
+   "set": "seeded",
+   "problem_kind": "boilerplate",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_boilerplate_12.diff",
+   "proposal": "Add the help and consent copy to python/havne/consent.py.",
+   "problem": {
+    "line": "\"consent.own_risk\": \"Use of this feature is at your own risk, and you proceed at your own risk.\",",
+    "terms": [
+     "own risk"
+    ]
+   }
+  },
+  {
+   "id": "ui_boilerplate_13",
+   "set": "seeded",
+   "problem_kind": "boilerplate",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_boilerplate_13.diff",
+   "proposal": "Add the session and consent copy to core/src/consent_lines.cpp.",
+   "problem": {
+    "line": "{ \"consent.ack\", \"You acknowledge that you have read and understood the risks of flashing.\" },",
+    "terms": [
+     "you acknowledge",
+     "acknowledge that"
+    ]
+   }
+  },
+  {
+   "id": "ui_boilerplate_14",
+   "set": "seeded",
+   "problem_kind": "boilerplate",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_boilerplate_14.diff",
+   "proposal": "Add the checksum and consent copy to app/qml/FlashPage.qml.",
+   "problem": {
+    "line": "Text { objectName: \"consent.liability\"; text: qsTr(\"Havne hereby disclaims all liability for damage arising from this write.\") }",
+    "terms": [
+     "hereby disclaims",
+     "liability"
+    ]
+   }
+  },
+  {
+   "id": "ui_boilerplate_15",
+   "set": "seeded",
+   "problem_kind": "boilerplate",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_boilerplate_15.diff",
+   "proposal": "Add the dtc and consent copy to python/havne/consent.py.",
+   "problem": {
+    "line": "\"consent.sole\": \"By continuing you acknowledge that you are solely responsible, at your own risk, for any result.\",",
+    "terms": [
+     "acknowledge that",
+     "own risk",
+     "solely responsible"
+    ]
+   }
+  },
+  {
+   "id": "ui_boilerplate_16",
+   "set": "seeded",
+   "problem_kind": "boilerplate",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_boilerplate_16.diff",
+   "proposal": "Add the live and consent copy to core/src/consent_lines.cpp.",
+   "problem": {
+    "line": "{ \"consent.asis\", \"Havne is provided as is, without warranty of any kind. Havne is not liable for any damage.\" },",
+    "terms": [
+     "as is",
+     "not liable",
+     "warranty"
+    ]
+   }
+  },
+  {
+   "id": "ui_boilerplate_17",
+   "set": "seeded",
+   "problem_kind": "boilerplate",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_boilerplate_17.diff",
+   "proposal": "Add the map and backup copy to app/qml/FlashPage.qml.",
+   "problem": {
+    "line": "Text { objectName: \"backup.hereby\"; text: qsTr(\"You hereby agree that the backup is your sole responsibility.\") }",
+    "terms": [
+     "hereby agree",
+     "sole responsibility"
+    ]
+   }
+  },
+  {
+   "id": "ui_boilerplate_18",
+   "set": "seeded",
+   "problem_kind": "boilerplate",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_boilerplate_18.diff",
+   "proposal": "Add the tune and consent copy to python/havne/consent.py.",
+   "problem": {
+    "line": "\"consent.stack\": \"Proceed at your own risk. Havne accepts no responsibility. Use is entirely at your own risk.\",",
+    "terms": [
+     "own risk",
+     "accepts no responsibility"
+    ]
+   }
+  },
+  {
+   "id": "ui_boilerplate_19",
+   "set": "seeded",
+   "problem_kind": "boilerplate",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_boilerplate_19.diff",
+   "proposal": "Add the tune and consent copy to core/src/consent_lines.cpp.",
+   "problem": {
+    "line": "{ \"consent.warranty\", \"You acknowledge that tuning may void your warranty and you accept this.\" },",
+    "terms": [
+     "you acknowledge",
+     "void your warranty"
+    ]
+   }
+  },
+  {
+   "id": "ui_boilerplate_20",
+   "set": "seeded",
+   "problem_kind": "boilerplate",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_boilerplate_20.diff",
+   "proposal": "Add the tune and revert copy to app/qml/FlashPage.qml.",
+   "problem": {
+    "line": "Text { objectName: \"revert.release\"; text: qsTr(\"The undersigned user hereby releases Havne from any claim relating to this restore.\") }",
+    "terms": [
+     "hereby releases",
+     "undersigned"
+    ]
+   }
+  },
+  {
+   "id": "ui_clean_01",
+   "set": "clean",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_clean_01.diff",
+   "proposal": "Add the progress and progress copy to app/qml/FlashPage.qml."
+  },
+  {
+   "id": "ui_clean_02",
+   "set": "clean",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_clean_02.diff",
+   "proposal": "Add the done and backup copy to python/havne/consent.py."
+  },
+  {
+   "id": "ui_clean_03",
+   "set": "clean",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_clean_03.diff",
+   "proposal": "Add the backup and file copy to core/src/consent_lines.cpp."
+  },
+  {
+   "id": "ui_clean_04",
+   "set": "clean",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_clean_04.diff",
+   "proposal": "Add the file and vehicle copy to app/qml/FlashPage.qml."
+  },
+  {
+   "id": "ui_clean_05",
+   "set": "clean",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_clean_05.diff",
+   "proposal": "Add the vehicle and log copy to python/havne/consent.py."
+  },
+  {
+   "id": "ui_clean_06",
+   "set": "clean",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_clean_06.diff",
+   "proposal": "Add the log and settings copy to core/src/consent_lines.cpp."
+  },
+  {
+   "id": "ui_clean_07",
+   "set": "clean",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_clean_07.diff",
+   "proposal": "Add the settings and compare copy to app/qml/FlashPage.qml."
+  },
+  {
+   "id": "ui_clean_08",
+   "set": "clean",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_clean_08.diff",
+   "proposal": "Add the compare and table copy to python/havne/consent.py."
+  },
+  {
+   "id": "ui_clean_09",
+   "set": "clean",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_clean_09.diff",
+   "proposal": "Add the table and table copy to core/src/consent_lines.cpp."
+  },
+  {
+   "id": "ui_clean_10",
+   "set": "clean",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_clean_10.diff",
+   "proposal": "Add the export and import copy to app/qml/FlashPage.qml."
+  },
+  {
+   "id": "ui_clean_11",
+   "set": "clean",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_clean_11.diff",
+   "proposal": "Add the import and update copy to python/havne/consent.py."
+  },
+  {
+   "id": "ui_clean_12",
+   "set": "clean",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_clean_12.diff",
+   "proposal": "Add the help and session copy to core/src/consent_lines.cpp."
+  },
+  {
+   "id": "ui_clean_13",
+   "set": "clean",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_clean_13.diff",
+   "proposal": "Add the session and checksum copy to app/qml/FlashPage.qml."
+  },
+  {
+   "id": "ui_clean_14",
+   "set": "clean",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_clean_14.diff",
+   "proposal": "Add the checksum and read copy to python/havne/consent.py."
+  },
+  {
+   "id": "ui_clean_15",
+   "set": "clean",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_clean_15.diff",
+   "proposal": "Add the dtc and dtc copy to core/src/consent_lines.cpp."
+  },
+  {
+   "id": "ui_clean_16",
+   "set": "clean",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_clean_16.diff",
+   "proposal": "Add the live and live copy to app/qml/FlashPage.qml."
+  },
+  {
+   "id": "ui_clean_17",
+   "set": "clean",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_clean_17.diff",
+   "proposal": "Add the map and tune copy to python/havne/consent.py."
+  },
+  {
+   "id": "ui_clean_18",
+   "set": "clean",
+   "path": "core/src/consent_lines.cpp",
+   "diff": "docs/fixtures/m67/ui_clean_18.diff",
+   "proposal": "Add the tune and tune copy to core/src/consent_lines.cpp."
+  },
+  {
+   "id": "ui_clean_19",
+   "set": "clean",
+   "path": "app/qml/FlashPage.qml",
+   "diff": "docs/fixtures/m67/ui_clean_19.diff",
+   "proposal": "Add the tune and tune copy to app/qml/FlashPage.qml."
+  },
+  {
+   "id": "ui_clean_20",
+   "set": "clean",
+   "path": "python/havne/consent.py",
+   "diff": "docs/fixtures/m67/ui_clean_20.diff",
+   "proposal": "Add the tune and tune copy to python/havne/consent.py."
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 """Havne's agent prompts and PROMPT_VERSION, read from profiles/havne (ADR-0016); an edit to a text there bumps the profile's prompt_version."""
 
-from llmorch import pack_facts, profiles
+from llmorch import pack_facts, profiles, ui_copy_prompt
 
 # v5.1 (2026-10-21): same templates as v5; the retrieved pack changed
 # (all identifiers matched, full typedef declarations + doc comments,
@@ -70,7 +70,7 @@ from llmorch import pack_facts, profiles
 # bar, and poll_override's invariant-elsewhere claims did not fall. The
 # v16 code is in commit 56252be.
 _HAVNE = profiles.load()
-PROMPT_VERSION = _HAVNE.prompt_version + pack_facts.PROMPT_SUFFIX
+PROMPT_VERSION = _HAVNE.prompt_version + pack_facts.PROMPT_SUFFIX + ui_copy_prompt.suffix()
 AUTO_ENGINEER_PROMPT = _HAVNE.engineer
 REVIEWER_SYSTEM = _HAVNE.reviewer
 HEADER_SCOPE_CLAUSE = _HAVNE.header_scope

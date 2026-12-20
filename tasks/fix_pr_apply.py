@@ -23,9 +23,10 @@ from agent_tools.fix_pr_plan import (
     parse_body,
     same_line,
 )
+from llmorch import step_journal
 from tasks import fix_pr_prompts as prompts
 from tasks import fix_pr_resolve as resolve
-from tasks import stop_writes
+from tasks import pool_replay, stop_writes
 
 INPUT_CAP = 16384
 MAX_MODEL_CALLS = 12
@@ -48,6 +49,8 @@ class Done:
     model: str | None = None
     input_bytes: int = 0
     usd: float = 0.0
+    replayed: bool = False
+    keep: Callable | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -62,6 +65,7 @@ class Run:
     done: list = field(default_factory=list)
     calls: int = 0
     run: Callable = subprocess.run
+    journal: step_journal.Journal | None = None
 
 
 def git(repo: Path, args: list, ok=(0,), data: bytes | None = None, run=subprocess.run) -> str:
@@ -132,10 +136,18 @@ def model(r: Run, step: Step, prompt: str, path: str) -> tuple[str, Done]:
         r.done.append(Done(step.action, step.what, None, HAND, f"input {size} bytes, over the {cap} cap",
                            input_bytes=size))
         raise Stop(f"{step.what}: its input is {size} bytes, over the {cap} cap: by hand")
+    key = _key(r, step, prompt, path)
+    kept = step_journal_lookup(r, key)
+    done = Done(step.action, step.what, None, FAILED, input_bytes=size)
+    if kept:
+        reply, usage = kept
+        done.model, done.replayed = usage.get("model"), True
+        done.keep = None
+        r.done.append(done)
+        return reply, done
     if r.calls >= int(r.cfg.get("max_model_calls", MAX_MODEL_CALLS)):
         raise Stop(f"{step.what}: past {r.calls} model calls in one run")
     r.calls += 1
-    done = Done(step.action, step.what, None, FAILED, input_bytes=size)
     r.done.append(done)
     try:
         reply, usage = r.ask(prompt, path)
@@ -146,7 +158,27 @@ def model(r: Run, step: Step, prompt: str, path: str) -> tuple[str, Done]:
         done.usd, done.note = float(usage.get("total_cost_usd") or 0), str(exc)[:300]
         raise Stop(f"{step.what}: the model call failed: {exc}") from None
     done.model, done.usd = usage.get("model"), float(usage.get("total_cost_usd") or 0)
+    if r.journal is not None:
+        done.keep = lambda: r.journal.put(pool_replay.STEP, key, {"reply": reply, "usage": usage})
     return reply, done
+
+
+def _key(r: Run, step: Step, prompt: str, path: str) -> str:
+    identity = getattr(r.ask, "identity", lambda _path: ())(path)
+    return pool_replay.key_of("fix-pr", r.facts.pr, r.facts.head, step.action, step.what, path,
+                              prompts.FIX_PR_PROMPT_VERSION, identity, prompt)
+
+
+def step_journal_lookup(r: Run, key: str):
+    if r.journal is None:
+        return None
+    return pool_replay.lookup(r.journal, key, lambda reply: True)
+
+
+def _keep(done: Done) -> None:
+    if done.keep is not None:
+        done.keep()
+        done.keep = None
 
 
 def _rule(r: Run, step: Step, outcome: str = APPLIED, note: str = "") -> None:
@@ -200,6 +232,7 @@ def _whole(r: Run, item: conflicts.Conflict) -> None:
         eol = resolve.eol_of(onto.splitlines(keepends=True))
         _write(r, path, "".join(_parsed(done, lambda: resolve.merged_lines(reply, eol))))
         done.outcome, done.note = APPLIED, _why(reply)
+        _keep(done)
     if step.rule:
         _rule(r, step)
     git(r.repo, ["add", "--", path], run=r.run)
@@ -213,6 +246,7 @@ def _model_hunk(r: Run, step: Step, parts: list, n: int, path: str, subjects: tu
     eol = resolve.eol_of(block.onto or block.head)
     merged = _parsed(done, lambda: resolve.merged_lines(reply, eol))
     done.outcome, done.note = APPLIED, _why(reply)
+    _keep(done)
     return block.onto[:win.onto[0]] + merged + block.onto[win.onto[1]:]
 
 
@@ -281,6 +315,7 @@ def _deleted(r: Run, item: conflicts.Conflict) -> None:
             git(r.repo, ["add", "--", p], run=r.run)
     git(r.repo, ["rm", "-q", "--", path], run=r.run)
     done.outcome, done.note = APPLIED, _why(reply)
+    _keep(done)
 
 
 def _unmerged(r: Run) -> set:
@@ -341,10 +376,12 @@ def _review(r: Run, step: Step, item) -> str | None:
     done.note = why[:200]
     if not found:
         done.outcome = DECLINED
+        _keep(done)
         return None
     _write(r, item.file, _parsed(done, lambda: resolve.apply_edits({item.file: text}, found))[item.file])
     git(r.repo, ["add", "--", item.file], run=r.run)
     done.outcome = APPLIED
+    _keep(done)
     return f"{step.what}: {done.note}"
 
 
@@ -365,11 +402,13 @@ def _ci_model(r: Run, step: Step) -> str | None:
     done.note = why[:200]
     if not found:
         done.outcome = DECLINED
+        _keep(done)
         return None
     for p, text in _parsed(done, lambda: resolve.apply_edits(texts, found)).items():
         _write(r, p, text)
         git(r.repo, ["add", "--", p], run=r.run)
     done.outcome = APPLIED
+    _keep(done)
     return f"{job.name}: {done.note}"
 
 
@@ -482,7 +521,23 @@ def pool_ask(records: Path, project: str) -> Callable:
         chosen = spec.strong if any(path.startswith(p) for p in spec.strong_paths) else spec.light
         reply, usage = worker_pool.ask(spec, chosen, text)
         return reply, {**usage, "model": chosen}
+
+    def identity(path: str) -> tuple:
+        chosen = spec.strong if any(path.startswith(p) for p in spec.strong_paths) else spec.light
+        return (chosen, list(spec.command), spec.max_output_tokens, spec.prefix)
+
+    ask.identity = identity
     return ask
+
+
+def journal_for(folder: Path, project: str, facts: Facts) -> step_journal.Journal:
+    """The run's journal, one file per pull request and head; the files of its other heads are deleted."""
+    where = folder / "journals"
+    mine = f"{project}-pr{facts.pr}-"
+    for stale in (where.glob(f"{mine}*.jsonl") if where.is_dir() else []):
+        if stale.name != f"{mine}{facts.head}.jsonl":
+            step_journal.Journal(stale).remove()
+    return step_journal.Journal(where / f"{mine}{facts.head}.jsonl")
 
 
 def log(folder: Path, project: str, r: Run, pushed: str | None, stopped: str | None,
@@ -492,7 +547,8 @@ def log(folder: Path, project: str, r: Run, pushed: str | None, stopped: str | N
     rules = [{"action": d.action, "what": d.what, "rule": d.rule, "outcome": d.outcome,
               "note": d.note[:300]} for d in r.done if d.rule]
     models = [{"action": d.action, "what": d.what, "outcome": d.outcome, "model": d.model,
-               "input_bytes": d.input_bytes, "usd": d.usd, "note": d.note[:300]}
+               "input_bytes": d.input_bytes, "usd": d.usd, "note": d.note[:300],
+               **({"replayed": True} if d.replayed else {})}
               for d in r.done if not d.rule]
     line = {"utc": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "mode": "apply",
             "pr": r.facts.pr, "head": r.facts.head, "pushed": pushed, "stopped": stopped,

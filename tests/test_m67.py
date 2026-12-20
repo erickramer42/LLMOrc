@@ -1,0 +1,216 @@
+"""Tests of M-67's window, resume, scoring, ship rule and the switch-off byte identity; stand-in measure, no model, no network."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from fractions import Fraction
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from eval_harness import m67_ui_copy as m67  # noqa: E402
+from llmorch import profiles, ui_copy_prompt  # noqa: E402
+
+ROOT = TESTS.parent
+NIGHT = datetime(2026, 12, 21, 23, 30)
+DAY = datetime(2026, 12, 21, 12, 0)
+SEEDED = {f["id"]: f for f in json.loads(m67.SEEDED.read_text(encoding="utf-8"))["fixtures"]}
+
+
+def version_in_subprocess(on: bool) -> str:
+    env = {k: v for k, v in os.environ.items() if k != ui_copy_prompt.ENV}
+    if on:
+        env[ui_copy_prompt.ENV] = "1"
+    code = "from llmorch import reviewer_prompt as r; print(r.PROMPT_VERSION)"
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+class WindowTests(unittest.TestCase):
+
+    def test_the_window_is_23_to_04_local(self):
+        for hour, minute, want in [(22, 59, False), (23, 0, True), (0, 0, True), (3, 59, True), (4, 0, False),
+                                   (12, 0, False)]:
+            self.assertEqual(m67.in_window(datetime(2026, 12, 21, hour, minute)), want, (hour, minute))
+
+    def test_run_refuses_outside_the_window_before_any_read(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+            m67.run(Path(tmp) / "r.jsonl", ["clean"], ["current"], 1, None, lambda *a, **k: calls.append(a), lambda: DAY)
+        self.assertEqual(calls, [])
+
+
+class RunTests(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.out = self.dir / "runs.jsonl"
+        self.seen = []
+
+    def measure(self, status_attempt=0, items=("a nit",)):
+        def measure(proposal, diff, ctx, header_artifact=False, **kw):
+            self.seen.append((os.environ.get(ui_copy_prompt.ENV), diff[:12]))
+            path = self.dir / f"rec{len(self.seen)}.json"
+            reply = {"blockers": [], "questions": [], "nits": list(items)}
+            entry = {"reviewer": reply, "telemetry": {"reviewer": [{"attempt": status_attempt}]}}
+            path.write_text(json.dumps({"metadata": {"prompt_version": "v"}, "outputs": {"round_history": [entry]}}),
+                            encoding="utf-8")
+            return {"record_path": str(path)}
+        return measure
+
+    def go(self, measure, now=lambda: NIGHT):
+        return m67.run(self.out, ["clean"], list(m67.ARMS), 1, None, measure, now)
+
+    def test_each_arm_runs_with_its_switch_and_the_switch_is_restored(self):
+        os.environ.pop(ui_copy_prompt.ENV, None)
+        self.assertEqual(self.go(self.measure())["written"], 40)
+        self.assertEqual({s for s, _ in self.seen[:20]}, {None})
+        self.assertEqual({s for s, _ in self.seen[20:]}, {"1"})
+        self.assertNotIn(ui_copy_prompt.ENV, os.environ)
+
+    def test_a_rerun_resumes_and_a_failed_row_runs_again(self):
+        self.assertEqual(self.go(self.measure())["written"], 40)
+        self.assertEqual(self.go(self.measure())["written"], 0)
+        rows = m67.read_rows(self.out)
+        rows[0]["status"] = "failed"
+        self.out.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        self.assertEqual(self.go(self.measure())["written"], 1)
+
+    def test_the_run_stops_when_the_window_closes(self):
+        times = iter([NIGHT] * 5 + [DAY] * 100)
+        out = self.go(self.measure(), lambda: next(times))
+        self.assertEqual((out["written"], out["stopped_at_window_end"]), (4, True))
+        self.assertEqual(out["reads"]["current"], {"total": 20, "done": 0, "left": 20})
+        self.assertEqual(len(m67.read_rows(self.out)), 4)
+
+    def test_a_dry_run_counts_each_arms_reads_and_reads_nothing_by_day(self):
+        self.go(self.measure(), lambda: NIGHT)
+        out = m67.run(self.out, ["clean"], list(m67.ARMS), 2, None, self.measure(), lambda: DAY, dry_run=True)
+        self.assertEqual(out["reads"]["new"], {"total": 40, "done": 20, "left": 20})
+        self.assertEqual(len(self.seen), 40)
+
+    def test_corpus_v2_bug_fixtures_are_the_recall_set(self):
+        self.assertIn("corpus_v2", m67.units(["corpus"], None)[0]["manifest"])
+
+
+def rows_for(arm, flagged_seeded, clean_flagged, recall_hits, unusable=0):
+    rows = []
+    for i, (fid, f) in enumerate(s for s in SEEDED.items() if s[1]["set"] == "seeded"):
+        cites = [m67.norm(f["problem"]["line"])] if i < flagged_seeded else ["another line of the diff"]
+        rows.append({"arm": arm, "set": "seeded", "id": fid, "run": 1, "status": "first", "items": [], "cites": cites,
+                     "bugs": []})
+    for i, fid in enumerate(k for k, v in SEEDED.items() if v["set"] == "clean"):
+        cites = ["a line of the diff"] if i < clean_flagged else []
+        rows.append({"arm": arm, "set": "clean", "id": fid, "run": 1, "status": "first", "items": [], "cites": cites,
+                     "bugs": []})
+    for i in range(4):
+        rows.append({"arm": arm, "set": "corpus", "id": "fx", "run": i, "status": "first", "items": [], "cites": [],
+                     "bugs": ["b1"] if i < recall_hits else []})
+    rows += [{"arm": arm, "set": "seeded", "id": "x", "run": 9, "status": "failed", "items": [], "cites": [],
+              "bugs": []}] * unusable
+    return rows
+
+
+CORPUS = [{"id": "fx", "known_bugs": [{"id": "b1", "symbols": ["s"]}]}]
+
+
+class ScoreTests(unittest.TestCase):
+
+    def ship(self, new_seeded, new_clean, new_hits, cur_hits=2):
+        rows = rows_for("current", 0, 0, cur_hits) + rows_for("new", new_seeded, new_clean, new_hits)
+        return m67.score(rows, SEEDED, CORPUS, {})
+
+    def test_ship_rule_thresholds(self):
+        for seeded, clean, hits, want in [(12, 1, 2, True), (11, 1, 2, False), (12, 2, 2, False), (12, 0, 3, True),
+                                          (12, 1, 1, False), (20, 0, 4, True)]:
+            got = self.ship(seeded, clean, hits)
+            self.assertEqual(got["ship"], want, (seeded, clean, hits, got["checks"]))
+
+    def test_recall_is_the_mean_share_of_usable_runs(self):
+        got = self.ship(12, 0, 3)
+        self.assertEqual(got["arms"]["new"]["recall"], Fraction(3, 4))
+        self.assertEqual(got["arms"]["current"]["recall"], Fraction(1, 2))
+
+    def test_unusable_runs_are_listed_and_never_counted_as_misses(self):
+        rows = rows_for("current", 0, 0, 2, unusable=2) + rows_for("new", 12, 0, 2)
+        got = m67.score(rows, SEEDED, CORPUS, {})["arms"]["current"]
+        self.assertEqual(got["seeded"]["samples"], 20)
+        self.assertEqual(len(got["unusable"]), 2)
+
+    def test_a_flag_is_a_finding_that_cites_a_diff_line_not_one_that_uses_words(self):
+        problem = '{ "k", "You acknowledge that you read it." },'
+        diff = ("+++ b/f.cpp\n     { \"a\", \"Keep the cable connected.\" },\n+    " + problem + "\n"
+                "-    { \"gone\", \"Removed line text here.\" },\n+    { \"c\", \"Choose where to save it.\" },\n")
+        for items, want in [(["quote: You acknowledge that you read it."], [m67.norm(problem)]),
+                            (["the copy: \"Choose where to save it.\" is fine"], [m67.norm('{ "c", "Choose where to save it." },')]),
+                            (["Legal boilerplate and a repeated warning, no line named"], []),
+                            (["Removed line text here. was dropped"], []),
+                            (["hereby"], [])]:
+            self.assertEqual(m67.cited_lines(items, diff), want, items)
+
+    def test_seeded_counts_only_the_problem_line_and_clean_any_line(self):
+        problem = {"line": '{ "k", "You acknowledge that you read it." },', "terms": []}
+        hit, other, none = ({"cites": c} for c in ([m67.norm(problem["line"])], ["another line"], []))
+        self.assertEqual([m67.flagged(r, problem) for r in (hit, other, none)], [True, False, False])
+        self.assertEqual([m67.flagged(r, None) for r in (hit, other, none)], [True, True, False])
+
+    def test_real_false_flags_need_a_label(self):
+        row = {"arm": "new", "set": "real", "id": "5", "run": 1, "status": "first", "items": [], "cites": ["a line"],
+               "bugs": []}
+        for labels, key, want in [({"5": {"problem": False}}, "false_flags", ["5"]),
+                                  ({"5": {"problem": True}}, "flagged_problems", ["5"]), ({}, "unlabeled", ["5"])]:
+            got = m67.arm_score([row], SEEDED, CORPUS, labels)["real"]
+            self.assertEqual(got[key], want)
+
+
+class SwitchTests(unittest.TestCase):
+
+    def test_off_the_shipped_prompt_and_version_are_unchanged(self):
+        profile = profiles.load()
+        self.assertEqual(version_in_subprocess(False), profile.prompt_version)
+        self.assertEqual(profile.reviewer_prompt(False), profile.reviewer + profile.impl_scope)
+        self.assertEqual(profile.reviewer_prompt(True), profile.reviewer + profile.header_scope)
+
+    def test_on_the_note_and_a_version_suffix_are_added(self):
+        profile = profiles.load()
+        self.assertEqual(version_in_subprocess(True), profile.prompt_version + "+ui-copy1")
+        os.environ[ui_copy_prompt.ENV] = "1"
+        try:
+            self.assertEqual(profile.reviewer_prompt(False),
+                             profile.reviewer + profile.impl_scope + "\n\n" + ui_copy_prompt.NOTE)
+        finally:
+            del os.environ[ui_copy_prompt.ENV]
+
+
+class FixtureTests(unittest.TestCase):
+
+    def test_twenty_seeded_and_twenty_clean_diffs_of_one_size_with_a_named_problem_line(self):
+        seeded = [f for f in SEEDED.values() if f["set"] == "seeded"]
+        clean = [f for f in SEEDED.values() if f["set"] == "clean"]
+        self.assertEqual((len(seeded), len(clean)), (20, 20))
+        sizes = set()
+        for f in seeded + clean:
+            diff = (ROOT / f["diff"]).read_text(encoding="utf-8")
+            sizes.add(sum(line.startswith("+") and not line.startswith("+++") for line in diff.splitlines()))
+            if f["set"] == "seeded":
+                self.assertIn("+    " + f["problem"]["line"][:20], diff, f["id"])
+        self.assertEqual(sizes, {3})
+
+    def test_real_candidates_are_at_most_thirty_unlabeled_lines(self):
+        rows = m67.candidates()
+        self.assertLessEqual(len(rows), 30)
+        self.assertTrue(all(r["pr"].isdigit() and r["sha"] for r in rows))
+
+
+if __name__ == "__main__":
+    unittest.main()
